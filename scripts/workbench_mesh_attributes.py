@@ -13,7 +13,7 @@ _FACE = _PAINT | {"layer", "back", "hidden"}
 
 def _name(value):
     return (isinstance(value, str) and 0 < len(value) <= 120
-            and value.isprintable() and bool(value.strip()))
+            and bool(value.strip()) and not any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in value))
 
 
 def _rgb(values):

@@ -19,6 +19,8 @@ const MIME: &str = "application/json";
 pub(crate) struct Head {
     document_id: String,
     revision: String,
+    // Private to the bridge, never part of the public revision resource.
+    scope: u64,
 }
 
 fn head(doc: Option<&Document>) -> Option<Head> {
@@ -27,6 +29,7 @@ fn head(doc: Option<&Document>) -> Option<Head> {
         Head {
             document_id: reply.document_id,
             revision: reply.revision,
+            scope: 0,
         }
     } else {
         workbench::revision().ok()?
@@ -45,6 +48,7 @@ fn notify() -> Result<(), &'static str> {
 /// coalesces at the next authorized metadata read, without copying events.
 struct Remote {
     observer: u64,
+    scope: u64,
     signal: SyncSender<()>,
     worker: JoinHandle<()>,
     start_after_reply: bool,
@@ -55,6 +59,7 @@ impl Remote {
         // Correlate cancellation only. The bridge independently checks the
         // calling grant, even when two processes use the same observer ID.
         let observer = RandomState::new().hash_one(());
+        let scope = seen.scope;
         let mut first = Some(workbench::begin_wait(observer, &seen).map_err(|_| ())?);
         let (tx, rx) = sync_channel(1);
         let worker = thread::Builder::new()
@@ -87,7 +92,10 @@ impl Remote {
                     let Some(fresh) = head(None) else {
                         return;
                     };
-                    if fresh.document_id != seen.document_id || fresh.revision == seen.revision {
+                    if fresh.document_id != seen.document_id
+                        || fresh.scope != scope
+                        || fresh.revision == seen.revision
+                    {
                         return;
                     }
                     if stopped() || notify().is_err() {
@@ -99,6 +107,7 @@ impl Remote {
             .map_err(|_| ())?;
         Ok(Self {
             observer,
+            scope,
             signal: tx,
             worker,
             start_after_reply: true,
@@ -183,7 +192,7 @@ impl Session {
             return rpc_response(
                 id,
                 json!({"contents":[{"uri":URI,"mimeType":MIME,
-                "text":serde_json::to_string(&current).expect("document revision")}]}),
+                "text":json!({"document_id":current.document_id, "revision":current.revision}).to_string()}]}),
             );
         }
         if self.local.is_some() {
@@ -192,7 +201,7 @@ impl Session {
             .feed
             .remote
             .as_ref()
-            .is_none_or(|r| r.worker.is_finished())
+            .is_none_or(|r| r.scope != current.scope || r.worker.is_finished())
         {
             self.feed.stop();
             let Ok(worker) = Remote::start(current) else {

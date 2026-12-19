@@ -133,9 +133,7 @@ impl<H: Host> Batch<'_, H> {
                     )
                 })?
         };
-        if let Some(attrs) = mesh.attributes() {
-            self.check_resource_labels(attrs)?;
-        }
+        self.check_mesh_labels(&mesh)?;
         if staged.is_none() {
             let n = mesh.local().vertices;
             if n > self.segments_left as usize {
@@ -143,7 +141,7 @@ impl<H: Host> Batch<'_, H> {
             }
             self.segments_left -= n as u32;
         }
-        let (handle, change) = super::super::topology::apply(
+        let (handle, change, topics) = super::super::topology::apply(
             &mut mesh,
             (&self.host.context().namespace, &object),
             detached.as_ref(),
@@ -152,6 +150,7 @@ impl<H: Host> Batch<'_, H> {
             self.scale,
             (&mut self.topology_left, &mut self.attribute_bytes),
         )?;
+        self.patch.attribute_topics.include(topics);
         self.replace_definition(members, mesh)?;
         Ok(Outcome::TopologyChanged {
             object,

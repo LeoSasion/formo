@@ -275,18 +275,7 @@ def _dimension_transfers(view, patch, private, replacements, after, attribute):
             new = VertexAnchor(v, mesh, anchor.chain)
             if not new.alive():
                 raise ValueError("The replacement vertex cannot hold a dimension.")
-            yield dim, which, _endpoint_state(dim, which), new
-
-
-def _endpoint_state(dim, which):
-    return getattr(dim, "anchor_" + which), dim._holds[which][:], getattr(dim, "_" + which)
-
-
-def _restore_endpoint(dim, which, state):
-    anchor, holds, point = state
-    setattr(dim, "anchor_" + which, anchor)
-    dim._holds[which][:] = holds
-    setattr(dim, "_" + which, point)
+            yield dim, which, dim.endpoint_state(which), new
 
 
 class ModelBatch(Command):
@@ -333,7 +322,9 @@ class ModelBatch(Command):
         # Finish allocation and all lookups before exposing anything in the document.
         forks = patch.get("forks", {})
         sources = forks.get("sources", {})
-        private = {uid: _private_mesh(view.index[uid].mesh) for uid in forks.get("private", ())}
+        replacing = patch.get("definitions", {})
+        private = {uid: _private_mesh(view.index[uid].mesh) for uid in forks.get("private", ())
+                   if uid not in replacing}
         sources_after = {}
         if "geometry" in patch:
             from core.mesh import Mesh
@@ -362,7 +353,7 @@ class ModelBatch(Command):
             if "mesh" not in c:
                 prototype = definitions.get(source) or view.index[source]
             group = _new_group(c, paint, prototype)
-            if promoted:
+            if promoted and owner not in replacing:
                 # A source may have been extruded earlier in this transaction.
                 group.mesh = _private_mesh(private.get(source, group.mesh))
             elif owner in private:
@@ -518,7 +509,7 @@ class ModelBatch(Command):
             for dim, which, before, target in self.endpoints:
                 # Evaluate the final pose only after all transforms have been installed.
                 state = before if rows is self.before else (target, [target], target.position())
-                _restore_endpoint(dim, which, state)
+                dim.restore_endpoint(which, state)
 
     def do(self, scene):
         if self.added.keys() & scene.materials.keys():
@@ -576,7 +567,7 @@ class ModelBatch(Command):
         selection = scene.selection.copy()
         # History refresh also touches formerly dead holds on other dimensions.
         # This temporary snapshot lives only until publication finishes.
-        endpoints = [(dim, which, _endpoint_state(dim, which))
+        endpoints = [(dim, which, dim.endpoint_state(which))
                      for dim in scene.dimensions for which in ("a", "b")]
         if self.attribute == "topology":
             states = {g: (g.mesh, g.ext) for g in self.before}
@@ -606,7 +597,7 @@ class ModelBatch(Command):
                 registry.restore(scene)
             self._publish(scene, states, rollback=True)
             for dim, which, state in endpoints:
-                _restore_endpoint(dim, which, state)
+                dim.restore_endpoint(which, state)
             for key in self.added:
                 scene.materials.pop(key, None)
             scene.materials.update(old)
@@ -616,6 +607,7 @@ class ModelBatch(Command):
             scene.selection.clear()
             scene.selection.update(selection)
             scene.version = version
+            scene.__dict__.pop("_anchor_placements", None)
             history.undo_stack[:], history.redo_stack[:] = undo, redo
             history._base_state, history._last_state = base, last
             if self.keeps_paint:
@@ -996,6 +988,7 @@ class _LiveScene:
         """Export local paint and layer names once per live mesh, without coordinates."""
         from core.mesh import DeferredMesh
 
+        from core.layers import DEFAULT_LAYER
         layers, paints = set(), set()
 
         def add(attrs):
@@ -1021,6 +1014,14 @@ class _LiveScene:
             if cost > remaining or len(names) > 256:
                 return None
             layers.update(name for name in names if name)
+            # Inspect the indexed layer masks without materializing the mesh.
+            # Unassigned subelements still respond to Layer 0 on a named group.
+            indices = src.get("layers")
+            face_ids = src["face_attr"]
+            if ((len(src["edges"]) and (indices is None or (indices < 0).any()))
+                    or (len(face_ids) and (not faces or (face_ids < 0).any()
+                        or any(not (row or {}).get("layer") for row in faces)))):
+                layers.add(DEFAULT_LAYER)
             for attrs in faces:
                 if not add(attrs):
                     return None
@@ -1034,11 +1035,12 @@ class _LiveScene:
             if cost > remaining:
                 return None
             for face in mesh.faces:
+                if not face.attrs.get("layer"):
+                    layers.add(DEFAULT_LAYER)
                 if not add(face.attrs):
                     return None
             for edge in mesh.edges:
-                if edge.layer:
-                    layers.add(edge.layer)
+                layers.add(edge.layer or DEFAULT_LAYER)
                 if not add(edge.material):
                     return None
         return cost, list(layers), list(paints)

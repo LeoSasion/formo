@@ -659,6 +659,13 @@ impl<'a, H: Host> Batch<'a, H> {
         }
         if let Some(root) = peers.first() {
             if let Some(current) = self.patch.definitions.get(owner).cloned() {
+                // A fork shares the Rust graph but needs its own mutable table
+                // when published to a workbench. Charge that transfer as well.
+                if let Some(attrs) = current.attributes() {
+                    let local = current.local();
+                    let bytes = super::attributes::cost(attrs, local.edges, local.faces)?;
+                    super::attributes::charge(&mut self.attribute_bytes, bytes)?;
+                }
                 self.patch.definitions.insert(root.clone(), current);
             }
             if let Some(map) = self.patch.vertex_maps.get(owner).cloned() {
@@ -1147,8 +1154,10 @@ impl<'a, H: Host> Batch<'a, H> {
             };
         }
         let id = &object.id;
-        if let Some(attrs) = self.staged_mesh(id).and_then(Mesh::attributes) {
-            self.check_resource_labels(attrs)?;
+        if matches!(edit, GeometryEdit::Topology(..)) {
+            if let Some(mesh) = self.staged_mesh(id) {
+                self.check_mesh_labels(mesh)?;
+            }
         }
         let mesh = if let Some(record) = self.patch.created.iter_mut().find(|c| c.object.id == *id)
         {
@@ -1192,8 +1201,8 @@ impl<'a, H: Host> Batch<'a, H> {
                         )
                     })?,
                 };
-                if let Some(attrs) = before.attributes() {
-                    self.check_resource_labels(attrs)?;
+                if matches!(edit, GeometryEdit::Topology(..)) {
+                    self.check_mesh_labels(&before)?;
                 }
                 let mut n = before.local().vertices;
                 if matches!(edit, GeometryEdit::Height(_)) {
@@ -1245,7 +1254,8 @@ impl<'a, H: Host> Batch<'a, H> {
         )?;
         self.analysis.invalidate(id);
         self.measurements.get_mut().remove(id);
-        if let Some((handle, change)) = topology {
+        if let Some((handle, change, topics)) = topology {
+            self.patch.attribute_topics.include(topics);
             return Ok(Outcome::TopologyChanged {
                 object,
                 handle,
@@ -1261,7 +1271,21 @@ impl<'a, H: Host> Batch<'a, H> {
 
     /// Resolve resource references against this recipe's effective palette.
     /// Check the old layers too: a replacement may not evade a lock by clearing it.
-    fn check_resource_labels(&self, table: &formo_api::MeshAttributes) -> Result<()> {
+    fn check_mesh_labels(&self, mesh: &Mesh) -> Result<()> {
+        let local = mesh.local();
+        self.check_resource_labels(
+            mesh.attributes().unwrap_or(&Default::default()),
+            local.edges + local.faces,
+        )
+    }
+
+    fn check_resource_labels(&self, table: &formo_api::MeshAttributes, rows: usize) -> Result<()> {
+        if !self.can_edit_layer(None) && super::attributes::uses_default_layer(table, rows) {
+            return fail(
+                "layer",
+                "The default layer of the mesh must be visible and unlocked.",
+            );
+        }
         let mut keys = std::collections::HashSet::new();
         for key in table
             .edges
@@ -1313,15 +1337,14 @@ impl<'a, H: Host> Batch<'a, H> {
         let result = self.execute_step(step, next)?;
         if let Outcome::TopologyChanged { object, change, .. } = &result {
             let owner = object.prototype_id.as_ref().unwrap_or(&object.id);
-            if assigns {
-                if let Some(attrs) = self
+            if assigns || !self.can_edit_layer(None) {
+                if let Some(mesh) = self
                     .patch
                     .definitions
                     .get(owner)
                     .or_else(|| self.staged_mesh(owner))
-                    .and_then(Mesh::attributes)
                 {
-                    self.check_resource_labels(attrs)?;
+                    self.check_mesh_labels(mesh)?;
                 }
             }
             if self.host.context().has_dimensions && self.creation(owner).is_none() {
@@ -1385,10 +1408,13 @@ impl<'a, H: Host> Batch<'a, H> {
             } => {
                 let mut mesh = Mesh::explicit(mesh, scale, &mut Vec::new())?;
                 let local = mesh.local();
+                self.check_resource_labels(&attributes, local.edges + local.faces)?;
                 if !attributes.is_empty() {
                     let amount = super::attributes::check(&attributes, local.edges, local.faces)?;
-                    self.check_resource_labels(&attributes)?;
                     super::attributes::charge(&mut self.attribute_bytes, amount)?;
+                    self.patch
+                        .attribute_topics
+                        .include(super::attributes::Topics::between(None, &attributes));
                     mesh.set_attributes(attributes);
                 }
                 let count = local.vertices.max(local.edges).max(local.faces);

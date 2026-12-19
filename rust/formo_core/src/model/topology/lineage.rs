@@ -254,7 +254,7 @@ pub(in crate::model) fn apply(
     edit: TopologyEdit,
     scale: f64,
     (budget, attribute_bytes): (&mut usize, &mut usize),
-) -> Result<(MeshHandle, TopologyChange)> {
+) -> Result<(MeshHandle, TopologyChange, crate::model::attributes::Topics)> {
     if mesh.source().is_some() {
         return fail("curve", "Keep analytic curve sources intact.");
     }
@@ -329,9 +329,10 @@ pub(in crate::model) fn apply(
     history.extend_from_slice(&snapshot.history[snapshot.history.len() - retained..]);
     history.push(change.clone());
     updated.attach_history(Arc::new(history));
+    let topics = crate::model::attributes::Topics::between(mesh.attributes(), &attrs);
     updated.set_attributes(attrs);
     *mesh = updated;
-    Ok((current, change))
+    Ok((current, change, topics))
 }
 
 /// Compose only changes produced in this batch. File history may already

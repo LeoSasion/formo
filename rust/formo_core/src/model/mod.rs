@@ -198,6 +198,8 @@ struct LayerChange {
 
 #[derive(Clone, Debug, Default, Serialize)]
 struct Patch {
+    #[serde(skip)]
+    attribute_topics: attributes::Topics,
     /// Source ordinal to current ordinal per final owner, transaction-local.
     /// Independent of the bounded history persisted with an explicit graph.
     #[serde(skip)]

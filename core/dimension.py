@@ -96,7 +96,12 @@ class VertexAnchor:
             return False
         if roots is None:
             roots = getattr(scene, "groups", None) or ()
-        return self.chain[0] in roots
+        return self.chain[0] in roots and self.attached_path()
+
+    def attached_path(self):
+        """Every hop must still belong to the same placement tree."""
+        return len(self.chain) < 2 or all(
+            child in (parent.children or ()) for parent, child in zip(self.chain, self.chain[1:]))
 
     def last_position(self):
         """Where the vertex stood when the hold died, in world
@@ -379,6 +384,15 @@ class Dimension:
             holds = self._holds = {"a": [], "b": []}
         return holds[which]
 
+    def endpoint_state(self, which):
+        return getattr(self, "anchor_" + which), self._holds[which][:], getattr(self, "_" + which)
+
+    def restore_endpoint(self, which, state):
+        anchor, holds, point = state
+        setattr(self, "anchor_" + which, anchor)
+        self._holds[which][:] = holds
+        setattr(self, "_" + which, point)
+
     def bound_hold(self, which, scene, roots):
         """Read the oldest living hold without binding to another vertex."""
         current = getattr(self, "anchor_" + which)
@@ -389,7 +403,7 @@ class Dimension:
                 if hold.mesh is scene.loose_mesh:
                     return hold
             elif (hold.mesh is hold.chain[-1].mesh
-                  and roots.get(hold.chain[0].uid) is hold.chain[0]):
+                  and roots.get(hold.chain[0].uid) is hold.chain[0] and hold.attached_path()):
                 return hold
         return None
 
@@ -445,6 +459,9 @@ class Dimension:
         last = holds[-1] if holds else anchor
         frozen = getattr(self, "_" + which)
         if last is not None:
+            if len(last.chain) > 1 and not last.attached_path():
+                # A removed child cannot be replaced by a coincident sibling.
+                return None
             spot = last.last_position()
             if spot is not None and (spot - frozen).lengthSquared() > 1e-12:
                 found = resolve_vertex_anchor(scene, spot)

@@ -217,6 +217,12 @@ def test_late_failure_cannot_leave_a_hold_on_an_aborted_creation(document, monke
     assert failure["error"]["code"] == "commit" and not failure["events"]
     assert seen[0] is not None and document.scene.groups == [group]
     assert dim.anchor_a is None and dim.anchor_b is None and dim._holds == holds
+    monkeypatch.setattr(document.history, "_rebind_dimensions", refresh)
+    assert apply(document, [BOX])["ok"]
+    actual = document.scene.groups[-1]
+    assert actual is not seen[0].chain[0]
+    assert dim.anchor_b.chain == (actual,) and dim.anchor_b.mesh is actual.mesh
+    assert dim.anchor_b.vertex in actual.mesh.vertices
 
 
 def test_bound_wasm_command_updates_the_workbench_dimension_and_replays(request_workbench):

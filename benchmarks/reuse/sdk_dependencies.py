@@ -41,7 +41,7 @@ def run(bound):
             level = first_child([])
             leaf = first_child([level])
             one = {"root_id": b, "path": [level, leaf]}
-            branch = {"roots": [b], "definitions": [a], "layers": ["Columns"]}
+            branch = {"roots": [b], "definitions": [a], "layers": ["Columns", "Layer 0"]}
             both = dict(branch, roots=sorted([a, b]), layers=["Columns", "Layer 0"], materials=["Paint"])
             for case, targets, expected in [("leaf", [one], branch), ("assembly", [{"id": b}], branch),
                                             ("mixed", [{"id": a}, one], both)]:

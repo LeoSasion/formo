@@ -361,7 +361,7 @@ class _MaterialState:
             if cmd._end is not None:
                 for child in cmd._end[0]:
                     self._remember_placement(child)
-            keys = ("_shared", "_end", "_before")
+            keys = ("_shared", "_end", "_before", "_part_endpoints")
         elif isinstance(cmd, GroupInContextCommand):
             self._remember_placement(cmd.context)
             keys = ("_state",)
@@ -2428,7 +2428,7 @@ class RestampMaterialCommand(Command):
         self._old_material = None
         self._old_faces: Optional[list] = None   # (face, {key: old value})
         self._old_groups: Optional[list] = None  # (container, old material)
-        self._old_backs = []  # separate reverse stamps in Rust palette transactions
+        self._old_backs = []  # independent reverse stamps, captured before any writes
         self._old_target = None   # a renamed-onto entry, put back by undo
         self._meshes: Optional[list] = None      # the ones restamped
 
@@ -2448,7 +2448,7 @@ class RestampMaterialCommand(Command):
         return src is not None and "meta" in src and not src["meta"].get(table)
 
     @staticmethod
-    def _capture_targets(scene, targets, *, include_backs=False):
+    def _capture_targets(scene, targets):
         """Collect each equipped container, face and edge for a set of paint names.
 
         A shared mesh contributes faces once, while its containers can
@@ -2489,7 +2489,7 @@ class RestampMaterialCommand(Command):
                     if key not in found:
                         found.add(key)
                         cmd._meshes.append(mesh)
-                if include_backs and isinstance(back := f.attrs.get("back"), dict):
+                if isinstance(back := f.attrs.get("back"), dict):
                     key = back.get("mat")
                     cmd = targets.get(key) if isinstance(key, str) else None
                     if cmd is not None:
@@ -2523,15 +2523,12 @@ class RestampMaterialCommand(Command):
             targets = {cmd._name: cmd for cmd in commands}
             for key, cmd in targets.items():
                 cmd._old_material = scene.materials[key]
-            placed = cls._capture_targets(scene, targets, include_backs=True)
+            placed = cls._capture_targets(scene, targets)
         for cmd in reversed(commands) if undo else commands:
             if undo:
                 cmd._restore_paint(scene)
             else:
-                cmd._put_paint(scene, cmd._new.face_attrs())
-            for face, back in cmd._old_backs:
-                # Don't mutate a shared back recipe or lose local UV/finish data.
-                face.attrs["back"] = back if undo else dict(back, color=cmd._new.color)
+                cmd._put_paint(scene, cmd._new.face_attrs(), color_only=True)
             # Each changed mesh still receives its serial increment. The
             # hierarchy needs to be marked dirty only once for this batch.
             cmd._count_meshes(scene, placed)
@@ -2562,18 +2559,20 @@ class RestampMaterialCommand(Command):
         self._count_meshes(scene, placed)
         scene.version += 1
 
-    def _put_paint(self, scene, stamp):
+    def _put_paint(self, scene, stamp, *, color_only=False):
         if self._new.name != self._name:
             scene.materials.pop(self._name, None)
         scene.materials[self._new.name] = self._new
         for f, _old in self._old_faces:
-            for k in self._KEYS:
-                if k == "texture" and self._preserve_texture:
-                    continue
-                if k in stamp:
-                    f.attrs[k] = stamp[k]
-                else:
-                    f.attrs.pop(k, None)
+            self._stamp_side(f.attrs, stamp)
+        for f, old in self._old_backs:
+            # Shared reverse dictionaries and local texture mapping must survive undo.
+            back = old.copy()
+            if color_only:
+                back["color"] = self._new.color
+            else:
+                self._stamp_side(back, stamp)
+            f.attrs["back"] = back
         if self._preserve_texture:
             stamp.pop("texture", None)
         for g, old in self._old_groups or ():
@@ -2586,6 +2585,15 @@ class RestampMaterialCommand(Command):
         self._restore_paint(scene)
         self._count_meshes(scene)
         scene.version += 1
+
+    def _stamp_side(self, attrs, stamp):
+        for key in self._KEYS:
+            if key == "texture" and self._preserve_texture:
+                continue
+            if key in stamp:
+                attrs[key] = stamp[key]
+            else:
+                attrs.pop(key, None)
 
     def _restore_paint(self, scene):
         if self._new.name != self._name:
@@ -2603,6 +2611,8 @@ class RestampMaterialCommand(Command):
                     f.attrs.pop(k, None)
                 else:
                     f.attrs[k] = old[k]
+        for f, back in self._old_backs:
+            f.attrs["back"] = back
         for g, old in self._old_groups or []:
             g.material = old
 
@@ -2662,6 +2672,9 @@ class EditTexturedMaterialCommand(RestampMaterialCommand):
         for f, before in self._old_faces:
             if before.get("texture"):
                 f.attrs["texture"] = self.edited(before["texture"])
+        for f, before in self._old_backs:
+            if before.get("texture"):
+                f.attrs["back"] = dict(before, texture=self.edited(before["texture"]))
         for g, before in self._old_groups or []:
             if isinstance(before, dict) and before.get("texture"):
                 g.material = {**before,
@@ -2672,16 +2685,7 @@ class EditTexturedMaterialCommand(RestampMaterialCommand):
     def undo(self, scene) -> None:
         if self._old_faces is None:
             return
-        # The name never changes: the restamp's undo, without its renaming.
-        scene.materials[self._name] = self._old_material
-        for f, old in self._old_faces:
-            for k in self._KEYS:
-                if old.get(k) is None:
-                    f.attrs.pop(k, None)
-                else:
-                    f.attrs[k] = old[k]
-        for g, old in self._old_groups or []:
-            g.material = old
+        self._restore_paint(scene)
         self._count_meshes(scene)
         scene.version += 1
 
@@ -5708,6 +5712,7 @@ class ReshareDefinitionCommand(Command):
         self._before = None
         self._end = None
         self._shared = []
+        self._part_endpoints = []
 
     def _replay(self, scene, step, commands) -> None:
         """Run ``step`` on each command where it was executed: its mesh and
@@ -5728,12 +5733,13 @@ class ReshareDefinitionCommand(Command):
             scene.mesh, scene.edit_group = mesh0, ctx0
 
     def _close(self, scene) -> None:
-        from core.component_parts import share_parts
+        from core.component_parts import share_parts, transfer_dimensions
         moved = self.parts.changed()
         scene.share_back(self.group, self.proto, self.xform, self.edited)
         self.parts.settle()
         self._shared = (share_parts(scene.groups, self.group, self.proto)
                         if moved else [])
+        self._part_endpoints = transfer_dimensions(scene, self.parts, self._shared)
 
     def do(self, scene) -> None:
         from PySide6.QtGui import QMatrix4x4
@@ -5756,6 +5762,9 @@ class ReshareDefinitionCommand(Command):
         from PySide6.QtGui import QMatrix4x4
         for sib, old in reversed(self._shared):
             sib.children = old
+        for dim, which, before in self._part_endpoints:
+            dim.restore_endpoint(which, before)
+        self._part_endpoints = []
         self._shared = []
         g = self.group
         self.parts.to_world(*self._end)

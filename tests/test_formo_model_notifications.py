@@ -171,7 +171,7 @@ def test_deferred_waits_are_bounded_and_do_not_block_workbench_edits(request_wor
     grant = web(control, {"action": "start"}, **desktop)
     endpoint = "/api/workbench-mcp"
     headers = {"Authorization": "Bearer " + grant["token"], "Content-Type": "application/json"}
-    seen = {key: state[key] for key in ("document_id", "revision")}
+    seen = web(endpoint, {"tool": "revision_head"}, **headers)
 
     def wait(observer, head=seen):
         data = json.dumps({"tool": "wait_revision", "seen": head, "observer": observer}).encode()
@@ -208,7 +208,16 @@ def test_deferred_waits_are_bounded_and_do_not_block_workbench_edits(request_wor
         current = dict(seen, revision=changed["revision"])
         with wait(18, current) as idle:
             assert idle.read() == b"0"
-        with wait(19, current) as revoked:
+        # A full enter/leave between two waits must not resurrect the old subscription.
+        uid, = changed["events"][0]["changes"]["created"]
+        web(path + "/command", {"op": "enter_group", "id": uid}, **desktop)
+        web(path + "/command", {"op": "leave_group"}, **desktop)
+        with pytest.raises(HTTPError, match="404") as stale:
+            wait(19, current)
+        stale.value.close()
+        fresh = web(endpoint, {"tool": "revision_head"}, **headers)
+        assert fresh["scope"] != current["scope"]
+        with wait(20, fresh) as revoked:
             web(control, {"action": "stop"}, **desktop)
             assert revoked.read() == b"2"
     finally:
@@ -219,12 +228,13 @@ def test_revision_wait_does_not_renew_or_follow_a_replaced_grant():
     from scripts.workbench_mcp import Bridges
 
     bridges = Bridges()
-    doc = SimpleNamespace(scene=SimpleNamespace(document_id="doc", edit_group=None), revision="doc-1")
+    doc = SimpleNamespace(scene=SimpleNamespace(document_id="doc", edit_group=None),
+                          revision="doc-1", observer_scope=0)
     sessions = {"session": doc}
     grant = bridges.control("session", doc, {"action": "start"})
     binding = bridges.sessions["session"]
     heartbeat = binding.last_seen
-    args = {"observer": 7, "seen": {"document_id": "doc", "revision": "doc-1"}}
+    args = {"observer": 7, "seen": bridges.call(sessions, grant["token"], {"tool": "revision_head"})}
     wait = bridges.wait_revision(sessions, grant["token"], args)
     assert bridges._revision_hint(sessions, wait) is None
     assert binding.last_seen == heartbeat

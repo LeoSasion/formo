@@ -62,11 +62,15 @@ impl Keys {
 
     pub(in crate::model) fn attributes(&mut self, mesh: &crate::model::Mesh) -> Result<()> {
         let Some(table) = mesh.attributes() else {
-            return Ok(());
+            return self.layer(DEFAULT_LAYER);
         };
         // Tables belong to the document or the staged patch throughout this read.
         if !self.meshes.insert(std::ptr::from_ref(table) as usize) {
             return Ok(());
+        }
+        let local = mesh.local();
+        if crate::model::attributes::uses_default_layer(table, local.edges + local.faces) {
+            self.layer(DEFAULT_LAYER)?;
         }
         self.budget.rows = self
             .budget

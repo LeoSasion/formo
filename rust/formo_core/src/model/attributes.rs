@@ -6,6 +6,67 @@ use formo_api::{EdgeAttributes, FaceAttributes, Failure, MeshAttributes, DEFAULT
 
 pub(super) const BUDGET: usize = 2 * 1024 * 1024;
 
+/// Record assignment changes separately from changes to the palette or layer table.
+/// Compare sparse keys without copying names or expanding shared placements.
+#[derive(Default, Debug, Clone, Copy)]
+pub(super) struct Topics {
+    pub materials: bool,
+    pub layers: bool,
+}
+
+impl Topics {
+    pub(super) fn between(before: Option<&MeshAttributes>, after: &MeshAttributes) -> Self {
+        let empty = MeshAttributes::default();
+        let before = before.unwrap_or(&empty);
+        fn edge_paint(a: &MeshAttributes) -> impl Iterator<Item = (usize, &str)> {
+            a.edges
+                .iter()
+                .filter_map(|v| Some((v.edge, v.material.as_deref()?)))
+        }
+        fn face_paint(
+            a: &MeshAttributes,
+        ) -> impl Iterator<Item = (usize, Option<&str>, Option<&str>, bool)> {
+            a.faces
+                .iter()
+                .filter(|v| v.material.is_some() || v.back_material.is_some() || v.double_sided)
+                .map(|v| {
+                    (
+                        v.face,
+                        v.material.as_deref(),
+                        v.back_material.as_deref(),
+                        v.double_sided,
+                    )
+                })
+        }
+        fn layers(a: &MeshAttributes) -> impl Iterator<Item = (bool, usize, &str)> {
+            a.edges
+                .iter()
+                .filter_map(|v| Some((false, v.edge, v.layer.as_deref()?)))
+                .chain(
+                    a.faces
+                        .iter()
+                        .filter_map(|v| Some((true, v.face, v.layer.as_deref()?))),
+                )
+        }
+        Self {
+            materials: edge_paint(before).ne(edge_paint(after))
+                || face_paint(before).ne(face_paint(after)),
+            layers: layers(before).ne(layers(after)),
+        }
+    }
+
+    pub(super) fn include(&mut self, other: Self) {
+        self.materials |= other.materials;
+        self.layers |= other.layers;
+    }
+}
+
+pub(super) fn uses_default_layer(table: &MeshAttributes, rows: usize) -> bool {
+    table.edges.len() + table.faces.len() < rows
+        || table.edges.iter().any(|e| e.layer.is_none())
+        || table.faces.iter().any(|f| f.layer.is_none())
+}
+
 fn invalid() -> Failure {
     Failure::new(
         "attributes",

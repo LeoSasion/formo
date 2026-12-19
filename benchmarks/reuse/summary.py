@@ -40,6 +40,9 @@ def tsv(dest, headers, rows):
 def fastest(row):
     samples = row["samples"]
     assert len(samples) == 9, row["case"]
+    value = row.get("values")
+    if isinstance(value, dict) and value.get("rejected"):
+        return None, None, 0
     valid = [(v["ns"], i + 1) for i, v in enumerate(samples)
              if v["stable"] and isinstance(v["ns"], int) and v["ns"] > 0]
     return (*min(valid, default=(None, None)), len(valid))
@@ -48,7 +51,7 @@ def fastest(row):
 def index(folder, dest):
     table = []
     for path in sorted(folder.rglob("*.jsonl")):
-        if "excluded" in path.relative_to(folder).parts:
+        if "excluded" in path.relative_to(folder).parts or path.name.startswith("probe-"):
             continue
         for r in jsonl(path):
             if "samples" not in r:
@@ -56,7 +59,7 @@ def index(folder, dest):
             ns, at, valid = fastest(r)
             rss = r.get("after") or {}
             value = r["values"]
-            error = (value.get("error") or value.get("failure")) if isinstance(value, dict) else None
+            error = (value.get("error") or value.get("failure") or value.get("rejected")) if isinstance(value, dict) else None
             series = path.relative_to(folder).with_suffix("").as_posix()
             table.append([series, r.get("version"), r["case"], r["calls"], valid, at, ns,
                           rss.get("rss"), rss.get("peak_rss"), error])

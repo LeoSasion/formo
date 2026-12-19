@@ -47,7 +47,7 @@ def test_palette_layer_and_placement_refresh_independently(request, bound):
                       watch({"ref": "side"}))
         a, b = made["events"][0]["changes"]["created"]
         first = cursor
-        keys = {"roots": [b], "definitions": [a], "layers": ["东侧"], "materials": ["砖红"]}
+        keys = {"roots": [b], "definitions": [a], "layers": ["Layer 0", "东侧"], "materials": ["砖红"]}
         step = watch({"id": b})
         original = call(body=recipe("query", [step], first))
         assert original["results"] == [made["results"][-1]] == [{"kind": "dependencies", "affected": keys}]

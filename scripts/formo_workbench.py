@@ -883,6 +883,7 @@ class Document(GroupEditMixin):
         self.history = WorkbenchHistory(self.scene)
         self.name = name
         self.api_generation = 0
+        self.observer_scope = 0
         self.model_journal = _native.require().ModelJournal()
         self._loose_projection = {}
         self._translation_shape = None
@@ -961,6 +962,15 @@ class Document(GroupEditMixin):
         return slot if type(slot) is int and slot in (0, 2, 3) else None
 
     # The same context transitions as Qt, without viewport notifications.
+    def begin_group_edit(self, group):
+        previous = self.scene.edit_group
+        try:
+            super().begin_group_edit(group)
+        finally:
+            # Invalidate waits even if the client misses the entire edit session.
+            if previous is None and self.scene.edit_group is not None:
+                self.observer_scope += 1
+
     def _leave_group_edit(self, todos, notify=True):
         super()._leave_group_edit(todos, notify)
         # Leaving an unchanged component does not execute a reshare command.

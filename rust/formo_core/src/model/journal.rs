@@ -90,10 +90,12 @@ impl super::Patch {
             .iter()
             .any(|d| d.geometry || d.membership);
         let mut placements = !self.created.is_empty() || !self.forks.links.is_empty();
-        let mut materials = !self.materials.is_empty()
+        let mut materials = self.attribute_topics.materials
+            || !self.materials.is_empty()
             || !self.colors.is_empty()
             || self.created.iter().any(|c| c.object.material.is_some());
-        let mut layers = !self.layers.is_empty()
+        let mut layers = self.attribute_topics.layers
+            || !self.layers.is_empty()
             || !self.layer_changes.is_empty()
             || self.active_layer.is_some()
             || self.created.iter().any(|c| c.object.layer.is_some());
