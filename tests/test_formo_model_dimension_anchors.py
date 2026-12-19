@@ -274,3 +274,41 @@ def test_successor_keeps_its_map_when_the_previous_owner_changes_again(document)
     assert successor.mesh is third.mesh and successor.mesh is not owner.mesh
     assert len(owner.mesh.vertices) == 10 and len(successor.mesh.vertices) == 9
     assert successor.mesh.vertices.index(dim.anchor_a.vertex) == source_index + 1
+
+
+def test_current_transfer_outlives_the_persisted_64_edit_limit(document):
+    assert apply(document, [BOX])["ok"]
+    group, = document.scene.groups
+    dim = _dimension(document, group)
+    target = {"id": group.uid}
+    handle, _ = graph(document, target)
+    source = group.mesh.vertices.index(dim.anchor_a.vertex)
+    steps = [edit(target, split(0), handle)]
+    for _ in range(64):
+        latest = results(document, steps, "preview")[-1]["handle"]
+        steps.append(edit(target, {"kind": "reverse_faces", "faces": [0]}, latest))
+    steps.append(resolve(target, handle, ("vertex", source)))
+    saved = _run(document, steps, group, dim)
+    assert matches(saved[-1]) == [("stale", [])]
+    assert group.mesh.vertices.index(dim.anchor_a.vertex) == source + 1
+
+
+@pytest.mark.parametrize("action", ["apply", "undo"])
+def test_pose_rollback_restores_cached_coordinates_before_getters(document, action, monkeypatch):
+    assert apply(document, [BOX])["ok"]
+    group, = document.scene.groups
+    dim = _dimension(document, group)
+    steps = [{"op": "translate", "target": {"id": group.uid}, "delta": [5000, 0, 0]}]
+    if action == "undo":
+        assert apply(document, steps)["ok"]
+        steps = []
+    _assert_endpoints(dim, group, 0 if action == "apply" else 5)
+    frozen = dim._a, dim._b
+
+    def read_then_fail():
+        dim.value()
+        raise ValueError("Reading a new pose before rollback")
+
+    monkeypatch.setattr(document.history, "_rebind_dimensions", read_then_fail)
+    assert not apply(document, steps, action=action)["ok"]
+    assert (dim._a, dim._b) == frozen

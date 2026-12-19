@@ -377,6 +377,20 @@ class Dimension:
             holds = self._holds = {"a": [], "b": []}
         return holds[which]
 
+    def bound_hold(self, which, scene, roots):
+        """Read the oldest living hold without binding to another vertex."""
+        current = getattr(self, "anchor_" + which)
+        for hold in (*self._holds[which], current):
+            if hold is None or not hold.alive():
+                continue
+            if not hold.chain:
+                if hold.mesh is scene.loose_mesh:
+                    return hold
+            elif (hold.mesh is hold.chain[-1].mesh
+                  and roots.get(hold.chain[0].uid) is hold.chain[0]):
+                return hold
+        return None
+
     def _live(self, which: str) -> QVector3D:
         holds = self._holds_of(which)
         anchor = getattr(self, "anchor_" + which)

@@ -977,12 +977,12 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
         payload["ifc_project"] = dict(scene.ifc_project)
     groups = getattr(scene, "groups", None)
     kept = getattr(scene, "kept_components", None)
+    proto_index: dict = {}
     if groups or kept:
         # Component prototypes: each shared instance mesh is written ONCE —
         # including the ones only NESTED placements reference, which is what
         # keeps a component's internal repetition (the hedge: 9600 faces
         # placed 48 times) from being written out 48 times over.
-        proto_index: dict = {}
         protos: list = []
         histories = {}
 
@@ -1132,15 +1132,8 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
         payload["sheet_folders"] = [f.to_dict() for f in sheet_folders]
     dims = getattr(scene, "dimensions", None)
     if dims:
-        payload["dimensions"] = [
-            {"a": [d.a.x(), d.a.y(), d.a.z()],
-             "b": [d.b.x(), d.b.y(), d.b.z()],
-             "offset": [d.offset.x(), d.offset.y(), d.offset.z()],
-             **({"axis": d.axis} if getattr(d, "axis", None) else {}),
-             **({"layer": d.layer} if getattr(d, "layer", None) else {}),
-             **({"text": d.text} if getattr(d, "text", None) else {})}
-            for d in dims
-        ]
+        from formats.igz_dimensions import DimensionBindings
+        payload["dimensions"] = DimensionBindings(scene, proto_index).write_all(dims)
     mats = getattr(scene, "materials", None)
     if mats:
         payload["materials"] = [m.to_dict() for m in mats.values()]
@@ -2292,6 +2285,7 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
     # are identical entry for entry, so an entry equal to one already read
     # is dropped; two dimensions that differ in anything both stay.
     seen_dims: set = set()
+    bindings = None
     for raw in payload.get("dimensions", []):
         key = json.dumps(raw, sort_keys=True, default=str)
         if key in seen_dims:
@@ -2301,7 +2295,10 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
             QVector3D(*raw["a"]), QVector3D(*raw["b"]),
             QVector3D(*raw["offset"]), layer=raw.get("layer") or None,
             text=raw.get("text") or None, axis=raw.get("axis") or None)
-        dim.bind(scene)         # the vertex at that spot is the one snapped to
+        if bindings is None:
+            from formats.igz_dimensions import DimensionBindings
+            bindings = DimensionBindings(scene, {id(m): i for i, m in enumerate(proto_meshes)})
+        bindings.bind(dim, raw)
         scene.dimensions.append(dim)
 
     # A document from before the ends could be chosen drew oblique ticks:
@@ -2433,6 +2430,9 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
         _release_in_steps(data, lambda: tick(0.98, "Finishing…"))
     data = payload = None
     scene.version += 1
+    if bindings is not None:
+        for dim in bindings.legacy:
+            dim._legacy_dimension_version = scene.version
 
 
 _matrix_rows = itemgetter(0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15)

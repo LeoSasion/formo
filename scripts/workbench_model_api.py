@@ -679,19 +679,9 @@ class _LiveScene:
             self._endpoints = {}
             for dim in self.scene.dimensions:
                 for which in ("a", "b"):
-                    current = getattr(dim, "anchor_" + which)
-                    for hold in (*dim._holds[which], current):
-                        if hold is None or not hold.alive():
-                            continue
-                        if not hold.chain:
-                            if hold.mesh is self.scene.loose_mesh:
-                                break
-                            continue
-                        root = hold.chain[0]
-                        if hold.mesh is hold.chain[-1].mesh and self.index.get(root.uid) is root:
-                            if len(hold.chain) == 1:
-                                self._endpoints.setdefault(hold.chain[0], []).append((dim, which, hold))
-                            break
+                    hold = dim.bound_hold(which, self.scene, self.index)
+                    if hold is not None and len(hold.chain) == 1:
+                        self._endpoints.setdefault(hold.chain[0], []).append((dim, which, hold))
         return self._endpoints
 
     @staticmethod
