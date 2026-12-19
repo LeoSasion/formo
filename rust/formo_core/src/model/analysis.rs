@@ -46,6 +46,9 @@ pub(super) struct Surface {
     holed: HashMap<u32, HoledFace>,
     topology: OnceLock<Topology>,
     picking: OnceLock<Arc<picking::Index>>,
+    // Same scope and lifetime as the verified orientation-specific projection.
+    // No world offset, document identifier, or caller-selected handle is cached.
+    features: OnceLock<Arc<features::MeshFeatures>>,
     bounds: OnceLock<Aabb>,
     work: usize,
     cylinder: Option<Cylinder>,
@@ -86,6 +89,7 @@ impl Surface {
             holed,
             topology: OnceLock::new(),
             picking: OnceLock::new(),
+            features: OnceLock::new(),
             cylinder,
         }
     }
@@ -106,6 +110,7 @@ impl Surface {
         // A new orientation may have been cloned from a previously queried one.
         self.bounds.take();
         self.picking.take();
+        self.features.take();
         let delta = orientation.relative_to(self.orientation);
         if delta.mirrored {
             // Sculta reflects analytic surfaces and reverses the face rings
@@ -409,10 +414,14 @@ impl Located {
     }
 
     pub fn feature_report(&self) -> Result<formo_api::FeatureReport> {
-        let report = features::extract_features(self.face_mesh()?);
+        let mesh = self.face_mesh()?;
+        let report = self
+            .data
+            .features
+            .get_or_init(|| Arc::new(features::extract_features(mesh)));
         let planes = report
             .planes
-            .into_iter()
+            .iter()
             .take(16)
             .map(|item| formo_api::PlaneEstimate {
                 normal: item.normal,
@@ -423,10 +432,10 @@ impl Located {
             .collect();
         let cylinders = report
             .cylinders
-            .into_iter()
+            .iter()
             .take(32)
             .map(|item| CylinderEstimate {
-                kind: item.kind,
+                kind: item.kind.clone(),
                 axis: item.axis,
                 center: (Vec3::from_array(item.center) + self.offset).to_array(),
                 radius_m: item.radius,
@@ -436,7 +445,7 @@ impl Located {
             })
             .collect();
         let sampled_thickness = if self.data.topology().volume_m3.is_some() {
-            report.wall_thickness.map(|v| ThicknessEstimate {
+            report.wall_thickness.as_ref().map(|v| ThicknessEstimate {
                 min_m: v.min,
                 samples: v.samples,
             })
