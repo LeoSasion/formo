@@ -64,8 +64,13 @@ impl Execution<'_> {
                     .results
                     .iter()
                     .map(|result| match result {
-                        formo_api::Outcome::Meshes { definitions, .. } => {
+                        formo_api::Outcome::Meshes {
+                            definitions,
+                            attributes,
+                            ..
+                        } => {
                             definitions.iter().map(graph_work).sum::<usize>()
+                                + attributes.iter().map(attribute_work).sum::<usize>()
                         }
                         _ => 0,
                     })
@@ -85,6 +90,13 @@ impl Execution<'_> {
 fn graph_work(mesh: &formo_api::MeshTopology) -> usize {
     let corners = mesh.faces.iter().flatten().map(Vec::len).sum::<usize>();
     mesh.points.len().max(corners.div_ceil(3))
+}
+
+// Named rows are decoded from the JSON header, then grouped by layer
+// and by front/back material. Count the actual returned rows once per
+// definition, with the same per-call ceiling and shared total as geometry.
+fn attribute_work(table: &formo_api::MeshAttributes) -> usize {
+    (table.edges.len() + table.faces.len()) * 8
 }
 
 fn read_fuel(work: usize, remaining: u64) -> u64 {
@@ -307,6 +319,12 @@ mod tests {
         assert_eq!(read_fuel(graph_work(&sheet), cap), 54258944);
         sheet.faces.clear();
         assert_eq!(graph_work(&sheet), 3249);
+        let mut attrs = formo_api::MeshAttributes::default();
+        assert_eq!(attribute_work(&attrs), 0);
+        attrs.edges.push(Default::default());
+        attrs.faces.push(Default::default());
+        assert_eq!(attribute_work(&attrs), 16);
+        assert_eq!(read_fuel(attribute_work(&attrs), 500), 500);
     }
 
     fn spec() -> CommandSpec {
