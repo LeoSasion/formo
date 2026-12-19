@@ -11,6 +11,8 @@ from tests.test_formo_model_component_topology import setup, change, definition,
 from tests.test_formo_model_edges import CYLINDER, HOLES
 from tests.test_formo_model_linework import as_json, EXAMPLES
 from tests.test_formo_model_members import FILE, PAIR, tower  # noqa: F401
+from tests.test_formo_model_menu import menu
+from tests.test_formo_model_object_state import edit as flag_edit, select
 from tests.test_formo_model_observers import NAME, info
 from tests.test_formo_model_place_assembly import single
 from tests.test_formo_model_spatial import check, invocation
@@ -45,14 +47,75 @@ def same_estimates(actual, expected):
         assert actual == expected
 
 
-def affected(reply, *rows):
-    assert reply["ok"] and len(reply["events"]) == 1, reply.get("error")
-    changes = reply["events"][0]["changes"]
+def check_keys(changes, *rows):
     assert changes["definitions"] == [
         {"prototype_id": uid, "geometry": "g" in flags, "membership": "m" in flags,
          "placement": "p" in flags} for uid, flags in sorted(rows)]
     assert ("definitions" in changes["topics"]) == any("g" in f or "m" in f for _, f in rows)
+
+
+def affected(reply, *rows):
+    assert reply["ok"] and len(reply["events"]) == 1, reply.get("error")
+    changes = reply["events"][0]["changes"]
+    check_keys(changes, *rows)
     return changes
+
+
+def test_menu_attribute_and_flag_events_keep_the_unselected_first_owner(document):
+    made = apply(document, [*PROFILE, {"op": "define_layer", "name": "Plan"},
+                            {"op": "define_material", "name": "Red", "rgb": [255, 0, 0]}])
+    a, b, c = made["events"][0]["changes"]["created"]
+    menu(document, op="object_rename", id=c, name="East")
+    menu(document, op="object_layer", ids=[b, c], layer="Plan")
+    menu(document, op="apply_material", ids=[b], material="Red")
+    menu(document, op="object_hide", ids=[c])
+    menu(document, op="undo")
+    menu(document, op="redo")
+    query = {"op": "changes_since", "since": made["revision"],
+             "filter": {"definitions": [a], "origins": ["menu"]}}
+    page, = check(document, query)
+    assert page["next"] == document.revision and not page["more"]
+    assert [e["action"] for e in page["items"]] == ["apply"] * 4 + ["undo", "redo"]
+    for event, ids in zip(page["items"], [[c], [b, c], [b], [c], [c], [c]], strict=True):
+        check_keys(event["changes"], (a, "p"))
+        assert event["changes"]["updated"] == ids
+    assert not check(document, dict(query, filter={"definitions": [b, c]}))[0]["items"]
+
+
+def test_projected_flags_skip_unsupported_component_poses_and_containers(document):
+    from core.group import Group
+
+    made = apply(document, PROFILE)
+    _, scaled, parent = document.scene.groups
+    scaled.xform.scale(1., 2., 3.)
+    parent.adopt([Group()])
+    ids = [scaled.uid, parent.uid]
+    menu(document, op="object_hide", ids=ids)
+    assert apply(document, [flag_edit(select(2, hidden=True), "hidden", False)])["ok"]
+    page, = check(document, {"op": "changes_since", "since": made["revision"]})
+    assert [e["changes"]["updated"] for e in page["items"]] == [ids, ids]
+    assert all("definitions" not in e["changes"] for e in page["items"])
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_filtered_flag_projection_preserves_family_in_observer_replay(request, bound):
+    flags, env = bound_flags(request, bound)
+    with connect(*flags, "--plugin", info(), env=env) as call:
+        base = call(body=recipe("query"))["revision"]
+        made = call(body=recipe("apply", PROFILE, base))
+        ids = made["events"][0]["changes"]["created"]
+        step = flag_edit(select(3, layer="Layer 0"), "locked")
+        cursor = made["revision"]
+        events = []
+        for action in ("apply", "undo", "redo"):
+            result = call(body=recipe(action, [step] if action == "apply" else [], cursor))
+            assert affected(result, (ids[0], "p"))["updated"] == ids
+            events.extend(result["events"])
+            cursor = result["revision"]
+        query = {"since": made["revision"], "filter": {"definitions": ids[:1]}}
+        page = call(NAME, {"action": "query", "arguments": query})
+        assert page["results"] == [{"kind": "changes", "items": events, "next": cursor, "more": False}]
+        assert page["plugin"]["data"]["transactions"] == 3
 
 
 @pytest.mark.parametrize("bound", [False, True])

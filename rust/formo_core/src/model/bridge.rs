@@ -41,7 +41,8 @@ type Pose = ([f64; 3], u16, bool, Option<formo_api::Frame>);
 // Ownership, explicit hidden flag, explicit lock. Do not fold in the
 // current layer: its state can change while this recipe is being planned.
 type PlacementState = (bool, bool, bool);
-type LayerRow = (String, Option<String>, PlacementState);
+type LayerRow = (String, Option<String>, PlacementState, Option<String>);
+type MenuAttribute = (String, String, Option<String>, Option<String>);
 type FlagEdit = (&'static str, bool);
 type Row = (
     String,
@@ -53,6 +54,10 @@ type Row = (
     Option<Pose>,
     usize,
 );
+
+fn flag_row((id, layer, state, owner): LayerRow) -> Row {
+    (id, String::new(), layer, None, state, owner, None, 0)
+}
 
 fn full_object(
     (id, name, layer, material, (editable, hidden, locked), prototype_id, pose, child_count): Row,
@@ -151,6 +156,16 @@ impl MenuTurn {
 pub(super) struct LiveGroup<'py>(Bound<'py, PyAny>);
 
 impl super::hierarchy::Node for LiveGroup<'_> {
+    fn labels(&self) -> Result<(Option<String>, Option<String>)> {
+        let paint = self.0.getattr("material").map_err(|_| invalid_scene())?;
+        let material = if paint.is_none() {
+            None
+        } else {
+            read(paint.call_method1("get", ("mat",)))?
+        };
+        Ok((read(self.0.getattr("layer"))?, material))
+    }
+
     fn uid(&self) -> Result<std::borrow::Cow<'_, str>> {
         self.0
             .getattr("uid")
@@ -200,18 +215,13 @@ impl super::hierarchy::Node for LiveGroup<'_> {
         world: super::hierarchy::Pose,
     ) -> Result<formo_api::Child> {
         let group = &self.0;
-        let paint = group.getattr("material").map_err(|_| invalid_scene())?;
-        let material = if paint.is_none() {
-            None
-        } else {
-            read(paint.call_method1("get", ("mat",)))?
-        };
+        let (layer, material) = self.labels()?;
         Ok(formo_api::Child {
             id: self.uid()?.into_owned(),
             name: read(group.getattr("name"))?,
             component: read(group.call_method0("is_component"))?,
             child_count: self.count()?,
-            layer: read(group.getattr("layer"))?,
+            layer,
             material,
             hidden: read(group.getattr("hidden"))?,
             locked: read(group.getattr("locked"))?,
@@ -271,7 +281,7 @@ impl<'py> Live<'py> {
     fn layer_rows(&self, start: usize, end: usize) -> Result<Vec<LayerRow>> {
         let rows: Vec<LayerRow> = self
             .scene
-            .call_method1("layer_candidates", (start, end))
+            .call_method1("layer_candidates", (start, end, self.flag_edit.is_some()))
             .and_then(|v| v.extract())
             .map_err(|_| invalid_scene())?;
         if rows.len() != end - start {
@@ -771,6 +781,42 @@ impl<'py> Host for Live<'py> {
         Ok(())
     }
 
+    fn mesh_dependencies(
+        &self,
+        group: &LiveGroup<'py>,
+        keys: &mut super::batch::dependencies::Keys,
+    ) -> Result<()> {
+        let mesh = group.0.getattr("mesh").map_err(|_| invalid_scene())?;
+        // The live group tree owns all these meshes for the entire plan.
+        if !keys.meshes.insert(mesh.as_ptr() as usize) {
+            return Ok(());
+        }
+        type Labels = (usize, Vec<String>, Vec<String>);
+        let labels: Option<Labels> = self
+            .scene
+            .call_method1(
+                pyo3::intern!(self.scene.py(), "mesh_dependency_labels"),
+                (mesh, keys.budget.rows),
+            )
+            .and_then(|r| r.extract())
+            .map_err(|_| invalid_scene())?;
+        let Some((used, layers, materials)) = labels else {
+            return super::fail("limit", "Select fewer mesh resource tags.");
+        };
+        keys.budget.rows = keys
+            .budget
+            .rows
+            .checked_sub(used)
+            .ok_or_else(invalid_scene)?;
+        for name in layers {
+            keys.layer(&name)?;
+        }
+        for name in materials {
+            keys.material(&name)?;
+        }
+        Ok(())
+    }
+
     fn member_source(&self, group: &LiveGroup<'py>) -> Result<super::hierarchy::MemberSource> {
         // This small internal row has a fixed shape on every placement.
         let item: Option<(String, Option<String>)> = self
@@ -948,11 +994,11 @@ impl<'py> Host for Live<'py> {
                 }
             )
         {
-            // The single flag response is always projected back to that
-            // attribute, including clears which were already false.
+            // Only the flag is written back. Retain the family key for
+            // committed events since these rows bypass a full object read.
             for start in (0..count).step_by(BLOCK) {
-                for (id, layer, state) in self.layer_rows(start, count.min(start + BLOCK))? {
-                    let item = full_object((id, String::new(), layer, None, state, None, None, 0));
+                for row in self.layer_rows(start, count.min(start + BLOCK))? {
+                    let item = full_object(flag_row(row));
                     visit((&item).into())?;
                 }
             }
@@ -1004,9 +1050,7 @@ impl<'py> Host for Live<'py> {
                 // state. Only ID, layer and intrinsic restrictions cross.
                 self.layer_rows(start, end)?
                     .into_iter()
-                    .map(|(id, layer, allowed)| {
-                        (id, String::new(), layer, None, allowed, None, None, 0)
-                    })
+                    .map(flag_row)
                     .collect()
             } else {
                 self.scene
@@ -1407,14 +1451,14 @@ pub(crate) fn model_layer(
 #[pyo3(signature = (scene, rows, layer=None, names=None, material=None))]
 pub(crate) fn model_edit_groups(
     scene: Bound<'_, PyAny>,
-    rows: Vec<(String, String, Option<String>)>,
+    rows: Vec<MenuAttribute>,
     layer: Option<String>,
     names: Option<Vec<String>>,
     material: Option<String>,
 ) -> PyResult<bool> {
     use formo_api::{ObjectEdit, Step, MAX_OBJECT_EDITS};
 
-    if rows.len() > MAX_OBJECT_EDITS || rows.iter().any(|(id, _, _)| !super::batch::valid_id(id)) {
+    if rows.len() > MAX_OBJECT_EDITS || rows.iter().any(|r| !super::batch::valid_id(&r.0)) {
         return Ok(false);
     }
     let edit = match (layer, names, material) {
@@ -1437,10 +1481,9 @@ pub(crate) fn model_edit_groups(
         }
     };
     let mut live = Live::new(scene)?;
-    let targets = live.select(
-        rows.into_iter()
-            .map(|(id, name, layer)| (id, name, layer, None, (true, false, false), None, None, 0)),
-    );
+    let targets = live.select(rows.into_iter().map(|(id, name, layer, owner)| {
+        (id, name, layer, None, (true, false, false), owner, None, 0)
+    }));
     menu(
         live,
         Action::Apply,
@@ -1460,7 +1503,7 @@ pub(crate) fn model_group_state(
 ) -> PyResult<bool> {
     use formo_api::{ObjectEdit, Step, MAX_OBJECT_EDITS};
 
-    if rows.len() > MAX_OBJECT_EDITS || rows.iter().any(|(id, _, _)| !super::batch::valid_id(id)) {
+    if rows.len() > MAX_OBJECT_EDITS || rows.iter().any(|r| !super::batch::valid_id(&r.0)) {
         return Ok(false);
     }
     let edit = match (hidden, locked) {
@@ -1473,10 +1516,7 @@ pub(crate) fn model_group_state(
         }
     };
     let mut live = Live::new(scene)?;
-    let targets = live.select(
-        rows.into_iter()
-            .map(|(id, layer, state)| (id, String::new(), layer, None, state, None, None, 0)),
-    );
+    let targets = live.select(rows.into_iter().map(flag_row));
     dispatch_menu(
         live,
         Action::Apply,

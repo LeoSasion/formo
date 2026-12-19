@@ -678,7 +678,7 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 29);
+            assert_eq!(registry.tools(entry, true).count(), 30);
             let features =
                 json!({"action":"query","arguments":{"targets":[{"id":"a"}],"with_handles":true}});
             let name = "formo.inspect.features";

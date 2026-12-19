@@ -163,6 +163,7 @@ impl From<Pose> for formo_api::Placement {
 /// Borrow one level at a time. Navigating a path only needs sibling IDs.
 /// Full metadata and transformation are read for the returned page alone.
 pub(super) trait Node: Sized {
+    fn labels(&self) -> Result<(Option<String>, Option<String>)>;
     fn uid(&self) -> Result<std::borrow::Cow<'_, str>>;
     fn transform(&self) -> Result<Pose>;
     fn count(&self) -> Result<usize>;
@@ -171,6 +172,10 @@ pub(super) trait Node: Sized {
 }
 
 impl Node for &Creation {
+    fn labels(&self) -> Result<(Option<String>, Option<String>)> {
+        Ok((self.object.layer.clone(), self.object.material.clone()))
+    }
+
     fn uid(&self) -> Result<std::borrow::Cow<'_, str>> {
         Ok(self.object.id.as_str().into())
     }
@@ -242,7 +247,7 @@ pub(super) fn resolve<N: Node>(
     root: &formo_api::Object,
     path: &[String],
     budget: &mut usize,
-    check: impl Fn(&N) -> Result<()>,
+    mut check: impl FnMut(&N) -> Result<()>,
     find: impl Fn(&N, &str, usize) -> Result<N>,
 ) -> Result<Resolved<N>> {
     let mut local = Pose::default();

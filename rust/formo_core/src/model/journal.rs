@@ -130,10 +130,52 @@ impl super::Patch {
     }
 }
 
+use std::collections::HashSet;
+
+struct Dependencies<'a> {
+    roots: HashSet<&'a str>,
+    definitions: HashSet<&'a str>,
+    materials: HashSet<&'a str>,
+    layers: HashSet<&'a str>,
+}
+
+fn touches(ids: &HashSet<&str>, added: &[String], updated: &[String], removed: &[String]) -> bool {
+    !ids.is_empty()
+        && added
+            .iter()
+            .chain(updated)
+            .chain(removed)
+            .any(|id| ids.contains(id.as_str()))
+}
+
+impl Dependencies<'_> {
+    fn matches(&self, c: &Changes) -> bool {
+        touches(&self.roots, &c.created, &c.updated, &c.removed)
+            || (!self.definitions.is_empty()
+                && c.definitions.iter().any(|d| {
+                    (d.geometry || d.membership)
+                        && self.definitions.contains(d.prototype_id.as_str())
+                }))
+            || touches(
+                &self.materials,
+                &c.materials_added,
+                &c.materials_updated,
+                &c.materials_removed,
+            )
+            || touches(
+                &self.layers,
+                &c.layers_added,
+                &c.layers_updated,
+                &c.layers_removed,
+            )
+    }
+}
+
 struct Selection<'a> {
     filter: &'a EventFilter,
-    ids: std::collections::HashSet<&'a str>,
-    definitions: std::collections::HashSet<&'a str>,
+    ids: HashSet<&'a str>,
+    definitions: HashSet<&'a str>,
+    affected: Option<Dependencies<'a>>,
 }
 
 impl<'a> Selection<'a> {
@@ -145,25 +187,42 @@ impl<'a> Selection<'a> {
                     .enumerate()
                     .all(|(i, v)| !values[..i].contains(v))
         }
-        fn keys(values: &[String]) -> Result<std::collections::HashSet<&str>> {
+        fn keys(values: &[String], max_bytes: usize) -> Result<HashSet<&str>> {
             if values.len() > 256 {
                 return fail("limit", "Select at most 256 IDs per event filter field.");
             }
-            let seen: std::collections::HashSet<_> = values.iter().map(String::as_str).collect();
+            let seen: HashSet<_> = values.iter().map(String::as_str).collect();
             if seen.len() != values.len()
                 || seen.iter().any(|id| {
-                    id.trim().is_empty() || id.len() > 256 || id.chars().any(char::is_control)
+                    id.trim().is_empty() || id.len() > max_bytes || id.chars().any(char::is_control)
                 })
             {
                 return fail(
                     "invalid_filter",
-                    "Use distinct valid object or definition IDs.",
+                    "Use distinct valid resource names or IDs.",
                 );
             }
             Ok(seen)
         }
-        let ids = keys(&filter.ids)?;
-        let definitions = keys(&filter.definitions)?;
+        let ids = keys(&filter.ids, 256)?;
+        let definitions = keys(&filter.definitions, 256)?;
+        let affected = if let Some(d) = &filter.affected {
+            if d.roots.is_empty()
+                && d.definitions.is_empty()
+                && d.materials.is_empty()
+                && d.layers.is_empty()
+            {
+                return fail("invalid_filter", "Supply at least one dependency key.");
+            }
+            Some(Dependencies {
+                roots: keys(&d.roots, 256)?,
+                definitions: keys(&d.definitions, 256)?,
+                materials: keys(&d.materials, 1024)?,
+                layers: keys(&d.layers, 1024)?,
+            })
+        } else {
+            None
+        };
         if !distinct(&filter.actions, 3)
             || !distinct(&filter.topics, 9)
             || !distinct(&filter.origins, 2)
@@ -177,6 +236,7 @@ impl<'a> Selection<'a> {
             filter,
             ids,
             definitions,
+            affected,
         })
     }
 
@@ -196,12 +256,8 @@ impl<'a> Selection<'a> {
                 || c.definitions
                     .iter()
                     .any(|d| self.definitions.contains(d.prototype_id.as_str())))
-            && (self.ids.is_empty()
-                || c.created
-                    .iter()
-                    .chain(&c.updated)
-                    .chain(&c.removed)
-                    .any(|id| self.ids.contains(id.as_str())))
+            && (self.ids.is_empty() || touches(&self.ids, &c.created, &c.updated, &c.removed))
+            && self.affected.as_ref().is_none_or(|watch| watch.matches(c))
     }
 }
 

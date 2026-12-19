@@ -807,6 +807,11 @@ pub enum Step {
         #[schemars(range(min = 128, max = 512))]
         size: usize,
     },
+    /// Collect event keys for explicitly selected placements and their subtrees.
+    ReadDependencies {
+        #[schemars(length(min = 1, max = 64))]
+        targets: Vec<Target>,
+    },
     /// Read a continuous page of committed events after an opaque revision.
     /// Use this step alone. Resume with the returned next revision.
     ChangesSince {
@@ -948,6 +953,7 @@ impl Step {
                 | Self::List { .. }
                 | Self::FindObjects { .. }
                 | Self::ChangesSince { .. }
+                | Self::ReadDependencies { .. }
                 | Self::Measure { .. }
                 | Self::SummarizeObjects { .. }
                 | Self::SummarizeAssembly { .. }
@@ -1375,6 +1381,10 @@ pub enum Outcome {
         bytes: usize,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         schema_version: Option<u32>,
+    },
+    /// Pass affected unchanged to EventFilter at this revision.
+    Dependencies {
+        affected: EventDependencies,
     },
     /// Previously committed events. Reading them never emits a new event.
     Changes {

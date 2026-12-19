@@ -226,7 +226,7 @@ pub(super) fn dispatch(
 
 #[cfg(test)]
 fn assert_example_tools(tools: &[Value]) {
-    assert_eq!(tools.len(), 29);
+    assert_eq!(tools.len(), 30);
     for command in [
         "formo.example.object_state",
         "formo.example.recolor",
@@ -237,6 +237,7 @@ fn assert_example_tools(tools: &[Value]) {
         "formo.inspect.children",
         "formo.inspect.classify",
         "formo.inspect.clearances",
+        "formo.inspect.dependencies",
         "formo.inspect.edges",
         "formo.inspect.features",
         "formo.inspect.intersections",

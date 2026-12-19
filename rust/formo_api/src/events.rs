@@ -50,6 +50,26 @@ pub struct DefinitionChange {
     pub placement: bool,
 }
 
+/// Snapshot of an occurrence selection. Any matching key invalidates the
+/// selection. Refresh the keys when membership or assignments change.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct EventDependencies {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 256))]
+    pub roots: Vec<String>,
+    /// Shared geometry and membership only. Peer placement edits are local.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 256))]
+    pub definitions: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 256))]
+    pub materials: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 256))]
+    pub layers: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct EventFilter {
@@ -72,4 +92,8 @@ pub struct EventFilter {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = 256))]
     pub definitions: Vec<String>,
+    /// Union of direct and indirect dependencies from read_dependencies.
+    /// Like other fields this condition intersects the rest of the filter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub affected: Option<EventDependencies>,
 }

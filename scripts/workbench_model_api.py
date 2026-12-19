@@ -670,9 +670,17 @@ class _LiveScene:
     def group_count(self):
         return len(self.scene.groups)
 
-    def layer_candidates(self, start, end):
+    def event_prototype(self, group):
+        # Attribute-only edits still invalidate a supported leaf's family.
+        # Use the same eligibility and first owner as a full object read.
+        if group.is_component() and _placement(group) is not None:
+            return self._prototype_id(group)
+        return None
+
+    def layer_candidates(self, start, end, for_edit):
         state = self._placement_state
-        return [(g.uid, g.layer, state(g)) for g in self.scene.groups[start:end]]
+        return [(g.uid, g.layer, state(g), self.event_prototype(g) if for_edit else None)
+                for g in self.scene.groups[start:end]]
 
     def candidates(self, start, end, fields):
         """Project the requested fields. Rust owns matching and edit overlays."""
@@ -902,6 +910,58 @@ class _LiveScene:
         return self._mesh_measurement(group.mesh)
 
     @staticmethod
+    def mesh_dependency_labels(mesh, remaining):
+        """Export local paint and layer names once per live mesh, without coordinates."""
+        from core.mesh import DeferredMesh
+
+        layers, paints = set(), set()
+
+        def add(attrs):
+            if attrs:
+                if name := attrs.get("layer"):
+                    layers.add(name)
+                if name := attrs.get("mat"):
+                    paints.add(name)
+                back = attrs.get("back")
+                if isinstance(back, dict) and (name := back.get("mat")):
+                    paints.add(name)
+            return len(layers) <= 256 and len(paints) <= 256
+
+        # A deferred mesh stores dictionaries once for all their users.
+        # Unused table entries may conservatively trigger a reread.
+        src = mesh.__dict__.get("_deferred_source") if type(mesh) is DeferredMesh else None
+        if src is not None and "meta" in src:
+            meta = src["meta"]
+            faces = meta.get("face_attrs") or ()
+            edges = meta.get("edge_materials") or ()
+            names = meta.get("edge_layers") or ()
+            cost = len(faces) + len(edges) + len(names)
+            if cost > remaining or len(names) > 256:
+                return None
+            layers.update(name for name in names if name)
+            for attrs in faces:
+                if not add(attrs):
+                    return None
+            for row in edges:
+                if row.get("layer"):
+                    layers.add(row["layer"])
+                if not add(row.get("material")):
+                    return None
+        else:
+            cost = len(mesh.faces) + len(mesh.edges)
+            if cost > remaining:
+                return None
+            for face in mesh.faces:
+                if not add(face.attrs):
+                    return None
+            for edge in mesh.edges:
+                if edge.layer:
+                    layers.add(edge.layer)
+                if not add(edge.material):
+                    return None
+        return cost, list(layers), list(paints)
+
+    @staticmethod
     def assembly_mesh(group):
         """Only supply local data. Rust composes and validates every placement."""
         if (_managed(group, assembly=True) or group.source or group.ifc or group.text3d
@@ -1111,14 +1171,14 @@ def edit_selected_groups(doc, groups, *, layer=None, names=None, material=None, 
         index = {g.uid: g for g in scene.groups}
     if len(index) != len(scene.groups):
         return False
+    view = _LiveScene(doc, None, menu=True)
+    view._index = index
     rows = []
     for group in groups:
         if (group.hidden or not group.uid.isprintable() or not group.name.isprintable()
                 or (group.layer is not None and not group.layer.isprintable())):
             return False
-        rows.append((group.uid, group.name, group.layer))
-    view = _LiveScene(doc, None, menu=True)
-    view._index = index
+        rows.append((group.uid, group.name, group.layer, view.event_prototype(group)))
     if material is not None:
         view.attribute = "material"
         view.stamp = material.face_attrs()
@@ -1145,7 +1205,7 @@ def edit_group_state(doc, requested, *, hidden=None, locked=None):
         group = index.get(uid)
         if group is None or not uid.isprintable():
             return False
-        rows.append((uid, group.layer or None, state(group)))
+        rows.append((uid, group.layer or None, state(group), view.event_prototype(group)))
     return view.menu_edit(_native.require().model_group_state, rows, hidden, locked)
 
 

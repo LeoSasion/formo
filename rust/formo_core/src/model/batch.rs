@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod assembly;
 mod definition;
+pub(super) mod dependencies;
 mod edits;
 mod member;
 mod records;
@@ -142,6 +143,7 @@ pub(super) struct Batch<'a, H> {
     intersections: super::topology::IntersectionBudget,
     scan_budget: usize,
     tree_budget: std::cell::Cell<usize>,
+    dependency_budget: dependencies::Budget,
     edit_budget: usize,
     summary_budget: usize,
     next_image: Option<Box<(String, summary::Assembly)>>,
@@ -222,6 +224,7 @@ impl<'a, H: Host> Batch<'a, H> {
             intersections: Default::default(),
             scan_budget: 65536,
             tree_budget: std::cell::Cell::new(65536),
+            dependency_budget: Default::default(),
             edit_budget: formo_api::MAX_OBJECT_EDITS,
             summary_budget: formo_api::MAX_OBJECT_EDITS,
             next_image: None,
@@ -1492,6 +1495,7 @@ impl<'a, H: Host> Batch<'a, H> {
             Step::Paint { target, material } => {
                 self.edit_one(self.writable(target)?, &ObjectEdit::Paint { material }, 0)
             }
+            Step::ReadDependencies { targets } => self.read_dependencies(targets),
             Step::ChangesSince {
                 since,
                 limit,

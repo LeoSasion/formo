@@ -133,6 +133,30 @@ impl Command for Gaps {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct DependencyArgs {
+    #[schemars(length(min = 1, max = 64))]
+    targets: Vec<Target>,
+}
+
+pub struct Dependencies;
+impl Command for Dependencies {
+    type Arguments = DependencyArgs;
+    const NAME: &'static str = "dependencies";
+    const DESCRIPTION: &'static str = "Collect event keys for selected paths and their subtrees. Pass affected to the changes filter from this revision. Refresh after a match.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+    fn plan(args: DependencyArgs) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::M,
+            steps: vec![Step::ReadDependencies {
+                targets: args.targets,
+            }],
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Cursor {
     /// Last revision applied by this reader. This is not the optional current base.
     since: String,
@@ -700,6 +724,7 @@ formo_plugin_api::export_plugin!(
         Solids,
         Gaps,
         Changes,
+        Dependencies,
         Preview,
         Clearances,
         Children,

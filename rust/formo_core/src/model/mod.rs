@@ -293,6 +293,15 @@ trait Host {
     fn check_member(&self, _group: &Self::Group<'_>) -> Result<()> {
         Ok(())
     }
+    // Native meshes currently store named materials and layers at placement
+    // level. Live host meshes can additionally carry per-face and edge tags.
+    fn mesh_dependencies(
+        &self,
+        _group: &Self::Group<'_>,
+        _keys: &mut batch::dependencies::Keys,
+    ) -> Result<()> {
+        Ok(())
+    }
     fn member_source(&self, group: &Self::Group<'_>) -> Result<hierarchy::MemberSource>;
     fn assembly_measurement<'a>(
         &'a self,
