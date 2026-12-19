@@ -1,62 +1,35 @@
-# Ejemplos
+# 示例工程与建模配方
 
-[Bahasa Indonesia](README.id.md)
+[English](../docs/locales/en/examples/README.md) · [项目首页](../README.md) · [插件开发](../CONTRIBUTING.md#开发-rust-插件)
 
-Cuatro documentos reales, dibujados con FORMO · 方墨 para la remodelación de la
-plaza de Yanque, distrito de Chichas (Arequipa, 2026) por Marco Sumari Tellez. Ábrelos
-con **Archivo ▸ Abrir** (o doble clic si tienes FORMO · 方墨 instalado); tres
-de ellos traen su lámina A3 lista en **Archivo ▸ Compositor de láminas** y,
-al lado, el PDF que sale de ahí para que compares.
+## Rust 命令行
 
-| Archivo | Qué es | Qué enseña |
+运行[第一个模型](../README.md#运行第一个模型)可以从空文档创建墙体并检查尺寸。更多输入见 [model](model)。下面几个例子分别适合验证三类行为。
+
+| 目的 | 输入 |
+|---|---|
+| 在同一批事务内创建、赋材质和量测 | [创建墙体](model/wall.json)与[重开检查](model/check-wall.json) |
+| 预览墙体交互工具的提交参数 | [墙体工具](model/tool-wall.json)和 [Rust 插件](../rust/plugins/wall_tool/src/lib.rs) |
+| 在楼层内定位构件并诊断网格 | [楼栋](model/assembly.fm)、[拓扑查询](model/inspect-topology.json)和[运行步骤](../CONTRIBUTING.md#读取已有网格) |
+
+## 建筑项目
+
+Marco Sumari Tellez 于 2026 年为秘鲁阿雷基帕 Chichas 区 Yanque 广场改造绘制了以下四个项目。用 Qt 客户端的“文件 → 打开”加载工程，在图纸排版器中查看视图，可与相邻的 PDF 对照。文件名和图层名沿用项目原文。
+
+| 项目 | 观察重点 | 图纸 |
 |---|---|---|
-| `pileta-fuente-yanque.igz` (+ `.pdf`) | La pileta central de la plaza: pedestal octogonal, fuste estriado, dos platos de borde ondulado, vereda con nariz boleada | Componentes repetidos (22 instancias), sombras con sol real, plano de sección, lámina con planta, cortes y detalle |
-| `banca-pergola-yanque.igz` (+ `.pdf`) | Banca de concreto con pérgola de madera | Componentes, cinco escenas guardadas, lámina con 23 cotas y 12 etiquetas con guía |
-| `luminaria-solar-yanque.igz` (+ `.pdf`) | Poste de alumbrado solar de 4,5 m: dado tronco-cónico, cimiento enterrado y su acero de 3/8", dos reflectores con panel | Modelado por recetas con el Asistente IA (puente MCP), detalle de acero, lámina con cuatro vistas |
-| `arco-yanque.igz` | Arco de bienvenida «YANQUE» según la lámina estructural E02: concreto, **todo el acero** (zapatas, columnas, arco segmental, viga, tímpano), capiteles de sillar, cuatro farolas ornamentales, letras y escultura | Rayos X para ver el acero, planos de sección, imágenes face-me, texturas |
+| [广场喷泉](pileta-fuente-yanque.igz) | 八角基座、带凹槽的柱身、两层波浪形水盘、22 个重复实例、日照阴影和剖切 | [PDF](pileta-fuente-yanque.pdf) |
+| [座椅与木廊架](banca-pergola-yanque.igz) | 混凝土座椅、木构件、5 个场景、23 处尺寸和 12 条引线标注 | [PDF](banca-pergola-yanque.pdf) |
+| [太阳能路灯](luminaria-solar-yanque.igz) | 高 4.5 m 的灯杆、基础、钢筋、灯具与四视图 | [PDF](luminaria-solar-yanque.pdf) |
+| [入口拱门](arco-yanque.igz) | 以 X 光模式和剖面检查基础、柱、分段拱和梁内钢筋，查看贴图及朝向相机的图像 | [PDF](arco-yanque.pdf) |
 
-Están guardados con la versión 0.3.12 o posterior; una versión anterior no
-los abre. Los cuatro pesan 6,3 MB en total.
+## Qt 功能示例
 
-## Capas
+- [图层示例](capas-prueba.igz)包含嵌套文件夹、活动层、线型、透明度、锁定层、不打印层、空图层和图例，配合[图层手册](../docs/layers.md)使用。
+- [多视图住宅](pestanas-prueba.igz)保存了四个场景，可练习[项目标签、场景和视口布局](../docs/project-tabs.md)。
+- [无窗口自动化](headless-mcp-demo.py)通过 [Qt 桥](../docs/ai-bridge.md#无窗口运行)创建住宅、导出 PNG，保存 JSON 和配套资源。渲染图像仍需 OpenGL 环境。
+- [楼层标高](extensions/niveles.py)在平行投影的立面和剖面中绘制辅助线，并让光标吸附至相应标高。原始创意和初版由 José Castro Basso（FADU–UDELAR）提供。
 
-`capas-prueba.igz` — un documento de ejemplo, sintético, con todas las
-funciones de capas: carpetas anidadas, capa activa, los diez tipos de línea,
-grosores, transparencia, una capa bloqueada, otra que no se imprime, capas
-vacías para purgar, escenas y una lámina con la leyenda. Es el que siguen el
-manual [`docs/layers.md`](../docs/layers.md) y sus capturas. Lo genera
-`capas-prueba.py` (`python examples/capas-prueba.py` desde la carpeta de
-FORMO · 方墨), que lo deja como nuevo si lo has modificado al probar.
+## 署名和许可
 
-## Pestañas, escenas y vistas
-
-`pestanas-prueba.igz` — una casa sencilla con cuatro escenas (Exterior,
-Planta, Alzado, Lateral) que salen como pestañas bajo la vista; sirve
-también para probar las distribuciones de vistas. Es el que sigue el manual
-[`docs/project-tabs.md`](../docs/project-tabs.md). Lo genera
-`pestanas-prueba.py` (`python examples/pestanas-prueba.py` desde la carpeta
-de FORMO · 方墨).
-
-## FORMO · 方墨 sin ventana, por MCP
-
-`headless-mcp-demo.py` — hace lo que haría un agente de IA en un runner de
-CI, sin nadie delante de la pantalla: arranca el servidor MCP con un
-FORMO · 方墨 sin ventana, construye una casita con `run_python`, pide una
-captura, exporta dos escenas a PNG, guarda el modelo como JSON plano
-(`Casita.igz` + `Casita.assets/`) y lo cierra con `shutdown` (código de
-salida 0). `python examples/headless-mcp-demo.py [carpeta]` desde la carpeta
-de FORMO · 方墨; necesita pantalla, porque las vistas se dibujan con OpenGL en
-una ventana que no llega a mostrarse. Ver
-[`docs/ai-bridge.md`](../docs/ai-bridge.md) ▸ «Sin ventana».
-
-## Extensiones
-
-`extensions/niveles.py` — **Niveles**: niveles del edificio (PB, PA…) guardados en el documento, guías a trazos en alzados y cortes en proyección paralela, y el cursor que se engancha a esas alturas. Idea y primera versión de José Castro Basso (FADU–UDELAR). Viene con FORMO · 方墨 pero sin activar: se instala desde **Extensiones ▸ Gestionar extensiones…** (o copiándola en la carpeta de complementos) y se reinicia FORMO · 方墨: aparece la pestaña «Niveles» en la bandeja lateral.
-
-## Licencia
-
-Los documentos de esta carpeta (modelos, láminas y PDF) son de
-Marco Sumari Tellez y se publican bajo
-[Creative Commons Atribución 4.0](https://creativecommons.org/licenses/by/4.0/deed.es):
-úsalos, modifícalos y compártelos citando la fuente. El código de FORMO · 方墨
-sigue bajo la GPL-3.0-or-later del repositorio.
+本目录的示例工程、图纸和 PDF 由 Marco Sumari Tellez 创作，按 [知识共享署名 4.0](https://creativecommons.org/licenses/by/4.0/) 发布。使用、改编和分发时请注明来源。FORMO 代码采用仓库的 [GPL-3.0-or-later](../LICENSE) 许可证。

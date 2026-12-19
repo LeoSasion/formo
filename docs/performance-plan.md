@@ -1,149 +1,28 @@
-# Performance plan — native-modeller fluidity
+# FORMO 性能测量记录
 
-*Written 2026-08-25, after the piscina.igz marathon. Owner benchmark
-(Marco): "the reference native modeller feels ~2× smoother overall" on the same laptop
-(Radeon 780M, Wayland). Goal: close that gap on real project scenes
-(200–400k faces) — not on synthetic million-face torture tests.*
+[现行性能规则](../AGENTS.md#performance-optimization) · [Rust 迁移路线图](workbench-rust-migration.md) · [复测方法](../benchmarks/reuse/README.md) · [当前实测](../benchmarks/results/reuse/README.md)
 
-## The scoreboard (baseline, measured 2026-08-25)
+本文保存测量数据。文中的中位数、P95 和跨版本对照描述当时的样本。不能从这些汇总值反推出最快整次耗时。新实验在同一条件下等次数对照，保留所有样本及排除理由，取最快有效整次。每个功能只看末轮收益，低于 15% 就转项，恰好 15% 不触发停止。正确性和迁移验收独立完成。
 
-| Metric | Today | Target |
-|---|---|---|
-| Paint, clean piscina (283k faces) | 4–22 ms | ≤ 16 ms sustained (60 fps) |
-| Paint, 5 hedges (1.2M faces) | 37–40 ms | ≤ 20 ms (instancing + culling) |
-| Hover latency (pick+snap, big model) | 25–40 ms | ≤ 10 ms |
-| Wheel-zoom gesture start (re-pick) | 25 ms | ≤ 5 ms |
-| Cold start to first full paint | ~11 s | ≤ 2 s perceived (progressive) |
-| Tile upload hitch during zoom | ~100 ms | none ≥ 33 ms |
-| Idle CPU | 0 % ✓ | 0 % (keep watching the 149 % ghost) |
+## Qt 视口基线
 
-`INGETRAZO_PERF=1` is the measuring stick; every phase lands with its
-numbers in the commit message, like the marathon did.
+2026-08-25 在 Radeon 780M 和 Wayland 上记录了 piscina 场景的绘制与输入延迟。干净场景中，单次悬停处理在开始绘制前就用去 25–40 ms。复杂场景还要处理重复实例的顶点上传、离屏帧缓冲复制和叠加绘制。
 
-## Why the native modeller feels 2× (honest diagnosis)
+| Qt 场景或操作 | 当时的测量 |
+|---|---:|
+| piscina，约 28.3 万面 | 4–22 ms |
+| 五份绿篱实例，约 120 万面 | 37–40 ms |
+| 大模型悬停拾取与吸附 | 25–40 ms |
+| 滚轮缩放开始时重新拾取 | 25 ms |
+| 冷启动到首次完整绘制 | 约 11 s |
+| 缩放时的单次地图瓦片上传停顿 | 约 100 ms |
+| 空闲 CPU 占用 | 0% |
 
-1. **Input→photon latency, not raw fps.** Our paints already hit 60 fps
-   on clean scenes. What a native modeller does better is the path from gesture
-   to frame: their event handling, picking and snapping are native; ours
-   cross Python on every mouse move (25–40 ms of hover work before the
-   paint even starts). Latency, not throughput, is most of the "2×".
-2. **They draw less.** No frustum culling here yet: every chunk is
-   submitted every frame even when the camera is inside the house.
-3. **Fixed per-frame overhead**: the FBO+blit (forced by the Wayland
-   depth bug) plus the QPainter overlay pass cost a few ms that native
-   apps don't pay.
-4. **Instance geometry is world-baked**: 5 instances of a 230k-face
-   hedge = 5× vertex data uploaded and drawn. A native modeller draws one
-   definition N times.
+当时的 Qt 性能面板分别记录绘制、边线、轮廓、叠加和输入到绘制的延迟。帧计时与分块视锥裁剪的首版记录见 `4a9de473`。绿篱冷建实例块约 7.3 s。磁盘缓存对照中，绿篱用时 8.5 → 0.47 s，场景分块热启动约 7–8 → 1.5 s，IGZ 解析约 8 s。瓦片上传从每帧 6 个调整为 2 个。
 
-## Principles
-
-- **Measure first.** No optimization lands without a before/after from
-  the perf log. Phase 0 exists so we stop guessing.
-- **Draw less before drawing faster.** Culling and instancing beat any
-  library swap.
-- **The engine moves to Rust, piece by piece** (decided 2026-11-11, after
-  the SVG export of a villa took 13 minutes in Python + NumPy). Each piece
-  is a kernel in `rust/formo_core` behind the same Python interface,
-  checked against reference geometry and undo/redo behavior. The verified
-  implementation replaces the old one, and FORMO requires the Rust engine.
-  By 0.6.5 no code
-  of our own depends on NumPy; ezdxf and openskp keep it for now.
-- **The Python app stays Python.** Windows, dialogs, tools and the
-  document model are where the velocity (solo dev + AI pair) comes from;
-  what moves is the geometry that takes seconds, measured first.
-
-## Phases
-
-### P0 — Frame telemetry (the microscope) — DONE 2026-08-25 (`4a9de47`)
-GL timer queries + per-pass timings (faces / edges / silhouettes /
-overlay / blit) and an input-to-paint latency stamp, behind a perf HUD
-toggle. The perf log gains `frame gl=..ms ovl=..ms py=..ms lat=..ms`.
-*Gate: we can name the top 3 costs of any janky frame in one look.*
-
-### P1 — Frustum culling per chunk (draw less) — DONE 2026-08-25 (`4a9de47`)
-Every chunk/instance already has (or can cheaply cache) a bbox; cull
-against the view frustum before submitting, vectorized over all bboxes
-at once (one NumPy pass, ~µs for hundreds of chunks). Also cull the
-pick index the same way for hover rays.
-*Gate: camera inside the casita → paint cost drops to the visible
-subset; orbiting a corner of a big scene never submits the far side.*
-
-### P2 — GPU instancing for components (the hedge killer) — slice 1 LANDED 2026-08-25 (instanced draw all modes + sections; validated live with 5 copies. Remaining: drop baked per-instance pick arrays via ray transform)
-Replace world-baked instance chunks with ONE proto VBO + per-instance
-matrices via `glDrawArraysInstanced` + `glVertexAttribDivisor`
-(GL 3.3 core ✓). Wins: N hedges cost 1× vertex memory and 1 draw; the
-instance chunk build (7.3 s cold for 230k) happens once per PROTO;
-Move/Rotate of instances updates a 64-byte matrix, not arrays.
-*Gate: 5 hedges paint ≈ 1 hedge + ε; cold start no longer rebuilds
-per-instance.*
-
-### P3 — Input latency (the feel) — core LANDED 2026-08-25 (ray-pick chunk prefilter: model 41→1.8 ms, sky 34→0.03 ms; budgeted-hover gate shrinks with it. Deferred: FBO depth-readback for the wheel (superseded — pick is ≤2 ms now), overlay dirty-flag)
-- Budgeted hover: hard 10 ms budget — pick against the P1-culled index,
-  defer the expensive snap refinements to the trailing-edge timer.
-- Wheel focus: depth-readback under the cursor (1 px from the existing
-  FBO) instead of the 25 ms CPU ray-pick on gesture start.
-- Overlay pass on a dirty flag (skip QPainter entirely on pure camera
-  frames with no labels in view).
-*Gate: hover ≤ 10 ms on piscina; zoom gesture start indistinguishable
-from mid-burst.*
-
-### P4 — Async the stalls — LANDED 2026-08-25 (disk chunk cache: hedge 8.5→0.47 s, scene chunks ~7-8→~1.5 s warm; tile uploads paced 6→2/frame. Remaining: the .igz parse itself (~8 s) is now the cold-open floor)
-- Tile/texture uploads staged through PBOs or split across frames
-  (≤ 2 ms of upload per frame) — kills the 100 ms zoom hitch.
-- Progressive cold start: paint what is chunked, build remaining group
-  chunks in a background pass between frames (NumPy releases the GIL
-  for the heavy slices) — the app is interactive in ~2 s, the hedge
-  pops in when ready.
-*Gate: no frame ≥ 33 ms during tile churn; time-to-interactive ≤ 2 s.*
-
-### P5 — Native leaf kernels (only where P0 still complains)
-Ranked candidates, each a drop-in behind an existing function:
-1. **Triangulation**: swap `core/triangulate.py`'s Python earcut port
-   for the official C++ `mapbox_earcut` wheel (pip, all platforms, no
-   toolchain) — keep ours as fallback and for the hole-splitting
-   preprocessing. Cheapest native win available.
-2. **Ray/pick BVH**: a small Rust (PyO3/maturin) or pybind11 module for
-   triangle BVH build + query. Only if P1+P3 leave picking on top.
-3. **Weld/topology bulk ops**: same criterion.
-Watch-list, not plan: free-threaded Python 3.14 (chunk builds across
-cores once PySide6 supports it cleanly), Qt RHI.
-
-## What we deliberately do NOT do
-
-- **No big-bang rewrite.** The engine goes to Rust one measured kernel at
-  a time, each one landing on its own with its parity test — never a
-  branch that rewrites everything and lands months later.
-- **No renderer/library swap** (VTK, Qt Quick 3D, ModernGL, wgpu,
-  game engines): our draw-call count is already low — the overhead they
-  would remove is not where the time goes, and each drags its own
-  interaction model that fights the push/pull feel.
-- **No LOD/impostor system yet**: culling + instancing must land first;
-  billboard impostors for distant vegetation are a later, separate
-  conversation (the usual push/pull modellers don't have them either — it
-  would be a leapfrog, not parity).
-
-## First P0 findings (2026-08-25, live piscina session)
-
-Slow frames (25–29 ms) are dominated by the **edges pass** (19–22 ms:
-271k-face wireframe lines + silhouettes) — a P3-adjacent target.
-Gesture latency measured at 30–70 ms. Culling live: 12–25k tris
-dropped while orbiting; paints 5–12 ms.
-
-## Order and sizing
-
-P0 is half a session. P1 and P3 are a session each and pay the most
-"feel" per line. P2 is the big one (touches chunks, picks, move/rotate
-paths) — a full session with the regression suite as the net. P4 rides
-wherever the telemetry points. P5 only on evidence.
+射线拾取加入分块初筛后，命中模型的耗时从 41 降到 1.8 ms，指向天空时从 34 降到 0.03 ms。piscina 实窗中的慢帧为 25–29 ms，其中约 27.1 万个面的线框与轮廓耗时 19–22 ms。手势延迟为 30–70 ms。旋转时裁掉约 1.2–2.5 万个三角形，绘制为 5–12 ms。
 
 ## 方墨全产品优化基线
-
-按[现行规则](../AGENTS.md#performance-optimization)，每个功能只看最近一次有效优化。固定输入、环境和重复次数，用各组最快有效整次耗时计算 `100 × (上一验收版耗时 − 本轮验收版耗时) / 上一验收版耗时`。基线必须为正。行为一致且不慢的版本予以保留，候选被拒绝记零，无效计时重测。节省低于 15% 立即转下一项。例如 100 ms 降至 85 ms 为 15%，可以继续。再降至 75 ms 为 11.76%，保留 75 ms 版本并换项。正确性修复及迁移验收独立完成。
-
-### 历史记录
-
-下文保留各次实验当时使用的统计量、停止条件和决策，后续不沿用旧规则。
 
 以 `bd18a346` 为起点，在 Windows 上用 fast-anything 0.9.0 跑实际模型。Arco Yanque 的 CPU 负载涵盖 IGZ 打开与保存、OBJ/STL 导出、俯视与轴测出图、三角化、朝向和面求交。Courtyard Pavilion 加测了 12 次推拉和 15 条交线的提交。文件读写和视口绘制分别计时。
 
@@ -172,7 +51,7 @@ Arco 的完整面求交、OBJ 导出和隐藏线出图是当前代表模型上�
 | Arco Yanque | 1.31 ms | 1.32 ms | 7.81 ms | 15.16 ms |
 | Courtyard Pavilion | 0.75 ms | 0.72 ms | 1.99 ms | 4.38 ms |
 
-后续优先复测画线吸附及求交。前者在视口剖析中进入 `InferenceEngine.snap` 与 `compute_snap`；后者在 CPU 剖析中累计 73,794 次面配对测试。求交基线在不同进程中出现了 22,720 与 22,725 条结果，后续 A/B 需在同一个场景实例上固定选择及输入顺序，并比较线段和提交后的拓扑。
+另测画线吸附及求交。前者在视口剖析中进入 `InferenceEngine.snap` 与 `compute_snap`；后者在 CPU 剖析中累计 73,794 次面配对测试。求交基线在不同进程中出现了 22,720 与 22,725 条结果，后续 A/B 需在同一个场景实例上固定选择及输入顺序，并比较线段和提交后的拓扑。
 
 ### 面求交成批裁剪
 
@@ -753,7 +632,7 @@ Rust 在读取邻近格和长边后校验候选编号，避免每次遍历整张
 | 悬停计算中位数 | 8.93 ms | 8.37 ms | 6.3% |
 | 网格查询中位数 | 0.739 ms | 0.213 ms | 71.2% |
 
-60 个位置的边线端点、所属组、吸附类型和吸附坐标一致。取每个进程较慢一遍的 P95 再取中位数，为 39.40 → 39.78 ms。一次原版建窗触发 OpenGL 警告且没有进入模型计时，进程超时后重试。根据最近两轮的停止规则，记录本轮的完整事件收益 4.6%，下一轮完成后用同一指标核算两轮合计收益。
+60 个位置的边线端点、所属组、吸附类型和吸附坐标一致。取每个进程较慢一遍的 P95 再取中位数，为 39.40 → 39.78 ms。一次原版建窗触发 OpenGL 警告且没有进入模型计时，进程超时后重试。本轮完整事件耗时下降 4.6%。
 
 拾取、网格和吸附回归 391 项通过、1 项跳过。Rust 单测 11 项通过，本地模块更新后 `main.py --check` 通过。
 
@@ -770,7 +649,7 @@ Rust 在读取邻近格和长边后校验候选编号，避免每次遍历整张
 | 悬停计算中位数 | 8.15 ms | 7.63 ms | 5.59 ms | 31.4% |
 | 60 次事件的距离查询累计耗时 | 138.98 ms | 105.51 ms | 30.21 ms | 78.3% |
 
-第二轮完整事件中位数省时 27.9%。两轮合计超过 8%，画线悬停继续调优。Arco 对照的事件中位数为 14.56 → 14.09 ms，P95 为 26.51 → 25.57 ms，较慢一遍的 P95 中位数为 28.97 → 30.36 ms。City-L、Arco 和 City-XL 各 60 个实窗位置的边线、所属组、吸附类型和坐标一致。City-L 的 fast-anything 复剖析显示，首次拾取建表和悬停上下文构建仍占较多时间。
+第二轮完整事件中位数省时 27.9%。Arco 对照的事件中位数为 14.56 → 14.09 ms，P95 为 26.51 → 25.57 ms，较慢一遍的 P95 中位数为 28.97 → 30.36 ms。City-L、Arco 和 City-XL 各 60 个实窗位置的边线、所属组、吸附类型和坐标一致。City-L 的 fast-anything 复剖析显示，首次拾取建表和悬停上下文构建仍占较多时间。
 
 在测试进程中将 City-XL 的延迟拾取阈值设为 50 万面，两版均有 4,000 个延迟实例和 933,176 条固定边。额外 60 个位置的拾取和吸附一致。专项回归 399 项通过、1 项跳过，`main.py --check` 通过。
 
@@ -799,7 +678,7 @@ City-L、Arco 和启用延迟拾取的 City-XL 各 60 个位置的边线、所�
 
 将实例变换接入必需的 Rust 加载接口后，City-L 又交换运行顺序复测两组。首次完整事件中位数为 387.33 → 223.99 ms，稳态中位数为 15.17 → 14.45 ms，60 个位置的拾取和吸附依然一致。
 
-fast-anything 复剖析中，City-L 的稳态上下文构建每次约 4.94 ms。两遍共 120 次悬停触发了 1,080 次 `_face_any` 调用，其中包括从推理查询转给普通拾取的调用。下一轮测量重复的索引和射线准备。首次建表与稳态事件耗时分别记录。
+fast-anything 复剖析中，City-L 的稳态上下文构建每次约 4.94 ms。两遍共 120 次悬停触发了 1,080 次 `_face_any` 调用，其中包括从推理查询转给普通拾取的调用。随后测量了重复的索引和射线准备。首次建表与稳态事件耗时分别记录。
 
 Python 回归 833 项通过、3 项跳过。单独排除了 1 项在基线也因缺少 OpenSKP 而失败的导出测试。Rust 单测 11 项通过，本地模块更新后 `main.py --check` 通过。
 
@@ -816,7 +695,7 @@ fast-anything 的 City-L 稳态剖析记录到每 60 次悬停调用 176 次射�
 | 稳态 P95 | 20.18 ms | 19.59 ms | 17.58 ms | 12.9% |
 | 较慢一遍的 P95 | 23.93 ms | 24.18 ms | 21.34 ms | 10.8% |
 
-本轮 City-L 稳态中位数省时 9.5%，最近两轮合计超过 8%。保留 64 次实时双跑的第一轮试验中，City-L 稳态中位数为 15.26 → 14.15 ms，较慢一遍的 P95 为 24.12 → 28.02 ms。最终版本在独立复测中将后者降到 21.34 ms。
+本轮 City-L 稳态中位数省时 9.5%。保留 64 次实时双跑的第一轮试验中，City-L 稳态中位数为 15.26 → 14.15 ms，较慢一遍的 P95 为 24.12 → 28.02 ms。最终版本在独立复测中将后者降到 21.34 ms。
 
 Arco 的 841 × 594 视口各跑四个进程，稳态中位数为 15.36 → 13.10 ms，省时 14.7%。P95 为 28.24 → 20.60 ms。City-L、Arco 和启用延迟拾取的 City-XL 各 60 个位置的边线、所属组、吸附类型和坐标一致。三个模型都确认使用原生射线检测。City-XL 含 4,000 个延迟实例和 933,176 条固定边。
 
@@ -841,7 +720,7 @@ Rust 跨批次收集通过掩码的三角形命中，按原实体行号合并，
 
 Arco 的 841 × 594 视口各跑四个进程，稳态中位数为 12.85 → 12.25 ms，P95 为 20.65 → 19.46 ms。City-L、Arco 和启用延迟拾取的 City-XL 各 60 个位置的边线、所属组、吸附类型和坐标一致。City-XL 的两版均有 4,000 个延迟实例和 933,176 条固定边。
 
-最近两轮的三版同期复测各跑四个进程。City-L 稳态中位数从第四轮前的 14.57 ms 降到第四轮后的 13.13 ms，再降到本轮的 9.40 ms，两轮合计省时 35.5%，继续调优。
+最近两轮的三版同期复测各跑四个进程。City-L 稳态中位数从第四轮前的 14.57 ms 降到第四轮后的 13.13 ms，再降到本轮的 9.40 ms，两轮合计省时 35.5%。
 
 fast-anything 复剖析中，City-L 每遍 176 次射线检测累计耗时从 83.00 降到 19.62 ms。两遍共 232 次需要按面返回结果的查询平均命中 3.93 个面，最多 12 个。吸附上下文构建的中位数为 3.84 ms，稳态一遍的 104 次候选点批量遮挡检测累计约 69.85 ms。
 
@@ -910,4 +789,4 @@ Python 拾取、吸附、遮挡、实例和剖切回归通过 1,300 项，跳过
 
 删墙和局部编辑的原始测量见[建模优化验收](formo-blender-performance-candidates.md)。删墙验收核对了拆边顺序、拓扑、属性和撤销重做。文件与绘图验收在对应工作负载下逐字节对照，实窗验收还核对了帧缓冲、拾取或吸附结果。长墙推拉的面表差分原型留在独立工作树，实测主要耗时仍在重建。
 
-按本次收尾范围，保留已验收的第七轮，暂停后续优化。
+本组数据记录到第七轮。

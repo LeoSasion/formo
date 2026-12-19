@@ -1,0 +1,82 @@
+# FORMO · 方墨
+
+[简体中文](../../../README.md) · [Contributing](CONTRIBUTING.md)
+
+FORMO is a 3D modeler for architecture and engineering. Sketch edges and faces, push a profile into a solid, reuse components across floors and measure the result. You can also build and inspect models from the command line.
+
+**New plugins use Rust.** The workbench, native CLI, MCP and plugins share the [modeling API](../../formo-api.md). The Rust kernel is [`formo_core`](../../../rust/formo_core). The interactive workbench still uses a local document service during the migration.
+
+| I want to… | Start here |
+|---|---|
+| Make a model without opening a window | [Build and inspect a wall](#build-and-inspect-a-wall) |
+| Edit a project on screen | [Desktop and Web workbench](#desktop-and-web-workbench) |
+| Write a command, mesh analyzer or interactive tool | [Rust plugin examples](#rust-plugins) |
+| Connect an agent to an open document | [Workbench MCP](../../formo-api.md#连接正在编辑的文档) |
+| Explore a finished model or drawing | [Example projects and sheets](examples/README.md) |
+| Find a tool in the original desktop application | [Qt features](#qt-features) |
+
+## Build and inspect a wall
+
+Use a current stable Rust toolchain, Cargo, Git and a linker for your platform. Run these commands in the repository root. The native CLI runs without Python, a window or a GPU. The first build downloads locked dependencies.
+
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/wall.json --output wall.fm
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/check-wall.json --open wall.fm
+```
+
+Choose a fresh output path and use the same path for `--open`. The [first recipe](../../../examples/model/wall.json) creates a 4,000 × 200 × 3,000 mm rectangular wall, paints it and inspects it in one batch. The [second recipe](../../../examples/model/check-wall.json) finds the wall by name and material, measures it and selects its top face. Look for `"ok": true` and a `volume_m3` close to 2.4 m³. The example creates a solid group without IFC classification.
+
+- `formo schema` describes built-in operations and parameters. Add `--plugin path.wasm` to include a module’s commands.
+- `formo stdio` keeps a document open across requests. Use the observed revision for edits. An accepted edit batch produces one undo step.
+- `formo mcp` starts in read-only mode with a headless document. Use [`formo mcp --workbench`](../../formo-api.md#连接正在编辑的文档) with the connection settings of the authorized document. Modeling and saving have separate grants.
+
+Native `--open` accepts a [documented subset of project files](../../formo-api.md#用原生-rust-打开工作台文件). Use the workbench for projects with embedded attachments, textures, dimensions or saved scenes. Opening a file in the CLI leaves the source untouched.
+
+## Desktop and Web workbench
+
+The desktop and browser clients share a Rust interface and viewport. Both connect to the local document service. Prepare the [service environment](CONTRIBUTING.md#document-service) first. For the Windows desktop, build from PowerShell and keep the service running in that terminal.
+
+```powershell
+./scripts/build_formo_workbench.ps1 -Target Desktop -Release
+./.venv/Scripts/python.exe scripts/formo_workbench.py --port 8765
+```
+
+In a second PowerShell terminal at the repository root, start the client from the default Cargo output directory.
+
+```powershell
+./rust/formo_workbench/target/release/formo_workbench.exe
+```
+
+See the [workbench guide](../../../rust/formo_workbench/README.md) for Web builds, a custom server address, graphics diagnostics and private desktop features.
+
+## Rust plugins
+
+| Example | What to learn |
+|---|---|
+| [Wall command](../../../rust/plugins/wall/src/lib.rs) | Define arguments and return a batch of modeling steps. |
+| [Solid inspection](../../../rust/plugins/solids/src/lib.rs) | Read scoped mesh topology, run a Rust algorithm and return a report. |
+| [Interactive wall](../../../rust/plugins/wall_tool/src/lib.rs) | Collect pointer input and exact dimensions on desktop, then run the same command with explicit arguments from CLI or MCP. |
+| [Levels](../../../rust/plugins/levels/src/lib.rs) | Place shared components and store plugin data with the document. |
+
+Follow the [build and preview walkthrough](CONTRIBUTING.md#writing-a-plugin) and the [public SDK reference](../../formo-plugin-api.md). Hosts load explicitly selected WebAssembly modules. A plugin can request edits. The host checks permissions and the document revision before committing.
+
+## Qt features
+
+The original Qt desktop remains available during migration. This list describes that client. Native file coverage and workbench tools are documented separately.
+
+![Qt modeling viewport with an architectural model](../../../qa/formo/formo-modeling.png)
+
+- **Draw and edit.** Lines, arcs, circles, rotated rectangles, inference, guides, exact dimensions, Push/Pull, Offset, Follow Me, Fillet, section planes and solid operations.
+- **Organize a building.** Groups, component instances, layers, scenes, textures, per-face materials, dimensions and leader text.
+- **Navigate and present.** Standard views, walkthroughs, [3D mouse controls](../../spacemouse.md), shadows, display styles, scaled sheets, vector PDF and DXF output.
+- **Exchange files.** Open `.fm` and legacy `.igz` projects. Import SketchUp files with [OpenSKP](https://github.com/iamahsanmehmood/openskp), OBJ, STL and COLLADA. Export to OBJ, STL, COLLADA or glTF/GLB. Check [IFC export](../../ifc-export.md) for BIM classifications and quantities.
+- **Work with site data.** Georeferencing, terrain, survey points and longitudinal profiles.
+- **Inspect and automate.** [Qt extensions](../../plugins.md) include Model Info, Solid Inspector and Blender rendering. The [Qt AI panel and bridge](ai-bridge.md) belong to this client.
+
+[Layers](layers.md) · [Project tabs and scenes](project-tabs.md) · [Sheet composer](composer-plan.md) · [Example drawing sheet](../../images/laminas.jpeg) · [Qt launch instructions](CONTRIBUTING.md#document-service)
+
+## Project
+
+[Roadmap](../../../ROADMAP.md) · [Architecture](../../architecture.md) · [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Third-party notices](../../../rust/THIRD_PARTY.txt)
+
+FORMO is independent of other modeling software vendors. The project is licensed under [GPL-3.0-or-later](../../../LICENSE).

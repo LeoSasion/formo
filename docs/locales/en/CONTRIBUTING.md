@@ -1,0 +1,131 @@
+# Contributing to FORMO · 方墨
+
+[简体中文](../../../CONTRIBUTING.md) · [Project overview](README.md) · [Code of conduct](CODE_OF_CONDUCT.md)
+
+Start with the smallest example that reproduces the behavior you want to change. For a modeling bug, include the starting geometry, units, selection, expected result and what happens after undo and redo. A short recipe or an anonymized `.fm` helps others repeat the check.
+
+## Choose a starting point
+
+| Change | Source | Check |
+|---|---|---|
+| New command, analyzer or tool | [Public SDK](../../../rust/formo_plugin_api/src/lib.rs), [examples](../../../rust/plugins) | [Plugin walkthrough](#writing-a-plugin) |
+| Geometry, topology, transactions | [Kernel](../../../rust/formo_core/src/model), [behavior contracts](../../../rust/RULES.md) | [Kernel tests](../../../rust/formo_core/tests) |
+| Command schema, references, errors | [Model API](../../../rust/formo_api/src/lib.rs), [discovery](../../../rust/formo_api/src/discovery.rs) | [Modeling recipes](../../../examples/model) |
+| Plugin registration, limits, access checks | [Host](../../../rust/formo_plugin_host/src), [tool replay](../../../rust/formo_plugin_host/tests/tool_replay.rs) | Check a denied operation as well as a successful one |
+| CLI or MCP | [Native host](../../../rust/formo_cli/src) | Compare the result with the same operation in the workbench |
+| Desktop or Web | [Workbench](../../../rust/formo_workbench/README.md), [document service](../../../scripts/formo_workbench.py) | [Interactive testing](../../../AGENTS.md#interactive-testing) |
+| Localization | [Catalogs](../../../i18n), [translation checks](../../../tests/test_translation_files.py) | Keep placeholders, whitespace and markup intact |
+
+Run the commands below from the checkout root. Native builds need stable Rust, Cargo, Git and a platform linker. The CLI and Rust SDK can be built independently of the document service.
+
+## Writing a plugin
+
+Rust is the plugin language. Start with one of the public SDK examples. The host loads selected WebAssembly modules and owns the document session.
+
+- Implement [`Command`](../../../rust/formo_plugin_api/src/lib.rs) to turn typed input into modeling steps. See [wall](../../../rust/plugins/wall/src/lib.rs).
+- Implement [`Extension`](../../../rust/formo_plugin_api/src/extension.rs) when the algorithm needs model data. Request a scoped snapshot, calculate in Rust and return a report or an edit batch. See [solids](../../../rust/plugins/solids/src/lib.rs).
+- Implement [`Tool`](../../../rust/formo_plugin_api/src/tool.rs) alongside a command for desktop interaction. Keep pointer state and preview geometry temporary. Submit the same arguments that CLI or MCP can pass directly. See [wall tool](../../../rust/plugins/wall_tool/src/lib.rs).
+
+### Build and preview a wall
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo build --locked --manifest-path rust/Cargo.toml --release --target wasm32-unknown-unknown -p formo_wall_tool -p formo_solids -p formo_survey
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/tool-wall.json --plugin rust/target/wasm32-unknown-unknown/release/formo_wall_tool.wasm --command formo.tools.wall
+```
+
+The [input](../../../examples/model/tool-wall.json) requests a preview of a 3,750 mm wall. Expect a successful reply without a saved model. To compare pointer input with these arguments, follow the [desktop tool example](../../formo-plugin-api.md#交互式墙体工具). Paths here assume Cargo's default target directory. Adjust the module paths if you set `CARGO_TARGET_DIR`.
+
+### Read an existing mesh
+
+```sh
+cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run examples/model/inspect-topology.json --open examples/model/assembly.fm --plugin rust/target/wasm32-unknown-unknown/release/formo_solids.wasm --command formo.solid.inspect
+```
+
+Inspect `plugin.data` and `plugin.source_revision`. Geometry indices belong to the returned snapshot. Retain the instance path when referring to a nested member. A different revision needs a fresh read.
+
+The plugin ABI and the modeling protocol have independent versions. Declare the execution kind, available entry points and permissions. Use the [SDK contract](../../formo-plugin-api.md#协议版本与执行类型) for registration, permitted entry points, resource budgets and failure handling. The [model API](../../formo-api.md) documents units, batch references, previews and version conflicts. Keep credentials and session configuration out of examples, logs and commits.
+
+## Document service
+
+The local service for the desktop and Web clients still uses Python and the compiled `formo_core` extension. Use Python 3.12 as in [CI](../../../.github/workflows/ci.yml). Create a virtual environment if needed, then activate it in your shell.
+
+**Windows PowerShell**
+
+```powershell
+py -3.12 -m venv .venv
+./.venv/Scripts/Activate.ps1
+```
+
+**Linux or macOS**
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+```
+
+**In the activated environment**
+
+```sh
+python -m pip install -r requirements.txt maturin
+maturin develop --release -m rust/formo_core/Cargo.toml
+python -c "import formo_core; print(formo_core.__file__)"
+```
+
+Rebuild the extension after changing its Rust sources. To run the workbench, follow the [desktop and Web instructions](README.md#desktop-and-web-workbench). For a separate check of [Qt features](README.md#qt-features), start the original client with `python main.py`.
+
+## Tests and CI
+
+Choose the checks that exercise the change. The kernel, workbench and SDK workspace use separate Cargo manifests. A workspace test alone leaves out both the kernel's own tests and the workbench.
+
+```sh
+cargo test --locked --manifest-path rust/formo_core/Cargo.toml --no-default-features -- --test-threads=1
+cargo test --locked --manifest-path rust/Cargo.toml --workspace -- --test-threads=1
+cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml -- --test-threads=1
+```
+
+The full [tool replay suite](../../../rust/formo_plugin_host/tests/tool_replay.rs) exercises the wall tool and the survey grid provider together. Build the WASM modules above, then use the commands for your shell. If you set `CARGO_TARGET_DIR`, adjust both module paths.
+
+**Windows PowerShell**
+
+```powershell
+$env:FORMO_WALL_TOOL_WASM = (Resolve-Path ./rust/target/wasm32-unknown-unknown/release/formo_wall_tool.wasm).Path
+$env:FORMO_SURVEY_WASM = (Resolve-Path ./rust/target/wasm32-unknown-unknown/release/formo_survey.wasm).Path
+cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --test tool_replay -- --ignored --skip tool_latency --test-threads=1
+```
+
+**POSIX shell**
+
+```sh
+export FORMO_WALL_TOOL_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_wall_tool.wasm"
+export FORMO_SURVEY_WASM="$PWD/rust/target/wasm32-unknown-unknown/release/formo_survey.wasm"
+cargo test --locked --manifest-path rust/Cargo.toml -p formo_plugin_host --test tool_replay -- --ignored --skip tool_latency --test-threads=1
+```
+
+Replay covers input, picking and snapping providers, permissions and cancellation. Check the real desktop event path separately for interaction changes.
+
+For host integration use the activated environment. Run a focused test first. The batch runner isolates windows and limits memory growth during larger sweeps.
+
+```sh
+python -m pytest -q tests/test_formo_model_api.py
+python scripts/pytest_batches.py -m "not slow" tests
+```
+
+On headless Linux, install Xvfb, xauth and Mesa, then add `--xvfb` before `tests` in the batch command. This runs OpenGL cases in software. Install the CI test dependency `ifcopenshell==0.8.5` to run the independent IFC checks. Those checks skip when it is missing.
+
+[CI](../../../.github/workflows/ci.yml) lists additional test dependencies and the environment variables for the full CLI and WASM integration run. Report skipped tests and unavailable backends. For a graphics check record the adapter and backend that actually rendered the frame. Run one FORMO test client at a time.
+
+## Documentation
+
+Chinese is the primary language for the project guides. English editions live in this directory. When a bilingual page changes, verify both language links, examples, image paths and section anchors. Run commands from the checkout root and resolve Markdown links relative to their page.
+
+## Review checklist
+
+- Check [existing implementations](../../../rust/formo_core/src) and the [reuse catalog](../../rust-open-source-reuse.md) before adding a calculation. Record the reasons for a new dependency and update its notices.
+- Keep one production implementation per modeling operation. Reuse the same versioned command and transaction across entry points. Verify preview, cancellation, rejection of stale edits, rollback and a single undo/redo step.
+- For geometry changes, include the cases that can change the result, such as open faces, holes, loose edges, shared instances, materials and a save/reopen cycle. Add a regression test for a bug fix.
+- Use the [current performance rules](../../../AGENTS.md#performance-optimization) and retain the individual measurements. Keep correctness checks independent of optimization decisions.
+- At each major milestone, follow the [stage review rules](../../../AGENTS.md#stage-reviews), trace the production entry points and record reproductions and regression results. Audit the integrated application before retiring the Python runtime.
+- Keep changes focused. Use English for code comments, commit messages and pull requests. Describe the user-visible effect, the examples you ran and any remaining limits. Include screenshots for visual changes when useful.
+
+Contributions use the project's [GPL-3.0-or-later license](../../../LICENSE).

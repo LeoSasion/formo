@@ -1,210 +1,103 @@
-# Project tabs, scenes and views
+# Qt 项目标签、场景与视图
 
-[Bahasa Indonesia](project-tabs.id.md)
+[English](locales/en/project-tabs.md) · [项目首页](../README.md) · [示例工程](../examples/README.md)
 
-Several projects can be open in one window, each in its own tab. Under the
-view, the project's scenes are tabs too; the button at the left of the
-project tabs shows the model in one, two, three or four views at once.
+在 Qt 桌面客户端里，窗口上方的项目标签用来切换文件，下方的场景标签用来切换当前项目保存的视图。要从几个方向同时编辑一栋建筑，请单击项目标签左侧的四方格按钮。
 
-Everything in this manual can be tried with the example document
-`examples/pestanas-prueba.igz` (see [Example document](#example-document)): a
-house with four scenes; open another document beside it to see two tabs.
+建议打开[四场景住宅](../examples/pestanas-prueba.igz)，再从示例目录打开另一个工程。这样可以同时练习切换文件、恢复场景和调整分屏。
 
----
+## 项目标签
 
-## 1. Project tabs
+![项目标签栏](images/project-tabs/tab-row.png)
 
-![Project tabs](images/project-tabs/tab-row.png)
+当前项目名称下有一条强调色横线，名字后的圆点表示有未保存的改动。拖动标签可以排序。单击 **×** 或用鼠标中键单击标签可关闭项目，只会询问该文件的未保存更改。
 
-| Part | What it does |
+- 单击 **+** 或双击标签栏右侧空白，每次都新建一个项目。
+- **文件 → 新建**（Ctrl+N）会复用尚未编辑的无标题项目，其他情况下会打开新标签。
+- 通过“打开”、最近使用的文件、双击文件或命令行打开项目时，已经打开的项目会直接切到前台。
+
+### 悬停预览
+
+![悬停查看其他项目](images/project-tabs/tab-picture.png)
+
+将指针停在后台项目的标签上可以看到离开时的视图和文件名。新建后尚未切出过的项目只有文字提示。图片会在离开项目后首次悬停时生成，大模型可能需要稍等。下次切回这个项目前会复用这张图。
+
+在项目标签的右键菜单或 **窗口 → 首选项** 中关闭悬停预览后，全部标签只显示文件路径，不再生成图片。
+
+### 项目菜单与快捷键
+
+![项目右键菜单](images/project-tabs/tab-menu.png)
+
+右键单击项目标签会先激活该项目。菜单中的保存、另存为和关闭均作用于它。关闭左侧、右侧或所有项目时，程序会逐个询问未保存的更改。选择“取消”就停在当前文件。菜单还可控制当前项目的场景栏和所有项目的悬停预览。
+
+| 快捷键 | 操作 |
 |---|---|
-| Tab | One open project. The active one has a line in the accent colour under its name. A dot after the name: unsaved changes. Drag a tab to reorder; a middle click closes it. |
-| × | Closes that project, asking only about its own unsaved changes. |
-| **+** | A new project, in a tab of its own, every time. Double-clicking the empty strip right of the tabs does the same. |
-| Four squares | The view layouts of the project in front (see [3. View layouts](#3-view-layouts)). |
+| Ctrl+W | 关闭当前项目 |
+| Ctrl+PgDown / Ctrl+PgUp | 下一个或上一个项目 |
+| Ctrl+Tab | 有多个项目时切到下一个，只有一个项目时切换图纸 |
+| Ctrl+E 或 Alt+E | 显示或隐藏当前项目的场景栏 |
+| Alt+T | 显示或隐藏项目标签栏 |
+| Ctrl+Space | 最大化指针所在视图，再按一次恢复 |
 
-**File ▸ Open**, Open Recent, a double-click on a file and the command line
-open the document in a new tab, or bring its tab to the front when it is
-already open. **File ▸ New** (Ctrl+N) starts an untouched *Untitled* over
-in place, else makes a new tab.
+隐藏项目栏会一并隐藏 **+** 和布局按钮。可从标题栏确认当前文件，用快捷键切换。下次启动会沿用这个选择。所有项目都关闭后，项目栏会重新出现，以便新建项目。
 
-### Picture on hover
+## 场景标签
 
-![Picture of a project on hover over its tab](images/project-tabs/tab-picture.png)
+![视图下方的场景标签](images/project-tabs/scene-row.png)
 
-Hold the pointer over a tab in the back to see that project as its view
-stands, with the file's name under the picture, without leaving the project
-in front. A new tab, or one never left, shows only a tooltip.
+- 单击场景会切换视图，双击还可改名。引用它的图纸视框会同步更新名称。
+- 拖动场景可以排序，当前视图保持不变。最右侧的 **+** 把当前视图保存为新场景。
+- 右键单击场景只打开菜单，视图保持不变。选择“更新”会用当前视图覆盖该场景。重命名、排序和移除场景都可以用 Ctrl+Z 撤销。
+- 在栏内空白处右键单击可打开构图辅助线或隐藏场景栏。
 
-The picture is drawn the first time the tab is hovered after you leave it, so
-opening and switching tabs never wait for it. On a very large model that first
-hover can take a moment; after that the picture comes at once until you go back
-to that project.
+![场景菜单](images/project-tabs/scene-menu.png)
 
-To turn it off for every tab, clear **Show a picture of the project on hover
-over its tab** in a tab's right-click menu or in **Window ▸ Preferences**: the
-tab then shows a tooltip with the file's place, and no picture is drawn.
+“场景”面板和标签栏共用同一份列表。在面板中可用上下箭头或 Alt+↑、Alt+↓ 调整顺序，保存文件后顺序也会保留。没有场景时，场景栏不占空间。可在面板里添加第一个场景。每个项目分别记住是否显示场景栏。
 
-### Right-click on a tab
+### 构图辅助线
 
-![Tab menu](images/project-tabs/tab-menu.png)
+从场景菜单或视图角落的菜单选择三分法、黄金比例、网格、对角线、黄金三角、黄金螺线或中心十字。黄金三角和螺线可以水平、垂直翻转，螺线还可以旋转 90°。开启相机画框时，辅助线限制在画框内。
 
-The project right-clicked comes to the front first, so **Save** and
-**Save As** act on it.
+复选框控制当前视图，也可以选择在所有视图里显示或隐藏。各场景保存各自的设置。辅助线不会进入导出文件。
 
-| Entry | What it does |
+## 视图布局
+
+单击项目栏左侧的四方格按钮。单视图排在第一位，其他布局按使用频率排列。
+
+![视图布局选择器](images/project-tabs/layouts.png)
+
+| 布局 | 默认视图 |
 |---|---|
-| New, Open…, Save, Save As… | As in the File menu. |
-| Close Project | Closes this one (Ctrl+W). |
-| Close Projects to the Right / to the Left | Closes the tabs on that side, one by one; each asks about its own changes, and Cancel stops there. Greyed out when there are none on that side. |
-| Close All Projects | Closes them all: the [empty area](#4-every-project-closed) is left. |
-| Show scenes as tabs | This project's scene row on or off (Ctrl+E or Alt+E). |
-| Show a picture of the project on hover over its tab | The [picture on hover](#picture-on-hover) on or off, for every tab. |
+| 单视图 | 三维视图 |
+| 四视图 | 俯视、透视、前视、右视 |
+| 左右双视图 | 俯视与透视 |
+| 左大右小三视图 | 左侧透视，右侧上方俯视、下方前视 |
+| 上下双视图 | 上方透视，下方俯视 |
+| 右大左小三视图 | 左侧上方俯视、下方前视，右侧透视 |
+| 一宽一窄双视图 | 透视较宽，俯视较窄 |
 
-### Keys
+![同时编辑同一模型的四个视图](images/project-tabs/four-views.png)
 
-| Keys | What they do |
+所有视图共享模型、选择和撤销历史。工具预览只出现在指针所在的视图中，提交后所有视图一起更新。“缩放至全图”会同时调整所有可见视图。
+
+- 单击视图角落的名称，可切换俯视、前视、右视、后视、左视、仰视、轴测或透视。手动指定的视向在切换布局时保留。菜单中的“最大化”和“恢复”也可用 Ctrl+Space 操作。
+- 拖动分隔线，松开鼠标后调整布局。四视图的左右两段横线可以分开移动。使用选择工具时，交点附近会出现四向箭头，拖动可同时移动相交的分隔线并重新对齐。其他工具仍可在交点处正常绘制。
+- 分隔线靠近中点或另一段线时会吸附，并用虚线提示。拖动中按 Esc 可取消。
+- 每个项目在打开期间独立保留布局、各视图的相机和最大化状态。更换布局不会单独标记文件有修改。保存项目时会写入布局、分隔线位置和主相机。重新打开时，其他视图的相机和最大化状态会重置。
+
+## 关闭全部项目
+
+![没有打开项目时的工作区](images/project-tabs/empty-area.png)
+
+最后一个项目关闭后，工作区显示斜线底纹，上方只保留 **+**。新建、打开文件或拖入支持的文件（如 `.igz`、`.dae`、`.skp`、`.dxf`、`.dwg`）即可恢复项目与面板。此时退出程序也会保留面板布局。
+
+## 示例工程
+
+[示例住宅](../examples/pestanas-prueba.igz)由[配套脚本](../examples/pestanas-prueba.py)生成，尺寸为 8 × 6 × 3 米。通过坡屋顶、烟囱和前方矮墙辨别朝向。下表保留文件内的场景原名，便于逐项对照。
+
+| 场景名 | 视图 |
 |---|---|
-| Ctrl+W | Close the project in front |
-| Ctrl+PgDown / Ctrl+PgUp | Next / previous project |
-| Ctrl+Tab | With several projects, the next one; with one, the sheets |
-| Ctrl+E (or Alt+E) | The scene row of the project in front, on or off |
-| Alt+T | The project tabs, on or off |
-| Ctrl+Space | With several views, the one under the pointer alone, and back |
-
-### Hiding the project tabs
-
-**Alt+T** or **Window ▸ Show project tabs** hides the whole row, with its **+**
-and the four squares, to give the view that height; the window remembers it for
-the next start. The projects stay open: Ctrl+PgDown and Ctrl+PgUp go through
-them, and the title bar says which one is in front. With every project closed
-the row comes back with its **+**, the only way out of the
-[empty area](#4-every-project-closed).
-
----
-
-## 2. Scenes as tabs
-
-![Scene tabs](images/project-tabs/scene-row.png)
-
-Under the view, the scenes of the project in front, in their order — the
-same scenes as in the **Scenes** panel.
-
-| Action | What it does |
-|---|---|
-| Click on a scene | Shows it (as a double-click in the Scenes panel) and marks it with the accent line. |
-| Double-click on a scene | Shows it and asks for its new name. |
-| Drag a scene | Changes the order of the scenes; the view stays where it is. Ctrl+Z puts it back. |
-| **+** after the last scene | Keeps the current view as a new scene. |
-| Right-click on a scene | Its menu, and nothing else: the view does not change. |
-| Right-click on the bar, off the tabs | **Composition Guides** and **Hide scenes**. |
-
-![Scene menu](images/project-tabs/scene-menu.png)
-
-| Entry | What it does |
-|---|---|
-| Update | Keeps the current view in this scene. |
-| Rename… | Asks for its new name; the sheet views that show it follow. Ctrl+Z puts the old one back. |
-| Composition Guides | Lines to frame the picture by, over the active view: rule of thirds, golden ratio, grid, diagonals, golden triangle, golden spiral or centre (a cross from side to side). **Flip horizontally** and **Flip vertically** turn the golden triangle or spiral over, and **Rotate 90°** makes the spiral start from the top or the side, so its strong point falls where the picture needs it. Rest on the name (or click it) for the list; its tick box shows or hides them in the active view. With several views each keeps its own; **Show in all views** and **Hide in all views**, at the foot of the list, act on all of them at once. With a camera frame (Camera Settings ▸ Frame) they fall inside it. They are never exported, and each scene keeps its own. |
-| Hide scenes | Hides the scene row (Ctrl+E brings it back). |
-| Delete | Deletes the scene; Ctrl+Z brings it back. |
-
-Both menus open upwards, from the foot of the window.
-
-The **Scenes** panel does the same: its right-click menu has **Rename…**,
-**Move up** and **Move down**, and **↑ ↓** under the list (Alt+↑ / Alt+↓) move
-the scene selected. The row and the panel always list the same scenes in the
-same order, and that order is what the document saves.
-
-A project without scenes has no row, so it takes no height from the view: the
-first scene brings it (**+ Scene** in the Scenes panel), and deleting the last
-takes it away. Each project keeps its own choice of showing it or not. Turn it
-off or on with **Ctrl+E** (or **Alt+E**), **Window ▸ Show scenes as tabs**, the project tab's
-menu, or **Hide scenes** on the bar; off, the tabs stay away whatever scenes the
-project has.
-
----
-
-## 3. View layouts
-
-The four-squares button left of the project tabs opens the layouts, drawn
-as their panes. One view is always first; the rest go from the most used.
-
-![View layouts](images/project-tabs/layouts.png)
-
-| Layout | Views |
-|---|---|
-| One view | The 3D view alone (as a project opens). |
-| Four views | Top, Perspective, Front and Right. |
-| Two views | Top and Perspective, side by side. |
-| Three views | Perspective large on the left; Top over Front on the right. |
-| Two views, one above the other | Perspective above, Top below. |
-| Three views, the large one on the right | Top over Front on the left; Perspective large on the right. |
-| Two views, one wider | Perspective wide, Top narrow. |
-
-![Four views](images/project-tabs/four-views.png)
-
-- Each project keeps its own layout, the cameras of its views and the view
-  filling the area; a new project opens in one 3D view. Choosing a layout
-  does not mark the document as changed.
-- **Save** also keeps the layout and where the lines are in the file, as it
-  keeps the camera, and the file opens that way. The other views' cameras and a
-  maximized view are not kept: they start over.
-- Every view shows its name in a small label in its corner; the view being
-  worked in wears the accent colour. Click the label for the standard views
-  (Top, Front, Right, Back, Left, Bottom, Isometric, Perspective). A view
-  picked by hand stays through layout changes.
-- **Maximize**, first in the label's menu, makes the view fill the area; the
-  same entry then says **Restore** and brings the others back as they were.
-  **Ctrl+Space** or **Window ▸ Maximize view** does the same for the view under
-  the pointer.
-- **Composition Guides**, last in the label's menu, as in the scene menus:
-  its tick box shows or hides the guides in THAT view, and its list picks the
-  guide or puts it on or off in all the views at once.
-- All the views draw the same model with the same undo: what is drawn,
-  selected or undone in one shows in all. Each view picks up the tool in
-  hand as the mouse comes in, and what the tool is about to do shows only in
-  the view the pointer is in; once done, it shows in all.
-- **Zoom Extents** frames every view shown.
-- Drag a line between the views to move it: only that line moves, so with four
-  views the two halves of the horizontal line can part ways. A line shows where
-  it will land, and the views change when you release.
-- Near a crossing of the lines, with the Select tool in hand, a small square
-  with four arrows appears. Drag it to move the lines that meet there as one
-  block, which also lines up two halves that had parted. With any other tool it
-  stays away, so a click near the crossing is the tool's; the lines still drag.
-- A line sticks to its other half and to the middle of the views, and the block
-  to the middle, drawn dashed while it does, so they line up without aiming.
-  **Esc** during a drag leaves everything as it was.
-
----
-
-## 4. Every project closed
-
-![Empty area](images/project-tabs/empty-area.png)
-
-Closing the last project leaves the work area empty and hatched, with only
-**+** above it: no tabs, no layouts button, no scene row, no side panels,
-no sheets strip, no tools.
-
-**+**, **File ▸ New**, **File ▸ Open** or a document dragged onto the area
-(.igz, .dae, .skp, .dxf, .dwg, and the types of the extensions installed)
-bring a project back, and the panels come back as they were. Quitting from
-the empty area keeps the panel arrangement for the next session.
-
----
-
-## Example document
-
-`examples/pestanas-prueba.igz` (made by `examples/pestanas-prueba.py`) is a
-house 8 × 6 × 3 m with a pitched roof, a chimney and a low wall in front,
-easy to tell apart from every side:
-
-| Scene | View |
-|---|---|
-| Exterior | Isometric |
-| Planta | Top |
-| Alzado | Front |
-| Lateral | Right |
-
-To try the tabs, open it and any other document of `examples/` beside it.
+| Exterior | 轴测 |
+| Planta | 俯视 |
+| Alzado | 前视 |
+| Lateral | 右视 |

@@ -1,545 +1,211 @@
-# Layers
+# Qt 图层手册
 
-[Bahasa Indonesia](layers.id.md)
+[English](locales/en/layers.md) · [项目首页](../README.md) · [示例工程](../examples/README.md)
 
-Layers organise the model. Every object, face, edge, dimension, text,
-section plane, guide and reference image carries a layer, and with it you
-decide **what is seen**, **what can be touched**, **where new things go**
-and **how they come out on the sheets and in DXF**.
+在 Qt 客户端中，图层可以控制对象的可见性、能否选取、新绘制对象的归属，以及出图和导出 DXF 时的表现。边、面、组、组件、标注、文字、剖切面、辅助线和参考图都可以有自己的图层。
 
-How the cut of each layer — its pen, its hatch, its masonry — and its line
-types come out on the sheets, in the DXF and in the 3D view is told step by
-step, with pictures, in [Cut, hatches and line types](cut-and-hatches.md).
+建议打开[图层示例](../examples/capas-prueba.igz)，一边看模型，一边试下面的操作。需要比较剖切面在模型、图纸和 DXF 中的效果时，参见[剖切、填充与线型](cut-and-hatches.md)。
 
-Everything in this manual can be tried with the example document
-`examples/capas-prueba.igz` (see [Example document](#example-document)); its
-layer names are in Spanish, like the other examples.
+## 选择活动图层
 
----
+实心铅笔标记当前活动层。比如要把新墙画到“墙体”层，同时保留原有地面的位置，可以这样操作。
 
-## 1. The Layers tab
+1. 取消当前选择，打开侧边栏的“图层”面板或图层工具栏。
+2. 新建“墙体”层，单击这一行的铅笔。也可以在**未选中对象**时从工具栏下拉框选择它。
+3. 在主模型中绘制新的边和面。它们会归入“墙体”层。原有边、面和组保持原来的图层，拆分已有面时也会保留原归属。
+4. 再次切换活动层，检查之前的墙体仍在“墙体”层。需要把现有对象移到另一层时，先选中它们，再从下拉框指定目标层。这次移动可以一步撤销。
 
-It sits in the side tray, next to the Browser. The first button of the
-**Layers** toolbar opens it too.
+新建的组、组件、尺寸、文字与辅助线也遵循活动层。进入组内编辑时遵循组的编辑上下文。隐藏或锁定活动层会回到图层 0，避免新对象一画完就消失。
 
-![Layers panel](images/layers/panel.png)
+未指定其他活动层时，新建组和散边、面使用图层 0。首次绘制辅助线、尺寸或文字时，程序会按界面语言创建各自的专用层。若对应层被隐藏或锁定，新对象会保留在图层 0。
 
-### Top bar
+## 图层面板
 
-| Button | What it does |
+![侧边栏图层面板](images/layers/panel.png)
+
+单击顶部的新增按钮可以创建图层或文件夹，随后直接输入名称。选中的是文件夹时，新项会放入其中。选中的是图层时，新项放在同一级。双击名称或按 F2 可以重命名。
+
+| 列 | 单击行时的操作 |
 |---|---|
-| Add layer | Makes «Layer N» with its name open for typing. It goes into the selected folder, or into the folder of the selected layer. |
-| Add folder | The same, for a folder (folders nest). |
-| Filter | Filters by name; wildcards work: `*WALL*`, `Layer ?`. |
-| Funnel | One-click filters: all, visible, hidden, locked, not printed, in use, unused, the selection's; and **Invert filter**. It fills in while a filter is on. |
-| Expand / collapse all | Opens or closes every folder. |
-| Colour by layer | Paints the model in each layer's colour (shaded, textured and X-ray styles). Scenes keep it with their style. |
-| Templates and options | Sort by name, by order created, visible first or locked first; new layers hidden in existing scenes; export and import layer templates. |
+| 眼睛、挂锁 | 控制显示或锁定。单击列头可作用于所有图层 |
+| 靶心 | 隔离当前层、选中层或文件夹中的图层。再次单击或单击列头结束隔离 |
+| 名称、铅笔 | 编辑名称、指定活动层 |
+| 颜色、线型 | 选择颜色和线型。图层 0 的红斜线表示没有独立颜色 |
+| 填充 | 选择剖面填充。横线表示使用视框设置 |
+| 毫米、剖切 | 设置普通线宽与剖切线宽。横线表示使用视框默认值 |
+| 百分比 | 设置屏幕透明度。横线表示不透明 |
+| 打印机 | 决定是否出图。单击列头可切换所有图层 |
+| 数量 | 查看归属该层的实体数量 |
 
-### Columns
+选中多行后，在其中一行切换显示、锁定、隔离、颜色、线型、线宽、剖切线宽、透明度或打印状态，会同时作用于这些行，原有选择保持不变。
 
-| Column | Shows | Click on a row | Click on the header |
-|---|---|---|---|
-| Eye | Visible / hidden | Shows or hides | Every layer |
-| Padlock | Locked (drawn faded, out of reach) | Locks / unlocks | Every layer |
-| Target | Isolate | Only that layer (or the selected rows, or the folder's layers). Again: back to what it hid | Ends the isolation |
-| Name | Name and folders | Double-click / F2: rename | Sorts |
-| Pencil | Active layer | Makes it active | Sorts |
-| Colour | Swatch; Layer 0 without a colour: a red slash | Pick a colour | Sorts |
-| Line | The line type, drawn | Line type list | Sorts |
-| Hatch | The cut hatch, drawn; «—» = the frame's fill | Hatch grid | Sorts |
-| mm | Line weight; «—» = default (from the sheet) | Weight list | Sorts |
-| Cut | Cut weight; «—» = the sheet's cut pen | Weight list | Sorts |
-| % | Transparency; «—» = opaque | Transparency list | Sorts |
-| Printer | Whether it goes onto the sheets | Print / do not print | Every layer |
-| # | Entities on the layer | — | Sorts |
+![选择要显示的列](images/layers/menu-columns.png)
 
-Eye, padlock, target, colour, line, weight, cut, transparency and printer act on
-**every selected row** when the clicked row is one of them. A click on them
-never changes which rows are selected, and two quick clicks on an eye switch
-the layer off and on again.
+右键单击表头或单击末端的菜单按钮可以连续勾选多列。菜单显示“⋮”时全部列可见，“+N”表示有 N 列隐藏。默认列包含眼睛、挂锁、靶心、名称、铅笔、颜色和线型。可随时恢复默认列，设置会被记住。
 
-#### Choosing the columns
+![显示全部列](images/layers/panel-all-columns.png)
 
-The button at the end of the header (or a right-click on the header) lists
-the columns. It reads «⋮» when all show and «+N» when N are off. The menu
-stays open while you tick, so several change in one go.
+### 排序、文件夹与筛选
 
-![Columns menu](images/layers/menu-columns.png)
+![图层排序与模板选项](images/layers/menu-options.png)
 
-- **Default**: eye, padlock, target, name, pencil, colour and line.
-  Mm, printer, transparency and # start off.
-- **Show all columns** at the top; **Default columns** at the bottom.
-- The choice is remembered.
+图层 0 固定在最前，随后是文件夹和普通图层。可按名称、创建顺序、可见优先或锁定优先排列。名称中的数字按数值排序，“图层 2”排在“图层 10”之前。按状态排序时，更改状态会立即调整位置。
 
-![Every column](images/layers/panel-all-columns.png)
+文件夹可嵌套。其眼睛、挂锁、靶心和打印机作用于内部所有图层。拖动一个或多个图层、文件夹时，目标会高亮，底部提示放置位置。在折叠的文件夹上稍作停留会自动展开。移除文件夹会把内部图层上移一级。
 
-### Order
+![图层筛选项](images/layers/menu-filter.png)
 
-Layer 0 always first, then the folders, then the layers. By name, numbers
-read as numbers («Layer 2» before «Layer 10»), in the order they were
-made, the visible ones first or the locked ones first — by name inside each
-group, and a layer moves to its group as soon as its eye or padlock is
-clicked (**Templates and options ▸ Sort by…**).
+名称搜索支持通配符，如 `*WALL*` 和 `Layer ?`。漏斗菜单可按可见、隐藏、锁定、不打印、在用、未用或当前选择所属层筛选，也可以反选。使用筛选时漏斗会填实。
 
-![Options](images/layers/menu-options.png)
+![图层右键菜单](images/layers/menu-row.png)
 
-### Folders
+从行的右键菜单可以激活图层、移动选择、选中整层内容、调整线型及剖面、控制所有场景的可见性、移动到文件夹、合并或清理。选中模型对象后，面板会高亮它所在的层和折叠的上级文件夹。
 
-- A folder groups layers and other folders.
-- A folder's eye, padlock, target and printer act on all its layers.
-- **Drag and drop** one or several layers (or folders) onto a folder. What is
-  dragged shows see-through, the target folder is outlined and a note at
-  the bottom says where it lands («Into «Estructura»», «Out of any folder»).
-  A folded folder opens when you hold over it.
-- Deleting a folder keeps its layers: they move up one level.
+## 显示、锁定与隔离
 
-### Filters
+- **隐藏**会隐藏该层的对象。隐藏的辅助线无法捕捉、选择或擦除。隐藏剖切面所在层也会关闭对应的剖切效果。
+- **锁定**会淡化对象并禁止选取。锁定的辅助线仍可捕捉，不能选取或擦除。
+- **隔离**保留目标图层和图层 0。可以连续切换隔离对象，退出后恢复原来的显示状态。原先手动隐藏的层继续隐藏。
+- **上一状态**恢复最近一次显示、锁定或活动层变化，绘制内容保持原样。
 
-![Filters](images/layers/menu-filter.png)
+辅助线从不打印。系统创建的辅助线层默认不打印，也不进入图例。参考图初始放在图像专用层。用实体信息、模型右键菜单或“将选择移到这里”可调整归属。选择整层内容时包括辅助线和参考图。
 
-### Right-click menu
+## 颜色与透明度
 
-![Right-click](images/layers/menu-row.png)
+图层颜色可自动分配或手动选择。“按图层着色”在着色、纹理和 X 光样式中按图层颜色显示模型。场景会随样式保存此设置。
 
-Make active · Move the selection here · Show all layers · Select content ·
-Colour / Automatic colour · Line type · Line weight · Cut weight · Cut
-hatch · Transparency · Hide /
-show in every scene · Move to folder · Merge into · Rename · Delete · Purge
-unused layers…
+![按图层着色的模型](images/layers/model-colour-by-layer.png)
 
-### Keyboard
+透明度可选 0%、25%、50% 和 75%，只改变模型在屏幕上的显示效果。
 
-- **Delete** (or Backspace) on a row: deletes the layer (Ctrl+Z brings it back).
-- **F2** / double-click: rename.
+![图层透明度菜单](images/layers/menu-transparency.png)
 
----
+## 线型和线宽
 
-## 2. Active layer
+![线型面板](images/layers/line-type-panel.png)
 
-The layer with the filled **pencil** is the active one. What you create goes
-onto it: **groups, components, dimensions, texts and guides**.
-
-**Loose lines and faces stay on Layer 0**, so hiding a layer never leaves
-half a solid. To draw «on» a layer, draw and **group**: the group goes onto
-the active layer.
-
-Hiding or locking the active layer hands back to Layer 0 (nothing is ever
-drawn straight into hiding).
-
-**With no layer active, guides, dimensions and texts have a layer of
-their own:** a new guide goes onto **Guides**, a new dimension onto
-**Dimensions** and a new text onto **Texts** (named in the interface
-language), made the first time one is drawn. So the scaffolding, every
-dimension or every text is switched off with one eye. If that layer is
-hidden or locked, a new one stays on Layer 0, in sight. Groups and loose
-geometry are not affected.
-
----
-
-## 3. Show, lock and isolate
-
-- **Hide** (eye) and **lock** (padlock). A locked layer is drawn faded and
-  cannot be picked. A hidden layer's guides are not drawn and nothing snaps
-  to them; a locked layer's guides still show and snap, but cannot be
-  picked or erased.
-- **Isolate** (target): only that layer, plus Layer 0, which holds the
-  insides of every object. Moving the isolation to another layer and ending
-  it brings back everything isolating hid; a layer hidden by hand stays
-  hidden.
-- **Previous state** (Layers toolbar): undoes the last change to visibility,
-  lock or the active layer, without touching the drawing.
-
----
-
-## 4. Colour and transparency
-
-- Each layer has a colour (automatic or picked). Layer 0 has none of its
-  own: a **red slash** says so.
-- **Colour by layer** paints the model in those colours.
-- **Transparency** (0, 25, 50, 75 %): the layer's faces are seen through.
-  It only changes the model on screen.
-
-![Model coloured by layer](images/layers/model-colour-by-layer.png)
-
-![Transparency](images/layers/menu-transparency.png)
-
----
-
-## 5. Line types and weights
-
-They set how the layer's lines come out **on the sheets and in DXF**.
-
-![Line types](images/layers/line-type-panel.png)
-
-| Type | Usual use | DXF |
+| 线型 | 常见用途 | DXF 名称 |
 |---|---|---|
-| Continuous | The normal line | CONTINUOUS |
-| Dashed | Above / projected | DASHED |
-| Short dashes (hidden) | Hidden lines | HIDDEN |
-| Long dashes | To build / to demolish, services | DASHEDX2 |
-| Dotted | References | DOT |
-| Dash-dot | Secondary axes | DASHDOT |
-| Dash-dot-dot | Divisions | DIVIDE |
-| Centre line (long dash, dot) | Axes and centre lines | CENTER |
-| Phantom (long dash, two dots) | Boundaries, alternate positions | PHANTOM |
-| Border (two dashes, dot) | Borders | BORDER |
+| 实线 | 常规线条 | CONTINUOUS |
+| 虚线 | 上方投影 | DASHED |
+| 短虚线 | 隐藏线 | HIDDEN |
+| 长虚线 | 拟建、拆除或管线 | DASHEDX2 |
+| 点线 | 参考 | DOT |
+| 点划线 | 次轴线 | DASHDOT |
+| 双点划线 | 分隔 | DIVIDE |
+| 中心线 | 轴线与中心线 | CENTER |
+| 长划双点线 | 范围或备选位置 | PHANTOM |
+| 双划点线 | 边框 | BORDER |
 
-The **Line type** cell opens a small panel in the middle of the screen,
-laid out as the hatch picker, the layer it works on named at the top:
-the lines, then **Colour of the line** for the line type the layer has, then
-**New**, import and export `.lin`, **Cancel** and **Done** at its foot. A click on a
-line or a colour shows at once and the panel stays open; only **Done** (or
-Enter on a line) keeps the change — Esc or a click outside put it back.
+单击线型单元格，在弹出的面板里预览线型和颜色。单击“完成”或在线型上按 Enter 保留选择，按 Esc 或单击面板外部取消。颜色可以随图层，也能指定固定值。固定颜色属于线型，使用该线型的所有图层都会受影响。
 
-**Colour of the line**: by layer (the layer's colour, as before), black,
-yellow, blue, red, green or any other — a gas line yellow, a water main
-blue. The colour belongs to the line type, built-in or your own: every
-layer drawn with it takes it, on the sheets and in the DXF.
+在面板选项中勾选“模型中的线型”，三维视图会按照图纸 1:50 的效果显示边线。线型中的管线名称等文字仅在出图时显示。样式可以关闭此显示方式。
 
-**Line types in the model** (the Layers panel's options button, on unless a
-style turns it off): the layers' line types on their edges in the 3D view
-too — dashed as a sheet at 1:50 draws them, in the line type's colour. The
-words of a line type (GAS…) stay on the sheets. The built-in line types' colours are kept in the
-document.
+### 自定义线型
 
-**Line types of your own.** At the end of the list, under **Custom line
-types**, are the document's own, each with a pencil to edit it — the
-editor has **Delete line type** too; its layers go back to continuous.
-**Import .lin** and **Export .lin** read and write the plain text line type
-files drawing programs share.
+在面板下方新建或编辑自定义线型。各段长度用纸面毫米表示，正数是划线，负数是间隙，0 是点。例如 `6, -1.5, 0, -1.5` 表示长划、空隙、点、空隙。可设置文字及字高，在专用间隙中沿线绘制正向文字。移除自定义线型后，使用它的层恢复为实线。
 
-The editor shows the line on a card at the top, drawn as you type: its
-**name**, its **pieces** in paper mm — a dash `6`, a gap `-1.5`, a dot `0` —
-typed or added with buttons, and a **Text in the line** with its height:
-`GAS`, `AGUA`, `ELEC`… written along it in a gap of its own, upright
-whichever way the line runs. Line type files with text inside
-(`["GAS",STANDARD,S=…]`) are read with their text; only those with shapes
-are left out, and the import says which. Your line types are kept in the
-document, travel in the layer templates, print on the sheets (text and
-all) and in the legend, and go to the DXF declared by their name — their
-text as TEXT entities along the lines, since DXF R12 has no line type with
-text.
+可导入或导出 `.lin`。导入时支持含文字的线型，含形状的线型会跳过并列出。自定义线型随文档及图层模板保存，图纸和图例也会使用它们。DXF R12 不支持带文字的线型，文字会作为独立的 TEXT 实体沿线写出。
 
-![Line weights](images/layers/menu-weights.png)
+![普通线宽与剖切线宽](images/layers/menu-weights.png)
 
-**Weight**: «Default (from the sheet)» uses the frame's pens (cut 0.50 ·
-profiles 0.35 · edges 0.18 mm). A fixed weight (0.13 to 1.00 mm) replaces
-the profile and edge pens; the cut keeps its own.
+视框默认剖切线宽为 0.50 mm，轮廓线为 0.35 mm，普通边线为 0.18 mm。为图层指定 0.13 至 1.00 mm 的固定线宽会同时覆盖轮廓和普通边线。剖切线宽单独设置，始终使用黑色实线。例如墙体可以用 0.70 mm，门窗用 0.25 mm。
 
-**Cut weight** (the **Cut** column, off by default, or right-click ▸ **Cut
-weight**): the pen of the layer's section cut on the sheets. «The sheet's
-cut pen» uses the frame's; a fixed one (0.13 to 1.00 mm) replaces it for
-that layer only — walls cut at 0.70, doors and windows at 0.25. The cut stays
-a continuous black line; the layer's own line type and weight do not touch
-it.
+## 剖面填充
 
-**Cut hatch** (the **Hatch** column, or right-click ▸ **Cut hatch**): what the
-layer's section cut is filled with on the sheets, so the materials read apart
-on a technical section. A click opens a grid of the patterns, each drawn
-with its name:
+单击“填充”列或使用右键菜单选择剖面填充。面板左侧可按名称搜索、按组筛选或点击星号收藏，右侧预览立面、平面与剖面效果。也可用方向键逐项预览。单击“完成”或按 Enter 确认。选择“取消”、按 Esc 或单击外部会恢复原设置。收藏跨文档保留。
 
-In the model the cut faces stay plain, unless the section plane asks for
-them: right-click the plane in the Browser ▸ **Fill of this cut** ▸
-**Layers' hatches** fills each layer's cut with its hatch, as a sheet at
-1:50 draws it (bricks, blocks and joints at their real size). A layer
-without a hatch keeps the plane's fill colour.
+[填充图案目录](hatches.md)按通用、砌体、混凝土与地面、保温与饰面、木材、金属与玻璃及塑料、植物与水、铺装与城市设施分为 8 组，共 78 种图案。通用组第一项使用视框自身的填充。
 
-The patterns follow the usual conventions of architectural and technical
-sections: 78 of them in 8 groups — general, masonry, concrete and ground,
-insulation and finishes, wood, metals/glass/plastics, vegetation and water,
-paving and urban. The [hatch catalogue](hatches.md) shows each one with its
-use and density.
+模型剖切面默认使用纯色。要检查实际图案，在浏览器中右键单击剖切面，选择 **此剖切面的填充 → 图层填充**。没有设置图案的层仍使用剖切面颜色。
 
-The patterns are in paper millimetres and stay put on the paper, so
-neighbouring pieces continue the same pattern. Brickwork, block and ashlar
-are drawn as they are built instead: in a plan, the top of a course brick
-by brick along each wall, starting with a whole brick at its end (a
-corner, a jamb); in a vertical section, the first course at the wall's
-foot, the courses split where their bricks meet; **Brick, bond by wall
-thickness** takes the bond each wall's thickness asks for (see the
-[hatch catalogue](hatches.md#masonry)). The frame's **Hatch spacing**
-makes every pattern larger or smaller (1.5 mm = their own size).
+### 颜色、方向与比例
 
-**Start X / Y** (under Angle and Scale, only for the patterns made of
-pieces — brickwork, block, ashlar, stone, tiles, boards, parquet,
-pavers) moves where the pieces start, in real millimetres: in a plan,
-X moves the first joint along each wall; in a section, Y moves the first
-course up; tiles and pavers move both ways, off an axis or a border.
-The sheets, the DXF and the model's cut all follow it.
+- **线宽与颜色**由视框矢量样式控制。自动线宽取普通边线的 70%。图层可指定独立底色和线色，包括透明底、浅色底、随图层变化的颜色或自选颜色。图层的独立设置优先，图例也采用相同效果。
+- **角度与缩放**可以按 15° 步进旋转图案，缩放系数 1 保留原尺寸。视框的填充间距为 1.5 mm 时保持图案标准尺寸。
+- **随出图比例变化**决定图案采用实际尺寸还是固定纸面尺寸。砖、砌块、地砖和板材通常使用真实尺寸。含灰缝高 7.5 cm 的一皮砖，在 1:10 图纸上高 7.5 mm，在 1:50 图纸上高 1.5 mm。混凝土点纹、砂土和通用斜线通常固定纸面尺寸。
+- **起点 X、Y**以实际毫米控制砖石、板材和铺装的起点。平面中 X 沿墙移动首道接缝，剖面中 Y 上下移动第一皮。铺装支持双向移动。模型剖面、图纸和 DXF 会同步变化。
 
-The lines of every hatch share one pen, set per frame: frame properties
-(vector style) ▸ **Hatches** (Automatic: 70 % of the Edges pen) — the thin
-line of the drawing, the same for every material.
+### 砌体、接缝与木材
 
-Under the patterns, the same grid has two rows more:
+平面里从墙端、墙角或洞口开始排整砖，竖向剖面从墙脚向上排布。选择[按墙厚组砌](hatches.md#masonry)会根据各墙厚度确定排砖方式。
 
-- **Ground under the hatch** — a solid colour with the pattern on top: no
-  ground (the paper), white, light grey, grey, the layer's colour (light) or
-  any other colour.
-- **Colour of the hatch** — the ink of the pattern's lines: **as the frame
-  says** (its fill colour; the layer's colour when the frame fills by
-  layer), **by layer** (always the layer's colour, and it follows when the
-  layer's colour changes), black, dark grey or any other colour.
+1. 先选择砖、空心砖、承重陶块、预制混凝土砖、混凝土砌块或加气混凝土砌块。可按尺寸选择预设，也可展开“更多设置”输入长、宽、高。保存自定义尺寸后，其他工程也可以复用。
+2. 水平灰缝和竖向灰缝可以锁定为同一尺寸或分别指定。选择“在整个文档中使用”可以统一同类构件的尺寸，个别层之后仍能单独覆盖。图层模板保留文档级尺寸。
+3. 自动接缝按比例简化。1:75 及更小比例用 45° 斜线，1:50 至 1:20 用单线，1:15 及更大比例显示实际厚度。也可以固定为单线、实际厚度双线或仅轮廓。双线之间可填浅灰色砂浆。
 
-Without «Fill in each layer's colour», and with neither set, the patterns
-are inked in the frame's fill colour on the paper; with it, in the layer's
-colour over a pale ground of it. A layer's own ground and colour win over
-both. The layer legend shows each layer's hatch with its ground and colour.
+木材可开启“横切时画叉”。根据三维构件最长方向判断纹理，横切的柱、搁栅或梁画对角叉，纵切则保留木纹。开放表面无法量测构件时按截面形状估算，长度不超过 60 cm 且不超过厚度 6 倍时按横切处理。
 
-The picker opens centred on the screen, at the top of the list, and stays
-open while you choose: every click shows at once, in the model and on the
-sheets. Only **Done** (or Enter) keeps the changes; **Cancel**, Esc or a
-click outside the picker put the layer back as it was when it opened. The arrow keys walk the patterns — left and right
-through the list, up and down to the row above or below, across the groups
-— each one applied as it is reached. At the top, a
-search field and, beside it, a funnel to show one group at a time
-(General, Masonry, Wood…; the search narrows within it); your
-**Favourites** come first, then
-the patterns you used last. The ☆ beside the name in the preview pins the
-chosen pattern (★: pinned), and so does a right-click on any tile; they are
-kept for every document.
-The preview is one card: the pattern's name, its **Elevation** (the face)
-and, for brickwork, block, stone and the patterns fitted to the piece (the
-insulations, timber cut across), how it looks cut — **Plan**, a wall seen
-from above, and **Section**, the same wall in a vertical section, side by
-side at the same scale. Where every cut looks alike, the card says so.
-Under the preview:
+### 交换图案
 
-- **Angle** turns the pattern (steps of 15°) and **Scale** makes it larger
-  or smaller (× 1: its own size).
-- **Grows with the drawing scale** — materials that have a real size are
-  drawn at it by themselves: a brick's course is 7.5 cm with its joint
-  (7.5 mm on paper at 1:10, 1.5 mm at 1:50), a block 20 cm, a tile 30 cm, and so with ashlar,
-  roof tiles, parquet, boards, pavers, cobbles and tactile paving. Stipples
-  and generic hatches (concrete, sand, earth, diagonals…) keep their size on
-  paper, the drawing convention. Ticking or unticking the box fixes either
-  behaviour for the layer.
-- **Cross where cut across the grain** — for the wood patterns: pieces cut
-  across — studs, joists, beams in section — get a cross from corner to
-  corner, and boards and beams cut along keep the wood pattern. The grain
-  runs the way each piece is longest, read from the 3D piece: one that goes
-  on further through the cut than within it is cut across (a stud in a
-  plan, a joist in a section), one longer within it is cut along. Where the
-  piece cannot be measured (an open surface), the cut's shape decides: up
-  to 60 cm long and no more than six times as long as thick is across.
-- **Piece size** — for brickwork, the hollow brick (ticholo), the
-  load-bearing ceramic block (rejillón), the precast concrete brick, the
-  concrete block and the aerated
-  concrete block, each with its own usual sizes, listed by their measures:
-  bricks (21.5 × 10.25 × 6.5, 25 × 12 × 5.5, 24 × 11.5 × 5, 29 × 14 × 7.1,
-  26 × 12.5 × 5.5, 28 × 14 × 7), ticholos
-  (12 and 8 × 17 × 25, the hollow bricks 12 and 18 × 18 × 33), load-bearing
-  blocks (12 × 19 × 25, 18 × 19 × 33, the rejillón 12 × 10 × 25), precast
-  concrete bricks with holes (12 × 6 × 25, 14 × 9 × 29), blocks
-  (10, 15 and 20 × 19 × 39), aerated concrete (10 to 25 × 20 × 60, glued
-  with a 3 mm joint). **Save this size** keeps measures of your own in the
-  list of that kind of piece (marked ★), in every document; on one of them
-  the button turns into **Remove from the list**. A
-  drawing of the piece in isometric, its measures along its edges, sits
-  under the preview. Or the
-  layer's own length, width, height and joints: the **bed joint**
-  (horizontal, under each course) and the **head joint** (vertical, between
-  two bricks), with a padlock between them — closed, one measure typed in
-  the bed joint; open, each its own. Courses, joints and the bricks across
-  each wall follow it. **Use in the whole document** makes
-  the brick shown the document's: every layer's brickwork takes it at once
-  (chosen once) — one for each kind: a brick, a ticholo, a
-  block — and a layer can still set its own afterwards.
-  The document's brick travels in the layer templates.
-- **Joints** — for brickwork, block and ashlar. **Automatic (by scale)**:
-  a 45° hatch at 1:75 and smaller (bricks would blur), the joints as
-  single lines from 1:50 to 1:20, the joints at their real thickness at
-  1:15 and larger (a 1 cm joint is 1 mm at 1:10). Or fixed: **Single
-  line**, **Double (real thickness)**, **None (outline only)**. **Mortar
-  in the joints** fills the double joints in light grey.
-- The picker is laid out side by side, in the order of the task: the
-  catalogue on the left (search, groups, tiles), the preview and the
-  settings of the chosen pattern on the right — wide and low, it fits a
-  laptop screen.
-- **No hatch** (the frame's fill) is the first tile of General.
-- **Colour of the hatch**: **Automatic** (as the frame says), **The layer's
-  colour**, or **Other colour…** (black, grey or any other).
-- What is seldom set folds under **▸ More settings**, remembered for next
-  time: the piece's fields —
-  length, width, height, joints, the joint mode, the mortar, «Use in the
-  whole document» — under the piece, whose list and measures (in one line)
-  stay in sight. **Custom** opens them by itself.
-- The settings come in sections — **Colour**, **Size and angle**, and
-  only for the patterns that use them **Wood** (the cross) and **Piece**
-  (its size and joints); the picker keeps its size whatever the pattern.
-- **.pat files** (in the footer, beside Cancel and Done) holds Import and
-  Export:
-- **Export .pat…** writes the patterns drawn with lines (the built-in ones
-  and the document's) to a pattern file other drawing programs open.
-- **Import .pat…** brings in the patterns of a pattern file (`.pat`, the
-  plain text format of technical drawing: families of lines with an angle,
-  an origin, an offset and dashes). They show under **Imported**, travel
-  with the document and can be picked for any layer.
+页脚的 `.pat` 菜单可导出线条组成的内置图案和文档图案。导入时按角度、原点、偏移与划线序列读取线族。读取的图案进入“已导入”组，随文档保存，可用于任何图层。
 
----
+## 图层工具栏
 
-## 6. The Layers toolbar
+![图层工具栏](images/layers/toolbar.png)
 
-![Layers toolbar](images/layers/toolbar.png)
+工具栏包含打开面板、指定活动层、隔离、锁定、移到活动层、隐藏、全部显示和恢复上一状态。只知道对象但不知道图层名称时，先选中对象再使用这些按钮。可在首选项里指定快捷键，或用 F3 搜索命令。
 
-| Item | What it does |
+![图层下拉框](images/layers/toolbar-dropdown.png)
+
+下拉框有两种用法。没有选择时，它显示和设置活动层。有选择时，它显示对象所在的层，选择另一项会移动对象。如果选择跨多个图层，会显示“多个”，圆点标记涉及的层。每一行还可切换可见性、锁定与隔离。
+
+## 场景
+
+每个场景分别保存可见的图层。在“模板和选项”中启用“新层在现有场景中默认隐藏”，即可避免后来添加的层出现在已经排好的图纸中。右键菜单还可以在所有场景中同时显示或隐藏指定层。
+
+## 图纸与 DXF
+
+![示例中的黑白平面图、彩色管线图和图例](images/layers/sheet.png)
+
+原有 Qt [图纸排版器](composer-plan.md)默认用黑色线条。要表现不同管线，在视框矢量样式中开启“线条使用图层颜色”。面仍使用原来的材质。
+
+剖切实体优先使用被切面的图层，其次使用所属对象的图层。该层的剖切线宽和填充图案决定出图效果。开启“使用各图层颜色填充”后，图层 0 仍保留视框填充颜色。
+
+**不打印**的图层在模型中仍可见，但会从图纸、PDF 和图纸导出的 DXF 中排除，即使场景显示了该层。图例只列出可见且允许打印的图层。示例左侧是隐藏家具和参考轮廓的黑白平面图，右侧按图层颜色绘制管线。
+
+在排版器中导出视图或从平行视图直接导出 DXF 时，普通线使用模型图层的名称、线型和颜色。图层 0 沿用接收程序的默认颜色。其余内容可按下列后缀查找。
+
+| DXF 图层 | 记录内容 |
 |---|---|
-| Layers panel | Opens the Layers tab. |
-| Drop-down | With nothing selected: shows and sets the **active layer**. With something selected: shows **its** layer («(several)» when they differ) and picking another **moves it** (one undo step). Each row has an eye, a padlock and a target; a dot marks the selection's layers. |
-| Make layer active | The layer of what is selected becomes the active one. |
-| Isolate layer | Only the layer of what is selected. |
-| Lock layer | Locks the layer of what is selected. |
-| Move to active layer | Moves what is selected onto the active layer. |
-| Hide layer | Hides the layer of what is selected. |
-| Show all layers | Everything visible. |
-| Previous state | See above. |
+| `<layer>-PERFIL` | 轮廓线 |
+| `<layer>-CORTE` | 剖切实线 |
+| `<layer>-TRAMA` | 裁剪到剖面范围内的填充线 |
+| `<layer>-FONDO` | 图案下方的实色底 |
+| `<view>-OCULTAS` | 隐藏线 |
 
-![Drop-down](images/layers/toolbar-dropdown.png)
+DXF R12 没有 HATCH 实体，程序用裁剪线段和 SOLID 条带表示填充，点纹中的点不会导出。排版器沿用视框比例，直接导出当前视图时按 1:50 处理填充。线型定义包含在 DXF 文件中。
 
-The buttons help when you do not know the layer's name: select the object
-and click. All of them are in **Preferences ▸ Keyboard shortcuts** (no key
-by default) and in the **F3** command search.
+## 模板与文档保存
 
----
+“模板和选项”可把名称、颜色、线型、线宽、剖切线宽、剖面填充、透明度、文件夹与打印状态导出为 JSON。导入时会补充缺少的层、更新同名层的外观，并保留其他图层。
 
-## 7. From the model
+工程文件还保存可见性、锁定、文件夹层级、活动层、对象的图层归属、各场景的按图层着色，以及各图纸视框的线色和填充选项。
 
-- **Right-click ▸ Layer**: move to a layer, plus **Hide this layer**,
-  **Isolate this layer**, **Make this layer active**.
-- Selecting something **highlights** its layer in the panel (a tint and a bar)
-  and in the drop-down (a dot) — on a folded folder that holds it too.
-- **Entity info ▸ Layer** works as before, now also for **guides** and
-  **reference images**.
-- Back in the drawing, the rows picked in the panel let go.
+## 合并、删除与清理
 
----
-
-## 8. Section planes, guides and reference images
-
-- A **section plane** can sit on a layer: hiding the layer hides the plane
-  **and its cut**.
-- A **guide** (Tape Measure, Protractor) sits on a layer like a dimension.
-  With no layer active, new guides go onto **Guides** (see
-  [Active layer](#2-active-layer)), so all the scaffolding goes with one
-  eye. Hidden: not drawn, not snapped to, not picked. Locked: drawn and
-  snapped to, but not picked or erased. Guides never print, so «Guides» is
-  born **not printed** and stays out of the sheets' layer legend.
-- A **reference image** starts on its own **Images** layer; Entity info,
-  the right-click ▸ Layer and **Move the selection here** move it to any
-  other.
-- **Select content** of a layer picks its guides and images too.
-
----
-
-## 9. Scenes
-
-- Each scene remembers which layers show.
-- **Templates and options ▸ New layers start hidden in existing scenes**: a
-  layer made later does not turn up in plans already set up.
-- Right-click ▸ **Hide / Show in every scene**.
-
----
-
-## 10. Sheets
-
-![Example sheet](images/layers/sheet.png)
-
-- Each layer's lines come out with their **type** and **weight**.
-- **Black by default.** For a services or zoning plan in colour: frame
-  properties (vector style) ▸ **Lines in their layer's colour** — the faces
-  keep their material.
-- **Section cut by layer**: each cut solid knows its layer — the layer of
-  the face it cuts, else its object's. Its cut is inked with the layer's
-  **cut weight** and filled with its **cut hatch** (brick, concrete,
-  insulation…; see section 5). With frame properties (vector style) ▸
-  **Fill in each layer's colour** each solid takes its layer's colour too;
-  Layer 0 keeps the frame's **Fill colour**.
-- **Not printed** (struck-through printer): the layer is seen in the model but
-  left out of every sheet, its PDF and its DXF, even when the scene shows it.
-  For references, construction lines and notes.
-- **Layer legend**: lists the visible, printed layers with their colour and
-  line.
-
-In the example: the left frame is the plan in black (without the furniture,
-hidden in that scene, nor the reference outline, which does not print); the
-right one, the services with «Lines in their layer's colour».
-
----
-
-## 11. DXF
-
-- **Export view as DXF** (composer) and **File ▸ Export ▸ Current view as
-  DXF** (parallel view): each model layer is a DXF layer with **its colour,
-  line type and name**; its outlines go on `<layer>-PERFIL` and its cut on
-  `<layer>-CORTE` (continuous). The hidden lines go on `<view>-OCULTAS`.
-- Both also write each layer's **cut hatch** on `<layer>-TRAMA`, in its
-  colour, as a sheet draws it — masonry brick by brick with its joints,
-  insulation and timber fitted to each piece — as lines clipped to the cut
-  (the file is DXF R12, which has no hatch entity). A **Solid** hatch, and
-  the **ground** under a hatch on `<layer>-FONDO`, go out as filled SOLID
-  strips under the lines. The composer's export draws them at its frame's
-  scale; **Current view as DXF**, which has no sheet, at 1:50. Only the
-  dots of stipples stay out.
-- The line types are defined inside the file.
-- Layer 0 keeps the CAD program's default colour.
-
----
-
-## 12. Layer templates
-
-**Templates and options ▸ Export layer template…** saves names, colours,
-line types, weights, cut weights, cut hatches, transparency, folders and
-«not printed» as JSON.
-**Import…** brings them into another document: the missing layers are added,
-the existing ones take the template's look, nothing is removed.
-
----
-
-## 13. Delete, merge and purge
-
-- **Delete** (Delete key or right-click): what the layer carried goes to
-  Layer 0. With content, it asks first and says how much. **Ctrl+Z undoes
-  it.**
-- **Merge into**: everything on one layer moves to another and the first one
-  goes (undoable too).
-- **Purge unused layers…**: deletes the empty layers and says how many.
-
-Making and renaming layers are not undo steps: Ctrl+Z after drawing takes
-back the drawing, not a name typed in between.
-
----
-
-## 14. What the file keeps
-
-Layers with colour, line type, weight, cut weight, cut hatch, transparency,
-«not printed»,
-visibility and lock; folders and their nesting; the active layer; the
-layer of each section plane, guide, dimension, text and reference image; «Colour by layer» in each scene's style; on each
-sheet frame, «Lines in their layer's colour» and «Fill in each layer's
-colour».
-
----
-
-## Example document
-
-`examples/capas-prueba.igz` (made by `examples/capas-prueba.py`) holds:
-
-| Layer | To try |
+| 操作 | 结果 |
 |---|---|
-| Muros (Arquitectura) | Active layer; weight 0.50 |
-| Puertas y ventanas | Dashed |
-| Pilares, Vigas (Arquitectura ▸ Estructura) | Nested folder; Vigas long dashes |
-| Agua, Gas, Electricidad (Instalaciones) | Hidden, phantom, dash-dot-dot; colours |
-| Ejes · Límites | Centre line · border |
-| Mobiliario | 50 % transparent; hidden in «Planta general» |
-| Referencia | Not printed; dotted |
-| Terreno | Locked |
-| Oculta a mano | Hidden |
-| Cotas y textos · Secciones | A dimension and a text · the «Corte A» plane |
-| Guías | A guide line along axis A and a guide point; not printed |
-| Capa 1, Capa 2, Capa 10 | Natural order |
-| Vacía 1, Vacía 2, Carpeta vacía | Purge and the «Unused» filter |
+| 按 Delete、Backspace 或选择“删除” | 有内容时先提示数量并确认，随后把内容移到图层 0。可用 Ctrl+Z 撤销 |
+| 合并到 | 把原层内容移到指定层并移除原层。可一步撤销 |
+| 清理未使用的图层 | 清理空层并显示数量 |
 
-Scenes: «Planta general», «Solo instalaciones», «Vista 3D». Sheet: «Lámina
-de capas» with two frames and the legend.
+新建和重命名图层不单独占用绘制撤销步骤。绘制后给图层改名，按 Ctrl+Z 会撤销绘制。
+
+## 示例工程
+
+[示例文件](../examples/capas-prueba.igz)由[配套脚本](../examples/capas-prueba.py)生成。下表保留模型里的原名，便于查找。
+
+| 图层 | 建议检查 |
+|---|---|
+| Muros、Puertas y ventanas | 活动层、0.50 mm 线宽与虚线 |
+| Pilares、Vigas | Arquitectura → Estructura 嵌套文件夹和长虚线 |
+| Agua、Gas、Electricidad | 管线颜色、隐藏线、长划双点线与双点划线 |
+| Ejes、Límites | 中心线和边框线 |
+| Mobiliario | 50% 透明度，在 Planta general 场景中隐藏 |
+| Referencia、Terreno、Oculta a mano | 不打印的点线、锁定层与手动隐藏层 |
+| Cotas y textos、Secciones、Guías | 尺寸、文字、Corte A 剖切面、辅助线和辅助点 |
+| Capa 1、Capa 2、Capa 10 | 数字的自然排序 |
+| Vacía 1、Vacía 2、Carpeta vacía | 未用层筛选与空层清理 |
+
+切换 Planta general、Solo instalaciones、Vista 3D 三个场景，最后在 Lámina de capas 图纸上检查两个视框及图例。
