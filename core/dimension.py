@@ -68,7 +68,7 @@ class VertexAnchor:
             m = QMatrix4x4(x) if m is None else m * x
         return m
 
-    def alive(self, scene=None) -> bool:
+    def alive(self, scene=None, roots=None) -> bool:
         """Whether the hold still means something: the mesh registers this
         very vertex (not erased, not welded into another one), something
         references it, and — given the scene — the mesh is still part of
@@ -94,7 +94,9 @@ class VertexAnchor:
             # cleared), leaving swaps it back. Read through the chain, the
             # old mesh would land a placement off (#621).
             return False
-        return self.chain[0] in (getattr(scene, "groups", None) or ())
+        if roots is None:
+            roots = getattr(scene, "groups", None) or ()
+        return self.chain[0] in roots
 
     def last_position(self):
         """Where the vertex stood when the hold died, in world
@@ -476,7 +478,7 @@ class Dimension:
         self._hold("a", resolve_vertex_anchor(scene, self._a))
         self._hold("b", resolve_vertex_anchor(scene, self._b))
 
-    def refresh_anchors(self, scene) -> None:
+    def refresh_anchors(self, scene, roots=None) -> None:
         """Re-take a hold that died — the vertex changed meshes — from the
         vertex now standing at the endpoint; the history calls this after
         every command, so a group made and scaled in one breath still
@@ -486,9 +488,9 @@ class Dimension:
             anchor = getattr(self, "anchor_" + which)
             if anchor is None and not self._holds_of(which):
                 continue
-            if any(h.alive(scene) for h in self._holds_of(which)):
+            if any(h.alive(scene, roots) for h in self._holds_of(which)):
                 continue
-            if anchor is not None and anchor.alive(scene):
+            if anchor is not None and anchor.alive(scene, roots):
                 continue
             self._hold(which, self._resolve_again(which, scene))
 

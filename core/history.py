@@ -839,10 +839,15 @@ class History:
         else moves it. Leaving it to the next read was too late when a
         scale followed in the same breath. Cheap: a hold that is alive is
         a dictionary lookup and an identity test."""
-        for dim in getattr(self.scene, "dimensions", None) or ():
+        dims = getattr(self.scene, "dimensions", None) or ()
+        # Discard the membership index after each pass. Undo and redo can
+        # replace an entire group without changing the length of the list.
+        groups = getattr(self.scene, "groups", ()) if len(dims) >= 16 else ()
+        roots = set(groups) if len(groups) >= 64 else None
+        for dim in dims:
             refresh = getattr(dim, "refresh_anchors", None)
             if refresh is not None:
-                refresh(self.scene)
+                refresh(self.scene, roots)
 
     def _log_failure(self, cmd: Command, exc: Exception) -> None:
         import datetime
