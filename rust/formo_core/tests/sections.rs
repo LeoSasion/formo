@@ -283,6 +283,39 @@ fn typed_containment() {
     });
 }
 
+#[test]
+#[ignore = "release-only typed and JSON stages with FORMO_INTERSECTIONS_LOG"]
+fn typed_intersections() {
+    typed_probes("FORMO_INTERSECTIONS_LOG", |targets| {
+        let cap = |target: usize| json!({"kind":"face","target":target,"index":0});
+        let line = |points: [[i32; 3]; 2]| json!({"kind":"line","points":points});
+        let query =
+            |pairs: Value| json!({"op":"intersect_elements","targets":targets,"pairs":pairs});
+        let (mut hits, mut chords, mut guides) = (Vec::new(), Vec::new(), Vec::new());
+        for i in 0..128 {
+            let (x, y) = (3000 * (i % 2) + 312, 27 + (i * 31) % 250);
+            let vertical = line([[x, y, -100], [x, y, 2100]]);
+            let horizontal = line([[0, y, 0], [1, y, 0]]);
+            hits.push(json!([cap((i % 2) as usize), vertical]));
+            chords.push(json!([cap((i % 2) as usize), horizontal]));
+            guides.push(json!([vertical, horizontal]));
+        }
+        vec![
+            ("pierce1", query(json!([hits[0]])), 1, 2),
+            ("pierce128", query(json!(hits)), 128, 2),
+            ("chords16", query(json!(chords[..16])), 16, 2),
+            ("cap", query(json!([[cap(0), cap(0)]])), 1, 2),
+            ("separate", query(json!([[cap(0), cap(1)]])), 1, 2),
+            (
+                "guides128",
+                json!({"op":"intersect_elements","pairs":guides}),
+                128,
+                0,
+            ),
+        ]
+    });
+}
+
 type Probe = (&'static str, Value, usize, usize);
 
 fn typed_probes(key: &str, queries: impl FnOnce(&Value) -> Vec<Probe>) {
@@ -325,6 +358,59 @@ fn typed_probes(key: &str, queries: impl FnOnce(&Value) -> Vec<Probe>) {
             assert!(reply.ok && reply.events.is_empty() && reply.revision == doc.status().revision);
             assert_eq!(restored, reply);
             match &reply.results[0] {
+                Outcome::ElementIntersections { items, targets } => {
+                    use formo_api::PairIntersection::*;
+                    assert_eq!(targets.len(), count);
+                    assert_eq!(items.len(), rows);
+                    for (i, item) in items.iter().enumerate() {
+                        match (name, item) {
+                            (
+                                "cap",
+                                PlanarOverlap {
+                                    regions, area_m2, ..
+                                },
+                            ) => {
+                                assert_eq!(regions[0][0].len(), 768);
+                                assert!(
+                                    (area_m2 - 384. * (std::f64::consts::TAU / 768.).sin()).abs()
+                                        < 1e-7
+                                );
+                            }
+                            ("separate", Disjoint) => {}
+                            ("chords16", Linear { segments, points }) => {
+                                assert_eq!(segments.len(), 1);
+                                assert!(points.is_empty());
+                                for p in segments[0] {
+                                    assert!(
+                                        (p[1] - (27 + (i * 31) % 250) as f64 / 1000.).abs() < 1e-12
+                                    );
+                                    assert_eq!(p[2], 0.);
+                                    assert!(
+                                        ((p[0] - 3. * (i % 2) as f64).hypot(p[1]) - 1.).abs()
+                                            < 9e-6
+                                    );
+                                }
+                            }
+                            (
+                                "pierce1" | "pierce128" | "guides128",
+                                Linear { points, segments },
+                            ) => {
+                                assert!(segments.is_empty());
+                                assert_eq!(points.len(), 1);
+                                assert!(
+                                    (points[0][0] - (3000 * (i % 2) + 312) as f64 / 1000.).abs()
+                                        < 1e-12
+                                );
+                                assert!(
+                                    (points[0][1] - (27 + (i * 31) % 250) as f64 / 1000.).abs()
+                                        < 1e-12
+                                );
+                                assert_eq!(points[0][2], 0.);
+                            }
+                            _ => panic!("unexpected {name} result {i}: {item:?}"),
+                        }
+                    }
+                }
                 Outcome::PlaneSections { items, targets, .. } => {
                     assert_eq!(targets.len(), 2);
                     assert_eq!(items.len(), rows);

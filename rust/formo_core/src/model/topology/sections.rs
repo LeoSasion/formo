@@ -293,32 +293,50 @@ impl<'a> Graph<'a> {
         }
         let reference = Vec3::from_array(cuts.local[events[0].0]);
         let position = |i: usize| (Vec3::from_array(cuts.local[i]) - reference).dot(direction);
-        events.sort_unstable_by(|a, b| position(a.0).total_cmp(&position(b.0)));
-        let mut inside = false;
-        for pair in events.windows(2) {
-            let (a, toggle) = pair[0];
-            let b = pair[1].0;
-            if position(a) >= position(b) {
-                return FaceCut::Ambiguous;
-            }
-            inside ^= toggle;
+        let ok = sweep(&mut events, boundaries, position, |endpoints, boundary| {
             // Never duplicate a shared original edge as a face chord.
-            if boundaries.remove(&explicit::pair([a, b])) || !inside {
-                continue;
+            if !boundary {
+                segments.push(CutSegment {
+                    source: Element {
+                        kind: ElementKind::Face,
+                        index: f,
+                    },
+                    endpoints,
+                });
             }
-            segments.push(CutSegment {
-                source: Element {
-                    kind: ElementKind::Face,
-                    index: f,
-                },
-                endpoints: [a, b],
-            });
+        });
+        if ok {
+            FaceCut::Resolved
+        } else {
+            FaceCut::Ambiguous
         }
-        if inside != events.last().unwrap().1 || !boundaries.is_empty() {
-            return FaceCut::Ambiguous;
-        }
-        FaceCut::Resolved
     }
+}
+
+/// Order parity events along the cutting line. Isolated events are
+/// contacts. Only visits intervals covered by a face or its boundary.
+/// A failed sweep invalidates every emitted interval for this face.
+pub(super) fn sweep(
+    events: &mut [(usize, bool)],
+    mut boundaries: HashSet<[usize; 2]>,
+    position: impl Fn(usize) -> f64,
+    mut emit: impl FnMut([usize; 2], bool),
+) -> bool {
+    events.sort_unstable_by(|a, b| position(a.0).total_cmp(&position(b.0)));
+    let mut inside = false;
+    for pair in events.windows(2) {
+        let (a, toggle) = pair[0];
+        let b = pair[1].0;
+        if position(a) >= position(b) {
+            return false;
+        }
+        inside ^= toggle;
+        let boundary = boundaries.remove(&explicit::pair([a, b]));
+        if boundary || inside {
+            emit([a, b], boundary);
+        }
+    }
+    inside == events.last().is_some_and(|p| p.1) && boundaries.is_empty()
 }
 
 enum FaceCut {

@@ -119,6 +119,7 @@ enum Slot {
 pub(super) struct Batch<'a, H> {
     host: &'a H,
     scale: f64,
+    unit: formo_api::Unit,
     dry_run: bool,
     aliases: HashMap<String, String>,
     member_meshes: HashMap<String, Mesh>,
@@ -138,6 +139,7 @@ pub(super) struct Batch<'a, H> {
     topology_left: usize,
     adjacency_left: usize,
     sections: super::topology::SectionBudget,
+    intersections: super::topology::IntersectionBudget,
     scan_budget: usize,
     tree_budget: std::cell::Cell<usize>,
     edit_budget: usize,
@@ -194,10 +196,11 @@ impl Creation {
 }
 
 impl<'a, H: Host> Batch<'a, H> {
-    pub fn new(host: &'a H, scale: f64, dry_run: bool) -> Self {
+    pub fn new(host: &'a H, unit: formo_api::Unit, dry_run: bool) -> Self {
         Self {
             host,
-            scale,
+            unit,
+            scale: unit.metres(),
             dry_run,
             aliases: HashMap::new(),
             member_meshes: HashMap::new(),
@@ -216,6 +219,7 @@ impl<'a, H: Host> Batch<'a, H> {
             topology_left: 131_072,
             adjacency_left: 8192,
             sections: Default::default(),
+            intersections: Default::default(),
             scan_budget: 65536,
             tree_budget: std::cell::Cell::new(65536),
             edit_budget: formo_api::MAX_OBJECT_EDITS,
@@ -1521,6 +1525,11 @@ impl<'a, H: Host> Batch<'a, H> {
                 expected,
                 elements,
             } => self.adjacency(target, expected, elements),
+            Step::IntersectElements {
+                targets,
+                expected,
+                pairs,
+            } => self.intersect_elements(targets, expected, pairs),
             Step::IntersectPlanes {
                 targets,
                 planes,

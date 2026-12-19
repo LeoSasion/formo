@@ -30,7 +30,7 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     tools = execute_cli([cli, "schema", *flags], None)["tools"]
     reversed_tools = execute_cli([cli, "schema", "--plugin", checker, "--plugin", wall], None)["tools"]
     assert tools == reversed_tools
-    assert len(tools) == 28
+    assert len(tools) == 29
     assert "formo.inspect.children" in {tool["name"] for tool in tools}
     assert "formo.example.object_state" in {tool["name"] for tool in tools}
     assert "formo.example.set_component_height" in {tool["name"] for tool in tools}
@@ -39,7 +39,8 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     assert 'formo.example.set_heights' in {t['name'] for t in tools}
     assert "formo.example.rotate_instances" in {t["name"] for t in tools}
     assert {"formo.inspect.rays", "formo.inspect.trace", "formo.inspect.nearest",
-            "formo.inspect.sections", "formo.inspect.adjacency", "formo.inspect.classify"} <= {tool["name"] for tool in tools}
+            "formo.inspect.sections", "formo.inspect.adjacency", "formo.inspect.classify",
+            "formo.inspect.intersections"} <= {tool["name"] for tool in tools}
     assert "formo.inspect.bundle" in {tool["name"] for tool in tools}
     assert "formo.inspect.edges" in {tool["name"] for tool in tools}
     assert "formo.example.mirror_instances" in {tool["name"] for tool in tools}
@@ -126,7 +127,7 @@ def test_plugins_see_one_transaction_and_undo_without_capturing_a_document(bound
 
         try:
             tools = rpc("tools/list", {})["tools"]
-            assert len(tools) == (32 if bound else 28)
+            assert len(tools) == (33 if bound else 29)
             assert "formo.example.rotate_instances" in {t["name"] for t in tools}
             palette = "formo.example.recolor"
             spec = next(t for t in tools if t["name"] == palette)

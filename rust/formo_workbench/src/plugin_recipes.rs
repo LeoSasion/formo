@@ -261,7 +261,7 @@ mod tests {
             panic!()
         };
         let tools = list["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 27);
+        assert_eq!(tools.len(), 28);
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.children"));
         assert!(
             tools
@@ -287,6 +287,7 @@ mod tests {
             "formo.inspect.sections",
             "formo.inspect.adjacency",
             "formo.inspect.classify",
+            "formo.inspect.intersections",
         ] {
             assert!(tools.iter().any(|t| t["name"] == command));
         }
@@ -636,7 +637,7 @@ pub(super) mod live_tests {
         let (revision, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 27);
+        assert_eq!(tools.len(), 28);
         assert!(tools.iter().any(|t| t["name"] == "formo.inspect.children"));
         assert!(
             tools
@@ -662,6 +663,7 @@ pub(super) mod live_tests {
             "formo.inspect.sections",
             "formo.inspect.adjacency",
             "formo.inspect.classify",
+            "formo.inspect.intersections",
         ] {
             assert!(tools.iter().any(|t| t["name"] == command));
         }
@@ -811,6 +813,19 @@ pub(super) mod live_tests {
             classes["items"][1]["relations"][0]["nearest"]["hit"]["face"],
             hits[0]["face"]
         );
+        let intersection = read(
+            "intersect_elements",
+            "formo.inspect.intersections",
+            json!({"targets":[{"id":id}],"expected":section["targets"],"pairs":[[
+                {"kind":"face","target":0,"index":hits[0]["face"]},
+                {"kind":"line","points":[[1500,50,4000],[1500,50,3900]]}
+            ]]}),
+        );
+        assert_eq!(intersection["targets"], section["targets"]);
+        let point = &intersection["items"][0]["points"][0];
+        for (axis, v) in [1.5, 0.05, 3.].into_iter().enumerate() {
+            assert!((point[axis].as_f64().unwrap() - v).abs() < 1e-8);
+        }
         let near = read(
             "adjacency",
             "formo.inspect.adjacency",

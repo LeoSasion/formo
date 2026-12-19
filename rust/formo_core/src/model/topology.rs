@@ -2,8 +2,10 @@
 //! A scoped read of the original editable graph. Do not use the tessellated
 //! analysis surface or infer incidence from a closed-solid assumption.
 mod connectivity;
+mod intersections;
 mod sections;
 pub(super) use connectivity::neighborhoods;
+pub(super) use intersections::IntersectionBudget;
 pub(super) use sections::SectionBudget;
 mod edit;
 mod lineage;

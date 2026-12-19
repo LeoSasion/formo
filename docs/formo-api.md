@@ -319,6 +319,7 @@ formo mcp --open wall.fm --allow-save --output copy.fm
 | `snap_points` | [捕捉原始边和顶点](#捕捉原始边和顶点)。按世界坐标匹配顶点、中点或最近线段，保留孔边和独立交叉 |
 | `trace_rays`、`nearest_surfaces` | [多命中射线与最近表面](#多命中射线与最近表面)。给出原面、摆放路径、距离及可选拓扑印记 |
 | `classify_points` | 按摆放判定[点与实体的关系](#点与实体的关系)，返回内外、边界及最近面或无法判定的原因 |
+| `intersect_elements` | [原边、构造线和面求交](#原边构造线和面求交)，保留孤立接触点、重合区间和带孔的共面区域 |
 | `intersect_planes`、`adjacency` | [任意平面剖切与局部邻接](#任意平面剖切与局部邻接)。支持原边、孔洞、开放面及紧凑量测输出 |
 | `cast_rays` | [用射线拾取面](#用射线拾取面)。按输入顺序返回最近命中或空值，支持带孔面与共享实例 |
 | `select_faces` | 通过 `by` 指定方向或极值，如 `top`、`sides`、`max_x`。返回中心、法线、面积、孔数。命中孔洞面的部分三角形会拒绝。结果用于本次定位，面序号未承诺跨拆面、合面持久 |
@@ -380,7 +381,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 - 地址从已有顶层组开始，必须给出 1 至 32 个直接子级 ID。请保存完整路径并用 `base` 约束读到的版本。叶件 ID 不能脱离父级使用。同一批内重复查找按每层兄弟节点数计入 65,536 条扫描额度。换错楼层返回 `not_found`，同层有多个符合该 ID 的对象返回 `ambiguous`。
 - `get` 给出该摆放的世界位置、朝向和自身属性。子件始终只读，`editable` 为 `false`，不提供可编辑的顶层原型引用。需要局部坐标和组件标记可用 `list_children`。`measure` 可以量测单件或从这个节点向下的整组。两者都会使用本批前面步骤暂存的根变换。
-- `inspect`、`features`、`section`、`select_faces`、`list_edges`、`export_step` 和 `render` 接受可分析的叶件。双对象净距、`check_clearances`、`cast_rays`、`trace_rays`、`nearest_surfaces`、`classify_points`、`intersect_planes`、`snap_points`、`render_selection` 和 `summarize_objects` 可在显式列表中混用顶层对象和子件。筛选条件仍只查顶层，分析额度、几何和来源校验仍然生效。
+- `inspect`、`features`、`section`、`select_faces`、`list_edges`、`export_step` 和 `render` 接受可分析的叶件。双对象净距、`check_clearances`、`cast_rays`、`trace_rays`、`nearest_surfaces`、`classify_points`、`intersect_elements`、`intersect_planes`、`snap_points`、`render_selection` 和 `summarize_objects` 可在显式列表中混用顶层对象和子件。筛选条件仍只查顶层，分析额度、几何和来源校验仍然生效。
 - 写入子件、通过子件复制或修改定义会被拒绝。路径失效时撤回整批，保留版本、选择与历史。参见[原生测试](../rust/formo_core/tests/members.rs)、[工作台和插件测试](../tests/test_formo_model_members.py)、[五入口计时](../benchmarks/results/reuse/README.md#按路径检查楼层和子件)。
 
 ### 量测和移动整栋
@@ -550,6 +551,26 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 需要复核时传 `with_handles: true`，成功时每个目标都带与 [read_meshes](#读取原始网格)一致的 `stamp`。Rust 侧用 `SurfaceTarget::mesh_handle()` 取回句柄。必须同时保存文档、版本与步骤上下文，跨版本再用 [resolve_elements](#局部拓扑编辑与引用) 核实。默认省略印记，目标表索引不跨步骤复用。开启句柄额外消耗拓扑预算，每步按不同定义读取，缺少有效拓扑时整批拒绝。
 
 `targets` 可提供 1 到 64 件的显式列表或带 `expected` 的筛选，规则同[射线拾取](#用射线拾取面)。三种面查询和[点分类](#点与实体的关系)每批共享 256 个探针。多命中、最近面和点分类另共用 1,024 个请求名额，分别按射线数乘每条上限、最近点数、分类点数乘摆放数预扣。无命中也计入。每件仍计入原分析预算。输入不合法、超额或几何不可可靠投影时整批失败，见[跨入口用例](../tests/test_formo_model_spatial.py)。
+
+### 原边、构造线和面求交
+
+运行 `formo run examples/model/intersections.json`。[中庭示例](../examples/model/intersections.json)将一块带孔楼板与立面、独立边和同标高区域依次求交。第一项沿 Y 方向得到 0 至 1 米、3 至 4 米两段交线。第二项命中世界坐标 (1, 2, 3) 米。第三项从 16 平方米扣除 4 平方米中庭。穿过天井的竖线无交点，最后一条有限线段与原边重合 3 米。整份配方只预览。
+
+`intersect_elements` 的 `pairs` 每项恰有两个[操作数](../rust/formo_api/src/intersections.rs)。`edge`、`face` 用 `target` 选择本步目标表的行，用 `index` 选择该对象[原始图](#读取原始网格)的边或面，均从 0 开始。面号无固定方位含义。例如当前长方体的 0 号面是顶面，圆柱的 0 号面是底面。按方位定位请用 `select_faces` 或拾取结果。`segment`、`line` 各用 `points` 指定两个不同的世界点。前者包含端点，后者向两端无限延伸。
+
+`targets` 接受 1 至 64 个叶件，或带数量校验的顶层筛选。只比较构造线时可省略。结果 `element_intersections.targets` 包含有序的完整 `MeshHandle`。下一次读取可将整表原样传给外层 `expected`。路径、顺序、定义或拓扑印记不符会返回 `stale`。摆放移动可能不改变拓扑，跨调用还应传 `base` 约束修订。批内会看到此前步骤已暂存的修改。[拆面后的旧号](#局部拓扑编辑与引用)须由调用方复核来源。
+
+| `items` 按输入对的顺序返回 | 含义 |
+|---|---|
+| `disjoint` | 没有公共点。包括异面直线和穿孔而过的线 |
+| `linear` | `points` 只收孤立点，`segments` 给出闭区间两端。内外环的边界都属于面。相切可只有一个点，共边按原边界保留。结果顺序不代表编辑方向 |
+| `coincident_lines` | 两条无限直线重合 |
+| `planar_overlap` | 两个共面区域有面积。每个 `regions` 分量首环为外环，其后为孔，隐式闭合。`area_m2` 为扣孔后的总面积。返回有面积部分，另处孤立点和共边不另列 |
+| `indeterminate` | `non_planar` 表示无法由同一平面表示原环，`precision` 表示数值条件不足，例如近乎平行的远距外推或投影顶点坍缩。不要将其当作无交集 |
+
+输入随请求单位，每轴绝对值不超过十亿米。输出是世界米制双精度坐标。构造线与网格比较时用单位的整数比例换算到公共尺度，避免分别乘近似小数导致角点偏离。模型沿用已存储的坐标和摆放变换。按自适应方向判据区分两侧，不使用吸附容差或三角剖分。相交坐标仍有浮点舍入。共面面积使用局部整数网格，`projection_axis` 给出丢弃的轴（X、Y、Z 分别为 0、1、2），`grid_m` 是另外两轴的米制步长。它不代表总误差，也不能用来焊接顶点。圆柱按文档分段计算。
+
+单步至少一对，每批最多 256 对。原图读取仍计入[拓扑预算](#读取原始网格)。每批两个操作数累计最多 1,048,576 次面角点访问，进入共面裁切时另计双方角点数量之积，累积上限 4,194,304。每批最多 4,096 个输出坐标，空结果、重合直线和无法判定各计一个。非法点、无效索引、过期句柄和超额会使整批失败，错误里的 `item` 可定位出错的输入对。见[原生用例](../rust/formo_core/tests/intersections.rs)和[跨入口用例](../tests/test_formo_model_intersections.py)。
 
 ### 任意平面剖切与局部邻接
 

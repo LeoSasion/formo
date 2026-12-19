@@ -678,7 +678,7 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 27);
+            assert_eq!(registry.tools(entry, true).count(), 28);
             let part=registry.plan(entry,false,"formo.inspect.solids",
                 json!({"action":"query","arguments":{"ids":[{"root_id":"block","path":["floor","column"]}],"include_bounds":true}})).unwrap();
             assert!(matches!(part.steps.as_slice(),[

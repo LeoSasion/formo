@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "unit": "mm",
+  "action": "preview",
+  "steps": [
+    {"op": "polygon", "name": "中庭楼板", "as": "slab",
+     "origin": [0, 0, 3000],
+     "vertices": [[0,0],[6000,0],[6000,4000],[0,4000]],
+     "holes": [[[2000,1000],[2000,3000],[4000,3000],[4000,1000]]]},
+    {"op": "build_mesh", "as": "panel", "name": "穿过中庭的立面与独立边",
+     "mesh": {
+       "points": [[3000,-1000,2000],[3000,5000,2000],[3000,5000,5000],[3000,-1000,5000],
+                  [1000,2000,1000],[1000,2000,5000]],
+       "faces": [[[0,1,2,3]]],
+       "edges": [[4,5]]
+     }},
+    {"op": "polygon", "as": "zone", "name": "同标高范围",
+     "origin": [1000,0,3000], "vertices": [[0,0],[4000,0],[4000,4000],[0,4000]]},
+    {"op": "intersect_elements", "targets": [{"ref": "slab"},{"ref": "panel"},{"ref": "zone"}],
+     "pairs": [
+       [{"kind":"face","target":0,"index":0},{"kind":"face","target":1,"index":0}],
+       [{"kind":"edge","target":1,"index":0},{"kind":"face","target":0,"index":0}],
+       [{"kind":"face","target":0,"index":0},{"kind":"face","target":2,"index":0}],
+       [{"kind":"face","target":0,"index":0},{"kind":"line","points":[[3000,2000,0],[3000,2000,100]]}],
+       [{"kind":"segment","points":[[0,0,3000],[3000,0,3000]]},{"kind":"edge","target":0,"index":0}]
+     ]}
+  ]
+}

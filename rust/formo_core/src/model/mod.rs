@@ -463,7 +463,7 @@ fn dispatch(
                     )
             });
         host.prepare_search(&steps);
-        let mut batch = batch::Batch::new(host, unit.metres(), action != Apply);
+        let mut batch = batch::Batch::new(host, unit, action != Apply);
         let mut record_writes = std::collections::BTreeMap::new();
         let mut topology = false;
         let mut steps = steps.into_iter();

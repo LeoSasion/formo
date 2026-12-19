@@ -251,7 +251,7 @@ impl Document {
             key.strip_prefix(super::data::PREFIX)?
                 .strip_suffix(super::data::SCHEMA_SUFFIX)
         }) {
-            super::batch::Batch::new(&doc, 1.0, true).check_record(name, true)?;
+            super::batch::Batch::new(&doc, formo_api::Unit::M, true).check_record(name, true)?;
         }
         // This proof covers the entire input, including the ordered oriented
         // rings, flags, colors, curve IDs and any fields this version ignores.

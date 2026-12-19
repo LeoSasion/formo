@@ -873,6 +873,10 @@ impl<'py> Host for Live<'py> {
                         | formo_api::Step::ReadMeshes {
                             targets: formo_api::PreviewTargets::Matching { .. },
                         }
+                        | formo_api::Step::IntersectElements {
+                            targets: Some(formo_api::PreviewTargets::Matching { .. }),
+                            ..
+                        }
                         | formo_api::Step::IntersectPlanes {
                             targets: formo_api::PreviewTargets::Matching { .. },
                             ..

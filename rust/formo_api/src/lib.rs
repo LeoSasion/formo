@@ -9,7 +9,9 @@ pub mod discovery;
 mod events;
 pub mod viewport;
 pub use events::*;
+mod intersections;
 mod resources;
+pub use intersections::*;
 mod sections;
 pub use sections::*;
 mod spatial;
@@ -71,14 +73,20 @@ pub enum Unit {
 }
 
 impl Unit {
-    pub fn metres(self) -> f64 {
+    /// Exact definition for predicates mixing guide coordinates with stored metres.
+    pub const fn metres_ratio(self) -> (u32, u32) {
         match self {
-            Self::M => 1.,
-            Self::Mm => 0.001,
-            Self::Cm => 0.01,
-            Self::In => 0.0254,
-            Self::Ft => 0.3048,
+            Self::M => (1, 1),
+            Self::Mm => (1, 1000),
+            Self::Cm => (1, 100),
+            Self::In => (127, 5000),
+            Self::Ft => (381, 1250),
         }
+    }
+
+    pub fn metres(self) -> f64 {
+        let (n, d) = self.metres_ratio();
+        f64::from(n) / f64::from(d)
     }
 }
 
@@ -672,6 +680,17 @@ pub enum Step {
         #[schemars(range(min = 1, max = 100))]
         limit: usize,
     },
+    /// Intersect explicit pairs of original edges, planar faces and guides.
+    /// Omit targets for guides only. Echo handles to reject stale indices.
+    IntersectElements {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        targets: Option<PreviewTargets>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(length(max = 64))]
+        expected: Option<Vec<MeshHandle>>,
+        #[schemars(length(min = 1, max = 256))]
+        pairs: Vec<[IntersectionOperand; 2]>,
+    },
     /// Cut the original graph by world planes. Default tolerance is 1e-9 m.
     IntersectPlanes {
         targets: PreviewTargets,
@@ -929,6 +948,7 @@ impl Step {
                 | Self::ListEdges { .. }
                 | Self::ReadMeshes { .. }
                 | Self::Adjacency { .. }
+                | Self::IntersectElements { .. }
                 | Self::IntersectPlanes { .. }
                 | Self::ResolveElements { .. }
                 | Self::ListChildren { .. }
@@ -1436,6 +1456,10 @@ pub enum Outcome {
     Adjacency {
         handle: MeshHandle,
         items: Vec<Neighborhood>,
+    },
+    ElementIntersections {
+        targets: Vec<MeshHandle>,
+        items: Vec<PairIntersection>,
     },
     PlaneMeasures {
         targets: Vec<MeshHandle>,

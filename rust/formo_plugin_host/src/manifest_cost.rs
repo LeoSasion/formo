@@ -63,3 +63,81 @@ fn compare_inspector_manifests() {
         .unwrap();
     }
 }
+
+#[test]
+#[ignore = "offline release fuel calibration for a real inspector command"]
+fn intersection_plan_cost() {
+    assert!(!std::hint::black_box(cfg!(debug_assertions)));
+    let mut config = Config::default();
+    config.consume_fuel(true);
+    let wasm = std::fs::read(std::env::var_os("FORMO_INSPECTOR_WASM").unwrap()).unwrap();
+    let mut log = std::fs::File::create_new(std::env::var_os("FORMO_PLAN_LOG").unwrap()).unwrap();
+    for count in [1, 64, 128, 256] {
+        for guides in [false, true] {
+            let mut pairs = Vec::new();
+            for i in 0..count {
+                let (x, y) = (3000 * (i % 2) + 312, 27 + (i * 31) % 250);
+                let vertical = json!({"kind":"line","points":[[x,y,-100],[x,y,2100]]});
+                pairs.push(if guides {
+                    json!([vertical,{"kind":"line","points":[[0,y,0],[1,y,0]]}])
+                } else {
+                    json!([{"kind":"face","target":i%2,"index":0},vertical])
+                });
+            }
+            let mut args = json!({"pairs":pairs});
+            if !guides {
+                args["targets"] = json!([{"id":"11111111-1111-4111-8111-111111111111"},{"id":"22222222-2222-4222-8222-222222222222"}]);
+            }
+            let packet = encode_call(Call::Plan {
+                command: "intersections".into(),
+                arguments: args.clone(),
+            })
+            .unwrap();
+            let fresh = || Module::new(&Engine::new(&config), &wasm[..]).unwrap();
+            let status = exchange(&fresh(), &packet, CALL_FUEL).err().map(|e| e.code);
+            let mut metrics = None;
+            let mut samples = Vec::new();
+            for i in 0..10 {
+                let module = fresh();
+                let at = Instant::now();
+                // Offline calibration only. Always verify with the unmodified
+                // production limit on another cold module first.
+                let value = exchange(&module, &packet, 4 * CALL_FUEL).unwrap();
+                let ns = at.elapsed().as_nanos();
+                assert_eq!(
+                    status.as_deref(),
+                    (value.fuel > CALL_FUEL).then_some("plugin_budget")
+                );
+                let Response::Recipe { recipe } = value.response else {
+                    panic!("expected a recipe")
+                };
+                assert_eq!(recipe.unit, formo_api::Unit::Mm);
+                assert_eq!(recipe.steps.len(), 1);
+                let step = serde_json::to_value(&recipe.steps[0]).unwrap();
+                assert_eq!(step["op"], "intersect_elements");
+                let decoded: Vec<[formo_api::IntersectionOperand; 2]> =
+                    serde_json::from_value(args["pairs"].clone()).unwrap();
+                assert_eq!(step["pairs"], serde_json::to_value(decoded).unwrap());
+                assert_eq!(step["targets"], args["targets"]);
+                let row = json!({"pairs":count,"wasm_bytes":wasm.len(),"input_bytes":packet.len(),
+                    "reply_bytes":value.raw.len(),"fuel":value.fuel,"linear_memory":value.memory,
+                    "normal_error":status,"normal_limit":CALL_FUEL,"test_limit":4*CALL_FUEL});
+                if i == 0 {
+                    metrics = Some(row);
+                } else {
+                    samples.push(
+                        json!({"ns":ns,"stable":metrics.as_ref()==Some(&row),"fuel":value.fuel}),
+                    );
+                }
+            }
+            let name = if guides { "guides" } else { "pierce" };
+            writeln!(
+                log,
+                "{}",
+                json!({"case":format!("plan.{name}{count}"),"calls":1,
+                "values":metrics,"samples":samples})
+            )
+            .unwrap();
+        }
+    }
+}

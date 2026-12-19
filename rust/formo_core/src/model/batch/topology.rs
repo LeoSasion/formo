@@ -107,6 +107,35 @@ impl<H: Host> Batch<'_, H> {
         })
     }
 
+    pub(super) fn intersect_elements(
+        &mut self,
+        targets: Option<PreviewTargets>,
+        expected: Option<Vec<MeshHandle>>,
+        pairs: Vec<[formo_api::IntersectionOperand; 2]>,
+    ) -> Result<Outcome> {
+        self.intersections.reserve(pairs.len())?;
+        let (instances, definitions) = match targets {
+            Some(t) => self.read_graphs(t)?,
+            None => (Vec::new(), Vec::new()),
+        };
+        if expected
+            .as_ref()
+            .is_some_and(|v| v.iter().ne(instances.iter().map(|i| &i.handle)))
+        {
+            return fail(
+                "stale",
+                "Resolve the original elements on the current placements before intersecting.",
+            );
+        }
+        let items = self
+            .intersections
+            .run(&instances, &definitions, pairs, self.unit)?;
+        Ok(Outcome::ElementIntersections {
+            targets: instances.into_iter().map(|i| i.handle).collect(),
+            items,
+        })
+    }
+
     pub(super) fn intersect_planes(
         &mut self,
         targets: PreviewTargets,

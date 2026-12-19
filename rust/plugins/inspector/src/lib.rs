@@ -504,6 +504,37 @@ impl Command for Classify {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct IntersectionsArgs {
+    targets: Option<PreviewTargets>,
+    #[schemars(length(max = 64))]
+    expected: Option<Vec<formo_plugin_api::MeshHandle>>,
+    // A 256-pair plan with line coordinates exceeds the guest fuel cap.
+    // The native command can still take 256 without the WASM round trip.
+    #[schemars(length(min = 1, max = 128))]
+    pairs: Vec<[formo_plugin_api::IntersectionOperand; 2]>,
+}
+
+pub struct Intersections;
+impl Command for Intersections {
+    type Arguments = IntersectionsArgs;
+    const NAME: &'static str = "intersections";
+    const DESCRIPTION: &'static str = "Intersect up to 128 pairs of original edges, faces, line segments and infinite lines. Guide coordinates in world mm. Report isolated, linear, coplanar or indeterminate results.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = READ;
+    fn plan(args: Self::Arguments) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::IntersectElements {
+                targets: args.targets,
+                expected: args.expected,
+                pairs: args.pairs,
+            }],
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SectionArgs {
     targets: PreviewTargets,
     #[schemars(length(min = 1, max = 16))]
@@ -640,8 +671,23 @@ impl Command for Totals {
 formo_plugin_api::export_plugin!(
     "formo.inspect",
     prebuilt_recipes = [
-        Solids, Gaps, Changes, Preview, Clearances, Children, Edges, Bundle, Rays, Trace, Nearest,
-        Sections, Adjacency, Classify, Snap, Totals
+        Solids,
+        Gaps,
+        Changes,
+        Preview,
+        Clearances,
+        Children,
+        Edges,
+        Bundle,
+        Rays,
+        Trace,
+        Nearest,
+        Sections,
+        Intersections,
+        Adjacency,
+        Classify,
+        Snap,
+        Totals
     ]
 );
 

@@ -18,14 +18,15 @@ pub use formo_api::{
     BoundsFilter, BoundsRelation, ClearanceTargets, ComponentScope, ContourMeasure, CutContour,
     CutMeasures, CutPlane, CutPoint, CutSegment, EdgeUse, EditTargets, Element, ElementKind,
     ElementMatch, Event, EventAction, EventFilter, EventOrigin, EventTopic, FaceFilter, Failure,
-    Frame, MeshHandle, MeshInstance, MeshTopology, MirrorAxis, ModelRay, NearestSurface,
-    Neighborhood, Object, ObjectEdit, ObjectFilter, OriginFilter, Outcome, PlacementGrid, PlaneCut,
-    PlaneMeasures, PlaneOutput, PlaneSection, PointLocations, PointRelation, PreviewTargets,
-    PreviewView, RayHit, RayStack, RecordSchema, RecordUpdate, Relation, Resolution, Resource,
-    ResourceConflict, ResourceDependency, ResourceInfo, ResourceRef, SnapFeature, SnapHit,
-    SolidIssue, Step, StepRepresentation, SurfaceHit, SurfaceTarget, Target, TopologyChange,
-    TopologyEdit, Unit, VertexPosition, MAX_BUNDLE_BYTES, MAX_CREATED, MAX_OBJECT_EDITS, MAX_RAYS,
-    MAX_RESOURCES, MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS, MAX_SURFACE_HITS,
+    Frame, IntersectionIssue, IntersectionOperand, MeshHandle, MeshInstance, MeshTopology,
+    MirrorAxis, ModelRay, NearestSurface, Neighborhood, Object, ObjectEdit, ObjectFilter,
+    OriginFilter, Outcome, PairIntersection, PlacementGrid, PlaneCut, PlaneMeasures, PlaneOutput,
+    PlaneSection, PointLocations, PointRelation, PreviewTargets, PreviewView, RayHit, RayStack,
+    RecordSchema, RecordUpdate, Relation, Resolution, Resource, ResourceConflict,
+    ResourceDependency, ResourceInfo, ResourceRef, SnapFeature, SnapHit, SolidIssue, Step,
+    StepRepresentation, SurfaceHit, SurfaceTarget, Target, TopologyChange, TopologyEdit, Unit,
+    VertexPosition, MAX_BUNDLE_BYTES, MAX_CREATED, MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES,
+    MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS, MAX_SURFACE_HITS,
 };
 #[doc(hidden)]
 pub use mesh_packet::write_call;
@@ -231,13 +232,23 @@ pub trait Command {
     }
 
     fn handle(arguments: Value) -> Response {
-        let args = serde_json::from_value(arguments)
-            .map_err(|_| Failure::new("plugin_arguments", "Check the command input schema."));
-        match args.and_then(Self::plan) {
-            Ok(recipe) => Response::Recipe { recipe },
-            Err(error) => Response::Error { error },
-        }
+        planned::<Self>(serde_json::from_value(arguments))
     }
+}
+
+fn planned<C: Command + ?Sized>(args: serde_json::Result<C::Arguments>) -> Response {
+    let args =
+        args.map_err(|_| Failure::new("plugin_arguments", "Check the command input schema."));
+    match args.and_then(C::plan) {
+        Ok(recipe) => Response::Recipe { recipe },
+        Err(error) => Response::Error { error },
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+#[doc(hidden)]
+pub fn plan_json<C: Command>(arguments: &str) -> Response {
+    planned::<C>(serde_json::from_str(arguments))
 }
 
 #[doc(hidden)]
@@ -281,15 +292,55 @@ pub fn build_recipe_manifest(handler: fn(Call) -> Response) -> std::io::Result<(
     )
 }
 
+/// A recipe-only WASM can decode arguments directly into the command's
+/// type. Avoid buffering a tagged enum, building a Value tree, and then
+/// walking that tree a second time for the same arguments.
+#[cfg(any(target_arch = "wasm32", test))]
 #[doc(hidden)]
 pub fn dispatch_prebuilt_recipe(
     bytes: &[u8],
-    handler: impl FnOnce(Call) -> Response,
+    handler: impl FnOnce(&str, &str) -> Response,
     manifest: &[u8],
 ) -> Vec<u8> {
-    match recipe_call(bytes) {
-        Some(Call::Describe) => manifest.to_vec(),
-        other => encode_response(other, handler),
+    use serde_json::value::RawValue;
+    // Distinguish a missing member from explicit null, including on Describe.
+    fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+        d: D,
+    ) -> Result<Option<T>, D::Error> {
+        T::deserialize(d).map(Some)
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Kind {
+        Describe,
+        Plan,
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Envelope<'a> {
+        kind: Kind,
+        #[serde(default, deserialize_with = "present")]
+        command: Option<String>,
+        #[serde(default, borrow, deserialize_with = "present")]
+        arguments: Option<&'a RawValue>,
+    }
+    let decoded = bytes
+        .iter()
+        .find(|b| !b.is_ascii_whitespace())
+        .filter(|&&b| b == b'{')
+        .and_then(|_| serde_json::from_slice::<Envelope<'_>>(bytes).ok());
+    match decoded {
+        Some(Envelope {
+            kind: Kind::Describe,
+            command: None,
+            arguments: None,
+        }) => manifest.to_vec(),
+        Some(Envelope {
+            kind: Kind::Plan,
+            command: Some(name),
+            arguments: Some(raw),
+        }) => serde_json::to_vec(&handler(&name, raw.get())).expect("plugin response"),
+        _ => encode_response(None, |_| unreachable!()),
     }
 }
 
@@ -374,9 +425,18 @@ fn encode_response(call: Option<Call>, handler: impl FnOnce(Call) -> Response) -
 macro_rules! export_plugin {
     ($id:literal, prebuilt_recipes = [$($cmd:ty),+ $(,)?] $(,)?) => {
         $crate::export_plugin!(@export dispatch_prebuilt_recipe, $id, [$($cmd),+], [], []);
+        #[cfg(target_arch = "wasm32")]
+        fn __formo_prebuilt_plan(command: &str, arguments: &str) -> $crate::Response {
+            match command {
+                $(<$cmd as $crate::Command>::NAME => $crate::plan_json::<$cmd>(arguments),)+
+                _ => $crate::Response::Error {
+                    error: $crate::Failure::new("plugin_command", "No such command for this protocol.")
+                },
+            }
+        }
     };
     (@dispatch $data:ident, dispatch_prebuilt_recipe) => {
-        $crate::dispatch_prebuilt_recipe($data, super::__formo_action,
+        $crate::dispatch_prebuilt_recipe($data, super::__formo_prebuilt_plan,
             include_bytes!(concat!(env!("OUT_DIR"), "/formo-manifest-v2.json")))
     };
     (@dispatch $data:ident, $dispatch:ident) => {
@@ -543,8 +603,9 @@ mod manifest_tests {
         let dispatch = |input| {
             dispatch_prebuilt_recipe(
                 input,
-                |call| {
-                    assert!(matches!(call, Call::Plan { .. }));
+                |name, args| {
+                    assert_eq!(name, "report");
+                    assert_eq!(args, "{}");
                     Response::Error {
                         error: Failure::new("plan", "planned"),
                     }
@@ -556,6 +617,14 @@ mod manifest_tests {
         for input in [
             br#"{"kind":"start"}"#.as_slice(),
             br#"{"kind":"other"}"#,
+            br#"{"kind":"describe","arguments":null}"#,
+            br#"{"kind":"describe","command":null}"#,
+            br#"{"kind":"describe","extra":1}"#,
+            br#"{"kind":"describe","kind":"describe"}"#,
+            br#"{"kind":"plan","arguments":{}}"#,
+            br#"{"kind":"plan","command":"report"}"#,
+            br#"{"kind":"plan","command":"report","arguments":{},"arguments":{}}"#,
+            br#"["describe"]"#,
             b"null",
         ] {
             let value: Value = serde_json::from_slice(&dispatch(input)).unwrap();
