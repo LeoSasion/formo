@@ -156,7 +156,10 @@ try {
     Compress-Archive -LiteralPath $output -DestinationPath $zip
     if ($Candidate) {
         # Source and checksums travel beside the binary. Do not modify Git refs.
-        & git -c core.autocrlf=false archive --format=zip "--prefix=FORMO-$Label-source/" "--output=$sourceZip" $revision
+        # Keep the build, tests and licenses. The legacy Linux executable and
+        # archived benchmark/screenshot evidence are unrelated to this target.
+        & git -c core.autocrlf=false archive --format=zip "--prefix=FORMO-$Label-source/" "--output=$sourceZip" $revision -- . `
+            ':(exclude)vendor/libredwg/bin' ':(glob,exclude)benchmarks/**/*.zip' ':(glob,exclude)qa/foldline/**/*.zip'
         if ($LASTEXITCODE) { throw 'Could not export the matching source.' }
         $pairs = foreach ($file in ($zip, $sourceZip)) {
             "$((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($file))"

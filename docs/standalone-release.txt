@@ -35,7 +35,8 @@ BUILD.txt 中的版本和提交、Windows 版本及“关于”中的图形后�
 ----------
 程序采用 GPL-3.0-or-later。见 LICENSE、THIRD_PARTY.txt、DESKTOP_THIRD_PARTY.txt 和
 各字体的 OFL 文件。BUILD.txt 列出提交和源码地址。对应源码压缩包与二进制包同名，
-另加 -source 后缀。源码内的 docs/rust-standalone.md 说明构建与复核方法。
+另加 -source 后缀。包含构建输入、脚本及测试，省去旧 Linux 转换程序和基准、截图的 ZIP
+归档。完整仓库见上述提交。源码内的 docs/rust-standalone.md 说明构建与复核方法。
 
 
 Standalone Rust desktop
@@ -77,4 +78,6 @@ License and source
 ------------------
 GPL-3.0-or-later. See LICENSE, THIRD_PARTY.txt, DESKTOP_THIRD_PARTY.txt and the font OFL files.
 BUILD.txt identifies the source revision and URL. The matching source archive uses the same
-base name with a -source suffix. Build and verification steps are in docs/locales/en/rust-standalone.md.
+base name with a -source suffix. It includes build inputs, scripts and tests. The old Linux
+converter and archived benchmark and screenshot ZIPs remain in the repository. See
+docs/locales/en/rust-standalone.md for build and verification steps.

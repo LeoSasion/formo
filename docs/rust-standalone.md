@@ -36,7 +36,7 @@ $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 ./scripts/test_formo_standalone.ps1 -Archive $archive -Revision $revision -Sha256 $digest -WithPlugins
 ```
 
-输出为二进制 ZIP、`-source.zip` 和 `-SHA256SUMS.txt`。先用独立可信记录核对外层摘要，再对照 `BUILD.txt` 的版本、提交、Git 树、编译器、目标和功能。源码包可直接按[本地构建步骤](../scripts/build_formo_workbench.ps1)编译。制作可追溯候选还需要有对应提交的干净 Git 检出。脚本不签名、不上传、不推标签。
+输出为二进制 ZIP、`-source.zip` 和 `-SHA256SUMS.txt`。先用独立可信记录核对外层摘要，再对照 `BUILD.txt` 的版本、提交、Git 树、编译器、目标和功能。源码包含构建输入、脚本及测试。解压后在源码根目录运行 `./scripts/build_formo_workbench.ps1 -Target Desktop -Release -Standalone`。仅旧 Linux 转换程序和 `benchmarks`、`qa/foldline` 下的 ZIP 归档留在原提交，完整树地址见 `BUILD.txt`。制作可追溯候选还需要有对应提交的干净 Git 检出。脚本不签名、不上传、不推标签。
 
 [打包](../scripts/package_formo_standalone.ps1)前后检查提交和工作树。对照 ZIP 时使用对应提交内的复核脚本，样例清单随版本变化。检查其他机器传来的可信候选包时，在[复核命令](../scripts/test_formo_standalone.ps1)里直接填写完整提交号和 ZIP 路径，另加 `-Sha256` 指定收到的外部摘要。脚本解压到新的临时目录，核对 `BUILD.txt`、`SHA256SUMS` 与实际文件，使用仅包含系统目录的搜索路径运行解压出的 CLI。检查样板重新生成与重开、共享柱、图层、材质和尺寸、损坏文件拒绝打开且原件不变、末步失败不输出文件、分面与获准加载的墙体插件预览。新构建另验单窗、双窗、壁龛重开续推、重开移边、越界及破坏窗间墙的拒绝，带插件时还将插件改宽结果与直接命令逐字节比较。无插件包在两条命令中都省去 `-WithPlugins`。输出保留在打印的目录内。
 

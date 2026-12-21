@@ -56,8 +56,18 @@ jobs:
           $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'standalone-target'
           $revision = git rev-parse HEAD
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./scripts/package_formo_standalone.ps1 -Label ci -RequireClean -WithPlugins
-          ./scripts/test_formo_standalone.ps1 -Archive dist/FORMO-Rust-ci.zip -Revision $revision -WithPlugins
+          ./scripts/package_formo_standalone.ps1 -Candidate -WithPlugins
+          $version = (Get-Content rust/standalone-version.txt -Raw).Trim().Replace(' ', '-')
+          $name = "FORMO-Rust-$version-Windows-x64-$($revision.Substring(0,8))"
+          $checks = Get-Content -LiteralPath "dist/$name-SHA256SUMS.txt"
+          if ($checks.Count -ne 2) { throw 'Expected both archive digests.' }
+          $digests = @{}
+          foreach ($archive in "$name-source.zip", "$name.zip") {
+            $hash = (Get-FileHash -LiteralPath "dist/$archive" -Algorithm SHA256).Hash
+            $digests[$archive] = $hash
+            if ("$hash  $archive" -notin $checks) { throw "Digest mismatch for $archive." }
+          }
+          ./scripts/test_formo_standalone.ps1 -Archive "dist/$name.zip" -Revision $revision -Sha256 $digests["$name.zip"] -WithPlugins
 
   workbench-desktop:
     name: Workbench desktop tests (Windows)

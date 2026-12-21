@@ -31,7 +31,7 @@ $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 ./scripts/test_formo_standalone.ps1 -Archive $archive -Revision $revision -Sha256 $digest -WithPlugins
 ```
 
-The script creates the binary ZIP, `-source.zip` and `-SHA256SUMS.txt` locally. Compare hashes against a trusted external record and verify the product, commit, tree, compiler, target and features in `BUILD.txt`. The source ZIP supports a [local build](../../../scripts/build_formo_workbench.ps1). Packaging an identified candidate also needs a clean Git checkout. There is no signing, upload or tagging step.
+The script creates the binary ZIP, `-source.zip` and `-SHA256SUMS.txt` locally. Compare hashes against a trusted external record and verify the product, commit, tree, compiler, target and features in `BUILD.txt`. The source ZIP includes build inputs, scripts and tests. Extract it and run `./scripts/build_formo_workbench.ps1 -Target Desktop -Release -Standalone` at its root. Only the old Linux converter and archived ZIPs under `benchmarks` and `qa/foldline` are omitted. See the revision URL in `BUILD.txt` for the full tree. Packaging an identified candidate also needs a clean Git checkout. There is no signing, upload or tagging step.
 
 ### Clean-system acceptance
 
