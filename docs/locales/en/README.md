@@ -4,14 +4,15 @@
 
 FORMO is a 3D modeler for architecture and engineering. Sketch edges and faces, push a profile into a solid, reuse components across floors and measure the result. You can also build and inspect models from the command line.
 
-**New plugins use Rust.** The workbench, native CLI, MCP and plugins share the [modeling API](../../formo-api.md). The Rust kernel is [`formo_core`](../../../rust/formo_core). The interactive workbench still uses a local document service during the migration.
+**New plugins use Rust.** The workbench, native CLI, MCP and plugins share the [modeling API](../../formo-api.md). The standalone desktop links the Rust kernel [`formo_core`](../../../rust/formo_core) directly.
 
 | I want to… | Start here |
 |---|---|
+| Model offline and try the four-wall sample | [Standalone Windows desktop preview](#standalone-windows-desktop-preview) |
 | Make a model without opening a window | [Build and inspect a wall](#build-and-inspect-a-wall) |
-| Edit a project on screen | [Desktop and Web workbench](#desktop-and-web-workbench) |
+| Edit in a browser or open a textured project | [Service mode and Web](#service-mode-and-web) |
 | Write a command, mesh analyzer or interactive tool | [Rust plugin examples](#rust-plugins) |
-| Connect an agent to an open document | [Workbench MCP](../../formo-api.md#连接正在编辑的文档) |
+| Connect an agent to a document open in service mode | [Workbench MCP](../../formo-api.md#连接正在编辑的文档) |
 | Explore a finished model or drawing | [Example projects and sheets](examples/README.md) |
 | Find a tool in the original desktop application | [Qt features](#qt-features) |
 
@@ -26,15 +27,33 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 Choose a fresh output path and use the same path for `--open`. The [first recipe](../../../examples/model/wall.json) creates a 4,000 × 200 × 3,000 mm rectangular wall, paints it and inspects it in one batch. The [second recipe](../../../examples/model/check-wall.json) finds the wall by name and material, measures it and selects its top face. Look for `"ok": true` and a `volume_m3` close to 2.4 m³. The example creates a solid group without IFC classification.
 
+The commands below use the Cargo binary name `formo`. From the extracted Windows package root, substitute `.\tools\formo-cli.exe`, for example `.\tools\formo-cli.exe schema`.
+
 - `formo schema` describes built-in operations and parameters. Add `--plugin path.wasm` to include a module’s commands.
 - `formo stdio` keeps a document open across requests. Use the observed revision for edits. An accepted edit batch produces one undo step.
-- `formo mcp` starts in read-only mode with a headless document. Use [`formo mcp --workbench`](../../formo-api.md#连接正在编辑的文档) with the connection settings of the authorized document. Modeling and saving have separate grants.
+- `formo mcp` starts in read-only mode with a headless document. [`formo mcp --workbench`](../../formo-api.md#连接正在编辑的文档) connects to an authorized document in service mode. Modeling and saving have separate grants. External clients cannot yet attach to the standalone desktop.
 
-Native `--open` accepts a [documented subset of project files](../../formo-api.md#用原生-rust-打开工作台文件). Use the workbench for projects with embedded attachments, textures, dimensions or saved scenes. Opening a file in the CLI leaves the source untouched.
+The CLI accepts a [documented subset of FM files](../../formo-api.md#用原生-rust-打开工作台文件), including [verifiable dimensions](../../formo-api.md#保留尺寸端点). The commands above leave the source untouched.
 
 ## Desktop and Web workbench
 
-The desktop and browser clients share a Rust interface and viewport. Both connect to the local document service. Prepare the [service environment](CONTRIBUTING.md#document-service) first. For the Windows desktop, build from PowerShell and keep the service running in that terminal.
+### Standalone Windows desktop preview
+
+Extract the entire Windows x64 preview ZIP to a new folder and start `FORMO.exe` to create a project offline. The desktop uses the Rust kernel directly and requires no Python installation or document service. Older packages used `formo.exe` for the CLI. Windows normally treats both names as the same file, so keep the packages separate.
+
+Open the bundled `examples/standalone-building.fm`. Find “柱 2” in the hierarchy, make it unique and change its height to 3600 mm. Check that both other posts stay at 3200 mm. Undo, redo, save a copy, close it, reopen it and continue editing. See the [quick start](../../standalone-quickstart.txt) and [four-wall walkthrough](rust-standalone.md#run-the-standalone-desktop).
+
+To run from source, use the following command at the repository root. [Building and packaging](CONTRIBUTING.md#standalone-desktop-build) requires a Rust toolchain.
+
+```powershell
+cargo run --release --locked --manifest-path rust/formo_workbench/Cargo.toml --features standalone --bin formo_workbench
+```
+
+The preview accepts attachment-free FM files up to 64 MiB that it can round-trip without data loss. Keep your originals. Real windows have been tested in isolation on a development machine. [Verification on a clean system without Python](rust-standalone.md#clean-system-acceptance) is still pending.
+
+### Service mode and Web
+
+The browser client and desktop workflows involving textures, attachments or saved scenes still use the local document service. Prepare the [service environment](CONTRIBUTING.md#document-service) first. For the Windows desktop in service mode, build without `-Standalone` in PowerShell and keep the service running in that terminal.
 
 ```powershell
 ./scripts/build_formo_workbench.ps1 -Target Desktop -Release

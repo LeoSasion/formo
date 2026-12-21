@@ -4,7 +4,7 @@
 
 先找一个能重现目标行为的小例子。如果要报告建模问题，请写清起始几何、单位、选中对象、操作步骤、预期结果和实际结果，并说明撤销与重做后的状态。可附最小配方或去掉敏感信息的 `.fm` 文件。
 
-以下命令均在仓库根目录运行。原生开发需要稳定版 Rust、Cargo、Git 和平台链接器。命令行和插件 SDK 可以独立于文档服务构建。
+以下命令均在仓库根目录运行。原生开发需要稳定版 Rust、Cargo、Git 和平台链接器。独立桌面、命令行和插件 SDK 都可以脱离 Python 文档服务构建。
 
 ## 从哪里开始
 
@@ -15,8 +15,26 @@
 | 命令模式、对象引用和错误 | [建模接口](rust/formo_api/src/lib.rs) 和 [查询定义](rust/formo_api/src/discovery.rs) | [建模配方](examples/model) |
 | 模块注册、权限和资源限制 | [插件宿主](rust/formo_plugin_host/src) | [工具事件重放](rust/formo_plugin_host/tests/tool_replay.rs)，包含授权和拒绝路径 |
 | CLI 或 MCP | [原生宿主](rust/formo_cli/src) | 用相同参数与工作台对照 |
-| 桌面或 Web | [工作台](rust/formo_workbench/README.md) 和 [文档服务](scripts/formo_workbench.py) | [交互测试规则](AGENTS.md#interactive-testing) |
+| 独立 Rust 桌面 | [启动入口](rust/formo_workbench/src/main.rs) 和 [原生文档](rust/formo_workbench/src/native.rs) | [独立桌面构建](#独立桌面构建)与[样板验收](docs/rust-standalone.md#代表工程与验收) |
+| 服务模式桌面或 Web | [工作台](rust/formo_workbench/README.md) 和 [文档服务](scripts/formo_workbench.py) | [交互测试规则](AGENTS.md#interactive-testing) |
 | 界面文本 | [语言资源](i18n) | [翻译检查](tests/test_translation_files.py)，保留占位符、空白和标记 |
+
+## 独立桌面构建
+
+在 Windows 上使用 PowerShell 7.2 或更新版本构建桌面和配套 CLI，使用脚本返回的实际路径启动窗口。指定 `-Target Desktop` 可跳过 Web 的 Python 字体处理步骤。
+
+```powershell
+$desktop = ./scripts/build_formo_workbench.ps1 -Target Desktop -Release -Standalone
+& $desktop.Path
+```
+
+脚本将桌面入口放在 `standalone/FORMO.exe`，配套命令行放在 `standalone/tools/formo-cli.exe`。独立构建默认打开原生文档。常规桌面构建也可加 `--standalone` 进入同一路径。独立窗口与无界面进程各自持有文档，外部 `--workbench` 连接仅适用于服务模式。
+
+[Windows x64 本地打包脚本](scripts/package_formo_standalone.ps1)要求 `x86_64-pc-windows-gnu` 主机工具链和对应的 MinGW 链接工具。运行 `./scripts/package_formo_standalone.ps1` 生成 `dist/FORMO-Rust-<提交短号>.zip`。已有同名产物时用新的 `-Label`。附带七个示例插件需安装 `wasm32-unknown-unknown` 目标并加 `-WithPlugins`，插件默认关闭，见[启用说明](docs/standalone-plugins.txt)。
+
+制作候选包时，从干净提交按[独立候选包复核](docs/rust-standalone.md#独立候选包复核)执行 `-Candidate` 构建，核对源码和二进制 ZIP 的摘要。对外发布需另行确认版本、渠道和产物。
+
+按[单客户端规则](AGENTS.md#interactive-testing)关闭上一次测试窗口后，再从解压目录按[代表工程](docs/rust-standalone.md#代表工程与验收)复测。记录提交、包校验值、实际图形后端和适配器。区分开发机隔离测试和无 Python 系统验收。下文的 Python 集成测试在开发环境中运行。
 
 ## 开发 Rust 插件
 
@@ -48,7 +66,7 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 ## 文档服务环境
 
-桌面与 Web 工作台的本地文档服务仍依赖 Python 和已编译的 `formo_core`。建议使用与 [CI](.github/workflows/ci.yml) 一致的 Python 3.12。已有虚拟环境可直接激活，否则按系统创建。
+服务模式桌面、Web 和相关集成测试需要 Python 和已编译的 `formo_core` 扩展。仅构建或运行独立桌面可跳过本节。建议使用与 [CI](.github/workflows/ci.yml) 一致的 Python 3.12。已有虚拟环境可直接激活，否则按系统创建。
 
 **Windows PowerShell**
 
@@ -72,7 +90,7 @@ maturin develop --release -m rust/formo_core/Cargo.toml
 python -c "import formo_core; print(formo_core.__file__)"
 ```
 
-修改扩展的 Rust 源码后需要重新构建。接下来可以[启动桌面或 Web 工作台](README.md#启动工作台)。单独核对 [Qt 功能](README.md#qt-客户端)时，使用 `python main.py`。
+修改扩展的 Rust 源码后需要重新构建。接下来可以[启动服务模式桌面或 Web](README.md#服务模式桌面与-web)。单独核对 [Qt 功能](README.md#qt-客户端)时，使用 `python main.py`。
 
 ## 测试与持续集成
 
@@ -82,6 +100,7 @@ python -c "import formo_core; print(formo_core.__file__)"
 cargo test --locked --manifest-path rust/formo_core/Cargo.toml --no-default-features -- --test-threads=1
 cargo test --locked --manifest-path rust/Cargo.toml --workspace -- --test-threads=1
 cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml -- --test-threads=1
+cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml --features standalone -- --test-threads=1
 ```
 
 完整的[工具回放](rust/formo_plugin_host/tests/tool_replay.rs)同时测试墙体工具和测量网格提供器。先完成上面的 WASM 构建，再按系统选择一组命令。若自定义了 `CARGO_TARGET_DIR`，请将两个模块路径都改到实际输出目录。

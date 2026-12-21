@@ -1,16 +1,40 @@
 # FORMO Rust workbench
 
-The Windows client and the WASM client share the egui interface and wgpu
-viewport. Each client opens an independent document session through a
-local HTTP service. The service uses the existing FORMO scene, history,
-project format (.fm and legacy .igz) and required `formo_core` Rust extension. The native Qt workspace
-and its existing MCP bridge remain available through the regular FORMO entry
-point.
+[独立桌面启动与验收](../../docs/rust-standalone.md) · [服务模式与 Web](../../README.md#服务模式桌面与-web) · [English walkthrough](../../docs/locales/en/rust-standalone.md)
+
+The Windows and Web clients share the egui interface and wgpu viewport.
+The standalone Windows preview keeps a [native document](src/native.rs)
+in the desktop process. The Web client and the desktop in service mode use
+a local HTTP service with Python and the compiled `formo_core` extension.
+The original Qt client has a [separate entry point](../../docs/locales/en/CONTRIBUTING.md#document-service).
 
 ## Run from the checkout on Windows
 
-Install the existing FORMO Python environment and Rust extension following
-the root README. Use Rust with the `wasm32-unknown-unknown` target and a
+### Standalone desktop
+
+From the repository root, use PowerShell 7.2 or later with Rust and a Windows linker. The script
+returns the path to `standalone/FORMO.exe` with the CLI in `standalone/tools/formo-cli.exe`.
+
+```powershell
+$desktop = ./scripts/build_formo_workbench.ps1 -Target Desktop -Release -Standalone
+& $desktop.Path
+```
+
+The desktop starts with a blank project. A regular desktop build also
+accepts `--standalone`. Passing `--open project.fm` selects the native host
+in either build. No Python process, PyO3 extension or local service is required.
+For a [packaged preview](../../docs/locales/en/CONTRIBUTING.md#standalone-desktop-build),
+extract the whole ZIP into a fresh folder. Start `FORMO.exe` and open
+`examples/standalone-building.fm`. Use `tools/formo-cli.exe` for CLI and MCP.
+The preview supports a [subset of attachment-free FM files](../../docs/formo-api.md#用原生-rust-打开工作台文件)
+up to 64 MiB. Keep the originals. The CLI and MCP can open separate files.
+They cannot attach to a running standalone desktop.
+
+### Desktop in service mode and Web
+
+For the desktop alone, follow [the service-mode instructions](../../docs/locales/en/README.md#service-mode-and-web).
+To build both clients, prepare the [Python service environment](../../docs/locales/en/CONTRIBUTING.md#document-service).
+The Web build also needs the `wasm32-unknown-unknown` target and a
 `wasm-bindgen-cli` version matching `wasm-bindgen` in this crate's lockfile.
 
 ```powershell
@@ -21,7 +45,7 @@ rustup target add wasm32-unknown-unknown
 ```
 
 The Web build regenerates the embedded Medium UI font and writes optional
-title glyphs into `dist/fonts/`. Publish the entire `dist` directory together.
+title glyphs into `rust/formo_workbench/dist/fonts/`. Keep the Web files together.
 The browser fetches only the glyph ranges needed by custom titles. The bundled
 Regular face keeps those titles readable while the files load. Desktop builds
 use the full original fonts and do not require fontTools.
@@ -31,10 +55,13 @@ The Web workbench prefers WebGPU and switches to WebGL 2 automatically if
 WebGPU cannot start, including on Windows systems where the browser uses
 software WebGL. Both paths run the same modeling commands and renderer.
 If neither graphics path is available, the startup page shows diagnostics
-and offers a retry. To use the Windows client, keep the service running and start
+and offers a retry. To switch to the service-backed Windows client, close
+the browser test tab, keep the service running and start
 `rust/formo_workbench/target/debug/formo_workbench.exe`. Set
-`FORMO_WORKBENCH_URL` before launching the native client to use another
+`FORMO_WORKBENCH_URL` before launching the service-backed client to use another
 local port.
+
+## Graphics backends
 
 On Windows the native client keeps the first working DX12 device. If only
 software rendering is available, it releases those adapters and probes
@@ -55,6 +82,8 @@ session. Geometry, undo history and the dirty marker survive a renderer
 restart. The active camera is rebuilt from the document. The error screen can
 download the model directly while the local document service remains available.
 
+## Private tools in desktop service mode
+
 The desktop AI Assistant and Python Console require a private document service
 with a shared per-launch secret. Run the service without `--web-dir`, and set
 the same `FORMO_WORKBENCH_DESKTOP_TOKEN` in the service and native client's
@@ -74,10 +103,10 @@ The Python Console runs local Python against the current document. Undo tracks
 model edits such as mesh changes, group and layer properties, and sheet items.
 Python variables and external effects such as file writes survive undo and
 failed commands. The two tools are independent of the Local
-MCP Connection. The native workbench's MCP config is issued on demand for the
+MCP Connection. The service-backed workbench's MCP config is issued on demand for the
 active document and can be revoked from its connection dialog.
 
-The Desktop build puts the native `formo` CLI next to the workbench. Copying
+The service-mode build script places the native `formo` CLI next to `formo_workbench.exe`. Copying
 the configuration selects `formo mcp --workbench` with separate
 `--allow-modeling` and `--allow-save` grants for the selected permissions.
 The service rechecks them on each request. Copy the configuration again and
@@ -85,10 +114,13 @@ restart the client to grant additional permissions. Keep the connection
 configuration private. Development builds without the companion CLI still
 use the service-provided command. See the [model API](../../docs/formo-api.md).
 
-For a release, build with `./scripts/build_formo_workbench.ps1 -Target Web -Release`.
-Publish the entire generated `dist` directory together and serve it over
-HTTPS with the modeling API on the same origin. Start a separate Workbench
-service with `--web-dir <dist> --public-origin https://formo.example.com`, and
+## Web deployment
+
+For a Web release, build with `./scripts/build_formo_workbench.ps1 -Target Web -Release`.
+Use only `rust/formo_workbench/dist/` as the Web root. The repository-level
+`dist/` holds local desktop packages and must stay outside the Web root.
+Serve the Web client and modeling API over HTTPS on the same origin. Start a separate
+service with `--web-dir rust/formo_workbench/dist --public-origin https://formo.example.com`, and
 forward requests from your HTTPS reverse proxy to its loopback listener.
 Preserve the public `Host` and `Origin` headers. Public mode creates Web-only
 sessions and rejects the desktop client header. Serve the WASM file as
@@ -96,6 +128,8 @@ sessions and rejects the desktop client header. Serve the WASM file as
 publishing, including opening a model, editing and undoing, exporting PNG,
 and downloading and reopening a .fm project. Software WebGL performance depends on
 the model size and the CPU.
+
+## Viewport and benchmark settings
 
 The General preferences control sidebar captions and the outline for a
 multiple selection of groups. The visible contour option uses model depth
@@ -131,7 +165,9 @@ binary's location. The GNU target also needs the corresponding MinGW
 binutils on PATH. The standard Rust MSVC target uses the Visual Studio
 C++ Build Tools.
 
-The sample opens on startup. Open accepts self-contained .fm and .igz files, including
+## Editing a service-backed project
+
+The service opens a sample on startup. Open accepts self-contained .fm and .igz files, including
 archives with embedded textures. Use Select to pick an object on the canvas or in
 the Outliner. Click two ground-plane corners with Rectangle. Choose Extrude,
 enter a distance in millimetres, then apply it. Move takes an explicit XYZ

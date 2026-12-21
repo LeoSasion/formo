@@ -13,10 +13,28 @@ Start with the smallest example that reproduces the behavior you want to change.
 | Command schema, references, errors | [Model API](../../../rust/formo_api/src/lib.rs), [discovery](../../../rust/formo_api/src/discovery.rs) | [Modeling recipes](../../../examples/model) |
 | Plugin registration, limits, access checks | [Host](../../../rust/formo_plugin_host/src), [tool replay](../../../rust/formo_plugin_host/tests/tool_replay.rs) | Check a denied operation as well as a successful one |
 | CLI or MCP | [Native host](../../../rust/formo_cli/src) | Compare the result with the same operation in the workbench |
-| Desktop or Web | [Workbench](../../../rust/formo_workbench/README.md), [document service](../../../scripts/formo_workbench.py) | [Interactive testing](../../../AGENTS.md#interactive-testing) |
+| Standalone Rust desktop | [Startup](../../../rust/formo_workbench/src/main.rs), [native documents](../../../rust/formo_workbench/src/native.rs) | [Build](#standalone-desktop-build) and [sample acceptance](rust-standalone.md) |
+| Service mode or Web | [Workbench](../../../rust/formo_workbench/README.md), [document service](../../../scripts/formo_workbench.py) | [Interactive testing](../../../AGENTS.md#interactive-testing) |
 | Localization | [Catalogs](../../../i18n), [translation checks](../../../tests/test_translation_files.py) | Keep placeholders, whitespace and markup intact |
 
-Run the commands below from the checkout root. Native builds need stable Rust, Cargo, Git and a platform linker. The CLI and Rust SDK can be built independently of the document service.
+Run the commands below from the checkout root. Native builds need stable Rust, Cargo, Git and a platform linker. The standalone desktop, CLI and Rust SDK build independently of the Python document service.
+
+## Standalone desktop build
+
+Use PowerShell 7.2 or later on Windows to build the desktop and companion CLI. Launch the executable at the path returned by the script. Selecting `-Target Desktop` skips the Web font processing step that uses Python.
+
+```powershell
+$desktop = ./scripts/build_formo_workbench.ps1 -Target Desktop -Release -Standalone
+& $desktop.Path
+```
+
+The script stages the desktop at `standalone/FORMO.exe` and its CLI at `standalone/tools/formo-cli.exe`. This build opens a native document by default. A regular desktop build also accepts `--standalone` to enter the same mode. The standalone window and headless processes own separate documents. External `--workbench` connections require service mode.
+
+The [local Windows x64 packager](../../../scripts/package_formo_standalone.ps1) requires an `x86_64-pc-windows-gnu` host toolchain and matching MinGW linker tools. Run `./scripts/package_formo_standalone.ps1` to create `dist/FORMO-Rust-<short-commit>.zip`. Choose a fresh `-Label` if the output exists. To include seven optional examples, install the `wasm32-unknown-unknown` target and add `-WithPlugins`. Plugins are off by default. See the [activation instructions](../../standalone-plugins.txt).
+
+For a release candidate, follow [candidate verification](rust-standalone.md#verify-a-standalone-candidate) to build from a clean commit with `-Candidate` and check both source and binary ZIP digests. Obtain separate approval for the version, channels and artifacts before distribution.
+
+Follow the [single-client rule](../../../AGENTS.md#interactive-testing) and close the previous test window before repeating the [sample workflow](rust-standalone.md) from the extracted package. Record the commit, package checksum, active graphics backend and adapter. Distinguish isolated runs on a development PC from acceptance on a machine without Python. The Python integration tests below use the development environment.
 
 ## Writing a plugin
 
@@ -48,7 +66,7 @@ The plugin ABI and the modeling protocol have independent versions. Declare the 
 
 ## Document service
 
-The local service for the desktop and Web clients still uses Python and the compiled `formo_core` extension. Use Python 3.12 as in [CI](../../../.github/workflows/ci.yml). Create a virtual environment if needed, then activate it in your shell.
+The service-backed desktop, Web client and related integration tests need Python and the compiled `formo_core` extension. Skip this section for a standalone desktop build or run. Use Python 3.12 as in [CI](../../../.github/workflows/ci.yml). Create a virtual environment if needed, then activate it in your shell.
 
 **Windows PowerShell**
 
@@ -72,7 +90,7 @@ maturin develop --release -m rust/formo_core/Cargo.toml
 python -c "import formo_core; print(formo_core.__file__)"
 ```
 
-Rebuild the extension after changing its Rust sources. To run the workbench, follow the [desktop and Web instructions](README.md#desktop-and-web-workbench). For a separate check of [Qt features](README.md#qt-features), start the original client with `python main.py`.
+Rebuild the extension after changing its Rust sources. Follow the [service mode and Web instructions](README.md#service-mode-and-web). For a separate check of [Qt features](README.md#qt-features), start the original client with `python main.py`.
 
 ## Tests and CI
 
@@ -82,6 +100,7 @@ Choose the checks that exercise the change. The kernel, workbench and SDK worksp
 cargo test --locked --manifest-path rust/formo_core/Cargo.toml --no-default-features -- --test-threads=1
 cargo test --locked --manifest-path rust/Cargo.toml --workspace -- --test-threads=1
 cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml -- --test-threads=1
+cargo test --locked --manifest-path rust/formo_workbench/Cargo.toml --features standalone -- --test-threads=1
 ```
 
 The full [tool replay suite](../../../rust/formo_plugin_host/tests/tool_replay.rs) exercises the wall tool and the survey grid provider together. Build the WASM modules above, then use the commands for your shell. If you set `CARGO_TARGET_DIR`, adjust both module paths.
