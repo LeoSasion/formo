@@ -270,7 +270,7 @@ impl HomeCamera {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 impl HomeCamera {
     pub(crate) fn same_framing(&self, other: &Self) -> bool {
         self.perspective == other.perspective
