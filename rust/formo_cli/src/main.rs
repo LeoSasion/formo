@@ -104,11 +104,27 @@ fn stream(session: &mut Session, command: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn command_name() -> &'static str {
+    if std::env::args_os()
+        .next()
+        .as_deref()
+        .and_then(|arg| Path::new(arg).file_stem())
+        .is_some_and(|n| n.eq_ignore_ascii_case("formo-cli"))
+    {
+        "formo-cli"
+    } else {
+        "formo"
+    }
+}
+
 fn run() -> Result<bool, &'static str> {
     let mut args = std::env::args().skip(1);
     let mode = args.next().unwrap_or_default();
     if mode == "--version" {
-        println!("FORMO {}", include_str!("../../standalone-version.txt").trim());
+        println!(
+            "FORMO {}",
+            include_str!("../../standalone-version.txt").trim()
+        );
         return Ok(true);
     }
     if mode == "--licenses" {
@@ -116,7 +132,10 @@ fn run() -> Result<bool, &'static str> {
         return Ok(true);
     }
     if matches!(mode.as_str(), "" | "-h" | "--help" | "help") {
-        println!("{HELP}");
+        println!(
+            "{}",
+            HELP.replace("formo ", &format!("{} ", command_name()))
+        );
         return Ok(true);
     }
     if !matches!(mode.as_str(), "stdio" | "run" | "mcp" | "schema") {
@@ -347,7 +366,9 @@ fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(message) => {
-            eprintln!("formo: {message}");
+            let name = command_name();
+            let message = message.replace("formo --help", &format!("{name} --help"));
+            eprintln!("{name}: {message}");
             ExitCode::from(2)
         }
     }

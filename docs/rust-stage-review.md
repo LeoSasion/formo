@@ -22,7 +22,7 @@
 - 本地集成批次 `alpha02full` 使用单客户端串行执行。内核 462 项通过、7 项忽略，Rust 工作区 55 项通过、33 项忽略。两种桌面构建各 271 项通过、42 项忽略。另选编译后插件用例 23 项、迁移和跨入口用例 1,504 项、DX12 轮廓用例 3 项通过。Web 编译检查通过。专项与常规测试可能重叠，忽略项未计入通过数。
 - [PR #14](https://github.com/LeoSasion/formo/pull/14) 以 `4998255e` 导入截至本地开发提交 `73f4a1f1` 的同一 Git 树 `cd09a3614dab384f2f951a62fc1fbb6df3ea7932`。本页开发提交号用于对应本地记录。打包范围复核后保留完整代码、构建输入和测试，省去历史基准及截图 ZIP 与过渡宿主的 Linux 转换程序。Windows CI 用 `-Candidate` 检查源码包和二进制包的摘要，产物仅供本地复验。
 - 开发机键鼠回放 `replay-95` 在 DX12 第二次初始化后使用 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。独立进程在系统搜索路径下运行，七个 Rust 示例显式加载。已核对建模、历史、保存重开、失效手势、插件查询和取消。回放结果不代替解压后普通用户窗口。
-- [打包脚本](../scripts/package_formo_standalone.ps1)的 `-Candidate` 从干净提交生成二进制 ZIP、匹配的源码 ZIP 和外层摘要。包内 `BUILD.txt` 标识提交、Git 树和版本，`SHA256SUMS` 核对每项内容。[复核脚本](../scripts/test_formo_standalone.ps1)在隔离目录检查 CLI、独立 MCP、样板、故障回滚与指定插件。
+- [打包脚本](../scripts/package_formo_standalone.ps1)的 `-Candidate` 从干净提交生成二进制 ZIP、匹配的源码 ZIP 和外层摘要。新版 Windows 包以 `FORMO.exe` 启动桌面，`tools/formo-cli.exe` 启动 CLI 和 MCP。下文旧包测试记录保留原文件名。`info/BUILD.txt` 标识提交、Git 树和版本，`info/SHA256SUMS` 核对每项内容。[复核脚本](../scripts/test_formo_standalone.ps1)在隔离目录检查 CLI、独立 MCP、样板、故障回滚与指定插件。
 - Windows 10 开发虚拟机上没有可用的第二套全新 Windows 环境。测试机已安装开发工具。干净系统的离线普通账户验收保持未签收。现有 PyInstaller 及商店分发仍独立，PR 和主分支检查不发布候选。不得为本轮验收创建发布标签或运行分发工作流。
 
 ## M28 接平和交换高低

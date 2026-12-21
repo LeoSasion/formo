@@ -2,16 +2,16 @@ FORMO · Rust SDK 示例 / Rust SDK examples
 
 常规启动不扫描目录，示例默认关闭。只加载已核验的模块。桌面写权限适用于
 本次进程中获准写入的命令。工程和配方不能指定插件文件或自行获得权限。
-用新开的 PowerShell 窗口进入解压目录。一次只运行一个桌面程序。
+样板和配方在 examples 中。用新开的 PowerShell 窗口进入解压后的根目录。一次只运行一个桌面程序。
 以下命令只在当前 PowerShell 窗口设置环境，试用结束后关闭该窗口。
 
 The desktop does not scan the folder. The examples are off by default.
 Load only verified modules. A desktop write grant covers eligible commands
 in that process. Files and recipes cannot provide modules or grant access.
-Open a fresh PowerShell window in the unpacked folder. Run one desktop at
+Samples and recipes are in examples. Open PowerShell at the extracted root. Run one desktop at
 a time. Close this PowerShell window when finished to discard the settings.
 查看摆放旋转命令 / Inspect signed decimal rotation
-.\formo.exe schema --plugin .\formo_wall.wasm --command formo.example.rotate_instances
+.\tools\formo-cli.exe schema --plugin .\plugins\formo_wall.wasm --command formo.example.rotate_instances
 从 flat-panel.fm 列出当前对象 ID，传入 targets。用 axis="z"、degrees=37.125，
 pivot_mm=[0,0,0] 预览，确认后检查新方向和原始定义。斜向 FM v4 需原生宿主。
 Read the current ID from flat-panel.fm and pass it in targets. Preview a 37.125°
@@ -19,14 +19,14 @@ turn around Z at the origin. The orientation changes, the shared definition stay
 local. Oblique files require a native host with FM v4 support.
 
 查看局部缩放命令 / Inspect local scaling
-.\formo.exe schema --plugin .\formo_wall.wasm --command formo.example.scale
+.\tools\formo-cli.exe schema --plugin .\plugins\formo_wall.wasm --command formo.example.scale
 打开 inclined-profile.fm 的副本，传入当前对象的 target、factors=[1.25,1.5,2]
 和 anchor=[1,0,0.5]。对照 scaled-profile.fm，板长 5 米、宽 3 米、厚 0.5 米。
 Open a copy of inclined-profile.fm. Pass its target, factors=[1.25,1.5,2]
 and anchor=[1,0,0.5]. Compare the 5 × 3 × 0.5 m plate with scaled-profile.fm.
 
 查看跨分区命令 / Inspect the panel division command
-.\formo.exe schema --plugin .\formo_solids.wasm --command formo.solid.divide
+.\tools\formo-cli.exe schema --plugin .\plugins\formo_solids.wasm --command formo.solid.divide
 打开 span-panels.fm，按从左到右的次序查询三个面和当前 handle。
 把首面给 face，后两面给 across。输入 points_mm=[[0,1500,750],[6000,1500,750]]。
 query 只定位端点，preview 验证整笔。apply 成功后重新查询。
@@ -39,7 +39,7 @@ On the original inclined-grid.fm, pass only the three faces crossed by the diago
 Use points_mm=[[0,0,0],[5000,4000,2000]]. Both original junctions stay in place.
 
 沿同一条分界移动交点 / Move an entire straight divider
-.\formo.exe schema --plugin .\formo_solids.wasm --command formo.solid.move_partition
+.\tools\formo-cli.exe schema --plugin .\plugins\formo_solids.wasm --command formo.solid.move_partition
 使用原始 inclined-grid.fm 的最新 handle。在 [2500,1500,750] 输入 350 mm，
 重读句柄，在 [2000,1000,500] 输入 223.6068 mm。每笔先预览。避开分界交点。
 On inclined-grid.fm, pass the current handle, point_mm=[2500,1500,750] and
@@ -47,8 +47,8 @@ distance_mm=350. Refresh the handle, then use [2000,1000,500] and 223.6068.
 Query locates an edge. Preview checks whether the full chain can move.
 
 联动移动和闭合线框成面 / Move a vertex, edge or face and form faces from closed wires
-.\formo.exe schema --plugin .\formo_solids.wasm --command formo.solid.move_element
-.\formo.exe schema --plugin .\formo_solids.wasm --command formo.solid.fill_loops
+.\tools\formo-cli.exe schema --plugin .\plugins\formo_solids.wasm --command formo.solid.move_element
+.\tools\formo-cli.exe schema --plugin .\plugins\formo_solids.wasm --command formo.solid.fill_loops
 
 每次用 read_meshes 重读选中摆放的 handle。element 使用原图下标，delta_mm 按局部轴。
 Use the current read_meshes handle. Pass the original element index and local delta_mm.
@@ -56,7 +56,7 @@ Use the current read_meshes handle. Pass the original element index and local de
 Use fill_loops after moving a boundary of inclined-wire.fm. Use the new handle to pull.
 
 查看内轮廓命令及参数 / Inspect the world-space outline command
-.\formo.exe schema --plugin .\formo_solids.wasm --command formo.solid.inset
+.\tools\formo-cli.exe schema --plugin .\plugins\formo_solids.wasm --command formo.solid.inset
 在 sloping-sheet.fm 上查询当前摆放和面。points_mm 取自 raised-profile.json 的第二步。
 Use the current placement handle and hit face on sloping-sheet.fm. For points_mm
 use the six corners from the second step in raised-profile.json. Preview before applying.
@@ -80,7 +80,7 @@ and 17 faces. Reopen and adjust either side separately.
 In a fresh grid pick the left cell at [625,1500,4000], then the right and the
 center. Raise each by 223.6068. Expect 24 vertices, 42 edges and 21 faces.
 Lower the center by 55.9017. Check for 28 vertices, 48 edges and 23 faces.
-.\formo.exe schema --plugin .\formo_solids.wasm --command formo.solid.pull
+.\tools\formo-cli.exe schema --plugin .\plugins\formo_solids.wasm --command formo.solid.pull
 在 sloped-through.fm 上试 through=true。省略 distance_mm，关闭 keep_base。
 ray_mm 用 sloped-through.json 末步的射线。每次写入后重新查询 with_handles=true。
 On sloped-through.fm, use through=true without distance_mm or Keep Base. Use the
@@ -92,13 +92,13 @@ through=true. Use axis for travel. The normal describes the original ray hit.
 
 1. 无界面预览，无需写入工程 / Headless preview without a document write
 
-.\formo.exe run tool-wall.json --plugin .\formo_wall_tool.wasm --command formo.tools.wall
+.\tools\formo-cli.exe run .\examples\tool-wall.json --plugin .\plugins\formo_wall_tool.wasm --command formo.tools.wall
 
 2. 在桌面检查几何 / Inspect geometry on the desktop
 
-$env:FORMO_WASM_PLUGINS = (Resolve-Path .\formo_solids.wasm).Path
+$env:FORMO_WASM_PLUGINS = (Resolve-Path .\plugins\formo_solids.wasm).Path
 $env:FORMO_WASM_ALLOW_MODELING = '0'
-.\formo_workbench.exe --open .\standalone-building.fm
+.\FORMO.exe --open .\examples\standalone-building.fm
 
 打开“窗口 → 建模配方”，每次粘贴一行并点“运行”。第三行用第二行结果中
 一个构件的实际 id 替换 OBJECT_ID。检查完成后关闭桌面。
@@ -112,9 +112,9 @@ Close the desktop after the check.
 
 3. 启用墙体工具和写入 / Enable the wall tool and grant modeling access
 
-$env:FORMO_WASM_PLUGINS = (Resolve-Path .\formo_wall_tool.wasm).Path
+$env:FORMO_WASM_PLUGINS = (Resolve-Path .\plugins\formo_wall_tool.wasm).Path
 $env:FORMO_WASM_ALLOW_MODELING = '1'
-.\formo_workbench.exe
+.\FORMO.exe
 
 从空白工程打开“窗口 → 建模配方”，运行下一行。点击起点，向右移动，按 X，
 输入 3750mm。Esc 取消预览。再次激活，重新点击起点、向右移动、按 X 并输入 3750mm。
@@ -134,9 +134,9 @@ and reopen the file. The wall remains ordinary editable geometry.
 关闭上一个窗口，再用下列设置启动。打开“窗口 → 建模配方”，运行下方 JSON。
 Close the previous desktop, start a new one and run the JSON in Window → Model Recipe.
 
-$env:FORMO_WASM_PLUGINS = (Resolve-Path .\formo_wall.wasm).Path
+$env:FORMO_WASM_PLUGINS = (Resolve-Path .\plugins\formo_wall.wasm).Path
 $env:FORMO_WASM_ALLOW_MODELING = '1'
-.\formo_workbench.exe
+.\FORMO.exe
 
 {"plugin":"formo.example.perimeter_walls","action":"preview","arguments":{"vertices_mm":[[0,0],[8000,0],[8000,3000],[5000,3000],[5000,6000],[0,6000]],"offset_mm":200,"height_mm":3000}}
 
@@ -153,9 +153,9 @@ Use the same module for a 200 mm gable end with a 4.6 m ridge. Set ridge_x_mm fo
 关闭桌面，再显式启用实体插件。请在副本中试用。
 Close the desktop and enable the solids plugin explicitly. Work on a copy.
 
-$env:FORMO_WASM_PLUGINS = (Resolve-Path .\formo_solids.wasm).Path
+$env:FORMO_WASM_PLUGINS = (Resolve-Path .\plugins\formo_solids.wasm).Path
 $env:FORMO_WASM_ALLOW_MODELING = '1'
-.\formo_workbench.exe --open .\free-window.fm
+.\FORMO.exe --open .\examples\free-window.fm
 
 按顺序在“窗口 → 建模配方”运行。第二行的 OBJECT_ID 换成第一行结果中的 id。
 第三行用第二行的 instances[0].handle 对象整体替换 null。点位使用世界毫米坐标。

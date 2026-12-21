@@ -246,6 +246,7 @@ cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p 
 以下示例假定使用 Cargo 默认的 `rust/target` 目录。自定义构建目录时相应调整路径。Windows 下可在 PowerShell 执行。
 
 ```powershell
+# 此处使用 Cargo 开发构建。Windows 独立包从根目录使用 tools/formo-cli.exe 和 plugins/formo_wall.wasm。
 $cli = 'rust/target/release/formo.exe'
 $guest = 'rust/target/wasm32-unknown-unknown/release/formo_wall.wasm'
 & $cli schema --plugin $guest

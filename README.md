@@ -6,10 +6,11 @@
 
 | 你想做什么 | 从哪里开始 |
 |---|---|
+| 离线建模，试用四墙建筑样板 | [Windows 独立桌面预览版](#windows-独立桌面预览版) |
 | 不开窗口，创建并量测一面墙 | [运行第一个模型](#运行第一个模型) |
-| 在桌面或浏览器中编辑 | [启动工作台](#启动工作台) |
+| 在浏览器中编辑，或打开含贴图的工程 | [服务模式桌面与 Web](#服务模式桌面与-web) |
 | 开发命令、几何分析插件或交互工具 | [Rust 插件](#rust-插件) |
-| 让 AI 操作打开的文档 | [连接工作台 MCP](docs/formo-api.md#连接正在编辑的文档) |
+| 让 AI 操作服务模式中打开的文档 | [连接工作台 MCP](docs/formo-api.md#连接正在编辑的文档) |
 | 查找原有桌面功能 | [Qt 客户端](#qt-客户端) |
 
 ## 运行第一个模型
@@ -26,19 +27,37 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 1. [创建墙体](examples/model/wall.json)用毫米指定尺寸，在一次事务里生成长 4,000、厚 200、高 3,000 的墙体，赋予砖红色材质并检查几何。它是普通实体组，尚未添加 IFC 分类。
 2. [重新检查](examples/model/check-wall.json)按名称和材质找到墙体，量测并选出顶面。检查回复中的 `ok` 是否为 `true`，以及 `volume_m3` 是否接近 **2.4 立方米**。
 
+下表中的 `formo` 是源码构建的命令行程序。在 Windows 独立包根目录运行时，请将 `formo` 换成 `.\tools\formo-cli.exe`，例如 `.\tools\formo-cli.exe schema`。
+
 | 命令 | 用途 |
 |---|---|
 | `formo schema` | 查看内置操作和参数。用 `--plugin 路径.wasm` 加载模块后可查看其命令 |
 | `formo stdio` | 在同一文档中连续发送请求。编辑时传入读取到的版本，成功的一批修改可一次撤销 |
-| `formo mcp` | 启动默认只读的无界面会话。连接已授权的工作台文档用 [`formo mcp --workbench`](docs/formo-api.md#连接正在编辑的文档)，建模与保存分别授权 |
+| `formo mcp` | 启动默认只读的无界面会话。[`formo mcp --workbench`](docs/formo-api.md#连接正在编辑的文档)可连接服务模式中的授权文档，建模与保存分别授权。独立桌面暂不支持外部进程附着 |
 
-原生 `--open` 仅接受[受支持的项目文件](docs/formo-api.md#用原生-rust-打开工作台文件)，不会写回原文件。带附件、贴图、尺寸标注或已保存场景的工程请使用工作台。
+命令行的 `--open` 读取[受支持的 FM 文件](docs/formo-api.md#用原生-rust-打开工作台文件)，包括[可验证的尺寸标注](docs/formo-api.md#保留尺寸端点)。上面的命令不会写回原文件。
 
 ## 启动工作台
 
-桌面和 Web 客户端共享 Rust 界面与视口。迁移期间，两者都要连接本地文档服务。先按[文档服务环境](CONTRIBUTING.md#文档服务环境)安装依赖和编译扩展。
+### Windows 独立桌面预览版
 
-在 Windows 的 PowerShell 中构建桌面程序，然后让服务在这个终端中保持运行。
+将 Windows x64 预览包完整解压到新文件夹，双击根目录的 `FORMO.exe` 即可离线新建工程。它直接使用 Rust 内核，无需启动文档服务或安装 Python。旧包里的 `formo.exe` 是命令行程序，Windows 默认不区分文件名大小写，请勿覆盖解压。
+
+打开随包的 `examples/standalone-building.fm`，在结构树搜索“柱 2”，将它独立并改高至 3600 mm。确认其余两根柱仍为 3200 mm，试用撤销、重做，再另存、关闭、重开并继续编辑。详见[快速入门](docs/standalone-quickstart.txt)和[从空白工程搭建四墙样板](docs/rust-standalone.md#启动并复测)。
+
+从源码启动时，在仓库根目录运行以下命令。[构建与打包](CONTRIBUTING.md#独立桌面构建)需要 Rust 工具链。
+
+```powershell
+cargo run --release --locked --manifest-path rust/formo_workbench/Cargo.toml --features standalone --bin formo_workbench
+```
+
+预览版支持可无损往返的无附件 FM 子集，文件上限为 64 MiB。请保留原件。已在开发机隔离环境验证实际窗口，未安装 Python 的全新系统仍待[独立验收](docs/rust-standalone.md#全新系统验收)。
+
+### 服务模式桌面与 Web
+
+Web 客户端以及需要处理贴图、附件或已保存场景的桌面工作流仍使用本地文档服务。先按[文档服务环境](CONTRIBUTING.md#文档服务环境)安装依赖并编译扩展。
+
+使用服务模式桌面时，在 Windows PowerShell 中构建不带 `-Standalone` 的程序，然后让服务在这个终端中保持运行。
 
 ```powershell
 ./scripts/build_formo_workbench.ps1 -Target Desktop -Release

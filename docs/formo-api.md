@@ -8,6 +8,8 @@
 
 ## 从一个可运行的文件开始
 
+Windows 独立包中，双击 `FORMO.exe` 进入桌面。命令行和 MCP 客户端请使用 `tools/formo-cli.exe`。从包根目录运行 `.\tools\formo-cli.exe --help` 查看用法。下文的 `formo` 指 Cargo 源码构建的 CLI，使用发行包时替换为 `.\tools\formo-cli.exe`，样板和配方见 `examples/`。
+
 原生 CLI 直接链接 `formo_core`。本地新建文档无需 Python、窗口或显卡。以下命令在仓库根目录运行，输出文件须使用新路径。
 
 ```sh
