@@ -261,8 +261,8 @@ def _dimension_transfers(view, patch, private, replacements, after, attribute):
         if mesh is group.mesh:
             continue
         # Copies preserve vertex order. Ordered prism validation proves the
-        # same first-use order on a height change. Explicit edits use the
-        # kernel's composition of every permutation in this transaction.
+        # same first-use order on a height change. Profile and explicit edits
+        # use the kernel's composition of every permutation in this transaction.
         transfer = by_mesh[mesh]
         source = group.mesh
         if source not in indices:
@@ -271,7 +271,10 @@ def _dimension_transfers(view, patch, private, replacements, after, attribute):
             raise ValueError("Incomplete dimension vertex correspondence.")
         for dim, which, anchor in endpoints:
             i = indices[source][anchor.vertex]
-            v = mesh.vertices[i if transfer is None else int(transfer[i])]
+            index = i if transfer is None else int(transfer[i])
+            if not 0 <= index < len(mesh.vertices):
+                raise ValueError("The edit would retire a dimension endpoint.")
+            v = mesh.vertices[index]
             new = VertexAnchor(v, mesh, anchor.chain)
             if not new.alive():
                 raise ValueError("The replacement vertex cannot hold a dimension.")
@@ -457,6 +460,16 @@ class ModelBatch(Command):
                 ext = _copy_source(ext)
             self.after[group] = (name, pose, paint(material) if repaint else group.material,
                                  layer, mesh, owner is not None or group.component, ext, hidden, locked)
+        for uid, path in patch.get("member_paths", {}).items():
+            # The kernel checked each ancestor. Resolve the *same* occurrence
+            # once more before publication without admitting child IDs to index.
+            group = view.index[path[0]]
+            for key in path[1:]:
+                group, = (child for child in group.children if child.uid == key)
+            if self.attribute is not None or group is not view._member_groups[uid]:
+                raise ValueError("The selected member changed during planning.")
+            before = self.before[group] = _fields(group)
+            self.after[group] = (*before[:4], private[uid], before[5], sources_after[uid], *before[7:])
         self.endpoints = ()
         if view.scene.dimensions and (private or replacements):
             self.endpoints = tuple(_dimension_transfers(view, patch, private, replacements,
@@ -651,6 +664,7 @@ class _LiveScene:
         self._endpoints = None
         self._unseen = None
         self._shared = None
+        self._member_ids = None
 
     @property
     def index(self):
@@ -677,9 +691,23 @@ class _LiveScene:
             for dim in self.scene.dimensions:
                 for which in ("a", "b"):
                     hold = dim.bound_hold(which, self.scene, self.index)
-                    if hold is not None and len(hold.chain) == 1:
-                        self._endpoints.setdefault(hold.chain[0], []).append((dim, which, hold))
+                    if hold is not None and hold.chain:
+                        self._endpoints.setdefault(hold.chain[-1], []).append((dim, which, hold))
         return self._endpoints
+
+    def held_vertices(self, changed):
+        """Only original vertex ordinals. Rust resolves the final owner of each hold."""
+        watched = set(changed)
+        indices = {}
+        result = []
+        for group, endpoints in self.bound_endpoints().items():
+            if group.uid not in watched:
+                continue
+            mesh = group.mesh
+            if mesh not in indices:
+                indices[mesh] = {v: i for i, v in enumerate(mesh.vertices)}
+            result.extend((group.uid, indices[mesh][hold.vertex]) for _, _, hold in endpoints)
+        return result
 
     @staticmethod
     def _plain(group):
@@ -822,21 +850,32 @@ class _LiveScene:
         items = self.scene.materials
         return len(items), [self._resource(m) for m in islice(items.values(), offset, offset + limit)]
 
-    def _independent(self, group):
-        from core.purge import iter_groups
+    def _index_mesh_uses(self):
+        from core.outliner import walk
 
+        seen = {self.scene.loose_mesh}
+        self._shared = set()
+        self._member_ids = {}
+        for other, _, _ in walk([*self.scene.groups, *self.scene.kept_components]):
+            if other.mesh in seen:
+                self._shared.add(other.mesh)
+            seen.add(other.mesh)
+            self._member_ids[other.uid] = other if other.uid not in self._member_ids else None
+
+    def editable_member(self, group):
+        if self._member_ids is None:
+            self._index_mesh_uses()
+        return (self._member_ids.get(group.uid) is group and self._plain(group)
+                and group.owner is None and group.context is None)
+
+    def _independent(self, group):
         if (group.is_component() or not self._plain(group)
                 or group.owner is not None or group.context is not None):
             return False
         if self._shared is None:
             # Include hidden, nested and retained definitions. Check ownership
             # once per batch, without walking any sibling's vertices.
-            seen = {self.scene.loose_mesh}
-            self._shared = set()
-            for other in iter_groups([*self.scene.groups, *self.scene.kept_components]):
-                if other.mesh in seen:
-                    self._shared.add(other.mesh)
-                seen.add(other.mesh)
+            self._index_mesh_uses()
         return group.mesh not in self._shared
 
     def can_promote(self, uid):
@@ -852,8 +891,7 @@ class _LiveScene:
         group = self.index[uid]
         if group.ext or _placement(group) is None or not self._independent(group):
             return None
-        if self.scene.dimensions and group in self.bound_endpoints():
-            return "anchored_profile"
+        measured = bool(self.scene.dimensions) and group in self.bound_endpoints()
         mesh = group.mesh
         expected = 0 if want_wire else 1
         if type(mesh) is DeferredMesh:
@@ -869,7 +907,7 @@ class _LiveScene:
                 return None
             corners = iter(plan.corners.tolist())
             rings = [list(islice(corners, size)) for size in plan.ring_sizes.tolist()]
-            return plan.pos.tolist(), plan.edges.tolist(), rings
+            return plan.pos.tolist(), plan.edges.tolist(), rings, measured
         if len(mesh.faces) != expected or len(mesh.edges) > 512 or len(mesh.vertices) > 512:
             return None
         face = mesh.faces[0] if expected else None
@@ -881,7 +919,8 @@ class _LiveScene:
         vertices = {v: i for i, v in enumerate(mesh.vertices)}
         return ([v.position.toTuple() for v in mesh.vertices],
                 [(vertices[e.v0], vertices[e.v1]) for e in mesh.edges],
-                [] if want_wire else [[vertices[v] for v in ring] for ring in (face.loop, *face.hole_loops)])
+                [] if want_wire else [[vertices[v] for v in ring] for ring in (face.loop, *face.hole_loops)],
+                measured)
 
     def _complete_definition(self, group):
         """Every use of this mesh must participate in the Rust family scan."""
@@ -1095,7 +1134,7 @@ class _LiveScene:
              len(e.faces), bool(e.soft), bool(e.hidden), e.curve is not None)
             for e in mesh.edges[page]]
 
-    def mesh_attributes(self, uid):
+    def mesh_attributes(self, uid, selection=None):
         group = self._query_group(uid)
         if not self._valid_projection(uid, group):
             return None
@@ -1105,32 +1144,38 @@ class _LiveScene:
             self._attribute_layers = {item.name for item in self.scene.layers}
         if len(self._attribute_layers) != len(self.scene.layers):
             return None
-        return workbench_mesh_attributes.read(group.mesh, self._attribute_layers, self.scene.materials)
+        return workbench_mesh_attributes.read(group.mesh, self._attribute_layers, self.scene.materials,
+                                              selection)
 
     def editable_topology(self, uid, shared=None):
-        """Check the edit scope. Rust must also validate the original attribute rows."""
+        """Report the original explicit-mesh tag, or None for an ineligible source."""
         from core.mesh import DeferredMesh
 
-        group = self.index[uid]
+        group = self._query_group(uid)
         if ((group.ext and not _explicit(group.ext)) or _placement(group) is None
                 or group.owner is not None or group.context is not None):
-            return False
+            return None
         if shared is not None and group.is_component():
             # A private copy can leave nested uses alone. Replacing a whole
             # definition requires proof that the Rust selection saw all uses.
             if not self._shareable(group):
-                return False
+                return None
             if shared and not self._complete_definition(group):
                 return "definition_conflict"
         elif not self._independent(group):
-            return False
+            return None
         mesh = group.mesh
         if type(mesh) is DeferredMesh:
             src = mesh.__dict__["_deferred_source"]
-            return len(src["edges"]) <= 8192 and len(src["rings"]) <= 24576
-        return len(mesh.edges) <= 8192 and len(mesh.faces) <= 8192
+            if len(src["edges"]) > 8192 or len(src["rings"]) > 24576:
+                return None
+        elif len(mesh.edges) > 8192 or len(mesh.faces) > 8192:
+            return None
+        # Use a tagged row. A legacy False (protected) must never be
+        # interpreted as an editable compact primitive by the native bridge.
+        return (_explicit(group.ext),)
 
-    def surface(self, uid, topology=False):
+    def surface(self, uid, topology=False, partitions=False, project=False):
         """Borrow the same original ring buffers for projections and exact graph reads."""
         import numpy as np
         from core.mesh import DeferredMesh
@@ -1159,7 +1204,7 @@ class _LiveScene:
                 soft = np.fromiter((e.soft for e in mesh.edges), dtype=bool)
                 hidden = np.fromiter((e.hidden for e in mesh.edges), dtype=bool)
                 curves = [e.curve for e in mesh.edges]
-            else:
+            if not topology or project:
                 loose = sum(not edge.faces for edge in mesh.edges)
         else:
             if not len(plan.pos) or len(plan.pos) > 8192 or plan.nfaces > 8192:
@@ -1169,15 +1214,22 @@ class _LiveScene:
                 if len(plan.edges) > 32768 or len(corners) > 32768:
                     return None
                 edges, soft, hidden, curves = plan.edges, plan.soft, plan.hidden, plan.curve
-            else:
+            if not topology or project:
                 loose = int(np.count_nonzero(plan.ef_start[1:] == plan.ef_start[:-1]))
         rings = (points, np.ascontiguousarray(corners, dtype=np.int64),
                  np.ascontiguousarray(sizes, dtype=np.int64), np.ascontiguousarray(counts, dtype=np.int64))
         if topology:
             history = group.ext.get("formo.topology.v1", []) if _explicit(group.ext) else []
-            return (*rings, edges, soft, hidden, curves), history
-        return (*rings, loose, _native.qt_hypot() if len(sizes) > len(counts) else None,
-                group.ext.get("formo.cylinder.v1") if isinstance(group.ext, dict) else None)
+            # Only materialized faces can have a transient interior flag.
+            # Keep deferred meshes lazy and return indices in graph order.
+            marked = ([i for i, face in enumerate(mesh.faces) if face.interior]
+                      if partitions and plan is None else ())
+            graph = ((*rings, edges, soft, hidden, curves), history, marked)
+            if not project:
+                return graph
+        surface = (*rings, loose, _native.qt_hypot() if len(sizes) > len(counts) else None,
+                   group.ext.get("formo.cylinder.v1") if isinstance(group.ext, dict) else None)
+        return (graph, surface) if topology else surface
 
     def commit(self, patch, changes):
         cmd = ModelBatch(self, patch, changes)

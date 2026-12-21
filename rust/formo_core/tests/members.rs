@@ -61,7 +61,7 @@ fn paths_read_local_meshes_in_the_current_world_frame() {
 }
 
 #[test]
-fn paths_cannot_write_change_owners_or_escape_the_parent() {
+fn paths_cannot_change_owners_or_escape_the_parent() {
     let (mut doc, steps) = fixture();
     let target = steps[1]["target"].clone();
     let root = json!({"id":target["root_id"]});
@@ -108,6 +108,117 @@ fn paths_cannot_write_change_owners_or_escape_the_parent() {
         assert_eq!(reply["events"], json!([]));
         assert_eq!(reply["results"], json!([]));
         assert_eq!(doc.export_fm(), original);
+    }
+}
+
+#[test]
+fn nested_leaf_split_checks_the_handle_and_replays_with_the_same_file_data() {
+    let mut file: Value =
+        serde_json::from_slice(include_bytes!("../../../examples/model/assembly.fm")).unwrap();
+    let outer = &mut file["scene"]["groups"][0];
+    outer["children"].as_array_mut().unwrap().truncate(1);
+    let floor = &mut outer["children"][0];
+    floor["component"] = json!(false);
+    floor["children"].as_array_mut().unwrap().truncate(1);
+    floor["children"][0]["component"] = json!(false);
+    let mut doc = Document::from_fm(&serde_json::to_vec(&file).unwrap()).unwrap();
+    let original = doc.export_fm();
+    let target = json!({"root_id":"0100000000000001",
+        "path":["0200000000000001","0301000000000001"]});
+    let read = json!({"op":"read_meshes","targets":[target]});
+    let before = run(&mut doc, "query", json!([read]));
+    let handle = &before["results"][0]["instances"][0]["handle"];
+    let split = json!({"op":"edit_topology","target":target,"expected":handle,
+        "edit":{"kind":"split_edge","edge":0,"parameter":0.5}});
+    let invalid = run(&mut doc, "apply", json!([split, read, split]));
+    assert_eq!(invalid["error"]["code"], "conflict", "{invalid:?}");
+    assert_eq!(invalid["error"]["step"], 2);
+    assert_eq!(invalid["events"], json!([]));
+    assert_eq!(doc.export_fm(), original);
+    let applied = run(
+        &mut doc,
+        "apply",
+        json!([split, read, {"op":"measure","target":target}]),
+    );
+    assert_eq!(applied["ok"], true, "{:?}", applied["error"]);
+    let after = &applied["results"][1];
+    assert_eq!(
+        after["definitions"][0]["points"].as_array().unwrap().len(),
+        9
+    );
+    assert_eq!(
+        after["instances"][0]["handle"],
+        applied["results"][0]["handle"]
+    );
+    assert_eq!(applied["results"][2]["geometry"]["edges"], 13);
+    assert_eq!(
+        applied["events"][0]["changes"]["updated"],
+        json!([target["root_id"]])
+    );
+    let saved = doc.export_fm();
+    let mut reopened = Document::from_fm(&saved).unwrap();
+    assert_eq!(
+        run(&mut reopened, "query", json!([read]))["results"][0],
+        *after
+    );
+    assert_eq!(run(&mut doc, "undo", json!([]))["ok"], true);
+    assert_eq!(doc.export_fm(), original);
+    assert_eq!(run(&mut doc, "redo", json!([]))["ok"], true);
+    assert_eq!(doc.export_fm(), saved);
+}
+
+#[test]
+fn successive_private_edits_promote_the_first_remaining_member_reversibly() {
+    let mut file: Value =
+        serde_json::from_slice(include_bytes!("../../../examples/model/assembly.fm")).unwrap();
+    let outer = &mut file["scene"]["groups"][0];
+    outer["children"].as_array_mut().unwrap().truncate(1);
+    outer["children"][0]["component"] = json!(false);
+    // The example hides the second column. All three are edit targets here.
+    outer["children"][0]["children"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("hidden");
+    let targets: Vec<_> = (1..=3)
+        .map(|i| {
+            json!({"root_id":outer["uid"],
+        "path":[outer["children"][0]["uid"], format!("0301{i:012x}")]})
+        })
+        .collect();
+    let read = json!({"op":"read_meshes","targets":targets});
+    let mut doc = Document::from_fm(&serde_json::to_vec(&file).unwrap()).unwrap();
+    let mut images = vec![doc.export_fm()];
+    for (i, definitions) in [(0, 2), (1, 3), (0, 3), (2, 3)] {
+        let old = run(&mut doc, "query", json!([read]));
+        let before = &old["results"][0]["instances"];
+        let step = json!({"op":"edit_topology","target":targets[i],"expected":before[i]["handle"],
+            "scope":{"kind":"instance"},"edit":{"kind":"split_edge","edge":0,"parameter":0.5}});
+        let made = run(&mut doc, "apply", json!([step, read]));
+        assert_eq!(made["ok"], true, "{:?}", made["error"]);
+        let after = &made["results"][1];
+        assert_eq!(after["definitions"].as_array().unwrap().len(), definitions);
+        for j in 0..targets.len() {
+            assert_eq!(
+                after["instances"][j]["handle"] == before[j]["handle"],
+                i != j
+            );
+        }
+        let saved = doc.export_fm();
+        let mut reopened = Document::from_fm(&saved).unwrap();
+        assert_eq!(
+            run(&mut reopened, "query", json!([read]))["results"][0],
+            *after
+        );
+        assert_eq!(run(&mut doc, "query", json!([read]))["results"][0], *after);
+        images.push(saved);
+    }
+    for image in images.iter().rev().skip(1) {
+        assert_eq!(run(&mut doc, "undo", json!([]))["ok"], true);
+        assert_eq!(&doc.export_fm(), image);
+    }
+    for image in images.iter().skip(1) {
+        assert_eq!(run(&mut doc, "redo", json!([]))["ok"], true);
+        assert_eq!(&doc.export_fm(), image);
     }
 }
 

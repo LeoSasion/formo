@@ -8,8 +8,8 @@ from core import lazy_mesh
 from formats import igz
 from scripts.formo_workbench import Document
 from tests.test_formo_model_api import apply, binaries, document, execute_cli, recipe  # noqa: F401
-from tests.test_formo_model_attribute_plugin import ATTRS, SETUP
-from tests.test_formo_model_build_mesh import PANEL, SPLIT
+from tests.test_formo_model_attribute_plugin import ATTRS, SETUP, properties
+from tests.test_formo_model_build_mesh import NONMANIFOLD, PANEL, SPLIT, WIRE
 from tests.test_formo_model_color import edit as recolor
 from tests.test_formo_model_component_topology import PRIVATE, change, definition
 from tests.test_formo_model_dependencies import watch
@@ -30,6 +30,74 @@ def read(*targets):
 
 def assign(**rows):
     return {"kind": "set_attributes", "attributes": rows}
+
+
+def test_scoped_properties_keep_flags_and_original_indices_after_reopen(document, tmp_path):
+    steps = [*SETUP[:5], {"op": "build_mesh", "mesh": WIRE},
+             {"op": "build_mesh", "mesh": NONMANIFOLD},
+             {"op": "cylinder", "segments": 16, "radius": 500, "height": 1500}]
+    results(document, steps)
+    groups = document.scene.groups
+    targets = [{"id": group.uid} for group in groups]
+    query = {"op": "read_mesh_attributes", "targets": targets}
+    old, compact = results(document, [read(*targets), query], "query")
+    assert compact == properties(old)
+    panel, wire, nonmanifold, cylinder = compact["definitions"]
+    assert panel["hidden"] == [0] and panel["attributes"] == ATTRS
+    assert wire == dict(edge_count=4, face_count=0, hidden=[2], soft=[0], attributes={})
+    assert nonmanifold["soft"] == [1] and nonmanifold["hidden"] == [0, 1]
+    assert cylinder["curved"] and cylinder["soft"] and not cylinder["attributes"]
+    disk = tmp_path / "flags.fm"
+    igz.save_scene(document.scene, disk)
+    cli, _ = binaries()
+    assert execute_cli([cli, "run", "--open", disk], recipe("query", [query]))["results"] == [compact]
+    before = compact["instances"][0]["handle"]
+    edit_face = edit(targets[0], assign(faces=[{"face": 0, "hidden": True}]), before)
+    steps = [query, edit_face, query, read(*targets)]
+    dry = results(document, steps, "preview")
+    assert dry[0] == compact and dry[2] == properties(dry[3])
+    assert dry[2]["instances"][0]["handle"] == dry[1]["handle"] != before
+    assert dry[2]["definitions"][0]["attributes"]["faces"] == [{"face": 0, "hidden": True}]
+    bad = apply(document, [*steps, edit_face])
+    assert bad["error"]["code"] == "conflict" and not bad["events"] and not bad["results"]
+    assert results(document, [query], "query") == [compact]
+    assert results(document, steps) == dry
+    assert document.history.undo() and results(document, [query], "query") == [compact]
+    assert document.history.redo() and results(document, [query], "query") == [dry[2]]
+
+
+def neighborhood(target, *indices, **kw):
+    return {"op": "adjacency", "target": target, "with_attributes": True,
+            "elements": [{"kind": kind, "index": i} for kind, i in indices], **kw}
+
+
+def test_bounded_attributes_on_loose_edge_hole_and_face_survive_fm(document, tmp_path):
+    cli, _ = binaries()
+    t = one(document, PANEL["mesh"])
+    handle, _ = graph(document, t)
+    steps = [neighborhood(t, ("edge", 0), expected=handle),
+             neighborhood(t, ("face", 0), expected=handle),
+             neighborhood(t, ("edge", 1), ("edge", 0), ("face", 0), expected=handle)]
+    group, = document.scene.groups
+    plan = lazy_mesh.plan_of(group.mesh)
+    assert plan is not None
+    initial = results(document, steps, "query")
+    assert lazy_mesh.plan_of(group.mesh) is plan
+    assert [r["attributes"] for r in initial] == [
+        {"edges": ATTRS["edges"][:1]}, dict(ATTRS, edges=ATTRS["edges"][1:]), ATTRS]
+    assert {u["ring"] for u in initial[1]["items"][0]["uses"]} == {0, 1}
+    dest = tmp_path / "local.fm"
+    igz.save_scene(document.scene, dest)
+    assert execute_cli([cli, "run", "--open", dest], recipe("query", steps))["results"] == initial
+    assert len(group.mesh.faces) == 1
+    assert results(document, steps, "query") == initial
+    clear = edit(t, assign(edges=[{"edge": 0}]), handle)
+    updated = results(document, [clear, neighborhood(t, ("edge", 0))])
+    assert updated[1]["attributes"] == {}
+    assert updated[1]["handle"] == updated[0]["handle"]
+    assert document.history.undo() and results(document, steps, "query") == initial
+    assert document.history.redo()
+    assert results(document, [neighborhood(t, ("edge", 0))], "query") == updated[1:]
 
 
 def one(doc, mesh=SHEET, attrs=ATTRS):
@@ -223,10 +291,14 @@ def test_texture_mapping_is_scoped_and_cannot_be_silently_overwritten(document):
     face.attrs.update(texture={"path": "private.png", "sw": 2, "sh": 3, "rot": .5, "uvw": uvw},
                       ifc={"name": "private field"})
     face.attrs["back"]["texture"] = {"path": "private2.png", "sw": .5}
-    row, = results(document, [read(t)], "query")
+    row, compact = results(document, [read(t), {"op": "read_mesh_attributes", "targets": [t]}], "query")
+    assert compact == properties(row)
     assert "private" not in json.dumps(row)
     assert row["attributes"][0]["faces"] == [dict(ATTRS["faces"][0], protected=True,
         texture={"sw": 2, "sh": 3, "rot": .5, "uvw": uvw}, back_texture={"sw": .5, "sh": 1, "rot": 0})]
+    local, = results(document, [neighborhood(t, ("vertex", 0))], "query")
+    assert local["attributes"]["faces"] == row["attributes"][0]["faces"]
+    assert "private" not in json.dumps(local)
     assert apply(document, [edit(t, split(0), graph(document, t)[0])])["error"]["code"] == "protected_mesh"
     assert face.attrs["ifc"] == {"name": "private field"}
 
@@ -246,8 +318,14 @@ def test_nested_dependencies_and_indirect_back_material_changes(document, tmp_pa
     assert staged["affected"]["materials"] == sorted(["深蓝", "砂岩"])
     assert staged["affected"]["layers"] == sorted(["Layer 0", "轮廓", "面板"])
     assert all(attrs == ATTRS for attrs in data[2]["attributes"])
+    handle = data[2]["instances"][0]["handle"]
+    local = neighborhood(leaf, ("edge", 1), expected=handle)
+    near, = results(document, [local], "query")
+    assert near["handle"] == handle
+    assert near["attributes"] == dict(ATTRS, edges=ATTRS["edges"][1:])
     path = tmp_path / "nested.fm"
     igz.save_scene(document.scene, path)
+    assert execute_cli([cli, "run", "--open", path], recipe("query", [local]))["results"] == [near]
     assert execute_cli([cli, "run", "--open", path], recipe("query", checks))["results"] == data
     old = document.revision
     batch = apply(document, [recolor("深蓝")])

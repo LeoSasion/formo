@@ -92,13 +92,15 @@ def test_rust_algorithm_result_matches_on_disk_and_mcp_and_survives_reopen(docum
         other.close()
 
 
-def bound_flags(request, bound, *, writable=True):
+def bound_flags(request, bound, *, writable=True, source=None):
     flags = ["--plugin", guest(), "--allow-modeling"]
     env = os.environ.copy()
     if bound:
         web = request.getfixturevalue("request_workbench")
         desktop = {"X-Formo-Client": "desktop"}
-        info = web("/api/session?sync=1", {"kind": "new"}, **desktop)
+        info = (web("/api/session?sync=1", {"kind": "new"}, **desktop) if source is None
+                else web("/api/session/open?name=source.fm&sync=1", source.read_bytes(),
+                         "application/octet-stream", **desktop))
         route = "/api/session/" + info["session"]
         if not writable:
             assert web(route + "/model", recipe("apply", [GOOD], info["revision"]), **desktop)["ok"]
@@ -107,6 +109,8 @@ def bound_flags(request, bound, *, writable=True):
         flags.append("--workbench")
         env.update(FORMO_WORKBENCH_MCP_URL=web.base + "/api/workbench-mcp",
                    FORMO_WORKBENCH_MCP_TOKEN=grant["token"])
+    elif source is not None:
+        flags.extend(["--open", source])
     return flags, env
 
 
@@ -143,6 +147,8 @@ def test_interactive_command_history_conflict_rollback_and_preview(request, boun
         assert result["ok"], result.get("error")
         assert result["plugin"] == dry["plugin"] and result["results"] == dry["results"]
         single, = result["events"]
+        assert single["source"] == ({"entry": "bridge"} if bound else
+                                    {"entry": "mcp", "plugin_command": FILL})
         assert set(single["changes"]["updated"]) == set(good)
         after = call(INSPECT, query)
         a, b, c = after["plugin"]["data"]["definitions"]

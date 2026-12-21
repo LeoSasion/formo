@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from hashlib import sha256
+from itertools import count
 import json
 import os
 from pathlib import Path
@@ -82,7 +83,7 @@ def cold(guest):
 
 
 @contextmanager
-def pipe(rpc, remote_env=None, *, extra_plugins=(), output=None, document=None):
+def pipe(rpc, remote_env=None, *, extra_plugins=(), output=None, document=None, removal_ids=()):
     args = ([CLI, "mcp", "--allow-modeling", "--plugin", WASM] if rpc else [CLI, "stdio"])
     for plugin in extra_plugins:
         assert rpc
@@ -93,12 +94,17 @@ def pipe(rpc, remote_env=None, *, extra_plugins=(), output=None, document=None):
     if document is not None:
         assert not remote_env
         args.extend(["--open", document])
+    for uid in removal_ids:
+        assert document is not None and not remote_env
+        args.extend(["--allow-remove", uid])
     if remote_env:
         args.append("--workbench")
     env = {**ENV, **(remote_env or {})}
     with subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        sequence = count(1)
+
         def call(body, tool=MODEL):
-            msg = {"jsonrpc": "2.0", "method": "tools/call", "id": 1,
+            msg = {"jsonrpc": "2.0", "method": "tools/call", "id": next(sequence),
                    "params": {"name": tool, "arguments": body}} if rpc else body
             proc.stdin.write(encode(msg) + b"\n")
             proc.stdin.flush()
@@ -106,6 +112,7 @@ def pipe(rpc, remote_env=None, *, extra_plugins=(), output=None, document=None):
             if not rpc:
                 assert tool == MODEL
                 return output
+            assert output["id"] == msg["id"]
             record = output["result"]
             reply = record["structuredContent"]
             if reply.get("ok"):

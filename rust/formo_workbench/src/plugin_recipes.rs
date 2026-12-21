@@ -2,7 +2,8 @@
 //! Desktop-only command providers. Never take module paths or grants from
 //! document data, web requests or pasted recipes.
 use crate::api;
-use formo_api::{Failure, MAX_REQUEST_BYTES, Reply};
+use formo_api::{Action, Failure, MAX_REQUEST_BYTES, Reply};
+use formo_core::model::RequestControl;
 use formo_plugin_host::{Entry, Registry};
 use serde_json::{Value, json};
 use std::sync::{OnceLock, RwLock, RwLockReadGuard};
@@ -14,7 +15,7 @@ struct Providers {
 
 enum Plan<'a> {
     Local(Value),
-    Model(Vec<u8>, bool),
+    Model(formo_api::Request),
     Extension(formo_plugin_host::Execution<'a>),
 }
 
@@ -39,6 +40,7 @@ impl Providers {
         self.writable.read().is_ok_and(|grant| *grant)
     }
 
+    #[cfg(test)]
     fn permit(&self, name: &str, write: bool) -> Result<Permit<'_>, Failure> {
         self.permit_tool(name, write, &[])
     }
@@ -52,12 +54,22 @@ impl Providers {
         let module = self
             .registry
             .permit_with_providers(Entry::Workbench, name, providers)?;
+        Ok((module, self.grant(write)?))
+    }
+
+    fn grant(&self, write: bool) -> Result<RwLockReadGuard<'_, bool>, Failure> {
         let revoked = || Failure::new("permission", "Desktop plugin modeling access was revoked.");
         let grant = self.writable.read().map_err(|_| revoked())?;
         if write && !*grant {
             return Err(revoked());
         }
-        Ok((module, grant))
+        Ok(grant)
+    }
+
+    // No read lock spans guest execution. Dispatch still takes a permit
+    // to order the final transport handoff with revocation and unload.
+    fn check_access(&self, action: Action) -> Result<(), Failure> {
+        self.grant(action == Action::Apply).map(drop)
     }
 
     fn plan(&self, mut value: Value) -> Result<Plan<'_>, Failure> {
@@ -103,47 +115,96 @@ impl Providers {
                 json!({"tools":tools, "providers":providers, "view_observers":views,"document_observers":documents}),
             ));
         }
-        let req = match self
-            .registry
-            .prepare(Entry::Workbench, self.writable(), &name, value)?
-        {
+        let req = match self.registry.prepare_checked(
+            Entry::Workbench,
+            self.writable(),
+            &name,
+            value,
+            &|action| self.check_access(action),
+        )? {
             formo_plugin_host::Plan::Model(req) => req,
             formo_plugin_host::Plan::Extension(cmd) => return Ok(Plan::Extension(cmd)),
         };
-        let body = serde_json::to_vec(&req).map_err(|_| bad())?;
-        if body.len() > MAX_REQUEST_BYTES {
-            return Err(Failure::new("limit", "Plugin recipe exceeds 1 MiB."));
-        }
-        Ok(Plan::Model(body, req.action == formo_api::Action::Apply))
+        Ok(Plan::Model(req))
     }
 }
 
-/// This function runs on the plugin worker. Use the same desktop transport
-/// for every read and the one final commit. No guest sees the session URL.
-pub(super) fn execute(
-    url: &str,
-    name: &str,
-    request: formo_api::Request,
-) -> Result<Reply, Failure> {
-    let disconnected = || Failure::new("workbench", "Cannot read the workbench response.");
-    let bytes = serde_json::to_vec(&request).map_err(|_| disconnected())?;
-    if bytes.len() > MAX_REQUEST_BYTES {
-        return Err(Failure::new("limit", "Plugin request exceeds 1 MiB."));
+/// The desktop captures its destination before scheduling guest work. A
+/// native session is unique to an open document, just like a service URL.
+#[derive(Clone)]
+pub(super) enum Endpoint {
+    Service(String),
+    Native {
+        projects: crate::native::Projects,
+        session: String,
+    },
+}
+
+impl Endpoint {
+    pub(super) fn key(&self) -> &str {
+        match self {
+            Self::Service(url) => url,
+            Self::Native { session, .. } => session,
+        }
     }
-    let (tx, rx) = std::sync::mpsc::channel();
-    let access = permit(name, request.action == formo_api::Action::Apply)?;
-    api::fetch(
-        api::Request::with_bytes(url.to_owned(), "application/json", bytes),
-        move |reply| {
-            let _ = tx.send(reply);
-        },
-    );
-    drop(access);
-    let data = rx
-        .recv()
-        .map_err(|_| disconnected())?
-        .map_err(|_| disconnected())?;
-    serde_json::from_slice(&data).map_err(|_| disconnected())
+
+    // Only callers holding a checked registry plan, observer or tool step
+    // can reach this route. Never look up the current tab from the worker.
+    fn guest(
+        &self,
+        registry: &Providers,
+        name: &str,
+        providers: &[String],
+        request: formo_api::Request,
+        control: &RequestControl,
+    ) -> Result<Reply, Failure> {
+        use formo_core::model::Access;
+        control.check()?;
+        let disconnected = || Failure::new("workbench", "Cannot read the workbench response.");
+        // Count the final request envelope including base and operation_id.
+        // Only the service needs to decode it. Native execution retains the
+        // original typed request, including the full precision of its values.
+        let bytes = serde_json::to_vec(&request).map_err(|_| disconnected())?;
+        if bytes.len() > MAX_REQUEST_BYTES {
+            return Err(Failure::new("limit", "Plugin request exceeds 1 MiB."));
+        }
+        let needs_write = request.requires_write_grant();
+        if let Self::Native { projects, session } = self {
+            return projects.execute(session, request, Some(name), control, || {
+                let permit = registry.permit_tool(name, needs_write, providers)?;
+                let write = *permit.1 && permit.0.model_write();
+                let access = Access {
+                    write,
+                    resources: write && permit.0.resource_write(),
+                    ..Access::READ
+                };
+                Ok((access, permit))
+            });
+        }
+        let permit = registry.permit_tool(name, needs_write, providers)?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        control.before_forward(request.action)?;
+        api::fetch(
+            api::Request::with_bytes(self.key().to_owned(), "application/json", bytes),
+            move |reply| {
+                let _ = tx.send(reply);
+            },
+        );
+        drop(permit);
+        let data = rx
+            .recv()
+            .map_err(|_| disconnected())?
+            .map_err(|_| disconnected())?;
+        serde_json::from_slice(&data).map_err(|_| disconnected())
+    }
+
+    pub(super) fn observe(
+        &self,
+        name: &str,
+        request: formo_api::Request,
+    ) -> Result<Reply, Failure> {
+        self.guest(settings()?, name, &[], request, &RequestControl::default())
+    }
 }
 
 static CONFIG: OnceLock<Result<Providers, Failure>> = OnceLock::new();
@@ -153,10 +214,12 @@ type Permit<'a> = (
     RwLockReadGuard<'a, bool>,
 );
 
+#[cfg(test)]
 pub(super) fn permit(name: &str, write: bool) -> Result<Permit<'static>, Failure> {
     settings()?.permit(name, write)
 }
 
+#[cfg(test)]
 pub(super) fn permit_tool(
     name: &str,
     write: bool,
@@ -181,56 +244,135 @@ fn settings() -> Result<&'static Providers, Failure> {
         .map_err(Clone::clone)
 }
 
+pub(super) fn check_grant(write: bool) -> Result<(), Failure> {
+    settings()?.grant(write).map(drop)
+}
+
 pub(super) fn registry() -> Result<(&'static Registry, bool), Failure> {
     let providers = settings()?;
     Ok((&providers.registry, providers.writable()))
 }
 
-/// Run guest compilation and recipe generation off the UI thread. Capture
-/// the session URL and displayed base before queuing to prevent retargeting.
-pub(super) fn dispatch(
-    url: String,
+/// Keep native results typed until the desktop worker formats the output.
+pub(super) enum Response {
+    Model(Box<Reply>),
+    Local(Value),
+}
+
+impl Response {
+    fn model(reply: Reply) -> Self {
+        Self::Model(Box::new(reply))
+    }
+
+    #[cfg(test)]
+    fn into_value(self) -> Value {
+        match self {
+            Self::Model(reply) => serde_json::to_value(reply).unwrap(),
+            Self::Local(value) => value,
+        }
+    }
+}
+
+/// Run the guest outside the document lock and reacquire a dispatch permit
+/// for each query and final commit, including interactive confirmations.
+fn invoke(
+    endpoint: &Endpoint,
+    registry: &Providers,
     input: Value,
-    finish: impl FnOnce(Result<Vec<u8>, String>) + Send + 'static,
+    control: &RequestControl,
+) -> Result<Response, Failure> {
+    let name = input["plugin"].as_str().unwrap_or_default().to_owned();
+    let run = |req| endpoint.guest(registry, &name, &[], req, control);
+    let reply = match registry.plan(input)? {
+        Plan::Model(request) => run(request)?,
+        Plan::Extension(cmd) => {
+            let action = cmd.action();
+            cmd.run_checked(None, &|| registry.check_access(action), run)?
+        }
+        Plan::Local(info) => return Ok(Response::Local(info)),
+    };
+    Ok(Response::model(reply))
+}
+
+fn complete(
+    result: Result<Response, Failure>,
+    control: &RequestControl,
+) -> Result<Response, String> {
+    match result {
+        Ok(response) => Ok(response),
+        // Once forwarded, an absent or undecodable reply cannot prove a
+        // rollback. Trigger the desktop resync path. Never replay the write.
+        Err(_) if control.publication_started() => {
+            Err("Write outcome unknown. Check the refreshed document before retrying.".into())
+        }
+        Err(error) => Ok(Response::model(Reply::empty("", "").failed(error))),
+    }
+}
+
+pub(super) fn dispatch(
+    endpoint: Endpoint,
+    input: Value,
+    finish: impl FnOnce(Result<Response, String>) + Send + 'static,
 ) {
-    // Ordinary recipes and history share the same transport, without
-    // loading a registry or requesting plugin privileges.
+    // A user recipe is never reinterpreted as a plugin confirmation.
     if input.get("plugin").is_none() {
-        return api::fetch(api::json_request(url, input), finish);
+        match endpoint {
+            Endpoint::Service(url) => api::fetch(api::json_request(url, input), move |result| {
+                finish(result.and_then(|bytes| {
+                    serde_json::from_slice(&bytes)
+                        .map(Response::model)
+                        .map_err(|e| e.to_string())
+                }));
+            }),
+            Endpoint::Native { projects, session } => {
+                std::thread::spawn(move || {
+                    let control = RequestControl::default();
+                    let result = formo_core::model::decode_message(input)
+                        .and_then(|request| {
+                            projects.execute(&session, request, None, &control, || {
+                                Ok((formo_core::model::Access::OWNER, ()))
+                            })
+                        })
+                        .map(Response::model);
+                    finish(complete(result, &control));
+                });
+            }
+        }
+        return;
     }
     std::thread::spawn(move || {
-        let name = input["plugin"].as_str().unwrap_or_default().to_owned();
-        let plan = settings().and_then(|providers| providers.plan(input));
-        let local = match plan {
-            Ok(Plan::Model(body, write)) => match permit(&name, write) {
-                Ok(_access) => {
-                    return api::fetch(
-                        api::Request::with_bytes(url, "application/json", body),
-                        finish,
-                    );
-                }
-                Err(error) => json!(Reply::empty("", "").failed(error)),
-            },
-            Ok(Plan::Extension(cmd)) => {
-                let answer = cmd
-                    .run(None, |request| execute(&url, &name, request))
-                    .unwrap_or_else(|error| Reply::empty("", "").failed(error));
-                return finish(serde_json::to_vec(&answer).map_err(|e| e.to_string()));
-            }
-            Ok(Plan::Local(info)) => info,
-            Err(error) => json!(Reply::empty("", "").failed(error)),
-        };
-        finish(serde_json::to_vec(&local).map_err(|e| e.to_string()));
+        let control = RequestControl::default();
+        let result = settings().and_then(|registry| invoke(&endpoint, registry, input, &control));
+        finish(complete(result, &control));
+    });
+}
+
+pub(super) fn confirm(
+    endpoint: Endpoint,
+    name: String,
+    providers: Vec<String>,
+    request: formo_api::Request,
+    control: std::sync::Arc<RequestControl>,
+    finish: impl FnOnce(Result<Response, String>) + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        let result = settings()
+            .and_then(|registry| endpoint.guest(registry, &name, &providers, request, &control))
+            .map(Response::model);
+        finish(complete(result, &control));
     });
 }
 
 #[cfg(test)]
 fn assert_example_tools(tools: &[Value]) {
-    assert_eq!(tools.len(), 30);
+    assert_eq!(tools.len(), 33);
     for command in [
+        "formo.example.gable_wall",
         "formo.example.object_state",
+        "formo.example.perimeter_walls",
         "formo.example.recolor",
         "formo.example.rotate_instances",
+        "formo.example.scale",
         "formo.example.set_component_height",
         "formo.inspect.adjacency",
         "formo.inspect.bundle",
@@ -298,20 +440,22 @@ mod tests {
         let input = super::super::model_input(source, Some("doc-7")).unwrap();
         assert!(matches!(providers.plan(input.clone()),Err(e) if e.code=="permission"));
         *providers.writable.get_mut().unwrap() = true;
-        let Ok(Plan::Model(req, true)) = providers.plan(input) else {
+        let Ok(Plan::Model(req)) = providers.plan(input) else {
             panic!()
         };
-        let req: Value = serde_json::from_slice(&req).unwrap();
+        assert!(req.requires_write_grant());
+        let req = json!(req);
         assert_eq!(req["base"], "doc-7");
         assert_eq!(req["action"], "apply");
         assert_eq!(req["steps"].as_array().unwrap().len(), 3);
         assert!(req.get("plugin").is_none());
         let check = json!({"plugin":"formo.inspect.solids","action":"query","base":"doc-8",
             "arguments":{"ids":["柱-1","柱-2"],"include_bounds":true}});
-        let Ok(Plan::Model(reply, false)) = providers.plan(check.clone()) else {
+        let Ok(Plan::Model(reply)) = providers.plan(check.clone()) else {
             panic!()
         };
-        let reply: Value = serde_json::from_slice(&reply).unwrap();
+        assert!(!reply.requires_write_grant());
+        let reply = json!(reply);
         assert_eq!(reply["base"], "doc-8");
         assert_eq!(reply["steps"][0]["op"], "measure");
         assert_eq!(
@@ -322,7 +466,14 @@ mod tests {
         denied["action"] = json!("apply");
         assert!(matches!(providers.plan(denied),Err(e) if e.code=="permission"));
         assert!(providers.permit("formo.example.wall", true).is_ok());
+        providers.check_access(Action::Apply).unwrap();
         providers.plan(json!({"plugin":"revoke_modeling"})).unwrap();
+        assert_eq!(
+            providers.check_access(Action::Apply).unwrap_err().code,
+            "permission"
+        );
+        providers.check_access(Action::Query).unwrap();
+        providers.check_access(Action::Preview).unwrap();
         assert!(
             matches!(providers.permit("formo.example.wall",true),Err(e) if e.code=="permission")
         );
@@ -338,12 +489,16 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "plugin_native_tests.rs"]
+mod native_tests;
+
+#[cfg(test)]
 pub(super) mod live_tests {
     use super::*;
 
     // The Python fixture starts an isolated local service and owns teardown.
     // This runs the actual background dispatcher and desktop HTTP transport.
-    pub(in crate::app::python_console) fn desktop_url() -> String {
+    fn desktop_url() -> String {
         let port: u16 = std::env::var("FORMO_TEST_LOOPBACK_PORT")
             .unwrap()
             .parse()
@@ -359,28 +514,70 @@ pub(super) mod live_tests {
     }
 
     pub(in crate::app::python_console) fn desktop_session()
-    -> (String, impl Fn(Value, &str) -> Value) {
-        let url = desktop_url();
-        let revision = std::env::var("FORMO_TEST_REVISION").unwrap();
-        let call = move |args: Value, base: &str| {
+    -> (String, Endpoint, impl Fn(Value, &str) -> Value) {
+        let (revision, endpoint) = if std::env::var("FORMO_TEST_NATIVE").as_deref() == Ok("1") {
+            assert!(std::env::var_os("FORMO_TEST_LOOPBACK_PORT").is_none());
+            let projects = crate::native::Projects::default();
+            let opened = projects.run(crate::native::Job::New).unwrap();
+            (
+                opened.revision.unwrap(),
+                Endpoint::Native {
+                    projects,
+                    session: opened.session,
+                },
+            )
+        } else {
+            (
+                std::env::var("FORMO_TEST_REVISION").unwrap(),
+                Endpoint::Service(desktop_url()),
+            )
+        };
+        let call = caller(endpoint.clone());
+        (revision, endpoint, call)
+    }
+
+    pub(super) fn caller(endpoint: Endpoint) -> impl Fn(Value, &str) -> Value {
+        move |args: Value, base: &str| {
             let (tx, rx) = std::sync::mpsc::channel();
             let input = super::super::model_input(&args.to_string(), Some(base)).unwrap();
-            dispatch(url.clone(), input, move |r| {
+            dispatch(endpoint.clone(), input, move |r| {
                 tx.send(r).unwrap();
             });
-            let bytes = rx
+            let response = rx
                 .recv_timeout(std::time::Duration::from_secs(15))
                 .unwrap()
                 .unwrap();
-            serde_json::from_slice::<Value>(&bytes).unwrap()
-        };
-        (revision, call)
+            response.into_value()
+        }
     }
 
+    pub(in crate::app::python_console) fn submit(
+        endpoint: &Endpoint,
+        name: &str,
+        providers: &[String],
+        request: formo_api::Request,
+    ) -> Value {
+        let (tx, rx) = std::sync::mpsc::channel();
+        confirm(
+            endpoint.clone(),
+            name.into(),
+            providers.to_vec(),
+            request,
+            Default::default(),
+            move |r| {
+                tx.send(r).unwrap();
+            },
+        );
+        let data = rx
+            .recv_timeout(std::time::Duration::from_secs(15))
+            .unwrap()
+            .unwrap();
+        data.into_value()
+    }
     #[test]
     #[ignore = "started by test_formo_rust_sdk with a temporary document"]
     fn live_desktop_extension() {
-        let (revision, call) = desktop_session();
+        let (revision, _, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         assert!(
             commands["tools"]
@@ -412,12 +609,27 @@ pub(super) mod live_tests {
         );
         assert_eq!(before, call(check.clone(), base));
         fill["action"] = json!("apply");
+        let unkeyed = fill.clone();
+        fill["operation_id"] = json!("13579bdffedcba987654321001234567");
+        let missing = call(fill.clone(), base);
+        assert_eq!(missing["error"]["code"], "base_required");
+        assert_eq!(missing["events"], json!([]));
+        assert_eq!(before, call(check.clone(), base));
+        fill["base"] = json!(base);
         let made = call(fill.clone(), base);
         assert_eq!(made["plugin"]["source_revision"], base);
         assert_eq!(made["events"][0]["changes"]["updated"], json!([id]));
         assert_eq!(made["results"], dry["results"]);
-        assert_eq!(call(fill, base)["error"]["code"], "conflict");
+        assert_eq!(call(unkeyed, base)["error"]["code"], "conflict");
         let next = made["revision"].as_str().unwrap();
+        for retry_base in [base, next] {
+            fill["base"] = json!(retry_base);
+            let repeated = call(fill.clone(), next);
+            assert_eq!(repeated["error"]["code"], "operation_used");
+            assert_eq!(repeated["operation_revision"], next);
+            assert!(repeated.get("plugin").is_none());
+            assert_eq!(repeated["events"], json!([]));
+        }
         let after = call(check.clone(), next);
         assert_eq!(
             after["plugin"]["data"]["definitions"][0]["boundary"],
@@ -425,6 +637,23 @@ pub(super) mod live_tests {
         );
         let undo = call(json!({"version":1,"action":"undo"}), next);
         let back = undo["revision"].as_str().unwrap();
+        let key = "b3170b76fc35402bb7a3e049e95b660c";
+        for action in ["apply", "undo", "redo"] {
+            let mut request = json!({"version":1,"action":action,"operation_id":key});
+            if action == "apply" {
+                request["steps"] = json!([{"op":"box","size":[2,3,4]}]);
+            }
+            let denied = call(request, back);
+            assert_eq!(denied["error"]["code"], "base_required");
+            assert_eq!(denied["events"], json!([]));
+            assert_eq!(denied["revision"], back);
+        }
+        let probe = call(
+            json!({"version":1,"action":"query","operation_id":key}),
+            back,
+        );
+        assert_eq!(probe["ok"], true);
+        assert_eq!(probe["revision"], back);
         assert_eq!(
             call(check.clone(), back)["plugin"]["data"],
             before["plugin"]["data"]
@@ -473,22 +702,48 @@ pub(super) mod live_tests {
     #[test]
     #[ignore = "started by test_formo_rust_align with a temporary document"]
     fn live_desktop_align() {
-        let (revision, call) = desktop_session();
+        let (revision, _, call) = desktop_session();
+        check_alignment(
+            revision,
+            call,
+            std::env::var("FORMO_TEST_ALIGN_SCOPE").unwrap(),
+        );
+    }
+
+    pub(super) fn check_alignment(
+        revision: String,
+        call: impl Fn(Value, &str) -> Value,
+        mode: String,
+    ) {
         let steps = json!({"version":1,"action":"query","steps":[{"op":"list"}]});
         let list = call(steps, &revision);
         let items = list["results"][0]["items"].as_array().unwrap();
         let ids: Vec<_> = items.iter().map(|o| &o["id"]).collect();
-        let targets: Vec<_> = ids.iter().map(|id| json!({"id":id})).collect();
+        let mut targets: Vec<_> = ids.iter().map(|id| json!({"id":id})).collect();
+        let nested = matches!(mode.as_str(), "nested" | "nested_instance");
+        if nested {
+            let children = call(
+                json!({"version":1,"action":"query","steps":[
+                    {"op":"list_children","target":{"id":ids[0]}}
+                ]}),
+                &revision,
+            );
+            targets = children["results"][0]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| json!({"root_id":ids[0],"path":[item["id"]]}))
+                .collect();
+        }
         let read =
             json!({"version":1,"action":"query","steps":[{"op":"read_meshes","targets":targets}]});
         let before = call(read.clone(), &revision);
-        let mode = std::env::var("FORMO_TEST_ALIGN_SCOPE").unwrap();
-        let index = usize::from(mode != "group");
+        let index = usize::from(!nested && mode != "group");
         let handle = &before["results"][0]["instances"][index]["handle"];
         let mut seed = json!({"handle":handle,"face":0});
         let updates = match mode.as_str() {
-            "group" => json!([ids[0]]),
-            "instance" => {
+            "group" | "nested" => json!([ids[0]]),
+            "instance" | "nested_instance" => {
                 seed["scope"] = json!({"kind":"instance"});
                 json!([ids[index]])
             }
@@ -501,6 +756,12 @@ pub(super) mod live_tests {
         let mut args = json!({"plugin":"formo.solid.align","action":"preview",
             "arguments":{"seeds":[seed]}});
         let preview = call(args.clone(), &revision);
+        if nested {
+            assert_eq!(
+                preview["plugin"]["data"]["patches"][0]["path"],
+                handle["path"]
+            );
+        }
         assert_eq!(
             preview["plugin"]["data"]["patches"][0]["reverse"],
             json!([1])
@@ -523,7 +784,7 @@ pub(super) mod live_tests {
     #[test]
     #[ignore = "started by test_formo_model_data with a temporary document"]
     fn live_desktop_levels() {
-        let (revision, call) = desktop_session();
+        let (revision, _, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
         for name in [
@@ -662,10 +923,37 @@ pub(super) mod live_tests {
     #[test]
     #[ignore = "started by test_formo_wasm_plugins with a temporary document"]
     fn live_desktop_wasm_round_trip() {
-        let (revision, call) = desktop_session();
+        let (revision, _, call) = desktop_session();
         let commands = call(json!({"plugin":"list"}), &revision);
         let tools = commands["tools"].as_array().unwrap();
         assert_example_tools(tools);
+        let gable = call(
+            json!({"plugin":"formo.example.gable_wall","action":"preview",
+            "arguments":{"length_mm":8000,"thickness_mm":200,"eaves_mm":3000,"ridge_mm":4600,
+                         "ridge_x_mm":2500}}),
+            &revision,
+        );
+        assert_eq!(gable["ok"], true, "{gable}");
+        assert_eq!(gable["events"], json!([]));
+        assert_eq!(gable["revision"], revision);
+        assert_eq!(gable["results"][4]["topology"]["watertight"], true);
+        let mut plan = json!({"plugin":"formo.example.perimeter_walls","action":"preview",
+            "arguments":{"vertices_mm":[[0,0],[8000,0],[8000,6000],[0,6000]],
+                         "offset_mm":200,"height_mm":3000}});
+        let perimeter = call(plan.clone(), &revision);
+        assert_eq!(perimeter["ok"], true, "{perimeter}");
+        assert_eq!(perimeter["events"], json!([]));
+        assert_eq!(
+            perimeter["results"][2]["change"]["output"],
+            json!([16, 24, 11])
+        );
+        assert_eq!(perimeter["results"][4]["topology"]["watertight"], false);
+        plan["action"] = json!("apply");
+        plan["arguments"]["height_mm"] = json!(0);
+        let failed = call(plan, &revision);
+        assert_eq!(failed["error"]["step"], 2, "{failed}");
+        assert_eq!(failed["events"], json!([]));
+        assert_eq!(failed["revision"], revision);
         let wall = json!({"plugin":"formo.example.wall","action":"apply",
             "arguments":{"length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let created = call(wall.clone(), &revision);
@@ -1004,7 +1292,9 @@ pub(super) mod live_tests {
             copies["events"][0]["changes"]["created"][1]
         );
         assert!(image["png_base64"].as_str().unwrap().starts_with("iVBORw"));
-        let parsed = super::super::model_reply(serde_json::to_vec(&preview).unwrap()).unwrap();
+        let parsed =
+            super::super::model_reply(Response::model(serde_json::from_value(preview).unwrap()))
+                .unwrap();
         assert!(!parsed.refresh && !parsed.output.contains("png_base64"));
         assert_eq!(parsed.preview.unwrap().size, [128, 128]);
         let family = call(

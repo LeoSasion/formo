@@ -11,6 +11,9 @@ const MAX_EVENTS: usize = 64;
 #[derive(Default)]
 pub(super) struct Journal {
     records: VecDeque<Record>,
+    // Independent of event-page eviction. A large transaction may exceed
+    // the replay budget immediately, yet its publisher can still retry.
+    operations: VecDeque<(String, String)>,
     references: usize,
     definitions: usize,
 }
@@ -46,8 +49,18 @@ impl super::Patch {
                 mark(id, c.mesh.is_some(), true, false);
             }
         }
+        if let Some(removal) = &self.removal {
+            for (owner, geometry) in &removal.definitions {
+                mark(owner, *geometry, true, false);
+            }
+        }
         for owner in nested {
             mark(owner, false, true, false);
+        }
+        for fork in self.member_forks.values() {
+            if let Some(owner) = &fork.visible {
+                mark(owner, false, true, false);
+            }
         }
         for owner in self.definitions.keys() {
             mark(owner, true, false, false);
@@ -83,13 +96,17 @@ impl super::Patch {
     /// occurrences still contributes just one hint per topic.
     pub(super) fn topics(&self, changes: &Changes, topology: bool) -> Vec<EventTopic> {
         use EventTopic::*;
-        let new_geometry = self.created.iter().any(|c| c.mesh.is_some());
+        let new_geometry = self.created.iter().any(|c| c.mesh.is_some())
+            || self.removal.as_ref().is_some_and(|r| r.geometry);
         let geometry = new_geometry || !self.geometry.is_empty() || !self.definitions.is_empty();
         let definitions = changes
             .definitions
             .iter()
             .any(|d| d.geometry || d.membership);
-        let mut placements = !self.created.is_empty() || !self.forks.links.is_empty();
+        let mut placements = !self.created.is_empty()
+            || self.removal.is_some()
+            || self.regroup.is_some()
+            || !self.forks.links.is_empty();
         let mut materials = self.attribute_topics.materials
             || !self.materials.is_empty()
             || !self.colors.is_empty()
@@ -115,7 +132,9 @@ impl super::Patch {
         [
             (
                 Objects,
-                !changes.created.is_empty() || !changes.updated.is_empty(),
+                !changes.created.is_empty()
+                    || !changes.updated.is_empty()
+                    || !changes.removed.is_empty(),
             ),
             (Geometry, geometry),
             (Topology, new_geometry || topology),
@@ -125,6 +144,12 @@ impl super::Patch {
             (Layers, layers),
             (DocumentData, !changes.document_data.is_empty()),
             (Resources, !changes.resource_libraries.is_empty()),
+            (
+                Dimensions,
+                !self.dimensions.is_empty()
+                    || self.has_dimension_rows && layers
+                    || self.has_anchors && (geometry || placements || layers),
+            ),
         ]
         .into_iter()
         .filter_map(|(topic, changed)| changed.then_some(topic))
@@ -139,20 +164,21 @@ struct Dependencies<'a> {
     definitions: HashSet<&'a str>,
     materials: HashSet<&'a str>,
     layers: HashSet<&'a str>,
+    document_data: HashSet<&'a str>,
+    resource_libraries: HashSet<&'a str>,
+    active_layer: bool,
 }
 
-fn touches(ids: &HashSet<&str>, added: &[String], updated: &[String], removed: &[String]) -> bool {
+fn touches(ids: &HashSet<&str>, rows: &[&[String]]) -> bool {
     !ids.is_empty()
-        && added
+        && rows
             .iter()
-            .chain(updated)
-            .chain(removed)
-            .any(|id| ids.contains(id.as_str()))
+            .any(|row| row.iter().any(|id| ids.contains(id.as_str())))
 }
 
 impl Dependencies<'_> {
     fn matches(&self, c: &Changes) -> bool {
-        touches(&self.roots, &c.created, &c.updated, &c.removed)
+        touches(&self.roots, &[&c.created, &c.updated, &c.removed])
             || (!self.definitions.is_empty()
                 && c.definitions.iter().any(|d| {
                     (d.geometry || d.membership)
@@ -160,16 +186,19 @@ impl Dependencies<'_> {
                 }))
             || touches(
                 &self.materials,
-                &c.materials_added,
-                &c.materials_updated,
-                &c.materials_removed,
+                &[
+                    &c.materials_added,
+                    &c.materials_updated,
+                    &c.materials_removed,
+                ],
             )
             || touches(
                 &self.layers,
-                &c.layers_added,
-                &c.layers_updated,
-                &c.layers_removed,
+                &[&c.layers_added, &c.layers_updated, &c.layers_removed],
             )
+            || (self.active_layer && c.active_layer.is_some())
+            || touches(&self.document_data, &[&c.document_data])
+            || touches(&self.resource_libraries, &[&c.resource_libraries])
     }
 }
 
@@ -206,14 +235,17 @@ impl<'a> Selection<'a> {
             }
             Ok(seen)
         }
+        fn owners(values: &[String]) -> Result<HashSet<&str>> {
+            let ids = keys(values, 256)?;
+            if ids.iter().any(|name| !formo_api::valid_plugin_name(name)) {
+                return fail("invalid_filter", "Supply exact plugin namespaces.");
+            }
+            Ok(ids)
+        }
         let ids = keys(&filter.ids, 256)?;
         let definitions = keys(&filter.definitions, 256)?;
         let affected = if let Some(d) = &filter.affected {
-            if d.roots.is_empty()
-                && d.definitions.is_empty()
-                && d.materials.is_empty()
-                && d.layers.is_empty()
-            {
+            if d == &formo_api::EventDependencies::default() {
                 return fail("invalid_filter", "Supply at least one dependency key.");
             }
             Some(Dependencies {
@@ -221,17 +253,26 @@ impl<'a> Selection<'a> {
                 definitions: keys(&d.definitions, 256)?,
                 materials: keys(&d.materials, 1024)?,
                 layers: keys(&d.layers, 1024)?,
+                document_data: owners(&d.document_data)?,
+                resource_libraries: owners(&d.resource_libraries)?,
+                active_layer: d.active_layer,
             })
         } else {
             None
         };
         if !distinct(&filter.actions, 3)
-            || !distinct(&filter.topics, 9)
+            || !distinct(&filter.topics, 10)
             || !distinct(&filter.origins, 2)
+            || !distinct(&filter.entries, 5)
+            || !distinct(&filter.plugin_commands, 64)
+            || !filter
+                .plugin_commands
+                .iter()
+                .all(|name| formo_api::valid_plugin_command(name))
         {
             return fail(
                 "invalid_filter",
-                "Use distinct event topics, actions, origins and valid top-level IDs.",
+                "Use distinct event topics, actions, origins, entries and qualified plugin commands.",
             );
         }
         Ok(Self {
@@ -253,18 +294,39 @@ impl<'a> Selection<'a> {
         let c = &event.changes;
         (f.actions.is_empty() || f.actions.contains(&action))
             && (f.origins.is_empty() || f.origins.contains(&event.origin))
+            && (f.entries.is_empty() || f.entries.contains(&event.source.entry))
+            && (f.plugin_commands.is_empty()
+                || event
+                    .source
+                    .plugin_command
+                    .as_ref()
+                    .is_some_and(|name| f.plugin_commands.contains(name)))
             && (f.topics.is_empty() || f.topics.iter().any(|t| c.topics.contains(t)))
             && (self.definitions.is_empty()
                 || c.definitions
                     .iter()
                     .any(|d| self.definitions.contains(d.prototype_id.as_str())))
-            && (self.ids.is_empty() || touches(&self.ids, &c.created, &c.updated, &c.removed))
+            && (self.ids.is_empty() || touches(&self.ids, &[&c.created, &c.updated, &c.removed]))
             && self.affected.as_ref().is_none_or(|watch| watch.matches(c))
     }
 }
 
 impl Journal {
-    pub fn record(&mut self, base: String, event: Event) {
+    pub fn operation_revision(&self, id: &str) -> Option<&str> {
+        self.operations
+            .iter()
+            .rev()
+            .find(|(key, _)| key == id)
+            .map(|(_, revision)| revision.as_str())
+    }
+
+    pub fn record(&mut self, base: String, event: Event, operation_id: Option<String>) {
+        if let Some(id) = operation_id {
+            if self.operations.len() == MAX_EVENTS {
+                self.operations.pop_front();
+            }
+            self.operations.push_back((id, event.revision.clone()));
+        }
         if self
             .records
             .back()

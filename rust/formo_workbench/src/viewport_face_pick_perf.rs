@@ -305,3 +305,56 @@ fn measure_object_face_bvh() {
         }
     }
 }
+
+/// Run the same whole batch with and without native boundary confirmation.
+/// Setup, validation and logging are outside each timed run.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "CPU-only serialized native boundary check"]
+fn measure_native_boundaries() {
+    use std::{hint::black_box, time::Instant};
+    for layout in ["dense", "shuffled"] {
+        let (mut faces, _, mut rays, misses) = fixture(100_000, layout);
+        rays.extend(misses);
+        // Interior hits, clear misses and deliberate tessellation seams.
+        for j in 0..128 {
+            let i = j * 7919 % 100_000;
+            rays.push(down(
+                (i % 316) as f32 * 2. + 0.4,
+                (i / 316) as f32 * 2. + 0.4,
+                0.9,
+                1.,
+            ));
+        }
+        let index = FacePickIndex::new(&faces);
+        let expected = rays
+            .iter()
+            .map(|&ray| hit_signature(&faces, index.first_hit(&faces, ray)))
+            .collect::<Vec<_>>();
+
+        for trial in 0..6 {
+            for checked in [trial % 2 == 0, trial % 2 != 0] {
+                for face in &mut faces {
+                    face.native_face = checked;
+                }
+                let mut picked = Vec::with_capacity(rays.len());
+                let start = Instant::now();
+                for &r in &rays {
+                    picked.push(black_box(index.first_hit(&faces, r)));
+                }
+                let elapsed = start.elapsed().as_secs_f64() * 1000.;
+                for (hit, &want) in picked.drain(..).zip(&expected) {
+                    let got = hit_signature(&faces, hit);
+                    assert_eq!(got.map(|h| h.0 / 2), want.map(|h| h.0 / 2));
+                    if let (Some(a), Some(b)) = (got, want) {
+                        assert!((f32::from_bits(a.1) - f32::from_bits(b.1)).abs() < 0.00005);
+                    }
+                }
+                println!(
+                    "FORMO_BOUNDARY {}",
+                    serde_json::json!({"layout":layout,"trial":trial,"checked":checked,"triangles":faces.len(),"rays":rays.len(),"ms":elapsed,"index_bytes":index.allocation_bytes(),"triangle_bytes":std::mem::size_of::<Triangle>()})
+                );
+            }
+        }
+    }
+}

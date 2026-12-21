@@ -68,7 +68,7 @@ impl Observer for Activity {
                     .chain(&changes.updated)
                     .chain(&changes.removed),
             );
-            net += changes.created.len() as i64 - changes.removed.len() as i64;
+            net += changes.top_level_delta();
         }
         Ok(Summary {
             transactions: page.items.len(),

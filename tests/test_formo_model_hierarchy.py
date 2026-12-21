@@ -125,7 +125,7 @@ def test_path_permissions_fail_before_publication_and_preserve_redo(tower):
         (children(root, *([first.uid] * 33)), "limit"),
         (children(root, limit=101), "limit"), (children(root, limit=0), "limit"),
         ({"op": "rename", "target": {"id": first.uid}, "name": "Invisible"}, "not_found"),
-        ({"op": "rotate", "target": target, "axis": "x", "degrees": 37}, "rotation"),
+        ({"op": "rotate", "target": target, "axis": "x", "degrees": 2**31}, "rotation"),
         ({"op": "make_component", "target": target}, "not_primitive"),
         ({"op": "translate", "target": target, "delta": [1e11, 0, 0]}, "precision"),
         ({"op": "list_edges", "target": target}, "placement"),

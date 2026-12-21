@@ -21,7 +21,7 @@ use crate::{
     },
 };
 
-const MAIN: usize = 1;
+pub(crate) const MAIN: usize = 1;
 const GUTTER: f32 = 5.0;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -297,6 +297,15 @@ impl Workbench {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn capture_native_view(&self) -> crate::native::Capture {
+        let home = self.view_home();
+        crate::native::Capture {
+            camera: home.panes[MAIN].expect("primary viewport").camera,
+            layout: (!self.view_grid.preserve_original).then(|| serde_json::json!(home)),
+        }
+    }
+
     pub(super) fn view_save_parameters(&self) -> String {
         let home = self.view_home();
         let camera =
@@ -339,7 +348,9 @@ impl Workbench {
                     home.panes[slot] = serde_json::from_value(pane.clone()).ok();
                 }
             }
-            if let Some(main) = &mut home.panes[MAIN] {
+            // Native FM resolves both possible sources of the primary
+            // camera before opening. Avoid a second f32 angle round trip.
+            if !self.is_native() && let Some(main) = &mut home.panes[MAIN] {
                 main.camera = self.viewport.camera_pose();
             }
             self.install_view_home(home);
@@ -805,6 +816,7 @@ impl Workbench {
         });
         if !focused || (self.view_grid.pointer.is_some() && hover.is_none()) {
             self.view_grid.pointer = None;
+            self.cancel_native_line();
             if !self.busy {
                 self.cancel_transform();
             }

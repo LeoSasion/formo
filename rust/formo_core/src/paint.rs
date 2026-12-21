@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Color conversion shared by document material rows and surface paints.
+#[cfg(feature = "python")]
 use pyo3::{
     prelude::*,
     types::{PyDict, PyFloat, PyList, PyTuple},
@@ -20,12 +21,22 @@ fn level(value: f64) -> (u8, f64) {
     ((bounded * 255.).round_ties_even() as u8, bounded)
 }
 
+pub(crate) fn rgb8(channels: [f64; 3]) -> [u8; 3] {
+    channels.map(|v| level(v).0)
+}
+
+pub(crate) fn normalized(rgb: [u8; 3]) -> [f64; 3] {
+    rgb.map(|v| f64::from(v) / 255.)
+}
+
+#[cfg(feature = "python")]
 enum Channel<'py> {
     Plain(u8, f64),
     // Preserve Python rounding and the original numeric type, e.g. float32.
     Other(Bound<'py, PyAny>),
 }
 
+#[cfg(feature = "python")]
 impl<'py> Channel<'py> {
     fn new(x: Bound<'py, PyAny>) -> PyResult<Self> {
         if let Ok(number) = x.cast_exact::<PyFloat>() {
@@ -71,6 +82,7 @@ impl<'py> Channel<'py> {
 
 /// Material chips only need the byte representation. Convert one value
 /// at a time so a custom comparison/rounding failure stays in input order.
+#[cfg(feature = "python")]
 #[pyfunction]
 pub(crate) fn swatch_bytes<'py>(values: &Bound<'py, PyTuple>) -> PyResult<Bound<'py, PyList>> {
     let py = values.py();
@@ -83,6 +95,7 @@ pub(crate) fn swatch_bytes<'py>(values: &Bound<'py, PyTuple>) -> PyResult<Bound<
 
 /// Surface paints keep the precise channels if the byte conversion
 /// would change even one component. The matte bake relies on that input.
+#[cfg(feature = "python")]
 #[pyfunction]
 pub(crate) fn surface_paint<'py>(values: &Bound<'py, PyTuple>) -> PyResult<Bound<'py, PyDict>> {
     let py = values.py();

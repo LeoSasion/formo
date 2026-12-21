@@ -108,7 +108,7 @@ def test_private_and_shared_replacements_respect_the_endpoint_path(document, cas
 
 
 @pytest.mark.parametrize("filled", [False, True])
-def test_reject_unproven_profile_correspondence_before_commit(document, filled):
+def test_measured_profile_conversions_preview_and_commit_once(document, filled):
     assert apply(document, [{"op": "linework", "as": "loop", "points": SQUARE}])["ok"]
     group, = document.scene.groups
     target = {"id": group.uid}
@@ -120,12 +120,27 @@ def test_reject_unproven_profile_correspondence_before_commit(document, filled):
     dim, = document.scene.dimensions
     assert dim.anchor_b and dim.anchor_b.chain == (group,)
     old = document.revision, group.mesh, dim.anchor_b, len(document.history.undo_stack)
+    steps = [{"op": "rename", "target": target, "name": "Transient"}, op]
     for action in ("validate", "preview", "apply"):
-        reply = apply(document, [{"op": "rename", "target": target, "name": "Transient"}, op],
-                      action=action, access=action == "apply")
-        assert not reply["ok"] and reply["error"]["code"] == "protected_mesh"
+        reply = apply(document, steps + [op], action=action, access=action == "apply")
+        assert not reply["ok"] and reply["error"]["code"] == ("not_rectangle" if filled else "not_wire")
         assert not reply["results"] and not reply["events"] and group.name != "Transient"
         assert (document.revision, group.mesh, dim.anchor_b, len(document.history.undo_stack)) == old
+        reply = apply(document, steps, action=action, access=action == "apply")
+        assert reply["ok"], reply.get("error")
+        if action != "apply":
+            assert not reply["events"] and group.name != "Transient"
+            assert (document.revision, group.mesh, dim.anchor_b, len(document.history.undo_stack)) == old
+    assert len(reply["events"]) == 1 and len(document.history.undo_stack) == old[-1] + 1
+    assert group.name == "Transient" and len(group.mesh.faces) == (6 if filled else 1)
+    new = group.mesh, dim.anchor_b
+    for action, expected in [(None, new), ("undo", old[1:3]), ("redo", new)]:
+        if action:
+            assert apply(document, [], action=action)["ok"]
+        assert (group.mesh, dim.anchor_b) == expected
+        for anchor, position in [(dim.anchor_a, (0, 0, 0)), (dim.anchor_b, (1, 0, 0))]:
+            assert anchor.chain == (group,) and anchor.mesh is group.mesh
+            assert anchor.alive() and anchor.vertex.position.toTuple() == position
 
 
 @pytest.mark.parametrize("action", ["apply", "undo", "redo"])

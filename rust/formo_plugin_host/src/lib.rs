@@ -3,6 +3,7 @@
 //! starts with a fresh store. Each tool or view subscription keeps one until
 //! completion or invalidation. No filesystem, networking or scene callbacks.
 mod extension;
+mod fuel;
 pub mod lifecycle;
 mod live;
 mod observer;
@@ -55,6 +56,9 @@ struct Invocation {
     pub action: Action,
     #[serde(default)]
     pub base: Option<String>,
+    /// The caller, never the guest, supplies the host's retry key.
+    #[serde(default, deserialize_with = "formo_api::deserialize_operation_id")]
+    pub operation_id: Option<String>,
     pub arguments: Value,
 }
 
@@ -67,13 +71,17 @@ fn invalid() -> Failure {
 
 fn call_failed(error: wasmi::Error) -> Failure {
     if matches!(error.as_trap_code(), Some(wasmi::TrapCode::OutOfFuel)) {
-        Failure::new(
-            "plugin_budget",
-            "The plugin exhausted its execution budget. Reduce the input or use a compact recipe.",
-        )
+        exhausted()
     } else {
         invalid()
     }
+}
+
+fn exhausted() -> Failure {
+    Failure::new(
+        "plugin_budget",
+        "The plugin exhausted its execution budget. Reduce the input or use a compact recipe.",
+    )
 }
 
 const CALL_FUEL: u64 = 20_000_000;
@@ -161,18 +169,24 @@ impl GuestInstance {
     }
 
     fn exchange(&mut self, data: &[u8], fuel: u64) -> Result<Exchange, Failure> {
+        self.exchange_checked(data, fuel, &|| Ok(()))
+    }
+
+    fn exchange_checked(
+        &mut self,
+        data: &[u8],
+        fuel: u64,
+        check: &dyn Fn() -> Result<(), Failure>,
+    ) -> Result<Exchange, Failure> {
         let available = fuel
             .checked_sub(std::mem::take(&mut self.startup))
             .ok_or_else(invalid)?;
         self.store.set_fuel(available).map_err(|_| invalid())?;
-        let address = self
-            .input
-            .call(&mut self.store, data.len() as u32)
-            .map_err(call_failed)?;
+        let address = fuel::call(&self.input, &mut self.store, data.len() as u32, check)?;
         self.memory
             .write(&mut self.store, address as usize, data)
             .map_err(|_| invalid())?;
-        let output = self.run.call(&mut self.store, ()).map_err(call_failed)?;
+        let output = fuel::call(&self.run, &mut self.store, (), check)?;
         let len = output as u32 as usize;
         if len > MAX_REQUEST_BYTES {
             return Err(invalid());
@@ -203,15 +217,46 @@ fn unloaded() -> Failure {
     )
 }
 
-/// Keep unload and dispatch ordered. Drop the guard immediately after
-/// handing a checked request to the transport, before waiting for a reply.
+/// Order dispatch with unload. Acquire only after the native document
+/// is ready and hold through publication. For service transport, drop
+/// after handoff, before waiting for a reply. Never run a guest under it.
 #[must_use]
 pub struct DispatchPermit<'a> {
+    command: &'a CommandSpec,
     _loaded: RwLockReadGuard<'a, Option<Module>>,
     _inputs: Vec<RwLockReadGuard<'a, Option<Module>>>,
 }
 
+impl DispatchPermit<'_> {
+    /// Intersect these declarations with the current host grant. The guest
+    /// cannot select another command or borrow a pointer provider's grants.
+    pub fn model_write(&self) -> bool {
+        self.command.permissions.contains(&Capability::ModelWrite)
+    }
+
+    pub fn resource_write(&self) -> bool {
+        self.command
+            .permissions
+            .contains(&Capability::ResourceWrite)
+    }
+}
+
 impl Guest {
+    fn exchange_checked(
+        &self,
+        bytes: &[u8],
+        fuel: u64,
+        check: &dyn Fn() -> Result<(), Failure>,
+    ) -> Result<Exchange, Failure> {
+        check()?;
+        let mut instance = GuestInstance::new(&self.module()?, fuel)?;
+        instance.exchange_checked(bytes, fuel, &|| {
+            check()?;
+            drop(self.require_loaded()?);
+            Ok(())
+        })
+    }
+
     fn require_loaded(&self) -> Result<RwLockReadGuard<'_, Option<Module>>, Failure> {
         let module = self.module.read().map_err(|_| unloaded())?;
         if module.is_none() {
@@ -484,6 +529,19 @@ impl Registry {
         name: &str,
         value: Value,
     ) -> Result<Plan<'_>, Failure> {
+        self.prepare_checked(entry, writable, name, value, &|_| Ok(()))
+    }
+
+    /// The host owns this check. It must only inspect current authorization
+    /// and cancellation state, without executing guest or model code.
+    pub fn prepare_checked(
+        &self,
+        entry: Entry,
+        writable: bool,
+        name: &str,
+        value: Value,
+        check: &dyn Fn(Action) -> Result<(), Failure>,
+    ) -> Result<Plan<'_>, Failure> {
         let unavailable = || {
             Failure::new(
                 "plugin_command",
@@ -500,9 +558,10 @@ impl Registry {
         let call: Invocation = serde_json::from_value(value).map_err(|_| {
             Failure::new(
                 "plugin_arguments",
-                "Use action, optional base and arguments.",
+                "Use action, arguments and optional base or operation_id.",
             )
         })?;
+        check(call.action)?;
         if spec.execution == ExecutionKind::Observer && call.action != Action::Query {
             return Err(Failure::new("permission", "Observers accept query only."));
         }
@@ -519,6 +578,15 @@ impl Registry {
                 "permission",
                 "This plugin invocation is read-only.",
             ));
+        }
+        if let Some(id) = &call.operation_id {
+            if call.action != Action::Apply {
+                return Err(Failure::new(
+                    "invalid_operation_id",
+                    "Use operation_id on a plugin apply call only.",
+                ));
+            }
+            formo_api::check_operation_id(id)?;
         }
         let contract = &guest.contracts[j];
         contract
@@ -543,13 +611,16 @@ impl Registry {
                 invocation: call,
             }));
         }
-        let result = invoke(
-            &guest.module()?,
-            Call::Plan {
-                command: spec.name.clone(),
-                arguments: call.arguments,
-            },
-        )?;
+        let result = guest
+            .exchange_checked(
+                &encode_call(Call::Plan {
+                    command: spec.name.clone(),
+                    arguments: call.arguments,
+                })?,
+                CALL_FUEL,
+                &|| check(call.action),
+            )?
+            .response;
         let recipe = match result {
             Response::Recipe { recipe } => recipe,
             Response::Error { error } => return Err(error),
@@ -566,6 +637,7 @@ impl Registry {
             version: VERSION,
             action: call.action,
             base: call.base,
+            operation_id: call.operation_id,
             unit: recipe.unit,
             steps: recipe.steps,
         }))
@@ -616,6 +688,12 @@ impl Registry {
                 "base": {"type":"string"}
             }
         });
+        if actions.contains(&"apply") {
+            schema["properties"]["operation_id"] = json!({
+                "type":"string", "pattern":formo_api::OPERATION_ID_PATTERN, "minLength":32, "maxLength":32,
+                "description":"Optional retry ID for apply. Reuse the same ID and base after a lost reply."
+            });
+        }
         schema["properties"]["arguments"] = args;
         if let Some(defs) = defs {
             schema["$defs"] = defs;
@@ -640,6 +718,7 @@ impl Registry {
                 "properties":{
                     "version":{"const":VERSION}, "ok":{"type":"boolean"},
                     "document_id":{"type":"string"}, "revision":{"type":"string"},
+                    "operation_revision":{"type":"string"},
                     "unit":{"const":"m"}, "results":{"type":"array"}, "events":{"type":"array"},
                     "error":{"type":"object"}
                 }
@@ -678,7 +757,51 @@ mod tests {
             "length_mm":4000,"height_mm":3000,"thickness_mm":200}});
         let inspect = json!({"action":"query","arguments":{"ids":["a","b"]}});
         for entry in [Entry::Cli, Entry::Mcp, Entry::Workbench] {
-            assert_eq!(registry.tools(entry, true).count(), 30);
+            assert_eq!(registry.tools(entry, true).count(), 33);
+            let name = "formo.example.scale";
+            let scale = json!({"action":"apply","base":"r-7","arguments":{
+                "target":{"id":"panel"},"factors":[1.25,1.5,2.],"anchor":[1.,0.,0.5]}});
+            assert!(matches!(
+                registry.plan(entry, false, name, scale.clone()),
+                Err(e) if e.code == "permission"
+            ));
+            let plan = registry.plan(entry, true, name, scale).unwrap();
+            assert!(matches!(
+                &plan.steps[..],
+                [formo_api::Step::Scale { factors, anchor, .. }]
+                if factors == &[1.25, 1.5, 2.] && anchor == &[1., 0., 0.5]
+            ));
+            let name = "formo.example.gable_wall";
+            let gable = json!({"action":"apply","base":"r-7","arguments":{
+                "length_mm":8000,"thickness_mm":200,"eaves_mm":3000,"ridge_mm":4600}});
+            assert!(matches!(
+                registry.plan(entry, false, name, gable.clone()),
+                Err(e) if e.code == "permission"
+            ));
+            let plan = registry.plan(entry, true, name, gable).unwrap();
+            assert!(matches!(
+                &plan.steps[1],
+                formo_api::Step::EditTopology {
+                    edit: formo_api::TopologyEdit::ClosePath { eye: None },
+                    ..
+                }
+            ));
+            let name = "formo.example.perimeter_walls";
+            let room = json!({"action":"apply","base":"r-7","arguments":{
+                "vertices_mm":[[0,0],[8000,0],[8000,6000],[0,6000]],
+                "offset_mm":-200,"height_mm":3000}});
+            assert!(matches!(
+                registry.plan(entry, false, name, room.clone()),
+                Err(e) if e.code == "permission"
+            ));
+            let writable = registry.plan(entry, true, name, room).unwrap();
+            assert!(matches!(
+                &writable.steps[2],
+                formo_api::Step::EditTopology {
+                    edit: formo_api::TopologyEdit::PullFace { face: 1, .. },
+                    ..
+                }
+            ));
             let features =
                 json!({"action":"query","arguments":{"targets":[{"id":"a"}],"with_handles":true}});
             let name = "formo.inspect.features";
@@ -863,13 +986,16 @@ mod tests {
             let turn = "formo.example.rotate_instances";
             let mut rotate = json!({"action":"preview","arguments":{
                 "targets":[{"id":"a"}],"axis":"y","degrees":-90,"pivot_mm":[100,200,300]}});
-            let tilted = registry.plan(entry, false, turn, rotate.clone()).unwrap();
-            assert_eq!(
-                json!(tilted.steps),
-                json!([{"op":"edit_objects",
-                "targets":[{"id":"a"}],"edit":{"op":"rotate","axis":"y",
-                "degrees":-90,"pivot":[100.,200.,300.]}}])
-            );
+            for degrees in [json!(-90), json!(37.125)] {
+                rotate["arguments"]["degrees"] = degrees.clone();
+                let tilted = registry.plan(entry, false, turn, rotate.clone()).unwrap();
+                assert_eq!(
+                    json!(tilted.steps),
+                    json!([{"op":"edit_objects",
+                    "targets":[{"id":"a"}],"edit":{"op":"rotate","axis":"y",
+                    "degrees":degrees.as_f64().unwrap(),"pivot":[100.,200.,300.]}}])
+                );
+            }
             rotate["action"] = json!("apply");
             assert_eq!(
                 registry.plan(entry, false, turn, rotate).unwrap_err().code,
@@ -1251,10 +1377,19 @@ mod tests {
         m.commands[0].tool = Some(formo_plugin_api::tool::ToolContract {
             session_version: formo_plugin_api::tool::SESSION_VERSION,
             options: json!({"type":"object"}),
+            coalesce_moves: false,
         });
         assert!(check(&m).is_err());
         m.commands[0].output_schema = None;
         assert!(check(&m).is_ok());
+        let tool = m.commands[0].tool.as_ref().unwrap();
+        let old = serde_json::to_value(tool).unwrap();
+        assert!(old.get("coalesce_moves").is_none());
+        assert!(
+            !serde_json::from_value::<formo_plugin_api::tool::ToolContract>(old)
+                .unwrap()
+                .coalesce_moves
+        );
         m.commands[0].tool.as_mut().unwrap().session_version = 1;
         assert_eq!(check(&m).unwrap_err().code, "plugin_version");
         m.commands[0].tool = None;

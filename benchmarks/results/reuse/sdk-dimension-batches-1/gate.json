@@ -1,0 +1,42 @@
+{
+  "tool": "rust-anything 5.3.1",
+  "scope": "stamp_many, finite FM v1 batches, including escaped paths",
+  "comparison": "exact",
+  "previous": [
+    2082,
+    2087
+  ],
+  "recorded": 2095,
+  "held_out_seed": 81043,
+  "checks": [
+    "pass  fmt         formatted",
+    "pass  clippy      no warnings",
+    "pass  cargo test  passed",
+    "pass  unsafe      no unsafe code",
+    "pass  lockfile    Cargo.lock matches Cargo.toml",
+    "pass  ported      nothing in port.rs is `unimplemented!`, `todo!` or only a `panic!`",
+    "pass  size        176 lines of Rust in 3 files for 42 lines of Python in 1 file (the unit) (4.2x)",
+    "pass  literals    no recorded values written into the port",
+    "pass  runtime     no program started, no library loaded, no file included from outside the crate or from the recording",
+    "pass  spawns      the port starts no other program",
+    "pass  tests       2 tests, 6 assertions, none removed since the last passing gate",
+    "pass  error cases the 1 function that raises an error on purpose (`stamp_many`) has a recorded failing case",
+    "pass  panics      no unwrap, expect or panic where the original returns an error",
+    "pass  recording   2095 cases recorded, unchanged since `record` wrote it, from an original that has not changed; record generated 2095 and dropped 0",
+    "pass  coverage    the recorded cases ran 40 of the original's 40 lines (100%)",
+    "pass  api         exports stamp_many",
+    "pass  behavior    2095/2095 recorded cases match",
+    "pass  held-out    339 fresh and 200 perturbed inputs match the original (seed 81043, 0.7s)"
+  ],
+  "gate": "passed",
+  "sha256": {
+    "proof_rows.py": "7569824dd5a8c6604010f06f4670edb52c075c5cae56b5c478c3afd992726af0",
+    "test_rows.py": "d44742636cd75c6b4c89a6bec56822c653c69ca86ca02804d1d7af0a7b065b73",
+    "batches.jsonl": "588dbd3fb324c795b0c2a951c881955db0b7f42ea126d0f802f18fc9e2d12037",
+    "port.rs": "2bb85af47c9c9bb2bed8564f1aadb273c773e2fde3a41b1644fbd4fb21ceffc2",
+    "proof.rs": "6d0b3cfad54c58461de269de4efdcdbf13875c283a0dfb46ff21bfbb7f6884be",
+    "ifc_ids.rs": "75ead2d07e78436a807535db217c6b1054e6db6578b076b578c640fb7ffbd562",
+    "Cargo.lock": "ca7b137f15790d0807826f78efd8e6cc6ce9a2fe2abcd2f64669ff89130b7e12",
+    "cases.jsonl": "b7aefcde9476753bc02d8b8085dcfd7fd354a96d4968977f7d127139665f1c01"
+  }
+}

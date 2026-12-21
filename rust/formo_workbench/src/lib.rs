@@ -1,5 +1,7 @@
 mod api;
 mod chrome;
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
 #[cfg(target_arch = "wasm32")]
 mod web_fonts;
 #[cfg(windows)]
@@ -14,6 +16,8 @@ mod windows_gpu;
 pub use windows_gpu::with_windows_graphics;
 
 pub use app::Workbench;
+#[cfg(all(not(target_arch = "wasm32"), feature = "qa-benchmark", feature = "standalone"))]
+pub use app::desktop_replay::run as run_desktop_replay;
 mod app;
 
 // egui only reports the final state of modifier keys in a frame. Preserve a

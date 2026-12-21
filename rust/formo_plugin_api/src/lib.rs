@@ -15,21 +15,25 @@ pub use extension::{Context, Extension, ExtensionResult, Next, Snapshot};
 pub use formo_api::viewport;
 pub use formo_api::{
     event_page_size, hits_per_ray, page_size, render_size, Action, AssemblyPart, Axis,
-    BoundsFilter, BoundsRelation, ClearanceTargets, ComponentScope, ContourMeasure, CutContour,
-    CutMeasures, CutPlane, CutPoint, CutSegment, CylinderEstimate, DefinitionChange, EdgeUse,
-    EditTargets, Element, ElementKind, ElementMatch, Event, EventAction, EventDependencies,
-    EventFilter, EventOrigin, EventTopic, FaceFilter, Failure, FeatureReport, Frame,
-    IntersectionIssue, IntersectionOperand, MeshHandle, MeshInstance, MeshTopology, MirrorAxis,
-    ModelRay, NearestSurface, Neighborhood, Object, ObjectEdit, ObjectFilter, OriginFilter,
-    Outcome, PairIntersection, PlacementGrid, PlaneCut, PlaneEstimate, PlaneMeasures, PlaneOutput,
-    PlaneSection, PointLocations, PointRelation, PreviewTargets, PreviewView, RayHit, RayStack,
+    BoundaryPair, BoundaryPoint, BoundsFilter, BoundsRelation, Changes, ClearanceTargets,
+    ComponentScope, ContourMeasure, CutContour, CutMeasures, CutPlane, CutPoint, CutSegment,
+    CylinderEstimate, DefinitionChange, EdgeUse, EditTargets, Element, ElementKind, ElementMatch,
+    Event, EventAction, EventDependencies, EventEntry, EventFilter, EventOrigin, EventSource,
+    EventTopic, FaceFilter, Failure, FeatureReport, Frame, IntersectionIssue, IntersectionOperand,
+    MeshHandle, MeshInstance, MeshTopology, MirrorAxis, ModelRay, NearestSurface, Neighborhood,
+    Object, ObjectEdit, ObjectFilter, OriginFilter, Outcome, PairIntersection, ParentChange,
+    Placement, PlacementGrid, PlaneCut, PlaneEstimate, PlaneMeasures, PlaneOutput, PlaneSection,
+    PointLocations, PointRelation, PreviewTargets, PreviewView, PullLevel, PullStop, RayHit, RayStack,
     RecordSchema, RecordUpdate, Relation, Resolution, Resource, ResourceConflict,
-    ResourceDependency, ResourceInfo, ResourceRef, SnapFeature, SnapHit, SolidIssue, Step,
-    StepRepresentation, SurfaceHit, SurfaceTarget, Target, ThicknessEstimate, TopologyChange,
-    TopologyEdit, Unit, VertexPosition, MAX_BUNDLE_BYTES, MAX_CREATED, MAX_OBJECT_EDITS, MAX_RAYS,
-    MAX_RESOURCES, MAX_SNAP_EDGES, MAX_SNAP_POINTS, MAX_STEPS, MAX_SURFACE_HITS,
+    ResourceDependency, ResourceInfo, ResourceRef, RotationAxis, SnapFeature, SnapHit, SolidIssue,
+    Step, StepRepresentation, SurfaceHit, SurfaceTarget, Target, ThicknessEstimate, TopologyChange,
+    TopologyEdit, Unit, VertexPosition, WorkPlane, MAX_BUNDLE_BYTES, MAX_CREATED,
+    MAX_GROUP_MEMBERS, MAX_OBJECT_EDITS, MAX_RAYS, MAX_RESOURCES, MAX_SNAP_EDGES, MAX_SNAP_POINTS,
+    MAX_STEPS, MAX_SURFACE_HITS,
 };
-pub use formo_api::{EdgeAttributes, FaceAttributes, MeshAttributes, TextureMap};
+pub use formo_api::{
+    EdgeAttributes, FaceAttributes, MeshAttributes, MeshProperties, SkinDiagnosis, TextureMap,
+};
 #[doc(hidden)]
 pub use mesh_packet::write_call;
 use schemars::JsonSchema;

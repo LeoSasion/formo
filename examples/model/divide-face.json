@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "rectangle", "size": [8000,6000], "name": "分区楼板", "as": "floor"},
+    {
+      "op": "edit_topology", "target": {"ref": "floor"},
+      "edit": {
+        "kind": "cut_face", "face": 0,
+        "ends": [{"edge": 0, "parameter": 0.375}, {"edge": 2, "parameter": 0.625}]
+      }
+    },
+    {"op": "measure", "target": {"ref": "floor"}},
+    {"op": "inspect", "target": {"ref": "floor"}}
+  ]
+}

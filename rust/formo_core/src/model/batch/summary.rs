@@ -146,8 +146,9 @@ impl<'a, H: Host> Batch<'a, H> {
         let host = self.host;
         let remaining = self.tree_budget.clone();
         let result = host.assembly_measurement(group, world, depth, &remaining, |node, pose| {
-            let key = self.attach_member(host.member_source(node)?);
-            plan.include(&key, pose)
+            let key = self.attach_member(node)?;
+            plan.include(&key, pose)?;
+            self.member_measurement(node)
         })?;
         self.tree_budget.set(remaining.get());
         Ok(result)
@@ -173,6 +174,7 @@ impl<'a, H: Host> Batch<'a, H> {
                     return Ok(None);
                 }
                 let pose = Pose {
+                    exact_origin: None,
                     orientation: (&object).into(),
                     origin: object.translation.ok_or_else(|| {
                         Failure::new("geometry", "Use a supported assembly placement.")

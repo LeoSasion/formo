@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op":"define_layer","name":"结构"},
+    {"op":"activate_layer","name":"结构"},
+    {"op":"define_material","name":"混凝土","rgb":[174,182,191]},
+    {"op":"box","as":"slab","name":"楼板","origin":[0,0,-200],"size":[8000,6000,200]},
+    {"op":"paint","target":{"ref":"slab"},"material":"混凝土"},
+
+    {"op":"define_layer","name":"围护"},
+    {"op":"activate_layer","name":"围护"},
+    {"op":"define_material","name":"陶土","rgb":[201,147,108]},
+    {"op":"polygon","as":"north","name":"北墙","origin":[0,6000,0],"vertices":[[0,0],[8000,0],[8000,3200],[0,3200]],"holes":[[[2500,900],[2500,2400],[5500,2400],[5500,900]]]},
+    {"op":"extrude","target":{"ref":"north"},"height":200},
+    {"op":"rotate","target":{"ref":"north"},"axis":"x","degrees":90},
+    {"op":"paint","target":{"ref":"north"},"material":"陶土"},
+    {"op":"polygon","as":"south","name":"南墙","origin":[0,200,0],"vertices":[[0,0],[3400,0],[3400,2100],[4600,2100],[4600,0],[8000,0],[8000,3200],[0,3200]]},
+    {"op":"extrude","target":{"ref":"south"},"height":200},
+    {"op":"rotate","target":{"ref":"south"},"axis":"x","degrees":90},
+    {"op":"paint","target":{"ref":"south"},"material":"陶土"},
+    {"op":"polygon","as":"west","name":"西墙","origin":[0,200,0],"vertices":[[0,0],[5600,0],[5600,3200],[0,3200]]},
+    {"op":"extrude","target":{"ref":"west"},"height":200},
+    {"op":"rotate","target":{"ref":"west"},"axis":"x","degrees":90},
+    {"op":"rotate","target":{"ref":"west"},"axis":"z","degrees":90},
+    {"op":"paint","target":{"ref":"west"},"material":"陶土"},
+    {"op":"polygon","as":"east","name":"东墙","origin":[7800,200,0],"vertices":[[0,0],[5600,0],[5600,3200],[0,3200]]},
+    {"op":"extrude","target":{"ref":"east"},"height":200},
+    {"op":"rotate","target":{"ref":"east"},"axis":"x","degrees":90},
+    {"op":"rotate","target":{"ref":"east"},"axis":"z","degrees":90},
+    {"op":"paint","target":{"ref":"east"},"material":"陶土"},
+
+    {"op":"activate_layer","name":"结构"},
+    {"op":"box","as":"a","name":"柱","origin":[550,2850,0],"size":[300,300,3200]},
+    {"op":"make_component","target":{"ref":"a"}},
+    {"op":"instance","as":"b","target":{"ref":"a"},"name":"柱 2","origin":[3850,2850,0]},
+    {"op":"instance","as":"c","target":{"ref":"a"},"name":"柱 3","origin":[7150,2850,0]},
+    {"op":"paint","target":{"ref":"a"},"material":"混凝土"},
+    {"op":"paint","target":{"ref":"b"},"material":"混凝土"},
+    {"op":"paint","target":{"ref":"c"},"material":"混凝土"},
+
+    {"op":"add_dimension","target":{"ref":"slab"},"binding":{"kind":"span","axis":"x"},"offset":[0,-450,0]},
+    {"op":"add_dimension","target":{"ref":"slab"},"binding":{"kind":"span","axis":"y"},"offset":[-450,0,0]},
+    {"op":"add_dimension","target":{"ref":"b"},"binding":{"kind":"span","axis":"z"},"offset":[450,0,0]}
+  ]
+}

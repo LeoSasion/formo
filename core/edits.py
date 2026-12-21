@@ -592,42 +592,21 @@ def _append_active_tag(scene, commands) -> None:
 
 
 def _newell(loop) -> QVector3D:
-    nx = ny = nz = 0.0
-    n = len(loop)
-    for i in range(n):
-        p, q = loop[i], loop[(i + 1) % n]
-        nx += (p.y() - q.y()) * (p.z() + q.z())
-        ny += (p.z() - q.z()) * (p.x() + q.x())
-        nz += (p.x() - q.x()) * (p.y() + q.y())
-    return QVector3D(nx, ny, nz)
+    from core._native import native
+    return QVector3D(*native.drawing_newell([p.toTuple() for p in loop]))
 
 
 def face_up_or_toward(loop, eye=None):
-    """The winding a brand-new face should take (the usual rule for a face
-    with no neighbour to agree with): a horizontal one shows its FRONT
-    upwards, any other one faces the ``eye`` that drew it. A loop closed by
-    hand with Line, or by Offset, came out either way — the order the cycle
-    was traced in — and Marco read the blue back as «cara invertida»
-    (2026-09-21, tests 15 and 19 of the bench). Returns the loop, reversed
-    when needed; untouched when nothing decides (no eye and a vertical
-    face, or a degenerate loop)."""
+    """Preserve the opening vertex and orient a new face up or toward the eye."""
+    from core._native import native, qt_hypot
+
     pts = list(loop)
     if len(pts) < 3:
         return pts
-    n = _newell(pts)
-    if n.length() < 1e-12:
-        return pts
-    if abs(n.z()) > 0.5 * n.length():
-        want = n.z() > 0
-    elif eye is not None:
-        c = QVector3D(0, 0, 0)
-        for q in pts:
-            c += q
-        c /= float(len(pts))
-        want = QVector3D.dotProduct(n, QVector3D(eye) - c) > 0
-    else:
-        return pts
-    return pts if want else [pts[0]] + pts[:0:-1]
+    reverse = native.reverse_drawn_face(
+        [p.toTuple() for p in pts], None if eye is None else eye.toTuple(), qt_hypot()
+    )
+    return [pts[0]] + pts[:0:-1] if reverse else pts
 
 
 def build_add_edge(scene, a: QVector3D, b: QVector3D, detect_faces: bool = True,

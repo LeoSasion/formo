@@ -251,7 +251,7 @@ mod tests {
         .unwrap();
         view.complete_placement_patch(&mut patch, &[object])
             .unwrap();
-        view.set_scene_update(patch, None);
+        view.set_scene_update(patch, None, false);
     }
 
     fn back(triangle: &Triangle) -> Option<([u8; 4], Option<&str>, [[f32; 2]; 3])> {
@@ -342,7 +342,7 @@ mod tests {
                 edges: [index, 1, 1],
             }];
             view.complete_group_patch(&mut patch, &spans).unwrap();
-            view.set_scene_update(patch, Some(&spans));
+            view.set_scene_update(patch, Some(&spans), false);
             if id == "old" {
                 assert!(Arc::ptr_eq(&original, &view.geometry.shared_prototypes));
             }

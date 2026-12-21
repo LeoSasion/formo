@@ -4,6 +4,35 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+mod division;
+pub use division::BoundaryPair;
+
+/// Incidence on the original graph. Indices are scoped by the matching
+/// instance's MeshHandle and revision. This test cannot certify a solid.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[schemars(rename = "Diagnosis")]
+pub struct SkinDiagnosis {
+    /// Original totals include partitions and loose edges.
+    pub faces: usize,
+    pub edges: usize,
+    pub loose: Vec<usize>,
+    pub boundary: Vec<usize>,
+    pub non_manifold: Vec<usize>,
+    /// Exactly two uses of an edge in the same direction.
+    pub same_direction: Vec<usize>,
+    /// Repeated outer and hole vertex sets, excluding marked partitions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub duplicate_faces: Vec<usize>,
+    /// Every boundary step has over two uses after removing duplicates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub internal_walls: Vec<usize>,
+    /// Faces explicitly excluded from the skin by the source model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub partitions: Vec<usize>,
+    /// A possible fill in local XY, subject to full geometry checks.
+    pub xy_cycles: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MeshHandle {
@@ -13,6 +42,24 @@ pub struct MeshHandle {
     pub owner: String,
     /// Fingerprint of the ordered graph and its most recent edit.
     pub stamp: String,
+}
+
+impl MeshHandle {
+    /// Recover the occurrence address without dropping any ancestor. The
+    /// host still checks the path, observed handle, revision and permissions.
+    pub fn target(&self) -> Result<crate::Target, crate::Failure> {
+        match self.path.as_slice() {
+            [id] => Ok(crate::Target::Id { id: id.clone() }),
+            [root_id, path @ ..] if path.len() <= 32 => Ok(crate::Target::Member {
+                root_id: root_id.clone(),
+                path: path.to_vec(),
+            }),
+            _ => Err(crate::Failure::new(
+                "path",
+                "Supply the observed occurrence path.",
+            )),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize, JsonSchema)]
@@ -43,7 +90,7 @@ pub struct Relation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ComponentScope {
-    /// Detach this top-level occurrence and edit only its private copy.
+    /// Detach one top-level occurrence or a component leaf under independent groups.
     Instance,
     /// Edit exactly this many writable top-level uses of one definition.
     Definition {
@@ -94,6 +141,114 @@ pub struct VertexPosition {
     pub point: [f64; 3],
 }
 
+/// An observed original edge and the directed fraction returned by snap_points.
+/// Individual operations check the boundary role against the same mesh handle.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BoundaryPoint {
+    pub edge: usize,
+    /// Fraction along this directed edge. Zero and one reuse existing vertices.
+    #[schemars(range(min = 0., max = 1.))]
+    pub parameter: f64,
+}
+
+impl BoundaryPoint {
+    /// One occurrence, visible model edges, metres. A returned handle must
+    /// still match the caller's original observation.
+    pub fn snap_step(
+        target: crate::Target,
+        points: Vec<[f64; 3]>,
+        feature: Option<crate::SnapFeature>,
+    ) -> crate::Step {
+        crate::Step::SnapPoints {
+            targets: crate::PreviewTargets::Items(vec![target]),
+            points,
+            feature,
+            tolerance: Self::TOLERANCE_M,
+            include_hidden: false,
+            with_handles: true,
+        }
+    }
+
+    /// Resolve two observed points on the same occurrence in a single read.
+    /// Different requested snap features need separate steps in that batch.
+    /// Inputs, query tolerances and returned distances are in metres.
+    pub fn snap_steps(
+        target: crate::Target,
+        ends: [([f64; 3], Option<crate::SnapFeature>); 2],
+    ) -> Vec<crate::Step> {
+        let snap = |points, feature| Self::snap_step(target.clone(), points, feature);
+        let [(a, first), (b, second)] = ends;
+        if first == second {
+            vec![snap(vec![a, b], first)]
+        } else {
+            vec![snap(vec![a], first), snap(vec![b], second)]
+        }
+    }
+
+    const TOLERANCE_M: f64 = 0.00005;
+
+    /// Validate exactly N visible picks from a single read and placement.
+    /// The host still checks the selected face or opening before editing.
+    pub fn from_snaps<const N: usize>(
+        outcomes: &[crate::Outcome],
+    ) -> Result<(&MeshHandle, [Self; N]), crate::Failure> {
+        let (handle, hits) = Self::snap_hits::<N>(outcomes)?;
+        if hits.iter().any(|h| h.multiple_edges) {
+            return Err(crate::Failure::new("snap", "Pick a single visible edge."));
+        }
+        Ok((handle, hits.map(Self::at)))
+    }
+
+    fn at(hit: &crate::SnapHit) -> Self {
+        Self {
+            edge: hit.edge,
+            parameter: hit.parameter,
+        }
+    }
+
+    // Validate the snapshot before selecting the role of each hit. Both
+    // consumers must reject multiple edges unless resolving a proven vertex.
+    fn snap_hits<const N: usize>(
+        outcomes: &[crate::Outcome],
+    ) -> Result<(&MeshHandle, [&crate::SnapHit; N]), crate::Failure> {
+        let miss = || crate::Failure::new("snap", "Snap to visible edges of the same occurrence.");
+        let mut owner = None;
+        let mut ends = Vec::new();
+        for outcome in outcomes {
+            let crate::Outcome::Snaps { targets, items } = outcome else {
+                return Err(miss());
+            };
+            let [handle] = targets.as_slice() else {
+                return Err(miss());
+            };
+            if items.is_empty()
+                || items.len() > N - ends.len()
+                || owner.is_some_and(|old| old != handle)
+            {
+                return Err(miss());
+            }
+            owner = Some(handle);
+            for hit in items {
+                let hit = hit
+                    .as_ref()
+                    .filter(|hit| {
+                        hit.target == Some(0)
+                            && !hit.hidden
+                            && (0.0..Self::TOLERANCE_M).contains(&hit.distance_m)
+                            && (0.0..=1.0).contains(&hit.parameter)
+                    })
+                    .ok_or_else(miss)?;
+                ends.push(hit);
+            }
+        }
+        Ok((
+            owner.ok_or_else(miss)?,
+            ends.try_into().map_err(|_| miss())?,
+        ))
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TopologyEdit {
@@ -101,8 +256,86 @@ pub enum TopologyEdit {
     SetAttributes { attributes: super::MeshAttributes },
     /// Strictly between 0 and 1, measured along the ordered edge.
     SplitEdge { edge: usize, parameter: f64 },
+    /// Append a local vertex to a single open chain in drawing order.
+    ExtendPath { point: [f64; 3] },
+    /// Join the tail to the first vertex and form one planar face. The
+    /// optional observer and the up axis are in the definition's local frame.
+    ClosePath {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        eye: Option<[f64; 3]>,
+    },
+    /// Form one planar face from an existing closed wire object. Inner
+    /// loops must be holes. Preserve all original point and edge ordinals.
+    FillLoops {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        eye: Option<[f64; 3]>,
+    },
     /// Insert an interior diagonal between two existing outer-loop vertices.
     SplitFace { face: usize, vertices: [usize; 2] },
+    /// Insert a chord, splitting up to two outer edges on the same input graph.
+    CutFace {
+        face: usize,
+        ends: [BoundaryPoint; 2],
+        /// Join visible loose wires along this chord in the same graph. Explicit
+        /// construction does not infer intersections or alter other edges.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        join_crossings: bool,
+    },
+    /// One straight stroke across consecutive coplanar outer loops in
+    /// drawing order. All indices refer to the input graph. Both picks
+    /// and every shared seam are rechecked before the first face changes.
+    CutAcross {
+        #[schemars(length(min = 2, max = 64))]
+        faces: Vec<usize>,
+        ends: [BoundaryPoint; 2],
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        join_crossings: bool,
+    },
+    /// Divide a visible face with a simple closed path strictly within it.
+    /// Local coordinates in request units, implicit last-to-first segment.
+    /// Retain collinear user splits. The host supplies the outer winding.
+    InsetLoop {
+        face: usize,
+        #[schemars(length(min = 3, max = 256))]
+        points: Vec<[f64; 3]>,
+        /// Connect only visible, loose edges on this face in the active graph.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        join_crossings: bool,
+    },
+    /// Split a planar face at two opposite local rectangle corners in request
+    /// units. By default leave a clear margin on all four sides. Interactive
+    /// drawing may join one side along a straight run of existing boundary
+    /// edges. Reuse original collinear vertices where the chain continues.
+    InsetRectangle {
+        face: usize,
+        corners: [[f64; 3]; 2],
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        join_boundary: bool,
+    },
+    /// Move both rims of one through aperture. Positive enlarges the
+    /// opening on the selected side, negative reduces it. Measure in
+    /// the support plane perpendicular to the edge. The endpoints
+    /// follow their respective neighbors on both skins.
+    MoveOpeningEdge { edge: usize, distance: f64 },
+    /// Slide a straight coplanar divider, including its split points and
+    /// continuous segments across junctions. Measure perpendicular to
+    /// the seam. The dominant local component of positive travel is
+    /// positive (ties in X, Y, Z order).
+    MovePartitionEdge { edge: usize, distance: f64 },
+    /// Partition one isolated planar face with a parallel loop. A positive
+    /// distance is inward. A negative distance adds an exterior band.
+    OffsetFace { face: usize, distance: f64 },
+    /// Pull an explicit face bordered by free loops or complete, reversed
+    /// coplanar seams. Check unrelated geometry throughout the sweep.
+    /// On a solid block, push an inner panel inward in stages. Measure
+    /// each step from its current position. Reaching the back opens a hole.
+    /// Free faces keep their base. Attached panels do so with keep_base.
+    PullFace {
+        face: usize,
+        distance: f64,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep_base: bool,
+    },
     /// Remove a shared seam between two coplanar, consistently wound faces.
     MergeFaces { edge: usize },
     /// Reverse complete faces, including hole loops. Keep the first corner of each loop.
@@ -115,6 +348,9 @@ pub enum TopologyEdit {
         #[schemars(length(min = 1, max = 8192))]
         positions: Vec<VertexPosition>,
     },
+    /// Translate one original vertex, both endpoints of an original edge or
+    /// every loop of a face. Delta is local to the definition in request units.
+    MoveElement { element: Element, delta: [f64; 3] },
 }
 
 /// One original oriented edge of a face. Ring zero is the exterior.
@@ -172,6 +408,28 @@ impl super::MeshTopology {
         }
         Ok(degree)
     }
+}
+
+/// Geometry hint for one original face of one occurrence. The final pull
+/// still checks visibility, edit rights, clearance and the current handle.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct PullStop {
+    /// Face index on the same current definition.
+    pub opposite: usize,
+    /// Remaining distance in metres. Pull by its negative to reach the back.
+    pub depth_m: f64,
+    /// A boundary notch cannot stop part of the way through.
+    pub through_only: bool,
+}
+
+/// Signed travel to an adjacent cap on the same recovered support.
+/// This describes a reference plane. The edit must still check the sweep.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct PullLevel {
+    /// Original face of the neighbor under the returned handle.
+    pub face: usize,
+    /// Signed metres along the positive pull axis, independent of input units.
+    pub distance_m: f64,
 }
 
 /// One-hop original graph incidence. Sorted unique lists omit the seed.

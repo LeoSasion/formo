@@ -8,6 +8,19 @@ use std::path::PathBuf;
 
 #[derive(Deserialize)]
 pub(crate) struct Object {
+    #[serde(skip)]
+    pub profile_axis: Option<[f64; 3]>,
+    /// Only for independent native leaves. Transform before submitting a
+    /// local edit. Never reconstruct the placement from display bounds.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub placement: Option<formo_api::Placement>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub local_height_mm: Option<f64>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub wall: Option<Box<crate::native::building::Wall>>,
     pub id: String,
     pub name: String,
     pub kind: String,
@@ -23,6 +36,12 @@ pub(crate) struct Object {
     pub hidden: bool,
     pub locked: bool,
     pub editable: bool,
+}
+
+impl Object {
+    pub(crate) fn can_extrude(&self) -> bool {
+        self.editable && (self.kind == "face" || self.profile_axis.is_some())
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -152,7 +171,7 @@ fn decode_model<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Strin
     serde_json::from_slice(bytes).map_err(|e| e.to_string())
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(crate) struct Snapshot {
     pub revision: Option<String>,
     pub document_id: Option<String>,
@@ -264,15 +283,33 @@ pub(crate) enum Update {
     },
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+mod save_guard;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use save_guard::{SourceFile, lease};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    len: u64,
+    digest: [u8; 32],
+}
+
 pub(crate) enum Event {
     Snapshot(u64, Result<ModelReply, String>, Update),
     Picked(Result<Option<PickedFile>, String>),
-    Downloaded(Result<Vec<u8>, String>, Option<PathBuf>),
-    Saved(Result<Option<PathBuf>, String>),
+    Downloaded(u64, Result<Vec<u8>, String>, Option<PathBuf>),
+    Saved(u64, Result<Option<PathBuf>, String>, Option<FileStamp>),
     #[cfg(not(target_arch = "wasm32"))]
-    SaveBackupWarning(String),
+    SaveBackupWarning(u64, String),
     #[cfg(not(target_arch = "wasm32"))]
-    SaveNameWarning(String),
+    SaveNameWarning(u64, String),
+}
+
+/// Both halves of a save carry the same modeling request identity.
+pub(crate) struct SaveReply {
+    pub sequence: u64,
+    pub tx: Sender<Event>,
+    pub ctx: Context,
 }
 
 pub(crate) struct PickedFile {
@@ -344,7 +381,7 @@ impl InitialSession {
     pub(crate) fn prepare(resume: Option<String>) -> (ModelingApi, Self, impl FnOnce() + Send) {
         let (tx, reply) = futures_channel::oneshot::channel();
         let mut modeling = ModelingApi::default();
-        let sequence = modeling.next_snapshot_sequence();
+        let sequence = modeling.next_request();
         let owns_session = resume.is_none();
         let request = resume.map_or_else(|| initial_session_request(""), |session| {
             Request::get(format!("/api/session/{}", urlencoding::encode(&session)))
@@ -511,7 +548,24 @@ impl ModelingApi {
         });
     }
 
-    fn next_snapshot_sequence(&mut self) -> u64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn native_snapshot(
+        &mut self,
+        host: crate::native::Projects,
+        job: crate::native::Job,
+        update: Update,
+        tx: Sender<Event>,
+        ctx: Context,
+    ) {
+        self.pending_group_move = None;
+        let seq = self.next_request();
+        std::thread::spawn(move || {
+            let result = host.run(job).map(ModelReply::Full);
+            deliver(&tx, &ctx, Event::Snapshot(seq, result, update));
+        });
+    }
+
+    pub(crate) fn next_request(&mut self) -> u64 {
         self.sequence += 1;
         self.sequence
     }
@@ -523,7 +577,7 @@ impl ModelingApi {
         recovery: Option<String>,
         complete: impl FnOnce(Event) + Send + 'static,
     ) {
-        let sequence = self.next_snapshot_sequence();
+        let sequence = self.next_request();
         fetch_response(request, move |response| {
             Self::complete_snapshot(sequence, update, recovery, response, complete);
         });
@@ -577,9 +631,9 @@ impl ModelingApi {
     }
 }
 
-pub(crate) fn download(url: String, path: Option<PathBuf>, tx: Sender<Event>, ctx: Context) {
+pub(crate) fn download(url: String, path: Option<PathBuf>, reply: SaveReply) {
     fetch(Request::get(url), move |response| {
-        deliver(&tx, &ctx, Event::Downloaded(response, path));
+        deliver(&reply.tx, &reply.ctx, Event::Downloaded(reply.sequence, response, path));
     });
 }
 
@@ -596,9 +650,19 @@ pub(crate) fn document_stem(name: &str) -> &str {
         .map_or(name, |(stem, _)| stem)
 }
 
-pub(crate) fn pick_file(tx: Sender<Event>, ctx: Context) {
-    pick_bytes("FORMO model", DOCUMENT_EXTENSIONS, move |result| {
-        deliver(&tx, &ctx, Event::Picked(result));
+pub(crate) fn model_byte_limit(native: bool) -> Option<u32> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if native {
+        return Some(formo_core::model::MAX_NATIVE_FILE_BYTES as u32);
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = native;
+    None
+}
+
+pub(crate) fn pick_file(native: bool, tx: Sender<Event>, ctx: Context) {
+    pick_assets("FORMO model", DOCUMENT_EXTENSIONS, false, model_byte_limit(native), move |result| {
+        deliver(&tx, &ctx, Event::Picked(result.map(|mut files| files.pop())));
     });
 }
 
@@ -634,13 +698,7 @@ pub(crate) fn pick_assets(
                 .map(|file| {
                     let path = file.path().to_owned();
                     remember_directory(&path);
-                    if byte_limit.is_some() {
-                        let length = path.metadata().map_err(|err| err.to_string())?.len();
-                        bytes_left = bytes_left
-                            .checked_sub(length)
-                            .ok_or("The selected files exceed the import size limit.")?;
-                    }
-                    read_asset(path)
+                    read_asset(path, &mut bytes_left)
                 })
                 .collect(),
         );
@@ -711,11 +769,8 @@ pub(crate) fn read_dropped_assets(
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     if let Some(path) = file.path {
-                        remaining = remaining
-                            .checked_sub(path.metadata().map_err(|err| err.to_string())?.len())
-                            .ok_or("Files exceed the import size limit.")?;
                         remember_directory(&path);
-                        return read_asset(path);
+                        return read_asset(path, &mut remaining);
                     }
                     Err(format!("Could not read {}.", file.name))
                 })
@@ -725,15 +780,31 @@ pub(crate) fn read_dropped_assets(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn pick_project(path: PathBuf, tx: Sender<Event>, ctx: Context) {
+pub(crate) fn pick_project(path: PathBuf, native: bool, tx: Sender<Event>, ctx: Context) {
     dispatch(async move {
-        deliver(&tx, &ctx, Event::Picked(read_asset(path).map(Some)));
+        let mut limit = model_byte_limit(native).map(u64::from).unwrap_or(u64::MAX);
+        deliver(&tx, &ctx, Event::Picked(read_asset(path, &mut limit).map(Some)));
     });
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn read_asset(path: PathBuf) -> Result<PickedFile, String> {
-    let bytes = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+fn read_asset(path: PathBuf, remaining: &mut u64) -> Result<PickedFile, String> {
+    use std::io::Read;
+    let read_error = |error| format!("{}: {error}", path.display());
+    let bytes = if *remaining == u64::MAX {
+        std::fs::read(&path).map_err(read_error)?
+    } else {
+        let limit_error = || format!("{} · 文件超过剩余读取上限 {} 字节", path.display(), remaining);
+        let file = std::fs::File::open(&path).map_err(read_error)?;
+        if file.metadata().map_err(read_error)?.len() > *remaining {
+            return Err(limit_error());
+        }
+        // A file may grow between opening it and reading the last chunk.
+        let mut bytes = Vec::new();
+        file.take(*remaining + 1).read_to_end(&mut bytes).map_err(read_error)?;
+        *remaining = remaining.checked_sub(bytes.len() as u64).ok_or_else(limit_error)?;
+        bytes
+    };
     let name = path
         .file_name()
         .unwrap_or_default()
@@ -835,8 +906,8 @@ pub(crate) fn save_file(
     open_paths: Vec<PathBuf>,
     previous_backup: bool,
     saved_url: Option<String>,
-    tx: Sender<Event>,
-    ctx: Context,
+    source: Option<SourceFile>,
+    SaveReply { sequence, tx, ctx }: SaveReply,
 ) {
     save_desktop_artifact(
         name,
@@ -846,7 +917,8 @@ pub(crate) fn save_file(
         bytes,
         open_paths,
         previous_backup,
-        move |result| {
+        source,
+        move |result, stamp| {
             let warning = result.as_ref().ok().and_then(|saved| saved.as_ref())
                 .and_then(|(_, warning)| warning.clone());
             let result = result.map(|saved| saved.map(|(path, _)| path));
@@ -854,12 +926,12 @@ pub(crate) fn save_file(
                 .and_then(|path| path.file_name())
                 .map(|name| name.to_string_lossy().into_owned());
             let finish = move |error: Option<String>| {
-                deliver(&tx, &ctx, Event::Saved(result));
+                deliver(&tx, &ctx, Event::Saved(sequence, result, stamp));
                 if let Some(warning) = warning {
-                    deliver(&tx, &ctx, Event::SaveBackupWarning(warning));
+                    deliver(&tx, &ctx, Event::SaveBackupWarning(sequence, warning));
                 }
                 if let Some(error) = error {
-                    deliver(&tx, &ctx, Event::SaveNameWarning(error));
+                    deliver(&tx, &ctx, Event::SaveNameWarning(sequence, error));
                 }
             };
             // Publish the basename only after the atomic write. Keep the UI busy
@@ -897,8 +969,8 @@ pub(crate) fn save_artifact(
     bytes: Vec<u8>,
     receive: impl FnOnce(Result<Option<PathBuf>, String>) + Send + 'static,
 ) {
-    save_desktop_artifact(name, path, label, extension, bytes, Vec::new(), false,
-        move |result| receive(result.map(|saved| saved.map(|(path, _)| path))));
+    save_desktop_artifact(name, path, label, extension, bytes, Vec::new(), false, None,
+        move |result, _| receive(result.map(|saved| saved.map(|(path, _)| path))));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -910,7 +982,8 @@ fn save_desktop_artifact(
     bytes: Vec<u8>,
     open_paths: Vec<PathBuf>,
     previous_backup: bool,
-    receive: impl FnOnce(Result<Option<(PathBuf, Option<String>)>, String>) + Send + 'static,
+    source: Option<SourceFile>,
+    receive: impl FnOnce(Result<Option<(PathBuf, Option<String>)>, String>, Option<FileStamp>) + Send + 'static,
 ) {
     dispatch(async move {
         let from_dialog = path.is_none();
@@ -925,7 +998,10 @@ fn save_desktop_artifact(
         };
         let result = path
             .map(|path| {
-                let result = write_artifact(path, extension, &bytes, &open_paths, previous_backup);
+                // A path from the current document is already the exact target,
+                // including when the user opened a file with no extension.
+                let result = write_artifact(path, from_dialog.then_some(extension), &bytes,
+                                            &open_paths, previous_backup, source.as_ref());
                 if from_dialog && let Ok((path, _)) = &result {
                     remember_directory(path);
                 }
@@ -933,20 +1009,30 @@ fn save_desktop_artifact(
             })
             .transpose()
             .map_err(|error| error.to_string());
-        receive(result);
+        let stamp = (extension == DOCUMENT_EXTENSION && matches!(result, Ok(Some(_))))
+            .then(|| FileStamp::of(&bytes));
+        receive(result, stamp);
     });
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn write_artifact(
     mut path: PathBuf,
-    extension: &str,
+    dialog_extension: Option<&str>,
     bytes: &[u8],
     open_paths: &[PathBuf],
     previous_backup: bool,
+    source: Option<&SourceFile>,
 ) -> std::io::Result<(PathBuf, Option<String>)> {
-    if path.extension().is_none() {
+    if path.extension().is_none() && let Some(extension) = dialog_extension {
         path.set_extension(extension);
+        if path.try_exists()? {
+            // The user never saw an overwrite prompt for this inferred name.
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("{} already exists. Choose the full file name to replace it.", path.display()),
+            ));
+        }
     }
     if open_paths.iter().any(|open| same_file(&path, open)) {
         return Err(std::io::Error::new(
@@ -957,30 +1043,59 @@ fn write_artifact(
             ),
         ));
     }
-    let warning = if previous_backup && path.is_file() {
-        backup_previous_file(&path, open_paths).err().map(|error| error.to_string())
+    use std::io::Write;
+    let temp = stage_model(&path, |temp| temp.write_all(bytes))?;
+    // Windows requires the target handle to close before atomic replace.
+    // Keep the sibling lease through persist so another editor cannot
+    // validate the same old version in that interval.
+    #[cfg(windows)]
+    let _lease = if source.is_some_and(|s| same_file(&s.path, &path)) {
+        Some(lease(&path)?)
     } else {
         None
     };
-    write_model(&path, bytes)?;
+    let current = save_guard::current(source, &path)?;
+    let warning = if previous_backup && path.is_file() {
+        backup_previous_file(&path, open_paths, current.as_ref().map(|h| h.as_file()))
+            .err().map(|error| error.to_string())
+    } else {
+        None
+    };
+    if let Some(handle) = &current {
+        save_guard::check_path(handle, &path)?;
+    }
+    #[cfg(windows)]
+    drop(current);
+    temp.persist(&path)?;
     Ok((path, warning))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn backup_previous_file(path: &std::path::Path, open_paths: &[PathBuf]) -> std::io::Result<()> {
+fn backup_previous_file(
+    path: &std::path::Path,
+    open_paths: &[PathBuf],
+    current: Option<&std::fs::File>,
+) -> std::io::Result<()> {
     let mut filename = path.file_name().unwrap_or_default().to_os_string();
     filename.push(".bak");
     let backup = path.with_file_name(filename);
     if open_paths.iter().any(|open| same_file(&backup, open)) {
         return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "The backup is open as another project."));
     }
-    let mut source = std::fs::File::open(path)?;
+    let file;
+    let mut source = if let Some(current) = current {
+        current
+    } else {
+        file = std::fs::File::open(path)?;
+        &file
+    };
     atomic_model_write(&backup, |temp| std::io::copy(&mut source, temp).map(|_| ()))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
     a == b
+        || same_file::is_same_file(a, b).unwrap_or(false)
         || std::fs::canonicalize(a)
             .ok()
             .zip(std::fs::canonicalize(b).ok())
@@ -995,6 +1110,15 @@ pub(crate) fn write_model(path: &std::path::Path, bytes: &[u8]) -> std::io::Resu
 
 #[cfg(not(target_arch = "wasm32"))]
 fn atomic_model_write(path: &std::path::Path, write: impl FnOnce(&mut tempfile::NamedTempFile) -> std::io::Result<()>) -> std::io::Result<()> {
+    stage_model(path, write)?.persist(path)?;
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn stage_model(
+    path: &std::path::Path,
+    write: impl FnOnce(&mut tempfile::NamedTempFile) -> std::io::Result<()>,
+) -> std::io::Result<tempfile::NamedTempFile> {
     let folder = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -1002,8 +1126,7 @@ fn atomic_model_write(path: &std::path::Path, write: impl FnOnce(&mut tempfile::
     let mut temp = tempfile::NamedTempFile::new_in(folder)?;
     write(&mut temp)?;
     temp.as_file().sync_all()?;
-    temp.persist(path)?;
-    Ok(())
+    Ok(temp)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1011,8 +1134,7 @@ pub(crate) fn save_file(
     name: String,
     _path: Option<PathBuf>,
     bytes: Vec<u8>,
-    tx: Sender<Event>,
-    ctx: Context,
+    SaveReply { sequence, tx, ctx }: SaveReply,
 ) {
     save_artifact(
         name,
@@ -1020,7 +1142,7 @@ pub(crate) fn save_file(
         "FORMO model",
         DOCUMENT_EXTENSION,
         bytes,
-        move |result| deliver(&tx, &ctx, Event::Saved(result)),
+        move |result| deliver(&tx, &ctx, Event::Saved(sequence, result, None)),
     );
 }
 
@@ -1123,6 +1245,9 @@ fn fetch_response(
 
     std::thread::spawn(move || {
         let read = || -> Result<(u16, bool, Vec<u8>), String> {
+            if request.url.starts_with("native:") {
+                return Err("此操作尚未接入独立桌面版。".into());
+            }
             let agent = ureq::AgentBuilder::new()
                 .redirects(0)
                 .timeout_connect(Duration::from_secs(5))
@@ -1192,6 +1317,20 @@ fn checked_error(status: u16, bytes: &[u8]) -> String {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    #[test]
+    fn native_project_reads_are_bounded_before_parsing() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/model/measured.fm");
+        let n = path.metadata().unwrap().len();
+        let mut remaining = n - 1;
+        assert!(super::read_asset(path.clone(), &mut remaining).is_err());
+        assert_eq!(remaining, n - 1);
+        remaining = n;
+        assert_eq!(super::read_asset(path, &mut remaining).unwrap().bytes.len() as u64, n);
+        assert_eq!(remaining, 0);
+        assert_eq!(super::model_byte_limit(true), Some(64 * 1024 * 1024));
+        assert_eq!(super::model_byte_limit(false), None);
+    }
+
     use super::*;
 
     #[test]
@@ -1206,15 +1345,97 @@ mod tests {
         let alternate_path = nested.join("..").join("open");
         let open_paths = std::slice::from_ref(&open);
 
-        let error = write_artifact(alternate_path, "igz", b"replacement", open_paths, true)
+        let error = write_artifact(alternate_path, Some("igz"), b"replacement", open_paths, true, None)
             .expect_err("a path alias with no extension must still match the existing project");
         assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&open)?, b"other project");
 
-        let (saved, warning) = write_artifact(folder.path().join("new"), DOCUMENT_EXTENSION, b"new model", open_paths, true)?;
+        let (saved, warning) = write_artifact(folder.path().join("new"), Some(DOCUMENT_EXTENSION), b"new model", open_paths, true, None)?;
         assert!(warning.is_none());
         assert_eq!(saved, folder.path().join("new.fm"));
         assert_eq!(fs::read(saved)?, b"new model");
+        Ok(())
+    }
+
+    #[test]
+    fn recheck_open_bytes_on_each_save_allow_save_as_and_refuse_missing_source() -> std::io::Result<()> {
+        use std::fs;
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("楼板.fm");
+        let backup = folder.path().join("楼板.fm.bak");
+        let mut source = SourceFile { path: path.clone(), stamp: Some(FileStamp::of(b"v1")) };
+        fs::write(&path, b"v1")?;
+        let hold = fs::File::open(&path)?;
+        hold.try_lock().expect("claim test input");
+        let save = |source: &SourceFile| write_artifact(path.clone(), None, b"v2", &[], true, Some(source));
+        assert!(save(&source).is_err());
+        drop(hold);
+        assert!(!backup.exists());
+        assert!(save(&source)?.1.is_none());
+        assert_eq!(fs::read(&backup)?, b"v1");
+        assert!(save(&source).is_err());
+        source.stamp = Some(FileStamp::of(b"v2"));
+        assert!(save(&source)?.1.is_none());
+        assert_eq!(fs::read(&backup)?, b"v2");
+        fs::write(&path, b"v3")?;
+        assert!(write_artifact(path.clone(), Some("fm"), b"my edit", &[], false, Some(&source)).is_err());
+        let copy = folder.path().join("另存.fm");
+        write_artifact(copy.clone(), Some("fm"), b"my edit", &[], false, Some(&source))?;
+        assert_eq!(fs::read(copy)?, b"my edit");
+        assert_eq!(fs::read(&path)?, b"v3");
+        fs::rename(&path, folder.path().join("已移动.fm"))?;
+        assert!(save(&source).is_err());
+        assert!(!path.exists());
+        assert_eq!(fs::read(&backup)?, b"v2");
+        Ok(())
+    }
+
+    #[test]
+    fn stale_editor_must_preserve_the_newer_file_and_previous_backup() -> std::io::Result<()> {
+        use std::fs;
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("校舍.fm");
+        let backup = folder.path().join("校舍.fm.bak");
+        fs::write(&path, b"draft A")?;
+        let original = fs::read(&path)?;
+        fs::write(&backup, b"version 1")?;
+        fs::write(&path, b"draft B")?;
+        assert_ne!(original, fs::read(&path)?);
+        let (tx, rx) = mpsc::channel();
+        save_file("校舍.fm".into(), Some(path.clone()), b"stale C".to_vec(), vec![],
+                  true, None, Some(SourceFile { path: path.clone(), stamp: Some(FileStamp::of(&original)) }),
+                  SaveReply { sequence: 8, tx, ctx: Context::default() });
+        let reply = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(fs::read(&path)?, b"draft B");
+        assert_eq!(fs::read(backup)?, b"version 1");
+        assert!(matches!(reply, Event::Saved(8, Err(_), ..)));
+        Ok(())
+    }
+
+    #[test]
+    fn saving_an_extensionless_project_does_not_retarget_its_neighbor() -> std::io::Result<()> {
+        use std::fs;
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join("工程");
+        let neighbor = folder.path().join("工程.fm");
+        fs::write(&file, b"before")?;
+        fs::write(&neighbor, b"separate")?;
+        let (tx, rx) = mpsc::channel();
+        save_file("工程.fm".into(), Some(file.clone()), b"after".to_vec(), vec![],
+                  true, None, Some(SourceFile { path: file.clone(), stamp: Some(FileStamp::of(b"before")) }),
+                  SaveReply { sequence: 7, tx, ctx: Context::default() });
+        let Event::Saved(7, result, stamp) = rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+            panic!("missing save result");
+        };
+        let actual = result.unwrap().unwrap();
+        let stamp = stamp.unwrap();
+        assert_eq!(actual, file);
+        assert_eq!(stamp, FileStamp::of(b"after"));
+        assert_eq!(fs::read(&file)?, b"after");
+        assert_eq!(fs::read(file.with_extension("bak"))?, b"before");
+        let error = write_artifact(file, Some("fm"), b"dialog", &[], false, None).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(neighbor)?, b"separate");
         Ok(())
     }
 
@@ -1224,15 +1445,15 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("model.igz");
         let backup = folder.path().join("model.igz.bak");
-        write_artifact(path.clone(), "igz", b"first", &[], true)?;
+        write_artifact(path.clone(), None, b"first", &[], true, None)?;
         assert!(!backup.exists());
-        let (_, warning) = write_artifact(path.clone(), "igz", b"second", &[], true)?;
+        let (_, warning) = write_artifact(path.clone(), None, b"second", &[], true, None)?;
         assert!(warning.is_none());
         assert_eq!(fs::read(&backup)?, b"first");
-        write_artifact(path.clone(), "igz", b"third", &[], false)?;
+        write_artifact(path.clone(), None, b"third", &[], false, None)?;
         assert_eq!(fs::read(&path)?, b"third");
         assert_eq!(fs::read(&backup)?, b"first");
-        let (_, warning) = write_artifact(path.clone(), "igz", b"fourth", &[backup.clone()], true)?;
+        let (_, warning) = write_artifact(path.clone(), None, b"fourth", &[backup.clone()], true, None)?;
         assert!(warning.is_some());
         assert_eq!(fs::read(&path)?, b"fourth");
         assert_eq!(fs::read(&backup)?, b"first");
@@ -1278,8 +1499,8 @@ mod tests {
             write!(stream, "HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
         });
         save_file("Untitled.fm".into(), Some(path.clone()), b"model".to_vec(), vec![],
-                  false, Some(url), tx, Context::default());
-        let Event::Saved(Ok(Some(actual))) = rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+                  false, Some(url), None, SaveReply { sequence: 11, tx, ctx: Context::default() });
+        let Event::Saved(11, Ok(Some(actual)), _) = rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
             panic!("missing successful save");
         };
         assert_eq!(actual, path);
@@ -1383,6 +1604,18 @@ mod tests {
         assert!(!api.accepts(seq));
         server.join().unwrap();
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn native_download(
+    host: crate::native::Projects, session: String, revision: String,
+    view: crate::native::Capture,
+    path: Option<PathBuf>, reply: SaveReply,
+) {
+    std::thread::spawn(move || {
+        let bytes = host.save(&session, &revision, Some(&view));
+        deliver(&reply.tx, &reply.ctx, Event::Downloaded(reply.sequence, bytes, path));
+    });
 }
 
 fn deliver(tx: &Sender<Event>, ctx: &Context, event: Event) {

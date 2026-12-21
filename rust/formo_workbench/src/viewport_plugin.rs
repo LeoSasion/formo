@@ -3,7 +3,36 @@
 //! This adapter is only active during a desktop Rust tool interaction.
 use super::*;
 use formo_api::ModelRay;
-use formo_plugin_host::{Feedback, Handle, InferenceKind, InputPoint, Pick, PickKind, Pointer};
+use formo_plugin_host::{
+    Feedback, Handle, InferenceKind, InputPoint, Pick, PickKind, Pointer, PointerPhase,
+};
+
+pub(crate) struct PointerSample {
+    pub ordinal: usize,
+    pub phase: PointerPhase,
+    pub modifiers: egui::Modifiers,
+    pub pointer: Pointer,
+}
+
+pub(crate) fn raw_pointer(event: &egui::Event) -> Option<(Pos2, PointerPhase)> {
+    match event {
+        egui::Event::PointerMoved(pos) => Some((*pos, PointerPhase::Move)),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            ..
+        } => Some((
+            *pos,
+            if *pressed {
+                PointerPhase::Press
+            } else {
+                PointerPhase::Release
+            },
+        )),
+        _ => None,
+    }
+}
 
 /// Copy only the active pointer frame, never a viewport or geometry buffer.
 #[derive(Clone, Copy, PartialEq)]
@@ -60,6 +89,69 @@ fn display(p: [f64; 3]) -> Vec3 {
 }
 
 impl Viewport {
+    pub(super) fn tool_samples(
+        &self,
+        ui: &egui::Ui,
+        cursor: CursorProjection,
+        inference: Option<ConstructionHit<'_>>,
+        snapping: InferenceOptions,
+    ) -> Vec<PointerSample> {
+        // Keep picking outside egui's input lock. An ordinal counts only
+        // pointer events so other widgets consuming keys cannot shift it.
+        let raw = ui.input(|input| {
+            let mut mods = input.modifiers;
+            let mut raw = Vec::new();
+            for event in &input.events {
+                if let egui::Event::PointerButton { modifiers, .. }
+                | egui::Event::Key { modifiers, .. } = event
+                {
+                    mods = *modifiers;
+                }
+                if let Some((pos, phase)) = raw_pointer(event) {
+                    raw.push((pos, phase, mods));
+                }
+            }
+            if raw.is_empty() {
+                // Re-evaluate a stationary pointer after changes to the
+                // camera or plugin feedback. Deliver it after key events.
+                raw.push((cursor.pointer, PointerPhase::Move, input.modifiers));
+            }
+            raw
+        });
+        let mut previous = None;
+        let mut samples = Vec::<PointerSample>::with_capacity(raw.len());
+        for (ordinal, (pos, phase, modifiers)) in raw.into_iter().enumerate() {
+            if !cursor.rect.contains(pos) {
+                continue;
+            }
+            let pointer = if let Some(prior) = samples.last()
+                && previous == Some(pos)
+            {
+                prior.pointer.clone()
+            } else {
+                let projected = CursorProjection {
+                    pointer: pos,
+                    ..cursor
+                };
+                let hit = if pos == cursor.pointer {
+                    inference
+                } else {
+                    self.geometry
+                        .construction_with(projected, ViewportTool::GuidePoint, snapping)
+                };
+                self.tool_pointer(projected, hit)
+            };
+            previous = Some(pos);
+            samples.push(PointerSample {
+                ordinal,
+                phase,
+                modifiers,
+                pointer,
+            });
+        }
+        samples
+    }
+
     pub(super) fn tool_pointer(
         &self,
         cursor: CursorProjection,
@@ -116,7 +208,7 @@ impl Viewport {
         painter: &egui::Painter,
         feedback: &Feedback,
         active: bool,
-        pointer: Option<&mut Pointer>,
+        pointers: &mut [PointerSample],
     ) {
         let rect = self.last_rect;
         let frame = self.camera.frame(rect, self.geometry.bounds);
@@ -138,40 +230,51 @@ impl Viewport {
                 &feedback.prompt,
             );
         }
-        let pixel = pointer
-            .as_ref()
-            .map(|p| rect.min + Vec2::new(p.screen[0] as f32, p.screen[1] as f32));
-        let closest = |items: &[Handle], handle: bool| {
-            let mut best = 8.;
-            let mut index = None;
-            for (i, item) in items.iter().enumerate() {
-                let Some(pos) = frame
-                    .screen(rect, display(item.world))
-                    .filter(|p| rect.contains(*p))
-                else {
-                    continue;
-                };
-                if handle {
-                    painter.circle_filled(pos, 4., Color32::WHITE);
-                    painter.circle_stroke(pos, 4., Stroke::new(1.5_f32, MARKER));
-                }
-                if let Some(pixel) = pixel {
-                    let distance = pixel.distance(pos);
+        let project = |items: &[Handle], handle: bool| {
+            items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, item)| {
+                    let pos = frame
+                        .screen(rect, display(item.world))
+                        .filter(|p| rect.contains(*p))?;
+                    if handle {
+                        painter.circle_filled(pos, 4., Color32::WHITE);
+                        painter.circle_stroke(pos, 4., Stroke::new(1.5_f32, MARKER));
+                    }
+                    Some((i, pos))
+                })
+                .collect::<Vec<_>>()
+        };
+        let handles = project(&feedback.handles, true);
+        if pointers.is_empty() || handles.is_empty() && feedback.snaps.is_empty() {
+            return;
+        }
+        let snaps = project(&feedback.snaps, false);
+        let count = pointers.len();
+        for (i, sample) in pointers.iter_mut().enumerate() {
+            let pointer = &mut sample.pointer;
+            let pixel = rect.min + Vec2::new(pointer.screen[0] as f32, pointer.screen[1] as f32);
+            let closest = |items: &[(usize, Pos2)]| {
+                let mut best = 8.;
+                let mut index = None;
+                for (i, (_, pos)) in items.iter().enumerate() {
+                    let distance = pixel.distance(*pos);
                     if distance < best {
                         best = distance;
-                        index = Some((i, pos));
+                        index = Some(i);
                     }
                 }
-            }
-            index
-        };
-        let handle = closest(&feedback.handles, true);
-        if let Some(pointer) = pointer {
-            if let Some((i, _)) = handle {
-                pointer.handle = Some(feedback.handles[i].id.clone());
-            } else if let Some((i, pos)) = closest(&feedback.snaps, false) {
-                let h = &feedback.snaps[i];
-                painter.circle_filled(pos, 3., MARKER);
+                index
+            };
+            if let Some(j) = closest(&handles) {
+                pointer.handle = Some(feedback.handles[handles[j].0].id.clone());
+            } else if let Some(j) = closest(&snaps) {
+                let (index, pos) = snaps[j];
+                let h = &feedback.snaps[index];
+                if i + 1 == count {
+                    painter.circle_filled(pos, 3., MARKER);
+                }
                 pointer.point = Some(InputPoint {
                     world: h.world,
                     normal: pointer.point.as_ref().map_or([0., 0., 1.], |p| p.normal),

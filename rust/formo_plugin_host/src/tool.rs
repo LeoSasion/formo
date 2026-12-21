@@ -23,16 +23,34 @@ pub enum ToolStep {
     Submit { arguments: Value, request: Request },
 }
 
-pub struct ToolSession<'a> {
+/// Check the entire binding at a WASM checkpoint. Never retain a dispatch
+/// permit while running guest code, so unloading can proceed between slices.
+pub(super) struct Binding<'a> {
     registry: &'a Registry,
     name: String,
+    pub(super) inputs: Vec<String>,
+    control: &'a (dyn Fn() -> Result<(), Failure> + Sync),
+}
+
+impl Binding<'_> {
+    pub(super) fn check(&self) -> Result<(), Failure> {
+        (self.control)()?;
+        drop(
+            self.registry
+                .permit_with_providers(Entry::Workbench, &self.name, &self.inputs)?,
+        );
+        Ok(())
+    }
+}
+
+pub struct ToolSession<'a> {
+    binding: Binding<'a>,
     context: ToolContext,
     writable: bool,
     instance: Option<GuestInstance>,
     sequence: u64,
     remaining: u64,
     feedback: Feedback,
-    inputs: Vec<String>,
     providers: Vec<super::provider::Bound>,
 }
 
@@ -82,6 +100,22 @@ impl Registry {
         writable: bool,
         bindings: Vec<super::ProviderBinding>,
     ) -> Result<ToolSession<'_>, Failure> {
+        self.activate_tool_checked(name, context, options, writable, bindings, &|| Ok(()))
+    }
+
+    /// The owning host may stop a worker even during activation, before the
+    /// session is returned. Check cancellation and grants only, without
+    /// executing guest or model code or holding a lock during callbacks.
+    pub fn activate_tool_checked<'a>(
+        &'a self,
+        name: &str,
+        context: ToolContext,
+        options: Value,
+        writable: bool,
+        bindings: Vec<super::ProviderBinding>,
+        control: &'a (dyn Fn() -> Result<(), Failure> + Sync),
+    ) -> Result<ToolSession<'a>, Failure> {
+        control()?;
         if bindings.len() > super::MAX_PROVIDERS {
             return Err(Failure::new(
                 "limit",
@@ -117,26 +151,31 @@ impl Registry {
             ));
         }
         let mut session = ToolSession {
-            registry: self,
-            name: name.into(),
+            binding: Binding {
+                registry: self,
+                name: name.into(),
+                inputs: bindings.iter().map(|b| b.name.clone()).collect(),
+                control,
+            },
             context,
             writable,
             instance: None,
             sequence: 0,
             remaining: SESSION_FUEL,
             feedback: Feedback::default(),
-            inputs: bindings.iter().map(|b| b.name.clone()).collect(),
             providers: vec![],
         };
-        drop(session.access()?);
+        session.binding.check()?;
         for binding in bindings {
             session.providers.push(super::provider::Bound::activate(
                 self,
                 binding,
                 &session.context,
                 &mut session.remaining,
+                &session.binding,
             )?);
         }
+        session.binding.check()?;
         let mut instance = GuestInstance::new(&self.guests[i].module()?, CALL_FUEL)?;
         let response = session.send(&mut instance, ToolInput::Activate { options })?;
         let ToolOutput::Continue { sequence, feedback } = response else {
@@ -148,17 +187,27 @@ impl Registry {
 }
 
 impl ToolSession<'_> {
+    /// A single path-sensitive contributor requires ordered motion. This is
+    /// a scheduling hint only and does not allow dropping clicks or keys.
+    pub fn coalesces_moves(&self) -> bool {
+        let registry = self.binding.registry;
+        let (i, j) = registry.names[&self.binding.name];
+        registry.guests[i].manifest.commands[j]
+            .tool
+            .as_ref()
+            .is_some_and(|t| t.coalesce_moves)
+            && self.binding.inputs.iter().all(|name| {
+                let (i, j) = registry.providers[name];
+                registry.guests[i].manifest.providers[j].coalesce_moves
+            })
+    }
+
     pub fn feedback(&self) -> &Feedback {
         &self.feedback
     }
 
     pub fn active(&self) -> bool {
-        self.instance.is_some() && self.access().is_ok()
-    }
-
-    fn access(&self) -> Result<super::DispatchPermit<'_>, Failure> {
-        self.registry
-            .permit_with_providers(Entry::Workbench, &self.name, &self.inputs)
+        self.instance.is_some() && self.binding.check().is_ok()
     }
 
     fn keep(
@@ -173,7 +222,7 @@ impl ToolSession<'_> {
                 "Invalid tool overlay or handles.",
             ));
         }
-        drop(self.access()?);
+        self.binding.check()?;
         self.instance = Some(instance);
         self.sequence = sequence;
         self.feedback = feedback;
@@ -191,13 +240,17 @@ impl ToolSession<'_> {
                 "The tool session reached its work limit. Activate it again.",
             ));
         }
-        let (i, j) = self.registry.names[&self.name];
+        let (i, j) = self.binding.registry.names[&self.binding.name];
         let data = encode_call(Call::Tool {
-            command: self.registry.guests[i].manifest.commands[j].name.clone(),
+            command: self.binding.registry.guests[i].manifest.commands[j]
+                .name
+                .clone(),
             context: self.context.clone(),
             input,
         })?;
-        let used = instance.exchange(&data, self.remaining.min(CALL_FUEL))?;
+        let used = instance.exchange_checked(&data, self.remaining.min(CALL_FUEL), &|| {
+            self.binding.check()
+        })?;
         self.remaining -= used.fuel;
         match used.response {
             Response::Tool { output } => Ok(output),
@@ -241,7 +294,7 @@ impl ToolSession<'_> {
         let mut instance = self.instance.take().ok_or_else(closed)?;
         self.feedback = Feedback::default();
         let mut providers = std::mem::take(&mut self.providers);
-        drop(self.access()?);
+        self.binding.check()?;
         if self.context != *current {
             return Err(Failure::new(
                 "conflict",
@@ -265,14 +318,14 @@ impl ToolSession<'_> {
             {
                 super::provider::enrich(
                     current,
-                    &self.inputs,
+                    &self.binding,
                     &mut providers,
                     &mut self.remaining,
                     *phase,
                     sample,
                     &|world| project.as_ref().and_then(|p| p(world)),
                 )?;
-                drop(self.access()?);
+                self.binding.check()?;
             }
         }
         let ending = matches!(event, ToolEvent::Cancel | ToolEvent::Deactivate);
@@ -310,13 +363,17 @@ impl ToolSession<'_> {
                     ));
                 }
                 drop(instance);
-                let request = self.registry.plan(
+                let super::Plan::Model(request) = self.binding.registry.prepare_checked(
                     Entry::Workbench,
                     self.writable,
-                    &self.name,
+                    &self.binding.name,
                     json!({"base":self.context.revision,"action":"apply","arguments":arguments}),
-                )?;
-                drop(self.access()?);
+                    &|_| self.binding.check(),
+                )?
+                else {
+                    return Err(invalid());
+                };
+                self.binding.check()?;
                 Ok(ToolStep::Submit { arguments, request })
             }
         }

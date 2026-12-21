@@ -20,6 +20,11 @@ fn page(next: &str, matches: bool) -> Reply {
     let items = if matches {
         vec![Event {
             origin: EventOrigin::Menu,
+            source: formo_api::EventSource {
+                entry: formo_api::EventEntry::Workbench,
+                plugin_command: None,
+            },
+            replay_of: Some("r0".into()),
             action: Action::Undo,
             revision: next.into(),
             changes: Changes {
@@ -165,6 +170,80 @@ fn cancellation_and_rebinding_never_publish_a_pending_page() {
         .subscribe(Entry::Workbench, NAME, "doc", query())
         .is_err());
     assert!(sub.poll("doc", "r2", true, |_| panic!()).is_err());
+}
+
+#[test]
+#[ignore = "requires FORMO_INFO_WASM"]
+fn long_observer_calls_stop_in_the_guest_and_resume_from_the_last_committed_page() {
+    use formo_plugin_host::Plan;
+    use std::cell::Cell;
+    let reg = load();
+    let mut input = page("r2", true);
+    let Outcome::Changes { items, .. } = &mut input.results[0] else {
+        panic!()
+    };
+    items[0].changes = Changes {
+        removed: (0..formo_api::MAX_EVENT_REFERENCES)
+            .map(|i| format!("{i:032x}"))
+            .collect(),
+        ..Default::default()
+    }
+    .into();
+    for mode in ["cancel", "complete", "unload"] {
+        let Plan::Extension(command) = reg
+            .prepare(
+                Entry::Mcp,
+                false,
+                NAME,
+                json!({"action":"query","arguments":query()}),
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        let read = Cell::new(false);
+        let checks = Cell::new(0);
+        let check = || {
+            if read.get() {
+                checks.set(checks.get() + 1);
+                if checks.get() == 12 {
+                    if mode == "cancel" {
+                        return Err(Failure::new("cancelled", "Host cancelled the call."));
+                    }
+                    if mode == "unload" {
+                        reg.unload("formo.info").unwrap();
+                    }
+                }
+            }
+            Ok(())
+        };
+        let res = command.run_checked(None, &check, |request| {
+            assert!(!read.replace(true));
+            assert_eq!(request.action, Action::Query);
+            Ok(input.clone())
+        });
+        match mode {
+            "cancel" | "unload" => {
+                assert_eq!(checks.get(), 12);
+                let code = if mode == "cancel" {
+                    "cancelled"
+                } else {
+                    "plugin_unloaded"
+                };
+                assert_eq!(res.err().unwrap().code, code);
+            }
+            _ => {
+                assert!(checks.get() > 12);
+                let reply = res.unwrap();
+                assert_eq!(reply.results, input.results);
+                assert_eq!(
+                    reply.plugin.unwrap().data["objects"],
+                    formo_api::MAX_EVENT_REFERENCES
+                );
+                assert!(reply.events.is_empty());
+            }
+        }
+    }
 }
 
 #[test]

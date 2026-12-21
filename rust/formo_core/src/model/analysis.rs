@@ -173,6 +173,7 @@ impl Surface {
 #[derive(Default)]
 pub(super) struct Cache {
     surfaces: HashMap<String, Vec<Arc<Surface>>>,
+    pub(super) surface_stamps: HashMap<String, (String, usize)>,
     // Original and edited versions can coexist after a split in this recipe.
     replacements: HashMap<String, Vec<Arc<Surface>>>,
     // Independent groups retain their own geometry and history. Only a
@@ -186,6 +187,7 @@ pub(super) struct Cache {
 impl Cache {
     pub fn invalidate(&mut self, id: &str) {
         self.surfaces.remove(id);
+        self.surface_stamps.remove(id);
         self.replacements.remove(id);
     }
 
@@ -215,7 +217,8 @@ impl Cache {
         &mut self,
         host: &impl Host,
         object: Projection,
-        created: Option<Mesh>,
+        pending: Option<Mesh>,
+        member: Option<&Mesh>,
         replacement: bool,
     ) -> Result<Located> {
         // A live group without a placement stores its vertices in world space.
@@ -225,8 +228,7 @@ impl Cache {
         let orientation = object.pose.orientation;
         let id = object.id;
         let owner = object.prototype_id.as_ref().unwrap_or(&id);
-        // At most 48 axis-aligned orientations. Project a definition once and
-        // allocate the next orientation only when a query actually uses it.
+        // Reuse identical rigid orientations within the bounded analysis budget.
         let cache = if replacement {
             &mut self.replacements
         } else {
@@ -239,8 +241,9 @@ impl Cache {
             // The key is available only for generated or proven primitives.
             // A live cylinder tag alone is never a proof of the actual mesh.
             let key = if variants.is_empty() {
-                created
+                pending
                     .as_ref()
+                    .or(member)
                     .and_then(Mesh::primitive_key)
                     .map(|(size, segments)| (size, segments, orientation))
             } else {
@@ -249,12 +252,18 @@ impl Cache {
             let data = if let Some(found) = key.and_then(|k| self.primitives.get(&k)) {
                 Arc::clone(found)
             } else {
-                let data = if let Some(first) = variants.first() {
+                // An exact signed permutation can be undone losslessly.
+                // Oblique projections must start at the source, otherwise a
+                // previous query can change a stored cylinder rim by one ulp.
+                let data = if let Some(first) = variants
+                    .first()
+                    .filter(|s| s.orientation.aligned() && orientation.aligned())
+                {
                     first.as_ref().clone().oriented(orientation)
-                } else if let Some(primitive) = created {
+                } else if let Some(primitive) = pending {
                     Surface::primitive(&primitive).oriented(orientation)
                 } else {
-                    host.surface(owner, orientation)?
+                    host.surface(owner, orientation, member)?
                 };
                 if let Some(key) = key {
                     self.primitives.insert(key, Arc::clone(&data));
@@ -530,8 +539,10 @@ pub(super) fn check_clearances(
     max_gap_m: f64,
     offset: usize,
     limit: usize,
+    control: &super::RequestControl,
 ) -> Result<Outcome> {
     for (index, part) in parts.iter().enumerate() {
+        control.check()?;
         part.data.solid().map_err(|mut failure| {
             failure.item = Some(index);
             failure
@@ -559,6 +570,7 @@ pub(super) fn check_clearances(
     for (i, left) in parts.iter().enumerate() {
         let (a, pad) = bounds[i];
         for (right, &(b, other_pad)) in parts[i + 1..].iter().zip(&bounds[i + 1..]) {
+            control.check()?;
             let delta = right.offset - left.offset;
             let relative = Aabb {
                 min: b.min + delta,

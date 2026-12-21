@@ -229,6 +229,24 @@ def test_reversed_face_found_without_touching_the_model():
     assert all(not f.interior for f in mesh.faces)
 
 
+def test_interleaved_shells_keep_orientation_until_a_final_stray_edge():
+    mesh = Mesh()
+    left, right = _box(mesh), _box(mesh, x0=5.)
+    mesh.faces[:] = [face for pair in zip(left, right) for face in pair]
+    assert inspect_mesh(mesh)["volume"] == pytest.approx(16.)
+    right[-1].loop.reverse()
+    before = mesh.capture_state()
+    result = inspect_mesh(mesh)
+    assert result["reversed"] == reversed_faces(mesh) == [right[-1]]
+    assert result["volume"] is None and result["watertight"]
+    assert mesh.capture_state() == before
+    stray = mesh.add_edge(QVector3D(11, 0, 0), QVector3D(12, 0, 0))
+    assert mesh.edges[-1] is stray
+    result = inspect_mesh(mesh)
+    assert not result["watertight"] and result["volume"] is None
+    assert result["stray"] == [stray] and not result["reversed"]
+
+
 def test_inside_out_box_has_every_face_reversed():
     mesh = Mesh()
     _box(mesh)
@@ -642,6 +660,47 @@ def test_repair_item_internal_face_copy_goes_wall_stays():
     assert repair_item(mesh, second)["partitions"] == 1
     assert wall in mesh.faces and wall.interior
     assert is_sound(inspect_mesh(mesh))
+
+
+def test_stale_copy_after_undo_cannot_advance_history_or_discard_redo(win):
+    vp = win.viewport
+    mesh = vp.scene.mesh
+    points = [QVector3D(x, y, 0) for x, y in [(0, 0), (4, 0), (4, 4), (0, 4), (1, 2)]]
+    first = mesh.add_face(points)
+    other = mesh.add_face([points[i] for i in (0, 1, 2, 4, 3)])
+    copy = mesh.add_face(list(reversed(points)))
+    assert vp.history.execute(RepairSolidsCommand([mesh]))
+    assert vp.history.undo()
+    assert internal_faces(mesh) == [copy]
+    panel = SolidInspectorDialog(vp, parent=win)
+    try:
+        # Revisit a diagnostic produced under the old corner-set rule.
+        panel._current = {"mesh": mesh, "item": {"kind": "internal", "ents": [other]}, "index": 0}
+        before = vp.scene.version, list(vp.history.undo_stack), list(vp.history.redo_stack)
+        assert panel.repair_current() is None
+        assert before == (vp.scene.version, vp.history.undo_stack, vp.history.redo_stack)
+        assert mesh.faces == [first, other, copy] and not other.interior
+        assert vp.history.redo()
+        assert first in mesh.faces and other in mesh.faces and copy not in mesh.faces
+    finally:
+        panel.close()
+
+
+def test_bulk_repair_keeps_first_partition_and_restores_copy_identity(win):
+    vp = win.viewport
+    mesh = vp.scene.mesh
+    _box(mesh, dx=2.0)
+    _box(mesh, x0=2.0, dx=2.0)
+    copy, first = internal_faces(mesh)
+    first.interior = True
+    cmd = RepairSolidsCommand([mesh])
+    assert vp.history.execute(cmd)
+    assert cmd.done["duplicates"] == 1
+    assert first in mesh.faces and first.interior and copy not in mesh.faces
+    assert vp.history.undo()
+    assert first in mesh.faces and first.interior and copy in mesh.faces and not copy.interior
+    assert vp.history.redo()
+    assert first in mesh.faces and first.interior and copy not in mesh.faces
 
 
 def test_bent_hole_says_why(win):

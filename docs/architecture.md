@@ -12,13 +12,15 @@ to check which operations are available.
 | Model protocol | [formo_api](../rust/formo_api/src/lib.rs) | Versioned commands, queries, results, units, object targets, revisions, errors and events. JSON recipes describe data and the transaction boundary. |
 | Model kernel | [formo_core](../rust/formo_core/src/model/mod.rs) | Validate the requested operations against one document, resolve targets and batch references, stage edits, publish one atomic change and one history entry. A failed batch publishes nothing. |
 | Native document | [Document](../rust/formo_core/src/model/document.rs) and [FM reader](../rust/formo_core/src/model/fm_input.rs) | Own native object IDs, placements, definitions, materials, layers, plugin records, history and file data for supported documents. Reject unsupported files before publishing a partial model. |
-| Live workbench | [Document](../scripts/formo_workbench.py), [host adapter](../scripts/workbench_model_api.py) and [Rust bridge](../rust/formo_core/src/model/bridge.rs) | The transitional Python host owns the open scene and the existing undo stack. The compiled extension runs the shared model planner against that scene. A connected CLI or MCP client addresses that same session. |
+| Standalone Rust desktop | [Native project store](../rust/formo_workbench/src/native.rs), [command dispatch](../rust/formo_workbench/src/plugin_recipes.rs) and [tools](../rust/formo_workbench/src/plugin_tools.rs) | The current project owns a native document. Menu edits, recipes, tool confirmations and WASM calls use its revision and history. Observers read committed events. Closing the project retires its session. |
+| Service workbench | [Document](../scripts/formo_workbench.py), [host adapter](../scripts/workbench_model_api.py) and [Rust bridge](../rust/formo_core/src/model/bridge.rs) | The transitional Python host owns the open scene and the existing undo stack. The compiled extension runs the shared model planner against that scene. A connected CLI or MCP client addresses that same session. |
 | Entry points | [Native CLI and MCP](../rust/formo_cli/src), [Rust desktop](../rust/formo_workbench/src), [plugin host](../rust/formo_plugin_host/src) | Choose a session, enforce its grants, collect arguments and route commands. The desktop owns transient input and rendering state. Headless calls supply explicit arguments. |
 | Plugin boundary | [Public Rust SDK](../rust/formo_plugin_api/src), [examples](../rust/plugins) | Rust plugins provide their own algorithms and tools. The WASM guest receives scoped values and returns data or edits. The host retains the document, permissions and history. |
 
 ## Events, spatial queries and view state
 
-Committed events and geometry queries remain the highest priorities.
+The [standalone desktop milestone](locales/en/rust-standalone.md) takes priority.
+Committed events and geometry queries support that workflow.
 The host validates a write or history replay before publishing its revision.
 The [journal](../rust/formo_core/src/model/journal.rs) retains one record
 per committed revision. The [observer host](../rust/formo_plugin_host/src/observer.rs)

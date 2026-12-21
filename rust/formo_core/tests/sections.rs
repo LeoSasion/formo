@@ -38,6 +38,210 @@ fn close(value: &Value, x: f64) {
 }
 
 #[test]
+fn compact_inspection_keeps_hole_indices_and_counts_duplicates_only_once_for_walls() {
+    let report = preview(json!([
+        {"op":"build_mesh","as":"holes","mesh":{
+           "points":[[0,0,0],[8000,0,0],[8000,8000,0],[0,8000,0],
+                     [1000,1000,0],[1000,2000,0],[2000,2000,0],[2000,1000,0],
+                     [5000,5000,0],[5000,6000,0],[6000,6000,0],[6000,5000,0]],
+           "faces":[[[0,1,2,3],[4,5,6,7],[8,9,10,11]],
+                    [[2,3,0,1],[9,10,11,8],[5,6,7,4]]]}},
+        {"op":"make_component","target":{"ref":"holes"}},
+        {"op":"instance","as":"other","target":{"ref":"holes"},"origin":[15000,0,0]},
+        {"op":"mirror","target":{"ref":"other"},"axis":"y"},
+        {"op":"inspect_skin","targets":[{"ref":"holes"},{"ref":"other"}]},
+        {"op":"read_meshes","targets":[{"ref":"holes"},{"ref":"other"}]}
+    ]));
+    let skin = &report[4];
+    assert_eq!(skin["instances"], report[5]["instances"]);
+    assert_eq!(n(&skin["definitions"]), 1);
+    let d = &skin["definitions"][0];
+    assert_eq!(d["edges"], 12);
+    assert_eq!(d["duplicate_faces"], json!([1]));
+    assert_eq!(d["same_direction"], json!((0..12).collect::<Vec<_>>()));
+    assert_eq!(d["boundary"], json!([]));
+    assert!(d.get("internal_walls").is_none());
+    assert!(d.get("points").is_none());
+}
+
+#[test]
+fn compact_inspection_still_charges_the_entire_input_before_publication() {
+    for op in ["inspect_skin", "read_mesh_attributes"] {
+        let mut doc = Document::default();
+        let rev = doc.status().revision;
+        let mut steps =
+            vec![json!({"op":"cylinder","as":"many","segments":2048,"radius":800,"height":2400})];
+        steps.extend(vec![json!({"op":op,"targets":[{"ref":"many"}]}); 5]);
+        let failed = send(&mut doc, "apply", Value::Array(steps));
+        assert_eq!(failed.error.unwrap().code, "limit", "{op}");
+        assert!(!failed.ok && failed.results.is_empty() && failed.events.is_empty());
+        assert_eq!(doc.status().revision, rev);
+        assert!(!send(&mut doc, "undo", json!([])).ok);
+    }
+}
+
+#[test]
+fn repeated_warm_spatial_queries_charge_each_projection_and_rollback() {
+    let mut doc = Document::default();
+    let created = send(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"cylinder","segments":2048,"radius":800,"height":2400}
+        ]),
+    );
+    let id = &created.events[0].changes.created[0];
+    let ray = json!({"op":"cast_rays","targets":[{"id":id}],
+        "rays":[{"origin":[0,0,3000],"direction":[0,0,-1]}]});
+    let before = doc.export_fm();
+    let warm = run(&mut doc, "query", json!([ray]));
+    assert_eq!(warm[0]["items"][0]["id"], *id);
+    let mut steps = vec![json!({"op":"rectangle","size":[100,100]})];
+    steps.extend(vec![ray.clone(); 9]);
+    let failed = send(&mut doc, "apply", Value::Array(steps));
+    let err = failed.error.unwrap();
+    assert_eq!(err.code, "limit");
+    assert_eq!(err.step, Some(9));
+    assert!(!failed.ok && failed.events.is_empty() && failed.results.is_empty());
+    assert_eq!(doc.status().revision, created.revision);
+    assert_eq!(doc.export_fm(), before);
+    assert_eq!(run(&mut doc, "query", json!([ray])), warm);
+    assert!(send(&mut doc, "undo", json!([])).ok);
+    assert!(!send(&mut doc, "undo", json!([])).ok);
+}
+
+#[test]
+fn repeated_skin_queries_keep_source_budget_and_check_read_access() {
+    let mut doc = Document::default();
+    let created = send(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"cylinder","segments":2048,"radius":800,"height":2400}
+        ]),
+    );
+    let id = &created.events[0].changes.created[0];
+    let q = json!({"op":"inspect_skin","targets":[{"id":id}]});
+    let first = run(&mut doc, "query", json!([q]));
+    let request = json!({"version":1,"action":"query","steps":[q]});
+    let denied = doc.execute_json(Access::default(), &serde_json::to_vec(&request).unwrap());
+    assert!(!denied.ok && denied.results.is_empty());
+    let four = run(&mut doc, "query", Value::Array(vec![q.clone(); 4]));
+    assert_eq!(four.as_array().unwrap(), &vec![first[0].clone(); 4]);
+    let rev = doc.status().revision;
+    let mut steps = vec![json!({"op":"rectangle","size":[10,30]})];
+    steps.extend(vec![q; 5]);
+    let reply = send(&mut doc, "apply", Value::Array(steps));
+    assert_eq!(reply.error.unwrap().code, "limit");
+    assert_eq!(doc.status().revision, rev);
+    assert!(reply.results.is_empty() && reply.events.is_empty());
+}
+
+#[test]
+fn native_skin_follows_staged_edits_property_only_stamps_and_replay() {
+    let mut doc = Document::default();
+    let points: Vec<_> = (0..=128)
+        .flat_map(|x| [[x * 10, 0, 0], [x * 10, 10, 0]])
+        .collect();
+    let faces: Vec<_> = (0..256)
+        .step_by(2)
+        .map(|i| [[i, i + 2, i + 3, i + 1]])
+        .collect();
+    let created = send(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"build_mesh","mesh":{"points":points,"faces":faces}}
+        ]),
+    );
+    let target = json!({"id":created.events[0].changes.created[0]});
+    let query = json!({"op":"inspect_skin","targets":[target]});
+    let check = |doc: &mut Document| {
+        let response = run(
+            doc,
+            "query",
+            json!([query,query,{"op":"read_meshes","targets":[target]}]),
+        );
+        assert_eq!(response[0], response[1]);
+        assert_eq!(response[0]["instances"], response[2]["instances"]);
+        response[0].clone()
+    };
+    let before = check(&mut doc);
+    let hide = json!({"op":"edit_topology","target":target,"expected":before["instances"][0]["handle"],
+        "edit":{"kind":"set_attributes","attributes":{"faces":[{"face":20,"hidden":true}]}}});
+    let edit = run(&mut doc, "apply", json!([hide, query]));
+    let painted = check(&mut doc);
+    assert_eq!(painted, edit[1]);
+    assert_eq!(painted["definitions"], before["definitions"]);
+    assert_ne!(painted["instances"], before["instances"]);
+    let split = json!({"op":"edit_topology","target":target,"expected":painted["instances"][0]["handle"],
+        "edit":{"kind":"split_edge","edge":0,"parameter":0.5}});
+    let failed = send(&mut doc, "apply", json!([split, query, hide]));
+    assert!(!failed.ok && failed.results.is_empty() && failed.events.is_empty());
+    assert_eq!(check(&mut doc), painted);
+    let staged = run(&mut doc, "apply", json!([query, split, query]));
+    let changed = check(&mut doc);
+    assert_eq!(staged[0], painted);
+    assert_eq!(staged[2], changed);
+    assert_ne!(changed["definitions"], painted["definitions"]);
+    for (action, expected) in [
+        ("undo", &painted),
+        ("undo", &before),
+        ("redo", &painted),
+        ("redo", &changed),
+    ] {
+        run(&mut doc, action, json!([]));
+        assert_eq!(&check(&mut doc), expected);
+    }
+    let mut reopened = Document::from_fm(&doc.export_fm()).unwrap();
+    assert_eq!(check(&mut reopened), changed);
+}
+
+#[test]
+fn scoped_snap_and_attributes_share_one_original_graph_even_for_nonmanifold_edges() {
+    let mut doc = Document::default();
+    let target = json!({"ref":"mixed"});
+    let setup = json!([
+        {"op":"define_layer","name":"Line"},
+        {"op":"build_mesh","as":"mixed","mesh":{
+            "points":[[0,0,0],[2000,0,0],[0,300,0],[0,0,700],[0,-500,0],
+                      [4000,0,0],[4000,500,0]],
+            "edges":[[0,1],[5,6]],"faces":[[[0,1,2]],[[1,0,3]],[[0,1,4]]]},
+         "attributes":{"edges":[{"edge":0,"layer":"Line"},{"edge":1,"layer":"Line"}],
+                       "faces":[{"face":0,"hidden":true},{"face":2,"hidden":true}]}},
+        {"op":"snap_points","targets":[target],"points":[[1000,0,0]],"tolerance":0,"with_handles":true},
+        {"op":"adjacency","target":target,"elements":[{"kind":"edge","index":0},
+            {"kind":"face","index":0}],"with_attributes":true}
+    ]);
+    let data = run(&mut doc, "apply", setup);
+    let handle = &data[2]["targets"][0];
+    let hit = &data[2]["items"][0];
+    assert_eq!(hit["target"], 0);
+    assert_eq!(hit["edge"], 0);
+    assert_eq!(data[3]["handle"], *handle);
+    assert_eq!(data[3]["items"][0]["faces"], json!([0, 1, 2]));
+    assert_eq!(
+        data[3]["attributes"],
+        json!({
+            "edges":[{"edge":0,"layer":"Line"}],
+            "faces":[{"face":0,"hidden":true},{"face":2,"hidden":true}]
+        })
+    );
+    let target = json!({"id":hit["id"]});
+    let request = json!([{"op":"adjacency","target":target,"expected":handle,
+        "elements":[{"kind":"edge","index":1}],"with_attributes":true}]);
+    let bytes = doc.export_fm();
+    let mut reopened = Document::from_fm(&bytes).unwrap();
+    let read = run(&mut reopened, "query", request.clone());
+    assert_eq!(
+        read[0]["attributes"],
+        json!({"edges":[{"edge":1,"layer":"Line"}]})
+    );
+    assert_eq!(read, run(&mut doc, "query", request));
+    assert_eq!(doc.export_fm(), bytes);
+}
+
+#[test]
 fn oblique_and_boundary_cases_preserve_original_vertices_and_faces() {
     let mid = [500; 3];
     let planes = vec![

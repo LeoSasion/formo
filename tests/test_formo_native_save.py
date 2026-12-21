@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The native save grant belongs to the host, independently of model writes."""
 from contextlib import contextmanager
+from itertools import count
 import json
 import subprocess
 
@@ -15,12 +16,16 @@ def connect(*flags, **options):
     cli, _ = binaries()
     with subprocess.Popen([cli, "mcp", *flags], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           **options) as proc:
-        def rpc(name="formo_model", body=None, *, method="tools/call", req_id="1", notify=False):
+        sequence = count(1)
+
+        def rpc(name="formo_model", body=None, *, method="tools/call", req_id=..., notify=False):
             params = {"name": name} if method == "tools/call" else {}
             if body is not None:
                 params["arguments"] = body
             msg = {"jsonrpc": "2.0", "method": method, "params": params}
             if not notify:
+                if req_id is ...:
+                    req_id = str(next(sequence))
                 msg["id"] = req_id
             proc.stdin.write(json.dumps(msg).encode() + b"\n")
             proc.stdin.flush()
@@ -170,3 +175,119 @@ def test_read_barrier_never_saves_a_failed_or_previewed_edit(tmp_path):
         assert call("save_document", {"base": base})["saved"]
     opened = execute_cli([cli, "run", "--open", dest], recipe("query", [{"op": "list"}]))
     assert opened["results"][0]["items"] == []
+
+
+FM_LIMIT = 64 * 1024 * 1024
+
+
+def padded_fm(tmp_path, headroom=None):
+    cli, _ = binaries()
+    # A private pre-SDK record exercises the real quota without thousands of
+    # fixtures. Only known JSON strings are padded. No user document is read.
+    tiny, seed, source = [tmp_path / f"{s}.fm" for s in ("tiny", "seed", "source")]
+    paint = {"op": "set_material_color", "name": "砖", "rgb": [127, 113, 67]}
+    create = [*WALL, {"op": "define_material", "name": "砖", "rgb": [255, 0, 0]},
+              {"op": "paint", "target": {"ref": "wall"}, "material": "砖"}]
+    execute_cli([cli, "run", "--output", tiny], recipe("apply", create))
+    model = json.loads(tiny.read_bytes())
+    model["app_version"] = "0.6.3.2"
+    scene = model["scene"]
+    scene["dimension_style"] = {"decimals": 2, "units": "m", "font_size": 9,
+                                "color": [45, 55, 75], "norma": "iso", "base_step_mm": 8.0,
+                                "ends": "tick", "show_unit": True}
+    scene["plugin_data"] = {"legacy": "_PAD_"}
+    seed.write_text(json.dumps(model), encoding="utf8")
+    canonical = tmp_path / "proof.fm"
+    execute_cli([cli, "run", "--open", seed, "--output", canonical],
+                recipe("apply", [dict(paint, rgb=[255, 0, 0])]))
+    head, tail = canonical.read_bytes().split(b"_PAD_")
+    limit = FM_LIMIT - (headroom(canonical) if headroom else 0)
+    with source.open("xb") as out:
+        out.write(head)
+        remaining = limit - len(head) - len(tail)
+        while remaining:
+            remaining -= out.write(b"x" * min(remaining, 1024 * 1024))
+        out.write(tail)
+    assert source.stat().st_size == limit
+    return source, scene["groups"][0]["uid"], paint
+
+
+def test_native_encoded_file_limit_preserves_redo_and_existing_content(tmp_path):
+    from hashlib import sha256
+
+    cli, _ = binaries()
+    source, wall_id, paint = padded_fm(tmp_path)
+    dst = tmp_path / "saved.fm"
+
+    def digest(path):
+        h = sha256()
+        with path.open("rb") as f:
+            for data in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(data)
+        return h.digest()
+
+    original = digest(source)
+    result = subprocess.run([cli, "run", "--open", source, "--output", dst],
+                            input=json.dumps(recipe("apply", [paint])).encode(),
+                            capture_output=True, timeout=60)
+    assert result.returncode and not dst.exists()
+    assert json.loads(result.stdout)["error"]["code"] == "fm_size"
+    with connect("--open", source, "--allow-modeling", "--allow-save", "--output", dst) as call:
+        query = recipe("query", [{"op": "materials"}, {"op": "list"}])
+        initial = call(body=query)
+        shorter = {"op": "rename", "name": "A", "target": {"id": wall_id}}
+        made = call(body=recipe("apply", [shorter], initial["revision"]))
+        assert made["ok"]
+        undo = call(body=recipe("undo", base=made["revision"]))
+        before = call(body=query)
+        assert undo["ok"] and before["results"] == initial["results"]
+        for action in ("validate", "preview", "apply"):
+            failed = call(body=recipe(action, [paint], before["revision"]))
+            assert failed["error"]["code"] == "fm_size"
+            assert not failed["events"] and not failed["results"] and call(body=query) == before
+        redo = call(body=recipe("redo", base=before["revision"]))
+        assert redo["ok"] and call(body=query)["results"][1]["items"][0]["name"] == "A"
+        restored = call(body=recipe("undo", base=redo["revision"]))
+        saved = call("save_document", {"base": restored["revision"]})
+        assert saved["saved"] and saved["bytes"] == FM_LIMIT
+    assert digest(source) == digest(dst) == original
+    assert execute_cli([cli, "run", "--open", dst], query)["results"] == initial["results"]
+
+
+def test_native_preflight_charges_full_ids_for_children_anchors_and_record_links(tmp_path):
+    cli, _ = binaries()
+    ref = {"ref": "post"}
+    create = [
+        {"op": "box", "as": "post", "name": "AB", "size": [300, 400, 3000]},
+        {"op": "make_component", "target": ref},
+        {"op": "place_assembly", "name": "frame", "children": [
+            {"op": "instance", "target": ref, "name": "post instance", "origin": [2000, 0, 0]}]},
+        {"op": "add_dimension", "target": ref,
+         "binding": {"kind": "span", "axis": "z"}, "offset": [500, 0, 0]},
+        {"op": "set_document_data", "plugin": "test.capacity", "value": "preview:0",
+         "schema": {"to": {"version": 1, "objects": [ref]}}},
+    ]
+
+    def one_byte_short(seed):
+        full = tmp_path / "full.fm"
+        execute_cli([cli, "run", "--open", seed, "--output", full], recipe("apply", create))
+        return full.stat().st_size - seed.stat().st_size - 1
+
+    source, _, _ = padded_fm(tmp_path, one_byte_short)
+    dst = tmp_path / "result.fm"
+    with connect("--open", source, "--allow-modeling", "--allow-save", "--output", dst) as call:
+        before = call(body=recipe("query", [{"op": "list"}]))
+        for action in ("validate", "preview", "apply"):
+            reply = call(body=recipe(action, create, before["revision"]))
+            assert reply.get("error", {}).get("code") == "fm_size", reply
+            assert not reply["events"] and reply["revision"] == before["revision"]
+        # The literal preview:0 in user data must not be counted as an ID.
+        create[0]["name"] = "A"
+        for action in ("validate", "preview", "apply"):
+            reply = call(body=recipe(action, create, before["revision"]))
+            assert reply["ok"], reply
+            if action == "preview":
+                assert reply["results"][0]["object"]["id"] == "preview:0"
+        saved = call("save_document", {"base": reply["revision"]})
+        assert saved["saved"] and saved["bytes"] == FM_LIMIT
+    assert execute_cli([cli, "run", "--open", dst], recipe("query"))["ok"]

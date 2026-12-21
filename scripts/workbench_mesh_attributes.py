@@ -110,7 +110,7 @@ def _edge(index, layer, paint, names, materials):
     return row
 
 
-def _deferred(mesh, names, materials):
+def _deferred(mesh, names, materials, selection):
     src = mesh.__dict__["_deferred_source"]
     meta = src["meta"]
     table = meta.get("face_attrs", ())
@@ -124,11 +124,12 @@ def _deferred(mesh, names, materials):
     if (len(plan.edges) + plan.nfaces > LIMIT or len(ids) != plan.nfaces
             or len(plan.layer) != len(plan.edges)):
         return None
+    edge_ids, face_ids = selection if selection is not None else (None, None)
 
     # The saved sparse paint table uses unordered endpoints, not edge ordinals.
     # A skipped or duplicate entry cannot prove an unpainted edge.
     stamps = {}
-    for entry in painted:
+    for entry in plan.edge_paint(painted):
         if len(entry["a"]) != 3 or len(entry["b"]) != 3:
             return None
         key = edge_material_key(entry["a"], entry["b"])
@@ -138,7 +139,13 @@ def _deferred(mesh, names, materials):
     edges = []
     if stamps or plan.layer.count(None) != len(plan.layer):
         matched = set()
-        for i, layer in enumerate(plan.layer):
+        # Painted edges are keyed by endpoints. Validate every match even
+        # when Rust only needs a few rows. Never infer that an unmatched
+        # stamp means an undecorated edge.
+        selected = set(edge_ids) if edge_ids is not None and stamps else None
+        indices = range(len(plan.layer)) if stamps or edge_ids is None else edge_ids
+        for i in indices:
+            layer = plan.layer[i]
             paint = None
             if stamps:
                 a, b = plan.edges[i]
@@ -148,6 +155,8 @@ def _deferred(mesh, names, materials):
                     if key in matched:
                         return None
                     matched.add(key)
+            if selected is not None and i not in selected:
+                continue
             if paint is not None or layer is not None:
                 edges.append(_edge(i, layer, paint, names, materials))
         if len(matched) != len(stamps):
@@ -155,7 +164,10 @@ def _deferred(mesh, names, materials):
     if not table and (ids == -1).all():
         return {"edges": edges, "faces": []}
     faces, seen = [], {}
-    for i, k in enumerate(ids.tolist()):
+    if face_ids is not None and ids.size and (int(ids.min()) < -1 or int(ids.max()) >= len(table)):
+        return None
+    rows = enumerate(ids.tolist()) if face_ids is None else ((i, int(ids[i])) for i in face_ids)
+    for i, k in rows:
         if k == -1:
             continue
         if not 0 <= k < len(table):
@@ -167,18 +179,29 @@ def _deferred(mesh, names, materials):
     return {"edges": edges, "faces": faces}
 
 
-def read(mesh, names, materials):
+def read(mesh, names, materials, selection=None):
+    """Rust supplies sorted original ordinals after validating the queried neighborhood."""
     if type(mesh) is DeferredMesh:
         try:
-            return _deferred(mesh, names, materials)
+            return _deferred(mesh, names, materials, selection)
         except (KeyError, IndexError, ValueError, TypeError, OverflowError, AttributeError):
             return None
     if len(mesh.edges) + len(mesh.faces) > LIMIT:
         return None
+    if selection is None:
+        edge_rows = enumerate(mesh.edges)
+        face_rows = enumerate(mesh.faces)
+    else:
+        edge_ids, face_ids = selection
+        if ((edge_ids and edge_ids[-1] >= len(mesh.edges))
+                or (face_ids and face_ids[-1] >= len(mesh.faces))):
+            return None
+        edge_rows = ((i, mesh.edges[i]) for i in edge_ids)
+        face_rows = ((i, mesh.faces[i]) for i in face_ids)
     edges = [_edge(i, edge.layer, edge.material, names, materials)
-             for i, edge in enumerate(mesh.edges) if edge.layer is not None or edge.material is not None]
+             for i, edge in edge_rows if edge.layer is not None or edge.material is not None]
     faces = []
-    for i, face in enumerate(mesh.faces):
+    for i, face in face_rows:
         if face.attrs or face.interior or not isinstance(face.attrs, dict):
             row = _face(face.attrs, names, materials)
             if face.interior:
@@ -192,7 +215,7 @@ def install(mesh, attributes, paint):
     import numpy as np
 
     meta = mesh["meta"]
-    layers_by_name, painted = {}, []
+    layers_by_name, painted, paint_rows = {}, [], []
     for row in attributes.get("edges", ()):
         i = row["edge"]
         if "layer" in row:
@@ -201,12 +224,14 @@ def install(mesh, attributes, paint):
             mesh["layers"][i] = layers_by_name.setdefault(row["layer"], len(layers_by_name))
         if "material" in row:
             a, b = mesh["edges"][i]
+            paint_rows.append(i)
             painted.append({"a": mesh["pos"][a].tolist(), "b": mesh["pos"][b].tolist(),
                             "material": paint(row["material"])})
     if layers_by_name:
         meta["edge_layers"] = list(layers_by_name)
     if painted:
         meta["edge_materials"] = painted
+        mesh["paint_rows"] = np.asarray(paint_rows, dtype=np.int64)
 
     table, indices = [], {}
     for row in attributes.get("faces", ()):

@@ -6,6 +6,60 @@ use formo_api::{EdgeAttributes, FaceAttributes, Failure, MeshAttributes, DEFAULT
 
 pub(super) const BUDGET: usize = 2 * 1024 * 1024;
 
+/// Validated graph ordinals, in the same order as the sparse attribute tables.
+/// An absent selection is a full read. Iterating an empty selection reads no rows.
+pub(super) struct Selection {
+    pub edges: Vec<usize>,
+    pub faces: Vec<usize>,
+}
+
+impl Selection {
+    pub(super) fn neighborhood(items: &[formo_api::Neighborhood]) -> Self {
+        use formo_api::ElementKind::*;
+        let (mut edges, mut faces) = (Vec::new(), Vec::new());
+        for row in items {
+            match row.source.kind {
+                Edge => edges.push(row.source.index),
+                Face => faces.push(row.source.index),
+                Vertex => (),
+            }
+            edges.extend_from_slice(&row.edges);
+            faces.extend_from_slice(&row.faces);
+        }
+        for list in [&mut edges, &mut faces] {
+            list.sort_unstable();
+            list.dedup();
+        }
+        Self { edges, faces }
+    }
+}
+
+/// Staged and committed meshes use the same sorted sparse tables. A local
+/// read must not clone every string and texture mapping in the definition.
+pub(super) fn project(table: Option<&MeshAttributes>, scope: Option<&Selection>) -> MeshAttributes {
+    let Some(table) = table else {
+        return MeshAttributes::default();
+    };
+    let Some(scope) = scope else {
+        return table.clone();
+    };
+    fn rows<T: Clone>(indices: &[usize], table: &[T], key: impl Fn(&T) -> usize) -> Vec<T> {
+        indices
+            .iter()
+            .filter_map(|i| {
+                table
+                    .binary_search_by_key(i, &key)
+                    .ok()
+                    .map(|j| table[j].clone())
+            })
+            .collect()
+    }
+    MeshAttributes {
+        edges: rows(&scope.edges, &table.edges, |e| e.edge),
+        faces: rows(&scope.faces, &table.faces, |f| f.face),
+    }
+}
+
 /// Record assignment changes separately from changes to the palette or layer table.
 /// Compare sparse keys without copying names or expanding shared placements.
 #[derive(Default, Debug, Clone, Copy)]
@@ -59,6 +113,14 @@ impl Topics {
         self.materials |= other.materials;
         self.layers |= other.layers;
     }
+}
+
+pub(super) fn assigned_layers(table: &MeshAttributes) -> impl Iterator<Item = &str> {
+    table
+        .edges
+        .iter()
+        .filter_map(|e| e.layer.as_deref())
+        .chain(table.faces.iter().filter_map(|f| f.layer.as_deref()))
 }
 
 pub(super) fn uses_default_layer(table: &MeshAttributes, rows: usize) -> bool {
@@ -235,16 +297,19 @@ pub(super) fn merge(
             "Match the two faces and clear any seam properties before merging.",
         );
     }
-    attrs.faces.retain(|f| f.face != other);
-    for f in &mut attrs.faces {
-        if f.face > other {
+    remove_face(attrs, other);
+    Ok(())
+}
+
+/// Shift the remaining rows together with their faces.
+pub(super) fn remove_face(attrs: &mut MeshAttributes, index: usize) {
+    attrs.faces.retain_mut(|f| {
+        if f.face == index {
+            return false;
+        }
+        if f.face > index {
             f.face -= 1;
         }
-    }
-    for e in &mut attrs.edges {
-        if e.edge > edge {
-            e.edge -= 1;
-        }
-    }
-    Ok(())
+        true
+    });
 }

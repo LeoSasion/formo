@@ -5,8 +5,9 @@
 struct ContourOwner {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    @location(1) surface: vec3<f32>,
+    @location(1) surface: vec2<f32>,
     @location(2) @interpolate(flat) owner: u32,
+    @location(3) @interpolate(flat) side: f32,
 };
 
 fn contour_owner(vertex: Vertex, instance: u32) -> ContourOwner {
@@ -23,7 +24,7 @@ fn contour_owner(vertex: Vertex, instance: u32) -> ContourOwner {
     }
     let clip = face_clip(preview_clip(camera.transform, p), (vertex.face_flags & 2u) != 0u, owner != 0u);
     return ContourOwner(clip, vertex.uv,
-        vec3<f32>(vertex.side, vertex.opacity, p.shading), owner);
+        vec2<f32>(vertex.opacity, p.shading), owner, vertex.side);
 }
 
 @vertex fn vs_contour_owner(vertex: Vertex, @builtin(instance_index) instance: u32) -> ContourOwner {
@@ -51,9 +52,9 @@ fn owner_color(owner: u32) -> vec4<f32> {
 
 @fragment fn fs_contour_owner(fragment: ContourOwner,
                               @builtin(front_facing) facing: bool) -> @location(0) vec4<f32> {
-    let front = facing != (fragment.surface.z < 0.0);
-    let side = fragment.surface.x;
-    let material_alpha = fragment.surface.y * textureSample(surface_texture, surface_sampler, fragment.uv).a;
+    let front = facing != (fragment.surface.y < 0.0);
+    let side = fragment.side;
+    let material_alpha = fragment.surface.x * textureSample(surface_texture, surface_sampler, fragment.uv).a;
     if (side == 2.0 && !front) || (side == 3.0 && front) ||
        (camera.flags.w > 0.5 && (front || side >= 0.5) && material_alpha < 0.004) {
         discard;

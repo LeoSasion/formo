@@ -4,18 +4,165 @@
 use super::{
     analysis::intact,
     fail,
-    geometry::{coordinate, WireMesh},
+    geometry::{coordinate, Mesh, WireMesh},
     Result,
 };
 use crate::{
     planar::{self, XY},
     weld_cell::welds,
 };
-use std::borrow::Cow;
+use formo_api::FaceAttributes;
+use std::{borrow::Cow, sync::Arc};
 
 pub(super) const MAX_CORNERS: usize = 512;
 pub(super) const MAX_HOLES: usize = 32;
 const EPS: f64 = 1e-12;
+
+/// A live host may store vertices in an order different from its edge stream.
+/// Only measured profiles need the host-to-first-use permutation.
+pub(super) struct Input {
+    pub mesh: Mesh,
+    pub vertices: Option<Vec<u16>>,
+}
+
+/// Both prism builders retain the flat point array as their bottom half. The
+/// directed edge streams, however, can differ on both sides of an extrusion.
+/// Compose host -> first use -> local index -> first use without matching by
+/// position. The equality check verifies the construction, never selects a point.
+pub(super) fn extrude(
+    mesh: &mut Mesh,
+    height: f64,
+    reverse: bool,
+    compact: bool,
+    transfer: Option<&mut Arc<Vec<u16>>>,
+    bytes: &mut usize,
+) -> Result<super::attributes::Topics> {
+    use super::attributes::{charge, check, Topics};
+    let before = (transfer.is_some() || mesh.attributes().is_some()).then(|| mesh.clone());
+    if compact {
+        *mesh = mesh.existing_profile(before.is_some());
+    }
+    mesh.extrude(height)?;
+    let Some(before) = before else {
+        return Ok(Topics::default());
+    };
+    let flat = before.wire();
+    let raised = mesh.wire();
+    let n = flat.points.len();
+    let invalid =
+        || formo_api::Failure::new("protected_mesh", "Cannot verify the profile base vertices.");
+    if n > MAX_CORNERS
+        || raised.points.len() != n * 2
+        || raised.points[..n]
+            .iter()
+            .zip(&flat.points)
+            .any(|(a, b)| a.map(f64::to_bits) != b.map(f64::to_bits))
+    {
+        return Err(invalid());
+    }
+    if let Some(map) = transfer {
+        if map.len() != n {
+            return Err(invalid());
+        }
+        let incoming = first_use(&flat).ok_or_else(invalid)?;
+        let outgoing = first_use(&raised).ok_or_else(invalid)?;
+        let mut ranks = vec![0; n * 2];
+        for (ordinal, point) in outgoing.into_iter().enumerate() {
+            ranks[point] = ordinal as u16;
+        }
+        for idx in Arc::make_mut(map) {
+            let local = *incoming.get(usize::from(*idx)).ok_or_else(invalid)?;
+            *idx = ranks[local];
+        }
+    }
+    let Some(table) = before.attributes() else {
+        return Ok(Topics::default());
+    };
+    let next = raised_attributes(table, &flat, &raised, reverse)?;
+    charge(bytes, check(&next, raised.edges.len(), raised.faces.len())?)?;
+    let topics = Topics::between(Some(table), &next);
+    mesh.set_attributes(next);
+    Ok(topics)
+}
+
+/// Transfer sparse stamps from one verified profile to its prism. The
+/// cuboid template numbers its caps and edges differently from WireMesh::prism.
+fn raised_attributes(
+    table: &formo_api::MeshAttributes,
+    flat: &WireMesh,
+    raised: &WireMesh,
+    reverse: bool,
+) -> Result<formo_api::MeshAttributes> {
+    use super::explicit::pair;
+    use formo_api::MeshAttributes;
+    let n = flat.points.len();
+    let mut result = MeshAttributes::default();
+    if !table.edges.is_empty() {
+        // The unchanged base vertices have already been proved by index.
+        // Do not copy a stroke to a new edge on the top or the side.
+        let base: std::collections::HashMap<_, _> = raised
+            .edges
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e[0] < n && e[1] < n)
+            .map(|(i, &e)| (pair(e), i))
+            .collect();
+        for row in &table.edges {
+            let key = pair(flat.edges[row.edge]);
+            let Some(&edge) = base.get(&key) else {
+                return fail("protected_mesh", "Cannot locate the original painted edge.");
+            };
+            let mut next = row.clone();
+            next.edge = edge;
+            result.edges.push(next);
+        }
+        result.edges.sort_unstable_by_key(|row| row.edge);
+    }
+    if let Some(original) = table.faces.first() {
+        for (face, ring) in raised.faces.iter().enumerate() {
+            let bottom = ring.iter().all(|&i| i < n);
+            if bottom || ring.iter().all(|&i| i >= n) {
+                let mut next = original.clone();
+                next.face = face;
+                if bottom && !reverse {
+                    flip_base_paint(&mut next);
+                }
+                result.faces.push(next);
+            } else if let Some(side) = wall_paint(original, face) {
+                result.faces.push(side);
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// Turning the base outward trades independently painted sides. A single
+/// front paint or a mirrored back follows the front.
+pub(super) fn flip_base_paint(base: &mut FaceAttributes) {
+    if base.back_material.is_some() {
+        std::mem::swap(&mut base.material, &mut base.back_material);
+    }
+}
+
+pub(super) fn wall_paint(source: &FaceAttributes, face: usize) -> Option<FaceAttributes> {
+    Some(FaceAttributes {
+        face,
+        material: Some(source.material.clone()?),
+        ..Default::default()
+    })
+}
+
+pub(super) fn first_use(wire: &WireMesh) -> Option<Vec<usize>> {
+    let uses: Vec<_> = wire.edges.iter().flatten().map(|&i| i as i64).collect();
+    let n = wire.points.len();
+    let (first, _) = crate::index_order::first_rows(&uses, Some(n)).ok()?;
+    (first.len() == n).then(|| {
+        first
+            .into_iter()
+            .map(|i| uses[i as usize] as usize)
+            .collect()
+    })
+}
 
 fn twice_area([x, y]: XY, b: XY, c: XY) -> f64 {
     (b[0] - x) * (c[1] - y) - (b[1] - y) * (c[0] - x)
@@ -200,6 +347,7 @@ pub(super) fn build(
         cylinder: None,
         edge_roles: Vec::new(),
         explicit: None,
+        projections: Default::default(),
     })
 }
 
@@ -293,57 +441,75 @@ pub(super) fn recover_xy(points: &[[f64; 3]], rings: &[&[u32]]) -> Option<Vec<[u
     triangulate(points, rings, net.copysign(outer), true)
 }
 
-/// Fill a set of disjoint cycles without rebuilding the user's edges.
-/// trace_plan preserves each seed; build validates intersections, containment,
-/// winding, holes and the triangulation. Match by exact stored coordinates.
-pub(super) fn fill(source: &WireMesh) -> Result<WireMesh> {
-    if !source.faces.is_empty() || source.points.iter().any(|p| p[2] != 0.) {
-        return fail(
-            "not_wire",
-            "Choose an undecorated wire group in its local XY plane.",
-        );
-    }
-    if source.edges.len() > MAX_CORNERS || source.points.len() > MAX_CORNERS {
+/// Identify one outside boundary and any enclosed loops without renumbering
+/// the source graph. Both profile builders validate the actual containment.
+pub(super) fn traced_rings(
+    points: &[[f64; 3]],
+    edges: &[[usize; 2]],
+    xy: bool,
+) -> Result<Vec<Vec<usize>>> {
+    if edges.len() > MAX_CORNERS || points.len() > MAX_CORNERS {
         return fail("limit", "Fill at most 512 corners and 32 holes.");
     }
-    let edges: Vec<_> = source
-        .edges
-        .iter()
-        .map(|pair| pair.map(|i| i as i64))
-        .collect();
-    let mut rings: Vec<Vec<XY>> = crate::contours::trace_plan(&edges)
+    let ends: Vec<_> = edges.iter().map(|pair| pair.map(|i| i as i64)).collect();
+    let mut rings: Vec<Vec<_>> = crate::contours::trace_plan(&ends)
         .into_iter()
-        .map(|ring| {
-            ring.into_iter()
-                .map(|i| {
-                    let [x, y, _] = source.points[i as usize];
-                    [x, y]
-                })
-                .collect()
-        })
+        .map(|ring| ring.into_iter().map(|i| i as usize).collect())
         .collect();
-    if rings.is_empty() {
+    if rings.is_empty() || points.len() != edges.len() {
         return fail(
             "open_wire",
             "Every vertex must connect exactly two distinct edges.",
         );
     }
-    // A valid outer ring encloses every hole, even if it was drawn last.
-    let area = |r: &Vec<XY>| {
-        r.windows(2)
-            .map(|p| twice_area(r[0], p[0], p[1]))
-            .sum::<f64>()
-            .abs()
+    // The first loop may be a hole. Use one common projection for every
+    // area. A non-coplanar set cannot pass the final explicit face builder.
+    let axis = if xy {
+        2
+    } else {
+        super::explicit::plane(points, &rings[0])?.2
     };
-    let outer = rings
+    let p = |v| super::explicit::project(points[v], axis);
+    let area = |r: &[usize]| {
+        r[1..]
+            .windows(2)
+            .map(|ab| twice_area(p(r[0]), p(ab[0]), p(ab[1])))
+            .sum::<f64>()
+    };
+    let (outer, signed) = rings
         .iter()
         .enumerate()
         .map(|(i, r)| (i, area(r)))
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .unwrap()
-        .0;
+        .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+        .unwrap();
     let shell = rings.remove(outer);
-    let mut mesh = build(shell, rings, 1.)?;
+    if !xy {
+        for ring in &mut rings {
+            if area(ring).signum() == signed.signum() {
+                ring[1..].reverse();
+            }
+        }
+    }
+    rings.insert(0, shell);
+    Ok(rings)
+}
+
+pub(super) fn fill(source: &WireMesh) -> Result<WireMesh> {
+    if !source.faces.is_empty() || source.points.iter().any(|p| p[2] != 0.) {
+        return fail("not_wire", "Choose a wire group in its local XY plane.");
+    }
+    let mut rings = traced_rings(&source.points, &source.edges, true)?
+        .into_iter()
+        .map(|ring| {
+            ring.into_iter()
+                .map(|i| {
+                    let [x, y, _] = source.points[i];
+                    [x, y]
+                })
+                .collect()
+        });
+    let shell = rings.next().expect("nonempty wire");
+    let mut mesh = build(shell, rings.collect(), 1.)?;
     use super::linework::key;
     let ids: std::collections::HashMap<_, _> = mesh
         .points
@@ -357,6 +523,11 @@ pub(super) fn fill(source: &WireMesh) -> Result<WireMesh> {
         .map(|&p| ids.get(&key(p)).copied())
         .collect::<Option<_>>()
         .ok_or_else(|| formo_api::Failure::new("geometry", "Missing original boundary vertex."))?;
+    // The XY construction cannot carry the sign of the original plane
+    // coordinate. The bijection above has proven every corresponding corner.
+    for (&i, p) in remap.iter().zip(&source.points) {
+        mesh.points[i][2] = p[2];
+    }
     mesh.edges = Cow::Owned(
         source
             .edges

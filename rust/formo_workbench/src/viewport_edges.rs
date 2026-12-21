@@ -10,6 +10,7 @@ const SOFT: u32 = 2;
 const OUTSIDE: u32 = 4;
 const START: u32 = 8;
 const END: u32 = 16;
+const PAINT: u32 = 32;
 
 fn regular_edges(display: DisplayOptions) -> bool {
     display.edges
@@ -36,6 +37,12 @@ impl ModelEdge {
     pub(super) fn new(edge: &Edge, object: f32) -> Self {
         let [start, end] = edge.caps.unwrap_or([true; 2]);
         let flag = |value, mask| if value { mask } else { 0 };
+        // Only outside geometry uses the fade byte. Reuse the high three
+        // bytes for paint on in-scope model edges and their endpoint markers.
+        let color = match edge.material_color {
+            Some([r, g, b]) if !edge.outside => PAINT | u32::from_le_bytes([0, r, g, b]),
+            _ => u32::from(edge.outside_fade.unwrap_or(191)) << 8,
+        };
         Self {
             points: edge.points,
             normals: edge.normals,
@@ -45,7 +52,7 @@ impl ModelEdge {
                 | flag(edge.outside, OUTSIDE)
                 | flag(start, START)
                 | flag(end, END)
-                | (u32::from(edge.outside_fade.unwrap_or(191)) << 8),
+                | color,
         }
     }
 }
@@ -459,6 +466,79 @@ fn projects_to_stroke(mut a: Vec4, mut b: Vec4) -> bool {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edge_material_uses_spare_bits_and_cannot_consume_outside_fade() {
+        let mut edge = Edge {
+            material_color: Some([0x01, 0x80, 0xfd]),
+            outside_fade: Some(42),
+            caps: Some([false, true]),
+            soft: true,
+            ..Default::default()
+        };
+        let packed = ModelEdge::new(&edge, 1.0);
+        assert_eq!(packed.flags, 0xfd80_0100 | PAINT | SOFT | END);
+        edge.outside = true;
+        let faded = ModelEdge::new(&edge, 1.0);
+        assert_eq!(faded.flags, (42 << 8) | OUTSIDE | SOFT | END);
+    }
+
+    #[test]
+    #[ignore = "requires an exclusive WGPU adapter"]
+    fn painted_model_edges_obey_visibility_softness_and_selection() {
+        let adapter =
+            pollster::block_on(wgpu::Instance::default().request_adapter(&Default::default()))
+                .unwrap();
+        eprintln!("FORMO_PAINT_ADAPTER {:?}", adapter.get_info());
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let mut capture = CaptureTarget::new(device, queue);
+        let pose = HomeCamera {
+            target: [0.; 3],
+            distance: 6.,
+            yaw: -std::f32::consts::FRAC_PI_2,
+            pitch: 0.,
+            fov_deg: 37.,
+            perspective: false,
+            roll_deg: 0.,
+            frame_aspect: None,
+            lens: Default::default(),
+        };
+        let mut draw = |material_color, soft, edges, selected| {
+            let edge = Edge {
+                points: [[-1.5, 0., 0.], [1.5, 0., 0.]],
+                object: Some("wall".into()),
+                normals: [[0., -1., 0.]; 2],
+                material_color,
+                soft,
+                ..Default::default()
+            };
+            let mut source = CaptureSource::saved(
+                RenderScene { edges: vec![edge], ..Default::default() },
+                pose,
+                DisplayOptions { grid: false, edges, ..Default::default() },
+            );
+            capture.selected_owner = if selected { source.test_geometry().ids["wall"] } else { 0. };
+            let (tx, rx) = std::sync::mpsc::channel();
+            capture.render(&source, [192, 144], [192, 144], true, move |frame| {
+                tx.send(frame).unwrap();
+            });
+            rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap().rgba
+        };
+        let red = Some([255, 0, 0]);
+        let painted = draw(red, false, true, false);
+        let selected = draw(red, false, true, true);
+        let hidden = draw(red, false, false, false);
+        let red_pixels = painted.as_chunks::<4>().0.iter()
+            .filter(|p| p[0] > 100 && p[1] < 10 && p[2] < 10 && p[3] > 0).count();
+        assert!(red_pixels > 30, "red pixels: {red_pixels}");
+        assert_ne!(painted, selected);
+        assert_ne!(painted, hidden);
+        assert_eq!(selected, draw(None, false, true, true));
+        assert_eq!(hidden, draw(None, false, false, false));
+        assert_eq!(hidden, draw(red, true, true, false));
+        eprintln!("FORMO_PAINT_CAPTURE red_pixels={red_pixels}");
+    }
 
     #[test]
     fn equal_strokes_require_linux_vulkan_llvmpipe() {

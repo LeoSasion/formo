@@ -12,6 +12,15 @@ use std::{
 
 pub type Point = [f64; 3];
 
+/// One quad for each directed boundary segment, including hole walls.
+/// Both editable prisms and local face pulls use this winding convention.
+pub(super) fn swept_walls<'a>(
+    ring: &'a [usize],
+    top: impl Fn(usize) -> usize + 'a,
+) -> impl Iterator<Item = [usize; 4]> + 'a {
+    super::explicit::boundary(ring).map(move |[a, b]| [a, b, top(b), top(a)])
+}
+
 /// Scale before normalizing so tiny and very large finite directions work.
 pub(super) fn direction(value: Point) -> Option<Vec3> {
     let largest = value.iter().map(|v| v.abs()).fold(0., f64::max);
@@ -20,7 +29,12 @@ pub(super) fn direction(value: Point) -> Option<Vec3> {
 }
 
 mod orientation;
+mod prism;
+mod scaling;
 pub(super) use orientation::Orientation;
+pub(super) use prism::orthogonal_profile;
+mod bounds;
+pub(super) use bounds::{placed, projects_accurately, Extent, DISPLAY_TOLERANCE_M};
 
 /// Small immutable parametric primitives keep snapshots and history cheap.
 /// The only tessellation is the one used by diagnostics and the file/host boundary.
@@ -28,6 +42,15 @@ pub(super) use orientation::Orientation;
 pub struct Mesh {
     size: Point,
     wire_mesh: Option<Arc<WireMesh>>,
+    // Geometry projections key on the immutable wire, not the current
+    // paint, visibility or edit trail. Never clone all faces to change a row.
+    edits: Option<Arc<ElementData>>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ElementData {
+    attributes: Option<Arc<formo_api::MeshAttributes>>,
+    history: Option<Arc<Vec<formo_api::TopologyChange>>>,
 }
 
 /// Saved as an advisory source in the existing group extension dictionary.
@@ -61,6 +84,8 @@ pub(super) struct WireMesh {
     pub edge_roles: Vec<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub explicit: Option<Box<super::explicit::Graph>>,
+    #[serde(skip)]
+    pub projections: bounds::Projections,
 }
 
 impl Cylinder {
@@ -142,9 +167,9 @@ impl WireMesh {
         faces.push(bottom(&outer));
         faces.push(top(&outer));
         for ring in std::iter::once(&outer).chain(&inner) {
-            for (&i, &j) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                faces.push(vec![i, j, j + n, i + n]);
-                edges.extend([[i, j], [i + n, j + n], [i, i + n]]);
+            for wall @ [i, j, top_j, top_i] in swept_walls(ring, |v| v + n) {
+                faces.push(Vec::from(wall));
+                edges.extend([[i, j], [top_i, top_j], [i, top_i]]);
                 if cylinder.is_some() {
                     edge_roles.extend([1, 2, 0]);
                 }
@@ -167,6 +192,7 @@ impl WireMesh {
             holes,
             edge_roles,
             explicit: None,
+            projections: Default::default(),
             pieces,
         }
     }
@@ -223,11 +249,40 @@ pub fn point(p: Point) -> Result<Point> {
     Ok([coordinate(p[0])?, coordinate(p[1])?, coordinate(p[2])?])
 }
 
+/// Can a requested coordinate (metres) survive storing both the translation
+/// and local coordinate, then projecting their sum? Use half the weld spacing
+/// so two independently placed endpoints cannot drift by more than 0.1 mm.
+pub fn placement_fits(origin: f64, offset: f64) -> bool {
+    let (Ok(base), Ok(local)) = (coordinate(origin), coordinate(offset)) else {
+        return false;
+    };
+    let within = |error: f64| error.abs() < DISPLAY_TOLERANCE_M;
+    within(base - origin)
+        && within(local - offset)
+        && coordinate(base + local).is_ok_and(|world| within(world - (origin + offset)))
+}
+
+/// Keep the specified location, including displacement along its own edge.
+/// Two independently stored endpoints share a 0.1 mm weld tolerance.
+pub(super) fn precise_point(p: Point, message: &'static str) -> Result<Point> {
+    let stored = point(p)?;
+    if stored.iter().zip(p).any(|(a, b)| (a - b).abs() >= 0.00005) {
+        return fail("precision", message);
+    }
+    Ok(stored)
+}
+
 fn length(value: f64) -> Result<f64> {
     let stored = coordinate(value)?;
     // The mesh welds vertices at 0.1 mm. A collapsed side cannot round trip.
     if stored <= 1e-4 {
         return fail("size", "Each side must exceed the 0.1 mm weld tolerance.");
+    }
+    if (value - stored).abs() >= DISPLAY_TOLERANCE_M {
+        return fail(
+            "precision",
+            "The requested length loses precision at file storage.",
+        );
     }
     Ok(stored)
 }
@@ -237,14 +292,49 @@ impl Mesh {
         Ok(Self {
             size: [length(x)?, length(y)?, 0.],
             wire_mesh: None,
+            edits: None,
         })
+    }
+
+    /// Check the whole profile after local storage, placement and projection.
+    /// Looking at the diagonal alone can hide cancellation at the other corners.
+    pub(super) fn verify_profile(
+        &self,
+        origin: Point,
+        size: [f64; 2],
+        orientation: Orientation,
+    ) -> Result<()> {
+        let saved_origin = point(origin)?;
+        for [a, b] in [[0., 0.], [1., 0.], [1., 1.], [0., 1.]] {
+            let requested = orientation.apply([a * size[0], b * size[1], 0.]);
+            let actual = orientation.apply([a * self.size[0], b * self.size[1], 0.]);
+            for i in 0..3 {
+                let shown = coordinate(saved_origin[i] + actual[i])?;
+                if (shown - (origin[i] + requested[i])).abs() >= DISPLAY_TOLERANCE_M {
+                    return fail(
+                        "precision",
+                        "A profile corner loses precision in this plane.",
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn cuboid(x: f64, y: f64, z: f64) -> Result<Self> {
         Ok(Self {
             size: [length(x)?, length(y)?, length(z)?],
             wire_mesh: None,
+            edits: None,
         })
+    }
+
+    pub(super) fn from_graph(wire: WireMesh) -> Self {
+        Self {
+            size: [0.; 3],
+            wire_mesh: Some(Arc::new(wire)),
+            edits: None,
+        }
     }
 
     pub fn linework(
@@ -252,11 +342,7 @@ impl Mesh {
         edges: Option<Vec<[usize; 2]>>,
         scale: f64,
     ) -> Result<Self> {
-        let wire = super::linework::build(points, edges, scale)?;
-        Ok(Self {
-            size: [0.; 3],
-            wire_mesh: Some(Arc::new(wire)),
-        })
+        super::linework::build(points, edges, scale).map(Self::from_graph)
     }
 
     pub(super) fn explicit(
@@ -264,26 +350,19 @@ impl Mesh {
         scale: f64,
         ids: &mut Vec<u16>,
     ) -> Result<Self> {
-        let wire = super::explicit::build(input, scale, ids)?;
-        Ok(Self {
-            size: [0.; 3],
-            wire_mesh: Some(Arc::new(wire)),
-        })
+        super::explicit::build(input, scale, ids).map(Self::from_graph)
     }
 
     pub(super) fn attributes(&self) -> Option<&formo_api::MeshAttributes> {
-        self.wire_mesh
-            .as_ref()?
-            .explicit
-            .as_ref()?
-            .attributes
-            .as_deref()
+        self.edits.as_ref()?.attributes.as_deref()
+    }
+
+    fn edit_data(&mut self) -> &mut ElementData {
+        Arc::make_mut(self.edits.get_or_insert_with(Arc::default))
     }
 
     pub(super) fn set_attributes(&mut self, attributes: formo_api::MeshAttributes) {
-        let wire = Arc::make_mut(self.wire_mesh.as_mut().expect("explicit mesh"));
-        wire.explicit.as_mut().expect("explicit graph").attributes =
-            (!attributes.is_empty()).then(|| Box::new(attributes));
+        self.edit_data().attributes = (!attributes.is_empty()).then(|| Arc::new(attributes));
     }
 
     pub(super) fn is_explicit(&self) -> bool {
@@ -293,12 +372,17 @@ impl Mesh {
     }
 
     pub(super) fn history(&self) -> Option<&Arc<Vec<formo_api::TopologyChange>>> {
-        Some(&self.wire_mesh.as_ref()?.explicit.as_ref()?.history)
+        self.edits.as_ref()?.history.as_ref()
     }
 
     pub(super) fn attach_history(&mut self, history: Arc<Vec<formo_api::TopologyChange>>) {
-        let wire = Arc::make_mut(self.wire_mesh.as_mut().expect("explicit mesh"));
-        wire.explicit.as_mut().expect("explicit graph").history = history;
+        if !history.is_empty() || self.history().is_some() {
+            assert!(
+                self.is_explicit(),
+                "only explicit graphs carry edit history"
+            );
+            self.edit_data().history = (!history.is_empty()).then_some(history);
+        }
     }
 
     /// Mixed graphs keep a count of edges outside all face loops.
@@ -313,11 +397,24 @@ impl Mesh {
     }
 
     pub fn polygon(vertices: Vec<[f64; 2]>, holes: Vec<Vec<[f64; 2]>>, scale: f64) -> Result<Self> {
-        let wire = super::profile::build(vertices, holes, scale)?;
-        Ok(Self {
-            size: [0.; 3],
-            wire_mesh: Some(Arc::new(wire)),
-        })
+        super::profile::build(vertices, holes, scale).map(Self::from_graph)
+    }
+
+    /// Reconstruct a stored, ordered XY face. Its plane is zero, but the
+    /// original sign at each corner participates in FM endpoint identity.
+    pub(super) fn stored_profile(
+        outer: Vec<[f64; 2]>,
+        holes: Vec<Vec<[f64; 2]>>,
+        negative_z: impl IntoIterator<Item = usize>,
+    ) -> Result<Self> {
+        let mut wire = super::profile::build(outer, holes, 1.)?;
+        for i in negative_z {
+            let Some(p) = wire.points.get_mut(i) else {
+                return fail("geometry", "Invalid stored profile corner.");
+            };
+            p[2] = -0.;
+        }
+        Ok(Self::from_graph(wire))
     }
 
     pub fn cylinder(radius: f64, height: f64, segments: u32) -> Result<Self> {
@@ -343,6 +440,7 @@ impl Mesh {
         Ok(Self {
             size: [radius, radius, height],
             wire_mesh: Some(Arc::new(c.wire())),
+            edits: None,
         })
     }
 
@@ -390,13 +488,22 @@ impl Mesh {
 
     // A canonical rectangle and a four-point polygon can encode the same
     // face. Resolve this ambiguity identically after an FM or live read.
-    pub(super) fn existing_profile(&self) -> Self {
+    pub(super) fn existing_profile(&self, measured: bool) -> Self {
+        if !self.is_profile() {
+            return self.clone();
+        }
         if let Some(wire) = self.wire_mesh.as_ref() {
             if let [[0., 0., 0.], [x, 0., 0.], [u, y, 0.], [0., v, 0.]] = wire.points.as_slice() {
-                if x == u && y == v && *x > 0. && *y > 0. {
+                if x == u
+                    && y == v
+                    && *x > 0.
+                    && *y > 0.
+                    && (!measured || wire.points.iter().flatten().all(|v| v.is_sign_positive()))
+                {
                     return Self {
                         size: [*x, *y, 0.],
                         wire_mesh: None,
+                        edits: self.edits.clone(),
                     };
                 }
             }
@@ -434,6 +541,7 @@ impl Mesh {
         }
         if let Some(mesh) = self.wire_mesh.as_mut() {
             let wire = Arc::make_mut(mesh);
+            wire.projections = Default::default();
             let start = wire.points.len() / 2;
             for point in &mut wire.points[start..] {
                 point[2] = height;
@@ -549,10 +657,17 @@ impl Mesh {
                 Self {
                     size: [1., 1., z],
                     wire_mesh: None,
+                    edits: None,
                 }
                 .surface(&mut std::collections::HashMap::new()),
             )
         })
+    }
+
+    pub(super) fn shared_wire(&self) -> Arc<WireMesh> {
+        self.wire_mesh
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.wire().into_owned()))
     }
 
     pub(super) fn wire(&self) -> Cow<'_, WireMesh> {
@@ -572,6 +687,7 @@ impl Mesh {
             cylinder: None,
             edge_roles: Vec::new(),
             explicit: None,
+            projections: Default::default(),
             holes: Vec::new(),
             pieces: Vec::new(),
         })
@@ -621,45 +737,13 @@ pub(super) fn accumulate(total: &mut Measurement, row: Measurement) -> Result<()
     Ok(())
 }
 
-pub(super) fn placed(
-    mut geometry: Measurement,
-    translation: Point,
-    orientation: Orientation,
-) -> Result<Measurement> {
-    if orientation != Orientation::default() {
-        let [lo, hi] = geometry.bounds;
-        if (0..3).any(|axis| lo[axis] > hi[axis]) {
-            return fail("precision", "Invalid placement bounds.");
-        }
-        let [mut min, mut max] = geometry.bounds.map(|p| orientation.apply(p));
-        // For a signed permutation the two opposite corners are still
-        // extrema even for a non-rectangular leaf.
-        for i in 0..3 {
-            if min[i] > max[i] {
-                std::mem::swap(&mut min[i], &mut max[i]);
-            }
-        }
-        geometry.bounds = [min, max];
-    }
-    for (i, delta) in translation.into_iter().enumerate() {
-        let [low, high] = geometry.bounds.map(|v| v[i]);
-        let min = coordinate(low + delta)?;
-        let max = coordinate(high + delta)?;
-        if high < low || (high > low && max == min) {
-            return fail(
-                "precision",
-                "This placement collapses a dimension at model precision.",
-            );
-        }
-        geometry.bounds[0][i] = min;
-        geometry.bounds[1][i] = max;
-    }
-    Ok(geometry)
+pub fn translate(old: Point, delta: Point) -> Result<Point> {
+    translate_checked(old, delta, 0.)
 }
 
-pub fn translate(old: Point, delta: Point) -> Result<Point> {
+pub(super) fn translate_checked(old: Point, delta: Point, roundoff: f64) -> Result<Point> {
     let next = point(std::array::from_fn(|i| old[i] + delta[i]))?;
-    if (0..3).any(|i| delta[i] != 0. && old[i] == next[i]) {
+    if (0..3).any(|i| delta[i].abs() > roundoff && old[i] == next[i]) {
         return fail(
             "precision",
             "At this location the requested movement is below model precision.",

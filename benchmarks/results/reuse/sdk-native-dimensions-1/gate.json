@@ -1,0 +1,38 @@
+{
+  "tool": "rust-anything 5.3.1",
+  "scope": "dimension_proof, finite FM v1 group endpoints",
+  "comparison": "exact",
+  "previous": 1758,
+  "recorded": 1766,
+  "held_out_seed": 81042,
+  "checks": [
+    "pass  fmt         formatted",
+    "pass  clippy      no warnings",
+    "pass  cargo test  passed",
+    "pass  unsafe      no unsafe code",
+    "pass  lockfile    Cargo.lock matches Cargo.toml",
+    "pass  ported      nothing in port.rs is `unimplemented!`, `todo!` or only a `panic!`",
+    "pass  size        122 lines of Rust in 3 files for 25 lines of Python in 1 file (the unit) (4.9x)",
+    "pass  literals    no recorded values written into the port",
+    "pass  runtime     no program started, no library loaded, no file included from outside the crate or from the recording",
+    "pass  spawns      the port starts no other program",
+    "pass  tests       2 tests, 6 assertions, none removed since the last passing gate",
+    "pass  error cases the 1 function that raises an error on purpose (`dimension_proof`) has a recorded failing case",
+    "pass  panics      no unwrap, expect or panic where the original returns an error",
+    "pass  recording   1766 cases recorded, unchanged since `record` wrote it, from an original that has not changed; record generated 1766 and dropped 0",
+    "pass  coverage    the recorded cases ran 24 of the original's 24 lines (100%)",
+    "pass  api         exports dimension_proof",
+    "pass  behavior    1766/1766 recorded cases match",
+    "pass  held-out    341 fresh and 200 perturbed inputs match the original (seed 81042, 0.8s)"
+  ],
+  "gate": "passed",
+  "sha256": {
+    "endpoint.py": "a02065261ce30f5d8d7c69fea0b0070423c12591c9e17c6bed9fdf00e6f95829",
+    "port.rs": "058d76b98f7213c22ad45ed04680e1f6af00b2433d6e7f531ec64fd7ca94d2c0",
+    "proof.rs": "6d0fc6b6cee85fda0a44fe33215be5acf0e5507b6b4aebbc30165381c2530764",
+    "ifc_ids.rs": "75ead2d07e78436a807535db217c6b1054e6db6578b076b578c640fb7ffbd562",
+    "Cargo.lock": "4561259d4ec8b25e94cd2dfa056554db6dea81accebb8d271ce72038fd302d2a",
+    "numeric-edges.jsonl": "dc96ef4c06f87110663a0e2aad32ea04dfd4058fe9aabe332a3f662946c550ed",
+    "cases.jsonl": "18f4ce5416ee551ebfcff2c9f79b9d91c82b5cc8842f304a15bf56247ded7f49"
+  }
+}

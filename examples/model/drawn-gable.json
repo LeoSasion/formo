@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {
+      "op": "linework", "as": "gable", "name": "入口山墙", "origin": [0, 10000, 0],
+      "points": [[0,0,0], [8000,0,0], [8000,0,3000]]
+    },
+    {
+      "op": "edit_topology", "target": {"ref": "gable"},
+      "edit": {"kind": "extend_path", "point": [4000,0,4600]}
+    },
+    {
+      "op": "edit_topology", "target": {"ref": "gable"},
+      "edit": {"kind": "extend_path", "point": [0,0,3000]}
+    },
+    {
+      "op": "edit_topology", "target": {"ref": "gable"},
+      "edit": {"kind": "close_path", "eye": [4000,-5000,1500]}
+    },
+    {
+      "op": "edit_topology", "target": {"ref": "gable"},
+      "edit": {"kind": "pull_face", "face": 0, "distance": -200}
+    },
+    {"op": "measure", "target": {"ref": "gable"}},
+    {"op": "inspect", "target": {"ref": "gable"}}
+  ]
+}

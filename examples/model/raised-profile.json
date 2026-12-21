@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op":"build_mesh", "as":"panel", "mesh":{
+      "points":[[0,0,0],[5000,0,0],[5000,4000,2000],[0,4000,2000]],
+      "faces":[[[0,1,2,3]]]
+    }},
+    {"op":"edit_topology","target":{"ref":"panel"},"edit":{
+      "kind":"inset_loop","face":0,
+      "points":[[500,500,250],[3500,500,250],[3500,2000,1000],[2000,2000,1000],[2000,3000,1500],[500,3000,1500]]
+    }},
+    {"op":"read_meshes","targets":[{"ref":"panel"}]},
+    {"op":"edit_topology","target":{"ref":"panel"},"edit":{
+      "kind":"pull_face","face":1,"distance":300
+    }},
+    {"op":"measure","target":{"ref":"panel"}},
+    {"op":"inspect","target":{"ref":"panel"}}
+  ]
+}

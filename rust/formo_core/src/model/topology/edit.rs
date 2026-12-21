@@ -2,22 +2,23 @@
 //! Local incidence edits on one scoped graph. Indices here are the authored
 //! point and edge order seen by the caller. The builder verifies the resulting
 //! graph and translates the point order once at the storage boundary.
+mod crossings;
+mod inset;
+mod span;
 use super::super::{
     explicit::{boundary, pair, plane, project},
     fail,
-    geometry::point,
+    geometry::{point, precise_point, Point},
     Result,
 };
-use crate::{
-    planar::{self, XY},
-    segment::Projection,
-};
+use crate::planar::{self, XY};
+use crossings::Contacts;
 use formo_api::{
     Element, ElementKind, Failure, MeshTopology, Relation, TopologyEdit, VertexPosition,
 };
 use sculta_core::math::Vec3;
 
-fn relation(kind: ElementKind, index: usize, targets: Vec<usize>) -> Relation {
+pub(super) fn relation(kind: ElementKind, index: usize, targets: Vec<usize>) -> Relation {
     Relation {
         source: Element { kind, index },
         targets,
@@ -31,22 +32,52 @@ fn get_edge(mesh: &MeshTopology, index: usize) -> Result<[usize; 2]> {
         .ok_or_else(|| Failure::new("edge", "Select a current edge."))
 }
 
-fn split_edge(mesh: &mut MeshTopology, edge: usize, t: f64) -> Result<Vec<Relation>> {
+/// Insert at full precision. The caller installs the checked storage value
+/// only after validating any chord between the two requested locations.
+fn point_on_edge(mesh: &MeshTopology, edge: usize, t: f64) -> Result<Point> {
     let [a, b] = get_edge(mesh, edge)?;
     if !(0. < t && t < 1.) {
         return fail("parameter", "Split strictly between the edge endpoints.");
     }
     let [p, q] = [mesh.points[a], mesh.points[b]];
-    let mid = point(std::array::from_fn(|i| p[i] + (q[i] - p[i]) * t))?;
-    if Projection::new(p, q).off2(mid) > 1e-8 {
-        return fail(
-            "precision",
-            "The split point falls off the stored edge by more than 0.1 mm.",
-        );
-    }
-    let next = mesh.edges.len();
+    Ok(std::array::from_fn(|i| p[i] + (q[i] - p[i]) * t))
+}
+
+/// Insert a known point on an edge, already checked to be strictly between
+/// the endpoints. Keep exact profile coordinates on axis-aligned spans.
+pub(super) fn split_at(
+    mesh: &mut MeshTopology,
+    edge: usize,
+    mid: Point,
+    attrs: &mut formo_api::MeshAttributes,
+) -> Result<(Relation, Point)> {
+    let [a, b] = mesh.edges[edge];
+    let stored = precise_point(mid, "Move the local origin closer to the split point.")?;
+    // A sub-tolerance gap can round *up* into two separate stored points.
+    // Check the input too, including any endpoint inserted earlier in this cut.
+    check_gap(mid, mesh.points.iter())?;
     let v = mesh.points.len();
     mesh.points.push(mid);
+    let change = split_edge_row(mesh, edge, v, attrs);
+    for ring in mesh.faces.iter_mut().flatten() {
+        let at = boundary(ring).position(|e| pair(e) == pair([a, b]));
+        if let Some(i) = at {
+            ring.insert(i + 1, v);
+        }
+    }
+    Ok((change, stored))
+}
+
+/// Keep ordered endpoints and edge metadata together. A compound edit
+/// can update every incident loop in one pass after all splits are known.
+pub(super) fn split_edge_row(
+    mesh: &mut MeshTopology,
+    edge: usize,
+    v: usize,
+    attrs: &mut formo_api::MeshAttributes,
+) -> Relation {
+    let [a, b] = mesh.edges[edge];
+    let next = mesh.edges.len();
     mesh.edges[edge] = [a, v];
     mesh.edges.push([v, b]);
     for flags in [&mut mesh.soft, &mut mesh.hidden] {
@@ -54,16 +85,39 @@ fn split_edge(mesh: &mut MeshTopology, edge: usize, t: f64) -> Result<Vec<Relati
             flags.push(next);
         }
     }
-    for ring in mesh.faces.iter_mut().flatten() {
-        let at = boundary(ring).position(|e| pair(e) == pair([a, b]));
-        if let Some(i) = at {
-            ring.insert(i + 1, v);
-        }
+    if let Ok(i) = attrs.edges.binary_search_by_key(&edge, |v| v.edge) {
+        attrs.edges.push(formo_api::EdgeAttributes {
+            edge: next,
+            ..attrs.edges[i].clone()
+        });
     }
-    Ok(vec![relation(ElementKind::Edge, edge, vec![edge, next])])
+    relation(ElementKind::Edge, edge, vec![edge, next])
 }
 
-fn split_face(mesh: &mut MeshTopology, face: usize, vertices: [usize; 2]) -> Result<Vec<Relation>> {
+fn check_gap<'a>(mid: Point, mut points: impl Iterator<Item = &'a Point>) -> Result<()> {
+    if points.any(|&point| {
+        let d = Vec3::from_array(mid) - Vec3::from_array(point);
+        d.dot(d) <= 1e-8
+    }) {
+        return fail("size", "Split more than 0.1 mm from existing vertices.");
+    }
+    Ok(())
+}
+
+struct Chord {
+    lo: usize,
+    hi: usize,
+    axis: usize,
+    holes: Vec<bool>,
+}
+
+fn checked_chord(
+    mesh: &MeshTopology,
+    face: usize,
+    vertices: [usize; 2],
+    join_crossings: bool,
+    axis: usize,
+) -> Result<Chord> {
     let rings = mesh
         .faces
         .get(face)
@@ -72,39 +126,96 @@ fn split_face(mesh: &mut MeshTopology, face: usize, vertices: [usize; 2]) -> Res
     let [Some(i), Some(j)] = vertices.map(|v| outer.iter().position(|&p| p == v)) else {
         return fail("diagonal", "Choose two vertices of this outer loop.");
     };
-    if i == j || mesh.edges.iter().any(|&e| pair(e) == pair(vertices)) {
+    if i == j || (!join_crossings && mesh.edges.iter().any(|&e| pair(e) == pair(vertices))) {
         return fail("diagonal", "Select a new interior diagonal.");
     }
     let (lo, hi) = (i.min(j), i.max(j));
-    let (_, _, axis) = plane(&mesh.points, outer)?;
     let xy = |v: usize| project(mesh.points[v], axis);
     let segment = vertices.map(xy);
     let midpoint = std::array::from_fn(|d| (segment[0][d] + segment[1][d]) * 0.5);
-    let inside = |r: &[XY], p| planar::inside::<Failure>(r, p, |_, _| Ok(false));
     let projected = |ring: &[usize]| ring.iter().copied().map(xy).collect::<Vec<_>>();
-    if !inside(&projected(outer), midpoint)?
-        || rings.iter().any(|ring| {
-            boundary(ring).any(|e| {
-                !e.iter().any(|p| vertices.contains(p))
-                    && planar::segments_meet(segment, e.map(xy), 1e-12)
-            })
+    if !planar::inside::<Failure>(&projected(outer), midpoint, |a, b| {
+        Ok(planar::segments_meet([a, b], [midpoint, midpoint], 1e-12))
+    })? || rings.iter().any(|ring| {
+        boundary(ring).any(|e| {
+            // A pair of incident edges can share a collinear corner
+            // between the ends. It must not turn into a new face.
+            match e.map(|v| vertices.contains(&v)) {
+                [false, false] => planar::segments_meet(segment, e.map(xy), 1e-12),
+                [true, true] => true,
+                [a, _] => {
+                    let p = xy(e[usize::from(a)]);
+                    planar::segments_meet(segment, [p, p], 1e-12)
+                }
+            }
         })
-    {
+    }) {
         return fail(
             "diagonal",
             "The diagonal crosses a boundary or leaves the face.",
         );
     }
+    let mut holes = Vec::new();
+    if rings.len() > 1 {
+        let side = outer[..=lo]
+            .iter()
+            .chain(&outer[hi..])
+            .copied()
+            .map(xy)
+            .collect::<Vec<_>>();
+        for hole in &rings[1..] {
+            holes.push(planar::inside::<Failure>(&side, xy(hole[0]), |_, _| {
+                Ok(false)
+            })?);
+        }
+    }
+    Ok(Chord {
+        lo,
+        hi,
+        axis,
+        holes,
+    })
+}
+
+fn split_face(
+    mesh: &mut MeshTopology,
+    face: usize,
+    vertices: [usize; 2],
+    attrs: &mut formo_api::MeshAttributes,
+    chord: Chord,
+    mut via: Vec<usize>,
+    changes: &mut Vec<Relation>,
+) -> Result<()> {
+    let Chord {
+        lo,
+        hi,
+        axis,
+        holes,
+    } = chord;
+    let check_via = !via.is_empty() && !holes.is_empty();
+    let rings = &mesh.faces[face];
+    let outer = &rings[0];
+    let xy = |v: usize| project(mesh.points[v], axis);
+    if outer[lo] != vertices[0] {
+        via.reverse();
+    }
     // Keep the child containing the first directed outer segment in place.
     let mut a = vec![outer[..=lo]
         .iter()
+        .chain(&via)
         .chain(&outer[hi..])
         .copied()
         .collect::<Vec<_>>()];
     let mut b = vec![outer[lo..=hi].to_vec()];
-    let side = projected(&a[0]);
-    for hole in &rings[1..] {
-        if inside(&side, xy(hole[0]))? {
+    b[0].extend(via.into_iter().rev());
+    let side = check_via.then(|| a[0].iter().copied().map(xy).collect::<Vec<XY>>());
+    for (hole, inside) in rings[1..].iter().zip(holes) {
+        if let Some(side) = &side {
+            if planar::inside::<Failure>(side, xy(hole[0]), |_, _| Ok(false))? != inside {
+                return fail("precision", "An inserted joint changes the side of a hole.");
+            }
+        }
+        if inside {
             a.push(hole.clone());
         } else {
             b.push(hole.clone());
@@ -116,14 +227,217 @@ fn split_face(mesh: &mut MeshTopology, face: usize, vertices: [usize; 2]) -> Res
     }
     mesh.faces[face] = a;
     mesh.faces.push(b);
-    mesh.edges.push(vertices);
-    Ok(vec![relation(ElementKind::Face, face, vec![face, second])])
+    inherit_face(attrs, face, second);
+    changes.push(relation(ElementKind::Face, face, vec![face, second]));
+    Ok(())
+}
+
+/// A stroke is a sequence of ordinary face chords. Validate every chord
+/// before creating any shared wires or changing the original face rows.
+fn divide(
+    mesh: &mut MeshTopology,
+    faces: &[usize],
+    joints: &[usize],
+    join: bool,
+    attrs: &mut formo_api::MeshAttributes,
+    splits: Splits,
+) -> Result<Vec<Relation>> {
+    let Splits {
+        mut changes,
+        rounded,
+    } = splits;
+    let sides: Vec<_> = joints.windows(2).map(|e| [e[0], e[1]]).collect();
+    let plan = |mesh: &MeshTopology| -> Result<_> {
+        let first = mesh
+            .faces
+            .get(faces[0])
+            .ok_or_else(|| Failure::new("face", "Select a current face."))?;
+        let (anchor, normal, axis) = plane(&mesh.points, &first[0])?;
+        let chords = faces
+            .iter()
+            .zip(&sides)
+            .map(|(&face, &pair)| checked_chord(mesh, face, pair, join, axis))
+            .collect::<Result<Vec<_>>>()?;
+        Ok((
+            chords,
+            Contacts::find_stroke(
+                mesh,
+                joints,
+                join,
+                anchor,
+                normal,
+                mesh.points.len() - changes.len(),
+            )?,
+        ))
+    };
+    let (mut chords, mut contacts) = plan(mesh)?;
+    if !rounded.is_empty() {
+        Contacts::check_gaps(&contacts, mesh)?;
+        for (vertex, point) in rounded {
+            mesh.points[vertex] = point;
+        }
+        let stored = plan(mesh)?;
+        if chords
+            .iter()
+            .zip(&stored.0)
+            .any(|(a, b)| a.holes != b.holes)
+        {
+            return fail("precision", "A hole changes sides at file precision.");
+        }
+        for (a, b) in contacts.iter().zip(&stored.1) {
+            a.confirm(b)?;
+        }
+        (chords, contacts) = stored;
+    }
+    let via = Contacts::connect_all(mesh, &sides, contacts, attrs, &mut changes)?;
+    for (((&face, vertices), chord), path) in faces.iter().zip(sides).zip(chords).zip(via) {
+        split_face(mesh, face, vertices, attrs, chord, path, &mut changes)?;
+    }
+    Ok(changes)
+}
+
+#[derive(Default)]
+struct Splits {
+    changes: Vec<Relation>,
+    rounded: Vec<(usize, Point)>,
+}
+
+impl Splits {
+    fn insert(
+        &mut self,
+        mesh: &mut MeshTopology,
+        edge: usize,
+        p: Point,
+        attrs: &mut formo_api::MeshAttributes,
+    ) -> Result<usize> {
+        let vertex = mesh.points.len();
+        let (row, stored) = split_at(mesh, edge, p, attrs)?;
+        self.changes.push(row);
+        if stored != p {
+            self.rounded.push((vertex, stored));
+        }
+        Ok(vertex)
+    }
+}
+
+/// A corner may belong to more than one incident wall. Its column
+/// has already been split exactly once, retaining all directed uses.
+pub(super) fn divide_wall(
+    mesh: &mut MeshTopology,
+    attrs: &mut formo_api::MeshAttributes,
+    wall: usize,
+    joints: [usize; 2],
+) -> Result<Vec<Relation>> {
+    divide(mesh, &[wall], &joints, false, attrs, Splits::default())
+}
+
+/// Both picks refer to original, directed outer edges. Resolve them before
+/// any new joints or storage permutations can change an index.
+fn cut_face(
+    mesh: &mut MeshTopology,
+    faces: &[usize],
+    ends: [formo_api::BoundaryPoint; 2],
+    join_crossings: bool,
+    attrs: &mut formo_api::MeshAttributes,
+) -> Result<Vec<Relation>> {
+    let mut vertices = [0; 2];
+    for (i, end) in ends.iter().enumerate() {
+        let face = if i == 0 {
+            faces[0]
+        } else {
+            faces[faces.len() - 1]
+        };
+        let outer = mesh
+            .faces
+            .get(face)
+            .and_then(|rings| rings.first())
+            .ok_or_else(|| Failure::new("face", "Select a current face."))?;
+        let [a, b] = get_edge(mesh, end.edge)?;
+        if !boundary(outer).any(|side| pair(side) == pair([a, b])) {
+            return fail("edge", "Select an edge of the outer boundary.");
+        }
+        if !(0.0..=1.0).contains(&end.parameter) {
+            return fail("parameter", "Choose a fraction from zero to one.");
+        }
+        vertices[i] = if end.parameter == 0. { a } else { b };
+    }
+    if ends[0].edge == ends[1].edge {
+        return fail("diagonal", "Select two different outer edges.");
+    }
+    let mut splits = Splits::default();
+    for (i, end) in ends.into_iter().enumerate() {
+        if end.parameter > 0. && end.parameter < 1. {
+            let p = point_on_edge(mesh, end.edge, end.parameter)?;
+            vertices[i] = splits.insert(mesh, end.edge, p, attrs)?;
+        }
+    }
+    if faces.len() == 1 {
+        return divide(mesh, faces, &vertices, join_crossings, attrs, splits);
+    }
+    let joints = span::cross(mesh, faces, ends, vertices, attrs, &mut splits)?;
+    divide(mesh, faces, &joints, join_crossings, attrs, splits)
 }
 
 /// Rotate an outer loop so the common edge is its implicit closing pair.
-fn cut_at(ring: &[usize], start: usize) -> Vec<usize> {
+pub(super) fn cut_at(ring: &[usize], start: usize) -> Vec<usize> {
     let next = start + 1;
     ring[next..].iter().chain(&ring[..next]).copied().collect()
+}
+
+/// Keep untouched rows in source order and return the old-to-new indices.
+pub(super) fn compact<T>(rows: &mut Vec<T>, removed: &[usize]) -> Vec<Option<usize>> {
+    let mut slots = vec![Some(0); rows.len()];
+    for &i in removed {
+        slots[i] = None;
+    }
+    let mut dest = slots.iter_mut();
+    let mut count = 0;
+    rows.retain(|_| {
+        let Some(to) = dest.next().unwrap() else {
+            return false;
+        };
+        *to = count;
+        count += 1;
+        true
+    });
+    slots
+}
+
+/// Compact only the consumed edges, preserving original order and all
+/// unrelated loose edges. Compose the endpoint splits with the output
+/// numbering in this same transaction.
+pub(super) fn consume_edges(
+    m: &mut MeshTopology,
+    attrs: &mut formo_api::MeshAttributes,
+    input: usize,
+    removed: &[usize],
+    splits: &[Relation],
+) -> Vec<Relation> {
+    let permutation = compact(&mut m.edges, removed);
+    let map = |i: &mut usize| {
+        if let Some(j) = permutation[*i] {
+            *i = j;
+            true
+        } else {
+            false
+        }
+    };
+    m.soft.retain_mut(map);
+    m.hidden.retain_mut(map);
+    m.curved.retain_mut(map);
+    attrs.edges.retain_mut(|e| map(&mut e.edge));
+    let mut changes = Vec::new();
+    for i in 0..input {
+        let list = if let Some(r) = splits.iter().find(|r| r.source.index == i) {
+            r.targets.iter().filter_map(|&j| permutation[j]).collect()
+        } else if permutation[i] != Some(i) {
+            permutation[i].into_iter().collect()
+        } else {
+            continue;
+        };
+        changes.push(relation(ElementKind::Edge, i, list));
+    }
+    changes
 }
 
 fn merge_faces(
@@ -172,29 +486,14 @@ fn merge_faces(
     mesh.faces[first][0] = ring;
     let removed = mesh.faces.remove(other);
     mesh.faces[first].extend(removed.into_iter().skip(1));
-    mesh.edges.remove(edge);
-    for flags in [&mut mesh.soft, &mut mesh.hidden] {
-        flags.retain_mut(|i| {
-            if *i == edge {
-                return false;
-            }
-            if *i > edge {
-                *i -= 1;
-            }
-            true
-        });
-    }
+    let mut removed = consume_edges(mesh, attrs, mesh.edges.len(), &[edge], &[]);
     let mut changes = vec![
-        relation(ElementKind::Edge, edge, vec![]),
+        removed.remove(0),
         relation(ElementKind::Face, first, vec![first]),
         relation(ElementKind::Face, other, vec![first]),
     ];
-    for (kind, start, count) in [
-        (ElementKind::Face, other, mesh.faces.len()),
-        (ElementKind::Edge, edge, mesh.edges.len()),
-    ] {
-        changes.extend((start..count).map(|i| relation(kind, i + 1, vec![i])));
-    }
+    changes.extend((other..mesh.faces.len()).map(|i| relation(ElementKind::Face, i + 1, vec![i])));
+    changes.extend(removed);
     Ok(changes)
 }
 
@@ -224,11 +523,149 @@ fn move_vertices(
     Ok(Vec::new())
 }
 
+/// Place the new common loop once in each direction. Enclosed holes
+/// belong to the child in original order. Other holes keep their order.
+pub(super) fn insert_panel(
+    mesh: &mut MeshTopology,
+    face: usize,
+    inner: Vec<usize>,
+    enclosed: &[usize],
+) {
+    let seam = inner.iter().rev().copied().collect();
+    let mut panel = vec![inner];
+    let outer = &mut mesh.faces[face];
+    if !enclosed.is_empty() {
+        for (i, hole) in outer.split_off(1).into_iter().enumerate() {
+            if enclosed.contains(&(i + 1)) {
+                panel.push(hole);
+            } else {
+                outer.push(hole);
+            }
+        }
+    }
+    outer.push(seam);
+    mesh.faces.push(panel);
+}
+
+fn panel_changes(
+    mesh: &MeshTopology,
+    attrs: &mut formo_api::MeshAttributes,
+    face: usize,
+    edges: Vec<Relation>,
+) -> Vec<Relation> {
+    let child = mesh.faces.len() - 1;
+    inherit_face(attrs, face, child);
+    let mut changes = vec![relation(ElementKind::Face, face, vec![face, child])];
+    changes.extend(edges);
+    changes
+}
+
+fn inherit_face(attrs: &mut formo_api::MeshAttributes, face: usize, child: usize) {
+    if let Ok(i) = attrs.faces.binary_search_by_key(&face, |v| v.face) {
+        attrs.faces.push(formo_api::FaceAttributes {
+            face: child,
+            ..attrs.faces[i].clone()
+        });
+    }
+}
+
+/// Construct a single chain in an existing local graph. Only a close
+/// request creates a face. Ordinary linework remains wire geometry.
+fn open_path(mesh: &MeshTopology) -> Result<usize> {
+    let n = mesh.points.len();
+    if n < 2
+        || !mesh.faces.is_empty()
+        || mesh.edges.len() != n - 1
+        || mesh.edges.iter().enumerate().any(|(i, e)| *e != [i, i + 1])
+    {
+        return fail("path", "Choose a single open chain in drawing order.");
+    }
+    Ok(n)
+}
+
+fn extend_path(mesh: &mut MeshTopology, next: [f64; 3], scale: f64) -> Result<()> {
+    let n = open_path(mesh)?;
+    let exact = next.map(|x| x * scale);
+    let stored = precise_point(exact, "Move the local origin closer to the path.")?;
+    mesh.points.push(stored);
+    mesh.edges.push([n - 1, n]);
+    Ok(())
+}
+
+fn orient_face(
+    mesh: &MeshTopology,
+    rings: &mut [Vec<usize>],
+    eye: Option<[f64; 3]>,
+    scale: f64,
+) -> Result<()> {
+    use crate::drawing_vector::{reverse_new_face, Hypot, V3};
+    let vector = |[x, y, z]: [f64; 3]| V3(x as f32, y as f32, z as f32);
+    let eye = eye
+        .map(|p| point(p.map(|x| x * scale)))
+        .transpose()?
+        .map(vector);
+    if reverse_new_face(
+        rings[0].iter().map(|&i| vector(mesh.points[i])),
+        eye,
+        Hypot::native(),
+    ) {
+        for ring in rings {
+            ring[1..].reverse();
+        }
+    }
+    Ok(())
+}
+
+fn close_path(mesh: &mut MeshTopology, eye: Option<[f64; 3]>, scale: f64) -> Result<()> {
+    let n = open_path(mesh)?;
+    if !(3..=super::super::profile::MAX_CORNERS).contains(&n) {
+        return fail("path", "Close an open chain of 3 to 512 vertices.");
+    }
+    let mut rings = vec![(0..n).collect()];
+    orient_face(mesh, &mut rings, eye, scale)?;
+    // Retain every existing edge and vertex ID, including collinear splits.
+    // The explicit builder checks planarity, crossing and welding as usual.
+    mesh.edges.push([n - 1, 0]);
+    mesh.faces.push(rings);
+    Ok(())
+}
+
+/// An explicit command on an existing wire object. Never infer a closure
+/// during a translation, or change vertex order to create a profile.
+fn fill_loops(mesh: &mut MeshTopology, eye: Option<[f64; 3]>, scale: f64) -> Result<()> {
+    if !mesh.faces.is_empty() {
+        return fail("not_wire", "Choose a wire object without existing faces.");
+    }
+    if !mesh.hidden.is_empty() || !mesh.soft.is_empty() || !mesh.curved.is_empty() {
+        return fail(
+            "wire_edges",
+            "Choose visible, straight, unsmoothed boundary edges.",
+        );
+    }
+    let mut rings = super::super::profile::traced_rings(&mesh.points, &mesh.edges, false)?;
+    orient_face(mesh, &mut rings, eye, scale)?;
+    mesh.faces.push(rings);
+    Ok(())
+}
+
+pub(super) fn visible_face(attrs: &formo_api::MeshAttributes, face: usize) -> Result<()> {
+    if attrs
+        .faces
+        .binary_search_by_key(&face, |a| a.face)
+        .is_ok_and(|i| attrs.faces[i].hidden)
+    {
+        return fail("hidden", "Choose visible faces to pull and open.");
+    }
+    Ok(())
+}
+
 pub(super) fn apply(
     mesh: &mut MeshTopology,
     edit: TopologyEdit,
     scale: f64,
     attrs: &mut formo_api::MeshAttributes,
+    retained: &mut super::opening::Retained,
+    deformation: &mut Option<super::scaling::Guard>,
 ) -> Result<Vec<Relation>> {
     match edit {
         TopologyEdit::SetAttributes { attributes } => {
@@ -241,24 +678,152 @@ pub(super) fn apply(
             Ok(Vec::new())
         }
         TopologyEdit::SplitEdge { edge, parameter } => {
-            let change = split_edge(mesh, edge, parameter)?;
-            if let Ok(i) = attrs.edges.binary_search_by_key(&edge, |v| v.edge) {
-                attrs.edges.push(formo_api::EdgeAttributes {
-                    edge: mesh.edges.len() - 1,
-                    ..attrs.edges[i].clone()
-                });
-            }
-            Ok(change)
+            let index = mesh.points.len();
+            let p = point_on_edge(mesh, edge, parameter)?;
+            let (relation, stored) = split_at(mesh, edge, p, attrs)?;
+            mesh.points[index] = stored;
+            Ok(vec![relation])
+        }
+        TopologyEdit::ExtendPath { point } => {
+            extend_path(mesh, point, scale)?;
+            Ok(Vec::new())
+        }
+        TopologyEdit::ClosePath { eye } => {
+            close_path(mesh, eye, scale)?;
+            Ok(Vec::new())
+        }
+        TopologyEdit::FillLoops { eye } => {
+            fill_loops(mesh, eye, scale)?;
+            Ok(Vec::new())
         }
         TopologyEdit::SplitFace { face, vertices } => {
-            let change = split_face(mesh, face, vertices)?;
-            if let Ok(i) = attrs.faces.binary_search_by_key(&face, |v| v.face) {
-                attrs.faces.push(formo_api::FaceAttributes {
-                    face: mesh.faces.len() - 1,
-                    ..attrs.faces[i].clone()
-                });
+            divide(mesh, &[face], &vertices, false, attrs, Splits::default())
+        }
+        TopologyEdit::CutFace {
+            face,
+            ends,
+            join_crossings,
+        } => cut_face(mesh, &[face], ends, join_crossings, attrs),
+        TopologyEdit::CutAcross {
+            faces,
+            ends,
+            join_crossings,
+        } => {
+            if !(2..=64).contains(&faces.len()) {
+                return fail("limit", "Choose 2 to 64 consecutive faces.");
             }
-            Ok(change)
+            cut_face(mesh, &faces, ends, join_crossings, attrs)
+        }
+        TopologyEdit::InsetLoop {
+            face,
+            points,
+            join_crossings,
+        } => {
+            let edges = inset::apply(mesh, face, points, scale, join_crossings, attrs)?;
+            Ok(panel_changes(mesh, attrs, face, edges))
+        }
+        TopologyEdit::InsetRectangle {
+            face,
+            corners,
+            join_boundary,
+        } => {
+            let span = super::opening::inset(mesh, face, corners, scale, join_boundary, attrs)?;
+            Ok(panel_changes(mesh, attrs, face, span))
+        }
+        TopologyEdit::MovePartitionEdge { edge, distance } => {
+            let graph = super::connectivity::SurfaceGraph::read(mesh)?;
+            let (positions, direction) =
+                super::seam::shifted(&graph, edge, distance * scale, attrs)?;
+            *retained = super::opening::stored_controls(&graph);
+            retained.divider = Some((edge, direction));
+            move_vertices(mesh, positions, 1.)
+        }
+        TopologyEdit::MoveOpeningEdge { edge, distance } => {
+            let positions = super::opening::shifted(
+                mesh,
+                edge,
+                distance * scale,
+                attrs,
+                &mut retained.opening,
+            )?;
+            move_vertices(mesh, positions, 1.)
+        }
+        TopologyEdit::OffsetFace { face, distance } => {
+            let child = mesh.faces.len();
+            super::offset::apply(mesh, face, distance * scale)?;
+            inherit_face(attrs, face, child);
+            if distance > 0. {
+                Ok(vec![relation(ElementKind::Face, face, vec![face, child])])
+            } else {
+                // The entire original face survives an outward extension.
+                Ok(Vec::new())
+            }
+        }
+        TopologyEdit::PullFace {
+            face,
+            distance,
+            keep_base,
+        } => {
+            let next = mesh.faces.len();
+            visible_face(attrs, face)?;
+            let distance = distance * scale;
+            let graph = super::connectivity::SurfaceGraph::read(mesh)?;
+            let effect = if let Some(band) = super::opening::prepare_pull(&graph, face, keep_base)?
+            {
+                super::opening::pull(mesh, band, face, distance, attrs)?
+            } else {
+                let plan = super::pull::prepare(&graph, face, distance, keep_base, attrs)?;
+                retained.caps.extend_from_slice(&plan.verify);
+                retained.opening = super::opening::opening_hints(&graph);
+                if plan.back.is_none() && !plan.reveal {
+                    return super::pull::apply(
+                        mesh, plan, face, distance, keep_base, attrs, retained,
+                    );
+                }
+                if let Some(back) = plan.back {
+                    visible_face(attrs, back)?;
+                    if let Some(previous) = retained.opening.as_mut().and_then(|c| c.panel.as_mut())
+                    {
+                        if previous.face == face {
+                            return fail(
+                                "opening_controls",
+                                "Finish the existing panel before pulling another.",
+                            );
+                        }
+                        previous.face -= usize::from(previous.face > face);
+                    }
+                }
+                super::pull::move_panel(mesh, face, plan.cap, plan.separate.as_deref());
+                super::opening::finish(mesh, face, plan.back)
+            };
+            // Each new reveal inherits the removed panel. A split
+            // supporting surface inherits its own independent paint.
+            let limit = mesh.faces.len() - usize::from(effect.split.is_some());
+            for wall in next..limit {
+                inherit_face(attrs, face, wall);
+            }
+            if let Some(source) = effect.split {
+                inherit_face(attrs, source, limit);
+            }
+            if !effect.through {
+                return Ok(Vec::new());
+            }
+            mesh.faces.remove(face);
+            crate::model::attributes::remove_face(attrs, face);
+            let mut changes = vec![relation(ElementKind::Face, face, Vec::new())];
+            for index in 0..next {
+                if index == face {
+                    continue;
+                }
+                let dest = index - usize::from(index > face);
+                if effect.split == Some(index) {
+                    changes.push(relation(ElementKind::Face, index, vec![dest, limit - 1]));
+                } else if index != dest {
+                    changes.push(relation(ElementKind::Face, index, vec![dest]));
+                }
+            }
+            changes.extend(effect.edges);
+            Ok(changes)
         }
         TopologyEdit::MergeFaces { edge } => merge_faces(mesh, edge, attrs),
         TopologyEdit::ReverseFaces { faces } => {
@@ -277,6 +842,13 @@ pub(super) fn apply(
                 }
             }
             Ok(Vec::new())
+        }
+        TopologyEdit::MoveElement { element, delta } => {
+            let graph = super::connectivity::SurfaceGraph::read(mesh)?;
+            let positions =
+                super::linked::shifted(&graph, element, delta.map(|x| x * scale), attrs)?;
+            *deformation = Some(super::scaling::Guard::read(&graph, None, Some(attrs))?);
+            move_vertices(mesh, positions, 1.)
         }
         TopologyEdit::MoveVertices { positions } => move_vertices(mesh, positions, scale),
     }

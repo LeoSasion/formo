@@ -3,8 +3,7 @@
 //! components. A command never reparents or consumes the original objects.
 use super::super::hierarchy::{Container, Pose, MAX_DEPTH};
 use super::{
-    fail, placed, Batch, Creation, Host, Object, Outcome, Point, Positions, Result, Uuid,
-    MAX_CREATED,
+    fail, Batch, Creation, Host, Object, Outcome, Point, Positions, Result, Uuid, MAX_CREATED,
 };
 use formo_api::AssemblyPart;
 
@@ -66,6 +65,7 @@ impl<H: Host> Batch<'_, H> {
         }
         let world = parent.child(Pose {
             origin: object.translation.expect("new group"),
+            exact_origin: None,
             orientation: (&object).into(),
         })?;
         let mut children = Vec::with_capacity(parts.len().min(MAX_CREATED));
@@ -118,6 +118,7 @@ impl<H: Host> Batch<'_, H> {
             let start = children.len();
             children.reserve(count);
             for index in 0..count {
+                self.control.check()?;
                 let mut append = || {
                     let id = self.child_id()?;
                     let object = self.placement_record(
@@ -133,7 +134,7 @@ impl<H: Host> Batch<'_, H> {
                         container: None,
                     };
                     let pose = world.child(child.pose())?;
-                    placed(bounds.clone(), pose.origin, pose.orientation)?;
+                    pose.placed(bounds.clone())?;
                     children.push(child);
                     // Containers start unrotated. The grid must retain
                     // neighbours after both local and world rounding.

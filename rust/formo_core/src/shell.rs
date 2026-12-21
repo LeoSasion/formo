@@ -1,9 +1,140 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Incidence by vertex identity and ordered volume of a tagged face set.
+use crate::skin::incidence::{Components, Inspection};
 use numpy::PyReadonlyArray3;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::PyList;
 use std::collections::HashMap;
+
+struct FaceSet<'py> {
+    faces: Vec<Bound<'py, PyAny>>,
+    rows: Vec<Vec<Vec<usize>>>,
+}
+
+fn on_skin(py: Python<'_>, face: &Bound<'_, PyAny>) -> PyResult<bool> {
+    match face.getattr(pyo3::intern!(py, "interior")) {
+        Ok(value) => Ok(!value.is_truthy()?),
+        Err(error) if error.is_instance_of::<pyo3::exceptions::PyAttributeError>(py) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+type EdgeReport<'py> = (
+    Vec<Bound<'py, PyAny>>,
+    Vec<Bound<'py, PyAny>>,
+    Vec<Bound<'py, PyAny>>,
+    Option<Vec<usize>>,
+    bool,
+);
+
+/// Restore the actual edge objects in mesh order. Skin valence excludes
+/// partitions, but even a marked or foreign face counts for raw closure.
+#[pyfunction]
+pub fn inspector_edge_incidence<'py>(
+    py: Python<'py>,
+    faces: &Bound<'py, PyList>,
+    edges: &Bound<'py, PyList>,
+) -> PyResult<EdgeReport<'py>> {
+    let mut scan = Inspection::new(faces.len());
+    let mut rows = None;
+    for (index, edge) in edges.iter().enumerate() {
+        let linked = edge
+            .getattr(pyo3::intern!(py, "faces"))?
+            .cast_into::<PyList>()?;
+        // Once we see an opening, no more face identities are needed.
+        let labels = (scan.components.is_some() && linked.len() >= 2)
+            .then(|| rows.get_or_insert_with(|| super::orientation::face_rows(faces)));
+        scan.edge::<PyErr>(
+            index,
+            linked.iter().map(|face| {
+                let row = labels
+                    .as_ref()
+                    .and_then(|map| map.get(&face.as_ptr()).copied());
+                Ok((on_skin(py, &face)?, row))
+            }),
+        )?;
+    }
+    let original = |indices: Vec<usize>| {
+        indices
+            .into_iter()
+            .map(|i| edges.get_item(i))
+            .collect::<PyResult<_>>()
+    };
+    let closed = scan.issues.watertight(faces.len());
+    Ok((
+        original(scan.issues.loose)?,
+        original(scan.issues.boundary)?,
+        original(scan.issues.non_manifold)?,
+        scan.components.map(Components::labels),
+        closed,
+    ))
+}
+
+/// Resolve object identity once in the Python host. Keep all selected
+/// faces and their vertices alive until the ordered result is restored.
+fn face_set<'py>(
+    py: Python<'py>,
+    faces: &Bound<'py, PyAny>,
+    include_partitions: bool,
+) -> PyResult<FaceSet<'py>> {
+    fn vertices(ring: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
+        ring.try_iter()?
+            .map(|value| Ok(value?.as_ptr() as usize))
+            .collect()
+    }
+
+    let mut originals = Vec::new();
+    let mut rows = Vec::new();
+    for face in faces.try_iter()? {
+        let face = face?;
+        if !include_partitions && !on_skin(py, &face)? {
+            continue;
+        }
+        let mut rings = vec![vertices(&face.getattr(pyo3::intern!(py, "loop"))?)?];
+        for hole in face.getattr(pyo3::intern!(py, "hole_loops"))?.try_iter()? {
+            rings.push(vertices(&hole?)?);
+        }
+        rows.push(rings);
+        originals.push(face);
+    }
+    Ok(FaceSet {
+        faces: originals,
+        rows,
+    })
+}
+
+#[pyfunction]
+pub fn inspector_internal_faces<'py>(
+    py: Python<'py>,
+    faces: &Bound<'py, PyAny>,
+) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    let FaceSet { faces, rows } = face_set(py, faces, false)?;
+    let found = py.detach(|| crate::skin::from_loops(&rows));
+    Ok(found.into_iter().map(|i| faces[i].clone()).collect())
+}
+
+type FacePair<'py> = (Bound<'py, PyAny>, Bound<'py, PyAny>);
+
+/// Repairs consider marked partitions too. Return the actual objects,
+/// in mesh order, so a caller can recheck one item or repair all copies.
+#[pyfunction]
+pub fn inspector_duplicate_faces<'py>(
+    py: Python<'py>,
+    faces: &Bound<'py, PyAny>,
+) -> PyResult<Vec<FacePair<'py>>> {
+    let FaceSet { faces, rows } = face_set(py, faces, true)?;
+    let pairs = py.detach(|| {
+        crate::skin::originals(&rows)
+            .enumerate()
+            .filter_map(|(i, original)| original.map(|first| (first, i)))
+            .collect::<Vec<_>>()
+    });
+    Ok(pairs
+        .into_iter()
+        .map(|(a, b)| (faces[a].clone(), faces[b].clone()))
+        .collect())
+}
 
 /// Rings include hole boundaries. Keep the objects alive for the whole pass:
 /// neither coordinate equality nor a custom vertex hash defines a shared edge.
@@ -30,23 +161,7 @@ pub fn shell_closed(rings: Vec<Vec<Py<PyAny>>>) -> bool {
     counts.values().all(|&n| n == 2)
 }
 
-#[derive(Default)]
-struct SignedVolume {
-    first: Option<[f64; 3]>,
-    total: f64,
-}
-
-impl SignedVolume {
-    fn push(&mut self, triangle: [[f64; 3]; 3]) {
-        // Subtract the very first triangle's corner in double precision.
-        // Dividing each term before summing also affects low bits far from 0.
-        let [x, y, z] = *self.first.get_or_insert(triangle[0]);
-        let [[ax, ay, az], [bx, by, bz], [cx, cy, cz]] =
-            triangle.map(|[a, b, c]| [a - x, b - y, c - z]);
-        self.total +=
-            (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6.0;
-    }
-}
+use crate::skin::volume::SignedVolume;
 
 #[pyfunction]
 pub fn shell_volume(py: Python<'_>, triangles: PyReadonlyArray3<'_, f64>) -> PyResult<f64> {

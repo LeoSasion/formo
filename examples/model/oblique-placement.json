@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op":"rectangle","as":"original","size":[4000,2000]},
+    {"op":"duplicate","target":{"ref":"original"},"as":"copy"},
+    {"op":"rotate","target":{"ref":"copy"},"axis":"z","degrees":37.125,"pivot":[0,0,0]},
+    {"op":"extrude","target":{"ref":"copy"},"height":400},
+    {"op":"measure","target":{"ref":"copy"}}
+  ]
+}

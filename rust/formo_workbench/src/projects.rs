@@ -70,6 +70,7 @@ struct BackupRequest {
     name: String,
     path: Option<PathBuf>,
     url: String,
+    native: Option<(crate::native::Projects, String, crate::native::Capture)>,
 }
 
 pub(super) struct Projects {
@@ -91,8 +92,14 @@ pub(super) struct Projects {
 
 impl Default for Projects {
     fn default() -> Self {
+        Self::with_store(ProjectStore::open())
+    }
+}
+
+impl Projects {
+    fn with_store(store: std::io::Result<ProjectStore>) -> Self {
         Self {
-            store: ProjectStore::open(),
+            store,
             inactive: Vec::new(),
             change: Change::None,
             recovery_key: None,
@@ -105,9 +112,7 @@ impl Default for Projects {
             started: false,
         }
     }
-}
 
-impl Projects {
     pub(super) fn started(&self) -> bool {
         self.started
     }
@@ -128,7 +133,11 @@ impl Projects {
     }
 
     pub(super) fn failed(&mut self) {
-        self.change = Change::None;
+        if let Change::Recover(recovery) = std::mem::take(&mut self.change)
+            && let Ok(store) = &mut self.store
+        {
+            store.release(&recovery.key);
+        }
     }
 
     pub(super) fn inactive_paths(&self) -> Vec<PathBuf> {
@@ -145,6 +154,15 @@ impl Projects {
         }
         let tx = self.backup.0.clone();
         let ctx = ctx.clone();
+        if request.native.is_some() {
+            std::thread::spawn(move || {
+                let (host, revision, view) = request.native.as_ref().expect("native backup");
+                let data = host.save(&session, revision, Some(view));
+                let _ = tx.send((session, Backup { request, data }));
+                ctx.request_repaint();
+            });
+            return;
+        }
         api::fetch(Request::get(request.url.clone()), move |data| {
             let _ = tx.send((session, Backup { request, data }));
             ctx.request_repaint();
@@ -156,6 +174,64 @@ impl Projects {
 mod recovery_tests {
     use super::*;
     use crate::app::document_preferences::SavePreferences;
+
+    #[test]
+    fn native_recovery_and_manual_save_use_the_same_camera_and_layout() {
+        use crate::native::{Capture, Job, Projects as Host};
+        let host = Host::default();
+        let file = host.run(Job::Open {
+            name: "measured.fm".into(),
+            bytes: include_bytes!("../../../examples/model/measured.fm").to_vec(),
+        }).unwrap();
+        let session = file.session;
+        let revision = file.revision.unwrap();
+        let camera = serde_json::from_value(json!({
+            "target":[1.,2.,3.],"distance":12.5,"yaw":1.25,"pitch":0.5,
+            "fov_deg":45.,"perspective":true,"two_point":true,"frame_aspect":1.5,
+            "shift_y":0.375,"roll_deg":3.0,"sensor":[36.,24.]
+        })).unwrap();
+        let layout = json!({"layout":"two","columns":0.625,"rows":[0.25,0.75],
+            "panes":[{"camera":camera,"locked":false},{"camera":camera,"locked":true},null,null]});
+        let capture = Capture {camera, layout: Some(layout.clone())};
+        let temp = tempfile::tempdir().unwrap();
+        let mut projects = Projects::with_store(ProjectStore::open_at(temp.path().into()));
+        let ctx = Context::default();
+        projects.send_backup(&ctx, session.clone(), BackupRequest {
+            key: session.clone(), epoch: 1, name: "测量.fm".into(), path: None, url: String::new(),
+            native: Some((host.clone(), revision.clone(), capture.clone())),
+        });
+        let (returned, backup) = projects.backup.1.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(returned, session);
+        let data = backup.data.unwrap();
+        let mut store = projects.store.unwrap();
+        store.backup(&backup.request.key, &backup.request.name, None, &data).unwrap();
+        let (tx, rx) = mpsc::channel();
+        api::native_download(host.clone(), session.clone(), revision.clone(), capture.clone(), None,
+            api::SaveReply {sequence: 5, tx, ctx});
+        let api::Event::Downloaded(5, Ok(bytes), None) = rx.recv_timeout(Duration::from_secs(5)).unwrap() else {
+            panic!("native download failed")
+        };
+        assert_eq!(data,bytes);
+        let mut bad = capture;
+        bad.camera.distance = 0.;
+        assert!(host.save(&session, &revision, Some(&bad)).is_err());
+        let live = host.run(Job::Refresh(session.clone())).unwrap();
+        assert_eq!(live.revision, Some(revision));
+        assert!(!live.can_undo);
+        host.close(&session);
+        assert!(store.recoveries().unwrap().is_empty());
+        drop(store);
+        let store = ProjectStore::open_at(temp.path().into()).unwrap();
+        let recovery = store.recoveries().unwrap().pop().unwrap();
+        assert_eq!(recovery.name, "测量.fm");
+        let recovered = host.run(Job::Open {
+            name: recovery.name, bytes: std::fs::read(recovery.path).unwrap(),
+        }).unwrap();
+        assert_ne!(session, recovered.session);
+        assert_eq!(recovered.views_home, layout);
+        assert_eq!(recovered.mesh.unwrap().camera_home, Some(camera));
+        assert!(!recovered.can_undo);
+    }
 
     #[test]
     fn active_document_lifetime_ends_only_at_an_accepted_transition() {
@@ -188,7 +264,7 @@ mod recovery_tests {
 
 impl Workbench {
     pub(super) fn create_project(&mut self, ctx: &Context, action: DocumentAction) {
-        if matches!(action, DocumentAction::New) && self.offer_start_units(ctx) {
+        if !self.is_native() && matches!(action, DocumentAction::New) && self.offer_start_units(ctx) {
             return;
         }
         self.create_project_with_units(ctx, action, None);
@@ -197,6 +273,18 @@ impl Workbench {
     pub(super) fn create_project_with_units(&mut self, ctx: &Context, action: DocumentAction, startup: Option<(super::workspaces::UnitProfile, bool)>) {
         self.start_project_backup(ctx);
         self.begin();
+        if self.is_native() {
+            let job = if matches!(action, DocumentAction::Demo) {
+                crate::native::Job::Open {
+                    name: "measured.fm".into(),
+                    bytes: include_bytes!("../../../examples/model/measured.fm").to_vec(),
+                }
+            } else {
+                crate::native::Job::New
+            };
+            self.native_snapshot(ctx, job, Update::Replaced);
+            return;
+        }
         let kind = if matches!(action, DocumentAction::Demo) {
             "demo"
         } else {
@@ -248,6 +336,11 @@ impl Workbench {
             _ => (file.name.as_str(), file.path),
         };
         self.pending_open_path = path;
+        if self.is_native() {
+            let job = crate::native::Job::Open { name: name.to_owned(), bytes: file.bytes };
+            self.native_snapshot(ctx, job, Update::Opened);
+            return;
+        }
         let url = format!(
             "{}/api/session/open?name={}",
             self.endpoint,
@@ -263,7 +356,7 @@ impl Workbench {
 
     fn pick_project_path(&mut self, ctx: &Context, path: PathBuf) {
         self.begin();
-        api::pick_project(path, self.client.0.clone(), ctx.clone());
+        api::pick_project(path, self.is_native(), self.client.0.clone(), ctx.clone());
     }
 
     fn switch_project(&mut self, ctx: &Context, session: String, closing: bool, exit: bool) {
@@ -276,6 +369,10 @@ impl Workbench {
             closing,
             exit,
         };
+        if self.is_native() {
+            self.native_snapshot(ctx, crate::native::Job::Refresh(session), Update::Replaced);
+            return;
+        }
         self.modeling.snapshot(
             Request::get(format!("{}/api/session/{session}", self.endpoint)),
             Update::Replaced,
@@ -285,6 +382,10 @@ impl Workbench {
     }
 
     fn delete_project(&self, session: &str) {
+        if let Some(host) = &self.native {
+            host.close(session);
+            return;
+        }
         api::fetch(
             Request::delete(format!("{}/api/session/{session}", self.endpoint)),
             |_| {},
@@ -399,7 +500,7 @@ impl Workbench {
             .recovery_key
             .take()
             .unwrap_or_else(|| session.clone());
-        if let Ok(store) = &self.projects.store
+        if let Ok(store) = &mut self.projects.store
             && let Err(error) = store.retire(&key)
         {
             self.error = Some(error.to_string());
@@ -484,15 +585,18 @@ impl Workbench {
             .recovery_key
             .clone()
             .unwrap_or_else(|| session.clone());
-        let parameters = self.view_save_parameters();
-        let url = format!(
-            "{}/api/session/{session}/recovery?{parameters}",
-            self.endpoint
-        );
+        let (url, native) = if let Some(host) = self.native.clone() {
+            let Some(revision) = self.modeling.revision() else {return};
+            (String::new(), Some((host, revision.to_owned(), self.capture_native_view())))
+        } else {
+            let parameters = self.view_save_parameters();
+            (format!("{}/api/session/{session}/recovery?{parameters}", self.endpoint), None)
+        };
         self.projects.send_backup(
             ctx,
             session,
             BackupRequest {
+                native,
                 epoch: self.projects.backup_epoch,
                 key,
                 name,
@@ -514,7 +618,7 @@ impl Workbench {
             });
             let pending = self.projects.waiting.remove(&session);
             if self.imports.save.auto_recovery && (active || inactive)
-                && let Ok(store) = &self.projects.store
+                && let Ok(store) = &mut self.projects.store
             {
                 if let Err(error) = backup.data.and_then(|data| {
                     store
@@ -720,6 +824,16 @@ impl Workbench {
                 .take()
                 .unwrap()
                 .swap_remove(index);
+            if let Err(error) = self.projects.store.as_mut()
+                .map_err(|e| e.to_string())
+                .and_then(|store| store.claim(&recovery).map_err(|e| e.to_string()))
+            {
+                self.error = Some(format!("{} {error}", self.t(
+                    "Recovery copy in use or changed. Please reopen the list.",
+                    "恢复副本使用中或已更新，请重新打开恢复列表。"
+                )));
+                return;
+            }
             let path = recovery.path.clone();
             self.projects.change = Change::Recover(recovery);
             self.pick_project_path(ctx, path);

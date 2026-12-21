@@ -1,0 +1,56 @@
+{
+  "tool": "rust-anything 5.3.1",
+  "scope": "edge_rows over ordered face identities and raw edge links. The isolated adapter uses the original Python and the accepted face_incidence extension.",
+  "comparison": "exact",
+  "source_ref": "fc663d6b",
+  "bridge_features": [
+    "python-module",
+    "global-allocator",
+    "python"
+  ],
+  "first_attempt": "The isolated manifest did not declare the python cfg used by the shared module. Enabled the same feature there, leaving comparisons and source unchanged.",
+  "recorded": 2512,
+  "dropped": 0,
+  "mesh_checks": 32,
+  "held_out_seed": 92613,
+  "checks": [
+    "pass  fmt         formatted",
+    "pass  clippy      no warnings",
+    "pass  cargo test  passed",
+    "pass  unsafe      no unsafe code",
+    "pass  lockfile    Cargo.lock matches Cargo.toml",
+    "pass  ported      nothing in port.rs is `unimplemented!`, `todo!` or only a `panic!`",
+    "pass  size        123 lines of Rust in 2 files for 61 lines of Python in 1 file (the unit) (2.0x)",
+    "pass  literals    no recorded values written into the port",
+    "pass  runtime     no program started, no library loaded, no file included from outside the crate or from the recording",
+    "pass  spawns      the port starts no other program",
+    "pass  tests       0 tests, 0 assertions; saved as the baseline once gate passes",
+    "pass  error cases the original fails on purpose nowhere",
+    "pass  panics      no unwrap, expect or panic where the original returns an error",
+    "pass  build       built",
+    "pass  recording   2512 cases recorded, unchanged since `record` wrote it, from an original that has not changed; record generated 2512 and dropped 0",
+    "pass  coverage    the recorded cases ran 44 of the original's 44 lines (100%)",
+    "pass  api         exports edge_rows",
+    "pass  behavior    2512/2512 recorded cases match",
+    "pass  held-out    387 fresh and 400 perturbed inputs match the original (seed 92613, 0.8s)"
+  ],
+  "gate": "passed",
+  "shadow": {
+    "calls": 2512,
+    "mismatches": 0
+  },
+  "production_matches": {
+    "debug": 2512,
+    "release": 2512
+  },
+  "sha256": {
+    "edge_rows.py": "9195b259fcf0fb7563fe928cbc785e09af7785a16b83c4289fe64428923b3a60",
+    "test_rows.py": "821053362a6fd84202f0a724c6219c5ca90b456532e79ca459ea20d24f8f874b",
+    "make_edges.py": "74f0c8307a1787edb3bbe88c5c89736ef3fb1f97b616f9e77fe42dd48f764566",
+    "edges.jsonl": "1901a70390ef8206dc53a6005878d97d7b6ef93056b70a78efe2f4c8b35b9e78",
+    "port.rs": "d20700b145a92277bf5fdd5ef5797e35198cc3732effbbd9be27fa5a19c0351a",
+    "incidence.rs": "068bdc5a8d930b3054fae068e2df9b3f49dd335f0ba7301c7eeccb801ebab8a7",
+    "Cargo.lock": "809c51dedbbb9378f194355e56ee76ac42e7de5d441becfba62c42afe8377bec",
+    "cases.jsonl": "87f47f1d3d3362dfe314a21b34fc072ab7f3f4f47cc382ba3bd4dc64bf2a7974"
+  }
+}

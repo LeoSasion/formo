@@ -115,7 +115,7 @@ pub(in crate::model) fn surface_target(
     let path = path.unwrap_or_else(|| vec![object.id.clone()]);
     let (kind, id) = if path.len() > 1 {
         // Nested definitions can have a different private lookup key in each
-        // host. Their persisted occurrence is read-only in this contract.
+        // host. Bind the public handle to the persisted occurrence itself.
         ("nested", &object.id)
     } else if let Some(owner) = &object.prototype_id {
         ("component", owner)
@@ -154,11 +154,19 @@ fn valid(item: &TopologyChange) -> bool {
     let mut seen = HashSet::with_capacity(item.relations.len());
     for r in &item.relations {
         let k = slot(r.source.kind);
+        // A boundary span can divide a single edge in two places.
+        let limit = if r.source.kind == ElementKind::Edge {
+            3
+        } else {
+            2
+        };
         if r.source.index >= item.input[k]
             || !seen.insert(r.source)
-            || r.targets.len() > 2
-            || r.targets.iter().any(|&i| i >= item.output[k])
-            || r.targets.len() == 2 && r.targets[0] == r.targets[1]
+            || r.targets.len() > limit
+            || r.targets
+                .iter()
+                .enumerate()
+                .any(|(n, &i)| i >= item.output[k] || r.targets[..n].contains(&i))
         {
             return false;
         }
@@ -246,21 +254,40 @@ pub(in crate::model) fn restore(mut mesh: Mesh, history: Vec<TopologyChange>) ->
     Ok(mesh)
 }
 
+/// Scaling is an internal topology mutation. It must retain editing
+/// controls, even when a raw vertex replacement would be geometrically valid.
+pub(in crate::model) enum Mutation {
+    Edit(TopologyEdit),
+    Scale(crate::model::geometry::Point),
+}
+
+impl From<TopologyEdit> for Mutation {
+    fn from(edit: TopologyEdit) -> Self {
+        Self::Edit(edit)
+    }
+}
+
 pub(in crate::model) fn apply(
     mesh: &mut Mesh,
-    scope: (&str, &Object),
+    scope: (&str, &Object, Option<Vec<String>>),
     detached_from: Option<&Object>,
     expected: Option<MeshHandle>,
-    edit: TopologyEdit,
+    edit: impl Into<Mutation>,
     scale: f64,
     (budget, attribute_bytes): (&mut usize, &mut usize),
 ) -> Result<(MeshHandle, TopologyChange, crate::model::attributes::Topics)> {
     if mesh.source().is_some() {
         return fail("curve", "Keep analytic curve sources intact.");
     }
+    // Both hosts check the operation's source on the original graph.
+    // An unsupported compact pull cannot be made valid with a new handle.
     let mut snapshot = Snapshot::new(mesh)?;
+    let edit = edit.into();
+    if let Mutation::Edit(ref op) = edit {
+        super::check_source(op, mesh.is_explicit(), &snapshot.graph)?;
+    }
     charge(&snapshot.graph, budget)?;
-    let mut current = handle(scope.0, scope.1, None, snapshot.stamp());
+    let mut current = handle(scope.0, scope.1, scope.2, snapshot.stamp());
     let previous =
         detached_from.map(|original| handle(scope.0, original, None, current.stamp.clone()));
     if expected
@@ -273,8 +300,53 @@ pub(in crate::model) fn apply(
         );
     }
     let input = counts(&snapshot.graph);
+    let (edit, mut deformation) = match edit {
+        Mutation::Edit(op) => (op, None),
+        Mutation::Scale(factors) => {
+            let proof = super::scaling::Guard::read(
+                &super::connectivity::SurfaceGraph::read(&snapshot.graph)?,
+                Some(factors),
+                mesh.attributes(),
+            )?;
+            let positions = snapshot
+                .graph
+                .points
+                .iter()
+                .enumerate()
+                .map(|(vertex, p)| formo_api::VertexPosition {
+                    vertex,
+                    point: std::array::from_fn(|i| p[i] * factors[i]),
+                })
+                .collect();
+            (TopologyEdit::MoveVertices { positions }, Some(proof))
+        }
+    };
+    // Only an explicit graph has already passed construction, first-use
+    // ordering and all face/triangle checks. A primitive still has to become
+    // explicit before it can store a topology edit history.
+    let keep_shape = mesh.is_explicit() && matches!(edit, TopologyEdit::SetAttributes { .. });
     let mut attrs = mesh.attributes().cloned().unwrap_or_default();
-    let mut relations = edit::apply(&mut snapshot.graph, edit, scale, &mut attrs)?;
+    let mut retained = if mesh.is_explicit()
+        && matches!(
+            edit,
+            TopologyEdit::CutFace { .. }
+                | TopologyEdit::CutAcross { .. }
+                | TopologyEdit::SplitFace { .. }
+                | TopologyEdit::InsetLoop { .. }
+                | TopologyEdit::InsetRectangle { .. }
+        ) {
+        super::opening::graph_controls(&snapshot.graph)?
+    } else {
+        Default::default()
+    };
+    let mut relations = edit::apply(
+        &mut snapshot.graph,
+        edit,
+        scale,
+        &mut attrs,
+        &mut retained,
+        &mut deformation,
+    )?;
     if !attrs.is_empty() {
         let bytes = crate::model::attributes::check(
             &attrs,
@@ -284,10 +356,20 @@ pub(in crate::model) fn apply(
         crate::model::attributes::charge(attribute_bytes, bytes)?;
     }
     let mut ids = Vec::new();
-    let mut updated = Mesh::explicit(snapshot.graph, 1., &mut ids)?;
-    // A split or a removed seam may change first-use order. Publish the
-    // actual permutation, even for vertices unrelated to the chosen edge.
-    for (index, &id) in ids.iter().take(input[0]).enumerate() {
+    let rebuilt = if keep_shape {
+        None
+    } else {
+        Some(Mesh::explicit(snapshot.graph, 1., &mut ids)?)
+    };
+    // Edits append vertices or compact retired rows in original order.
+    // Compose compaction with the builder's first-use permutation once.
+    let retired: HashSet<_> = relations
+        .iter()
+        .filter(|r| r.source.kind == ElementKind::Vertex && r.targets.is_empty())
+        .map(|r| r.source.index)
+        .collect();
+    let kept = (0..input[0]).filter(|i| retired.is_empty() || !retired.contains(i));
+    for (index, &id) in kept.zip(&ids) {
         if index != usize::from(id) {
             relations.push(Relation {
                 source: Element {
@@ -302,16 +384,33 @@ pub(in crate::model) fn apply(
         return fail("limit", "This edit changes too many element references.");
     }
     *budget -= relations.len();
-    let graph = local(&updated)?;
+    let (graph, output) = if let Some(updated) = &rebuilt {
+        let graph = local(updated)?;
+        // Inset and sweep edges are completed by the explicit builder.
+        // Check the same final graph that will be used for the next pick.
+        retained.check(&graph, &attrs)?;
+        if let Some(proof) = deformation {
+            proof.check(&graph, &attrs)?;
+        }
+        (fingerprint(&graph), counts(&graph))
+    } else {
+        // An imported trail was verified against this graph. Without a
+        // trail, the handle itself already contains its fingerprint.
+        let digest = snapshot
+            .history
+            .last()
+            .map_or(&current.stamp, |last| &last.graph);
+        (digest.clone(), input)
+    };
     let mut change = TopologyChange {
         fork: previous
             .filter(|old| old.owner != current.owner)
             .map(|old| fork_proof(&old, &current)),
         before: current.stamp,
         after: String::new(),
-        graph: fingerprint(&graph),
+        graph,
         input,
-        output: counts(&graph),
+        output,
         relations,
     };
     change.after = transition(&change);
@@ -328,10 +427,12 @@ pub(in crate::model) fn apply(
     let mut history = Vec::with_capacity(retained + 1);
     history.extend_from_slice(&snapshot.history[snapshot.history.len() - retained..]);
     history.push(change.clone());
-    updated.attach_history(Arc::new(history));
     let topics = crate::model::attributes::Topics::between(mesh.attributes(), &attrs);
-    updated.set_attributes(attrs);
-    *mesh = updated;
+    if let Some(updated) = rebuilt {
+        *mesh = updated;
+    }
+    mesh.attach_history(Arc::new(history));
+    mesh.set_attributes(attrs);
     Ok((current, change, topics))
 }
 
@@ -351,15 +452,20 @@ pub(in crate::model) fn transfer_vertices(
     let mut step: Vec<_> = (0..n).map(|i| i as u16).collect();
     for link in &change.relations {
         if link.source.kind == ElementKind::Vertex {
-            let [v] = link.targets.as_slice() else {
-                return Err(invalid());
+            // A retired corner has no successor. Only a hold on that
+            // actual corner must fail, even with a later edit or fork.
+            *step.get_mut(link.source.index).ok_or_else(invalid)? = match link.targets.as_slice() {
+                [] => u16::MAX,
+                &[v] if v < MAX_ITEMS => v as u16,
+                _ => return Err(invalid()),
             };
-            *step.get_mut(link.source.index).ok_or_else(invalid)? =
-                u16::try_from(*v).map_err(|_| invalid())?;
         }
     }
     let mut seen = vec![false; change.output[0]];
     for &v in &step {
+        if v == u16::MAX {
+            continue;
+        }
         let used = seen.get_mut(usize::from(v)).ok_or_else(invalid)?;
         if std::mem::replace(used, true) {
             return Err(invalid());
@@ -369,7 +475,9 @@ pub(in crate::model) fn transfer_vertices(
         *map = Arc::new(step);
     } else {
         for v in Arc::make_mut(map) {
-            *v = *step.get(usize::from(*v)).ok_or_else(invalid)?;
+            if *v != u16::MAX {
+                *v = *step.get(usize::from(*v)).ok_or_else(invalid)?;
+            }
         }
     }
     Ok(())
@@ -529,8 +637,23 @@ mod vertex_transfer_tests {
     }
 
     #[test]
-    fn reject_removed_ambiguous_merged_and_unknown_destinations() {
-        for targets in [vec![], vec![1, 2], vec![0], vec![4]] {
+    fn a_retired_vertex_cannot_be_reassigned_to_a_later_insertion() {
+        let mut map = Arc::default();
+        let mut change = split();
+        change.relations[1].targets.clear();
+        transfer_vertices(&mut map, &change).unwrap();
+        assert_eq!(&*map, &[0, u16::MAX, 3]);
+        change.input[0] = 4;
+        change.output[0] = 5;
+        change.relations[2].source.index = 3;
+        change.relations[2].targets = vec![4];
+        transfer_vertices(&mut map, &change).unwrap();
+        assert_eq!(&*map, &[0, u16::MAX, 4]);
+    }
+
+    #[test]
+    fn reject_ambiguous_merged_and_unknown_destinations() {
+        for targets in [vec![1, 2], vec![0], vec![4], vec![usize::from(u16::MAX)]] {
             let mut change = split();
             change.relations[1].targets = targets;
             let mut map = Arc::default();

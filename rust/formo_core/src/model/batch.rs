@@ -9,7 +9,7 @@ mod spatial;
 mod summary;
 mod topology;
 
-use super::geometry::{placed, point, Orientation, Point};
+use super::geometry::{placed, point, Extent, Orientation, Point};
 use super::placements::Positions;
 use super::{fail, Creation, Edit, Host, Mesh, Patch, Result};
 use formo_api::{
@@ -23,11 +23,14 @@ use uuid::Uuid;
 
 const GEOMETRY_LIMIT: &str =
     "Use at most 8192 cylinder segments, profile corners and mesh or wire items per batch.";
+const DEFAULT_LAYER_REQUIRED: &str = "The default layer of the mesh must be visible and unlocked.";
 
 enum GeometryEdit {
     Fill,
-    Extrude(f64),
+    Extrude { height: f64, reverse: bool },
     Height(f64),
+    Resize(Vec<f64>, Vec<f64>, f64),
+    Scale(Point, Point),
     Topology(Option<formo_api::MeshHandle>, formo_api::TopologyEdit),
 }
 
@@ -119,6 +122,7 @@ enum Slot {
 /// through pagination, file export, rollback and history replay.
 pub(super) struct Batch<'a, H> {
     host: &'a H,
+    control: &'a super::RequestControl,
     scale: f64,
     unit: formo_api::Unit,
     dry_run: bool,
@@ -129,9 +133,10 @@ pub(super) struct Batch<'a, H> {
     patch: Patch,
     slots: Option<HashMap<String, Slot>>,
     // Mutable only to memoize reads during a borrowed document scan.
-    measurements: RefCell<HashMap<String, Measurement>>,
+    measurements: RefCell<HashMap<String, Extent>>,
     data: super::data::Budget,
     page_budget: usize,
+    dimension_bytes: usize,
     ray_budget: usize,
     surface_hits_left: usize,
     classification_work: usize,
@@ -199,9 +204,15 @@ impl Creation {
 }
 
 impl<'a, H: Host> Batch<'a, H> {
-    pub fn new(host: &'a H, unit: formo_api::Unit, dry_run: bool) -> Self {
+    pub fn new(
+        host: &'a H,
+        unit: formo_api::Unit,
+        dry_run: bool,
+        control: &'a super::RequestControl,
+    ) -> Self {
         Self {
             host,
+            control,
             unit,
             scale: unit.metres(),
             dry_run,
@@ -209,11 +220,16 @@ impl<'a, H: Host> Batch<'a, H> {
             member_meshes: HashMap::new(),
             nested_created: 0,
             nested_sources: Default::default(),
-            patch: Patch::default(),
+            patch: Patch {
+                has_anchors: host.context().has_dimensions,
+                has_dimension_rows: host.dimension_count().is_some_and(|n| n > 0),
+                ..Patch::default()
+            },
             slots: None,
             measurements: RefCell::default(),
             data: Default::default(),
             page_budget: 1024,
+            dimension_bytes: super::dimensions::QUERY_BYTES,
             ray_budget: formo_api::MAX_RAYS,
             surface_hits_left: formo_api::MAX_SURFACE_HITS,
             classification_work: 4_194_304,
@@ -243,10 +259,9 @@ impl<'a, H: Host> Batch<'a, H> {
 
     fn id(&self, target: Target) -> Result<String> {
         match target {
-            Target::Member { .. } => fail(
-                "read_only",
-                "A child path can only be used for geometry queries and inspection.",
-            ),
+            Target::Member { .. } => {
+                fail("read_only", "This operation requires a top-level object.")
+            }
             Target::Id { id } if valid_id(&id) => Ok(id),
             Target::Id { .. } => fail("id", "Use an object ID from the current document."),
             Target::Ref { alias } => self.aliases.get(&alias).cloned().ok_or_else(|| {
@@ -329,6 +344,14 @@ impl<'a, H: Host> Batch<'a, H> {
             return change.after.writable();
         }
         !self.host.context().blocked_layers.contains(key)
+    }
+
+    fn require_default_layer(&self) -> Result<()> {
+        if self.can_edit_layer(None) {
+            Ok(())
+        } else {
+            fail("layer", DEFAULT_LAYER_REQUIRED)
+        }
     }
 
     fn allowed(&self, item: &Candidate<'_>) -> bool {
@@ -554,12 +577,66 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(Outcome::Objects { total, items })
     }
 
+    fn charge_copies(&mut self, m: &Measurement, count: usize) -> Result<()> {
+        let cost = m.vertices.saturating_add(m.edges).saturating_add(m.faces);
+        self.fork_budget = self
+            .fork_budget
+            .checked_sub(cost.saturating_mul(count))
+            .ok_or_else(|| Failure::new("limit", "Split or copy fewer definitions per batch."))?;
+        Ok(())
+    }
+
+    fn duplicate(
+        &mut self,
+        target: Target,
+        alias: Option<String>,
+        label: Option<String>,
+    ) -> Result<Outcome> {
+        let mut object = self.writable(target)?;
+        if object.child_count != 0 || object.translation.is_none() {
+            return fail(
+                "not_primitive",
+                "Duplicate a top-level leaf with a supported placement.",
+            );
+        }
+        let mesh = self
+            .host
+            .copy_leaf_mesh(&object, self.staged_mesh(&object.id))?;
+        if let Some(mesh) = &mesh {
+            let local = mesh.local();
+            self.charge_copies(&local, 1)?;
+            self.check_mesh_labels(mesh)?;
+            if let Some(attrs) = mesh.attributes() {
+                let cost = super::attributes::cost(attrs, local.edges, local.faces)?;
+                super::attributes::charge(&mut self.attribute_bytes, cost)?;
+                self.patch
+                    .attribute_topics
+                    .include(super::attributes::Topics::between(None, attrs));
+            }
+        }
+        if let Some(label) = label {
+            object.name = name(label)?;
+        }
+        // Only a new, unassigned placement inherits the active layer.
+        if object.layer.as_deref().unwrap_or(DEFAULT_LAYER) == DEFAULT_LAYER {
+            object.layer = layer_label(self.active_layer());
+        }
+        object.id = self.new_root_id(alias)?;
+        Ok(self
+            .add_root(Creation {
+                object,
+                mesh,
+                container: None,
+            })
+            .outcome())
+    }
+
     fn component(&self, target: Target) -> Result<Object> {
         let object = self.read(target)?;
         if object.prototype_id.is_none() {
             return fail(
                 "not_component",
-                "Use a reusable component with a supported axis-aligned placement.",
+                "Use a reusable component with a supported placement.",
             );
         }
         Ok(object)
@@ -635,13 +712,7 @@ impl<'a, H: Host> Batch<'a, H> {
             + usize::from(existing_peers == 0 && !peers.is_empty());
         if copies > 0 {
             let m = self.local(&source)?;
-            let cost = m.vertices.saturating_add(m.edges).saturating_add(m.faces);
-            self.fork_budget = self
-                .fork_budget
-                .checked_sub(cost.saturating_mul(copies))
-                .ok_or_else(|| {
-                    Failure::new("limit", "Split fewer component definitions per batch.")
-                })?;
+            self.charge_copies(&m.stats, copies)?;
         }
         if existing {
             self.patch.forks.private.insert(id.clone());
@@ -728,6 +799,7 @@ impl<'a, H: Host> Batch<'a, H> {
         let mut labels = names.unwrap_or_default().into_iter();
         self.patch.created.reserve(count);
         for index in 0..count {
+            self.control.check()?;
             self.create(
                 None,
                 labels.next(),
@@ -771,8 +843,17 @@ impl<'a, H: Host> Batch<'a, H> {
     ) -> Result<&Creation> {
         let id = self.new_root_id(alias)?;
         let object = self.placement_record(id, label, origin, default, prototype)?;
+        self.insert_placement(object, mesh)
+    }
+
+    fn insert_placement(&mut self, object: Object, mesh: Option<Mesh>) -> Result<&Creation> {
         let local = match (&mesh, &object.prototype_id) {
-            (Some(mesh), None) => mesh.local(),
+            (Some(mesh), None) => {
+                // Only new geometry writes element layers. Placing another
+                // occurrence does not modify its existing definition.
+                self.check_mesh_labels(mesh)?;
+                mesh.extent()
+            }
             (None, Some(owner)) => self.local(owner)?,
             _ => return fail("document", "A placement must have one definition."),
         };
@@ -814,7 +895,10 @@ impl<'a, H: Host> Batch<'a, H> {
         default: &str,
         prototype: Option<&Object>,
     ) -> Result<Object> {
-        let translation = point(origin.map(|x| x * self.scale))?;
+        let translation = super::geometry::precise_point(
+            origin.map(|x| x * self.scale),
+            "Choose a local origin that preserves the requested position.",
+        )?;
         let prototype_id = prototype.and_then(|placement| placement.prototype_id.clone());
         let orientation = prototype.map(Orientation::from).unwrap_or_default();
         Ok(Object {
@@ -973,9 +1057,14 @@ impl<'a, H: Host> Batch<'a, H> {
         if rgb == before {
             self.patch.colors.remove(&name);
         } else {
-            self.patch
-                .colors
-                .insert(name.clone(), super::ColorChange { before, after: rgb });
+            self.patch.colors.insert(
+                name.clone(),
+                super::ColorChange {
+                    before,
+                    after: rgb,
+                    exchange: None,
+                },
+            );
         }
         Ok(Outcome::Material {
             material: Material {
@@ -985,16 +1074,21 @@ impl<'a, H: Host> Batch<'a, H> {
         })
     }
 
-    fn staged_mesh(&self, id: &str) -> Option<&Mesh> {
+    // Only pending geometry must bypass the document's caches. The batch
+    // also holds resolved, committed members with no top-level owner.
+    fn pending_mesh(&self, id: &str) -> Option<&Mesh> {
         self.creation(id)
             .and_then(|c| c.mesh.as_ref())
-            .or_else(|| self.patch.geometry.get(id).map(|change| &change.after))
-            .or_else(|| self.member_meshes.get(id))
+            .or_else(|| self.staged_geometry(id))
     }
 
-    fn local(&self, owner: &str) -> Result<Measurement> {
+    fn staged_mesh(&self, id: &str) -> Option<&Mesh> {
+        self.pending_mesh(id).or_else(|| self.member_meshes.get(id))
+    }
+
+    fn local(&self, owner: &str) -> Result<Extent> {
         if let Some(mesh) = self.patch.definitions.get(owner) {
-            return Ok(mesh.local());
+            return Ok(mesh.extent());
         }
         let owner = self
             .patch
@@ -1006,7 +1100,7 @@ impl<'a, H: Host> Batch<'a, H> {
             return Ok(value.clone());
         }
         if let Some(mesh) = self.staged_mesh(owner) {
-            return Ok(mesh.local());
+            return Ok(mesh.extent());
         }
         let value = self.host.local_measurement(owner)?;
         self.measurements
@@ -1020,14 +1114,19 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn measure_row(&self, row: &Candidate<'_>) -> Result<Measurement> {
+        self.measure_at(row, None)
+    }
+
+    fn measure_at(&self, row: &Candidate<'_>, exact_origin: Option<Point>) -> Result<Measurement> {
+        let pose = super::hierarchy::Pose {
+            origin: row.origin.unwrap_or_default(),
+            orientation: row.orientation,
+            exact_origin,
+        };
         if row.child_count != 0 {
-            let origin = row
-                .origin
-                .ok_or_else(|| Failure::new("geometry", "Use a supported assembly placement."))?;
-            let pose = super::hierarchy::Pose {
-                origin,
-                orientation: row.orientation,
-            };
+            if row.origin.is_none() {
+                return fail("geometry", "Use a supported assembly placement.");
+            }
             if let Some(c) = self.creation(row.id) {
                 return super::hierarchy::measure(c, pose, 0, &self.tree_budget, |node, _| {
                     node.source_id().map(|id| self.local(id)).transpose()
@@ -1038,11 +1137,11 @@ impl<'a, H: Host> Batch<'a, H> {
                 pose,
                 0,
                 &self.tree_budget,
-                |_, _| Ok(()),
+                |node, _| self.member_measurement(node),
             );
         }
         let local = self.local(row.prototype_id.unwrap_or(row.id))?;
-        placed(local, row.origin.unwrap_or_default(), row.orientation)
+        pose.placed(local)
     }
 
     fn page(&mut self, offset: usize, limit: usize) -> Result<()> {
@@ -1100,6 +1199,7 @@ impl<'a, H: Host> Batch<'a, H> {
         let pose = super::hierarchy::Pose {
             origin: object.translation.unwrap_or_default(),
             orientation: (&object).into(),
+            exact_origin: None,
         };
         self.locate_projection(super::analysis::Projection {
             id: object.id,
@@ -1119,7 +1219,7 @@ impl<'a, H: Host> Batch<'a, H> {
         {
             return self
                 .analysis
-                .locate(self.host, object, Some(mesh.clone()), true);
+                .locate(self.host, object, Some(mesh.clone()), None, true);
         }
         // Splitting changes ownership, not geometry. Keep a single source
         // for this batch's projection cache and preserve the placement ID.
@@ -1131,8 +1231,10 @@ impl<'a, H: Host> Batch<'a, H> {
             object.prototype_id = Some(source.clone());
         }
         let owner = object.prototype_id.as_ref().unwrap_or(&object.id);
-        let created = self.staged_mesh(owner).cloned();
-        self.analysis.locate(self.host, object, created, false)
+        let pending = self.pending_mesh(owner).cloned();
+        let member = self.member_meshes.get(owner);
+        self.analysis
+            .locate(self.host, object, pending, member, false)
     }
 
     fn edit_geometry(&mut self, target: Target, edit: GeometryEdit) -> Result<Outcome> {
@@ -1146,19 +1248,35 @@ impl<'a, H: Host> Batch<'a, H> {
         if object.child_count > 0 {
             return match edit {
                 GeometryEdit::Fill => fail("not_wire", "Use an independent wire group."),
-                GeometryEdit::Extrude(_) => fail("not_rectangle", "Use an independent XY profile."),
-                GeometryEdit::Height(_) => fail("not_prism", "Use an independent solid."),
-                GeometryEdit::Topology(..) => {
+                GeometryEdit::Extrude { .. } => {
+                    fail("not_rectangle", "Use an independent XY profile.")
+                }
+                GeometryEdit::Height(_) | GeometryEdit::Resize(..) => {
+                    fail("not_prism", "Use an independent solid.")
+                }
+                GeometryEdit::Scale(..) | GeometryEdit::Topology(..) => {
                     fail("placement", "Choose an independent leaf group.")
                 }
             };
         }
-        let id = &object.id;
-        if matches!(edit, GeometryEdit::Topology(..)) {
-            if let Some(mesh) = self.staged_mesh(id) {
-                self.check_mesh_labels(mesh)?;
-            }
+        // New edges and walls use the default layer. Also check every
+        // existing assignment, even after a duplicate or an earlier fill.
+        if matches!(edit, GeometryEdit::Fill | GeometryEdit::Extrude { .. }) {
+            self.require_default_layer()?;
         }
+        let id = &object.id;
+        if let Some(mesh) = self.staged_mesh(id) {
+            self.check_mesh_labels(mesh)?;
+        }
+        // Query the native leaf capability even for just-created groups.
+        // A staged primitive must not bypass the host's support boundary.
+        let scaling = if matches!(edit, GeometryEdit::Scale(..)) {
+            self.host.copy_leaf_mesh(&object, self.staged_mesh(id))?
+        } else {
+            None
+        };
+        let mut compact = false;
+        let mut corners = 0;
         let mesh = if let Some(record) = self.patch.created.iter_mut().find(|c| c.object.id == *id)
         {
             record
@@ -1174,49 +1292,75 @@ impl<'a, H: Host> Batch<'a, H> {
             }
             if !self.patch.geometry.contains_key(id) {
                 let before = match edit {
-                    GeometryEdit::Topology(..) => {
-                        self.host.editable_mesh(id, None, None)?.ok_or_else(|| {
+                    GeometryEdit::Scale(..) => {
+                        let mesh = scaling.ok_or_else(|| {
+                            Failure::new("placement", "Select an independent leaf to scale.")
+                        })?;
+                        // A later extrusion of this staged profile no longer
+                        // reads the host. Carry its original first-use anchors
+                        // through fill and the change in directed edge order.
+                        if self.host.context().has_dimensions
+                            && !mesh.is_explicit()
+                            && !mesh.is_solid()
+                        {
+                            if let Some(map) = self
+                                .host
+                                .profile(id, mesh.loose_edges() != 0)?
+                                .and_then(|p| p.vertices)
+                            {
+                                self.patch.vertex_maps.insert(id.clone(), map.into());
+                            }
+                        }
+                        mesh
+                    }
+                    GeometryEdit::Topology(_, ref operation) => self
+                        .host
+                        .editable_mesh(id, None, None, operation)?
+                        .ok_or_else(|| {
                             Failure::new(
                                 "protected_mesh",
                                 "Select a group without unsupported data or anchors.",
                             )
+                        })?,
+                    GeometryEdit::Fill | GeometryEdit::Extrude { .. } => {
+                        let wire = matches!(edit, GeometryEdit::Fill);
+                        let input = self.host.profile(id, wire)?.ok_or_else(|| {
+                            if wire {
+                                Failure::new(
+                                    "not_wire",
+                                    "Use a plain independent wire group with at most 512 edges.",
+                                )
+                            } else {
+                                Failure::new(
+                                    "not_rectangle",
+                                    "Use one plain, unshared XY profile in an independent group.",
+                                )
+                            }
+                        })?;
+                        // Fill preserves the original directed edges. A later
+                        // extrusion or explicit edit composes this same map.
+                        if let Some(map) = input.vertices {
+                            self.patch.vertex_maps.insert(id.clone(), map.into());
+                        }
+                        compact = !wire;
+                        input.mesh
+                    }
+                    GeometryEdit::Height(_) | GeometryEdit::Resize(..) => {
+                        self.host.prism(id, false)?.ok_or_else(|| {
+                            Failure::new(
+                                "not_prism",
+                                "Choose a plain independent box, extruded profile or cylinder.",
+                            )
                         })?
                     }
-                    GeometryEdit::Fill => self.host.profile(id, true)?.ok_or_else(|| {
-                        Failure::new(
-                            "not_wire",
-                            "Use a plain independent wire group with at most 512 edges.",
-                        )
-                    })?,
-                    GeometryEdit::Extrude(_) => self.host.profile(id, false)?.ok_or_else(|| {
-                        Failure::new(
-                            "not_rectangle",
-                            "Use one plain, unshared XY profile in an independent group.",
-                        )
-                    })?,
-                    GeometryEdit::Height(_) => self.host.prism(id, false)?.ok_or_else(|| {
-                        Failure::new(
-                            "not_prism",
-                            "Choose a plain independent box, extruded profile or cylinder.",
-                        )
-                    })?,
                 };
-                if matches!(edit, GeometryEdit::Topology(..)) {
-                    self.check_mesh_labels(&before)?;
-                }
-                let mut n = before.local().vertices;
-                if matches!(edit, GeometryEdit::Height(_)) {
-                    n /= 2; // Existing top and base share the same profile.
-                }
-                if n > self.segments_left as usize {
-                    return fail("limit", GEOMETRY_LIMIT);
-                }
-                self.segments_left -= n as u32;
-                let after = if matches!(edit, GeometryEdit::Extrude(_)) {
-                    before.existing_profile()
-                } else {
-                    before.clone()
+                self.check_mesh_labels(&before)?;
+                corners = match edit {
+                    GeometryEdit::Resize(..) | GeometryEdit::Scale(..) => 0, // Charged below.
+                    GeometryEdit::Height(_) => before.local().vertices / 2,
+                    _ => before.local().vertices,
                 };
+                let after = before.clone();
                 // Keep one original mesh for all edits to this existing group.
                 self.update(object.clone(), object.clone(), false);
                 self.patch
@@ -1230,15 +1374,59 @@ impl<'a, H: Host> Batch<'a, H> {
                 .expect("staged geometry")
                 .after
         };
+        // Each resize can retriangulate the profile, including repeated
+        // edits of one staged prism. Charge its base exactly once per step.
+        match edit {
+            GeometryEdit::Resize(..) => corners = mesh.local().vertices / 2,
+            GeometryEdit::Scale(..) => corners = mesh.local().vertices,
+            _ => {}
+        }
+        if corners > self.segments_left as usize {
+            return fail("limit", GEOMETRY_LIMIT);
+        }
+        self.segments_left -= corners as u32;
         let mut topology = None;
+        let mut placement = Orientation::from(&object);
+        let mut translation = object.translation;
         match edit {
             GeometryEdit::Fill => mesh.fill_profile()?,
-            GeometryEdit::Extrude(height) => mesh.extrude(height)?,
+            GeometryEdit::Extrude { height, reverse } => {
+                if reverse {
+                    if object.translation.is_none() {
+                        return fail(
+                            "placement",
+                            "Use an axis-aligned placement for a reverse pull.",
+                        );
+                    }
+                    // Store the positive prism in the reversed local frame.
+                    // Only the final world bounds should be tested.
+                    placement =
+                        placement.after(Orientation::default().reflected(formo_api::Axis::Z));
+                }
+                let topics = super::profile::extrude(
+                    mesh,
+                    height,
+                    reverse,
+                    compact,
+                    self.patch.vertex_maps.get_mut(id),
+                    &mut self.attribute_bytes,
+                )?;
+                self.patch.attribute_topics.include(topics);
+            }
             GeometryEdit::Height(height) => mesh.set_height(height)?,
+            GeometryEdit::Resize(x, y, height) => mesh.resize_prism(x, y, height, self.scale)?,
+            GeometryEdit::Scale(factors, anchor) => {
+                translation = Some(mesh.scale_local(
+                    (&self.host.context().namespace, &object),
+                    factors,
+                    anchor,
+                    (&mut self.topology_left, &mut self.attribute_bytes),
+                )?);
+            }
             GeometryEdit::Topology(expected, edit) => {
                 topology = Some(super::topology::apply(
                     mesh,
-                    (&self.host.context().namespace, &object),
+                    (&self.host.context().namespace, &object, None),
                     None,
                     expected,
                     edit,
@@ -1247,13 +1435,16 @@ impl<'a, H: Host> Batch<'a, H> {
                 )?);
             }
         }
-        placed(
-            mesh.local(),
-            object.translation.unwrap_or_default(),
-            (&object).into(),
-        )?;
+        placed(mesh.extent(), translation.unwrap_or_default(), placement)?;
         self.analysis.invalidate(id);
         self.measurements.get_mut().remove(id);
+        if placement != Orientation::from(&object) || translation != object.translation {
+            let mut after = object.clone();
+            after.translation = translation;
+            placement.write(&mut after);
+            self.update(object, after.clone(), false);
+            return Ok(Outcome::Object { object: after });
+        }
         if let Some((handle, change, topics)) = topology {
             self.patch.attribute_topics.include(topics);
             return Ok(Outcome::TopologyChanged {
@@ -1269,35 +1460,34 @@ impl<'a, H: Host> Batch<'a, H> {
         super::resources::Library::load(self.host, &self.patch.plugin_data, &mut self.data, plugin)
     }
 
-    /// Resolve resource references against this recipe's effective palette.
-    /// Check the old layers too: a replacement may not evade a lock by clearing it.
-    fn check_mesh_labels(&self, mesh: &Mesh) -> Result<()> {
-        let local = mesh.local();
-        self.check_resource_labels(
-            mesh.attributes().unwrap_or(&Default::default()),
-            local.edges + local.faces,
-        )
-    }
-
-    fn check_resource_labels(&self, table: &formo_api::MeshAttributes, rows: usize) -> Result<()> {
-        if !self.can_edit_layer(None) && super::attributes::uses_default_layer(table, rows) {
-            return fail(
-                "layer",
-                "The default layer of the mesh must be visible and unlocked.",
-            );
+    fn check_mesh_layers(
+        &self,
+        table: &formo_api::MeshAttributes,
+        rows: impl FnOnce() -> usize,
+    ) -> Result<()> {
+        if !self.can_edit_layer(None) && super::attributes::uses_default_layer(table, rows()) {
+            return fail("layer", DEFAULT_LAYER_REQUIRED);
         }
         let mut keys = std::collections::HashSet::new();
-        for key in table
-            .edges
-            .iter()
-            .filter_map(|e| e.layer.as_deref())
-            .chain(table.faces.iter().filter_map(|f| f.layer.as_deref()))
-        {
+        for key in super::attributes::assigned_layers(table) {
             if keys.insert(key) {
                 self.writable_layer(key)?;
             }
         }
-        keys.clear();
+        Ok(())
+    }
+
+    /// Resolve resource references against this recipe's effective palette.
+    /// Check the old layers too: a replacement may not evade a lock by clearing it.
+    fn check_mesh_labels(&self, mesh: &Mesh) -> Result<()> {
+        let Some(table) = mesh.attributes() else {
+            return self.require_default_layer();
+        };
+        self.check_mesh_layers(table, || {
+            let local = mesh.local();
+            local.edges + local.faces
+        })?;
+        let mut keys = std::collections::HashSet::new();
         for key in table
             .edges
             .iter()
@@ -1327,6 +1517,19 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     pub fn step(&mut self, step: Step, next: Option<&Step>) -> Result<Outcome> {
+        // A newly bound ordinal is already in this batch's current topology.
+        // It must never pass through an old-to-new map a second time.
+        if !self.patch.dimensions.is_empty()
+            && matches!(
+                step,
+                Step::EditTopology { .. } | Step::Extrude { .. } | Step::FillProfile { .. }
+            )
+        {
+            return fail(
+                "dimension_order",
+                "Finish topology edits before attaching dimensions.",
+            );
+        }
         let assigns = matches!(
             &step,
             Step::EditTopology {
@@ -1342,6 +1545,7 @@ impl<'a, H: Host> Batch<'a, H> {
                     .patch
                     .definitions
                     .get(owner)
+                    .or_else(|| self.patch.geometry.get(owner).map(|change| &change.after))
                     .or_else(|| self.staged_mesh(owner))
                 {
                     self.check_mesh_labels(mesh)?;
@@ -1363,16 +1567,29 @@ impl<'a, H: Host> Batch<'a, H> {
                 name,
                 origin,
                 size: [x, y],
-            } => self
-                .create(
-                    alias,
-                    name,
-                    origin,
-                    Some(Mesh::rectangle(x * scale, y * scale)?),
-                    "Rectangle",
-                    None,
-                )
-                .map(Creation::outcome),
+                plane,
+            } => {
+                let mesh = Mesh::rectangle(x * scale, y * scale)?;
+                let id = self.new_root_id(alias)?;
+                let mut object = self.placement_record(id, name, origin, "Rectangle", None)?;
+                if let Some(plane) = plane {
+                    let orientation = Orientation::on_plane(plane)?;
+                    if !H::RIGID_PLACEMENTS && !orientation.aligned() {
+                        return fail(
+                            "plane",
+                            "Use a native document to draw on an inclined plane.",
+                        );
+                    }
+                    orientation.write(&mut object);
+                }
+                mesh.verify_profile(
+                    origin.map(|v| v * scale),
+                    [x * scale, y * scale],
+                    Orientation::from(&object),
+                )?;
+                self.insert_placement(object, Some(mesh))
+                    .map(Creation::outcome)
+            }
             Step::Box {
                 alias,
                 name,
@@ -1380,6 +1597,14 @@ impl<'a, H: Host> Batch<'a, H> {
                 size: [x, y, z],
             } => {
                 let mesh = Mesh::cuboid(x * scale, y * scale, z * scale)?;
+                for (base, extent) in origin.into_iter().zip([x, y, z]) {
+                    if !super::geometry::placement_fits(base * scale, extent * scale) {
+                        return fail(
+                            "precision",
+                            "A box corner loses precision at this location.",
+                        );
+                    }
+                }
                 self.create(alias, name, origin, Some(mesh), "Box", None)
                     .map(Creation::outcome)
             }
@@ -1408,7 +1633,6 @@ impl<'a, H: Host> Batch<'a, H> {
             } => {
                 let mut mesh = Mesh::explicit(mesh, scale, &mut Vec::new())?;
                 let local = mesh.local();
-                self.check_resource_labels(&attributes, local.edges + local.faces)?;
                 if !attributes.is_empty() {
                     let amount = super::attributes::check(&attributes, local.edges, local.faces)?;
                     super::attributes::charge(&mut self.attribute_bytes, amount)?;
@@ -1458,9 +1682,28 @@ impl<'a, H: Host> Batch<'a, H> {
                     .map(Creation::outcome)
             }
             Step::FillProfile { target } => self.edit_geometry(target, GeometryEdit::Fill),
-            Step::Extrude { target, height } => {
-                self.edit_geometry(target, GeometryEdit::Extrude(height * scale))
-            }
+            Step::Extrude {
+                target,
+                height,
+                reverse,
+            } => self.edit_geometry(
+                target,
+                GeometryEdit::Extrude {
+                    height: height * scale,
+                    reverse,
+                },
+            ),
+            Step::ResizePrism {
+                target,
+                x,
+                y,
+                height,
+            } => self.edit_geometry(target, GeometryEdit::Resize(x, y, height)),
+            Step::Scale {
+                target,
+                factors,
+                anchor,
+            } => self.edit_geometry(target, GeometryEdit::Scale(factors, anchor)),
             Step::SetHeight { target, height } => {
                 self.edit_geometry(target, GeometryEdit::Height(height * scale))
             }
@@ -1470,6 +1713,11 @@ impl<'a, H: Host> Batch<'a, H> {
                 height,
             } => self.set_component_height(target, expected, height * scale),
             Step::MakeUnique { target } => self.make_unique(target),
+            Step::Duplicate {
+                target,
+                alias,
+                name,
+            } => self.duplicate(target, alias, name),
             Step::MakeComponent { target } => {
                 let before = self.writable(target)?;
                 if before.prototype_id.is_some() {
@@ -1526,6 +1774,9 @@ impl<'a, H: Host> Batch<'a, H> {
                 last_as,
             ),
             Step::EditObjects { targets, edit } => self.edit_objects(targets, edit),
+            Step::GroupObjects { ids, name } => self.group_objects(ids, name),
+            Step::Ungroup { id } => self.ungroup(id),
+            Step::RemoveObjects { ids } => self.remove_objects(ids),
             Step::Translate { target, delta } => {
                 self.edit_one(self.writable(target)?, &ObjectEdit::Translate { delta }, 0)
             }
@@ -1640,15 +1891,66 @@ impl<'a, H: Host> Batch<'a, H> {
                     geometry,
                 })
             }
+            Step::AddDimension {
+                target,
+                binding,
+                offset,
+            } => {
+                let count = self.host.dimension_count().ok_or_else(|| {
+                    Failure::new(
+                        "unsupported_host",
+                        "Dimension commands require a native document.",
+                    )
+                })?;
+                if count + self.patch.dimensions.len() >= super::dimensions::MAX_ROWS {
+                    return fail(
+                        "limit",
+                        "A native document can create up to 8192 dimensions.",
+                    );
+                }
+                let layer = self.writable_layer(self.active_layer())?;
+                let offset = offset.map(|x| x * scale);
+                let (instances, graphs) =
+                    self.read_graphs(formo_api::PreviewTargets::Items(vec![target]), None)?;
+                let instance = instances
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| Failure::new("missing", "Select a leaf placement."))?;
+                let graph = &graphs[instance.definition];
+                let (line, vertices) =
+                    super::dimensions::bind(&instance, graph, binding, offset, layer.name)?;
+                let dimension = Box::new(line.info());
+                self.patch.dimensions.push(line);
+                Ok(Outcome::DimensionAdded {
+                    handle: instance.handle,
+                    vertices,
+                    dimension,
+                })
+            }
+            Step::ListDimensions { offset, limit } => {
+                self.page(offset, limit)?;
+                self.host
+                    .list_dimensions(offset, limit, &mut self.dimension_bytes)
+            }
             Step::ReadMeshes {
                 targets,
                 with_attributes,
             } => self.read_meshes(targets, with_attributes),
+            Step::ReadMeshAttributes { targets } => self.read_mesh_attributes(targets),
+            Step::InspectSkin { targets } => self.inspect_skin(targets),
+            Step::PullTarget {
+                target,
+                face,
+                axis_only,
+                expected,
+            } => self.pull_target(target, face, expected, axis_only),
             Step::Adjacency {
                 target,
                 expected,
                 elements,
-            } => self.adjacency(target, expected, elements),
+                with_attributes,
+                with_placement,
+            } => self.adjacency(target, expected, elements, with_attributes, with_placement),
             Step::IntersectElements {
                 targets,
                 expected,
@@ -1670,9 +1972,16 @@ impl<'a, H: Host> Batch<'a, H> {
                 scope,
                 expected,
                 edit,
-            } => match scope {
-                Some(scope) => self.edit_component_topology(target, scope, expected, edit),
-                None => self.edit_geometry(target, GeometryEdit::Topology(expected, edit)),
+            } => match (target, scope) {
+                (Target::Member { root_id, path }, scope) => {
+                    self.edit_member_topology(root_id, path, scope, expected, edit)
+                }
+                (target, Some(scope)) => {
+                    self.edit_component_topology(target, scope, expected, edit)
+                }
+                (target, None) => {
+                    self.edit_geometry(target, GeometryEdit::Topology(expected, edit))
+                }
             },
             Step::ListChildren {
                 target,
@@ -1749,7 +2058,11 @@ impl<'a, H: Host> Batch<'a, H> {
                 self.page(offset, limit)?;
                 self.check_clearances(targets, max_gap, offset, limit)
             }
-            Step::CastRays { targets, rays } => self.cast_rays(targets, rays),
+            Step::CastRays {
+                targets,
+                rays,
+                with_handles,
+            } => self.cast_rays(targets, rays, with_handles),
             Step::TraceRays {
                 targets,
                 rays,
@@ -1774,7 +2087,15 @@ impl<'a, H: Host> Batch<'a, H> {
                 tolerance,
                 feature,
                 include_hidden,
-            } => self.snap_points(targets, points, tolerance, feature, include_hidden),
+                with_handles,
+            } => self.snap_points(
+                targets,
+                points,
+                tolerance,
+                feature,
+                include_hidden,
+                with_handles,
+            ),
             Step::SelectFaces {
                 target,
                 by,

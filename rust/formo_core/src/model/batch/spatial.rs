@@ -40,6 +40,7 @@ impl<H: Host> Batch<'_, H> {
             .into_iter()
             .enumerate()
             .map(|(i, part)| {
+                self.control.check()?;
                 part.feature_report().map_err(|mut error| {
                     error.item = Some(i);
                     error
@@ -49,7 +50,7 @@ impl<H: Host> Batch<'_, H> {
         Ok(Outcome::FeatureReports { targets, items })
     }
 
-    fn project_surfaces(
+    pub(super) fn project_surfaces(
         &mut self,
         targets: PreviewTargets,
         with_handles: bool,
@@ -65,7 +66,7 @@ impl<H: Host> Batch<'_, H> {
                     Some(if let Some(stamp) = stamps.get(key) {
                         stamp.clone()
                     } else {
-                        let stamp = batch.read_definition(key)?.stamp();
+                        let stamp = batch.surface_stamp(key)?;
                         stamps.insert(key.clone(), stamp.clone());
                         stamp
                     })
@@ -92,7 +93,7 @@ impl<H: Host> Batch<'_, H> {
         with_handles: bool,
     ) -> Result<Outcome> {
         let (targets, parts) = self.surface_selection(targets, with_handles, rays.len(), limit)?;
-        let items = analysis::trace(&parts, rays, self.scale, limit)?;
+        let items = analysis::trace(&parts, rays, self.scale, limit, self.control)?;
         Ok(Outcome::RayStacks { targets, items })
     }
 
@@ -118,6 +119,7 @@ impl<H: Host> Batch<'_, H> {
             self.scale,
             tolerance_m,
             &mut self.classification_work,
+            self.control,
         )?;
         Ok(Outcome::PointClasses {
             targets,
@@ -134,7 +136,7 @@ impl<H: Host> Batch<'_, H> {
         with_handles: bool,
     ) -> Result<Outcome> {
         let (targets, parts) = self.surface_selection(targets, with_handles, points.len(), 1)?;
-        let items = analysis::nearest(&parts, points, self.scale, max_distance)?;
+        let items = analysis::nearest(&parts, points, self.scale, max_distance, self.control)?;
         Ok(Outcome::NearestSurfaces { targets, items })
     }
 }

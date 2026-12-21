@@ -129,7 +129,7 @@ pub(crate) fn first_rounded_points(
 
 type MotionRow = (Option<Cell>, f32, f32, f32, Option<Cell>);
 
-fn checked_cell(p: &[f32; 3], scale: f64) -> Option<Cell> {
+pub(crate) fn checked_cell(p: &[f32; 3], scale: f64) -> Option<Cell> {
     let range = i64::MIN as f64..-(i64::MIN as f64);
     p.iter().all(|&x| range.contains(&(f64::from(x) * scale))).then(|| cell(p, scale))
 }
@@ -192,7 +192,7 @@ impl Hasher for CellHasher {
     }
 }
 
-type CellMap<V> = HashMap<Cell, V, BuildHasherDefault<CellHasher>>;
+pub(crate) type CellMap<V> = HashMap<Cell, V, BuildHasherDefault<CellHasher>>;
 
 fn axis_key(value: f64) -> i64 {
     (value + 0.).to_bits() as i64
@@ -498,6 +498,13 @@ pub(crate) fn group_cells(
     (cells, first, point_cell)
 }
 
+#[inline]
+pub(crate) fn within_weld(p: [f32; 3], q: [f32; 3], tol2: f64) -> bool {
+    let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+    let l2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    (l2 as f64) < tol2
+}
+
 /// ``(vertex positions as float32, point → vertex, the point each vertex
 /// was made at)``. Bulk meshes put isolated cells first. Sequential meshes
 /// assign every vertex its index on first use, as Mesh.vertex does.
@@ -562,9 +569,7 @@ pub fn weld(
                                             k.2.wrapping_add(dz));
                             if let Some(&nb) = registry.get(&adjacent) {
                                 let q = vpos[nb];
-                                let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
-                                let l2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-                                if (l2 as f64) < tol2 {
+                                if within_weld(p, q, tol2) {
                                     hit = Some(nb);
                                     break 'near;
                                 }

@@ -26,21 +26,25 @@ struct Dial {
 
 impl Dial {
     fn new(tool: ViewportTool<'_>, hover: Option<ConstructionPoint>) -> Option<Self> {
+        let protractor = |center: Option<ConstructionPoint>, arm: Option<Vec3>| {
+            let step = match (center, arm) {
+                (None, _) => Step::Hover,
+                (_, None) => Step::Base,
+                (_, Some(p)) => Step::Sweep(p),
+            };
+            Self::at(center.or(hover)?, step)
+        };
         match tool {
-            ViewportTool::Rotate { center, arm }
-            | ViewportTool::Sketch {
+            ViewportTool::Rotate { center, arm } => protractor(
+                center.map(PlaneAnchor::display),
+                arm.map(|p| glam::DVec3::from(p).as_vec3()),
+            ),
+            ViewportTool::Sketch {
                 mode: SketchMode::Protractor,
-                start: center,
-                second: arm,
+                start,
+                second,
                 ..
-            } => {
-                let step = match (center, arm) {
-                    (None, _) => Step::Hover,
-                    (_, None) => Step::Base,
-                    (_, Some(p)) => Step::Sweep(p.into()),
-                };
-                Self::at(center.or(hover)?, step)
-            }
+            } => protractor(start, second.map(Vec3::from)),
             ViewportTool::Sketch {
                 mode: SketchMode::RotatedRectangle,
                 start: Some(start),
@@ -99,12 +103,12 @@ impl Dial {
         self.u * c + self.v * s
     }
 
-    fn constrain(&self, point: Vec3, near: bool) -> Vec3 {
+    fn constrain(&self, point: Vec3, near: bool) -> (Vec3, Option<f64>) {
         let delta = point - self.origin;
         let planar = delta - self.normal * delta.dot(self.normal);
         let angle = self.angle(point).to_degrees();
         let snapped = match self.step {
-            Step::Hover => return point,
+            Step::Hover => return (point, None),
             Step::Base => {
                 // A reference can start at any angle, including on the
                 // rim. Magnetise only axes contained in the working plane.
@@ -114,21 +118,21 @@ impl Dial {
                     if axis.dot(self.normal).abs() < 1e-5
                         && cos.abs() >= AXIS_TOLERANCE.to_radians().cos()
                     {
-                        return self.origin + axis * (planar.length() * cos.signum());
+                        return (self.origin + axis * (planar.length() * cos.signum()), None);
                     }
                 }
-                return point;
+                return (point, None);
             }
             _ if near => (angle / TICK).round_ties_even() * TICK,
             Step::Sweep(_) => (angle * 10.0).round_ties_even() / 10.0,
             Step::Width => {
                 let square = (angle / 90.0).round() * 90.0;
                 if (angle - square).abs() > AXIS_TOLERANCE {
-                    return point;
+                    return (point, None);
                 }
                 square
             }
-            Step::Length => return point,
+            Step::Length => return (point, None),
         };
         // Avoid the tiny sin(π) / cos(π/2) remainders at square angles.
         let direction = match snapped {
@@ -138,7 +142,11 @@ impl Dial {
             180.0 | -180.0 => -self.u,
             _ => self.direction(snapped.to_radians()),
         };
-        self.origin + direction * planar.length()
+        // A snapped angle is a command parameter, not a displacement
+        // to be recovered from two rounded world-space endpoints.
+        let sweep = matches!(self.step, Step::Sweep(_))
+            .then(|| f64::from((snapped * 10.).round()) / 10.);
+        (self.origin + direction * planar.length(), sweep)
     }
 
     fn color(&self) -> Color32 {
@@ -193,7 +201,7 @@ pub(super) fn snap(
     cursor: CursorProjection,
     mut point: ConstructionPoint,
     exact: bool,
-) -> ConstructionPoint {
+) -> (ConstructionPoint, Option<f64>) {
     // Never quantize an inferred point. Missing an endpoint by even a
     // fraction of a degree opens up a seam in the transformed geometry.
     if !exact && let Some(dial) = Dial::new(tool, None) {
@@ -201,9 +209,11 @@ pub(super) fn snap(
             .frame
             .screen(cursor.rect, dial.origin)
             .is_some_and(|pixel| pixel.distance(cursor.pointer) <= RADIUS * 1.25);
-        point.position = dial.constrain(point.position.into(), near).to_array();
+        let (position, sweep) = dial.constrain(point.position.into(), near);
+        point.position = position.to_array();
+        return (point, sweep);
     }
-    point
+    (point, None)
 }
 
 /// Radius measured along a direction parallel to the image plane. Unlike
@@ -388,6 +398,16 @@ mod tests {
     }
 
     #[test]
+    fn full_turns_do_not_change_a_typed_rotation_preview() {
+        let center = point(Vec3::new(1.5, 1., 0.));
+        for degrees in [30., -30., 90., -90., 12.5] {
+            let preview = |value| TransformPreview::rotation(center.into(), value);
+            assert_eq!(preview(1_800_000_000. + degrees), preview(degrees));
+            assert_eq!(preview(-1_800_000_000. + degrees), preview(degrees));
+        }
+    }
+
+    #[test]
     fn ticks_follow_arm_and_keep_exact_inferences_on_oblique_faces() {
         let rect = canvas();
         let frame = Camera::default().frame(rect, Bounds::default());
@@ -398,8 +418,8 @@ mod tests {
         let arm = Vec3::Z.to_array();
         let tools = [
             ViewportTool::Rotate {
-                center: Some(center),
-                arm: Some(arm),
+                center: Some(center.into()),
+                arm: Some(arm.map(f64::from)),
             },
             ViewportTool::Sketch {
                 mode: SketchMode::Protractor,
@@ -425,7 +445,13 @@ mod tests {
                         frame,
                         pointer: rect.center() + Vec2::X * dist,
                     };
-                    let result = snap(tool, cursor, p, exact);
+                    let (result, sweep) = snap(tool, cursor, p, exact);
+                    if exact {
+                        assert_eq!(sweep, None);
+                    } else {
+                        let expected = if dist < 75. { 30. } else { 37.1 };
+                        assert_eq!(sweep, Some(expected * f64::from(sign)));
+                    }
                     let angle = center.rotation_angle(arm, result.position).to_degrees();
                     assert!((angle - degrees * sign).abs() < 1e-4);
                     assert!((Vec3::from(result.position).length() - 2.0).abs() < 1e-5);
@@ -441,9 +467,9 @@ mod tests {
     fn first_arm_only_magnetises_to_an_axis_in_the_plane() {
         let dial = Dial::at(point(Vec3::ZERO), Step::Base).unwrap();
         let near = dial.direction(88.0_f32.to_radians());
-        assert!(dial.constrain(near, false).distance(Vec3::Y) < 1e-6);
+        assert!(dial.constrain(near, false).0.distance(Vec3::Y) < 1e-6);
         let free = dial.direction(43.0_f32.to_radians());
-        assert_eq!(dial.constrain(free, true), free);
+        assert_eq!(dial.constrain(free, true).0, free);
         assert_eq!(dial.color(), ModelAxis::Z.color());
     }
 
@@ -451,7 +477,7 @@ mod tests {
     fn rectangle_second_dial_turns_about_base_from_flat_to_vertical() {
         let start = point(Vec3::ZERO);
         let first = Dial::rectangle(start, None).unwrap();
-        let edge = first.constrain(first.direction(37.0_f32.to_radians()), true);
+        let edge = first.constrain(first.direction(37.0_f32.to_radians()), true).0;
         assert!((rectangle_degrees(start, None, edge.into()) - 30.0).abs() < 1e-4);
         let base = Some(edge.to_array());
         let width = Dial::rectangle(start, base).unwrap();
@@ -463,7 +489,7 @@ mod tests {
             (false, 41.0, 41.0),
             (false, 87.5, 90.0),
         ] {
-            let p = width.constrain(edge + width.direction(input.to_radians()), near);
+            let p = width.constrain(edge + width.direction(input.to_radians()), near).0;
             assert!((rectangle_degrees(start, base, p.into()) - expected).abs() < 1e-4);
             assert!((p - edge).dot(edge).abs() < 1e-5);
         }

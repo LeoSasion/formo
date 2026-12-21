@@ -20,7 +20,7 @@ impl Document {
             })
             .collect();
         let mut anchors: HashMap<String, String> = HashMap::new();
-        for (index, root) in patch.created.iter_mut().enumerate() {
+        for root in &mut patch.created {
             let Some(tree) = root.container.as_mut() else {
                 continue;
             };
@@ -55,7 +55,7 @@ impl Document {
                     owner: owner.clone(),
                     embedded: Embedded {
                         id: anchor.clone(),
-                        root_index: self.objects.len() + index,
+                        root: root.object.id.clone(),
                         original: owner.clone(),
                     },
                     mesh: mesh.clone(),

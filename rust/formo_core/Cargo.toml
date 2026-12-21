@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["python"]
-python = ["dep:numpy", "dep:pyo3", "dep:pythonize", "dep:rayon"]
+python = ["dep:numpy", "dep:pyo3", "dep:pythonize", "dep:rayon", "serde_json/raw_value"]
 
 [dependencies]
 formo_api = { path = "../formo_api" }

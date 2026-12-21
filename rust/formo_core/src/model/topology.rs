@@ -2,18 +2,71 @@
 //! A scoped read of the original editable graph. Do not use the tessellated
 //! analysis surface or infer incidence from a closed-solid assumption.
 mod connectivity;
+mod diagnosis;
+pub(super) use diagnosis::{diagnose, SkinCache};
 mod intersections;
 mod sections;
+mod volume;
 pub(super) use connectivity::neighborhoods;
 pub(super) use intersections::IntersectionBudget;
+pub use intersections::StrokeSight;
 pub(super) use sections::SectionBudget;
 mod edit;
 mod lineage;
+mod linked;
+mod offset;
+mod opening;
+pub(super) use opening::edit_controls;
+pub use opening::{Opening, Panel, Rim};
+mod pull;
+mod scaling;
+mod seam;
 use super::{fail, geometry::Mesh, Result};
 use formo_api::{Failure, MeshTopology};
 pub(super) use lineage::{
-    apply, handle, resolve, restore, surface_target, transfer_vertices, Snapshot,
+    apply, handle, resolve, restore, surface_target, transfer_vertices, Mutation, Snapshot,
 };
+pub(super) use offset::isolated;
+pub use opening::EditControls;
+pub(super) use pull::pull_target;
+pub use seam::{Divider, Dividers};
+
+pub(super) fn check_source(
+    edit: &formo_api::TopologyEdit,
+    explicit: bool,
+    graph: &MeshTopology,
+) -> Result<()> {
+    if !explicit && matches!(edit, formo_api::TopologyEdit::PullFace { .. }) {
+        return fail("pull_scope", "Use extrusion for a compact planar profile.");
+    }
+    use formo_api::TopologyEdit as Edit;
+    // Keep editable orthogonal prisms with openings parametric. Planar
+    // profiles with holes and ordinary boxes still support a face division.
+    let protected = !explicit
+        && match edit {
+            Edit::MoveOpeningEdge { .. } | Edit::MovePartitionEdge { .. } => true,
+            Edit::MoveElement { .. }
+            | Edit::InsetRectangle { .. }
+            | Edit::InsetLoop { .. }
+            | Edit::CutFace { .. }
+            | Edit::CutAcross { .. }
+            | Edit::SplitFace { .. } => {
+                let has_holes = graph.faces.iter().any(|f| f.len() > 1);
+                (matches!(edit, Edit::InsetRectangle { .. }) && has_holes)
+                    || ((has_holes || graph.faces.iter().any(|f| f[0].len() > 4))
+                        && graph.points.iter().any(|p| p[2] != graph.points[0][2])
+                        && super::geometry::orthogonal_profile(&graph.points, &graph.edges))
+            }
+            _ => false,
+        };
+    if protected {
+        return fail(
+            "opening_scope",
+            "Use resize_prism to keep the parametric wall editable.",
+        );
+    }
+    Ok(())
+}
 
 fn invalid() -> Failure {
     Failure::new("geometry", "Cannot read a consistent indexed mesh.")
@@ -22,7 +75,10 @@ fn invalid() -> Failure {
 /// FM and workbench builders allocate vertices on first use in the edge list.
 /// Translate every original face ring to those same ordinals.
 pub(super) fn local(mesh: &Mesh) -> Result<MeshTopology> {
-    let wire = mesh.wire();
+    local_wire(&mesh.wire())
+}
+
+fn local_wire(wire: &super::geometry::WireMesh) -> Result<MeshTopology> {
     let mut ranks = vec![usize::MAX; wire.points.len()];
     let mut out = MeshTopology {
         points: Vec::with_capacity(ranks.len()),
@@ -73,9 +129,10 @@ pub(super) fn charge(data: &MeshTopology, remaining: &mut usize) -> Result<()> {
     let ne = data.edges.len();
     let corners = data.faces.iter().flatten().map(Vec::len).sum::<usize>();
     let cost = n + 2 * ne + corners;
-    if n > 8192 || ne > 32768 || data.faces.len() > 8192 || corners > 32768 || cost > *remaining {
-        return fail("limit", "Request a smaller selection of mesh definitions.");
+    if n > 8192 || ne > 32768 || data.faces.len() > 8192 || corners > 32768 {
+        return Err(topology_limit());
     }
+    let next = remaining.checked_sub(cost).ok_or_else(topology_limit)?;
     if n == 0
         || data
             .points
@@ -96,6 +153,10 @@ pub(super) fn charge(data: &MeshTopology, remaining: &mut usize) -> Result<()> {
     {
         return Err(invalid());
     }
-    *remaining -= cost;
+    *remaining = next;
     Ok(())
+}
+
+pub(super) fn topology_limit() -> Failure {
+    Failure::new("limit", "Request a smaller selection of mesh definitions.")
 }

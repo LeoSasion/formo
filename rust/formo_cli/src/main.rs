@@ -27,6 +27,7 @@ formo schema [--compact | --op step | --command id.name]
   List typed model commands, or show one complete operation or tool.
   With --compact, mcp and schema show a short directory. In MCP call
   formo_describe with op or command for the full definition.
+formo --version                            show the standalone product version
 formo --licenses                           display bundled license notices
 Repeat --plugin path.wasm for up to 16 Rust plugins (8 MiB each, 32 MiB total,
 1 MiB of manifests). Use --command id.name with run, stdio or schema.
@@ -36,6 +37,9 @@ A .iglib input runs a read-only inspection. To write a new .iglib,
 end a model recipe with export_resource_bundle.
 --open reads native snapshots or losslessly supported workbench JSON (64 MiB).
 It never overwrites the input.
+For a single remove_objects batch, repeat --allow-remove ID once per object
+on local --open. The set and opening revision must match exactly. MCP additionally
+requires --allow-modeling. This grant never applies to plugin commands.
 The default document is new and in memory. Use --workbench for the explicitly
 enabled local workbench connection. No Python runtime is needed for local files.";
 
@@ -51,8 +55,10 @@ fn read_snapshot(path: &Path) -> Result<Document, &'static str> {
     file.take(MAX_NATIVE_FILE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "Cannot read the document.")?;
-    Document::from_fm(&bytes)
-        .map_err(|_| "Unsupported or damaged FORMO file. Open general documents in the workbench.")
+    Document::from_fm(&bytes).map_err(|error| match error.code.as_str() {
+        "fm_size" => "The encoded native document exceeds 64 MiB.",
+        _ => "Unsupported or damaged FORMO file. Open general documents in the workbench.",
+    })
 }
 
 fn print_json(value: &Value) -> Result<(), &'static str> {
@@ -62,41 +68,49 @@ fn print_json(value: &Value) -> Result<(), &'static str> {
         .map_err(|_| "Cannot write stdout.")
 }
 
-fn stream(session: &mut Session, rpc: bool, command: &str) -> Result<(), &'static str> {
-    let mut stdin = io::stdin().lock();
-    let mut line = Vec::new();
+fn next_line(mut stdin: impl BufRead, line: &mut Vec<u8>) -> Result<bool, &'static str> {
     loop {
         line.clear();
         let n = (&mut stdin)
             .take((MAX_REQUEST_BYTES + 2) as u64)
-            .read_until(b'\n', &mut line)
+            .read_until(b'\n', line)
             .map_err(|_| "Cannot read input.")?;
         if n == 0 {
-            return Ok(());
+            return Ok(false);
         }
         if n > MAX_REQUEST_BYTES && !line.ends_with(b"\n") {
             stdin.skip_until(b'\n').map_err(|_| "Cannot read input.")?;
         }
-        while matches!(line.last(), Some(b'\n' | b'\r')) {
+        // Count every byte of a truncated frame. Only one complete LF or
+        // CRLF delimiter is outside the request limit, never a partial line.
+        if line.last() == Some(&b'\n') {
             line.pop();
-        }
-        if line.is_empty() {
-            continue;
-        }
-        if rpc {
-            if let Some(message) = session.rpc(&line) {
-                print_json(&message)?;
-                session.after_reply()?;
+            if line.last() == Some(&b'\r') {
+                line.pop();
             }
-        } else {
-            print_json(&json!(session.call(command, &line)))?;
+        }
+        if !line.is_empty() {
+            return Ok(true);
         }
     }
+}
+
+fn stream(session: &mut Session, command: &str) -> Result<(), &'static str> {
+    let mut stdin = io::stdin().lock();
+    let mut line = Vec::new();
+    while next_line(&mut stdin, &mut line)? {
+        print_json(&json!(session.call(command, &line)))?;
+    }
+    Ok(())
 }
 
 fn run() -> Result<bool, &'static str> {
     let mut args = std::env::args().skip(1);
     let mode = args.next().unwrap_or_default();
+    if mode == "--version" {
+        println!("FORMO {}", include_str!("../../standalone-version.txt").trim());
+        return Ok(true);
+    }
     if mode == "--licenses" {
         print!("{}", formo_core::OPEN_SOURCE_NOTICES);
         return Ok(true);
@@ -119,10 +133,23 @@ fn run() -> Result<bool, &'static str> {
     let mut remote = false;
     let mut edit = !rpc;
     let mut allow_save = false;
+    let mut removals = std::collections::BTreeSet::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--workbench" if mode != "schema" => remote = true,
             "--allow-modeling" if rpc => edit = true,
+            "--allow-remove" if mode != "schema" => {
+                let id = args.next().ok_or("Missing object ID.")?;
+                if id.is_empty()
+                    || id.len() > 256
+                    || id.starts_with('-')
+                    || id.starts_with("preview:")
+                    || !removals.insert(id)
+                    || removals.len() > formo_api::MAX_REMOVALS
+                {
+                    return Err("Supply at most 255 distinct IDs with --allow-remove.");
+                }
+            }
             "--allow-save" if rpc && !allow_save => allow_save = true,
             "--open" if open.is_none() && mode != "schema" => {
                 open = Some(PathBuf::from(args.next().ok_or("Missing input document.")?))
@@ -143,6 +170,11 @@ fn run() -> Result<bool, &'static str> {
             }
             _ => return Err("Unsupported argument. See formo --help."),
         }
+    }
+    if !removals.is_empty() && (open.is_none() || remote || !edit || command.is_some()) {
+        return Err(
+            "--allow-remove requires local --open, model writes and the built-in model command.",
+        );
     }
     if remote && open.is_some() {
         return Err("Choose one document source.");
@@ -175,18 +207,20 @@ fn run() -> Result<bool, &'static str> {
     {
         return Err("Choose one of --compact, --op or --command.");
     }
+    let local = match open.as_deref() {
+        Some(path) => Some(read_snapshot(path)?),
+        None if remote => None,
+        None => Some(Document::default()),
+    };
     let mut session = Session {
+        removal: session::RemovalGrant::new(local.as_ref(), removals),
         plugins: guest::load(&plugins)?,
         feed: Default::default(),
         compact,
         entry: if rpc { Entry::Mcp } else { Entry::Cli },
         fresh_run: mode == "run" && !remote,
         save,
-        local: match open.as_deref() {
-            Some(path) => Some(read_snapshot(path)?),
-            None if remote => None,
-            None => Some(Document::default()),
-        },
+        local,
         access: if edit { Access::OWNER } else { Access::READ },
     };
     if mode == "schema" {
@@ -253,7 +287,8 @@ fn run() -> Result<bool, &'static str> {
                         }
                         "fm" | "igz" => {
                             let doc = session.local.as_ref().ok_or("No local document.")?;
-                            output::model(path, doc, usize::MAX).map_err(output::message)?;
+                            output::model(path, doc, MAX_NATIVE_FILE_BYTES)
+                                .map_err(output::message)?;
                         }
                         "step" | "stp" => {
                             if reply.events.is_empty() && !read_only_export {
@@ -301,7 +336,8 @@ fn run() -> Result<bool, &'static str> {
             print_json(&json!(reply))?;
             return Ok(reply.ok);
         }
-        _ => stream(&mut session, rpc, command)?,
+        "mcp" => session.serve()?,
+        _ => stream(&mut session, command)?,
     }
     Ok(true)
 }

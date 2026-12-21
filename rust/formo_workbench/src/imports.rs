@@ -527,16 +527,18 @@ impl Workbench {
                 .filter_map(|path| path.file_name())
                 .map(|name| name.to_string_lossy())
                 .collect();
-            let invalid = !names.is_empty()
+            let invalid = if self.is_native() {
+                hovered.len() > 1 || names.iter().any(|name| !api::DOCUMENT_EXTENSIONS.contains(&extension(name).as_str()))
+            } else { !names.is_empty()
                 && names.iter().all(|name| {
                     let ext = extension(name);
                     !api::DOCUMENT_EXTENSIONS.contains(&ext.as_str())
                         && !matches!(ext.as_str(), "obj" | "dxf")
                         && (cfg!(target_arch = "wasm32") || !matches!(ext.as_str(), "stl" | "glb"))
-                });
+                }) };
             let label = if invalid {
                 self.t("Unsupported file type", "格式不支持")
-            } else if self.session.is_none() {
+            } else if self.is_native() || self.session.is_none() {
                 self.t("Drop to open a model", "松开以打开模型")
             } else {
                 self.t("Drop to open or import files", "松开以打开或导入文件")
@@ -597,10 +599,14 @@ impl Workbench {
         {
             let (tx, ctx) = (self.client.0.clone(), ctx.clone());
             self.begin();
-            api::read_dropped_assets(files, None, move |result| {
+            api::read_dropped_assets(files, api::model_byte_limit(self.is_native()), move |result| {
                 let _ = tx.send(api::Event::Picked(result.map(|mut files| files.pop())));
                 ctx.request_repaint();
             });
+            return;
+        }
+        if self.is_native() {
+            self.error = Some(self.t("Drop one supported FM document at a time.", "独立版一次只支持拖入一个可读取的 FM 模型。").into());
             return;
         }
         let format = if exts.len() == 1 && exts[0] == "dxf" {

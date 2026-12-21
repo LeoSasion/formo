@@ -228,7 +228,7 @@ impl Workbench {
     }
 
     pub(super) fn can_make_component(&self) -> bool {
-        self.can_group
+        (self.can_group || self.is_native() && self.selected.len() == 1)
             && !self.selected.is_empty()
             && !self.outliner_groups.iter().any(|group| {
                 self.selected.contains(&group.id)

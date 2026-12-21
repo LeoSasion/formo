@@ -1,0 +1,79 @@
+diff --git a/rust/formo_core/src/model/analysis/picking.rs b/rust/formo_core/src/model/analysis/picking.rs
+index ec6518d1..191a9f9f 100644
+--- a/rust/formo_core/src/model/analysis/picking.rs
++++ b/rust/formo_core/src/model/analysis/picking.rs
+@@ -12,6 +12,7 @@ use sculta_core::{
+     bvh4::Bvh4,
+     math::{Aabb, Vec3},
+ };
++use std::sync::atomic::{AtomicUsize, Ordering};
+ use std::sync::{Arc, OnceLock};
+
+ struct Ray {
+@@ -57,6 +58,7 @@ pub(super) struct Index {
+     pieces: Vec<Triangle>,
+     prism: OnceLock<Option<containment::Prism>>,
+     tree: OnceLock<Bvh4>,
++    probes: AtomicUsize,
+     extent: f64,
+ }
+
+@@ -137,6 +139,7 @@ impl Index {
+         Ok(Self {
+             pieces,
+             tree: OnceLock::new(),
++            probes: AtomicUsize::new(0),
+             prism: OnceLock::new(),
+             extent,
+         })
+@@ -144,8 +147,18 @@ impl Index {
+
+     /// Avoid building a hierarchy for one-off picks and small meshes.
+     fn candidates(&self, rays: usize) -> Option<&Bvh4> {
+-        if self.pieces.len() < 96 || rays < 32 {
+-            return self.tree.get();
++        if self.pieces.len() < 96 {
++            return None;
++        }
++        if let Some(ready) = self.tree.get() {
++            return Some(ready);
++        }
++        // Repeated interactive picks and repeated placements pay the same
++        // linear cost as a single ray batch. Count only this immutable index's
++        // probes. OnceLock publishes the tree, the counter is a heuristic.
++        const THRESHOLD: usize = 32;
++        if rays < THRESHOLD && self.probes.fetch_add(rays, Ordering::Relaxed) < THRESHOLD - rays {
++            return None;
+         }
+         Some(self.tree.get_or_init(|| {
+             // Pairs of adjacent triangles usually form a quad or part of
+@@ -369,6 +382,7 @@ mod tests {
+         let index = Index {
+             pieces,
+             tree: OnceLock::new(),
++            probes: AtomicUsize::new(0),
+             prism: OnceLock::new(),
+             extent: 200.,
+         };
+@@ -382,6 +396,21 @@ mod tests {
+         assert_eq!(hit.map(|(t, _)| t.face), Some(96));
+     }
+
++    #[test]
++    fn repeated_short_queries_promote_only_their_own_index() {
++        let surface = Surface::primitive(&Mesh::cylinder(1., 2., 128).unwrap());
++        let index = Index::build(&surface).unwrap();
++        for n in [1, 8, 16, 6] {
++            assert!(index.candidates(n).is_none());
++        }
++        let tree = index.candidates(1).unwrap();
++        assert!(std::ptr::eq(tree, index.candidates(1).unwrap()));
++        assert!(Index::build(&surface).unwrap().candidates(1).is_none());
++        let small = Surface::primitive(&Mesh::cylinder(1., 2., 8).unwrap());
++        let few = Index::build(&small).unwrap();
++        assert!(few.candidates(256).is_none());
++    }
++
+     #[test]
+     fn ray_candidates_preserve_linear_hits_at_seams_and_extreme_directions() {
+         for (radius, height, segments) in [(1., 2., 768), (0.02, 0.05, 64), (1e7, 1e6, 256)] {

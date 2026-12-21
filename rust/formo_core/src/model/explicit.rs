@@ -15,11 +15,6 @@ use std::{borrow::Cow, collections::HashMap};
 #[derive(Clone, Debug, Default, Serialize)]
 pub(super) struct Graph {
     pub flags: Vec<u8>,
-    /// Attributes address the stored directed edge and face lists, never a render mesh.
-    #[serde(skip)]
-    pub attributes: Option<Box<formo_api::MeshAttributes>>,
-    #[serde(skip)]
-    pub history: std::sync::Arc<Vec<formo_api::TopologyChange>>,
     #[serde(skip)]
     pub incidence: Vec<usize>,
     #[serde(skip)]
@@ -81,11 +76,21 @@ pub(super) fn plane(points: &[Point], outer: &[usize]) -> Result<(Vec3, Vec3, us
     Ok((anchor, normal / norm, axis))
 }
 
+/// Local metric coordinates for offsets and separation on the actual plane.
+pub(super) fn plane_axes(origin: Vec3, normal: Vec3, next: Vec3) -> [Vec3; 2] {
+    let v = normal.cross(next - origin).normalized();
+    [v.cross(normal), v]
+}
+
 pub(super) fn project(p: Point, axis: usize) -> [f64; 2] {
     [p[(axis + 1) % 3], p[(axis + 2) % 3]]
 }
 
-fn validate(points: &[Point], rings: &[Vec<usize>]) -> Result<Option<Vec<[u32; 3]>>> {
+pub(super) fn validate(
+    points: &[Point],
+    rings: &[Vec<usize>],
+    need_triangles: bool,
+) -> Result<Option<Vec<[u32; 3]>>> {
     let (anchor, normal, axis) = plane(points, &rings[0])?;
     let mut projected: Vec<Vec<[f64; 2]>> = Vec::with_capacity(rings.len());
     let mut area: f64 = 0.;
@@ -111,7 +116,7 @@ fn validate(points: &[Point], rings: &[Vec<usize>]) -> Result<Option<Vec<[u32; 3
         area += signed;
         projected.push(xy);
     }
-    if rings.len() == 1 {
+    if rings.len() == 1 && !need_triangles {
         return Ok(None);
     }
     let mut local = Vec::new();
@@ -212,7 +217,7 @@ pub(super) fn build(input: MeshTopology, scale: f64, ids: &mut Vec<u16>) -> Resu
         for v in rings.iter_mut().flatten() {
             *v = usize::from(ids[*v]);
         }
-        let pieces = validate(&wire.points, &rings).map_err(|mut error| {
+        let pieces = validate(&wire.points, &rings, false).map_err(|mut error| {
             error.item = Some(i);
             error
         })?;

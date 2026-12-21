@@ -63,8 +63,8 @@ impl<H: Host> Batch<'_, H> {
         else {
             return Ok(());
         };
-        // A model recipe has no removal step. Object IDs checked during a
-        // write stay available. On reopening, resolve each saved link anew.
+        // Removal and regrouping run alone and check existing links independently.
+        // All other steps preserve IDs. Recheck every saved link on open.
         if opening {
             self.resolve_record_links(&mut schema)?;
         }

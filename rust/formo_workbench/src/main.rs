@@ -2,6 +2,23 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
+    let mut standalone = cfg!(feature = "standalone");
+    let mut open = None;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--standalone" {
+            standalone = true;
+        } else if arg == "--open" {
+            open = args.next().map(std::path::PathBuf::from);
+            standalone = true;
+        } else if standalone
+            && std::path::Path::new(&arg)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("fm"))
+        {
+            open = Some(std::path::PathBuf::from(arg));
+        }
+    }
     let endpoint =
         std::env::var("FORMO_WORKBENCH_URL").unwrap_or_else(|_| "http://127.0.0.1:8765".to_owned());
     let viewport = eframe::egui::ViewportBuilder::default()
@@ -38,7 +55,14 @@ fn main() -> eframe::Result {
         formo_workbench::with_windows_graphics(options)?,
         #[cfg(not(windows))]
         options,
-        Box::new(move |cc| Ok(Box::new(formo_workbench::Workbench::new(cc, endpoint)?))),
+        Box::new(move |cc| {
+            let app = if standalone {
+                formo_workbench::Workbench::standalone(cc, open)?
+            } else {
+                formo_workbench::Workbench::new(cc, endpoint)?
+            };
+            Ok(Box::new(app))
+        }),
     )
 }
 

@@ -285,3 +285,41 @@ impl Budget {
         Ok(bytes)
     }
 }
+
+/// Only the schema's declared links identify model objects. Never
+/// guess by matching strings inside an unknown payload.
+pub(super) fn check_relocation(
+    host: &impl Host,
+    records: &Records,
+    selected: &std::collections::HashSet<&str>,
+) -> Result<()> {
+    let mut budget = Budget::default();
+    let pending = Pending::new();
+    let unknown = || {
+        Failure::new(
+            "protected_record",
+            "A document record has no declared object dependencies. Keep all placements.",
+        )
+    };
+    for key in records.keys() {
+        let name = key.strip_prefix(PREFIX).ok_or_else(unknown)?;
+        if name.ends_with(SCHEMA_SUFFIX) || name.ends_with(super::resources::SUFFIX) {
+            continue;
+        }
+        let schema = budget.metadata(host, &pending, key)?.ok_or_else(unknown)?;
+        for target in schema.objects {
+            let id = match target {
+                formo_api::Target::Id { id } => id,
+                formo_api::Target::Member { root_id, .. } => root_id,
+                formo_api::Target::Ref { .. } => return Err(invalid_schema()),
+            };
+            if selected.contains(id.as_str()) {
+                return fail(
+                    "object_in_use",
+                    "A document record references a selected object.",
+                );
+            }
+        }
+    }
+    Ok(())
+}

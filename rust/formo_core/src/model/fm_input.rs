@@ -6,11 +6,12 @@ mod display;
 use super::{
     batch::name,
     fail,
-    geometry::{self, Cylinder, Point},
+    geometry::{Cylinder, Point},
     hierarchy::{Container, Pose, MAX_DEPTH},
     Creation, Mesh, Result,
 };
-use crate::jsondoc::{model_mesh_blocks, Block};
+use crate::jsondoc::{mesh_blocks, Block};
+pub use display::FileView;
 pub(super) use display::{Camera, Views};
 use formo_api::{Failure, Layer, Object, DEFAULT_LAYER};
 use serde::{Deserialize, Serialize};
@@ -29,44 +30,42 @@ pub(super) fn unsupported() -> Failure {
 /// These never change the recipe's length unit or the metre geometry in FM.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct DimensionStyle {
-    decimals: u8,
-    units: String,
-    font_size: u8,
-    color: [u8; 3],
+pub struct DimensionStyle {
+    pub decimals: u8,
+    pub units: String,
+    pub font_size: u8,
+    pub color: [u8; 3],
     norma: String,
     base_step_mm: f64,
-    ends: String,
-    show_unit: bool,
+    pub ends: String,
+    pub show_unit: bool,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Units {
-    length: String,
-    precision: u8,
+pub struct Units {
+    pub length: String,
+    pub precision: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     area: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     volume: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    angle: Option<String>,
+    pub angle: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     area_precision: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     volume_precision: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    angle_precision: Option<u8>,
+    pub angle_precision: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    decimal: Option<String>,
+    pub decimal: Option<String>,
 }
 
 pub(super) struct Workbench {
     pub version: String,
     pub plain: bool,
     pub style: DimensionStyle,
-    pub camera: Option<Box<Camera>>,
-    pub views: Option<Box<Views>>,
     pub units: Option<Units>,
     pub omit_empty_materials: bool,
     // Workbench curves are assigned at creation, independently of file order.
@@ -74,7 +73,9 @@ pub(super) struct Workbench {
 }
 
 pub(super) struct Loaded {
+    pub view: FileView,
     pub workbench: Option<Workbench>,
+    pub dimensions: Vec<super::dimensions::Dimension>,
     pub repeated_history: bool,
     pub namespace: String,
     pub materials: super::Palette,
@@ -104,6 +105,8 @@ struct Scene {
     active_layer: Option<String>,
     materials: Option<Vec<Paint>>,
     dimension_style: Option<DimensionStyle>,
+    #[serde(default)]
+    dimensions: Vec<super::dimensions::Dimension>,
     camera: Option<Box<Camera>>,
     views: Option<Box<Views>>,
     units: Option<Units>,
@@ -194,6 +197,8 @@ fn regular_rectangle(block: &Block) -> bool {
     let (x, y) = (block.pos[3], block.pos[10]);
     x > 0.
         && y > 0.
+        // A template cannot reproduce negative zero in a verified anchor.
+        && block.pos[..24].iter().all(|v| v.is_sign_positive())
         && block.pos[..24]
             == [
                 0., 0., 0., x, 0., 0., x, 0., 0., x, y, 0., x, y, 0., 0., y, 0., 0., y, 0., 0., 0.,
@@ -291,22 +296,24 @@ fn explicit(block: &Block) -> Result<Mesh> {
 }
 
 fn primitive(block: &Block, ext: Option<Extension>, reader: &Reader<'_>) -> Result<Mesh> {
-    let decorated = !block.attrs.is_empty()
-        || !block.edge_materials.is_empty()
-        || !block.layer_names.is_empty();
-    let cylinder = match ext {
+    let mut mesh = match ext {
         Some(Extension::Mesh { mesh: 1, history }) => {
-            let mut mesh = explicit(block)?;
-            if decorated {
-                mesh.set_attributes(reader.attributes(block)?);
-            }
-            return super::topology::restore(mesh, history);
+            super::topology::restore(explicit(block)?, history)?
         }
-        _ if decorated => return Err(unsupported()),
         Some(Extension::Mesh { .. } | Extension::MeshRef { .. }) => return Err(unsupported()),
-        Some(Extension::Cylinder { cylinder }) => Some(cylinder),
-        None => None,
+        Some(Extension::Cylinder { cylinder }) => shape(block, Some(cylinder))?,
+        None => shape(block, None)?,
     };
+    // Sparse stamps use the encoded edge and face order. The complete FM
+    // round-trip check also verifies that order for reconstructed primitives.
+    if !block.attrs.is_empty() || !block.edge_materials.is_empty() || !block.layer_names.is_empty()
+    {
+        mesh.set_attributes(reader.attributes(block)?);
+    }
+    Ok(mesh)
+}
+
+fn shape(block: &Block, cylinder: Option<Cylinder>) -> Result<Mesh> {
     if block.counts.len() > 1 || cylinder.is_some() {
         return super::prism::candidate(
             block.flags.len(),
@@ -341,14 +348,14 @@ fn primitive(block: &Block, ext: Option<Extension>, reader: &Reader<'_>) -> Resu
 
 struct Owner {
     id: String,
-    local: Option<formo_api::Measurement>,
     mesh: Option<Mesh>,
     root_leaf: bool,
-    root_index: usize,
+    root: String,
     opposite: Option<String>,
 }
 
 struct Reader<'a> {
+    source: &'a [u8],
     protos: &'a [Proto],
     blocks: &'a [Block],
     namespace: &'a str,
@@ -358,7 +365,7 @@ struct Reader<'a> {
     owners: Vec<Option<Owner>>,
     repeated_history: bool,
     history_refs: bool,
-    root_index: usize,
+    root: String,
     shared: super::hierarchy::Shared,
 }
 
@@ -412,18 +419,20 @@ impl Reader<'_> {
             } else {
                 None
             };
-            let local = mesh.as_ref().map(Mesh::local);
-            if let Some(measurement) = &local {
-                geometry::placed(measurement.clone(), world.origin, world.orientation)?;
+            if let Some(leaf_mesh) = &mesh {
+                world.placed(leaf_mesh.extent())?;
             }
             let source = group.component.then(|| group.uid.clone());
             self.owners.push(source.as_ref().map(|id| Owner {
                 id: id.clone(),
-                local,
                 root_leaf,
                 mesh: mesh.clone(),
                 opposite: None,
-                root_index: self.root_index,
+                root: if root_leaf {
+                    String::new()
+                } else {
+                    self.root.clone()
+                },
             }));
             (mesh, source)
         } else {
@@ -454,8 +463,8 @@ impl Reader<'_> {
                 (Some(Extension::MeshRef { .. }), _) | (_, Some(_)) => return Err(unsupported()),
                 _ => {}
             }
-            if let Some(measurement) = &owner.local {
-                geometry::placed(measurement.clone(), world.origin, world.orientation)?;
+            if let Some(source_mesh) = &owner.mesh {
+                world.placed(source_mesh.extent())?;
             } else if leaf {
                 return Err(unsupported());
             }
@@ -468,16 +477,16 @@ impl Reader<'_> {
                 // immutable handle at the first use in each scope. Cloning
                 // Mesh does not copy its tessellation or analysis caches.
                 let mesh = owner.mesh.clone().ok_or_else(unsupported)?;
-                let (top, nested, index) = if root_leaf {
-                    (&group.uid, &owner.id, owner.root_index)
+                let (top, nested, root) = if root_leaf {
+                    (&group.uid, &owner.id, &owner.root)
                 } else {
-                    (&owner.id, &group.uid, self.root_index)
+                    (&owner.id, &group.uid, &self.root)
                 };
                 self.shared.insert(
                     top.clone(),
                     super::hierarchy::Embedded {
                         id: nested.clone(),
-                        root_index: index,
+                        root: root.clone(),
                         original: owner.id.clone(),
                     },
                 );
@@ -527,14 +536,21 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     if bytes.len() > MAX_NATIVE_FILE_BYTES {
         return fail("limit", "Open files larger than 64 MiB in the workbench.");
     }
-    let (text, blocks) = model_mesh_blocks(bytes).map_err(|_| unsupported())?;
+    let (text, blocks) = mesh_blocks(bytes).map_err(|_| unsupported())?;
     let File {
         app_version,
         igz_format,
         layout,
         scene,
     } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
-    if igz_format != 1 {
+    if !matches!(igz_format, 1 | super::fm::RIGID_FORMAT) {
+        return Err(unsupported());
+    }
+    let view = FileView {
+        camera: scene.camera,
+        views: scene.views,
+    };
+    if !view.supported() {
         return Err(unsupported());
     }
     let mut workbench = if let Some(style) = scene.dimension_style {
@@ -546,8 +562,6 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
                 .split('.')
                 .all(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
             || !matches!(layout.as_deref(), None | Some("plain-json"))
-            || scene.camera.as_ref().is_some_and(|c| !c.supported())
-            || scene.views.as_ref().is_some_and(|v| !v.supported())
         {
             return Err(unsupported());
         }
@@ -555,8 +569,6 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             version: app_version,
             plain: layout.is_some(),
             style,
-            camera: scene.camera,
-            views: scene.views,
             units: scene.units,
             omit_empty_materials: scene.materials.is_none(),
             rims: HashMap::new(),
@@ -593,17 +605,21 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     {
         return Err(unsupported());
     }
+    for dimension in &scene.dimensions {
+        dimension.validate_input(&names, |i| blocks.get(scene.protos.get(i)?.block?))?;
+    }
     let palette_rows = scene.materials.unwrap_or_default();
     let mut materials = super::Palette::with_capacity(palette_rows.len());
     for paint in palette_rows {
         let key = name(paint.name)?;
-        // export_fm equality also checks the unrounded channel values.
-        let rgb = paint.color.map(|v| (v * 255.).round() as u8);
-        if materials.insert(key, Some(rgb)).is_some() {
+        if !paint.color.iter().all(|v| (0.0..=1.0).contains(v))
+            || materials.insert(key, paint.color).is_some()
+        {
             return Err(unsupported());
         }
     }
     let mut reader = Reader {
+        source: bytes,
         protos: &scene.protos,
         blocks: &blocks,
         namespace: &scene.ifc_namespace,
@@ -613,15 +629,16 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         owners: Vec::with_capacity(scene.protos.len()),
         repeated_history: false,
         history_refs: false,
-        root_index: 0,
+        root: String::new(),
         shared: Default::default(),
     };
     let objects = scene
         .groups
         .into_iter()
-        .enumerate()
-        .map(|(i, g)| {
-            reader.root_index = i;
+        .map(|g| {
+            if !g.children.is_empty() {
+                reader.root.clone_from(&g.uid);
+            }
             reader.group(g, None, 0)
         })
         .collect::<Result<Vec<_>>>()?;
@@ -650,7 +667,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         })
         .collect();
     Ok(Loaded {
+        view,
         nested,
+        dimensions: scene.dimensions,
         shared: reader.shared,
         repeated_history: reader.repeated_history,
         workbench,

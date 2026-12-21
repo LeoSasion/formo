@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {
+      "op": "rectangle",
+      "as": "panel",
+      "name": "斜板",
+      "origin": [
+        2000,
+        3000,
+        1000
+      ],
+      "size": [
+        4000,
+        2000
+      ],
+      "plane": {
+        "normal": [
+          0,
+          -3,
+          4
+        ]
+      }
+    },
+    {
+      "op": "extrude",
+      "target": {
+        "ref": "panel"
+      },
+      "height": 250
+    },
+    {
+      "op": "scale",
+      "target": {
+        "ref": "panel"
+      },
+      "factors": [
+        1.25,
+        1.5,
+        2
+      ],
+      "anchor": [
+        1,
+        0,
+        0.5
+      ]
+    },
+    {
+      "op": "measure",
+      "target": {
+        "ref": "panel"
+      }
+    },
+    {
+      "op": "read_meshes",
+      "targets": [
+        {
+          "ref": "panel"
+        }
+      ]
+    }
+  ]
+}

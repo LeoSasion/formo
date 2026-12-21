@@ -9,7 +9,140 @@ and deriving quantities. Free geometry remains editable with or without
 BIM metadata. Development is moving to one Rust model kernel, one document
 and one transaction history per session.
 
-### Immediate priorities
+### FORMO 0.1.0 Alpha for Windows x64
+
+Feature work froze at M28 (`ff618e3c`). The release target is an offline,
+Python-free Rust desktop for basic architectural modeling. Fix verified
+blockers in startup, stability, responsiveness, file integrity, references,
+permissions and the primary edit/save workflow. Document safe refusals in
+the [release notes](docs/standalone-release.txt). Rank new features and
+optional tuning after Alpha using feedback.
+
+Review the full change, pass the PR checks and verify the merge. Build the
+[release candidate](docs/locales/en/rust-standalone.md#verify-a-standalone-candidate)
+from a clean revision with matching source and checksums. Track extracted
+desktop runs, input replay, headless checks and a clean offline Windows test
+separately in the [integration log](docs/rust-stage-review.md#alpha-集成审查).
+A source merge does not authorize distribution. Confirm the version, channels
+and files before any tag, public download or store upload.
+
+### Standalone desktop milestones
+
+[M3 and M4](docs/locales/en/rust-standalone.md) have a local Windows preview.
+The packaged desktop and CLI agree on the sample building. Repeat the
+[desktop acceptance run](docs/rust-stage-review.md) on a clean machine.
+Use the existing workbench and viewport to build a small architectural model
+without a Python service, interpreter or PyO3 module. Verify edits, atomic
+failure, undo, redo, saving, closing, reopening and continued editing in the
+actual application. Keep the service available for unverified workflows.
+Prioritize blockers and visible stalls. Defer low-impact optimization.
+
+The local [Windows x64 baseline](docs/rust-stage-review.md#m4-windows-x64-独立候选包) is `64afef6f`. We verified its
+checksums, examples and extracted executables. Keep clean-machine acceptance
+open until tested independently. Subsequent work on [free modeling](docs/locales/en/rust-standalone.md#draw-a-window-on-a-solid)
+now supports multiple rectangular openings in an independent block. A
+[viewport replay](rust/formo_workbench/src/desktop_replay_window.rs) draws
+the profile, extrudes it, divides a visible side, pushes through, moves a
+rim, undoes, redoes and edits after reopening. Track the extracted desktop,
+plugin, preset wall and [recipe](examples/model/free-window.json) separately.
+The [single-opening package](docs/rust-stage-review.md#windows-独立发行程序复核)
+passed the desktop sequence across two processes. The [two-window case](examples/model/two-windows.json)
+adds a second opening to the same face and checks each width after reopening.
+The [enhanced package](docs/rust-stage-review.md#双窗与壁龛的-windows-发行程序) resumes a
+[recessed panel](examples/model/window-niche.json) after reopening.
+The [continuous edit](docs/locales/en/rust-standalone.md#edit-one-continuous-perimeter)
+now runs in a [desktop input replay](rust/formo_workbench/src/desktop_replay_room.rs).
+It raises an offset band, cuts a window and a floor-level passage on adjacent
+sides, then adjusts both widths before and after reopening. A
+[Rust example](rust/formo_cli/examples/connected_room.rs) records the current
+picks for a single atomic recipe. Two fresh processes of the
+[Windows preview](docs/rust-stage-review.md#同一墙圈的-windows-发行程序) passed the full sequence.
+[Subdivided boundaries](docs/rust-stage-review.md#已有分点的局部接合) also pass desktop replay and cross-host checks.
+Reuse straight splits on a visible face, keep the floor segments and stop
+linked moves before a fixed vertex. Extend these operations to other profiles
+and work planes while protecting object boundaries, layers, paint and dimensions.
+
+Face division now uses original loop adjacency and visible surface picks
+on multi-face objects. The [inclined panel](examples/model/join-wires.json)
+exercises crossings, T junctions and collinear wires in a single edit. Test
+both shared and independent components, mirrored placements, dimension
+anchors and failed writes. The [sloped profile](examples/model/raised-profile.json)
+combines a closed polygon and a local pull. Check visibility on picked and
+typed corners. The [multi-panel checks](docs/rust-stage-review.md#多分区按局部环推拉)
+exercise separate lifts and recesses on one object, including sweep
+clearance, holes and loose edges. [Local build `79d65a7c`](docs/rust-stage-review.md#多分区发行验证)
+passed that sequence across two Windows processes. [Through cuts](docs/rust-stage-review.md#面内轮廓推到连通对面) now support
+a single interior loop with a verified, connected opposing face.
+[Continued pulls](docs/rust-stage-review.md#沿现有侧壁修改深度) follow the stored
+seam when adjusting a raised or recessed cap, even across file reloads.
+[Sliding a polygonal opening edge](docs/rust-stage-review.md#斜板孔环联动)
+keeps the opposite loop, floor seams and attached dimensions. [Preview `c421f2f6`](docs/rust-stage-review.md#孔环联动发行验证)
+passed the sloping panel sequence in four Windows processes. Verify picks
+on both skins, interrupted drags and ambiguous snaps.
+
+The [panel stroke](examples/model/span-panels.json) crosses two existing
+seams in a single edit. Use the visible path on the desktop or supply the
+ordered faces to the shared Rust command. [Input replay](rust/formo_workbench/src/desktop_replay_inset.rs)
+divides a single inclined sheet into nine regions, including another
+stroke after reopening. [Preview `217290f7`](docs/rust-stage-review.md#跨分区发行验证)
+passed both cuts in separate Windows processes. Typed decimal distances
+now match the plugin in the inclined opening test.
+Preserve explicit batch construction.
+[Local pulls](docs/formo-api.md#从已有分割边推拉一个面) can lift a corner, an edge
+cell or the center of a divided sheet. The [inclined grid](examples/model/inclined-grid.json)
+retains each four-way crossing and can be adjusted after reopening.
+[Preview `33cd70f0`](docs/rust-stage-review.md#九格分区发行验证) passed the center lift,
+reopening, adjustment and corner lift with a base across three Windows processes.
+[Strokes through existing junctions](docs/rust-stage-review.md#共面分割穿过已有交点)
+passed desktop input replay, including a triangular lift after reopening.
+[Sliding a divider](docs/rust-stage-review.md#连续分界移边) preserves both
+crossings, paint and attached dimensions. Input replay covers two slides,
+a center lift and reopening. [Preview `29cbfb81`](docs/rust-stage-review.md#多段移边与共点分割发行验证)
+passed both workflows across four Windows desktop processes.
+[Adjacent pulls](docs/rust-stage-review.md#相邻高低分区) now share the common wall
+and preserve independently adjustable heights across a reload.
+[A second pull can finish level](docs/rust-stage-review.md#相邻分区等高连接)
+with the first and leave both caps editable. [Preview `5e41ff11`](docs/rust-stage-review.md#共墙推拉发行验证)
+passed both workflows across four Windows desktop processes.
+[Independent seams](docs/rust-stage-review.md#多条独立接缝) support a row of raised panels,
+including a middle panel meeting both neighbors and moving separately after
+reopening. [Shared corners](docs/rust-stage-review.md#多条接缝共用角点) now cover
+diagonal contact, adjoining seams, L and T junctions and further pulls on the
+same building after a save. [Linked moves](docs/rust-stage-review.md#联动移动和闭合边线成面)
+now cover a vertex, one segment and a raised face on that building. Closed
+wire objects can form a face with holes after moving an edge and reopening.
+[Preview `5b0523ec`](docs/rust-stage-review.md#联动与成面发行验证) passed five
+ordinary Windows sessions. The same room still permits window resizing.
+[Fractional rotation](docs/rust-stage-review.md#斜向摆放与继续绘制) around X, Y and Z
+now keeps shared geometry, local pulls and attached dimensions intact.
+[Preview `bf0c505b`](docs/rust-stage-review.md#三格与旋转发行验证) covers the row and
+rotated copy across four ordinary Windows processes.
+Retest the [rotated copy](examples/model/oblique-placement.json) after each
+transform change. [Directed rotation](examples/model/directed-rotation.json) also
+accepts a world vector and keeps the original extrusion direction.
+[Work-plane rectangles](examples/model/inclined-profile.json) passed desktop
+replay from an empty document through saving and pulling the reopened sheet.
+[Preview `1348853d`](docs/rust-stage-review.md#斜面矩形与旋转发行验证) also passed
+four separate Windows sessions for drawing, rotating and extruding on a slope.
+[Local scaling](docs/rust-stage-review.md#单件局部缩放) passed replay and file checks
+for orientation, dimensions and further edits. [Preview `d2bd5265`](docs/rust-stage-review.md#缩放发行验证)
+also passed a scale, save and centered resize across two Windows processes.
+[Preview `f9428196`](docs/rust-stage-review.md#共角推拉发行验证) passed five ordinary
+Windows sessions for shared corners on the connected building and inclined grid.
+[M28](docs/formo-api.md#接平和交换高低) lets supported adjoining panels
+meet and cross levels while retaining their references and physical finishes.
+The [inclined grid](examples/model/inclined-grid.json) and the connected room
+remain regression cases. Crossing the original support plane, cutting new
+holes in joined step walls, advanced transforms, arrays, nested editing and
+advanced UV tools are outside the Alpha commitment.
+
+M5 connects public Rust plugins and modeling recipes to the open native
+document. Build the preview with `-WithPlugins` to include seven optional
+[SDK examples](docs/standalone-plugins.txt). Loading and write access are
+separate opt-ins. Verify richer materials and file fidelity before expanding
+the supported project set.
+
+### Foundations for the desktop milestone
 
 1. **[Committed events and subscriptions](docs/formo-api.md#观察器投递与恢复).** The [revision journal](docs/formo-api.md#按版本读取已提交的变更)
    supports scoped reads, bounded replay and explicit gaps. The desktop
@@ -21,22 +154,34 @@ and one transaction history per session.
    [subscribe to revision hints](docs/formo-api.md#mcp-修订通知) and replay changes.
    [Definition filters](docs/formo-api.md#按组件定义追踪变化) cover geometry, membership and placement changes.
    [Scoped dependency keys](docs/formo-api.md#读取摆放的间接依赖) cover ancestor placements,
-   shared owners, materials and layers. The bound MCP reader now waits for
-   external edits without blocking the workbench. Check cancellation and
-   recovery during long-running work. The [milestone review](docs/rust-stage-review.md)
-   covers subscription invalidation, implicit layers and assignment changes.
+   shared owners, materials and layers. [Explicit event keys](docs/formo-api.md#按插件命名空间和活动层订阅) can track named plugin records, resource libraries and the active drawing layer. The bound MCP reader now waits for
+   Observers receive external edits without blocking the workbench. [MCP cancellation](docs/formo-api.md#取消正在执行的-mcp-工具)
+   guards publication. [Trusted entries and replay links](docs/formo-api.md#提交来源与历史关联)
+   distinguish an original edit from undo and redo. [Operation IDs](docs/formo-api.md#断线后的提交确认)
+   guard the last 64 keyed commits per open document. [Cooperative WASM checks](docs/formo-plugin-api.md#执行中的取消)
+   interrupt long observer and command exports. Keep observers read-only and
+   protect against observer feedback loops. The [milestone review](docs/rust-stage-review.md)
+   covers subscription invalidation, implicit layers, assignment changes,
+   desktop retries, message boundaries and cancellation under load.
 2. **[Geometry and spatial queries](docs/formo-api.md#空间查询的身份与边界).** Reuse the kernel's shared definitions,
    snapping, sections and indexes. [Ordered hits and nearest surfaces](docs/formo-api.md#多命中射线与最近表面)
-   now return occurrence paths and optional mesh handles. [Plane sections
-   and adjacency](docs/formo-api.md#任意平面剖切与局部邻接) expose original graph references.
+   now return occurrence paths and optional mesh handles. [First-hit rays](benchmarks/results/reuse/sdk-ray-handles-1/README.md)
+   can return those references without counting occluded faces. [Snaps](docs/formo-api.md#捕捉原始边和顶点) can bind points to original edges and vertices in a nested occurrence. [Plane sections
+   and adjacency](docs/formo-api.md#任意平面剖切与局部邻接) expose original graph references. [Scoped properties](docs/formo-api.md#由命中读取局部属性)
+   cover the selected and adjacent original edges and faces.
+   [Definition-wide property reads](docs/formo-api.md#原始边和面属性) also return
+   original edge flags and assignments without sending positions or loops.
+   [Skin diagnostics](docs/formo-api.md#按原始边界诊断面与边) identify duplicate faces, internal walls and edge problems once per source.
    [Point classification](docs/formo-api.md#点与实体的关系) reports the relation to each solid.
    [Pairwise intersections](docs/formo-api.md#原边构造线和面求交) retain point contacts, closed spans
    and coplanar regions with holes. [Feature reports](docs/formo-api.md#批量几何特征)
-   reuse local analysis per verified definition and orientation. Workbench
+   reuse local analysis per verified definition and orientation. Workbench and native
    [dimension endpoints](docs/formo-api.md#保留尺寸端点) follow supported edits,
-   instance forks, history replay and verified FM snapshots. A shared part
-   with no provable successor keeps its dimension endpoint fixed. Native
-   standalone documents still reject dimensions.
+   instance forks and history replay. The workbench freezes an endpoint when
+   no successor can be proven. Native readers verify version 1 bindings in
+   [measured FM files](examples/model/measured.fm) and reject unverified input.
+   [Measured profiles](examples/model/measured-slab.fm) retain their original
+   boundary vertices during fill and extrusion, including holes and user splits.
 
 ### P0 foundations
 
@@ -46,14 +191,22 @@ and one transaction history per session.
    FM preserves a bounded history of splits, merges and private forks.
    [Sparse edge and face properties](docs/formo-api.md#原始边和面属性) support
    scoped reads, edits and file round trips for named solid paints and layers.
-   Extend these paths to nested edits, profile conversions and native dimensions. Preserve
+   [Property-only edits](benchmarks/results/reuse/sdk-attribute-edits-2/README.md) share checked geometry
+   and spatial projections across revisions.
+   [Independent nested leaves](docs/formo-api.md#独立子件拓扑编辑) now preserve their original path.
+   [Nested instance edits](docs/formo-api.md#独立编辑一个嵌套组件) also preserve sibling geometry.
+   Extend these paths to profile conversions and native dimensions. Preserve
    open surfaces, holes, loose edges, non-manifold junctions and shared definitions.
 2. **Custom interactive tools.** Build on the public wall tool. Keep picking,
    inference, numeric input, handles and previews separate from the final
    [model command](docs/formo-api.md). Run the same algorithm from the
    desktop, CLI and MCP. The desktop discards stale confirmations on
-   focus loss, session changes, revocation or unload. The [survey grid](rust/plugins/survey/src/lib.rs)
+   focus loss, session changes, revocation or unload. [Cancellation](benchmarks/results/reuse/sdk-tool-cancel-1/README.md)
+   reaches running tool and provider callbacks even when input is queued.
+   The [survey grid](rust/plugins/survey/src/lib.rs)
    supplies independent pick and snap candidates through the same event path.
+   [Queued movement](benchmarks/results/reuse/sdk-tool-motion-1/README.md)
+   can be coalesced only when the tool and all its providers opt in.
 
 Both priorities depend on explicit execution contracts, scoped grants,
 bounded plugin work and recoverable data migrations. Official extensions

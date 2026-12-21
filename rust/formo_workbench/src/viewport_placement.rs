@@ -370,7 +370,7 @@ mod tests {
             viewport
                 .complete_placement_patch(&mut mesh, &objects)
                 .unwrap();
-            viewport.set_scene_update(mesh, None);
+            viewport.set_scene_update(mesh, None, false);
             let geometry = &viewport.geometry;
             assert!(Arc::ptr_eq(&base.draw_epoch, &geometry.draw_epoch));
             assert_eq!(geometry.triangles[1].points, base.triangles[1].points);

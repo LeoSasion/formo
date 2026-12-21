@@ -4,6 +4,22 @@
 //! cannot round-trip the nested IGZ lens. No viewport or asset is loaded.
 use serde::{Deserialize, Serialize};
 
+/// The optional camera and pane records can be updated at save time without
+/// touching the model or its history. Keep the full file precision here.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct FileView {
+    pub(in crate::model) camera: Option<Box<Camera>>,
+    pub(in crate::model) views: Option<Box<Views>>,
+}
+
+impl FileView {
+    pub(in crate::model) fn supported(&self) -> bool {
+        self.camera.as_ref().is_none_or(|c| c.supported())
+            && self.views.as_ref().is_none_or(|v| v.supported())
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::model) struct Camera {

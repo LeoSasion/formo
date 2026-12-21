@@ -4,6 +4,14 @@
 
 正式插件开发语言为 Rust。当前可交付的扩展包括按入口注册的命令与原生桌面的有状态建模工具。第三方 Rust 代码编译为 WASM，可按授权读取真实模型，运行自己的算法，返回分析结果或交给宿主提交一批建模步骤。旧插件继续随已有宿主运行，迁移按实际功能验收，不承诺 Python API、类继承、monkey patch 或动态替换兼容。前端交互与视觉实现由工作台设计线程负责。
 
+## 独立桌面接入
+
+从[独立工作台](rust-standalone.md)的“窗口 → 建模配方”调用。可选示例见[本机启用步骤](standalone-plugins.txt)。普通配方由当前文档的使用者发起。插件命令必须在当前宿主登记，按命令声明与本机授权的交集执行。只读命令无法借用其他命令的写权限。写入资源还要求资源写权限。调用插件不授予历史控制权。
+
+[桌面执行入口](../rust/formo_workbench/src/plugin_recipes.rs)在调度前绑定打开的项目。宿主在文档锁外运行 WASM。每次查询和写入都在取得文档锁后重新检查模块、提供器和权限。服务模式仍经已有桥接路径。独立桌面和无界面的 CLI、MCP 可以在各自的文档中复用命令。独立桌面尚未开放外部进程直接附着到这个原生窗口。
+
+桌面文本输出每条最多 32 KiB，累计最多 128 KiB 或 250 条。超限报告标记 `output_omitted`，保留成功状态、文档、修订、返回项数和事件数，出错时报告错误和步骤。过大的命令清单优先列名称并标记 `schemas_omitted`。完整查询请缩小范围或使用 CLI、MCP。限制只作用于最终显示，插件收到的模型结果受原有调用预算约束。
+
 ## 公开 SDK 的验收顺序
 
 Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言及其他脚本运行时计划。JSON 用于命令数据、结果与事务配方。旧 Python 宿主按功能迁出，插件函数签名、动态覆盖和 monkey patch 不属于兼容目标。每个功能以现有项目数据、操作效果、权限与历史记录为验收依据。保留过渡期真实依赖。
@@ -15,7 +23,7 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 | 顺序 | 对照能力 | FORMO 验收样本与要求 |
 |---|---|---|
 | P0 优先 | [模型观察器](https://ruby.sketchup.com/Sketchup/ModelObserver.html)及撤销重做 | 以 [Model Info](../plugins/model_info.py) 为例。按[事件投递约定](formo-api.md#观察器投递与恢复)验证过滤、断线续读、去重、取消、换文档失效和按原型更新。观察器失败不得改变原提交结果 |
-| P0 优先 | [几何与空间查询](formo-api.md#空间查询的身份与边界) | 共用[射线](formo-api.md#用射线拾取面)、[捕捉](formo-api.md#捕捉原始边和顶点)、截面、净距及已有空间索引。已支持[多命中与最近表面](formo-api.md#多命中射线与最近表面)。[任意平面剖切与局部邻接](formo-api.md#任意平面剖切与局部邻接)保留原图来源。[点分类](formo-api.md#点与实体的关系)按摆放返回边界与无法判定原因。[两两求交](formo-api.md#原边构造线和面求交)覆盖构造线、原边和带孔面，拆面后旧句柄会失效 |
+| P0 优先 | [几何与空间查询](formo-api.md#空间查询的身份与边界) | 共用[射线](formo-api.md#用射线拾取面)、[捕捉](formo-api.md#捕捉原始边和顶点)、截面、净距及已有空间索引。已支持[多命中与最近表面](formo-api.md#多命中射线与最近表面)。`formo.inspect.snap` 可按需返回完整路径及原始网格句柄，用于邻接查询与失效复核。`formo.inspect.adjacency` 的 `with_attributes` 可[由命中读取局部属性](formo-api.md#由命中读取局部属性)，不导出完整定义。[任意平面剖切与局部邻接](formo-api.md#任意平面剖切与局部邻接)保留原图来源。[点分类](formo-api.md#点与实体的关系)按摆放返回边界与无法判定原因。[两两求交](formo-api.md#原边构造线和面求交)覆盖构造线、原边和带孔面，拆面后旧句柄会失效 |
 | P0 基础 | [SketchUp 实体集合](https://ruby.sketchup.com/Sketchup/Entities.html)和[模型事务](https://ruby.sketchup.com/Sketchup/Model.html) | 结合 [Blender BMesh](https://docs.blender.org/api/5.4/bmesh.types.html) 和 [批量构建](https://ruby.sketchup.com/Sketchup/EntitiesBuilder.html)，以 [Solid Inspector](../plugins/solid_inspector.py) 为首例。批读真实顶点、原始边、面环及实例上下文，插件自行诊断、给出结构化结果和可预览的修复。写入校验读取版本，失败整批回滚，成功一步撤销和重做。保留自由孤边、开放面、非流形编辑和共享定义 |
 | P0 基础 | [交互工具](https://ruby.sketchup.com/Sketchup/Tool.html)、[输入点](https://ruby.sketchup.com/Sketchup/InputPoint.html)和[对话框](https://ruby.sketchup.com/UI/HtmlDialog.html) | 结合 [Operator](https://docs.blender.org/api/5.3/bpy.types.Operator.html) 和 [GizmoGroup](https://docs.blender.org/api/5.3/bpy.types.GizmoGroup.html) 的墙体工具。对照 [现有扩展入口](../views/extension_api.py)。工具激活、输入、拾取和捕捉、预览叠加、菜单面板与工作空间先有可离线校验的数据契约，再联调实际客户端 |
 | P1 预留 | [原位图像](viewport-presentation.md) | `formo_plugin_api::viewport` 已提供[类型](../rust/formo_api/src/viewport.rs)。视图版本、像素对齐和受控图像引用通过[离线检查](../benchmarks/results/reuse/sdk-viewport-1/README.md)。[持续会话](viewport-presentation.md#持续视口会话)通过离线回放。实际展示命令后置，暂不开发渲染器、AI 服务或具体界面 |
@@ -25,14 +33,16 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 
 ### 交互与拓扑验收清单
 
-事件和空间查询优先推进。以下两项是已有的 P0 基础，验收时分别检查工具反馈、模型查询和正式编辑的边界。各项可用性以 [SDK 验收清单](formo-sdk-acceptance.md)和相应测试为准。
+事件和空间查询按[独立桌面首版](rust-standalone.md)的实际需要推进。以下两项是已有的 P0 基础，验收时分别检查工具反馈、模型查询和正式编辑的边界。各项可用性以 [SDK 验收清单](formo-sdk-acceptance.md)和相应测试为准。
 
-* 对象路径限定读取范围。版本内的局部下标描述顶点、边、面、内外环与邻接。保留孤边、开放面、非流形、分割线和共享组件的独立实例。核对属性、UV、解析曲面及拆合面的来源。工作台在正式提交时追踪[尺寸端点](formo-api.md#保留尺寸端点)。插件只提交编辑和预期句柄，不能按相同坐标指定替代顶点。原始拓扑、渲染分片和求值结果分别标记。大网格按端到端测量选择二进制块。
-* [显式批量构建](formo-api.md#显式批量构建)按给定连接关系校验。交互绘图的自动相交、拆分与生成面需要明确语义。局部修复按目标与版本提交，复核失败、撤销、重做、保存重开和移除插件后的数据保留。
+* 对象路径限定读取范围。版本内的局部下标描述顶点、边、面、内外环与邻接。保留孤边、开放面、非流形、分割线和共享组件的独立实例。核对属性、UV、解析曲面及拆合面的来源。工作台和独立 Rust 宿主在正式提交时追踪[尺寸端点](formo-api.md#保留尺寸端点)。插件只提交编辑和预期句柄，不能按相同坐标指定替代顶点。原始拓扑、渲染分片和求值结果分别标记。大网格按端到端测量选择二进制块。
+* [显式批量构建](formo-api.md#显式批量构建)按给定连接关系校验。用公开的 `TopologyEdit::ExtendPath` 和 `ClosePath` 可指定[续画和闭合](formo-api.md#连续画线与闭合成面)，形成的独立面支持 `PullFace`。插件读取原始网格后提交当前句柄、修订和局部坐标。工作台最近一次操作的选择不会自动授权给插件。跨对象自动相交和成面仍待接入。局部修复按目标与版本提交，复核失败、撤销、重做、保存重开和移除插件后的数据保留。
 * [拾取](https://ruby.sketchup.com/Sketchup/PickHelper.html)返回命中对象、子元素及[实例路径](https://ruby.sketchup.com/Sketchup/InstancePath.html)。吸附返回推断点与来源。校验局部与世界变换、轴锁、第三方捕捉与拾取提供器。输入包含激活、移动、点击、键盘、数值、手柄、确认、退出和取消。视口叠加只用于预览。
 * 桌面与可重放输入走相同的状态转换。切文档、卸载、关闭或撤销授权后旧工具不能回写。对照显式参数的 CLI 与 MCP 调用，验证取消无副作用和一次确认只有一个撤销点。面板布局与美术由设计线程负责。
 
 ## 协议版本与执行类型
+
+允许写入的命令在 `apply` 调用外层可传 [`operation_id`](formo-api.md#断线后的提交确认)，与 `base` 和 `arguments` 同级。桌面也要求带编号的写入明确传入最初读取的 `base`，重试不会自动改用新修订。`Plan` 产生的配方和 `Read` 之后的正式提交共用文档回执。宿主在每一次模型调用时检查权限和编号，插件拿不到编号，也不能在返回的配方里指定它。重发时仍可能执行插件的参数校验、`Plan` 或 `Start`，这些函数应只做计算。收到 `operation_used` 后由调用者核对该次提交，宿主不会重放插件结果。只读插件、预览和查询插件命令不接受编号。
 
 建模请求仍使用 `version: 1`，文件和插件记录按各自格式读取。新插件通过 SDK 宏导出 ABI v2。在 `Describe` 阶段校验清单的 `abi_version = 2` 和 `model_version = 1`，版本必须准确匹配。旧 ABI 模块须以公开 SDK 重编译。缺失导出、版本不符、未知能力、缺少入口或重复声明会使整组加载失败，宿主不猜测兼容版本。
 
@@ -53,7 +63,9 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 
 ## 只读模型观察器
 
-[Model Info 示例](../rust/plugins/model_info/src/lib.rs)实现 [Observer](../rust/formo_plugin_api/src/observer.rs)，用 `export_plugin!("formo.info", observers = [Activity], views = [Monitor], documents = [Lifetime]);` 注册。它按一页事务统计涉及的不同对象数、对象净增减、撤销与重做次数、变化主题。累计统计由调用方按游标维护。原插件的体积、分类和面板等功能仍须单独验收。
+`EventFilter` 可按[宿主核实的入口与命令](formo-api.md#提交来源与历史关联)组合筛选。用 `entries` 选入口，用 `plugin_commands` 选独立宿主内实际执行的注册命令。撤销和重做用 `replay_of` 关联原始提交。跨桥调用只报告 `bridge`。观察器按本次事件的修订去重，不能把一次正常重做当成重复提交。用 `filter.affected` [按记录、资源库或活动层筛选](formo-api.md#按插件命名空间和活动层订阅)。例如 `{"observer":"formo.info.activity","filter":{"affected":{"document_data":["org.paper"],"active_layer":true}}}`。订阅指向变化的内容，与哪个命令发起修改无关。
+
+[Model Info 示例](../rust/plugins/model_info/src/lib.rs)实现 [Observer](../rust/formo_plugin_api/src/observer.rs)，用 `export_plugin!("formo.info", observers = [Activity], views = [Monitor], documents = [Lifetime]);` 注册。它按一页事务统计涉及的不同对象数、顶层对象净增减、撤销与重做次数、变化主题。用 `Changes::top_level_delta()` 统计顶层净变化。两件[编成一组](formo-api.md#编组和解组已有构件)时会新增父组、移入两件，净变化为 −1。解组或撤销编组时为 +1。累计统计由调用方按游标维护。原插件的体积、分类和面板等功能仍须单独验收。
 
 1. 用下方构建命令生成 `formo_model_info.wasm`。本机在 `FORMO_WASM_PLUGINS` 中声明绝对路径，或启动 `formo mcp --plugin rust/target/wasm32-unknown-unknown/release/formo_model_info.wasm`。读取无需授予建模写权限。
 2. 先取文档修订。CLI 和 MCP 调用 `formo.info.activity` 时传 `{"action":"query","arguments":{"since":"上一修订","filter":{"topics":["geometry"]}}}`。只能在同一打开会话中续读。单独启动 CLI 时可通过已授权的 `--workbench` 绑定同一文档。
@@ -142,18 +154,19 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 * 通过 `export_plugin!("formo.solid", recipes = [], extensions = [Inspect, Fill, Align, Attributes]);` 注册。每个 [Extension](../rust/formo_plugin_api/src/extension.rs) 声明入口、权限、输入、临时状态与输出类型。宿主发布输入模式，完整发现还会发布 `outputSchema` 和 `_meta["formo/execution"] = "extension"`。
 * `start` 接收实际入口、动作和参数，返回 `Next::read(steps, state)`。宿主执行只读步骤。第一次查询确定文档和版本，后续读取与最终提交均绑定同一版本。传空步骤可只取版本。持续会话的提交需由调用者传 `base`，本机一次性文件命令可使用刚打开的版本。
 * `resume` 收到状态及本次 `Snapshot`，可继续读取或通过 `Next::report`、`Next::finish` 结束。最多四次批读，含最终提交总计不超过 256 步。读取和写入逐步校验权限。失败回执不含插件数据或暂存结果。成功时 `plugin.command` 标识来源，`plugin.source_revision` 标识诊断所见版本，`plugin.data` 为插件定义的对象。验证模式省略数据。
-* `formo.solid.inspect` 用[原始环及边](formo-api.md#读取原始网格)在插件内统计孤边、单侧边、非流形边和方向冲突。每个来源计算一次。该报告不证明有体积、所有法线朝外或不存在内部面。它只覆盖旧检查器的一部分功能。
-* `formo.solid.attributes` 仅需 `model_read`。按 `targets` 读取[原始属性](formo-api.md#原始边和面属性)，在 [Rust 插件内](../rust/plugins/solids/src/attributes.rs)按定义、图层和三种材质位置分组。每份结果列出原始下标、隐藏边面、双面和受保护项。按 `source_revision` 与实例句柄复核。可见的空白行不代表继承后没有材质。工作台、CLI 和两种 MCP 共用该命令，见[验收](../tests/test_formo_model_attribute_plugin.py)。
-* `Step::ReadMeshes` 显式选用 `with_attributes` 后，FMG1 的 JSON 头部按定义携带稀疏表，原始几何仍使用二进制区。可通过 `MeshAttributes`、`EdgeAttributes`、`FaceAttributes` 构建，或用 `TopologyEdit::SetAttributes` 替换整行。宿主和插件需使用同一版 SDK 编译。插件最多汇总 1,024 行，实际还受 1 MiB、内存及燃料约束。宿主按每条实际返回的属性行计 8 个工作量单位，和几何一起在四次恢复调用间分配。每次最多 6,000 万、合计最多 8,000 万燃料。共享摆放不重复分配。见[有界读取实测](../benchmarks/results/reuse/sdk-attributes-1/README.md)。
-* `formo.solid.fill` 处理已有独立 XY 线框。先检查局部平面和顶点度数，再由 `formo_core` 做精确成面校验。在桌面配方窗口可输入 `{"plugin":"formo.solid.fill","action":"preview","arguments":{"ids":["替换为线框组ID"]}}`。只读授权可预览，提交需要建模授权。多线框中有一条自交时，整个事务失败。成功时一次撤销全部修复。
-* [实测](../benchmarks/results/reuse/sdk-transfer-3/README.md)与[跨入口回归](../tests/test_formo_rust_sdk.py)覆盖桌面会话、CLI、独立及绑定 MCP、文件重开和高分段曲面。未加载插件时仍可用常规命令读取原有形体。
+* `formo.solid.inspect` 通过 [inspect_skin](formo-api.md#按原始边界诊断面与边) 取得孤边、单侧边、非流形边、方向冲突、重复面和内墙。每份定义检查一次，WASM 接收摆放、统计与问题下标。插件按选择顺序返回 `instances`。嵌套摆放始终返回完整 `handle`，顶层摆放默认省略。在 `arguments` 中传 `"with_handles":true` 可同时取得顶层句柄。尚未替代整体朝向和体积检查。
+* `formo.solid.attributes` 仅需 `model_read`。通过 `Step::ReadMeshAttributes` 按 `targets` 读取[原始属性](formo-api.md#原始边和面属性)，在 [Rust 插件内](../rust/plugins/solids/src/attributes.rs)按定义、图层和三种材质位置分组。每份结果列出原始下标、隐藏边面、双面和受保护项。按 `source_revision` 与实例句柄复核。可见的空白行不代表继承后没有材质。工作台、CLI 和两种 MCP 共用该命令，见[验收](../tests/test_formo_model_attribute_plugin.py)。
+* `Step::ReadMeshAttributes` 返回 `Outcome::MeshProperties`。每份 `MeshProperties` 保留源边面数量、各稀疏标记和一张 `MeshAttributes`。重用相同的实例、句柄与版本检查，WASM 无需解码坐标和面环。模型侧仍按完整图扣预算。宿主和检查插件须一并更新。
+* `Step::ReadMeshes` 显式选用 `with_attributes` 后，FMG1 的 JSON 头部按定义携带稀疏表，原始几何仍使用二进制区。可通过 `MeshAttributes`、`EdgeAttributes`、`FaceAttributes` 构建，或用 `TopologyEdit::SetAttributes` 替换整行。宿主和插件需使用同一版 SDK 编译。插件最多汇总 1,024 行，实际还受 1 MiB、内存及燃料约束。扩展在 `Resume` 中按每条实际返回的属性行计 8 个工作量单位，和几何一起在四次恢复调用间分配。`Step::Adjacency` 返回的局部属性适用同一规则。未返回的行、原始下标大小和插件自报的数字不会增加额度。仅交付配方的 `Plan` 命令不进入这个恢复过程。每次最多 6,000 万、合计最多 8,000 万燃料。共享摆放不重复分配。见[有界读取实测](../benchmarks/results/reuse/sdk-attributes-1/README.md)。
+* `formo.solid.fill` 处理已有独立 XY 线框。先复用 `inspect_skin` 检查局部平面和顶点度数，再由 `formo_core` 做精确成面校验。在桌面配方窗口可输入 `{"plugin":"formo.solid.fill","action":"preview","arguments":{"ids":["替换为线框组ID"]}}`。只读授权可预览，提交需要建模授权。多线框中有一条自交时，整个事务失败。成功时一次撤销全部修复。
+* [边面诊断实测](../benchmarks/results/reuse/sdk-skin-1/README.md)与[跨入口回归](../tests/test_formo_rust_sdk.py)覆盖桌面会话、CLI、独立及绑定 MCP、文件重开和高分段曲面。未加载插件时仍可用常规命令读取原有形体。
 
 ### 基于相邻关系的局部修复
 
-[方向修复插件](../rust/plugins/solids/src/align.rs)只依赖公开 SDK、Serde 和 Schemars。它与诊断命令共用一遍有向边遍历。选择一个基准面后，沿两面共用的边传播方向，要求两侧相反使用该边。遇到边界就停止，选区内出现非流形分叉或矛盾约束就拒绝。不相连的分量保持原状。基准面不会翻转，闭合实体的朝外和体积另用 `inspect` 校验。
+[方向修复插件](../rust/plugins/solids/src/align.rs)只依赖公开 SDK、Serde 和 Schemars。它与内核诊断使用同一个有向边遍历接口，分别读取所需信息。选择一个基准面后，沿两面共用的边传播方向，要求两侧相反使用该边。遇到边界就停止，选区内出现非流形分叉或矛盾约束就拒绝。不相连的分量保持原状。基准面不会翻转，闭合实体的朝外和体积另用 `inspect` 校验。
 
-1. 先用 [`read_meshes`](formo-api.md#读取原始网格) 取得每个独立组的 `handle`，并在同一份局部图中选择基准面的序号。
-2. 调用 `formo.solid.align`。参数是 `{"seeds":[{"handle":{"path":["组ID"],"owner":"返回的来源","stamp":"返回的图版本"},"face":0}]}`，每个组最多一次。示例中的占位文本须替换为实际值。动作 `query` 的 `plugin.data.patches` 返回每组的基准面、连通面数及应反向的面序号。
+1. 需要检查报告时，调用 `formo.solid.inspect` 并传 `{"targets":[{"id":"组ID"}],"with_handles":true}`。保留 `plugin.source_revision` 与每个 `plugin.data.instances[i].handle`。已知基准面时可以[直接提交给方向修复插件](../benchmarks/results/reuse/sdk-skin-handles-1/README.md)。需要查看面环时，用同一修订的 [`read_meshes`](formo-api.md#读取原始网格) 选择基准面。问题边序号不能当作基准面。
+2. 调用 `formo.solid.align`。使用 `MeshHandle::target()` 可从原始句柄取得完整的嵌套目标。插件会复核同一条路径及网格戳。[独立子件](formo-api.md#独立子件拓扑编辑)可诊断和修改。对[嵌套组件](formo-api.md#独立编辑一个嵌套组件)，在该命中的 `seed` 内加 `"scope":{"kind":"instance"}` 可只修复这一件。嵌套建议返回 `path`。参数是 `{"seeds":[{"handle":{"path":["组ID"],"owner":"返回的来源","stamp":"返回的图版本"},"face":0}]}`，每个组最多一次。示例中的占位文本须替换为实际值。动作 `query` 的 `plugin.data.patches` 返回每组的基准面、连通面数及应反向的面序号。
 3. 保持参数，用 `preview` 查看实际的局部编辑。确认后用原修订号作为 `base` 申请 `apply`。宿主校验最新的句柄、写权限和修订，只将需要调整的面交给 [`reverse_faces`](formo-api.md#局部拓扑编辑与引用)。如果没有要改的面，无须提交。插件不访问文档指针，也不重建整个模型。
 4. 对照[真实 WASM 用例](../tests/test_formo_rust_align.py)。桌面事件分发、CLI、独立 MCP 和工作台绑定 MCP 共用原有命令路径。后一个目标被锁定时，前面的修改也会放弃。卸载插件后，原始几何与变更记录仍可用建模接口读取。
 
@@ -181,6 +194,10 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 * `activate` 和 `event` 使用 `ToolContext`、私有 Rust 状态与事件。`Update::Continue` 让 SDK 在当前 WASM 实例内保留新状态，只将序号和叠加反馈交给宿主。状态无需实现序列化。不同激活使用独立实例，重复或乱序事件使当前会话失效。每帧最多 2048 条线段、64 个手柄、256 个自定义吸附点和 512 字节提示。坐标为米，屏幕位置是相对当前视口的逻辑像素。当前桌面将文本、按键和指针交给插件，其他宿主也能发送已解析的 `Length`。
 * `Pointer.hit` 表示指针下的实际命中，`Pointer.point` 是推断点，含来源、法向、可用的边和世界坐标。二者可分别为空。指针还带视线和命中的手柄。可解析的组按当前编辑上下文的稳定 ID 组成 `Target`。面或边的临时选择键不作持久组引用。要取得准确局部坐标和摆放矩阵可使用[网格查询](formo-api.md#读取原始网格)。
 * [宿主](../rust/formo_plugin_host/src/tool.rs)只在确认或主键点击时接受 `Update::Commit(arguments)`。宿主用同一模块声明的命令重新规划并检查权限、文档版本和路径。移动、取消和退出都无写权限。激活绑定文档、修订、编辑路径和插件。窗口失焦、关闭、切换工具、打开模态对话框、文档变更或进入演示时放弃旧交互及待提交的结果。每端最多排队 32 条消息。
+* 交互确认离开预览队列后仍可取消。桌面在处理快捷键前检查 Esc、失焦、关闭和文档绑定。原生执行在等锁、规划和发布前核查取消。进入发布后必须处理实际结果。过渡服务在发送写入时越过最后取消点。文档收到其他配方的提交时丢弃原有推拉、移动等手势的锚点和输入。普通只读查询保留手势。
+* 桌面按[同帧输入顺序](../benchmarks/results/reuse/sdk-tool-motion-order-check/README.md)合并分发键盘、文本与当前交互窗格内的指针事件。同帧共享一次相机投影，按各自位置拾取和吸附。主按钮点击沿用工作台判定，在相应释放后交付。没有坐标事件时，静止位置可随投影或反馈重算。移动沿用可取得的修饰键状态，egui 不为移动单独提供修饰键快照。工具收到 Escape、窗口失焦或一帧内相关输入超过 256 项时，丢弃该帧并退出。文本框与弹窗的按键不交给工具。
+* `Tool` 和 `PointerProvider` 的 `const COALESCE_MOVES: bool` 默认关闭。只有工具与全部绑定的提供器都在清单声明 `coalesce_moves: true`，并且收到激活回复后，桌面才允许在等待旧预览时额外暂存一个最新移动及其投影。只合并修饰键相同、有推断点且未命中手柄的连续移动。鼠标停下也会在前序回复到达后发送最新位置。按键、数字、按钮和确认按顺序接收，取消直接终止。不可替代的输入超出容量仍会中止工具。需要轨迹或累计距离时保留默认值。旧模块未声明时逐条接收，新字段要求更新宿主。[真实插件及混合版本回放](../benchmarks/results/reuse/sdk-tool-motion-1/README.md)。
+* 桌面调用 `activate_tool_checked`，从激活到确认生成配方，工具与全部绑定的指针提供器在 WASM 执行检查点核实取消、权限及模块存续。结束交互会立即设置独立的取消信号，队列已满也能生效。插件不能依赖最后一次 `Cancel` 或 `Deactivate` 回调来释放宿主资源。模块初始化与不可拆分的指令仍可能延迟响应。交付命令前继续核验原会话及分发许可。[完整交互成本和中断测试](../benchmarks/results/reuse/sdk-tool-cancel-1/README.md)。
 * [事件回放](../rust/formo_plugin_host/tests/tool_replay.rs)、[桌面适配](../rust/formo_workbench/src/plugin_tools.rs)和[跨入口验收](../tests/test_formo_rust_tools.py)覆盖无窗口 egui 事件、真实 WASM、工作台 HTTP 模型、CLI、MCP 与文件重开。[当前会话计时](../benchmarks/results/reuse/sdk-topology-2/README.md#工具生命周期)只覆盖插件宿主和命令规划。物理显卡、视觉样式、独立的全局拾取和捕捉服务仍需后续联调。
 
 ### 独立拾取与捕捉提供器
@@ -223,6 +240,8 @@ rustup target add wasm32-unknown-unknown
 cargo build --locked --manifest-path rust/Cargo.toml --release -p formo
 cargo build --locked --manifest-path rust/Cargo.toml --release -p formo_wall -p formo_inspector -p formo_levels -p formo_solids -p formo_wall_tool -p formo_survey -p formo_model_info --target wasm32-unknown-unknown
 ```
+
+`formo.example.wall` 的 `arguments` 可带[工作平面](formo-api.md#在任意工作平面画矩形)。传入 `{"length_mm":4000,"thickness_mm":2000,"height_mm":250,"origin_mm":[2000,3000,1000],"plane":{"normal":[0,-3,4]}}` 会按局部 X、Y、Z 建一块斜板。需要改变面内长边方向时，在 `plane` 中增加 `x_hint`。Rust 侧用 `formo_plugin_api::WorkPlane`，已有 `Step::Rectangle` 构造式在原 XY 路径补 `plane: None`。旧 JSON 配方可以省略此字段。详见[跨入口测试](../tests/test_formo_model_workplane.py)。
 
 以下示例假定使用 Cargo 默认的 `rust/target` 目录。自定义构建目录时相应调整路径。Windows 下可在 PowerShell 执行。
 
@@ -311,9 +330,13 @@ $argsMove.max_mm = @(101000, 1000, 7400)
     & $cli run --open columns-grid.fm --plugin $guest --command formo.example.shift_instances
 ```
 
-### 绕世界坐标轴旋转一组构件
+### 绕指定方向旋转一组构件
 
-`formo.example.rotate_instances` 按[三维直角旋转](formo-api.md#绕三条坐标轴旋转)规则执行一个 `edit_objects`。支持 `targets` 列表或带确切计数的筛选。下面用原示例中的柱网及插件，预览第三层 500 件绕 X 轴转 90°。提交时换为 `apply` 并指定新的输出文件名。没有 `pivot_mm` 时每件保留自身原点。
+`formo.example.rotate_instances` 按[三维旋转](formo-api.md#绕任意方向旋转)规则执行一个 `edit_objects`。支持 `targets` 列表或带确切计数的筛选。下面用原示例中的柱网及插件，预览第三层 500 件绕 X 轴转 90°。提交时换为 `apply` 并指定新的输出文件名。没有 `pivot_mm` 时每件保留自身原点。
+
+原生工作台、CLI 和原生 MCP 的 `degrees` 都可传正负小数。以 [斜向摆放](../examples/model/oblique-placement.json)为例，传入 `{"axis":"z","degrees":37.125,"pivot_mm":[0,0,0]}` 和对应的 `targets`。已有 `frame` 使用双精度行向量，包含镜像。插件按当前版本重新编译，按 `MeshInstance::world_point` 投影。原生的方向读取、附着尺寸、预览、撤销和整批回滚有[跨入口对照](../tests/test_formo_model_rotation.py)。过渡绑定服务仍限绕坐标轴的直角倍数。
+
+`formo_plugin_api::RotationAxis` 可用 `Coordinate(Axis::Z)` 或 `Direction([dx, dy, dz])`。例如 `{"axis":[0,-1,1.7320508075688772],"degrees":37.125,"pivot_mm":[2000,866.0254037844386,500]}` 加上 `targets` 可沿倾斜板的法向转动。向量表示世界方向，长度无关。零向量导致整批回滚。原有字符串轴载荷仍有效。
 
 ```powershell
 $turn = @{
@@ -327,6 +350,19 @@ $turn = @{
 }
 @{action='preview'; arguments=$turn} | ConvertTo-Json -Depth 10 -Compress |
     & $cli run --open columns-grid.fm --plugin $guest --command formo.example.rotate_instances
+```
+
+### 缩放一个独立对象
+
+`formo.example.scale` 从工作台、CLI 或原生 MCP 接收 `target`、`factors` 和 `anchor`，只生成一个 [`scale` 步骤](formo-api.md#按局部坐标缩放)。插件沿用文档的读写授权，不能绕开共享、锁定和精度检查。下面使用包内的斜板。实际写入使用 `apply`，CLI 指定新的输出文件，MCP 带上观测到的当前 `base`。
+
+```powershell
+$sheet = 'inclined-profile.fm'
+$list = '{"version":1,"action":"query","unit":"mm","steps":[{"op":"list"}]}' |
+    & $cli run --open $sheet | ConvertFrom-Json
+$argsScale = @{target=@{id=$list.results[0].items[0].id}; factors=@(1.25,1.5,2); anchor=@(1,0,0.5)}
+@{action='preview'; arguments=$argsScale} | ConvertTo-Json -Depth 8 -Compress |
+    & $cli run --open $sheet --plugin $guest --command formo.example.scale
 ```
 
 ### 镜像一组摆放
@@ -365,7 +401,102 @@ $body | ConvertTo-Json -Depth 6 -Compress |
 
 MCP 使用当前会话的 `base`。桌面使用相同的命令名和参数并携带当前显示版本。只读入口可验证或预览，提交仍需宿主明确授权。
 
+需要向轮廓背面拉伸时，在 `arguments` 加 `"reverse": true`，仍用正数 `height_mm`。原生宿主和桌面 P 工具使用同一套[方向与涂装规则](formo-api.md#方向和局部涂装)。见[双面纯色实例](../tests/test_formo_model_pull_direction.py)。带色线组可同时设置 `fill_first` 和 `reverse`，成面和反向拉伸合计一笔历史。省略 `reverse` 的既有 JSON 默认为正向，直接构造 Rust 枚举的插件重新编译时请使用 `Step::Extrude { target, height, reverse: false }` 或显式选用反向。
+
 若所有目标都是[普通闭合线组](formo-api.md#线框成面)，在 `arguments` 中加 `"fill_first": true`。插件先对每组调用 `fill_profile`，再拉伸、量测和检查。即使只有最后一组未闭合，整批也会回滚。成功后只需撤销一次。省略该选项时目标应已成面。
+
+### 用轮廓生成周边墙
+
+随包的 `formo_wall.wasm` 导出 `formo.example.perimeter_walls`。在工作台、CLI、MCP 分别授权模型读写。插件通过公开 SDK 组装建面、偏移、区域推拉和量测检查五个步骤，不直接访问文档。工作台先[加载模块](standalone-plugins.txt)，再运行下列预览。
+
+```json
+{"plugin":"formo.example.perimeter_walls","action":"preview","arguments":{"vertices_mm":[[0,0],[8000,0],[8000,3000],[5000,3000],[5000,6000],[0,6000]],"offset_mm":200,"height_mm":3000}}
+```
+
+角点以局部 XY 毫米计，给 3 至 256 个点，不重复首点。可用 `origin_mm` 指定摆放原点和 `name` 指定名称。`offset_mm` 正值在内侧建墙，负值在外侧。默认保留中心地面。插件只对这批新建的两个面使用临时序号。正式写入改为 `apply`，遵守当前入口的版本和权限要求。整件有三面共边。适用范围见[建模契约](formo-api.md#偏移和区域推拉)。
+
+### 参数化山墙
+
+同一个 [Rust 模块](../rust/plugins/wall/src/lib.rs)提供 `formo.example.gable_wall`。插件计算檐口和脊点，一次提交五点线组、闭合、沿背面推拉、量测及检查。宿主负责几何校验、权限和原子提交。以毫米输入时，墙沿局部 X 延伸，正面朝 −Y，厚度沿 +Y。檐高与脊高都从底边起算。`ridge_x_mm` 可在底边两端之间指定屋脊水平位置，默认居中。
+
+```json
+{"plugin":"formo.example.gable_wall","action":"preview","arguments":{"origin_mm":[0,10000,0],"length_mm":8000,"thickness_mm":200,"eaves_mm":3000,"ridge_mm":4600,"name":"入口山墙"}}
+```
+
+工作台配方使用上面的对象。CLI 和 MCP 以插件名选择命令，传 `action` 与 `arguments`，写入打开的文档时提供当前修订。示例应得到 6.08 m³ 的封闭实体。与[逐段构建](../examples/model/drawn-gable.json)核对原始点、边、面。各自保留真实的建模历史。见[插件测试](../tests/test_formo_model_draw_path.py)。
+
+### 用世界坐标定位洞边
+
+[formo.solid.resize_opening](../rust/plugins/solids/src/opening.rs) 在工作台、CLI 和 MCP 复用[同一移边操作](formo-api.md#在实体侧面分区和开窗)。传 `handle`、世界毫米坐标 `point_mm`、有符号的 `distance_mm`，组件另传 `scope`。先用 `read_meshes` 读取目标的 `instances[].handle`。使用 [free-window.json](../examples/model/free-window.json) 完整执行后的样板，可在 `[2900,0,1650]` 处将右边移动 `-100`，净宽从 1500 变为 1400 mm。
+
+[formo.solid.move_partition](../rust/plugins/solids/src/opening.rs) 接收同样的四个字段，编辑的是[共面分界](formo-api.md#沿支承移动共面分界)。用 `read_meshes` 返回的当前 `handle` 和世界毫米坐标取边，`distance_mm` 的正方向按分界在局部支承平面内的垂线确定。组件才需选择编辑 `scope`。宿主先核对版本，在同一次读取里捕捉边并排除 0.1 mm 内的角点。`query` 只返回 `source_revision`、`hit`，`preview` 才验证整条分界和支承，`apply` 提交一笔。工作台、CLI 和原生 MCP 都要有相应入口和读写授权。
+
+在 [inclined-grid.fm](../examples/model/inclined-grid.json) 的中格右边用 `point_mm=[2500,1500,750]`、`distance_mm=350`。重读句柄后再从 `[2000,1000,500]` 移 `223.6068`。两次均沿边内取点，保留四向交点和尺寸。[入口对照](../tests/test_formo_model_seam.py)还包括过期、权限、预览、撤销重做和重开。
+
+[双窗](../examples/model/two-windows.json)完成后，用最新句柄在 `[1000,200,1650]` 点左窗背侧的右竖边，`distance_mm` 为 `100`，左窗净宽为 900 mm，右窗仍宽 1500 mm。输入 `400` 将碰到相邻洞边，`preview` 和 `apply` 都拒绝。成功改宽后须重新获取句柄。
+
+[同一墙圈上的窗和落地门](formo-api.md#矩形接合已有边界)也使用这一命令。在 `connected-room.fm` 中更新当前句柄后，选 `[7800,2200,1200]`，传 `distance_mm=-50`，从内侧将门净宽改为 950 mm。清除旧的捕捉结果，撤销或重开后重新取得引用。[跨入口验证](../tests/test_formo_model_connected.py)同时核对门窗标注、权限、版本冲突、共享定义与单件编辑。插件只改命中的洞边，绘制和推拉使用共用建模接口。前后墙脚分段不同时也要按当前拓扑取边。拾取分点不授予跨对象编辑权。移边不会越过地面固定分点。示例核对了地面 300 mm 的分段标注在修改门窗、撤销重做和保存重开之后仍指向原顶点。
+
+[窗与壁龛](../examples/model/window-niche.json)中右窗已贯通，可以改宽。左侧未贯通时，其口沿不能作为贯通洞边移动。用 `edit_topology` 中的 [`pull_face`](formo-api.md#在实体侧面分区和开窗) 从当前内面续推。先读当前拓扑，重开或提交后刷新句柄与面引用。
+
+插件一次申请两项 `snap_points` 查询，定位指定摆放的一条原始边，同时检查附近顶点。命中距边须小于 0.05 mm，取点离顶点应超过 0.1 mm。跳过隐藏内容。无需向插件发送整张网格。此处传入世界位置并限定目标，不替用户从视图中判断遮挡。
+
+[斜板孔环](formo-api.md#沿邻边调整贯通孔)与正交窗使用同一命令。两孔打通后，取 `point_mm: [1100,400,450]`，`distance_mm: 190.06578`。两端沿各自的邻边滑动，背面对应边同步。再用当前句柄在 `[3100,1800,1150]` 移动 L 形孔的另一条边 200 mm。做单件或共享定义编辑时按 `scope` 分别授权。参见[斜面、镜像、标注和撤销](../tests/test_formo_model_slide.py)。
+
+- `query` 只返回 `source_revision` 和 `hit`（边序号和沿边参数），不证明这是可移动的洞边。读权限足以定位和预览。
+- `preview` 校验两圈和移动后的几何。提交需要当前入口获准写入、当前文档版本和一致的句柄。先检查句柄，过期时即使原位置已经没有边也返回 `conflict`。当前句柄未命中、靠近端点或容差内还有别的原始边时返回 `snap`。锐角附近需要同时检查端点距离与 `multiple_edges`。
+- `apply` 成功只更新原对象一次。桌面、CLI、MCP、撤销重做与 FM 对照见[宿主测试](../rust/formo_workbench/src/plugin_native_tests.rs)和[跨入口测试](../tests/test_formo_model_free_window.py)。
+
+### 按世界坐标分割已有面
+
+[formo.solid.divide](../rust/plugins/solids/src/divide.rs) 属于 `formo_solids.wasm`。参数为当前摆放的完整 `handle`、该快照中的 `face`、世界毫米坐标 `points_mm` 两点，组件另传 `scope`。例如对随包 `painted-profile.fm` 的首个组使用面 0 和 `[[3500,-2000,3000],[3500,4000,3000]]`。通过 `read_meshes` 获取 `instances[].handle`，不能仅传对象 ID。
+
+插件通过 `BoundaryPair::world_steps` 在同一批中查询两点、候选顶点与摆放，用 [BoundaryPair](../rust/formo_api/src/topology/division.rs) 检查原始命中、共同句柄和小于 0.05 mm 的距离。`from_world_snaps` 按局部坐标的存储精度复核世界毫米输入。只有误差小于 1 微米、与存储位置吻合且邻接证实原边连接该顶点时，才把边内命中校正到原顶点。第二批用 `adjacency` 读取这两处原顶点或原边的邻接。`resolve` 只接受目标面外环。若顶点先命中孤边或其他面，使用该顶点在指定环中的出边，按存储方向返回参数 0 或 1，不修改孤边。两次只读都绑定同一修订，无需读取整张网格。调用 `query` 只返回 `source_revision` 和 `ends`，不证明连线合法。使用 `preview` 核验[真实分割](formo-api.md#按外边位置分割面)，提交还需模型写权限和版本检查。写入成功只产生一条历史。捕捉失效时重新选择，不把旧面序号套在新网格上。
+
+对随包的 [join-wires.fm 源配方](../examples/model/join-wires.json)，选择斜面并传入 `points_mm=[[2000,0,0],[2000,3000,1500]]` 和 `join_crossings=true`。若省略接合选项，预览和写入都会拒绝穿过孤边。开启后，插件仍只发出一个 `edit_topology` 步骤。内核统一执行[接合、来源追踪与失败回滚](formo-api.md#按外边位置分割面)。
+
+**已有分区。** 选 [span-panels.fm 的源配方](../examples/model/span-panels.json)对应的对象。按从左到右的次序用 `cast_rays` 核对三处原面，用 `read_meshes` 或带句柄的查询取当前摆放。这里 `points_mm=[[0,1500,750],[6000,1500,750]]`。取第一个面为 `face`，把后续面按顺序传入可选字段 `across`，最多 63 个，倒画时颠倒整个路径和两端。对于原样本，正向为 `face=0`、`across=[1,2]`。只传首面仍走单面分割。
+
+`BoundaryPair::stroke` 复用两次按需读取，从首尾面的外环取得原边。查询只返回位置，验证整条线用 `preview`。相邻面、遮挡以外的几何条件和整笔回滚由[跨分区操作](formo-api.md#跨已有分区画直线)统一负责。插件无需下载网格或按内部编号拼多次提交。工作台在提交前还会按当前视图检查遮挡。
+
+经过已有交点时，`across` 不包括仅在交点相接的旁边两格。用 [inclined-grid.fm 对应的板](../examples/model/inclined-grid.json)复验，在 `[625,500]`、`[1875,1500]`、`[3750,3000]` 上方 4,000 mm 标高向下取三个原面，依次传入 `face` 和 `across`。传 `points_mm=[[0,0,0],[5000,4000,2000]]`。提交后重新查询，选择 `[2100,1300]` 上方射线的首个命中，用 P 对应的 `formo.solid.pull` 上拉 223.6068 mm。[正反向对照](../tests/test_formo_model_junction.py)同时检查原接点标注和批内失败。
+
+### 联动编辑和闭合边线成面
+
+[Solids 示例](../rust/plugins/solids/src/lib.rs)公开两条带 `handle` 的配方命令，均声明 `model_read` 与 `model_write` 能力，入口为工作台、CLI 和 MCP。先用 `read_meshes` 取得实例句柄及其定义的原始下标。独立组省略 `scope`，组件须指定单件或已核实的共享定义范围。保留本次观察的文档修订用于提交，重新拾取或编辑后刷新句柄。
+
+| 命令 | 其余参数及语义 |
+| --- | --- |
+| `formo.solid.move_element` | `element` 含 `kind` 和 `index`，`delta_mm` 是三轴局部毫米位移。允许 `vertex`、`edge`、`face`。[原邻接和扫掠约束](formo-api.md#联动移动点边面)由内核检查 |
+| `formo.solid.fill_loops` | 可传 `eye_mm` 指定局部观察点。[已有闭环](formo-api.md#闭合边线成面)在原对象上形成一个可推拉面。保留孔与边序。普通 XY 线组也可使用已有的 `formo.solid.fill` 批量诊断和成面 |
+
+两条命令均返回原生 `topology_changed` 结果。只有成功提交更新句柄和正式事件。插件不能绕过图层、范围、版本或编辑历史校验。见[逐步重开对照](../tests/test_formo_model_linked.py)。
+
+### 按世界坐标画闭合轮廓
+
+[formo.solid.inset](../rust/plugins/solids/src/inset.rs) 接收相同类型的 `handle`、`face` 和可选 `scope`。传世界毫米坐标 `points_mm`，末尾不重复起点。一次设置了 `with_placement=true` 的 `adjacency` 按当前句柄读取目标面的环及 `placement`，将所有点换算到定义空间，支持父级平移和镜像。使用 `query` 获取修订、输入角点数和原面环数。使用 `preview` 验证实际[分区](formo-api.md#面内闭合分区)与 `join_crossings`，写入要求当前修订和建模权限。单件独立与共享定义的影响范围遵循同一组件规则。参见[嵌套摆放、尺寸和重开测试](../tests/test_formo_model_profile_loop.py)。
+
+### 从射线选面并推拉
+
+[formo.solid.pull](../rust/plugins/solids/src/pull.rs) 接收当前摆放 `handle`、`ray_mm`、距离来源和可选的 `keep_base`、`scope`。在已选摆放内沿世界射线取最近的原面，检查相邻命中和离原始边的距离。指定有符号 `distance_mm` 时，首次读取限两条射线命中，第二次在一批内检查边界和取得 `axis_only` 方向。正值沿世界运动轴 `axis`，不根据视点换号。射线未命中返回 `miss`，命中深度几乎相同或离边界不超过 0.1 mm 时返回 `ambiguous`。查询返回修订、局部面号、世界命中点（米）、命中法线 `normal` 和 `axis`。预览和写入走[区域推拉](formo-api.md#偏移和区域推拉)。这是几何查询，隐藏的前片也可成为最近命中。该面尝试写入时返回 `hidden`，不会退到后面一片。真实桌面使用可见拾取。另一个对象的遮挡要由视口或调用方的全场景拾取先判定。
+
+要贯通时，用 `through: true` 代替 `distance_mm`，同时关闭 `keep_base`。同传距离、同时保留底面或缺少两种距离来源均拒绝。第二次读取把边界检查和 [`pull_target`](formo-api.md#推到连通的对面) 合并。没有可验证的目标时返回 `pull_target`，查询成功在 `plugin.data.stop` 给出对面与米制余量。更新时使用同一个 `pull_face`。射线穿过刚开的洞时，旧句柄先返回 `conflict`，当前句柄没有命中才是 `miss`。每次更改后按新修订重取射线和完整句柄。
+
+[分区推拉](formo-api.md#从已有分割边推拉一个面)同样使用 `formo.solid.pull`。对[九格斜面](../examples/model/inclined-grid.json)，用世界毫米射线 `{"origin":[1875,1500,4000],"direction":[0,0,-1]}` 取中心，在本次句柄上提交 `distance_mm: 223.6068`。重开后重新读句柄和射线，再提交 `distance_mm: -111.8034`。两次结果均为一个对象、20 点、32 边、13 面。不得把邻格当作贯通的目标。申请 `through` 时仍需明确的连通背面。
+
+[相邻分区共墙](formo-api.md#相邻分区共用侧壁)仍使用这个命令。在原九格先沿上述射线抬高中心 `447.2136` mm，再从 `[3750,1500,4000]` 向下取右侧，抬高 `223.6068` mm。每次读取当前句柄。第二笔会拆原共墙和两条棱。[跨入口测试](../tests/test_formo_model_terrace.py)对照双面涂装、边材质、尺寸、镜像单件和共享定义，分别重开两个顶面再调整。插件只提交所选面、距离和编辑范围。内核负责共墙识别与保真，旧引用有多个候选时需要重新选择。
+
+把第一笔也设为 `223.6068` mm 可[接平](rust-stage-review.md#相邻分区等高连接)。复用原顶边时，两格仍可分别拾取。分开后，顶边引用继续指向静止一侧。若需要移动后新生成的那条边，用本次提交的新句柄和几何重新查询。[插件对照](../tests/test_formo_model_level.py)覆盖两侧分别调高或调低、越权与过期写入、预览、历史和逐字节存档。
+
+[连续多格](../tests/test_formo_model_row.py)沿用相同输入。中排左、右、中心格的竖直向下射线从 `[625,1500,4000]`、`[3750,1500,4000]`、`[1875,1500,4000]` mm 出发。每笔刷新句柄，各输入 `223.6068` mm。第三笔复用两条原顶边。重开后选中间格输入 `-55.9017` mm，两条共墙同时分段。两条接缝发生的拆分都在同一笔历史和同一个事件内。
+
+[共角分区](formo-api.md#多条接缝共用角点)同样用 `formo.solid.pull`。在未编辑的斜板上向下取上中、左中和中心格。射线原点依次为 `[1875,3000,4000]`、`[625,1500,4000]` 和 `[1875,1500,4000]` mm。每笔读取当前修订与句柄，分别输入 447.2136、223.6068、335.4102 mm。共用棱上的各段可能同时属于多张面，不能按两个相邻面截断。向下移动等高分区时，静止侧保留原顶点和尺寸。[对照用例](../tests/test_formo_model_corner.py)覆盖连续拆分、涂装和同一栋建筑的局部推拉。
+
+**按邻格接平。** [`formo.solid.pull`](../rust/plugins/solids/src/pull.rs) 在 `handle` 和 `ray_mm` 之外，要求 `distance_mm`、`level_face`、`through: true` 三选一。`keep_base: true` 仅能和距离配合。`level_face` 是[当前句柄下相邻高度](formo-api.md#接平和交换高低)的原面编号，不能跨修订复用。插件经宿主查询得到 `level` 的面和带符号的米数。用 `query` 只读确认参照，再按入口权限预览或提交。不能把射线上的另一个对象当作接平目标。[实测](../tests/test_formo_model_relevel.py)含过期句柄、权限、双面涂装、失效引用、标注和历史。
+
+[侧壁续推](formo-api.md#沿现有侧壁继续推拉)沿用本命令。对同一个 L 形用 `distance_mm: -100`、`distance_mm: 40` 和 `through: true` 分三次调用。每次从当时可见的底面内取点，按世界坐标重新发射射线。侧壁和动点保留身份。最后一步底面引用失效。绘制预览应使用 `axis`，镜像后仍以当前摆放的世界方向为准。
+
+在 [sloped-through.json](../examples/model/sloped-through.json) 生成的文件中，第一处用 `ray_mm` 取 `{"origin":[1000,900,4500],"direction":[0,0,-1]}`，第二处改为 `[2500,1800,4500]`。参见[跨进程和镜像组件验证](../tests/test_formo_model_punch.py)。
 
 ### 批量调整已有构件的高度
 
@@ -550,7 +681,7 @@ $wallId = $objects.results[0].items[0].id
 | `formo.inspect.classify` | 给出 `targets`、`points`、可选 `tolerance` 和 `with_handles`，按摆放[判定点与实体的关系](formo-api.md#点与实体的关系)。边界返回等距面数及最近面，非实体返回无法判定的原因。毫米输入，米制返回，仅需 `model_read` |
 | `formo.inspect.adjacency` | 给出 `target`、`elements` 和可选 `expected`，读取当前顶点、边、面邻接和环方向，跨版本需重新核对引用，仅需 `model_read` |
 | `formo.inspect.nearest` | 提供 `targets`、`points`、可选 `max_distance` 和 `with_handles`，取得最近表面位置、原面和等距面数，忽略自由孤边。毫米输入，米制返回，仅需 `model_read` |
-| `formo.inspect.rays` | 以 `targets` 和 `rays` [拾取最近的面](formo-api.md#用射线拾取面)。原点和限距按毫米输入，命中位置与距离以米返回。仅需 `model_read` |
+| `formo.inspect.rays` | 以 `targets` 和 `rays` [拾取最近的面](formo-api.md#用射线拾取面)。原点和限距按毫米输入，命中位置与距离以米返回。`with_handles: true` 按目标返回原面可复用的路径和拓扑印记，不计算后续命中数。仅需 `model_read` |
 | `formo.inspect.bundle` | 传 `data_base64` 检查[资源包](formo-api.md#插件资源库与资源包)及包外依赖，只有 `model_read` 权限 |
 | `formo.inspect.edges` | 传一个顶层对象 `id` 与可选 `path`、`offset`、`limit`。[按页读取边](formo-api.md#按页读取边)，含世界坐标、局部顶点编号、弦长、相邻面数和显示标记。仅需 `model_read` |
 | `formo.inspect.solids` | `ids` 依次传 1 至 64 个不同的顶层 ID 字符串或 `{"root_id":"…","path":["…"]}` 叶件地址。每项返回边界、孤边、非流形、退化、壳、绕向、面积及可用体积。设置 `include_bounds` 后，每份检查前还返回点边面数量和世界包围盒。允许开放几何 |
@@ -593,8 +724,14 @@ ABI v2 使用 UTF-8 JSON 与可选的原始网格数据块。WASM 导出 `memory
 
 [wasmi 宿主](../rust/formo_plugin_host/src/lib.rs)拒绝导入。单次命令与扩展回调各用新实例。工具从激活到退出复用自己的实例，确认后以新实例执行 `Plan`。每个工具会话最多 65,536 个输入事件，含激活合计 400 亿燃料，单次上限 2000 万。模块不超过 8 MiB，输入及输出各不超过 1 MiB，含二进制部分。每次调用最多 16 MiB 线性内存、1 个表、16,384 个表元素。普通命令和扩展起始调用各限 2000 万燃料。扩展后续最多四次只读回调共用 8,000 万燃料。每次 `Resume` 的[宿主预算](../rust/formo_plugin_host/src/extension.rs)按实际返回的数据计算。
 
-- 每份去重网格的几何工作量为 `max(点数, ceil(各面环角点总数 / 3))`。另加 `8 × (返回的边属性行数 + 返回的面属性行数)`。共享实例不会让同一份定义重复计费。
+- 每份去重网格的几何工作量为 `max(点数, ceil(各面环角点总数 / 3))`。另加 `8 × (返回的边属性行数 + 返回的面属性行数)`。共享实例不会让同一份定义重复计费。`mesh_properties` 另按实际传输的软边、隐藏边和曲线边序号各加 1。`skin` 结果按实际传给来宾的边和面下标个数计入 `W`。计数、摆放份数与未传输的几何不增加额度。
 - 对本次快照中的网格工作量求和得到 `W`，当次上限为 `min(剩余额度, 60_000_000, 20_000_000 + 8192 × W)`。从共享额度中扣除实际消耗。见[几何校验](../benchmarks/results/reuse/sdk-topology-2/README.md)和[属性读取实测](../benchmarks/results/reuse/sdk-attributes-1/README.md)。
+
+### 执行中的取消
+
+[宿主](../rust/formo_plugin_host/src/fuel.rs)借助 wasmi 的可恢复调用，在导出函数开始、暂停和完成时检查宿主信号。通常每次分配 25 万燃料，按剩余额度封顶。单条指令、大块复制或首次翻译可能需要更多，调用总额保持不变。入口翻译只有在尚未执行且燃料未消耗时才可增加分配并重试。已运行的代码在原调用栈续行，陷阱和取消不能重放。模块初始化仍受总预算约束，耗时不保证上限。
+
+MCP 的 `Plan`、`Start`、`Resume` 和模型观察器沿用同一个请求的取消状态。桌面命令检查卸载与写授权，数据发送前仍取正式许可。桌面模型、视图和文档观察器会检查订阅取消。取消的模型页不推进游标，重新订阅时可以从上次成功位置重读。工具指针采样没有新增对外取消接口。参见[额度与中断测试](../rust/formo_plugin_host/tests/observers.rs)及[两次提交的 MCP 实测](../benchmarks/results/reuse/sdk-callbacks-1/README.md)。
 
 插件状态和入参不能提高额度。燃料约束插件解释执行，宿主自身的建模成本另由命令预算约束。命令失败、越权、运行时错误或不合法的响应不能提交已生成的部分步骤。
 

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op":"rectangle","as":"block","size":[4000,200],"name":"窗与壁龛"},
+    {"op":"extrude","target":{"ref":"block"},"height":3000},
+    {"op":"edit_topology","target":{"ref":"block"},"edit":{"kind":"inset_rectangle","face":2,"corners":[[1400,0,900],[2600,0,2400]]}},
+    {"op":"edit_topology","target":{"ref":"block"},"edit":{"kind":"pull_face","face":6,"distance":-200}},
+    {"op":"edit_topology","target":{"ref":"block"},"edit":{"kind":"inset_rectangle","face":2,"corners":[[200,0,900],[1000,0,2400]]}},
+    {"op":"edit_topology","target":{"ref":"block"},"edit":{"kind":"pull_face","face":10,"distance":-80}},
+    {"op":"measure","target":{"ref":"block"}},
+    {"op":"inspect","target":{"ref":"block"}},
+    {"op":"cast_rays","targets":[{"ref":"block"}],"rays":[
+      {"origin":[500,-500,1700],"direction":[0,1,0]},
+      {"origin":[500,500,1700],"direction":[0,-1,0]},
+      {"origin":[1500,-500,1700],"direction":[0,1,0]},
+      {"origin":[750,40,1600],"direction":[1,0,0]}
+    ]}
+  ]
+}

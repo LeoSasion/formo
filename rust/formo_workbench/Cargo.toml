@@ -7,6 +7,12 @@ publish = false
 
 [features]
 qa-benchmark = []
+# Ship the native document host as the default for a standalone desktop build.
+standalone = []
+
+[[example]]
+name = "desktop_replay"
+required-features = ["qa-benchmark", "standalone"]
 
 [dependencies]
 ab_glyph = "0.2"
@@ -23,9 +29,12 @@ urlencoding = "2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 formo_api = { path = "../formo_api" }
+formo_core = { path = "../formo_core", default-features = false }
 formo_plugin_host = { path = "../formo_plugin_host" }
 pollster = "0.4"
 rfd = "0.15.4"
+same-file = "1.0.6"
+sha2 = "0.10.9"
 tempfile = "3"
 ureq = { version = "2", default-features = false }
 

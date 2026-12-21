@@ -1,0 +1,113 @@
+diff --git a/rust/formo_plugin_api/src/mesh_packet.rs b/rust/formo_plugin_api/src/mesh_packet.rs
+index 5eb98f7f..29e5bde3 100644
+--- a/rust/formo_plugin_api/src/mesh_packet.rs
++++ b/rust/formo_plugin_api/src/mesh_packet.rs
+@@ -25,10 +25,12 @@ struct Graph {
+ struct Record(#[serde(with = "Graph")] MeshTopology);
+
+ /// The writer in the host enforces a single limit across header and payload.
++/// Only Resume consumes data (its mesh definitions). In particular the
++/// host keeps ownership of the committed events in an Observe call.
+ #[doc(hidden)]
+-pub fn write_call(mut call: Call, mut writer: impl Write) -> std::io::Result<()> {
++pub fn write_call(call: &mut Call, mut writer: impl Write) -> std::io::Result<()> {
+     let mut batches = Vec::new();
+-    if let Call::Resume { snapshot, .. } = &mut call {
++    if let Call::Resume { snapshot, .. } = call {
+         for outcome in &mut snapshot.results {
+             if let Outcome::Meshes { definitions, .. } = outcome {
+                 let rows: Vec<_> = std::mem::take(definitions)
+@@ -40,10 +42,10 @@ pub fn write_call(mut call: Call, mut writer: impl Write) -> std::io::Result<()>
+         }
+     }
+     if batches.is_empty() {
+-        return Ok(serde_json::to_writer(writer, &call)?);
++        return Ok(serde_json::to_writer(writer, call)?);
+     }
+     writer.write_all(PREFIX)?;
+-    serde_json::to_writer(&mut writer, &call)?;
++    serde_json::to_writer(&mut writer, call)?;
+     writer.write_all(b"\n")?;
+     for batch in batches {
+         postcard::to_io(&batch, &mut writer).map_err(|_| std::io::ErrorKind::InvalidData)?;
+@@ -133,7 +135,7 @@ mod tests {
+     #[test]
+     fn mesh_records_preserve_order_empty_flags_and_every_coordinate_bit() {
+         let mut bytes = vec![];
+-        write_call(fixture(), &mut bytes).unwrap();
++        write_call(&mut fixture(), &mut bytes).unwrap();
+         assert!(bytes.starts_with(PREFIX));
+         let restored = read_call(&bytes).unwrap();
+         assert_eq!(
+@@ -151,7 +153,7 @@ mod tests {
+     #[test]
+     fn unchanged_json_when_no_mesh_data_is_requested() {
+         let mut bytes = vec![];
+-        write_call(Call::Describe, &mut bytes).unwrap();
++        write_call(&mut Call::Describe, &mut bytes).unwrap();
+         assert_eq!(bytes, br#"{"kind":"describe"}"#);
+         assert!(matches!(read_call(&bytes), Some(Call::Describe)));
+     }
+diff --git a/rust/formo_plugin_host/src/lib.rs b/rust/formo_plugin_host/src/lib.rs
+index 0d074687..dd88d3f3 100644
+--- a/rust/formo_plugin_host/src/lib.rs
++++ b/rust/formo_plugin_host/src/lib.rs
+@@ -102,7 +102,11 @@ impl std::io::Write for Packet {
+     }
+ }
+
+-fn encode_call(call: Call) -> Result<Vec<u8>, Failure> {
++fn encode_call(mut call: Call) -> Result<Vec<u8>, Failure> {
++    encode_packet(&mut call)
++}
++
++fn encode_packet(call: &mut Call) -> Result<Vec<u8>, Failure> {
+     let mut packet = Packet(Vec::with_capacity(256));
+     formo_plugin_api::write_call(call, &mut packet).map_err(|_| {
+         Failure::new(
+diff --git a/rust/formo_plugin_host/src/observer.rs b/rust/formo_plugin_host/src/observer.rs
+index 98e5a627..da4f954c 100644
+--- a/rust/formo_plugin_host/src/observer.rs
++++ b/rust/formo_plugin_host/src/observer.rs
+@@ -2,7 +2,7 @@
+ //! Deliver committed pages outside model execution. The only input to a
+ //! callback is a validated, read-only result. Its output cannot plan a write.
+ use super::{
+-    encode_call, invalid, Call, Entry, Execution, ExecutionKind, Failure, Registry, Response,
++    encode_packet, invalid, Call, Entry, Execution, ExecutionKind, Failure, Registry, Response,
+     CALL_FUEL,
+ };
+ use formo_api::{Action, Outcome, PluginResult, Reply, Request, VERSION};
+@@ -75,7 +75,7 @@ fn deliver(
+         }
+         return Ok(reply);
+     }
+-    let [Outcome::Changes { items, next, more }] = reply.results.as_slice() else {
++    let [Outcome::Changes { items, next, more }] = reply.results.as_mut_slice() else {
+         return Err(invalid());
+     };
+     if reply.version != VERSION
+@@ -124,13 +124,20 @@ fn deliver(
+         since,
+         next: next.clone(),
+         more: *more,
+-        items: items.clone(),
++        items: std::mem::take(items),
+     };
+-    let bytes = encode_call(Call::Observe {
++    // Let the encoder use the original page. Put its backing storage back
++    // into the response before the guest sees the bounded packet.
++    let mut call = Call::Observe {
+         command: spec.name.clone(),
+         entry,
+         page,
+-    })?;
++    };
++    let bytes = encode_packet(&mut call)?;
++    let Call::Observe { page, .. } = call else {
++        return Err(invalid());
++    };
++    *items = page.items;
+     // Only the committed page can add fuel. The journal cap also bounds
+     // the total callback budget, independent of the requested page length.
+     let work = (references + definitions).min(formo_api::MAX_EVENT_REFERENCES);

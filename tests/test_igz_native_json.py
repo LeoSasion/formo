@@ -100,7 +100,7 @@ def assert_same_arrays(a, b):
     assert a["meta"] == b["meta"]
     assert a["sequential"] == b["sequential"]
     for key in ("pos", "edges", "flags", "curves", "layers", "rings", "sizes",
-                "counts", "face_attr"):
+                "counts", "face_attr", "paint_rows"):
         x, y = a[key], b[key]
         assert (x is None) == (y is None), key
         if x is not None:

@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op":"rectangle","as":"block","size":[4000,200],"name":"窗洞试件"},
+    {"op":"extrude","target":{"ref":"block"},"height":3000},
+    {"op":"edit_topology","target":{"ref":"block"},"edit":{"kind":"inset_rectangle","face":2,"corners":[[1400,0,900],[2600,0,2400]]}},
+    {"op":"edit_topology","target":{"ref":"block"},"edit":{"kind":"pull_face","face":6,"distance":-200}},
+    {"op":"edit_topology","target":{"ref":"block"},"edit":{"kind":"move_opening_edge","edge":13,"distance":300}},
+    {"op":"measure","target":{"ref":"block"}},
+    {"op":"inspect","target":{"ref":"block"}},
+    {"op":"cast_rays","targets":[{"ref":"block"}],"rays":[
+      {"origin":[2750,-500,1700],"direction":[0,1,0]},
+      {"origin":[3000,-500,1700],"direction":[0,1,0]},
+      {"origin":[2000,100,1600],"direction":[1,0,0]}
+    ]}
+  ]
+}

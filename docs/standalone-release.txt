@@ -1,0 +1,80 @@
+FORMO 0.1.0 Alpha · Windows x64
+
+独立 Rust 桌面版
+================
+
+本版适合离线试做小型建筑。请保留原件，用副本试用。先核对整包 SHA-256，再完整解压。
+入口是 formo_workbench.exe。日常建模无需 Python、Rust 工具链、文档服务或插件。
+formo.exe 是命令行和 MCP 入口。可选的 Rust 插件须显式加载，写入还要另行授权。
+本包未进行代码签名。请从可信渠道取得，遵循所在组织的安全策略。
+
+先打开 standalone-building.fm 看楼板、墙、共享柱、图层、纯色材质和尺寸。
+connected-room.fm 展示同一圈墙上的窗与相邻贴地门。按 START.txt 从空白工程练习。
+可在选定的相邻台阶顶面上用 P 推拉至另一个顶面的高度，或输入带符号的距离改变高低。
+悬停预览，Esc 取消。用 Ctrl+Z 和 Ctrl+Y 对照操作前后，Ctrl+S 保存。
+
+使用边界
+--------
+* 仅支持能无损回写的无附件 FM 子集。请勿把本版当作通用格式转换器。
+  暂不支持任意网格布尔、深层嵌套编辑、高级贴图 UV、完整 BIM 或专业渲染。
+* FM 上限为 64 MiB。桌面在其中为视图预留 16 KiB。按摆放展开后最多 50,000 个摆放、
+  300,000 个三角面、450,000 条边，最多 8,192 条尺寸。它们是保护上限，不保证交互帧率。
+* 同一对象内可保留地面与墙脚共边。推拉接平只适用于支承及接缝能完整追溯的区域。
+  重合拾取、会损坏属性或引用的编辑、跨过原始支承面等操作可能被拒绝。
+  会导致精度损失的远坐标请改用较近的局部原点。
+* 不要让多个人同时编辑同一文件。若磁盘版本已更改或文件被移走，请另存后人工核对。
+  自动恢复和 .bak 不能替代独立备份。缺少所需图形能力或驱动时可能无法打开窗口。
+
+报告问题
+--------
+请到 https://github.com/LeoSasion/formo/issues 提交最短复现步骤、预期与实际结果、
+BUILD.txt 中的版本和提交、Windows 版本及“关于”中的图形后端与适配器。
+附件只用可公开的最小样例。不要提交项目原件、账号信息、密钥或带凭据的日志。
+
+许可与源码
+----------
+程序采用 GPL-3.0-or-later。见 LICENSE、THIRD_PARTY.txt、DESKTOP_THIRD_PARTY.txt 和
+各字体的 OFL 文件。BUILD.txt 列出提交和源码地址。对应源码压缩包与二进制包同名，
+另加 -source 后缀。源码内的 docs/rust-standalone.md 说明构建与复核方法。
+
+
+Standalone Rust desktop
+=======================
+
+This Alpha is for trying small building projects offline. Keep your originals and work on copies.
+Check the archive SHA-256 and extract the entire folder. Start formo_workbench.exe.
+Modeling needs no Python, Rust toolchain, document server or plugin. formo.exe hosts the CLI
+and MCP. Optional Rust plugins require explicit loading and separate permission to write.
+The executables are unsigned. Use a trusted source and follow your organization's security policy.
+
+Open standalone-building.fm for the slab, walls, shared columns, layers, solid colors and
+dimensions. In connected-room.fm a window and a floor-level door share a perimeter.
+Use START.txt to build from scratch. On supported adjoining raised faces, press P, pick
+a top face and point to a neighboring top to match its level. A signed distance can move
+it beyond that height. Esc cancels. Ctrl+Z and Ctrl+Y undo and redo. Ctrl+S saves.
+
+Limits
+------
+* Only the losslessly writable, attachment-free FM subset is supported. General mesh booleans,
+  deep nested editing, advanced UV editing, full BIM and specialist rendering are out of scope.
+* The 64 MiB file limit includes 16 KiB reserved for desktop views. The desktop enforces
+  50,000 placements, 300,000 expanded triangles, 450,000 expanded edges and 8,192 dimensions.
+  These limits do not guarantee interactive frame rates.
+* A floor may share edges with both wall surfaces. Matching levels requires traceable supports
+  and seams. Ambiguous picks, crossing the original support plane or losing attributes or
+  references can block an edit. Use a closer local origin if coordinates lose precision.
+* Avoid concurrent edits to one file. If the disk version changed or moved, save under a new
+  name and compare both versions. Keep independent backups in addition to recovery and .bak.
+  Missing graphics capabilities or drivers may prevent startup.
+
+Feedback
+--------
+Use https://github.com/LeoSasion/formo/issues. Include minimal steps, expected and actual
+results, the version and commit from BUILD.txt, Windows version, backend and adapter from
+About. Share only a minimal public example. Omit private models, account details and credentials.
+
+License and source
+------------------
+GPL-3.0-or-later. See LICENSE, THIRD_PARTY.txt, DESKTOP_THIRD_PARTY.txt and the font OFL files.
+BUILD.txt identifies the source revision and URL. The matching source archive uses the same
+base name with a -source suffix. Build and verification steps are in docs/locales/en/rust-standalone.md.

@@ -25,6 +25,8 @@ impl Geometry {
             if depth <= closest {
                 closest = depth;
                 hit = Some(ConstructionHit {
+                    source: Default::default(),
+                    region: None,
                     point: ConstructionPoint {
                         position: (ray.origin + ray.direction * depth).to_array(),
                         normal: (b - a).cross(d - a).normalize_or_zero().to_array(),

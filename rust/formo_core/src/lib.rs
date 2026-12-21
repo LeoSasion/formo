@@ -3,17 +3,21 @@
 //! The workbench extension exposes this same code alongside its existing kernels.
 
 mod contours;
+mod dimension_layout;
+mod drawing_vector;
 mod earcut;
 pub mod ifc_ids;
 mod index_order;
 mod intervals;
 mod jsondoc;
+pub mod model;
+mod paint;
 mod planar;
 mod ray_triangle;
 mod segment;
+mod skin;
 mod triangulation;
 mod weld_cell;
-pub mod model;
 
 /// Redistributable notices for this kernel and the native modeling tools.
 pub const OPEN_SOURCE_NOTICES: &str = concat!(

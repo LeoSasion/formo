@@ -2,8 +2,8 @@
 //! Black-box tests of a real compiled plugin. No guest implementation is
 //! linked here. The only interface is the same public one as the workbench.
 use formo_plugin_host::{
-    Entry, InferenceKind, InputPoint, Modifiers, Pick, PickKind, Pointer, PointerPhase, Registry,
-    ToolContext, ToolEvent, ToolSession, ToolStep,
+    Cancellation, Entry, InferenceKind, InputPoint, Modifiers, Pick, PickKind, Pointer,
+    PointerPhase, Registry, ToolContext, ToolEvent, ToolSession, ToolStep,
 };
 use serde_json::json;
 
@@ -130,6 +130,77 @@ fn locked_snapped_and_numeric_input_invokes_the_same_command_once() {
     }
     assert!(!s.active());
     assert!(matches!(s.event(&ctx(),ToolEvent::Confirm,true),Err(e) if e.code=="tool_closed"));
+}
+
+#[test]
+#[ignore = "requires FORMO_WALL_TOOL_WASM"]
+fn host_can_interrupt_activation_a_callback_and_its_confirmed_plan() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    let reg = registry();
+    let options = json!({});
+    // Include the input and run exports. A check only at the return from
+    // activation or from a complete event would miss these interruptions.
+    for at in [1, 5] {
+        let stop = Cancellation::default();
+        let calls = AtomicUsize::new(0);
+        let control = || {
+            if calls.fetch_add(1, Relaxed) + 1 == at {
+                stop.cancel();
+            }
+            stop.check()
+        };
+        let result =
+            reg.activate_tool_checked(NAME, ctx(), options.clone(), true, vec![], &control);
+        assert!(matches!(result, Err(e) if e.code == "cancelled"));
+        assert_eq!(calls.load(Relaxed), at);
+    }
+
+    // Calibrate on the same compiled guest. Reject once while preparing the
+    // tool response and once inside the subsequent recipe generation.
+    let confirm = |at| {
+        let stop = Cancellation::default();
+        let calls = AtomicUsize::new(0);
+        let cutoff = AtomicUsize::new(usize::MAX);
+        let control = || {
+            if calls.fetch_add(1, Relaxed) + 1 == cutoff.load(Relaxed) {
+                stop.cancel();
+            }
+            stop.check()
+        };
+        let mut session = reg
+            .activate_tool_checked(NAME, ctx(), options.clone(), true, vec![], &control)
+            .unwrap();
+        for event in [
+            pointer(1., 2., PointerPhase::Click),
+            pointer(3., 2., PointerPhase::Move),
+        ] {
+            assert!(matches!(
+                session.event(&ctx(), event, true),
+                Ok(ToolStep::Preview)
+            ));
+        }
+        assert!(!session.feedback().segments.is_empty());
+        calls.store(0, Relaxed);
+        cutoff.store(at, Relaxed);
+        let result = session.event(&ctx(), ToolEvent::Confirm, true);
+        if at == usize::MAX {
+            assert!(matches!(result, Ok(ToolStep::Submit { .. })));
+        } else {
+            assert!(matches!(result, Err(e) if e.code == "cancelled"));
+            assert_eq!(calls.load(Relaxed), at);
+        }
+        assert!(!session.active());
+        assert!(session.feedback().segments.is_empty());
+        assert!(
+            matches!(session.event(&ctx(), ToolEvent::Confirm, true), Err(e) if e.code == "tool_closed")
+        );
+        calls.load(Relaxed)
+    };
+    let checkpoints = confirm(usize::MAX);
+    assert!(checkpoints >= 10);
+    confirm(3);
+    confirm(checkpoints - 2);
 }
 
 #[test]
@@ -492,6 +563,39 @@ mod independent {
         });
         assert!(matches!(bare.event(&ctx(),forged,true),Err(e) if e.code=="permission"));
         assert!(!bare.active());
+    }
+
+    #[test]
+    #[ignore = "requires compiled Rust wall and survey modules"]
+    fn cancelling_during_survey_projection_stops_the_wall_before_it_sees_the_hit() {
+        let reg = modules();
+        let stop = Cancellation::default();
+        let control = || stop.check();
+        let mut s = reg
+            .activate_tool_checked(
+                NAME,
+                ctx(),
+                json!({}),
+                true,
+                vec![grid(vec![Feature::Snap, Feature::Pick])],
+                &control,
+            )
+            .unwrap();
+        let result = s.event_projected(
+            &ctx(),
+            ground(0.04, 0.01, PointerPhase::Click),
+            true,
+            |world| {
+                stop.cancel();
+                project(world)
+            },
+        );
+        assert!(matches!(result, Err(e) if e.code == "cancelled"));
+        assert!(!s.active());
+        assert!(s.feedback().prompt.is_empty());
+        assert!(
+            matches!(s.event(&ctx(), ToolEvent::Confirm, true), Err(e) if e.code == "tool_closed")
+        );
     }
 
     #[test]

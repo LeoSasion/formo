@@ -32,6 +32,7 @@
       }
     },
     {"op": "read_meshes", "targets": [{"ref": "panel"}], "with_attributes": true},
+    {"op": "read_mesh_attributes", "targets": [{"ref": "panel"}]},
     {"op": "read_dependencies", "targets": [{"ref": "panel"}]}
   ]
 }

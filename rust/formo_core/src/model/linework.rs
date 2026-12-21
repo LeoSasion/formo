@@ -82,6 +82,7 @@ pub(super) fn ordered(
         pieces: Vec::new(),
         edge_roles: Vec::new(),
         explicit: None,
+        projections: Default::default(),
     })
 }
 

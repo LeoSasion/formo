@@ -5,10 +5,10 @@ use crate::viewport::{ModelAxis, RectangleLock};
 #[derive(Default)]
 pub(in crate::app) struct DrawingPlane {
     axis: Option<ModelAxis>,
-    reference: Option<[f32; 3]>,
-    frozen: Option<[f32; 3]>,
-    surface: Option<[f32; 3]>,
-    edge: Option<[f32; 3]>,
+    reference: Option<[f64; 3]>,
+    frozen: Option<[f64; 3]>,
+    surface: Option<[f64; 3]>,
+    edge: Option<[f64; 3]>,
     pub(in crate::app) rectangle: RectangleLock,
     pub(super) last_angle: Option<f32>,
 }
@@ -18,23 +18,21 @@ impl DrawingPlane {
         self.axis.is_some() || self.reference.is_some()
     }
 
-    pub(in crate::app) fn hint(&self) -> Option<[f32; 3]> {
+    pub(in crate::app) fn hint(&self) -> Option<[f64; 3]> {
         self.axis
-            .map(|a| a.direction().to_array())
+            .map(|a| a.direction().as_dvec3().to_array())
             .or(self.reference)
             .or(self.frozen)
     }
 
     pub(super) fn observe(
         &mut self,
-        surface: Option<[f32; 3]>,
-        edge: Option<[[f32; 3]; 2]>,
+        surface: Option<[f64; 3]>,
+        edge: Option<[f64; 3]>,
         clicked: bool,
     ) {
         self.surface = surface;
-        self.edge = edge
-            .and_then(|[a, b]| (Vec3::from(b) - Vec3::from(a)).try_normalize())
-            .map(|p| p.to_array());
+        self.edge = edge;
         if clicked {
             self.last_angle = None;
             self.frozen = None;
@@ -89,7 +87,7 @@ impl Workbench {
                 input.modifiers.shift,
                 start,
                 second,
-                self.value_point,
+                self.value_point.map(|p| p.display()),
             );
         }
         if input.modifiers.shift && matches!(self.gesture, Gesture::Idle) {
@@ -107,7 +105,7 @@ impl Workbench {
         // Shift can still be held when ↓ takes over the square constraint.
         let shift_square = input.modifiers == egui::Modifiers::SHIFT
             && self.tool == Tool::Rectangle
-            && matches!(self.gesture, Gesture::Drawing(_));
+            && matches!(self.gesture, Gesture::Drawing(..));
         if input.modifiers != egui::Modifiers::NONE && !shift_square {
             return;
         }
@@ -135,7 +133,7 @@ impl Workbench {
                 return false;
             }
             if next.is_none() && self.tool == Tool::Rectangle
-                && let Gesture::Drawing(start) = self.gesture
+                && let Gesture::Drawing(start, _) = self.gesture
                 && self.plane.rectangle.toggle_square(start, self.value_point)
             {
                 return false;
@@ -168,12 +166,19 @@ impl Workbench {
             }
             // A different plane cannot inherit a radial arm off that plane.
             // Keep the first click and take a fresh reference on the new plane.
-            let anchor = match &mut self.gesture {
-                Gesture::Drawing(start) => start,
+            let normal = p.hint().or(p.surface);
+            match &mut self.gesture {
                 Gesture::Rotate { center, arm, .. } => {
                     *arm = None;
                     self.transform_preview = None;
-                    center
+                    if let Some(n) = normal {
+                        center.normal = n;
+                    }
+                }
+                Gesture::Drawing(start, _) => {
+                    if let Some(n) = normal {
+                        start.normal = n;
+                    }
                 }
                 Gesture::Arc { start, through }
                 | Gesture::Sketch {
@@ -181,12 +186,11 @@ impl Workbench {
                     second: through,
                 } => {
                     *through = None;
-                    start
+                    if let Some(n) = normal {
+                        start.normal = n.map(|v| v as f32);
+                    }
                 }
                 _ => return false,
-            };
-            if let Some(normal) = p.hint().or(p.surface) {
-                anchor.normal = normal;
             }
             self.value_point = None;
             self.value_text.clear();

@@ -56,6 +56,29 @@ def matches(report):
     return [(item["state"], item["targets"]) for item in report["matches"]]
 
 
+def test_snap_handle_tracks_staged_splits_rollback_and_history(document):
+    made = apply(document, [{"op": "linework", "points": [[0, 0, 0], [1000, 0, 0]]}])
+    target = {"id": made["events"][0]["changes"]["created"][0]}
+    step = {"op": "snap_points", "targets": [target], "points": [[500, 0, 0]],
+            "tolerance": 0, "with_handles": True}
+    before, = results(document, [step], "query")
+    handle, = before["targets"]
+    hit, = before["items"]
+    assert (hit["feature"], hit["edge"], hit["target"]) == ("midpoint", 0, 0)
+    changes = [edit(target, split(hit["edge"], hit["parameter"]), handle), step]
+    staged = results(document, changes, "preview")[-1]
+    assert staged["items"][0]["feature"] == "vertex"
+    assert staged["targets"][0]["stamp"] != handle["stamp"]
+    rev = document.revision
+    stale = apply(document, changes + [{"op": "adjacency", "target": target, "expected": handle,
+                                      "elements": [{"kind": "edge", "index": 0}]}])
+    assert stale["error"]["code"] == "stale" and not stale["events"] and not stale["results"]
+    assert document.revision == rev and results(document, [step], "query") == [before]
+    assert results(document, changes)[-1] == staged
+    assert document.history.undo() and results(document, [step], "query") == [before]
+    assert document.history.redo() and results(document, [step], "query") == [staged]
+
+
 def test_face_lineage_roundtrip_undo_and_redo(document, tmp_path):
     cli, _ = binaries()
     document.scene.layers.append(layers.Layer("保留"))
@@ -329,3 +352,22 @@ def test_reject_branch_conflict_and_folding_across_planes(document):
         result = apply(document, [dict(PANEL, mesh=mesh), edit(ref, dict(COMBINE, edge=edge))])
         assert result["error"]["code"] == code
         assert not document.scene.groups and not document.history.undo_stack
+
+
+@pytest.mark.parametrize("x,parameter", [(2048, 0.50011), (4096, 0.0012), (-4097, 0.9988)])
+def test_split_rejects_rounding_along_a_distant_edge(document, x, parameter):
+    source = {"op": "linework", "points": [[x * 1000, 0, 0], [(x + 1) * 1000, 0, 0]]}
+    made = apply(document, [source])
+    target = {"id": made["events"][0]["changes"]["created"][0]}
+    current, initial = graph(document, target)
+    bad = edit(target, split(0, parameter), current)
+    good = edit(target, split(0, 0.5), current)
+    assert apply(document, [good])["ok"]
+    assert document.history.undo()
+    base = document.revision
+    for action in ("preview", "apply"):
+        result = apply(document, [bad], action=action)
+        assert result["error"]["code"] == "precision" and result["revision"] == base
+        assert not result["events"] and graph(document, target) == (current, initial)
+    assert document.history.redo()
+    assert graph(document, target)[1]["points"][1] == [x + 0.5, 0.0, 0.0]

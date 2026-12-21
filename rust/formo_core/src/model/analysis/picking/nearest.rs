@@ -74,6 +74,7 @@ pub(in crate::model) fn nearest(
     points: Vec<[f64; 3]>,
     scale: f64,
     max_distance: Option<f64>,
+    control: &crate::model::RequestControl,
 ) -> Result<Vec<Option<NearestSurface>>> {
     let max_distance = max_distance.map(|d| d * scale);
     if max_distance.is_some_and(|d| !d.is_finite() || d < 0.) {
@@ -83,6 +84,7 @@ pub(in crate::model) fn nearest(
         parts,
         world_points(points, scale),
         max_distance.unwrap_or(f64::INFINITY),
+        control,
     )
 }
 
@@ -109,11 +111,13 @@ pub(super) fn project(
     parts: &[Located],
     points: impl ExactSizeIterator<Item = Result<Vec3>>,
     max: f64,
+    control: &crate::model::RequestControl,
 ) -> Result<Vec<Option<NearestSurface>>> {
     let tables = tables(parts, points.len())?;
     let mut output = Vec::with_capacity(points.len());
     let mut ties = HashSet::new();
     for (probe, point) in points.enumerate() {
+        control.check()?;
         let point = point?;
         let mut best = max * max;
         let mut answer = None;

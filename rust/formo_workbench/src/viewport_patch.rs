@@ -191,7 +191,7 @@ impl Viewport {
         }
         next.grid = ground_grid(next.bounds);
         next.axes = world_axes(next.bounds);
-        self.replace_geometry(next);
+        self.replace_geometry(next, false);
         for obj in objects {
             obj.bounds = obj.bounds.map(|b| b.map(translated));
         }

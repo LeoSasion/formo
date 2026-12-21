@@ -13,6 +13,9 @@ pub const SESSION_VERSION: u32 = 2;
 pub struct ToolContract {
     pub session_version: u32,
     pub options: Value,
+    /// Permission to skip intermediate pointer motion, never discrete events.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub coalesce_moves: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -216,6 +219,11 @@ where
     type Options: DeserializeOwned + JsonSchema;
     type State: 'static;
 
+    /// Opt in only if a new position supersedes earlier motion. The host may
+    /// replace queued moves when all bound providers also agree. Leave this
+    /// disabled for freehand tools and any algorithm that integrates a path.
+    const COALESCE_MOVES: bool = false;
+
     fn activate(context: &ToolContext, options: Self::Options) -> ToolResult<Self>;
     fn event(context: &ToolContext, state: Self::State, event: ToolEvent) -> ToolResult<Self>;
 
@@ -226,6 +234,7 @@ where
         spec.tool = Some(ToolContract {
             session_version: SESSION_VERSION,
             options: schemars::schema_for!(Self::Options).to_value(),
+            coalesce_moves: Self::COALESCE_MOVES,
         });
         spec
     }

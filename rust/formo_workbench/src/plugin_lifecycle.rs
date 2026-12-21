@@ -138,7 +138,7 @@ impl Watch {
 mod tests {
     use super::super::Watches;
     use super::*;
-    use plugins::live_tests::{desktop_session, desktop_url};
+    use plugins::live_tests::desktop_session;
     use std::time::{Duration, Instant};
 
     const NAME: &str = "formo.info.document";
@@ -147,11 +147,11 @@ mod tests {
     #[test]
     #[ignore = "test_formo_model_observers supplies a temporary loopback document"]
     fn live_document_observer() {
-        let (base, call) = desktop_session();
+        let (base, endpoint, call) = desktop_session();
         let query = json!({"version":1,"action":"query","steps":[]});
         let before = call(query.clone(), &base);
         let doc = before["document_id"].as_str().unwrap();
-        let url = desktop_url();
+        let url = endpoint.key().to_owned();
         let ctx = Context::default();
         let mut watches = Watches::default();
         let listing = call(json!({"plugin":"list"}), &base);
@@ -168,7 +168,7 @@ mod tests {
 
         let control = |w: &mut Watches, body: Value| {
             let value = super::super::super::model_input(&body.to_string(), Some(&base)).unwrap();
-            w.control(&ctx, value, doc, &url, &base)
+            w.control(&ctx, value, doc, &endpoint, &base)
         };
         let start = |w: &mut Watches, phases: Value| {
             let cmd = json!({"observer":NAME,"document":{"version":1,"phases":phases}});
@@ -210,7 +210,11 @@ mod tests {
             assert_eq!(a["key"]["revision"], base);
             assert!(sessions.insert(a["key"]["session"].as_u64().unwrap()));
             assert_eq!(a["output"], json!({"phase":"attached","active":true}));
-            assert!(!events[0].contains(&url));
+            // The native lookup key is the public document ID. Only the
+            // service binding has a private address to check for leakage.
+            if let plugins::Endpoint::Service(address) = &endpoint {
+                assert!(!events[0].contains(address));
+            }
             let mut receipts = watches.finish(doc, &url, &base, phase);
             assert_eq!(receipts.len(), 1);
             assert!(watches.finish(doc, &url, &base, phase).is_empty());

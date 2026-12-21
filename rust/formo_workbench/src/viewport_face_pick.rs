@@ -35,21 +35,26 @@ impl FacePickIndex {
         triangles: &'a [Triangle],
         ray: Ray,
     ) -> Option<(f32, &'a Triangle)> {
-        self.first_hit_by(triangles, ray, |points| ray.triangle(points), |_| false)
+        self.first_hit_by(
+            triangles,
+            ray,
+            |t, points| ray.face_distance(t, points, 0.),
+            |_| false,
+        )
     }
 
     pub(super) fn first_hit_by<'a>(
         &self,
         triangles: &'a [Triangle],
         ray: Ray,
-        intersect: impl Fn([Vec3; 3]) -> Option<f32>,
+        intersect: impl Fn(&Triangle, [Vec3; 3]) -> Option<f32>,
         editable: impl Fn(&str) -> bool,
     ) -> Option<(f32, &'a Triangle)> {
         let inverse = ray.direction.recip();
         let reaches = |bounds: &Bounds| bounds.intersects_ray(ray, inverse);
         let mut best = None;
-        let mut consider = |triangle: &'a Triangle| {
-            let Some(distance) = intersect(triangle.points.map(Vec3::from_array)) else {
+        let consider = |triangle: &'a Triangle| {
+            let Some(distance) = intersect(triangle, triangle.points.map(Vec3::from_array)) else {
                 return;
             };
             if best.is_none_or(|(prior, other): (f32, &Triangle)| {
@@ -70,18 +75,28 @@ impl FacePickIndex {
                 best = Some((distance, triangle));
             }
         };
+        self.visit(triangles, reaches, consider);
+        best
+    }
+
+    /// Traverse the same ordered blocks for both ray and edge queries.
+    pub(super) fn visit<'a>(
+        &self,
+        triangles: &'a [Triangle],
+        reaches: impl Fn(&Bounds) -> bool,
+        mut consider: impl FnMut(&'a Triangle),
+    ) {
         match self {
             Self::Blocks(blocks) => triangles
                 .chunks(PICK_BLOCK)
                 .enumerate()
-                .filter(|(i, _)| blocks.get(*i).is_none_or(reaches))
+                .filter(|(i, _)| blocks.get(*i).is_none_or(&reaches))
                 .flat_map(|(_, chunk)| chunk)
                 .for_each(consider),
             Self::Hierarchy(hierarchy) => {
                 hierarchy.visit(hierarchy.levels.len() - 1, 0, triangles, &reaches, &mut consider);
             }
         }
-        best
     }
 
     #[cfg(test)]
