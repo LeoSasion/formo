@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A public WASM guest proposes local edits anchored to read_meshes results."""
+"""A public WASM guest proposes local edits anchored to a verified source graph."""
 import os
 import subprocess
 from urllib.parse import urlsplit
@@ -41,7 +41,16 @@ def test_public_sdk_repairs_two_and_rolls_back_on_locked_last_group(request, bou
         base = created["revision"]
         query = recipe("query", [meshes(*({"id": uid} for uid in ids))])
         before = call(body=query)
-        handles = [row["handle"] for row in before["results"][0]["instances"]]
+        inspection = inspect(ids)
+        inspection["arguments"]["with_handles"] = True
+        lookup = call(INSPECT, inspection)
+        assert lookup["ok"] and lookup["plugin"]["source_revision"] == base
+        handles = [row["handle"] for row in lookup["plugin"]["data"]["instances"]]
+        assert handles == [row["handle"] for row in before["results"][0]["instances"]]
+        assert all("handle" not in row for row in call(INSPECT, inspect(ids))["plugin"]["data"]["instances"])
+        invalid = inspect(ids)
+        invalid["arguments"]["with_handles"] = 1
+        assert call(INSPECT, invalid)["error"]["code"] == "plugin_arguments"
         assert call(ALIGN, align(handles, "apply", base))["error"]["code"] == "locked"
         assert call(body=query) == before
         handles = handles[:2]
@@ -109,32 +118,51 @@ def test_cli_mcp_live_reopen_keep_unrelated_components_and_attribution(document,
         after.close()
 
 
-@pytest.mark.parametrize("scope", ["group", "instance", "definition"])
-def test_desktop_public_plugin_uses_the_displayed_session(request_workbench, scope):
+@pytest.mark.parametrize("scope", ["group", "instance", "definition", "nested", "nested_instance"])
+def test_desktop_public_plugin_uses_the_displayed_session(request_workbench, document, tmp_path, scope):
+    from core.group import Group
     from tests.test_formo_model_component_height import family
     binary = os.environ.get("FORMO_WORKBENCH_TESTS")
     if not binary:
         pytest.skip("Build the Rust desktop library tests")
     web = request_workbench
     headers = {"X-Formo-Client": "desktop"}
-    state = web("/api/session?sync=1", {"kind": "new"}, **headers)
+    steps = [FACE] if scope in ("group", "nested") else family([dict(FACE, **{"as": "panel"})])
+    nested = scope in ("nested", "nested_instance")
+    if nested:
+        results(document, steps)
+        root = Group(name="Patch")
+        root.adopt(list(document.scene.groups))
+        root.component = False
+        document.scene.groups[:] = [root]
+        source = tmp_path / "source.fm"
+        igz.save_scene(document.scene, source)
+        state = web("/api/session/open?name=source.fm&sync=1", source.read_bytes(),
+                    "application/octet-stream", **headers)
+        ids = [leaf.uid for leaf in root.children]
+        targets = [{"root_id": root.uid, "path": [uid]} for uid in ids]
+        created = state
+    else:
+        state = web("/api/session?sync=1", {"kind": "new"}, **headers)
     route = "/api/session/" + state["session"] + "/model"
-    steps = [FACE] if scope == "group" else family([dict(FACE, **{"as": "panel"})])
-    created = web(route, recipe("apply", steps, state["revision"]), **headers)
+    if not nested:
+        created = web(route, recipe("apply", steps, state["revision"]), **headers)
+        ids = created["events"][0]["changes"]["created"]
+        targets = [{"id": uid} for uid in ids]
     env = {**os.environ, "FORMO_TEST_ALIGN_SCOPE": scope, "FORMO_WASM_PLUGINS": guest(), "FORMO_WASM_ALLOW_MODELING": "1",
            "FORMO_TEST_SESSION": state["session"], "FORMO_TEST_LOOPBACK_PORT": str(urlsplit(web.base).port),
            "FORMO_TEST_REVISION": created["revision"]}
     test = "app::python_console::plugins::live_tests::live_desktop_align"
     p = subprocess.run([binary, "--ignored", "--exact", test], env=env, capture_output=True, timeout=55)
     assert p.returncode == 0 and b"1 passed" in p.stdout, "Desktop repair round trip failed"
-    ids = created["events"][0]["changes"]["created"]
-    report = web(route, recipe("query", [meshes(*({"id": uid} for uid in ids))]), **headers)
+    report = web(route, recipe("query", [meshes(*targets)]), **headers)
     data = report["results"][0]
-    assert len(data["definitions"]) == (2 if scope == "instance" else 1)
+    single_index = {"instance": 1, "nested_instance": 0}.get(scope)
+    assert len(data["definitions"]) == (2 if single_index is not None else 1)
     for i, item in enumerate(data["instances"]):
         mesh = data["definitions"][item["definition"]]
         assert item["object"]["id"] == ids[i]
-        if scope == "instance" and i != 1:
+        if single_index is not None and i != single_index:
             assert mesh["faces"] == WRONG["faces"]
         else:
             assert mesh["faces"] == [[[0, 1, 2]], [[0, 2, 3]]]

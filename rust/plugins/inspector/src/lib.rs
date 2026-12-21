@@ -408,6 +408,9 @@ pub struct RaysArgs {
     /// World origins and optional upper distances in millimetres.
     #[schemars(length(min = 1, max = 256))]
     rays: Vec<formo_plugin_api::ModelRay>,
+    /// Return occurrence paths and topology stamps for reuse with hit faces.
+    #[serde(default)]
+    with_handles: bool,
 }
 
 pub struct Rays;
@@ -424,6 +427,7 @@ impl Command for Rays {
             steps: vec![Step::CastRays {
                 targets: args.targets,
                 rays: args.rays,
+                with_handles: args.with_handles,
             }],
         })
     }
@@ -622,6 +626,12 @@ pub struct AdjacencyArgs {
     expected: Option<formo_plugin_api::MeshHandle>,
     #[schemars(length(min = 1, max = 256))]
     elements: Vec<formo_plugin_api::Element>,
+    /// Read properties only on the selected elements and their neighborhood.
+    #[serde(default)]
+    with_attributes: bool,
+    /// Include the local-to-world transform of this occurrence.
+    #[serde(default)]
+    with_placement: bool,
 }
 
 pub struct Adjacency;
@@ -638,6 +648,8 @@ impl Command for Adjacency {
                 target: args.target,
                 expected: args.expected,
                 elements: args.elements,
+                with_attributes: args.with_attributes,
+                with_placement: args.with_placement,
             }],
         })
     }
@@ -659,6 +671,9 @@ pub struct SnapArgs {
     feature: Option<formo_plugin_api::SnapFeature>,
     #[serde(default)]
     include_hidden: bool,
+    /// Return the original graph handle for each selected placement.
+    #[serde(default)]
+    with_handles: bool,
 }
 
 pub struct Snap;
@@ -680,6 +695,7 @@ impl Command for Snap {
                 tolerance: args.tolerance,
                 feature: args.feature,
                 include_hidden: args.include_hidden,
+                with_handles: args.with_handles,
             }],
         })
     }

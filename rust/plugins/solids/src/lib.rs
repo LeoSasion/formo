@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! This guest sees only requested data. No kernel, UI or document dependencies.
 use formo_plugin_api::{
-    Capability, Context, Entry, Extension, ExtensionResult, Failure, MeshTopology, Next, Outcome,
-    PreviewTargets, Snapshot, Step, Target,
+    Capability, Context, Entry, Extension, ExtensionResult, Failure, MeshHandle, Next, Outcome,
+    PreviewTargets, SkinDiagnosis, Snapshot, Step, Target,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod align;
 mod attributes;
+mod divide;
+mod inset;
+mod opening;
+mod pull;
 use align::Align;
 use attributes::Attributes;
+use divide::Divide;
+use inset::Inset;
+use opening::{MovePartition, ResizeOpening};
+use pull::Pull;
 
 const ENTRIES: &[Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
 
@@ -18,6 +26,15 @@ const ENTRIES: &[Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     targets: PreviewTargets,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Inspection {
+    targets: PreviewTargets,
+    /// Include source handles for top-level placements too. Nested ones always carry their path.
+    #[serde(default)]
+    with_handles: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -33,27 +50,15 @@ pub struct Placement {
     id: String,
     definition: usize,
     editable: bool,
-}
-
-/// All indices refer to the original edge order at source_revision.
-/// These are incidence tests. They do not establish volume or outward normals.
-#[derive(Debug, Default, Serialize, JsonSchema)]
-pub struct Diagnosis {
-    faces: usize,
-    edges: usize,
-    loose: Vec<usize>,
-    boundary: Vec<usize>,
-    non_manifold: Vec<usize>,
-    /// Exactly two faces traverse the edge in the same direction.
-    same_direction: Vec<usize>,
-    /// A possible fill, subject to the engine's full geometry checks.
-    xy_cycles: bool,
+    /// Use with source_revision for a later operation such as formo.solid.align.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handle: Option<MeshHandle>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct Report {
     instances: Vec<Placement>,
-    definitions: Vec<Diagnosis>,
+    definitions: Vec<SkinDiagnosis>,
 }
 
 fn malformed() -> Failure {
@@ -63,62 +68,26 @@ fn malformed() -> Failure {
     )
 }
 
-/// Visit the directed incidences of original edges, including holes. Share
-/// this indexing pass between statistics and local orientation proposals.
-fn walks(
-    mesh: &MeshTopology,
-    mut visit: impl FnMut(usize, usize, bool),
-) -> Result<Vec<u32>, Failure> {
-    mesh.visit_edges(|u| visit(u.face, u.edge, u.reversed))
-}
-
-fn diagnose(mesh: &MeshTopology) -> Result<Diagnosis, Failure> {
-    let mut uses = vec![[0_u32; 2]; mesh.edges.len()];
-    let degree = walks(mesh, |_, edge, dir| uses[edge][usize::from(dir)] += 1)?;
-    let mut out = Diagnosis {
-        faces: mesh.faces.len(),
-        edges: mesh.edges.len(),
-        xy_cycles: mesh.faces.is_empty()
-            && !mesh.edges.is_empty()
-            && mesh.points.len() <= 512
-            && degree.iter().all(|&n| n == 2)
-            && mesh.points.iter().all(|p| p[2] == 0.)
-            && mesh.soft.is_empty()
-            && mesh.hidden.is_empty()
-            && mesh.curved.is_empty(),
-        ..Default::default()
-    };
-    for (i, [a, b]) in uses.into_iter().enumerate() {
-        match a + b {
-            0 => out.loose.push(i),
-            1 => out.boundary.push(i),
-            2 if a != b => out.same_direction.push(i),
-            2 => {}
-            _ => out.non_manifold.push(i),
-        }
-    }
-    Ok(out)
-}
-
-fn report(mut snapshot: Snapshot) -> Result<Report, Failure> {
-    let Some(Outcome::Meshes {
+fn report(mut snapshot: Snapshot, with_handles: bool) -> Result<Report, Failure> {
+    let Some(Outcome::Skin {
         instances,
         definitions,
-        ..
     }) = snapshot.results.pop()
     else {
         return Err(malformed());
     };
-    let definitions = definitions
-        .iter()
-        .map(diagnose)
-        .collect::<Result<Vec<_>, _>>()?;
+    if instances.iter().any(|item| {
+        item.definition >= definitions.len() || item.handle.path.last() != Some(&item.object.id)
+    }) {
+        return Err(malformed());
+    }
     let instances = instances
         .into_iter()
         .map(|item| Placement {
             id: item.object.id,
             definition: item.definition,
             editable: item.object.editable,
+            handle: (with_handles || item.handle.path.len() > 1).then_some(item.handle),
         })
         .collect();
     Ok(Report {
@@ -129,27 +98,26 @@ fn report(mut snapshot: Snapshot) -> Result<Report, Failure> {
 
 pub struct Inspect;
 impl Extension for Inspect {
-    type Arguments = Selection;
-    type State = ();
+    type Arguments = Inspection;
+    type State = bool;
     type Output = Report;
     const NAME: &'static str = "inspect";
     const DESCRIPTION: &'static str =
-        "Report loose, boundary, non-manifold and same-direction edges per original mesh.";
+        "Report edge incidence, duplicate faces and internal walls per original mesh.";
     const ENTRIES: &'static [Entry] = ENTRIES;
     const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead];
 
-    fn start(_: Context, args: Selection) -> ExtensionResult<Self> {
+    fn start(_: Context, args: Inspection) -> ExtensionResult<Self> {
         Ok(Next::read(
-            vec![Step::ReadMeshes {
+            vec![Step::InspectSkin {
                 targets: args.targets,
-                with_attributes: false,
             }],
-            (),
+            args.with_handles,
         ))
     }
 
-    fn resume(_: Context, _: (), snapshot: Snapshot) -> ExtensionResult<Self> {
-        Ok(Next::report(report(snapshot)?))
+    fn resume(_: Context, with_handles: bool, snapshot: Snapshot) -> ExtensionResult<Self> {
+        Ok(Next::report(report(snapshot, with_handles)?))
     }
 }
 
@@ -167,17 +135,11 @@ impl Extension for Fill {
     fn start(_: Context, args: Wires) -> ExtensionResult<Self> {
         let targets =
             PreviewTargets::Items(args.ids.into_iter().map(|id| Target::Id { id }).collect());
-        Ok(Next::read(
-            vec![Step::ReadMeshes {
-                targets,
-                with_attributes: false,
-            }],
-            (),
-        ))
+        Ok(Next::read(vec![Step::InspectSkin { targets }], ()))
     }
 
     fn resume(context: Context, _: (), snapshot: Snapshot) -> ExtensionResult<Self> {
-        let report = report(snapshot)?;
+        let report = report(snapshot, false)?;
         if context.action == formo_plugin_api::Action::Query {
             return Ok(Next::report(report));
         }
@@ -206,8 +168,98 @@ impl Extension for Fill {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Linked {
+    handle: MeshHandle,
+    /// Original local index on the observed definition.
+    element: formo_plugin_api::Element,
+    /// Translation along the definition's X, Y and Z, in millimetres.
+    delta_mm: [f64; 3],
+    #[serde(default)]
+    scope: Option<formo_plugin_api::ComponentScope>,
+}
+
+pub struct MoveElement;
+
+impl formo_plugin_api::Command for MoveElement {
+    type Arguments = Linked;
+    const NAME: &'static str = "move_element";
+    const DESCRIPTION: &'static str =
+        "Translate a vertex, an edge or all loops of a face in local mm. Preserve incident surfaces and check the full sweep.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: Linked) -> Result<formo_plugin_api::Recipe, Failure> {
+        topology_recipe(
+            args.handle,
+            args.scope,
+            formo_plugin_api::TopologyEdit::MoveElement {
+                element: args.element,
+                delta: args.delta_mm,
+            },
+        )
+    }
+}
+
+fn topology_recipe(
+    handle: MeshHandle,
+    scope: Option<formo_plugin_api::ComponentScope>,
+    edit: formo_plugin_api::TopologyEdit,
+) -> Result<formo_plugin_api::Recipe, Failure> {
+    Ok(formo_plugin_api::Recipe {
+        unit: formo_plugin_api::Unit::Mm,
+        steps: vec![Step::EditTopology {
+            target: handle.target()?,
+            expected: Some(handle),
+            scope,
+            edit,
+        }],
+    })
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Loops {
+    handle: MeshHandle,
+    /// Optional observer position in the definition's local millimetres.
+    #[serde(default)]
+    eye_mm: Option<[f64; 3]>,
+    #[serde(default)]
+    scope: Option<formo_plugin_api::ComponentScope>,
+}
+
+pub struct FillLoops;
+
+impl formo_plugin_api::Command for FillLoops {
+    type Arguments = Loops;
+    const NAME: &'static str = "fill_loops";
+    const DESCRIPTION: &'static str =
+        "Form a planar face from closed wire loops. Keep the original edges and any holes.";
+    const ENTRIES: &'static [Entry] = ENTRIES;
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: Loops) -> Result<formo_plugin_api::Recipe, Failure> {
+        topology_recipe(
+            args.handle,
+            args.scope,
+            formo_plugin_api::TopologyEdit::FillLoops { eye: args.eye_mm },
+        )
+    }
+}
+
 formo_plugin_api::export_plugin!(
     "formo.solid",
-    recipes = [],
-    extensions = [Inspect, Fill, Align, Attributes]
+    recipes = [MoveElement, FillLoops],
+    extensions = [
+        Inspect,
+        Fill,
+        Align,
+        Attributes,
+        Divide,
+        ResizeOpening,
+        MovePartition,
+        Inset,
+        Pull
+    ]
 );

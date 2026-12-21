@@ -286,7 +286,7 @@ fn measure_interaction_resources() {
         let (cage, axes) = geometry.scale_bounds(&selected).unwrap();
         let grip = edit::grips(cage, axes)
             .into_iter()
-            .find(|h| h.mask == [true, false, false])
+            .find(|h| h.mask() == [true, false, false])
             .unwrap();
         let projection = viewport.camera.frame(canvas, geometry.bounds);
         let start = projection
@@ -345,7 +345,7 @@ fn measure_dense_transform_snap() {
         (
             "rotate",
             ViewportTool::Rotate {
-                center: Some(start),
+                center: Some(start.into()),
                 arm: Some([1., 0., 0.]),
             },
         ),
@@ -544,7 +544,7 @@ fn measure_component_commits() {
                     serde_json::from_value::<Vec<crate::api::Object>>(ack["objects"].clone())
                         .unwrap();
                 v.complete_placement_patch(&mut mesh, &objects).unwrap();
-                v.set_scene_update(mesh, None);
+                v.set_scene_update(mesh, None, false);
             }
             GEOMETRY_BYTES.store(0, Ordering::Relaxed);
             PREPARE_NS.store(0, Ordering::Relaxed);

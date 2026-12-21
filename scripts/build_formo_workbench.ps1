@@ -2,6 +2,7 @@ param(
     [ValidateSet('Web', 'Desktop', 'Both')]
     [string] $Target = 'Both',
     [switch] $Release,
+    [switch] $Standalone,
     [switch] $Benchmark
 )
 
@@ -10,6 +11,10 @@ $workbench = Join-Path $PSScriptRoot '../rust/formo_workbench'
 $profile = if ($Release) { 'release' } else { 'debug' }
 [string[]] $profileArgs = if ($Release) { '--release' } else { @() }
 if ($Benchmark) { $profileArgs += @('--features', 'qa-benchmark') }
+if ($Standalone) {
+    if ($Target -ne 'Desktop') { throw 'Use -Target Desktop for the standalone build.' }
+    $profileArgs += @('--features', 'standalone', '--bin', 'formo_workbench')
+}
 $originalPath = $env:Path
 
 Push-Location -LiteralPath $workbench
@@ -26,15 +31,21 @@ try {
     }
     $targetDirectory = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
     if ($Target -in @('Desktop', 'Both')) {
-        & cargo build --locked @profileArgs
+        # Override Cargo's local build.target-dir for both binaries. A stale
+        # service executable may still exist at the old default location.
+        $nativeTarget = $env:CARGO_BUILD_TARGET
+        if ($Standalone -and !$nativeTarget) { $nativeTarget = $hostTriple }
+        $nativeArgs = @('--target-dir', $targetDirectory)
+        if ($nativeTarget) { $nativeArgs += @('--target', $nativeTarget) }
+        & cargo build --locked @nativeArgs @profileArgs
         if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed.' }
         # Keep the native MCP host next to the desktop binary. The benchmark
         # feature belongs to the GUI alone.
         [string[]] $cliArgs = if ($Release) { '--release' } else { @() }
-        & cargo build --locked --manifest-path ../Cargo.toml -p formo --target-dir $targetDirectory @cliArgs
+        & cargo build --locked --manifest-path ../Cargo.toml -p formo @nativeArgs @cliArgs
         if ($LASTEXITCODE -ne 0) { throw 'Native MCP host build failed.' }
-        $nativeDirectory = if ($env:CARGO_BUILD_TARGET) {
-            Join-Path $targetDirectory $env:CARGO_BUILD_TARGET
+        $nativeDirectory = if ($nativeTarget) {
+            Join-Path $targetDirectory $nativeTarget
         } else { $targetDirectory }
         # A Windows GNU link can succeed while the CLI fails at startup.
         # Only execute locally runnable builds. Do not start a desktop session.

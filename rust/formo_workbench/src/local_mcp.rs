@@ -145,6 +145,7 @@ impl Workbench {
                         && !self.busy
                         && self.modeling.revision() != Some(revision)
                     {
+                        self.cancel_native_line();
                         self.cancel_transform();
                         self.pending_gesture = None;
                         self.resync_model(ctx);

@@ -153,6 +153,9 @@ def test_menu_replay_of_a_model_batch_is_visible_once_and_keeps_owner_rules(requ
     assert result["ok"] and not result["events"], result.get("error")
     a, b, c = result["results"][0]["items"]
     assert a == first["events"][0]
+    assert a["source"] == b["source"] == c["source"] == {"entry": "workbench"}
+    assert [x["origin"] for x in (a, b, c)] == ["model", "menu", "menu"]
+    assert "replay_of" not in a and b["replay_of"] == c["replay_of"] == a["revision"]
     assert b["action"] == "undo" and b["changes"]["removed"] == [uid]
     assert c["action"] == "redo" and c["changes"] == a["changes"]
     assert b["revision"] == undo["revision"] and c["revision"] == redo["revision"] == result["revision"]
@@ -174,10 +177,14 @@ def test_menu_replay_of_a_model_batch_is_visible_once_and_keeps_owner_rules(requ
         page = mcp(query(redo["revision"]))["results"][0]
         made, restored = page["items"]
         assert made == renamed["events"][0]
+        assert made["source"] == {"entry": "bridge"} and restored["source"] == {"entry": "workbench"}
+        assert restored["replay_of"] == made["revision"]
         assert restored["action"] == "undo" and restored["changes"]["updated"] == [uid]
         assert page["next"] == rollback["revision"]
         resumed = mcp(recipe("redo", base=rollback["revision"]))
         assert resumed["events"][0]["changes"] == made["changes"]
+        assert resumed["events"][0]["source"] == {"entry": "bridge"}
+        assert resumed["events"][0]["replay_of"] == made["revision"]
     finally:
         request(route + "/workbench-bridge", {"action": "stop"}, **desktop)
 

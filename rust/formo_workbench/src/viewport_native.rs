@@ -1,0 +1,3542 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Project the owner's borrowed drawing into the same pickable geometry used
+//! by the workbench. Never feed these f32 buffers back to the document.
+use super::{BackMaterial, Dimension, DimensionEnds, DimensionInk, Edge, RenderScene, Triangle};
+use crate::app::units::LengthFormat;
+use formo_core::model::display::Drawing;
+use std::collections::HashMap;
+
+const DEFAULT_FACE: [u8; 4] = [235, 235, 235, 255];
+
+#[derive(Clone, Default)]
+pub(super) struct EdgeControls {
+    moves: Vec<Motion>,
+    by_edge: HashMap<usize, Binding>,
+    blocked_edges: std::collections::HashSet<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct Binding {
+    motion: usize,
+    // Exempt exactly the two original incident faces from occlusion tests.
+    supports: [usize; 2],
+}
+
+#[derive(Clone, Copy)]
+struct Motion {
+    line: super::SlidingLine,
+    kind: super::BoundaryKind,
+    outward: super::Vec3,
+}
+
+impl EdgeControls {
+    fn insert(&mut self, edges: impl IntoIterator<Item = (usize, [usize; 2])>, motion: Motion) {
+        for (e, supports) in edges {
+            if self
+                .by_edge
+                .insert(
+                    e,
+                    Binding {
+                        motion: self.moves.len(),
+                        supports,
+                    },
+                )
+                .is_some()
+            {
+                self.blocked_edges.insert(e);
+            }
+        }
+        self.moves.push(motion);
+    }
+}
+
+/// A stroke or rectangle can divide a visible face. For a rectangle on an edge the
+/// second corner determines whether the user drew into the face or away.
+#[derive(Default, Debug, PartialEq)]
+pub(crate) enum PartitionTarget {
+    #[default]
+    Free,
+    Face {
+        id: String,
+        face: usize,
+        support: [f64; 3],
+    },
+    Border {
+        owner: Option<(String, usize)>,
+        support: [f64; 3],
+        inward: super::Vec3,
+    },
+    Blocked,
+}
+
+/// A screen pick is only evidence of visibility. Original outer-loop
+/// membership is resolved from the two snapped elements at commit time.
+#[derive(Debug)]
+pub(crate) struct CutPick {
+    pub kind: formo_api::SnapFeature,
+    pub visible: std::collections::BTreeSet<usize>,
+    pub path: Vec<usize>,
+}
+
+fn near_segment(point: super::Vec3, [a, b]: [super::Vec3; 2]) -> f32 {
+    let d = b - a;
+    let t = (point - a).dot(d) / d.length_squared();
+    point.distance(a + t.clamp(0., 1.) * d)
+}
+
+fn touches(point: super::Vec3, t: &Triangle) -> bool {
+    let [a, b, c] = t.points.map(super::Vec3::from_array);
+    [[a, b], [b, c], [c, a]]
+        .into_iter()
+        .any(|e| near_segment(point, e) < 0.00005)
+}
+
+impl super::Geometry {
+    /// Ignore tessellation diagonals within the same face, never an entire
+    /// object. Coincident faces on the same object can also be ambiguous.
+    pub(super) fn covers(
+        &self,
+        ray: super::Ray,
+        depth: f32,
+        ignore: impl Fn(&Triangle) -> bool,
+    ) -> bool {
+        self.face_pick_index
+            .get_or_init(|| super::face_pick::FacePickIndex::new(&self.triangles))
+            .first_hit_by(
+                &self.triangles,
+                ray,
+                |t, p| {
+                    if ignore(t) {
+                        None
+                    } else {
+                        ray.face_distance(t, p, 0.)
+                    }
+                },
+                |_| false,
+            )
+            .is_some_and(|(t, _)| t <= depth + 0.0001)
+    }
+
+    // An independent sketch on a solid can still be picked. If there are
+    // two editable sheets at that depth, triangle order cannot choose one.
+    pub(super) fn overlapping_profiles(&self, ray: super::Ray, depth: f32, owner: &str) -> bool {
+        self.face_outlines.len() > 1
+            && self.face_outlines.contains_key(owner)
+            && self.covers(ray, depth, |t| {
+                !t.native_face
+                    || t.object
+                        .as_deref()
+                        .is_none_or(|id| id == owner || !self.face_outlines.contains_key(id))
+            })
+    }
+
+    fn movement(&self, edge: &Edge) -> Option<(usize, &Motion, Binding)> {
+        let index = usize::from(edge.source_edge?);
+        let controls = self.edge_controls.get(edge.object.as_ref()?)?;
+        let binding = *controls.by_edge.get(&index)?;
+        Some((index, &controls.moves[binding.motion], binding))
+    }
+
+    /// Select editable geometry, without promoting a guide or an inferred
+    /// workplane to a model hit. The hover marker uses the same winner.
+    pub(super) fn linked_hit(
+        &self,
+        cursor: super::CursorProjection,
+        options: super::InferenceOptions,
+    ) -> Option<super::ConstructionHit<'_>> {
+        use super::{ConstructionHit, ConstructionPoint, EdgePick, Inference, Vec3};
+        let hits = self.edge_hits(cursor, EdgePick::Construction(None, options));
+        let visible = |h: &&super::EdgeHit<'_>| self.visible_at(cursor, h.point, h.pixel);
+        let Some(first) = hits.iter().find(visible) else {
+            return self.surface(cursor.ray());
+        };
+        // The normal inference order favors endpoints and midpoints.
+        // An interior hit much closer to the pointer can belong to a
+        // different edge in the same fan. Compare screen distances first.
+        let hit = if first.endpoint || matches!(first.inference, Inference::Midpoint) {
+            hits.iter().fold(first, |best, h| {
+                if matches!(h.inference, Inference::Midpoint | Inference::Edge)
+                    && h.distance + 1. < first.distance
+                    && h.distance < best.distance
+                    && visible(&h)
+                {
+                    h
+                } else {
+                    best
+                }
+            })
+        } else {
+            first
+        };
+        Some(ConstructionHit {
+            source: super::rotation::PickRefs {
+                edge: Some(hit.edge),
+                face: None,
+            },
+            region: None,
+            point: ConstructionPoint {
+                position: hit.point.to_array(),
+                normal: Vec3::Z.to_array(),
+            },
+            inference: Some(hit.inference),
+            object: hit.edge.object.as_deref(),
+            edge: Some(hit.edge.points),
+        })
+    }
+
+    /// Resolve the original geometry once at the first click. A fallback
+    /// workplane, a guide, or an occluded hit cannot start an object move.
+    pub(super) fn linked_pick(
+        &self,
+        cursor: super::CursorProjection,
+        selected: &[String],
+        hit: super::ConstructionHit<'_>,
+    ) -> Option<super::BoundaryPick> {
+        use super::{BoundaryPick, EdgePick, Inference, LinkedGrip, Vec3};
+        use formo_api::{Element, ElementKind};
+        let id = hit.object?;
+        if !selected.is_empty() && (selected.len() != 1 || selected[0] != id) {
+            return None;
+        }
+        let source = self.pick_sources.get(*self.editable_sources.get(id)?)?;
+        let point = Vec3::from(hit.point.position);
+        let anchor = self.resolve_pick(hit);
+        let pixel = cursor.frame.screen(cursor.rect, point)?;
+        let ray = cursor.frame.ray(cursor.rect, pixel);
+        let depth = (point - ray.origin).dot(ray.direction);
+        let (element, endpoint) = if let Some(e) = hit.source.edge {
+            let end = match hit.inference? {
+                Inference::Endpoint => {
+                    if e.points[0] == e.points[1] {
+                        return None;
+                    }
+                    Some(e.points.iter().position(|&v| v == hit.point.position)?)
+                }
+                Inference::Midpoint | Inference::Edge => None,
+                _ => return None,
+            };
+            let index = usize::from(e.source_edge?);
+            // The snapped midpoint can be several pixels from the pointer.
+            // Check the actual 3D mark against every nearby original segment,
+            // including segments whose surface does not own any triangle.
+            let on_mark = super::CursorProjection {
+                pointer: pixel,
+                ..cursor
+            };
+            let p = glam::DVec3::from(anchor.position);
+            for other in self.pick_edges(on_mark, EdgePick::Snap(None)) {
+                if other.object.as_deref() == Some(id) && other.source_edge == e.source_edge {
+                    continue;
+                }
+                let [a, b] = self.pick_edge(other);
+                let d = b - a;
+                let fraction = (p - a).dot(d) / d.length_squared();
+                let nearest = a + d * fraction.clamp(0., 1.);
+                if nearest.distance_squared(p) > 0.00005_f64.powi(2) {
+                    continue;
+                }
+                if end.is_none() || other.object.as_deref() != Some(id) || (p != a && p != b) {
+                    return None;
+                }
+            }
+            (
+                Element {
+                    kind: ElementKind::Edge,
+                    index,
+                },
+                end,
+            )
+        } else {
+            if !matches!(hit.inference, Some(Inference::Face)) {
+                return None;
+            }
+            let face = hit.source.face?;
+            (
+                Element {
+                    kind: ElementKind::Face,
+                    index: usize::from(face.source_face?),
+                },
+                None,
+            )
+        };
+        let outline = source.linked_outline(element, endpoint)?;
+        if self.covers(ray, depth, |t| {
+            t.object.as_deref() == Some(id)
+                && t.source_face
+                    .is_some_and(|f| outline.faces.binary_search(&usize::from(f)).is_ok())
+        }) {
+            return None;
+        }
+        let kind = match outline.element.kind {
+            ElementKind::Vertex => "vertex",
+            ElementKind::Edge => "edge",
+            ElementKind::Face => "face",
+        };
+        Some(BoundaryPick::Linked(
+            id.to_owned(),
+            LinkedGrip {
+                index: outline.element.index,
+                kind,
+                anchor,
+                segments: outline
+                    .segments
+                    .into_iter()
+                    .map(|(points, moved)| {
+                        (points.map(|v| Vec3::from_array(v.map(|x| x as f32))), moved)
+                    })
+                    .collect(),
+            },
+        ))
+    }
+
+    pub(super) fn boundary_pick(
+        &self,
+        cursor: super::CursorProjection,
+        selected: &[String],
+    ) -> Option<super::BoundaryPick> {
+        use super::{BoundaryGrip, BoundaryPick, ConstructionPoint, EdgePick, Inference};
+        if self.edge_controls.is_empty() || selected.len() > 1 {
+            return None;
+        }
+        let in_scope = |e: &Edge| {
+            selected
+                .first()
+                .is_none_or(|id| e.object.as_ref() == Some(id))
+        };
+        let blocked = |e: &Edge| {
+            in_scope(e)
+                && e.object
+                    .as_ref()
+                    .and_then(|id| self.edge_controls.get(id))
+                    .is_some_and(|o| {
+                        e.source_edge
+                            .is_some_and(|edge| o.blocked_edges.contains(&usize::from(edge)))
+                    })
+        };
+        let hits = self.edge_hits(cursor, EdgePick::Snap(None));
+        let visible = |h: &&super::EdgeHit<'_>| self.visible_at(cursor, h.point, h.pixel);
+        let first = hits.iter().find(visible)?;
+        // A short divider can fit entirely within two endpoint snap radii.
+        // Prefer a closer interior hit for M. At a shared corner there
+        // is no unique line, so never fall through to a placement drag.
+        let hit = if first.endpoint {
+            let line = hits
+                .iter()
+                .filter(|h| {
+                    matches!(h.inference, Inference::Edge) && h.distance + 1. < first.distance
+                })
+                .find(visible);
+            if let Some(line) = line {
+                line
+            } else {
+                let ambiguous = hits.iter().any(|h| {
+                    h.endpoint
+                        && h.point == first.point
+                        && (blocked(h.edge)
+                            || (in_scope(h.edge) && self.movement(h.edge).is_some()))
+                });
+                return ambiguous.then_some(BoundaryPick::Blocked);
+            }
+        } else {
+            first
+        };
+        let eligible = |e: &Edge| in_scope(e).then(|| self.movement(e)).flatten();
+        if blocked(hit.edge) {
+            return Some(BoundaryPick::Blocked);
+        }
+        let chosen = eligible(hit.edge);
+        // A ray on a triangle boundary can miss both adjoining faces. Check
+        // coincident original edges too, independent of their draw order.
+        if hits.iter().any(|other| {
+            (other.edge.object != hit.edge.object || other.edge.source_edge != hit.edge.source_edge)
+                && other.point.distance_squared(hit.point) <= 0.00005_f32.powi(2)
+                && (chosen.is_some() || eligible(other.edge).is_some() || blocked(other.edge))
+        }) {
+            return Some(BoundaryPick::Blocked);
+        }
+        let (edge, motion, binding) = chosen?;
+        let id = hit.edge.object.as_ref()?;
+        let ray = cursor.frame.ray(cursor.rect, hit.pixel);
+        let depth = (hit.point - ray.origin).dot(ray.direction);
+        if self.covers(ray, depth, |t| {
+            t.object.as_ref() == Some(id)
+                && t.source_face
+                    .is_some_and(|f| binding.supports.contains(&usize::from(f)))
+        }) {
+            return Some(BoundaryPick::Blocked);
+        }
+        Some(BoundaryPick::Edge(
+            id.clone(),
+            BoundaryGrip {
+                edge,
+                line: motion.line,
+                kind: motion.kind,
+                outward: motion.outward,
+                anchor: ConstructionPoint {
+                    position: hit.point.to_array(),
+                    normal: motion.outward.to_array(),
+                },
+            },
+        ))
+    }
+
+    /// Resolve a source face on a visible edge independent of how the
+    /// tessellator treats the intermediate point on a subdivided side.
+    fn border_face(
+        &self,
+        object: Option<&str>,
+        normal: super::Vec3,
+        [a, b]: [super::Vec3; 2],
+    ) -> PartitionTarget {
+        use super::Vec3;
+        let Some(across) = normal.cross(b - a).try_normalize() else {
+            return PartitionTarget::Free;
+        };
+        // Keep collinear subdivisions even if triangulation skipped their
+        // intermediate vertex. Both endpoints must lie on one triangle side.
+        let low = a.min(b);
+        let high = a.max(b);
+        let mut result = PartitionTarget::Free;
+        self.face_pick_index
+            .get_or_init(|| super::face_pick::FacePickIndex::new(&self.triangles))
+            .visit(
+                &self.triangles,
+                |bounds| bounds.min.cmple(low).all() && bounds.max.cmpge(high).all(),
+                |tri| {
+                    if !tri.native_face || result == PartitionTarget::Blocked {
+                        return;
+                    }
+                    let [p, q, r] = tri.points.map(Vec3::from_array);
+                    let n = (q - p).cross(r - p).normalize_or_zero();
+                    if normal.dot(n).abs() < 0.99999 {
+                        return;
+                    }
+                    for [u, v, w] in [[p, q, r], [q, r, p], [r, p, q]] {
+                        if !u.min(v).cmple(low).all()
+                            || !u.max(v).cmpge(high).all()
+                            || (a - u).cross(v - u) != Vec3::ZERO
+                            || (b - u).cross(v - u) != Vec3::ZERO
+                        {
+                            continue;
+                        }
+                        if object != tri.object.as_deref() || result != PartitionTarget::Free {
+                            result = PartitionTarget::Blocked;
+                            return;
+                        }
+                        // The lock is a requested work plane, never evidence
+                        // that the hit belongs to it. Bind the original surface.
+                        let Some([_, support]) = self.pick_plane(tri) else {
+                            result = PartitionTarget::Blocked;
+                            return;
+                        };
+                        let owner = tri.object.clone().zip(tri.source_face.map(usize::from));
+                        result = PartitionTarget::Border {
+                            owner,
+                            support,
+                            inward: across * (w - a).dot(across).signum(),
+                        };
+                        return;
+                    }
+                },
+            );
+
+        result
+    }
+
+    /// Pick the original boundary on the first click only. An ordinary
+    /// corner is a construction reference. A straight split can start a
+    /// division if both parts identify the same accessible face and side.
+    fn border_target(
+        &self,
+        cursor: super::CursorProjection,
+        hit: super::ConstructionHit<'_>,
+    ) -> PartitionTarget {
+        use super::{EdgePick, Inference, Vec3};
+        let point = Vec3::from_array(hit.point.position);
+        let normal = Vec3::from_array(hit.point.normal);
+        let overlaps = |edge| near_segment(point, edge) <= 0.00005;
+        let edges = self.pick_edges(cursor, EdgePick::Snap(None));
+        let result = if matches!(hit.inference, Some(Inference::Endpoint)) {
+            let mut parts = Vec::with_capacity(2);
+            let mut crossing = false;
+            for e in edges {
+                let [a, b] = e.points.map(Vec3::from_array);
+                let end = if a == point {
+                    b
+                } else if b == point {
+                    a
+                } else {
+                    crossing |= overlaps([a, b]);
+                    continue;
+                };
+                let Some(dir) = (end - point).try_normalize() else {
+                    continue;
+                };
+                // The original endpoint pick can belong to any coincident
+                // object. Check ownership even on out-of-plane branches.
+                crossing |= e.object.as_deref() != hit.object;
+                // Other faces of this object can share the vertex out of this plane.
+                if normal.dot(dir).abs() > 0.00001 {
+                    continue;
+                }
+                parts.push((dir, end));
+            }
+            let [(u, p), (v, q)] = parts.as_slice() else {
+                // Keep split corners usable as drawing references. At a
+                // junction, a straight axis-aligned run has no unique side.
+                if parts.len() > 2
+                    && [Vec3::X, Vec3::Y, Vec3::Z].into_iter().any(|axis| {
+                        parts.iter().any(|(d, _)| d.dot(axis) > 0.99999)
+                            && parts.iter().any(|(d, _)| d.dot(axis) < -0.99999)
+                    })
+                {
+                    return PartitionTarget::Blocked;
+                }
+                return PartitionTarget::Free;
+            };
+            if u.dot(*v) > -0.99999 {
+                return PartitionTarget::Free;
+            }
+            if crossing {
+                return PartitionTarget::Blocked;
+            }
+            let a = self.border_face(hit.object, normal, [point, *p]);
+            if self.border_face(hit.object, normal, [point, *q]) != a {
+                return PartitionTarget::Blocked;
+            }
+            a
+        } else {
+            let Some([a, b]) = hit.edge.map(|e| e.map(Vec3::from_array)) else {
+                return PartitionTarget::Free;
+            };
+            // Include locked and loose coincident edges, independent of order.
+            let mut owners = edges.filter(|e| {
+                let [u, v] = e.points.map(Vec3::from_array);
+                [u, v] == [a, b] || [u, v] == [b, a] || overlaps([u, v])
+            });
+            if owners.nth(1).is_some() {
+                return PartitionTarget::Blocked;
+            }
+            self.border_face(hit.object, normal, [a, b])
+        };
+        if let PartitionTarget::Border {
+            owner: Some((id, face)),
+            ..
+        } = &result
+        {
+            let Some(pixel) = cursor.frame.screen(cursor.rect, point) else {
+                return PartitionTarget::Blocked;
+            };
+            let ray = cursor.frame.ray(cursor.rect, pixel);
+            let depth = (point - ray.origin).dot(ray.direction);
+            // Ignore the selected face and incident triangles sharing the
+            // actual point. A nearer sheet of the same mesh is still opaque.
+            if self.covers(ray, depth, |t| {
+                if t.object.as_ref() != Some(id) {
+                    return false;
+                }
+                if t.source_face.map(usize::from) == Some(*face) {
+                    return true;
+                }
+                touches(point, t)
+            }) {
+                return PartitionTarget::Blocked;
+            }
+        }
+        result
+    }
+
+    /// Test original rings, including holes, not tessellation diagonals.
+    /// A near miss on a seam could otherwise select the surrounding sheet.
+    pub(super) fn pull_interior(&self, id: &str, face: u16, point: [f32; 3]) -> bool {
+        let Some(loops) = self.face_boundaries(id, Some(face)) else {
+            return false;
+        };
+        let point = super::Vec3::from_array(point);
+        loops.iter().all(|ring| {
+            ring.iter()
+                .zip(ring.iter().cycle().skip(1))
+                .all(|(&a, &b)| near_segment(point, [a, b]) > 0.0001)
+        })
+    }
+
+    pub(super) fn rectangle_target(
+        &self,
+        cursor: super::CursorProjection,
+        hit: super::ConstructionHit<'_>,
+    ) -> PartitionTarget {
+        use super::{Inference, Vec3};
+        if matches!(
+            hit.inference,
+            Some(Inference::Endpoint | Inference::Edge | Inference::Midpoint)
+        ) {
+            return self.border_target(cursor, hit);
+        }
+        let surface_pick = matches!(hit.inference, Some(Inference::Face | Inference::FaceCenter));
+        let miss = if surface_pick {
+            PartitionTarget::Blocked
+        } else {
+            PartitionTarget::Free
+        };
+        self.face_target(
+            cursor,
+            Vec3::from_array(hit.point.position),
+            hit.object,
+            miss,
+        )
+    }
+
+    /// Start only on an actual interior pick. An ambiguous or hidden edge
+    /// must not fall through to drawing a loop. Subsequent points may be
+    /// projected onto the initial plane, but we still verify the owner,
+    /// visibility and original face at the inferred position on each click.
+    pub(super) fn stroke_target(
+        &self,
+        cursor: super::CursorProjection,
+        hit: super::ConstructionHit<'_>,
+        first: bool,
+    ) -> PartitionTarget {
+        use super::{Inference, Vec3};
+        if first
+            && (!matches!(hit.inference, Some(Inference::Face | Inference::FaceCenter))
+                || hit.object.is_none())
+        {
+            return PartitionTarget::Blocked;
+        }
+        self.face_target(
+            cursor,
+            Vec3::from_array(hit.point.position),
+            hit.object,
+            PartitionTarget::Blocked,
+        )
+    }
+
+    fn face_target(
+        &self,
+        cursor: super::CursorProjection,
+        point: super::Vec3,
+        owner: Option<&str>,
+        miss: PartitionTarget,
+    ) -> PartitionTarget {
+        use super::CursorProjection;
+        let Some(pointer) = cursor.frame.screen(cursor.rect, point) else {
+            return PartitionTarget::Blocked;
+        };
+        let ray = CursorProjection { pointer, ..cursor }.ray();
+        let Some((depth, tri)) = self.first_hit(ray) else {
+            return miss;
+        };
+        let delta = depth - (point - ray.origin).dot(ray.direction);
+        if delta.abs() >= 0.00005 {
+            return if delta < 0.0 {
+                PartitionTarget::Blocked
+            } else {
+                miss
+            };
+        }
+        let (Some(id), Some(face)) = (&tri.object, tri.source_face) else {
+            return PartitionTarget::Blocked;
+        };
+        if owner.is_some_and(|x| x != id)
+            || self.covers(ray, depth, |t| {
+                t.object.as_ref() == Some(id) && t.source_face == Some(face)
+            })
+        {
+            return PartitionTarget::Blocked;
+        }
+        let Some([_, support]) = self.pick_plane(tri) else {
+            return PartitionTarget::Blocked;
+        };
+        PartitionTarget::Face {
+            id: id.clone(),
+            face: usize::from(face),
+            support,
+        }
+    }
+
+    /// Only run at the final click. The local face index screens visible
+    /// candidates. Coverage of the same face can span many render triangles.
+    /// Check all interior and seam contacts in the same camera frame.
+    fn stroke_faces(
+        &self,
+        cursor: super::CursorProjection,
+        id: &str,
+        start: super::Vec3,
+        end: super::Vec3,
+    ) -> Option<Vec<usize>> {
+        use super::Vec3;
+        let distance = f64::from(start.distance(end));
+        if !distance.is_finite() || distance <= 0.0001 {
+            return None;
+        }
+        let tol = 0.00005 / distance;
+        let pad = Vec3::splat(0.00005);
+        let low = start.min(end) - pad;
+        let high = start.max(end) + pad;
+        let line = [start.to_array(), end.to_array()];
+        let frame = cursor.frame;
+        frame.screen(cursor.rect, start)?;
+        frame.screen(cursor.rect, end)?;
+        let sight = formo_core::model::display::StrokeSight::new(
+            line,
+            frame.eye_position.to_array(),
+            frame.eye.to_array(),
+            frame.near,
+            frame.perspective,
+        )?;
+        let mut spans = HashMap::new();
+        let index = self
+            .face_pick_index
+            .get_or_init(|| super::face_pick::FacePickIndex::new(&self.triangles));
+        index.visit(
+            &self.triangles,
+            |b| b.min.cmple(high).all() && b.max.cmpge(low).all(),
+            |t| {
+                if !t.native_face || t.object.as_deref() != Some(id) || spans.len() > 64 {
+                    return;
+                }
+                let Some(face) = t.source_face.map(usize::from) else {
+                    return;
+                };
+                if let Some([a, b]) = sight.interval(t.points) {
+                    let row = spans.entry(face).or_insert([a, b]);
+                    row[0] = row[0].min(a);
+                    row[1] = row[1].max(b);
+                }
+            },
+        );
+        if spans.len() > 64 {
+            return None;
+        }
+        let mut rows = spans
+            .into_iter()
+            .filter(|(_, [a, b])| b - a > tol)
+            .collect::<Vec<_>>();
+        rows.sort_unstable_by(|a, b| a.1[0].total_cmp(&b.1[0]));
+        let mut path = Vec::with_capacity(rows.len());
+        let mut covered = 0.;
+        for (face, [a, b]) in rows {
+            if (a - covered).abs() > tol {
+                return None;
+            }
+            path.push(face);
+            covered = b;
+        }
+        if covered < 1. - tol {
+            return None;
+        }
+
+        // Test the whole finite fan of viewing rays. A narrow cover can
+        // hide a seam or part of one face while leaving every midpoint clear.
+        let near = if frame.perspective {
+            [frame.eye_position; 2]
+        } else {
+            [start, end]
+                .map(|p| p + frame.eye * ((frame.eye_position - p).dot(frame.eye) - frame.near))
+        };
+        let low = low.min(near[0].min(near[1]) - pad);
+        let high = high.max(near[0].max(near[1]) + pad);
+        let mut blocked = false;
+        index.visit(
+            &self.triangles,
+            |b| b.min.cmple(high).all() && b.max.cmpge(low).all(),
+            |t| {
+                if blocked {
+                    return;
+                }
+                let same = t.object.as_deref() == Some(id);
+                if same
+                    && t.native_face
+                    && t.source_face
+                        .is_some_and(|f| path.contains(&usize::from(f)))
+                {
+                    return;
+                }
+                blocked = sight.blocked(t.points, same);
+            },
+        );
+        (!blocked).then_some(path)
+    }
+
+    /// A constrained position is not an object hit. Verify ownership and
+    /// visibility at the snapped pixel before the model resolves an edge.
+    pub(super) fn cut_feature(
+        &self,
+        cursor: super::CursorProjection,
+        hit: super::ConstructionHit<'_>,
+        selection: &[String],
+        locked: bool,
+        from: Option<[f32; 3]>,
+    ) -> Option<CutPick> {
+        use super::{CursorProjection, EdgePick, Inference, Vec3, loop_segments};
+        use formo_api::SnapFeature;
+        let [id] = selection else { return None };
+        let outer = self.face_outlines.get(id).and_then(|rings| rings.first());
+        if hit.object != Some(id.as_str()) && !(locked && hit.object.is_none()) {
+            return None;
+        }
+        let feature = match hit.inference? {
+            Inference::Endpoint => SnapFeature::Vertex,
+            Inference::Midpoint => SnapFeature::Midpoint,
+            Inference::Edge => SnapFeature::Edge,
+            Inference::Intersection if locked => SnapFeature::Edge,
+            _ => return None,
+        };
+
+        let point = Vec3::from_array(hit.point.position);
+        let pointer = cursor.frame.screen(cursor.rect, point)?;
+        let cursor = CursorProjection { pointer, ..cursor };
+        let ray = cursor.ray();
+        let depth = (point - ray.origin).dot(ray.direction);
+        // Only actual displayed edges can supply a pick. An incident
+        // edge at a vertex may belong to a different face of this object.
+        let mut nearby = None;
+        let mut found = false;
+        for edge in self.pick_edges(cursor, EdgePick::Snap(None)) {
+            let [a, b] = edge.points.map(Vec3::from_array);
+            let distance = near_segment(point, [a, b]);
+            if distance > 0.0001 {
+                continue;
+            }
+            let ordinal = edge.source_edge?;
+            if edge.object.as_deref() != Some(id.as_str()) {
+                return None;
+            }
+            if feature == SnapFeature::Vertex {
+                if point != a && point != b {
+                    return None;
+                }
+            } else if nearby.replace(ordinal).is_some_and(|e| e != ordinal) {
+                return None;
+            }
+            if distance < 0.00005
+                && outer.is_none_or(|ring| loop_segments(ring).any(|e| e == [a, b] || e == [b, a]))
+            {
+                found = true;
+            }
+        }
+        if !found {
+            return None;
+        }
+        let incident = |t: &Triangle| {
+            t.native_face
+                && t.object.as_ref() == Some(id)
+                && t.source_face.is_some()
+                && touches(point, t)
+        };
+        if self.covers(ray, depth, incident) {
+            return None;
+        }
+        let mut visible = std::collections::BTreeSet::new();
+        let radius = Vec3::splat(0.00005);
+        self.face_pick_index
+            .get_or_init(|| super::face_pick::FacePickIndex::new(&self.triangles))
+            .visit(
+                &self.triangles,
+                |b| b.min.cmple(point + radius).all() && b.max.cmpge(point - radius).all(),
+                |t| {
+                    if !incident(t) {
+                        return;
+                    }
+                    let [a, b, c] = t.points.map(Vec3::from_array);
+                    let normal = (b - a).cross(c - a).normalize_or_zero();
+                    if normal.dot(ray.direction).abs() > 0.00001 {
+                        visible.insert(usize::from(t.source_face.unwrap()));
+                    }
+                },
+            );
+        let path = if let Some(start) = from {
+            let faces = self.stroke_faces(cursor, id, Vec3::from_array(start), point)?;
+            visible.retain(|f| Some(f) == faces.last());
+            faces
+        } else {
+            Vec::new()
+        };
+        (!visible.is_empty()).then_some(CutPick {
+            kind: feature,
+            visible,
+            path,
+        })
+    }
+}
+
+impl super::Viewport {
+    // Confirm a typed endpoint in the same active view as a pointer pick.
+    // A measured length does not authorize a hidden or off-sheet target.
+    pub(crate) fn visible_stroke_point(&self, id: &str, face: usize, point: [f32; 3]) -> bool {
+        use super::{CursorProjection, Vec3};
+        let rect = self.last_rect;
+        if !rect.is_positive() || !rect.is_finite() {
+            return false;
+        }
+        let frame = self.camera.frame(rect, self.geometry.bounds);
+        let p = Vec3::from_array(point);
+        let Some(pointer) = frame.screen(rect, p).filter(|q| rect.contains(*q)) else {
+            return false;
+        };
+        matches!(self.geometry.face_target(
+            CursorProjection{frame,rect,pointer},p,Some(id),PartitionTarget::Blocked),
+            PartitionTarget::Face{face:actual,..} if actual==face)
+    }
+}
+
+impl RenderScene {
+    pub(crate) fn from_native(drawing: &Drawing<'_>, length: &LengthFormat) -> Self {
+        let colors: HashMap<_, _> = drawing.materials.iter().map(|m| (m.name, m)).collect();
+        let layers: HashMap<_, _> = drawing
+            .layers
+            .iter()
+            .map(|l| (l.name.as_str(), l))
+            .collect();
+        let visible = |layer: Option<&str>| {
+            layers
+                .get(layer.unwrap_or(formo_api::DEFAULT_LAYER))
+                .is_some_and(|l| l.visible)
+        };
+        let paint = |name: &str| {
+            colors
+                .get(name)
+                .map_or((DEFAULT_FACE, None), |m| (m.color, m.material_rgba))
+        };
+        let mut scene = Self::default();
+        let mut selectable = false;
+        for item in drawing.items.iter().filter(|i| i.visible) {
+            if item.parent.is_none() {
+                selectable = item.editable;
+                if selectable {
+                    scene.groups.push(item.object.id.clone());
+                }
+            }
+            let Some(index) = item.definition else {
+                continue;
+            };
+            let mesh = &drawing.definitions[index];
+            let place = &item.world;
+            scene.pick_sources.push(mesh.pick_source(place));
+            let slot = scene.pick_sources.len();
+            let points: Vec<[f32; 3]> = mesh
+                .points()
+                .iter()
+                .map(|&p| place.transform_point(p).map(|x| x as f32))
+                .collect();
+            let faces = mesh.attributes.map_or(&[][..], |a| a.faces.as_slice());
+            let edges = mesh.attributes.map_or(&[][..], |a| a.edges.as_slice());
+            let first_triangle = scene.triangles.len();
+            let independent = selectable
+                && item.parent.is_none()
+                && item.object.child_count == 0
+                && !item.component;
+            // Mirror the transaction's definition-wide layer check for
+            // partitions as well as opening handles, including edge layers.
+            let writable = independent
+                && mesh
+                    .editable_layers(|name| layers.get(name).is_some_and(|layer| layer.writable()));
+            if writable {
+                scene
+                    .editable_sources
+                    .insert(item.object.id.clone(), slot - 1);
+            }
+            let isolated = independent && mesh.can_offset();
+            let formo_core::model::display::EditControls {
+                pulls: mut pullable,
+                opening,
+                dividers,
+            } = if independent && !isolated {
+                mesh.edit_controls()
+            } else {
+                Default::default()
+            };
+            let loops = |face| {
+                mesh.face_loops(face)
+                    .map(|ring| {
+                        ring.iter()
+                            .map(|&i| super::Vec3::from_array(points[i]))
+                            .collect()
+                    })
+                    .collect()
+            };
+            if opening.is_some() || !dividers.available.is_empty() || !dividers.blocked.is_empty() {
+                use super::{BoundaryKind, SlidingLine, Vec3};
+                let mut controls = EdgeControls::default();
+                let world = |values: [f64; 3]| {
+                    Vec3::from_array(place.frame.apply(values).map(|v| v as f32))
+                };
+                let line = |ends: [usize; 2], travel: [[f64; 3]; 2]| SlidingLine {
+                    points: ends.map(|i| Vec3::from_array(points[i])),
+                    travel: travel.map(world),
+                };
+                if let Some(info) = opening {
+                    if let Some(p) = info.panel.filter(|p| {
+                        let attr = faces
+                            .binary_search_by_key(&p.opposite, |f| f.face)
+                            .ok()
+                            .map(|i| &faces[i]);
+                        !attr.is_some_and(|f| f.hidden)
+                            && visible(attr.and_then(|a| a.layer.as_deref()))
+                    }) && let Err(at) = pullable.binary_search(&p.face)
+                    {
+                        pullable.insert(at, p.face);
+                    }
+                    controls.blocked_edges.extend(info.blocked_edges);
+                    for rim in info.rims {
+                        // Match the authored side wall, even with a reversed edge.
+                        let [a, mut b] = rim.edges.map(|e| mesh.edges()[e]);
+                        if rim.flip_back {
+                            b.reverse();
+                        }
+                        controls.insert(
+                            rim.edges.into_iter().zip(rim.supports),
+                            Motion {
+                                line: line(a, rim.travel[0]),
+                                kind: BoundaryKind::Opening(line(b, rim.travel[1])),
+                                outward: world(rim.outward).normalize(),
+                            },
+                        );
+                    }
+                }
+                controls.blocked_edges.extend(dividers.blocked);
+                for seam in dividers.available {
+                    controls.insert(
+                        seam.edges,
+                        Motion {
+                            line: line(seam.ends, seam.travel),
+                            kind: BoundaryKind::Divider,
+                            outward: world(seam.direction).normalize(),
+                        },
+                    );
+                }
+                if !writable {
+                    controls
+                        .blocked_edges
+                        .extend(controls.by_edge.keys().copied());
+                }
+                scene.edge_controls.insert(item.root.into(), controls);
+            }
+            if !writable {
+                pullable.clear();
+            }
+            if !pullable.is_empty() {
+                let partitions = pullable.iter().map(|&i| (i, loops(i))).collect();
+                scene.partitions.insert(item.root.into(), partitions);
+            }
+            for (index, tri) in mesh.triangles.iter().enumerate() {
+                let attr = faces
+                    .binary_search_by_key(&tri.face, |f| f.face)
+                    .ok()
+                    .map(|i| &faces[i]);
+                if attr.is_some_and(|a| a.hidden) || !visible(attr.and_then(|a| a.layer.as_deref()))
+                {
+                    continue;
+                }
+                let front = attr.and_then(|a| a.material.as_deref());
+                let material = front.or(item.material);
+                let (color, material_rgba) = material.map_or((DEFAULT_FACE, None), paint);
+                let back = if attr.is_some_and(|a| a.double_sided) {
+                    Some(BackMaterial::Shared(true))
+                } else if let Some(name) = attr.and_then(|a| a.back_material.as_deref()) {
+                    let (color, material_rgba) = paint(name);
+                    Some(BackMaterial::Paint {
+                        color,
+                        material_rgba,
+                        texture: None,
+                        uv: Default::default(),
+                    })
+                } else {
+                    (front.is_none() && item.material.is_some())
+                        .then_some(BackMaterial::Shared(true))
+                };
+                let mut corners = tri.vertices.map(|i| points[i]);
+                if item.mirrored {
+                    corners.swap(1, 2);
+                }
+                let source_face = u16::try_from(tri.face).ok().filter(|_| independent);
+                scene.triangles.push(Triangle {
+                    native_face: true,
+                    pick_key: super::rotation::PickKey::new(slot, index),
+                    source_face,
+                    region: source_face.filter(|_| {
+                        (isolated && !mesh.profile && writable)
+                            || pullable.binary_search(&tri.face).is_ok()
+                    }),
+                    points: corners,
+                    object: selectable.then(|| item.root.into()),
+                    color,
+                    material_rgba,
+                    back,
+                    ..Default::default()
+                });
+            }
+            let outline_only = scene.triangles.len() == first_triangle;
+            if isolated && !outline_only {
+                scene.face_outlines.push(super::FaceOutline {
+                    object: item.root.into(),
+                    loops: mesh
+                        .face_loops(0)
+                        .map(|ring| ring.iter().map(|&i| points[i]).collect())
+                        .collect(),
+                });
+            }
+            for (edge, vertices) in mesh.edges().iter().enumerate() {
+                let attr = edges
+                    .binary_search_by_key(&edge, |e| e.edge)
+                    .ok()
+                    .map(|i| &edges[i]);
+                if mesh.hidden(edge) || !visible(attr.and_then(|a| a.layer.as_deref())) {
+                    continue;
+                }
+                let material_color = attr.and_then(|a| a.material.as_deref()).map(|name| {
+                    let [r, g, b, _] = paint(name).0;
+                    [r, g, b]
+                });
+                scene.edges.push(Edge {
+                    pick_key: super::rotation::PickKey::new(slot, edge),
+                    source_edge: u16::try_from(edge).ok().filter(|_| independent),
+                    points: vertices.map(|i| points[i]),
+                    object: selectable.then(|| item.root.into()),
+                    select_owner: outline_only,
+                    locked_owner: (!selectable).then(|| item.root.into()),
+                    material_color,
+                    soft: mesh.soft(edge),
+                    ..Default::default()
+                });
+            }
+        }
+        if let Some(style) = drawing.dimension_style {
+            scene.dimension_ink = DimensionInk {
+                font_size: if (6..=28).contains(&style.font_size) {
+                    style.font_size
+                } else {
+                    9
+                },
+                color: style.color,
+            };
+            scene.dimension_ends = match style.ends.as_str() {
+                "tick" => DimensionEnds::Tick,
+                "none" => DimensionEnds::None,
+                _ => DimensionEnds::Arrow,
+            };
+        }
+        for dim in drawing
+            .dimensions
+            .iter()
+            .filter(|d| visible(d.layer.as_deref()))
+        {
+            let (line, metres) = dim.layout();
+            let value = length.format(metres);
+            scene.dimensions.push(Dimension {
+                id: String::new(),
+                editable: false,
+                anchors: dim.anchors.map(|a| a.map(|x| x as f32)),
+                line: line.map(|a| a.map(|x| x as f32)),
+                label: dim
+                    .text
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .map_or_else(|| value.clone(), |s| s.replace("<>", &value)),
+            });
+        }
+        scene
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::BoundaryPick;
+    use super::*;
+    use crate::native::{Job, Projects};
+    use serde_json::json;
+
+    // Exercise the actual egui event path, including more than one pointer
+    // transition in a redraw. Only the matching up can submit a drag.
+    fn opening_motion(
+        owners: usize,
+        selected_count: usize,
+        copy: bool,
+        sequence: &[&[(f32, Option<bool>)]],
+    ) -> Vec<super::super::ViewportResponse> {
+        opening_motion_on(
+            opening_scene(4),
+            owners,
+            selected_count,
+            copy,
+            1.65,
+            sequence,
+        )
+    }
+
+    fn opening_motion_on(
+        mut scene: RenderScene,
+        owners: usize,
+        selected_count: usize,
+        copy: bool,
+        z: f32,
+        sequence: &[&[(f32, Option<bool>)]],
+    ) -> Vec<super::super::ViewportResponse> {
+        use super::super::{CubeFace, Pos2, Rect, Vec2, Vec3, Viewport, ViewportTool};
+        use eframe::egui::{self, Event, Modifiers, PointerButton};
+        let id = scene.groups[0].clone();
+        if owners == 2 {
+            let other = String::from("twin");
+            scene.groups.push(other.clone());
+            scene
+                .edge_controls
+                .insert(other.clone(), scene.edge_controls[&id].clone());
+            scene
+                .edges
+                .extend(scene.edges.clone().into_iter().map(|mut e| {
+                    e.object = Some(other.clone());
+                    e
+                }));
+            scene
+                .triangles
+                .extend(scene.triangles.clone().into_iter().map(|mut t| {
+                    t.object = Some(other.clone());
+                    t
+                }));
+        }
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100., 900.));
+        let selected = scene.groups[..selected_count].to_vec();
+        let mut viewport = Viewport::empty_in(1, canvas);
+        viewport.set_scene(scene);
+        viewport.camera.look_at(CubeFace::Front);
+        let frame = viewport.camera.frame(canvas, viewport.geometry.bounds);
+        let mut preview = None;
+        let ctx = egui::Context::default();
+        let mut step = |input: &[(f32, Option<bool>)]| {
+            let mut answer = None;
+            let mut events = Vec::new();
+            for &(x, action) in input {
+                let pos = frame.screen(canvas, Vec3::new(x, 0., z)).unwrap();
+                assert!(canvas.contains(pos));
+                events.push(Event::PointerMoved(pos));
+                if let Some(pressed) = action {
+                    events.push(Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: PointerButton::Primary,
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+            }
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(canvas),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new())
+                        .show(ctx, |ui| {
+                            answer = Some(viewport.show_pane(
+                                ui,
+                                &selected,
+                                ViewportTool::Move(None),
+                                true,
+                                true,
+                                &mut preview,
+                                copy,
+                            ));
+                        });
+                },
+            );
+            answer.unwrap()
+        };
+        step(&[]);
+        sequence.iter().map(|events| step(events)).collect()
+    }
+
+    #[test]
+    fn opening_rim_cannot_start_an_object_move_on_ambiguous_hits() {
+        let sequence: &[&[_]] = &[&[(2.6, None)], &[(2.6, Some(true)), (2.9, Some(false))]];
+        for select in [0, 1] {
+            let result = opening_motion(1, select, false, sequence);
+            assert!(result[1].transform_released);
+            let Some(BoundaryPick::Edge(_, grip)) = &result[1].boundary_pick else {
+                panic!("no rim")
+            };
+            assert_eq!(grip.edge, 13);
+            assert!((grip.distance(result[1].point.unwrap().position.into()) - 0.3).abs() < 1e-4);
+            let duplicate = opening_motion(2, select, false, sequence);
+            assert!(
+                duplicate[1].drag_anchor.is_none(),
+                "ambiguous rim became a whole-object drag"
+            );
+            assert!(matches!(
+                duplicate[1].boundary_pick,
+                Some(BoundaryPick::Blocked)
+            ));
+            assert!(!duplicate[1].clicked);
+            let clicks = opening_motion(
+                2,
+                select,
+                false,
+                &[&[(2.6, None)], &[(2.6, Some(true)), (2.6, Some(false))]],
+            );
+            assert!(!clicks[1].clicked);
+            assert!(matches!(
+                clicks[1].boundary_pick,
+                Some(BoundaryPick::Blocked)
+            ));
+        }
+        for (owners, selected, copy) in [(1, 1, true), (2, 2, false)] {
+            let moves = opening_motion(owners, selected, copy, sequence);
+            assert!(moves[1].clicked && moves[1].transform_released);
+            assert!(moves[1].boundary_pick.is_none() && moves[1].drag_anchor.is_some());
+        }
+    }
+
+    #[test]
+    fn a_shared_window_corner_never_starts_a_placement_drag() {
+        let sequence: &[&[_]] = &[&[(2.6, None)], &[(2.6, Some(true)), (2.9, Some(false))]];
+        for z in [0.9, 2.4] {
+            let motion = opening_motion_on(opening_scene(4), 1, 1, false, z, sequence);
+            assert!(
+                motion[1].drag_anchor.is_none() && !motion[1].clicked,
+                "corner at {z}"
+            );
+            assert!(matches!(
+                motion[1].boundary_pick,
+                Some(BoundaryPick::Blocked)
+            ));
+            let copy = opening_motion_on(opening_scene(4), 1, 1, true, z, sequence);
+            assert!(copy[1].drag_anchor.is_some() && copy[1].clicked);
+        }
+    }
+
+    #[test]
+    fn opening_drag_on_a_split_or_hidden_rim_keeps_the_placement_fixed() {
+        for split in [false, true] {
+            let data: serde_json::Value =
+                serde_json::from_str(include_str!("../../../examples/model/free-window.json"))
+                    .unwrap();
+            let mut steps = data["steps"].as_array().unwrap()[..4].to_vec();
+            if split {
+                let outer = steps[2]["edit"]["face"].clone();
+                steps[2]["edit"] = json!({"kind":"inset_loop","face":outer,"points":[
+                    [1400,0,900],[2600,0,900],[2600,0,1200],[2600,0,2400],[1400,0,2400]
+                ]});
+            } else {
+                steps.push(json!({"op":"edit_topology","target":{"ref":"block"},"edit":{"kind":"set_attributes","attributes":{"faces":[{"face":2,"hidden":true}]}}}));
+            }
+            let sequence: &[&[_]] = &[&[(2.6, None)], &[(2.6, Some(true)), (2.9, Some(false))]];
+            let scene = view(json!(steps));
+            assert!(
+                !scene.edge_controls[&scene.groups[0]]
+                    .blocked_edges
+                    .is_empty()
+            );
+            let response = opening_motion_on(scene, 1, 1, false, 1.65, sequence);
+            assert!(
+                response[1].drag_anchor.is_none() && !response[1].clicked,
+                "split={split}"
+            );
+            assert!(matches!(
+                response[1].boundary_pick,
+                Some(BoundaryPick::Blocked)
+            ));
+        }
+    }
+
+    #[test]
+    fn opening_rim_never_pairs_a_press_with_an_earlier_release() {
+        let frames = opening_motion(
+            1,
+            1,
+            false,
+            &[
+                &[(2.2, None)],
+                &[(2.2, Some(true))],
+                &[(2.2, Some(false)), (2.6, Some(true))],
+                &[(2.9, Some(false)), (2.0, None)],
+            ],
+        );
+        assert!(
+            !frames[2].transform_released && frames[2].boundary_pick.is_none(),
+            "second press was paired with the first release"
+        );
+        let complete = &frames[3];
+        assert!(complete.transform_released);
+        let Some(BoundaryPick::Edge(_, grip)) = &complete.boundary_pick else {
+            panic!("no rim")
+        };
+        assert!((grip.distance(complete.point.unwrap().position.into()) - 0.3).abs() < 1e-4);
+        let clicks = opening_motion(
+            1,
+            1,
+            false,
+            &[
+                &[(2.6, None)],
+                &[
+                    (2.6, Some(true)),
+                    (2.6, Some(false)),
+                    (2.9, Some(true)),
+                    (2.9, Some(false)),
+                ],
+            ],
+        );
+        assert!(!clicks[1].transform_released, "two clicks became a drag");
+    }
+
+    fn scale_motion(
+        scene: RenderScene,
+        side: super::super::CubeFace,
+        height: f32,
+        press: [f32; 3],
+        release: [f32; 3],
+        restart: Option<[f32; 3]>,
+    ) -> super::super::ViewportResponse {
+        use super::super::{Pos2, Rect, Vec2, Vec3, Viewport, ViewportTool};
+        use eframe::egui::{self, Event, Modifiers, PointerButton};
+
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100., 900.));
+        let selected = scene.groups.clone();
+        let mut viewport = Viewport::empty_in(1, canvas);
+        viewport.set_scene(scene);
+        viewport.fit();
+        viewport.camera.look_at(side);
+        viewport.camera.keep_height(height);
+        let frame = viewport.camera.frame(canvas, viewport.geometry.bounds);
+        let at = |p| frame.screen(canvas, Vec3::from_array(p)).unwrap();
+        let (a, b) = (at(press), at(release));
+        assert!(canvas.contains(a) && canvas.contains(b), "{a:?} {b:?}");
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        let ctx = egui::Context::default();
+        let mut step = |events| {
+            let mut answer = None;
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(canvas),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new())
+                        .show(ctx, |ui| {
+                            answer = Some(viewport.show_selection(
+                                ui,
+                                &selected,
+                                ViewportTool::Scale {
+                                    grip: None,
+                                    about_center: false,
+                                    uniform: false,
+                                },
+                            ));
+                        });
+                },
+            );
+            answer.unwrap()
+        };
+        step(vec![]);
+        step(vec![Event::PointerMoved(a)]);
+        if let Some(next) = restart {
+            step(vec![button(a, true)]);
+            step(vec![
+                Event::PointerMoved(b),
+                button(b, false),
+                button(at(next), true),
+            ])
+        } else {
+            step(vec![
+                button(a, true),
+                Event::PointerMoved(b),
+                button(b, false),
+            ])
+        }
+    }
+
+    #[test]
+    fn scale_axis_grip_wins_over_projected_depth_on_principal_views() {
+        use super::super::CubeFace;
+        for (side, start, end, axis) in [
+            (CubeFace::Top, [4., 1., 0.5], [3., 1., 0.5], 0),
+            (CubeFace::Front, [4., 1., 0.5], [3., 1., 0.5], 0),
+            (CubeFace::Right, [2., 2., 0.5], [2., 1.5, 0.5], 1),
+        ] {
+            let scene = || view(json!([{"op":"box","size":[4000,2000,1000]}]));
+            let click = scale_motion(scene(), side, 5., start, start, None);
+            let mut mask = [0; 3];
+            mask[axis] = 1;
+            assert_eq!(click.scale_grip.unwrap().direction, mask);
+            assert!(click.clicked && click.scale_factor.is_none());
+            let drag = scale_motion(scene(), side, 5., start, end, None);
+            assert!(drag.clicked && drag.transform_released);
+            let values = drag.scale_factor.unwrap();
+            for (i, value) in values.into_iter().enumerate() {
+                assert!((value - if i == axis { 0.75 } else { 1. }).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn scale_finishes_the_active_grip_before_a_second_press_in_the_same_frame() {
+        let scene = view(json!([{"op":"rectangle","size":[4000,2000]}]));
+        let reply = scale_motion(
+            scene,
+            super::super::CubeFace::Top,
+            5.,
+            [4., 1., 0.],
+            [3., 1., 0.],
+            Some([0., 1., 0.]),
+        );
+        assert!(reply.clicked && reply.transform_released);
+        assert_eq!(reply.scale_grip.unwrap().direction, [1, 0, 0]);
+        let [x, y, z] = reply.scale_factor.unwrap();
+        assert!((x - 0.75).abs() < 1e-5 && y == 1. && z == 1.);
+    }
+
+    #[test]
+    fn scale_drag_uses_the_local_span_at_a_distant_placement() {
+        let scene = view(json!([{"op":"rectangle","size":[2.5,40],"origin":[1000000,0,0]}]));
+        let reply = scale_motion(
+            scene,
+            super::super::CubeFace::Top,
+            0.32,
+            [1000.0025, 0.02, 0.],
+            [1000.125, 0.02, 0.],
+            None,
+        );
+        assert!(reply.clicked && reply.transform_released);
+        let [x, y, z] = reply.scale_factor.unwrap();
+        // 125 mm from the anchor, within one displayed pixel at this zoom.
+        assert!(
+            (x * 2.5 - 125.).abs() < 0.36 && y == 1. && z == 1.,
+            "{x} {y} {z}"
+        );
+    }
+
+    fn distant_dial(drag: bool) -> super::super::ViewportResponse {
+        use super::super::{CubeFace, Pos2, Rect, Vec2, Vec3, Viewport, ViewportTool};
+        use eframe::egui::{self, Event, Modifiers, PointerButton};
+        let scene = view(json!([{"op":"build_mesh","origin":[1000000,0,0],
+            "mesh":{"points":[[0,0,0],[10,10,0],[0,0,10]],"faces":[[[0,1,2]]]}}]));
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100., 900.));
+        let selected = scene.groups.clone();
+        let mut viewport = Viewport::empty_in(1, canvas);
+        viewport.set_scene(scene);
+        viewport.fit();
+        viewport.camera.look_at(CubeFace::Front);
+        viewport.camera.keep_height(0.025);
+        let frame = viewport.camera.frame(canvas, viewport.geometry.bounds);
+        let at = |x, y, z| frame.screen(canvas, Vec3::new(x, y, z)).unwrap();
+        let (a, b) = if drag {
+            (at(1000., 0., 0.), at(1000.01, 0.01, 0.))
+        } else {
+            let p = at(1000.003, 0.003, 0.003);
+            (p, p)
+        };
+        assert!(canvas.contains(a) && canvas.contains(b), "{a:?} {b:?}");
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        let ctx = egui::Context::default();
+        let mut preview = None;
+        let mut step = |events| {
+            let mut answer = None;
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(canvas),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new())
+                        .show(ctx, |ui| {
+                            answer = Some(viewport.show_pane(
+                                ui,
+                                &selected,
+                                ViewportTool::Rotate {
+                                    center: None,
+                                    arm: None,
+                                },
+                                true,
+                                true,
+                                &mut preview,
+                                false,
+                            ));
+                        });
+                },
+            );
+            answer.unwrap()
+        };
+        step(vec![]);
+        step(vec![Event::PointerMoved(a)]);
+        let reply = step(vec![
+            button(a, true),
+            Event::PointerMoved(b),
+            button(b, false),
+        ]);
+        assert!(reply.clicked && !reply.transform_released);
+        reply
+    }
+
+    #[test]
+    fn distant_dial_drag_uses_both_original_endpoints() {
+        let reply = distant_dial(true);
+        let anchor = reply.anchor.unwrap();
+        assert_eq!(anchor.position, [1000., 0., 0.]);
+        assert!((anchor.normal[0] - anchor.normal[1]).abs() < 1e-12);
+        let [x, y, z] = reply.point.unwrap().normal;
+        assert!(
+            x > 0.7 && (x - y).abs() < 1e-6 && z.abs() < 1e-6,
+            "{x} {y} {z}"
+        );
+    }
+
+    #[test]
+    fn distant_dial_surface_uses_local_face_normal() {
+        let reply = distant_dial(false);
+        let anchor = reply.anchor.unwrap();
+        assert!((anchor.position[0] - anchor.position[1] - 1000.).abs() < 1e-12);
+        assert!((anchor.normal[0] + anchor.normal[1]).abs() < 1e-12);
+        let [x, y, z] = reply.point.unwrap().normal;
+        assert!(
+            x > 0.7 && (x + y).abs() < 1e-6 && z.abs() < 1e-6,
+            "{x} {y} {z}"
+        );
+    }
+
+    #[test]
+    fn distant_dial_mirrored_instance_uses_its_visible_face_without_edit_access() {
+        use super::super::{Geometry, Ray, Vec3};
+        let scene = view(json!([
+            {"op":"build_mesh","as":"guide",
+             "mesh":{"points":[[0,0,0],[10,10,0],[0,0,10]],"faces":[[[0,1,2]]]}},
+            {"op":"make_component","target":{"ref":"guide"}},
+            {"op":"instance","as":"other","target":{"ref":"guide"},"origin":[1000000,0,0]},
+            {"op":"mirror","axis":"x","target":{"ref":"other"}}
+        ]));
+        assert_eq!(scene.triangles.len(), 2);
+        assert!(scene.triangles.iter().all(|t| t.source_face.is_none()));
+        assert!(scene.edges.iter().all(|e| e.source_edge.is_none()));
+        let id = scene.groups[1].clone();
+        let geometry = Geometry::new(scene);
+        let ray = Ray {
+            origin: Vec3::new(999.997, -1., 0.003),
+            direction: Vec3::Y,
+            limit: 2.,
+        };
+        assert!(geometry.surface(Ray { limit: 0.9, ..ray }).is_none());
+        let hit = geometry.surface(ray).unwrap();
+        assert_eq!(hit.object, Some(id.as_str()));
+        assert!(hit.region.is_none());
+        let anchor = geometry.resolve_pick(hit);
+        let [x, y, z] = anchor.normal;
+        assert!(x < -0.7 && (x - y).abs() < 1e-12 && z == 0., "{x} {y} {z}");
+        assert!((anchor.position[0] + anchor.position[1] - 1000.).abs() < 1e-12);
+    }
+
+    fn opening_scene(n: usize) -> RenderScene {
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../examples/model/free-window.json")).unwrap();
+        view(json!(data["steps"].as_array().unwrap()[..n]))
+    }
+
+    fn view(steps: serde_json::Value) -> RenderScene {
+        view_with_probe(steps).0
+    }
+
+    fn view_with_probe(
+        steps: serde_json::Value,
+    ) -> (
+        RenderScene,
+        impl Fn(&str, usize) -> crate::native::PullProbe,
+    ) {
+        let host = Projects::default();
+        let doc = host.run(Job::New).unwrap();
+        let request = serde_json::from_value(json!({
+            "version":1,"action":"apply","unit":"mm","base":doc.revision,"steps":steps
+        }))
+        .unwrap();
+        let reply = host
+            .run(Job::Command {
+                session: doc.session,
+                request,
+            })
+            .unwrap();
+        let session = reply.session;
+        let revision = reply.revision.unwrap();
+        (reply.mesh.unwrap(), move |id, face| {
+            host.pull_probe(&session, &revision, id, face).unwrap()
+        })
+    }
+
+    #[test]
+    fn painted_soft_seam_stays_a_model_edge_and_hidden_edges_stay_out() {
+        let scene = view(json!([
+            {"op":"define_material","name":"Red","rgb":[255,0,0]},
+            {"op":"build_mesh","mesh":{"points":[[0,0,0],[1200,0,0],[1200,1200,0],[0,1200,0]],
+                "edges":[[0,1],[1,2],[2,3],[3,0],[0,2]],"faces":[[[0,1,2]],[[0,2,3]]],
+                "soft":[4],"hidden":[3]},
+             "attributes":{"edges":[{"edge":0,"material":"Red"},{"edge":3,"material":"Red"},
+                {"edge":4,"material":"Red"}]}}
+        ]));
+        assert_eq!(scene.triangles.len(), 2);
+        assert_eq!(scene.edges.len(), 4);
+        assert!(scene.edges[3].soft);
+        let geometry = super::super::Geometry::new(scene);
+        assert_eq!(geometry.technical_lines.len(), 0);
+        assert_eq!(geometry.edges.len(), 4);
+    }
+
+    #[test]
+    fn precise_paints_reach_front_back_swatches_and_edges_without_quantizing_the_file() {
+        let host = Projects::default();
+        let doc = host.run(Job::New).unwrap();
+        let request = serde_json::from_value(json!({
+            "version":1,"action":"apply","unit":"mm","base":doc.revision,
+            "steps":[
+                {"op":"define_material","name":"A","rgb":[255,0,0]},
+                {"op":"define_material","name":"B","rgb":[0,0,255]},
+                {"op":"build_mesh","mesh":{"points":[[0,0,0],[100,0,0],[0,100,0]],
+                    "edges":[[0,1],[1,2],[2,0]],"faces":[[[0,1,2]]]},
+                 "attributes":{"edges":[{"edge":0,"material":"A"}],
+                    "faces":[{"face":0,"material":"A","back_material":"B"}]}}
+            ]
+        }))
+        .unwrap();
+        let sheet = host
+            .run(Job::Command {
+                session: doc.session,
+                request,
+            })
+            .unwrap();
+        assert_eq!(sheet.mesh.unwrap().triangles[0].material_rgba, None);
+        let base = host
+            .save(&sheet.session, sheet.revision.as_deref().unwrap(), None)
+            .unwrap();
+        let enriched = String::from_utf8(base)
+            .unwrap()
+            .replace(r#""color":[1.0,0.0,0.0]"#, r#""color":[0.3,0.5,0.7]"#)
+            .replace(r#""color":[0.0,0.0,1.0]"#, r#""color":[0.4,0.31,0.99]"#);
+        let opened = host
+            .run(Job::Open {
+                name: "精确色.fm".into(),
+                bytes: enriched.clone().into_bytes(),
+            })
+            .unwrap();
+        let view = opened.mesh.unwrap();
+        let front = &view.triangles[0];
+        assert_eq!(front.color, [76, 128, 178, 255]);
+        assert_eq!(front.color, opened.materials[0].color);
+        assert_eq!(front.material_rgba, Some([0.3, 0.5, 0.7, 1.0]));
+        assert_eq!(view.edges[0].material_color, Some([76, 128, 178]));
+        assert!(matches!(
+            &front.back,
+            Some(BackMaterial::Paint {
+                color: [102, 79, 252, 255],
+                material_rgba: Some([0.4, 0.31, 0.99, 1.0]),
+                ..
+            })
+        ));
+        let saved = host
+            .save(&opened.session, opened.revision.as_deref().unwrap(), None)
+            .unwrap();
+        assert_eq!(saved, enriched.as_bytes());
+    }
+
+    #[test]
+    fn opening_interior_pick_uses_original_face_and_refuses_ambiguous_geometry() {
+        use super::super::{
+            Camera, CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3, ViewportTool,
+        };
+        let scene = opening_scene(2);
+        let id = scene.groups[0].clone();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100., 900.));
+        let mut camera = Camera::default();
+        camera.look_at(CubeFace::Front);
+        let pick = |scene| {
+            let geometry = Geometry::new(scene);
+            let frame = camera.frame(rect, geometry.bounds);
+            let cursor = CursorProjection {
+                frame,
+                rect,
+                pointer: frame.screen(rect, Vec3::new(1.4, 0., 0.9)).unwrap(),
+            };
+            let sample = geometry
+                .construction(cursor, ViewportTool::Rectangle(None))
+                .unwrap();
+            geometry.rectangle_target(cursor, sample)
+        };
+        assert!(
+            matches!(pick(scene), PartitionTarget::Face { id: owner, face: 2, support }
+            if owner == id && support == [0.,-1.,0.])
+        );
+        for variant in 0..3 {
+            let mut twin = opening_scene(2);
+            let other =
+                [Some("other".to_owned()), None, Some(twin.groups[0].clone())][variant].clone();
+            twin.triangles
+                .extend(twin.triangles.clone().into_iter().map(|mut tri| {
+                    tri.object = other.clone();
+                    tri.source_face = Some(77);
+                    tri
+                }));
+            assert_eq!(pick(twin), PartitionTarget::Blocked);
+        }
+        let mut locked = opening_scene(2);
+        for t in &mut locked.triangles {
+            t.object = None;
+            t.source_face = None;
+        }
+        assert_eq!(pick(locked), PartitionTarget::Blocked);
+    }
+
+    fn direct_pick(
+        steps: serde_json::Value,
+        point: [f32; 3],
+        height: f32,
+        pixels: f32,
+    ) -> Option<BoundaryPick> {
+        use super::super::{Camera, CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3};
+        let geometry = Geometry::new(view(steps));
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1600., 1100.));
+        let mut camera = Camera::default();
+        camera.look_at(CubeFace::Top);
+        camera.target = Vec3::from(point);
+        camera.target.z = 0.;
+        camera.keep_height(height);
+        let frame = camera.frame(rect, geometry.bounds);
+        let cursor = CursorProjection {
+            frame,
+            rect,
+            pointer: frame.screen(rect, Vec3::from(point)).unwrap() + Vec2::new(pixels, 0.),
+        };
+        let hit = geometry.linked_hit(cursor, Default::default())?;
+        geometry.linked_pick(cursor, &[], hit)
+    }
+
+    #[test]
+    fn linked_view_interior_pick_on_a_short_wire_moves_both_ends() {
+        let seed = json!([{"op":"linework","points":[[0,0,0],[1000,0,0]]}]);
+        for height in [8., 1100. / 12.] {
+            for (point, kind) in [([0.5, 0., 0.], "edge"), ([0., 0., 0.], "vertex")] {
+                let Some(BoundaryPick::Linked(_, g)) = direct_pick(seed.clone(), point, height, 0.)
+                else {
+                    panic!("pick {point:?}, {height}")
+                };
+                assert_eq!(g.kind, kind, "{point:?} at {height}");
+                assert_eq!(g.segments[0].1, [true, kind == "edge"]);
+            }
+        }
+    }
+
+    #[test]
+    fn linked_view_coincident_wire_is_ambiguous_at_the_snap_not_only_under_the_pointer() {
+        let line = json!({"op":"linework","points":[[1000,0,0],[2000,0,0]]});
+        for offset in [0., 2., -2.] {
+            let pick = direct_pick(json!([line, line]), [1.5, 0., 0.], 5., offset);
+            assert!(pick.is_none(), "{offset} px {pick:?}");
+        }
+    }
+
+    #[test]
+    fn linked_view_nearer_long_edge_wins_over_midpoint_at_an_acute_junction() {
+        for reverse in [false, true] {
+            for separate in [true, false] {
+                let ends = if reverse {
+                    [[10000, 0, 0], [940, 342, 0]]
+                } else {
+                    [[940, 342, 0], [10000, 0, 0]]
+                };
+                let seed = if separate {
+                    json!([{"op":"linework","points":[[0,0,0],ends[0]]},
+                        {"op":"linework","points":[[0,0,0],ends[1]]}])
+                } else {
+                    json!([{"op":"linework","points":[ends[0],[0,0,0],ends[1]]}])
+                };
+                let Some(BoundaryPick::Linked(_, g)) =
+                    direct_pick(seed, [0.5, 0., 0.], 1100. / 12., 0.)
+                else {
+                    panic!("missed long edge, reverse {reverse}, separate {separate}")
+                };
+                assert_eq!(g.kind, "edge");
+                let (ends, _) = g
+                    .segments
+                    .iter()
+                    .find(|(_, flags)| *flags == [true; 2])
+                    .unwrap();
+                assert!(ends.iter().any(|p| p[0] == 10.), "picked {ends:?}");
+            }
+        }
+    }
+
+    fn grid_pick(
+        steps: serde_json::Value,
+        point: [f32; 3],
+        height: f32,
+        selected: bool,
+    ) -> Option<BoundaryPick> {
+        use super::super::{Camera, CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3};
+        let scene = view(steps);
+        let id = scene.groups[0].clone();
+        let geometry = Geometry::new(scene);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1600., 1100.));
+        let mut camera = Camera::default();
+        camera.look_at(CubeFace::Top);
+        camera.target = Vec3::new(2.5, 2., 0.);
+        camera.keep_height(height);
+        let frame = camera.frame(rect, geometry.bounds);
+        let cursor = CursorProjection {
+            frame,
+            rect,
+            pointer: frame.screen(rect, Vec3::from_array(point)).unwrap(),
+        };
+        geometry.boundary_pick(
+            cursor,
+            if selected {
+                std::slice::from_ref(&id)
+            } else {
+                &[]
+            },
+        )
+    }
+    fn grid() -> serde_json::Value {
+        let mut data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../examples/model/inclined-grid.json"))
+                .unwrap();
+        data["steps"].take()
+    }
+
+    #[test]
+    fn a_divider_grip_tracks_the_line_and_short_spans_do_not_drag_the_owner() {
+        use super::super::Vec3;
+        for selected in [false, true] {
+            // The short middle span covers 15 pixels. Both endpoints are
+            // in snap range even at the exact center of the edge.
+            for height in [6., 1100. / 15.] {
+                for y in [0.5, 1.5, 3.] {
+                    let point = [2.5, y, y / 2.];
+                    let Some(BoundaryPick::Edge(_, grip)) =
+                        grid_pick(grid(), point, height, selected)
+                    else {
+                        panic!("lost divider at {point:?} height={height} selected={selected}")
+                    };
+                    assert!(grip.divider());
+                    assert_eq!(grip.outward, Vec3::X);
+                    assert!(
+                        (grip.distance(Vec3::from_array(point) + Vec3::X * 0.35) - 0.35).abs()
+                            < 1e-5
+                    );
+                    let mut ends = grip.line.moved(0.35);
+                    ends.sort_by(|a, b| a.y.total_cmp(&b.y));
+                    assert_eq!(ends, [Vec3::new(2.85, 0., 0.), Vec3::new(2.85, 4., 2.)]);
+                    let mut locked = grid();
+                    locked.as_array_mut().unwrap().push(json!({"op":"edit_topology","target":{"ref":"grid"},
+                        "edit":{"kind":"set_attributes","attributes":{"faces":[{"face":8,"hidden":true}]}}}));
+                    assert!(matches!(
+                        grid_pick(locked, point, height, selected),
+                        Some(BoundaryPick::Blocked)
+                    ));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_shared_crossing_does_not_choose_one_of_the_two_dividers_or_drag_the_object() {
+        for selected in [false, true] {
+            assert!(matches!(
+                grid_pick(grid(), [2.5, 1., 0.5], 6., selected),
+                Some(BoundaryPick::Blocked)
+            ));
+        }
+    }
+    #[test]
+    fn a_submillimeter_cover_in_the_same_mesh_cannot_expose_a_divider_from_far_away() {
+        let mut steps = grid();
+        let m = &mut steps[0]["mesh"];
+        for p in m["points"].as_array_mut().unwrap() {
+            p[2] = json!(0);
+        }
+        let at = [2.5, 1.5, 0.];
+        assert!(matches!(
+            grid_pick(steps.clone(), at, 40., true),
+            Some(BoundaryPick::Edge(_, _))
+        ));
+        let m = &mut steps[0]["mesh"];
+        m["points"].as_array_mut().unwrap().extend([
+            json!([2000, 1100, 0.5]),
+            json!([3000, 1100, 0.5]),
+            json!([3000, 1900, 0.5]),
+            json!([2000, 1900, 0.5]),
+        ]);
+        m["faces"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!([[16, 17, 18, 19]]));
+        for selected in [false, true] {
+            assert!(!matches!(
+                grid_pick(steps.clone(), at, 40., selected),
+                Some(BoundaryPick::Edge(_, _))
+            ));
+        }
+    }
+
+    #[test]
+    fn a_nearer_face_on_the_same_wall_cannot_expose_a_recessed_grip() {
+        use super::super::{Camera, CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3};
+        for (depth, allowed) in [(0.0005, true), (-0.0005, false)] {
+            let mut scene = opening_scene(4);
+            let id = scene.groups[0].clone();
+            // A separate part of this mesh projects over the right jamb.
+            let surface = |y| Triangle {
+                object: Some(id.clone()),
+                native_face: true,
+                source_face: Some(99),
+                points: [[2., y, 0.9], [3.2, y, 0.9], [2.6, y, 2.2]],
+                ..Default::default()
+            };
+            scene.triangles.push(surface(depth));
+            let g = Geometry::new(scene);
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1600., 1100.));
+            let mut camera = Camera::default();
+            camera.look_at(CubeFace::Front);
+            camera.keep_height(40.);
+            let frame = camera.frame(rect, g.bounds);
+            let cursor = CursorProjection {
+                rect,
+                frame,
+                pointer: frame.screen(rect, Vec3::new(2.6, 0., 1.5)).unwrap(),
+            };
+            assert_eq!(
+                matches!(
+                    g.boundary_pick(cursor, std::slice::from_ref(&id)),
+                    Some(BoundaryPick::Edge(..))
+                ),
+                allowed
+            );
+        }
+    }
+
+    #[test]
+    fn opening_pick_matches_the_visible_skin_and_the_selected_hole() {
+        use super::super::{
+            BoundaryPick, Camera, CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3,
+        };
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../examples/model/two-windows.json")).unwrap();
+        let scene = view(json!(data["steps"].as_array().unwrap()[..7]));
+        let id = scene.groups[0].clone();
+        let openings = &scene.edge_controls[&id];
+        assert_eq!(openings.moves.len(), 8);
+        assert!(!scene.partitions.contains_key(&id));
+        let geometry = Geometry::new(scene);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1600., 1100.));
+        let mut camera = Camera::default();
+        let mut edges = std::collections::BTreeSet::new();
+        for (side, y) in [(CubeFace::Front, 0.), (CubeFace::Back, 0.2)] {
+            camera.look_at(side);
+            let frame = camera.frame(rect, geometry.bounds);
+            for (x, direction) in [(0.2, -1.), (1., 1.), (1.4, -1.), (2.9, 1.)] {
+                let point = Vec3::new(x, y, 1.47);
+                let cursor = CursorProjection {
+                    frame,
+                    rect,
+                    pointer: frame.screen(rect, point).unwrap(),
+                };
+                let Some(BoundaryPick::Edge(owner, grip)) = geometry.boundary_pick(cursor, &[])
+                else {
+                    panic!("no rim at {point:?}");
+                };
+                assert_eq!(owner, id);
+                assert!(edges.insert(grip.edge), "reused edge at {point:?}");
+                assert_eq!(grip.outward, Vec3::X * direction);
+                assert!(Vec3::from_array(grip.anchor.position).distance(point) < 0.00005);
+                assert!(
+                    [
+                        grip.line.points,
+                        match grip.kind {
+                            super::super::BoundaryKind::Opening(other) => other.points,
+                            _ => panic!("expected an opening"),
+                        }
+                    ]
+                    .iter()
+                    .flatten()
+                    .all(|p| (p.x - x).abs() < 0.00005)
+                );
+                assert!(
+                    geometry
+                        .boundary_pick(cursor, &["not-this-block".into()])
+                        .is_none()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn opening_preview_pairs_the_four_original_endpoints_on_an_incline() {
+        use super::super::{
+            BoundaryPick, Camera, CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3,
+        };
+        use formo_core::model::{Access, Document};
+        let mut body: serde_json::Value =
+            serde_json::from_str(include_str!("../../../examples/model/sloped-through.json"))
+                .unwrap();
+        let mut doc = Document::default();
+        body["base"] = json!(doc.status().revision);
+        body["action"] = json!("preview");
+        let query = |doc: &mut Document, body: &serde_json::Value| {
+            let reply = doc.execute_json(Access::OWNER, body.to_string().as_bytes());
+            assert!(reply.error.is_none(), "{:?}", reply.error);
+            json!(reply.results.last().unwrap())
+        };
+        let panel = query(&mut doc, &body)["items"][0]["face"].clone();
+        let steps = body["steps"].as_array_mut().unwrap();
+        steps.push(
+            json!({"op":"edit_topology","target":{"ref":"panel"},"edit":{
+                "kind":"pull_face","face":panel,"distance":-223.606798
+            }}),
+        );
+        steps.push(json!({"op":"read_meshes","targets":[{"ref":"panel"}]}));
+        let mut raw = query(&mut doc, &body)["definitions"][0].clone();
+        for p in raw["points"].as_array_mut().unwrap() {
+            for v in p.as_array_mut().unwrap() {
+                *v = json!(v.as_f64().unwrap() * 1000.);
+            }
+        }
+        for reverse in [false, true] {
+            if reverse {
+                let upper: Vec<_> = raw["points"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| (p[1].as_f64().unwrap() - 400.).abs() < 0.05)
+                    .collect();
+                for e in raw["edges"].as_array_mut().unwrap() {
+                    if e.as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|i| upper[i.as_u64().unwrap() as usize])
+                    {
+                        e.as_array_mut().unwrap().reverse();
+                    }
+                }
+            }
+            let scene = view(json!([{"op":"build_mesh","mesh":raw}]));
+            let geometry = Geometry::new(scene);
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1300., 1000.));
+            let mut camera = Camera::default();
+            for (side, y, z) in [(CubeFace::Top, 0.4, 0.45), (CubeFace::Bottom, 0.5, 0.25)] {
+                camera.look_at(side);
+                let frame = camera.frame(rect, geometry.bounds);
+                let cursor = CursorProjection {
+                    frame,
+                    rect,
+                    pointer: frame.screen(rect, Vec3::new(1.05, y, z)).unwrap(),
+                };
+                let Some(BoundaryPick::Edge(_, grip)) = geometry.boundary_pick(cursor, &[]) else {
+                    panic!("no opening rim on {side:?}")
+                };
+                assert!(grip.outward.distance(Vec3::new(0., -2., -1.).normalize()) < 1e-6);
+                let super::super::BoundaryKind::Opening(back) = grip.kind else {
+                    panic!("expected an opening")
+                };
+                let moved = [grip.line, back].map(|l| l.moved(0.17 * 1.25_f32.sqrt()));
+                for k in 0..2 {
+                    assert!((moved[0][k].x - moved[1][k].x).abs() < 1e-6);
+                    assert!((moved[0][k].distance(moved[1][k]) - 0.1 * 5_f32.sqrt()).abs() < 1e-6);
+                    for p in [moved[0][k], moved[1][k]] {
+                        let x = if p.x < 1. { 0.45 } else { 1.88 };
+                        assert!(
+                            p.distance(Vec3::new(x, 0.23, 0.365))
+                                .min(p.distance(Vec3::new(x, 0.33, 0.165)))
+                                < 1e-6
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn closed_shell_partitions_use_real_coplanar_neighbors_and_definition_layers() {
+        let mut points = Vec::new();
+        let mut faces = Vec::new();
+        for (base, z) in [(0usize, 600), (16, 0)] {
+            for i in 0..16 {
+                let x = i % 4;
+                let y = i / 4;
+                points.push([1000 * x, 1000 * y, z]);
+                if x < 3 && y < 3 {
+                    let a = i + base;
+                    let mut ring = [a, a + 1, a + 5, a + 4];
+                    if base != 0 {
+                        ring.reverse();
+                    }
+                    faces.push([ring]);
+                }
+            }
+        }
+        for [a, b] in [0, 1, 2, 3, 7, 11, 15, 14, 13, 12, 8, 4, 0]
+            .windows(2)
+            .map(|w| [w[0], w[1]])
+        {
+            faces.push([[b, a, a + 16, b + 16]]);
+        }
+        let build = json!({"op":"build_mesh","as":"grid","mesh":{"points":points,"edges":[[5,6]],"faces":faces}});
+        let raised = json!({"op":"edit_topology","target":{"ref":"grid"},"edit":{"kind":"pull_face","face":4,"distance":100}});
+        for steps in [vec![build.clone()], vec![build.clone(), raised]] {
+            let scene = view(json!(steps));
+            assert_eq!(scene.partitions[&scene.groups[0]].len(), 2);
+            for tri in &scene.triangles {
+                let f = tri.source_face.unwrap();
+                assert_eq!(tri.region, [4, 13].contains(&f).then_some(f));
+            }
+        }
+        for state in [json!({"locked":true}), json!({"visible":false})] {
+            let mut lock = json!({"op":"set_layer_state","name":"seam"});
+            lock.as_object_mut()
+                .unwrap()
+                .extend(state.as_object().unwrap().clone());
+            let scene = view(json!([build,{"op":"define_layer","name":"seam"},
+                {"op":"edit_topology","target":{"ref":"grid"},
+                 "edit":{"kind":"set_attributes","attributes":{"edges":[{"edge":0,"layer":"seam"}]}}},
+                lock]));
+            assert!(scene.triangles.iter().all(|t| t.region.is_none()));
+            assert!(scene.partitions.is_empty());
+            assert!(scene.triangles.iter().any(|t| t.source_face == Some(4)));
+        }
+    }
+
+    #[test]
+    fn do_not_offer_a_pull_against_a_hidden_support_or_wall() {
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../examples/model/inclined-grid.json"))
+                .unwrap();
+        let edit = |edit: serde_json::Value| json!({"op":"edit_topology","target":{"ref":"grid"},"edit":edit});
+        for (lift, hidden, allowed) in [(false, 5, false), (true, 10, false), (true, 0, true)] {
+            let mut steps = data["steps"].as_array().unwrap().clone();
+            if lift {
+                steps.push(edit(json!({"kind":"pull_face","face":4,"distance":250})));
+            }
+            steps.push(edit(json!({"kind":"set_attributes","attributes":{"faces":[{"face":hidden,"hidden":true}]}})));
+            let scene = view(json!(steps));
+            let centers: Vec<_> = scene
+                .triangles
+                .iter()
+                .filter(|t| t.source_face == Some(4))
+                .collect();
+            assert!(!centers.is_empty());
+            assert!(centers.iter().all(|t| t.region.is_some() == allowed));
+        }
+    }
+
+    #[test]
+    fn pull_hints_follow_both_seams_and_caps_but_never_their_walls() {
+        use super::super::Geometry;
+        let mut steps = vec![json!({"op":"rectangle","as":"sheet","size":[4000,3000]})];
+        for x in [1000, 3000] {
+            steps.push(json!({"op":"edit_topology","target":{"ref":"sheet"},
+                "edit":{"kind":"inset_loop","face":0,"points":[[x-500,500,0],[x+500,500,0],[x,1500,0]]}}));
+        }
+        for count in 0..=2 {
+            let scene = view(json!(steps));
+            let id = scene.groups[0].clone();
+            let geometry = Geometry::new(scene);
+            // Initially the outside face can rise around both openings.
+            // After either lift only the two independent caps can move.
+            let available: &[u16] = if count == 0 { &[0, 1, 2] } else { &[1, 2] };
+            for tri in &geometry.triangles {
+                let face = tri.source_face.unwrap();
+                assert_eq!(tri.region, available.contains(&face).then_some(face));
+            }
+            for i in 0..=2 {
+                assert_eq!(
+                    geometry.face_boundaries(&id, Some(i)).is_some(),
+                    available.contains(&i)
+                );
+            }
+            if count < 2 {
+                steps.push(json!({"op":"edit_topology","target":{"ref":"sheet"},
+                    "edit":{"kind":"pull_face","face":count+1,"distance":250}}));
+            }
+        }
+    }
+
+    #[test]
+    fn push_pull_needs_one_visible_editable_profile_in_either_order() {
+        use super::super::{
+            CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3, Viewport, ViewportTool,
+        };
+        let mut viewport = Viewport::empty(0);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000., 1000.));
+        viewport.camera.look_at(CubeFace::Top);
+        viewport.camera.target = Vec3::new(2., 2., 0.);
+        for reversed in [false, true] {
+            for z in [0., 0.5, -0.5] {
+                let mut steps = [
+                    json!({"op":"rectangle","size":[4000,4000]}),
+                    json!({"op":"rectangle","origin":[0,0,z],"size":[1000,1000]}),
+                ];
+                if reversed {
+                    steps.reverse();
+                }
+                let g = Geometry::new(view(json!(steps)));
+                assert_eq!(g.face_outlines.len(), 2);
+                let frame = viewport.camera.frame(rect, g.bounds);
+                let at = |x| CursorProjection {
+                    frame,
+                    rect,
+                    pointer: frame.screen(rect, Vec3::new(x, 0.5, 0.)).unwrap(),
+                };
+                let target = |x| {
+                    g.construction(at(x), ViewportTool::Extrude { face: None })
+                        .and_then(|hit| hit.object)
+                };
+                assert!(g.offset_reference(at(2.)).is_some());
+                assert_eq!(g.offset_reference(at(0.25)).is_some(), z != 0.);
+                let isolated = target(2.).unwrap();
+                let overlap = target(0.25);
+                if z == 0. {
+                    assert!(overlap.is_none(), "unresolved overlap picked {overlap:?}");
+                } else {
+                    assert_eq!(overlap.unwrap() == isolated, z < 0.);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stroke_points_and_panel_picks_respect_visibility_and_the_original_face() {
+        use super::super::{
+            CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3, Viewport, ViewportTool,
+        };
+        let sheet = json!({"op":"rectangle","as":"sheet","size":[4000,4000]});
+        let inset = json!({"op":"edit_topology","target":{"ref":"sheet"},
+            "edit":{"kind":"inset_loop","face":0,"points":[[1000,1000,0],[3000,1000,0],[3000,3000,0],[1000,3000,0]]}});
+        let mut viewport = Viewport::empty(0);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000., 1000.));
+        viewport.last_rect = rect;
+        viewport.camera.look_at(CubeFace::Top);
+        viewport.camera.target = Vec3::new(2., 2., 0.);
+        for (cover, z) in [(false, 0), (true, 0), (true, 200)] {
+            let mut steps = vec![sheet.clone(), inset.clone()];
+            if cover {
+                steps.push(json!({"op":"rectangle","origin":[1650,1650,z],"size":[700,700]}));
+            }
+            let scene = view(json!(steps));
+            let id = scene.groups[0].clone();
+            viewport.geometry = std::sync::Arc::new(Geometry::new(scene));
+            let g = &viewport.geometry;
+            let frame = viewport.camera.frame(rect, g.bounds);
+            assert!(!viewport.visible_stroke_point(&id, 0, [2., 2., 0.]));
+            assert!(!viewport.visible_stroke_point(&id, 1, [2., 1., 0.]));
+            assert!(viewport.visible_stroke_point(&id, 1, [2., 1.4, 0.]));
+            assert!(viewport.visible_stroke_point(&id, 0, [0.5, 1.4, 0.]));
+            assert_eq!(viewport.visible_stroke_point(&id, 1, [2., 2., 0.]), !cover);
+            for (y, visible) in [(1., false), (1.4, true), (2., !cover)] {
+                let p = Vec3::new(2., y, 0.);
+                let cursor = CursorProjection {
+                    frame,
+                    rect,
+                    pointer: frame.screen(rect, p).unwrap(),
+                };
+                let hit = g
+                    .construction(cursor, ViewportTool::Extrude { face: None })
+                    .unwrap();
+                assert_eq!(
+                    matches!(g.rectangle_target(cursor,hit),
+                    PartitionTarget::Face{id:ref owner,face:1,..} if owner==&id),
+                    visible
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn opening_recess_center_remains_pickable_on_the_display_diagonal() {
+        use super::super::{
+            Camera, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3, ViewportTool,
+        };
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../examples/model/window-niche.json"))
+                .unwrap();
+        let mut steps = data["steps"].as_array().unwrap()[..6].to_vec();
+        steps.push(json!({"op":"edit_topology","target":{"ref":"block"},
+            "edit":{"kind":"pull_face","face":10,"distance":20}}));
+        let mut occluder = view(json!(steps));
+        for tri in &mut occluder.triangles {
+            if tri.source_face == Some(10) {
+                tri.source_face = None;
+                tri.region = None;
+                tri.object = None;
+            } else if tri.source_face == Some(3) {
+                tri.region = Some(3);
+            }
+        }
+        let covered = Geometry::new(occluder);
+        let scene = view(json!(steps));
+        let id = scene.groups[0].clone();
+        let geometry = Geometry::new(scene);
+        let camera = Camera {
+            target: geometry.bounds.center(),
+            ..Default::default()
+        };
+        for width in 840..1350 {
+            let rect = Rect::from_min_size(
+                Pos2::new(112., 141.),
+                Vec2::new(width as f32, (width as f32) * 0.7),
+            );
+            let frame = camera.frame(rect, geometry.bounds);
+            let center = Vec3::new(0.6, 0.06, 1.65);
+            let cursor = CursorProjection {
+                frame,
+                rect,
+                pointer: frame.screen(rect, center).unwrap(),
+            };
+            let hit = geometry
+                .construction(cursor, ViewportTool::Extrude { face: None })
+                .expect("panel center");
+            assert_eq!(
+                hit.region,
+                Some(10),
+                "width {width} hit {:?}",
+                hit.point.position
+            );
+            assert!(
+                matches!(geometry.rectangle_target(cursor, hit),
+                PartitionTarget::Face { id: owner, face: 10, .. } if owner == id),
+                "width {width}"
+            );
+            let hole = frame.screen(rect, Vec3::new(2., 0., 1.65)).unwrap();
+            assert!(geometry.surface(frame.ray(rect, hole)).is_none());
+            let front = covered.surface(cursor.ray()).expect("front occluder");
+            assert!(
+                front.object.is_none() && front.region.is_none(),
+                "through locked face at width {width}"
+            );
+            assert_eq!(
+                covered.rectangle_target(cursor, front),
+                PartitionTarget::Blocked
+            );
+        }
+    }
+
+    #[test]
+    fn opening_near_miss_cannot_expand_a_face_or_reach_beyond_the_clip_plane() {
+        use super::super::{Ray, Vec3};
+        let tri = Triangle {
+            native_face: true,
+            source_face: Some(2),
+            ..Default::default()
+        };
+        let vertices = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let pick = |x, limit| {
+            Ray {
+                origin: Vec3::new(x, 0.5, 1.),
+                direction: Vec3::NEG_Z,
+                limit,
+            }
+            .face_distance(&tri, vertices, 0.)
+        };
+        assert_eq!(pick(0.5, 2.), Some(1.));
+        assert_eq!(pick(0.49999, 0.99999), None);
+        assert_eq!(pick(0.50001, 2.), None);
+        assert_eq!(pick(-0.00001, 2.), None);
+        assert_eq!(pick(f32::from_bits(0.5_f32.to_bits() + 1), 2.), None);
+    }
+
+    #[test]
+    fn opening_a_large_authored_mesh_keeps_the_actual_panel_index() {
+        use super::super::{
+            Camera, CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3, ViewportTool,
+        };
+        for expected in [255, 256, 258] {
+            let mut points = vec![
+                [0, 0, 0],
+                [4000, 0, 0],
+                [4000, 0, 3000],
+                [0, 0, 3000],
+                [0, 200, 0],
+                [4000, 200, 0],
+                [4000, 200, 3000],
+                [0, 200, 3000],
+            ];
+            let mut faces = vec![
+                vec![vec![0, 1, 2, 3]],
+                vec![vec![5, 4, 7, 6]],
+                vec![vec![1, 0, 4, 5]],
+                vec![vec![1, 5, 6, 2]],
+                vec![vec![3, 2, 6, 7]],
+                vec![vec![3, 7, 4, 0]],
+            ];
+            while faces.len() < expected {
+                let i = points.len();
+                let x = 4100 + (i as i32 % 30) * 13;
+                let z = (i as i32 / 30) * 40;
+                points.extend([[x, 0, z], [x + 10, 0, z], [x, 0, z + 10]]);
+                faces.push(vec![vec![i, i + 1, i + 2]]);
+            }
+            let scene = view(json!([
+                {"op":"build_mesh","as":"block","mesh":{"points":points,"edges":[[0,1]],"faces":faces}},
+                {"op":"edit_topology","target":{"ref":"block"},"edit":{"kind":"inset_rectangle","face":0,
+                "corners":[[1000,0,900],[2200,0,2400]]}}
+            ]));
+            let id = scene.groups[0].clone();
+            let geometry = Geometry::new(scene);
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100., 900.));
+            let mut camera = Camera::default();
+            camera.look_at(CubeFace::Front);
+            let frame = camera.frame(rect, geometry.bounds);
+            let cursor = CursorProjection {
+                frame,
+                rect,
+                pointer: frame.screen(rect, Vec3::new(1.5, 0., 1.5)).unwrap(),
+            };
+            let hit = geometry
+                .construction(cursor, ViewportTool::Extrude { face: None })
+                .unwrap();
+            assert!(matches!(geometry.rectangle_target(cursor, hit),
+                PartitionTarget::Face { id: owner, face, .. } if owner == id && face == expected));
+            assert_eq!(hit.region.map(usize::from), Some(expected));
+            assert_eq!(
+                geometry.face_boundaries(&id, hit.region).unwrap()[0].len(),
+                4
+            );
+        }
+    }
+
+    #[test]
+    fn opening_click_on_a_subdivision_uses_the_same_face_on_both_sides() {
+        use super::super::{
+            Camera, CubeFace, CursorProjection, Geometry, Inference, Pos2, Rect, Vec2, Vec3,
+            ViewportTool,
+        };
+        let scene = || {
+            view(json!([
+                {"op":"build_mesh","mesh":{"points":[[0,0,0],[1200,0,0],[4000,0,0],[4000,0,3000],[0,0,3000],[1200,200,0]],
+                    "edges":[[1,5],[1,2],[1,0]],"faces":[[[0,1,2,3,4]]]}}
+            ]))
+        };
+        let click = |data, x: f32| {
+            let geometry = Geometry::new(data);
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100., 900.));
+            let mut camera = Camera::default();
+            camera.look_at(CubeFace::Front);
+            let frame = camera.frame(rect, geometry.bounds);
+            let cursor = CursorProjection {
+                frame,
+                rect,
+                pointer: frame.screen(rect, Vec3::new(x, 0., 0.)).unwrap(),
+            };
+            let hit = geometry
+                .construction(cursor, ViewportTool::Rectangle(None))
+                .unwrap();
+            assert!(
+                matches!(hit.inference, Some(Inference::Endpoint)),
+                "endpoint {x}: {:?}",
+                hit.point
+            );
+            geometry.rectangle_target(cursor, hit)
+        };
+        for reversed in [false, true] {
+            let mut data = scene();
+            if reversed {
+                data.edges.reverse();
+            }
+            let r = click(data, 1.2);
+            assert!(
+                matches!(r, PartitionTarget::Border{owner:Some((_,0)),inward,..} if inward==Vec3::Z),
+                "{r:?}"
+            );
+        }
+        assert_eq!(click(scene(), 0.), PartitionTarget::Free);
+        let mut covered = scene();
+        let mut mask = covered.triangles[0].clone();
+        mask.source_face = Some(10);
+        mask.points = [
+            [0., -0.00015, -0.5],
+            [2.4, -0.00015, -0.5],
+            [1.2, -0.00015, 1.],
+        ];
+        covered.triangles.push(mask);
+        let hidden = click(covered, 1.2);
+        let mut corner = scene();
+        let mut diagonal = corner.edges[0].clone();
+        diagonal.points = [[0., 0., 0.], [4., 0., 3.]];
+        corner.edges.push(diagonal);
+        let fan = click(corner, 0.);
+        let mut coincident = Vec::new();
+        for locked in [true, false] {
+            for reversed in [true, false] {
+                let mut scene = scene();
+                let mut line = scene.edges[0].clone();
+                line.points = [[1.2, 0., 0.], [1.2, 0.2, 0.3]];
+                line.object = (!locked).then(|| "other".into());
+                line.locked_owner = locked.then(|| "other".into());
+                scene.edges.push(line);
+                if reversed {
+                    scene.edges.reverse();
+                    for e in &mut scene.edges {
+                        e.points.reverse();
+                    }
+                }
+                coincident.push(click(scene, 1.2));
+            }
+        }
+        assert!(
+            hidden == PartitionTarget::Blocked
+                && fan == PartitionTarget::Free
+                && coincident.iter().all(|v| *v == PartitionTarget::Blocked),
+            "hidden={hidden:?}, corner={fan:?}, other={coincident:?}"
+        );
+
+        let mut other = scene();
+        let mut line = other
+            .edges
+            .iter()
+            .find(|e| e.points.iter().all(|p| p[1] == 0. && p[2] == 0.))
+            .unwrap()
+            .clone();
+        line.object = Some("other".into());
+        other.edges.push(line);
+        assert_eq!(click(other, 1.2), PartitionTarget::Blocked);
+    }
+
+    #[test]
+    fn opening_rectangle_from_a_visible_border_can_divide_the_same_face() {
+        use super::super::{
+            Camera, CubeFace, CursorProjection, Geometry, Inference, Pos2, Rect, Vec2, Vec3,
+            ViewportTool,
+        };
+        let scene = opening_scene(2);
+        let id = scene.groups[0].clone();
+        let geometry = Geometry::new(scene);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100., 900.));
+        let mut camera = Camera::default();
+        camera.look_at(CubeFace::Front);
+        let frame = camera.frame(rect, geometry.bounds);
+        let cursor = CursorProjection {
+            frame,
+            rect,
+            pointer: frame.screen(rect, Vec3::new(1.4, 0., 0.)).unwrap(),
+        };
+        let hit = geometry
+            .construction(cursor, ViewportTool::Rectangle(None))
+            .unwrap();
+        assert!(matches!(hit.inference, Some(Inference::Edge)));
+        let picked = geometry.rectangle_target(cursor, hit);
+        assert!(
+            matches!(picked, PartitionTarget::Border{owner:Some((ref picked,2)),inward,..} if *picked==id && inward==Vec3::Z),
+            "{picked:?} {:?}",
+            hit.point
+        );
+    }
+
+    #[test]
+    fn opening_border_order_is_independent_of_loose_edges_and_large_world_offsets() {
+        use super::super::{
+            Camera, CubeFace, CursorProjection, Geometry, Inference, Pos2, Rect, Vec2, Vec3,
+            ViewportTool,
+        };
+        let pick = |scene, x, z| {
+            let geometry = Geometry::new(scene);
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1100., 900.));
+            let mut camera = Camera::default();
+            camera.look_at(CubeFace::Front);
+            let frame = camera.frame(rect, geometry.bounds);
+            let cursor = CursorProjection {
+                frame,
+                rect,
+                pointer: frame.screen(rect, Vec3::new(x, 0., z)).unwrap(),
+            };
+            let hit = geometry
+                .construction(cursor, ViewportTool::Rectangle(None))
+                .unwrap();
+            assert!(
+                matches!(hit.inference, Some(Inference::Edge | Inference::Midpoint)),
+                "expected border, got {:?}",
+                hit.point
+            );
+            geometry.rectangle_target(cursor, hit)
+        };
+        for at in [0, 4096] {
+            let mut scene = opening_scene(2);
+            for t in &mut scene.triangles {
+                for p in &mut t.points {
+                    p[2] += at as f32;
+                }
+            }
+            for e in &mut scene.edges {
+                for p in &mut e.points {
+                    p[2] += at as f32;
+                }
+            }
+            let hit = pick(scene, 2., at as f32);
+            assert!(
+                matches!(hit, PartitionTarget::Border { owner: Some(_), .. }),
+                "at {at} got {hit:?}"
+            );
+        }
+        for locked in [false, true] {
+            for first in [false, true] {
+                let mut scene = opening_scene(2);
+                let mut extra = scene
+                    .edges
+                    .iter()
+                    .find(|e| e.points.iter().all(|p| p[1] == 0. && p[2] == 0.))
+                    .unwrap()
+                    .clone();
+                extra.object = (!locked).then(|| "loose".to_string());
+                extra.locked_owner = locked.then(|| "loose".to_string());
+                let i = if first { 0 } else { scene.edges.len() };
+                scene.edges.insert(i, extra);
+                assert_eq!(pick(scene, 1.4, 0.), PartitionTarget::Blocked);
+            }
+        }
+        let mut locked = opening_scene(2);
+        for e in &mut locked.edges {
+            e.locked_owner = e.object.take();
+            e.source_edge = None;
+        }
+        for t in &mut locked.triangles {
+            t.object = None;
+            t.source_face = None;
+        }
+        let reference = pick(locked, 1.4, 0.);
+        assert!(
+            matches!(reference, PartitionTarget::Border { owner: None, .. }),
+            "{reference:?}"
+        );
+    }
+
+    #[test]
+    fn pull_starts_inside_the_original_outline_away_from_both_sides_of_a_seam() {
+        use super::super::Geometry;
+        for slope in [0, 1500] {
+            let z = slope / 6;
+            let scene = view(json!([
+                {"op":"build_mesh","as":"sheet","mesh":{
+                    "points":[[0,0,0],[4000,0,0],[4000,3000,slope],[0,3000,slope]],
+                    "faces":[[[0,1,2,3]]]}},
+                {"op":"edit_topology","target":{"ref":"sheet"},"edit":{"kind":"inset_loop","face":0,
+                    "points":[[500,500,z],[1500,500,z],[1000,1500,3*z]]}}
+            ]));
+            let id = scene.groups[0].clone();
+            let graph = Geometry::new(scene);
+            for dy in [-0.0002, -0.00005, 0.0, 0.00005, 0.0002] {
+                let y: f32 = 0.5 + dy;
+                let p = [1., y, y * slope as f32 / 3000.];
+                let face = u16::from(dy > 0.);
+                assert_eq!(graph.pull_interior(&id, face, p), dy.abs() > 0.0001);
+            }
+        }
+    }
+
+    #[test]
+    fn a_pull_on_another_surface_must_not_snap_to_the_pending_reveal_depth() {
+        use super::super::{
+            Camera, ConstructionPoint, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3,
+        };
+        let mut base: serde_json::Value =
+            serde_json::from_str(include_str!("../../../examples/model/free-window.json")).unwrap();
+        let steps = base["steps"].as_array_mut().unwrap();
+        steps.truncate(3);
+        let initial = opening_scene(3);
+        let side = initial
+            .triangles
+            .iter()
+            .find(|t| t.points.iter().all(|p| p[0] == 4.))
+            .unwrap()
+            .source_face
+            .unwrap();
+        steps.push(json!({"op":"edit_topology","target":{"ref":"block"},
+            "edit":{"kind":"inset_loop","face":side,"points":[[4000,50,1000],[4000,150,1000],[4000,100,1600]]}}));
+        let (scene, probe) = view_with_probe(json!(steps));
+        let id = scene.groups[0].clone();
+        let geometry = Geometry::new(scene);
+        let parts = &geometry.partitions[&id];
+        let (&other, _) = parts.iter().find(|(_, loops)| loops[0].len() == 3).unwrap();
+        let (_, rect) = parts.iter().find(|(_, loops)| loops[0].len() == 4).unwrap();
+        assert_eq!(rect.len(), 1);
+        assert_eq!(
+            geometry.face_boundaries(&id, Some(other as u16)).unwrap()[0].len(),
+            3
+        );
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1600., 1100.));
+        let frame = Camera::default().frame(rect, geometry.bounds);
+        let start = ConstructionPoint {
+            position: [4., 0.1, 1.3],
+            normal: [1., 0., 0.],
+        };
+        // Close enough for the window stop to capture the pointer if it
+        // were incorrectly offered on this unrelated triangular region.
+        let cursor = CursorProjection {
+            frame,
+            rect,
+            pointer: frame.screen(rect, Vec3::new(3.8, 0.1, 1.3)).unwrap(),
+        };
+        let (_, stop) = geometry
+            .extrusion_height(
+                cursor,
+                super::super::PullPreview {
+                    object: &id,
+                    region: Some(other as u16),
+                    start,
+                    stop: probe(&id, other).stop,
+                    levels: &[],
+                },
+                Default::default(),
+            )
+            .unwrap();
+        assert!(
+            !stop.is_some_and(|s| matches!(
+                s.inference,
+                Some(super::super::Inference::Intersection)
+            ) && s.object.is_none()),
+            "borrowed the depth of a different panel"
+        );
+    }
+
+    #[test]
+    fn probe_uses_current_permissions_for_every_existing_reveal() {
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../examples/model/free-window.json")).unwrap();
+        let mut seed = data["steps"].as_array().unwrap()[..4].to_vec();
+        seed[3]["edit"]["distance"] = json!(-120);
+        let (scene, probe) = view_with_probe(json!(seed));
+        let id = &scene.groups[0];
+        let cap = *scene.partitions[id].keys().next().unwrap();
+        let stop = probe(id, cap).stop.unwrap();
+        assert!((stop.depth_m - 0.08).abs() < 1e-6);
+        let restrict = |attributes: serde_json::Value| {
+            json!({"op":"edit_topology","target":{"ref":"block"},
+            "edit":{"kind":"set_attributes","attributes":attributes}})
+        };
+        for restrictions in [
+            vec![restrict(json!({"faces":[{"face":8,"hidden":true}]}))],
+            vec![
+                json!({"op":"define_layer","name":"Rim"}),
+                restrict(json!({"edges":[{"edge":13,"layer":"Rim"}]})),
+                json!({"op":"set_layer_state","name":"Rim","locked":true}),
+            ],
+        ] {
+            let mut steps = seed.clone();
+            steps.extend(restrictions);
+            let (scene, probe) = view_with_probe(json!(steps));
+            let id = &scene.groups[0];
+            assert!(probe(id, cap).stop.is_none());
+        }
+    }
+
+    #[test]
+    fn pull_level_follows_a_visible_original_face_on_an_axial_view() {
+        use super::super::{
+            Camera, CubeFace, CursorProjection, Geometry, Pos2, PullPreview, Rect, Vec2, Vec3,
+            ViewportTool,
+        };
+        let steps = json!([
+            {"op":"build_mesh","as":"pair","mesh":{
+                "points":[[0,0,0],[1000,0,0],[2000,0,0],[0,1000,0],[1000,1000,0],[2000,1000,0]],
+                "faces":[[[0,1,4,3]],[[1,2,5,4]]]}},
+            {"op":"edit_topology","target":{"ref":"pair"},"edit":{"kind":"pull_face","face":0,"distance":250}},
+            {"op":"edit_topology","target":{"ref":"pair"},"edit":{"kind":"pull_face","face":1,"distance":450}}
+        ]);
+        let (scene, probe) = view_with_probe(steps.clone());
+        let id = scene.groups[0].clone();
+        let g = Geometry::new(scene);
+        let mut camera = Camera {
+            target: g.bounds.center(),
+            orthographic: true,
+            ..Default::default()
+        };
+        camera.look_at(CubeFace::Top);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200., 800.));
+        let frame = camera.frame(rect, g.bounds);
+        let cursor = |x, z| CursorProjection {
+            rect,
+            frame,
+            pointer: frame.screen(rect, Vec3::new(x, 0.5, z)).unwrap(),
+        };
+        for (a, b) in [
+            (cursor(0.5, 0.25), cursor(1.5, 0.45)),
+            (cursor(1.5, 0.45), cursor(0.5, 0.25)),
+        ] {
+            let start = g
+                .construction(a, ViewportTool::Extrude { face: None })
+                .unwrap();
+            let hint = probe(&id, usize::from(start.region.unwrap()));
+            let [level] = hint.levels.as_slice() else {
+                panic!("missing match")
+            };
+            let pick = PullPreview {
+                object: &id,
+                region: start.region,
+                start: start.point,
+                stop: hint.stop,
+                levels: &hint.levels,
+            };
+            let (height, hit) = g.extrusion_height(b, pick, Default::default()).unwrap();
+            assert_eq!(height, level.distance_m);
+            assert_eq!(
+                hit.unwrap().source.face.unwrap().source_face,
+                Some(level.face as u16)
+            );
+            assert!((height - if a.pointer.x < b.pointer.x { 0.2 } else { -0.2 }).abs() < 1e-7);
+            assert!(g.extrusion_height(a, pick, Default::default()).is_none());
+            assert!(
+                g.extrusion_height(
+                    b,
+                    PullPreview {
+                        levels: &[],
+                        ..pick
+                    },
+                    Default::default()
+                )
+                .is_none()
+            );
+
+            // Another surface at the same depth consumes the cursor.
+            let mut twin = view(steps.clone());
+            // The fixture creates a new document. Use its actual occurrence.
+            let twin_id = twin.groups[0].clone();
+            let copies = twin
+                .triangles
+                .iter()
+                .filter(|t| t.source_face == Some(level.face as u16))
+                .cloned()
+                .map(|mut t| {
+                    t.source_face = Some(97);
+                    t
+                })
+                .collect::<Vec<_>>();
+            twin.triangles.extend(copies);
+            assert!(
+                Geometry::new(twin)
+                    .extrusion_height(
+                        b,
+                        PullPreview {
+                            object: &twin_id,
+                            ..pick
+                        },
+                        Default::default()
+                    )
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn opening_panel_snaps_at_back_only_and_supplies_the_real_border() {
+        use super::super::{
+            Camera, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3, ViewportTool,
+        };
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../examples/model/free-window.json")).unwrap();
+        let (scene, probe) = view_with_probe(json!(data["steps"].as_array().unwrap()[..3]));
+        let id = scene.groups[0].clone();
+        let geometry = Geometry::new(scene);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1600., 1100.));
+        let frame = Camera::default().frame(rect, geometry.bounds);
+        let cursor = |x, y| CursorProjection {
+            frame,
+            rect,
+            pointer: frame.screen(rect, Vec3::new(x, y, 1.5)).unwrap(),
+        };
+        let c = cursor(2., 0.);
+        let tool = ViewportTool::Extrude { face: None };
+        let hit = geometry.construction(c, tool).unwrap();
+        assert_eq!(hit.region, Some(6));
+        assert_eq!(
+            geometry.face_boundaries(&id, hit.region).unwrap()[0].len(),
+            4
+        );
+        assert_eq!(
+            geometry
+                .construction(cursor(0.75, 0.), tool)
+                .unwrap()
+                .region,
+            None
+        );
+        let pick = super::super::PullPreview {
+            object: &id,
+            region: hit.region,
+            start: hit.point,
+            stop: probe(&id, usize::from(hit.region.unwrap())).stop,
+            levels: &[],
+        };
+        let (distance, reference) = geometry
+            .extrusion_height(cursor(2., 0.2), pick, Default::default())
+            .unwrap();
+        assert!((distance + 0.2).abs() < 1e-7);
+        assert!((reference.unwrap().point.position[1] - 0.2).abs() < 1e-5);
+        let (at_start, _) = geometry
+            .extrusion_height(c, pick, Default::default())
+            .unwrap();
+        assert!(at_start.abs() < 0.00005);
+    }
+
+    fn common_visible_cut(
+        scene: RenderScene,
+        camera: super::super::Camera,
+        a: super::super::Vec3,
+        b: super::super::Vec3,
+        offset: f32,
+    ) -> bool {
+        use super::super::{CursorProjection, Geometry, Pos2, Rect, Vec2, ViewportTool};
+        let id = scene.groups[0].clone();
+        let g = Geometry::new(scene);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 900.));
+        let frame = camera.frame(rect, g.bounds);
+        let pick = |p, start: Option<super::super::ConstructionPoint>, dy| {
+            let mut pointer = frame.screen(rect, p)?;
+            pointer.y += dy;
+            let cursor = CursorProjection {
+                frame,
+                rect,
+                pointer,
+            };
+            let hit = g.construction(
+                cursor,
+                ViewportTool::Line {
+                    start,
+                    close: None,
+                    outline: &[],
+                    divide: start.is_some(),
+                },
+            )?;
+            let bound = g.cut_feature(
+                cursor,
+                hit,
+                std::slice::from_ref(&id),
+                false,
+                start.map(|a| a.position),
+            )?;
+            Some((hit.point, bound.visible))
+        };
+        let Some((start, first)) = pick(a, None, offset) else {
+            return false;
+        };
+        let Some((end, second)) = pick(b, Some(start), 0.) else {
+            return false;
+        };
+        let at = |v: super::super::ConstructionPoint, p| {
+            super::super::Vec3::from_array(v.position).distance(p) < 0.00005
+        };
+        at(start, a) && at(end, b) && !first.is_disjoint(&second)
+    }
+
+    #[test]
+    fn a_vertex_only_touch_is_not_a_traversed_face() {
+        use super::super::{Camera, CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3};
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../examples/model/inclined-grid.json"))
+                .unwrap();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200., 860.));
+        for parallel in [true, false] {
+            let mut camera = Camera::default();
+            camera.look_at(CubeFace::Top);
+            camera.orthographic = parallel;
+            camera.target = Vec3::new(2.5, 2., 1.);
+            let mut seed = fixture["steps"].clone();
+            for cover in [false, true] {
+                if cover {
+                    seed.as_array_mut()
+                        .unwrap()
+                        .push(json!({"op":"rectangle","size":[600,600],
+                    "origin":[2200,1700,1800]}));
+                }
+                let scene = view(seed.clone());
+                let id = scene.groups[0].clone();
+                let g = Geometry::new(scene);
+                let frame = camera.frame(rect, g.bounds);
+                let cursor = CursorProjection {
+                    frame,
+                    rect,
+                    pointer: rect.center(),
+                };
+                let [a, b] = [Vec3::ZERO, Vec3::new(5., 4., 2.)];
+                assert_eq!(
+                    g.stroke_faces(cursor, &id, a, b),
+                    (!cover).then_some(vec![0, 4, 8])
+                );
+                assert_eq!(
+                    g.stroke_faces(cursor, &id, b, a),
+                    (!cover).then_some(vec![8, 4, 0])
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cut_across_requires_visible_contact_on_every_original_seam() {
+        use super::super::{Camera, CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3};
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../examples/model/span-panels.json")).unwrap();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 900.));
+        let mut camera = Camera::default();
+        camera.look_at(CubeFace::Top);
+        camera.orthographic = true;
+        camera.target = Vec3::new(3., 1.5, 0.75);
+        let path = |steps, reverse| {
+            let scene = view(steps);
+            let id = scene.groups[0].clone();
+            let g = Geometry::new(scene);
+            let frame = camera.frame(rect, g.bounds);
+            let cursor = CursorProjection {
+                frame,
+                rect,
+                pointer: rect.center(),
+            };
+            let mut segment = [Vec3::new(0., 1.5, 0.75), Vec3::new(6., 1.5, 0.75)];
+            if reverse {
+                segment.reverse();
+            }
+            g.stroke_faces(cursor, &id, segment[0], segment[1])
+        };
+        let base = &fixture["steps"];
+        assert_eq!(path(base.clone(), false), Some(vec![0, 1, 2]));
+        assert_eq!(path(base.clone(), true), Some(vec![2, 1, 0]));
+        for x in [2000, 4000, 3100, 0, 6000] {
+            let mut masked = base.clone();
+            masked
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"op":"rectangle","size":[50,400],
+                "origin":[x-25,1300,2500]}));
+            assert_eq!(path(masked, false), None, "occluder at {x}");
+        }
+    }
+
+    #[test]
+    fn cut_checks_only_the_part_of_a_segment_over_each_triangle() {
+        use super::super::{Camera, CubeFace, Vec3};
+        let scene = view(json!([{"op":"build_mesh","mesh":{
+            "points":[[0,0,0],[5000,0,0],[5000,4000,0.14],[0,4000,0]],
+            "faces":[[[0,1,2,3]]]}}]));
+        let mut camera = Camera::default();
+        camera.look_at(CubeFace::Top);
+        camera.target = Vec3::new(2.5, 2., 0.);
+        assert!(common_visible_cut(
+            scene,
+            camera,
+            Vec3::new(0., 2., 0.),
+            Vec3::new(5., 2., 0.00007),
+            0.
+        ));
+    }
+
+    #[test]
+    fn cut_never_joins_two_silhouettes_through_an_occluded_bottom() {
+        use super::super::{Camera, Vec3};
+        for pitch in [0.5, -0.5] {
+            let scene = view(json!([{"op":"rectangle","size":[4000,3000],"as":"slab"},
+                {"op":"extrude","target":{"ref":"slab"},"height":2000}]));
+            let camera = Camera {
+                pitch,
+                orthographic: true,
+                target: Vec3::new(2., 1.5, 1.),
+                ..Camera::default()
+            };
+            let bound = common_visible_cut(
+                scene,
+                camera,
+                Vec3::new(2., 0., 0.),
+                Vec3::new(4., 1.5, 0.),
+                1.,
+            );
+            assert_eq!(bound, pitch < 0., "pitch {pitch}");
+        }
+    }
+
+    #[test]
+    fn cut_on_a_slope_does_not_depend_on_the_first_pixels_ground_plane() {
+        use super::super::{Camera, CubeFace, Vec3};
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/data/standalone/sloped-section.json"
+        ))
+        .unwrap();
+        for dy in [-2., 2.] {
+            let mut camera = Camera::default();
+            camera.look_at(CubeFace::Top);
+            camera.target = Vec3::new(2., 1.5, 0.);
+            let scene = view(fixture["steps"].clone());
+            assert!(
+                common_visible_cut(
+                    scene,
+                    camera,
+                    Vec3::new(2., 0., 0.),
+                    Vec3::new(2., 3., 1.5),
+                    dy
+                ),
+                "offset {dy}"
+            );
+        }
+    }
+
+    #[test]
+    fn cut_rejects_ambiguous_parallel_edges_in_either_order() {
+        use super::super::{Camera, CubeFace, Vec3};
+        for flip in [false, true] {
+            let mut scene = view(json!([{"op":"build_mesh","mesh":{
+                "points":[[0,0,0],[4000,0,0],[4000,2000,0],[0,2000,0],[700,0.075,0],[3300,0.075,0]],
+                "edges":[[4,5],[0,1]],"faces":[[[0,1,2,3]]]}}]));
+            if flip {
+                scene.edges.reverse();
+            }
+            let mut camera = Camera::default();
+            camera.look_at(CubeFace::Top);
+            camera.target = Vec3::new(2., 1., 0.);
+            assert!(
+                !common_visible_cut(
+                    scene,
+                    camera,
+                    Vec3::new(2., 0., 0.),
+                    Vec3::new(2., 2., 0.),
+                    0.
+                ),
+                "order {flip}"
+            );
+        }
+    }
+
+    #[test]
+    fn cut_a_visible_slope_at_an_existing_vertex_and_a_shared_eave() {
+        use super::super::{
+            Camera, CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3, ViewportTool,
+        };
+        let steps: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/data/standalone/sloped-section.json"
+        ))
+        .unwrap();
+        for turn in [false, true] {
+            let mut input = steps["steps"].clone();
+            if turn {
+                input[0]["mesh"]["faces"].as_array_mut().unwrap().reverse();
+                for e in input[0]["mesh"]["edges"].as_array_mut().unwrap() {
+                    e.as_array_mut().unwrap().reverse();
+                }
+            }
+            let scene = view(input);
+            let id = scene.groups[0].clone();
+            let geometry = Geometry::new(scene);
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1024., 768.));
+            let mut camera = Camera::default();
+            camera.look_at(CubeFace::Top);
+            let frame = camera.frame(rect, geometry.bounds);
+            for p in [
+                Vec3::ZERO,
+                Vec3::new(2., 0., 0.),
+                Vec3::new(4., 1.5, 0.75),
+                Vec3::new(2., 3., 1.5),
+            ] {
+                let cursor = CursorProjection {
+                    frame,
+                    rect,
+                    pointer: frame.screen(rect, p).unwrap(),
+                };
+                let hit = geometry
+                    .construction(
+                        cursor,
+                        ViewportTool::Line {
+                            outline: &[],
+                            divide: false,
+                            start: None,
+                            close: None,
+                        },
+                    )
+                    .unwrap();
+                let pick =
+                    geometry.cut_feature(cursor, hit, std::slice::from_ref(&id), false, None);
+                assert_eq!(
+                    pick.unwrap().visible,
+                    [usize::from(!turn)].into_iter().collect(),
+                    "slope at {p:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cut_requires_the_outer_loop_and_accepts_axis_crossings_on_it() {
+        use super::super::{
+            Camera, CubeFace, CursorProjection, Geometry, ModelAxis, Pos2, Rect, Vec2, Vec3,
+            ViewportTool,
+        };
+        use formo_api::SnapFeature;
+        let scene = view(json!([{"op":"build_mesh","mesh":{"points":[
+            [0,0,0],[4000,0,0],[4000,3000,0],[0,3000,0],
+            [1000,1000,0],[1000,2000,0],[2000,2000,0],[2000,1000,0]],
+            "faces":[[[0,1,2,3],[4,5,6,7]]]}}]));
+        let id = scene.groups[0].clone();
+        let geometry = Geometry::new(scene);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000., 800.));
+        let mut camera = Camera::default();
+        camera.look_at(CubeFace::Top);
+        let frame = camera.frame(rect, geometry.bounds);
+        let cursor = |x, y| CursorProjection {
+            frame,
+            rect,
+            pointer: frame.screen(rect, Vec3::new(x, y, 0.)).unwrap(),
+        };
+        let line = ViewportTool::Line {
+            outline: &[],
+            divide: false,
+            start: None,
+            close: None,
+        };
+        let selected = std::slice::from_ref(&id);
+        let bottom = cursor(3., 0.);
+        let start = geometry.construction(bottom, line).unwrap();
+        assert_eq!(
+            geometry
+                .cut_feature(bottom, start, selected, false, None)
+                .map(|p| p.kind),
+            Some(SnapFeature::Edge)
+        );
+        assert!(
+            geometry
+                .cut_feature(bottom, start, &[], false, None)
+                .is_none()
+        );
+        assert!(
+            geometry
+                .cut_feature(bottom, start, &[id.clone(), "other".into()], false, None)
+                .is_none()
+        );
+        let hole = cursor(1.5, 1.);
+        let hit = geometry.construction(hole, line).unwrap();
+        assert!(
+            geometry
+                .cut_feature(hole, hit, selected, false, None)
+                .is_none(),
+            "hole accepted as starting boundary"
+        );
+        let top = cursor(3., 3.);
+        let locked = geometry.locked_point(top, start.point, None, ModelAxis::Y);
+        assert!(locked.object.is_none());
+        assert_eq!(
+            geometry
+                .cut_feature(top, locked, selected, true, None)
+                .map(|p| p.kind),
+            Some(SnapFeature::Edge)
+        );
+    }
+
+    #[test]
+    fn cut_rejects_other_owners_and_hidden_or_overlapping_boundaries() {
+        use super::super::{
+            Camera, CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3, ViewportTool,
+        };
+        let floor = json!({"op":"rectangle","size":[4000,3000]});
+        for other in [
+            floor.clone(),
+            json!({"op":"linework","points":[[1000,0,0],[3000,0,0]]}),
+            json!({"op":"rectangle","size":[5000,5000],"origin":[-500,-500,0]}),
+            json!({"op":"rectangle","size":[5000,5000],"origin":[-500,-500,100]}),
+        ] {
+            let scene = view(json!([floor, other]));
+            let id = scene.groups[0].clone();
+            let geometry = Geometry::new(scene);
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000., 800.));
+            let mut camera = Camera::default();
+            camera.look_at(CubeFace::Top);
+            let frame = camera.frame(rect, geometry.bounds);
+            let cursor = CursorProjection {
+                frame,
+                rect,
+                pointer: frame.screen(rect, Vec3::new(2., 0., 0.)).unwrap(),
+            };
+            let hit = geometry
+                .construction(
+                    cursor,
+                    ViewportTool::Line {
+                        outline: &[],
+                        divide: false,
+                        start: None,
+                        close: None,
+                    },
+                )
+                .unwrap();
+            assert!(
+                geometry
+                    .cut_feature(cursor, hit, &[id], false, None)
+                    .is_none(),
+                "occluded or ambiguous hit: {other}"
+            );
+        }
+    }
+
+    #[test]
+    fn offset_picks_one_painted_explicit_face_but_no_loose_edges_or_instances() {
+        use super::super::{Camera, CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3};
+        let points = [[0, 0, 0], [4000, 0, 0], [4000, 3000, 0], [0, 3000, 0]];
+        let panel = json!({"op":"build_mesh","as":"panel","mesh":{"points":points,
+            "faces":[[[0,1,2,3]]]},"attributes":{"faces":[{"face":0,"material":"Brick"}]}});
+        let paint = json!({"op":"define_material","name":"Brick","rgb":[199,102,61]});
+        let scene = view(json!([paint, panel]));
+        let id = scene.groups[0].clone();
+        let geometry = Geometry::new(scene);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000., 800.));
+        let mut camera = Camera::default();
+        camera.look_at(CubeFace::Top);
+        let frame = camera.frame(rect, geometry.bounds);
+        let cursor = CursorProjection {
+            frame,
+            rect,
+            pointer: frame.screen(rect, Vec3::new(2., 0.1, 0.)).unwrap(),
+        };
+        assert_eq!(geometry.offset_reference(cursor).unwrap().0, id);
+        let component =
+            view(json!([paint, panel, {"op":"make_component","target":{"ref":"panel"}}]));
+        assert!(component.face_outlines.is_empty());
+        let loose = view(
+            json!([{"op":"build_mesh","mesh":{"points":points,"edges":[[0,2]],
+            "faces":[[[0,1,2,3]]]}}]),
+        );
+        assert!(loose.face_outlines.is_empty());
+    }
+
+    #[test]
+    fn a_visible_outline_cannot_select_the_face_behind_it() {
+        use super::super::{
+            Camera, CubeFace, CursorProjection, EdgePick, Geometry, Pos2, Rect, Vec2, Vec3,
+        };
+        for (layer_hidden, locked) in [(true, false), (false, false), (true, true)] {
+            let attr = if layer_hidden {
+                json!({"face":0,"layer":"skin"})
+            } else {
+                json!({"face":0,"hidden":true})
+            };
+            let scene = view(json!([
+                {"op":"rectangle","size":[4000,4000],"origin":[-1500,-1500,-500]},
+                {"op":"define_layer","name":"outline"},
+                {"op":"define_layer","name":"skin"},
+                {"op":"activate_layer","name":"outline"},
+                {"op":"build_mesh","mesh":{"points":[[0,0,0],[1000,0,0],[1000,1000,0],[0,1000,0]],
+                    "faces":[[[0,1,2,3]]]},"attributes":{"faces":[attr]}},
+                {"op":"activate_layer","name":"Layer 0"},
+                {"op":"set_layer_state","name":"skin","visible":false},
+                {"op":"set_layer_state","name":"outline","locked":locked}
+            ]));
+            assert_eq!(scene.triangles.len(), 2);
+            let back = scene.groups[0].clone();
+            let outline = scene.groups.get(1).cloned();
+            assert_eq!(outline.is_none(), locked);
+            let geometry = Geometry::new(scene);
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000., 800.));
+            let mut camera = Camera::default();
+            camera.look_at(CubeFace::Top);
+            let frame = camera.frame(rect, geometry.bounds);
+            let cursor = |p| CursorProjection {
+                frame,
+                rect,
+                pointer: frame.screen(rect, p).unwrap(),
+            };
+            let edge = cursor(Vec3::new(0.5, 0., 0.));
+            assert_eq!(geometry.pick(edge.ray()).as_ref(), Some(&back));
+            let hit = geometry.edge_at(edge, EdgePick::Snap(None)).unwrap();
+            assert!(hit.edge.id.is_none());
+            assert_eq!(hit.edge.selection_id(), outline);
+            assert_eq!(geometry.pick_target(Some(edge), Some(edge.ray())), outline);
+            let inside = cursor(Vec3::new(0.5, 0.5, 0.));
+            assert_eq!(
+                geometry.pick_target(Some(inside), Some(inside.ray())),
+                Some(back)
+            );
+        }
+    }
+
+    #[test]
+    fn only_editable_roots_are_selection_targets_and_lines_are_not_loose_edges() {
+        let scene = view(json!([
+            {"op":"define_layer","name":"frozen"},
+            {"op":"activate_layer","name":"frozen"},
+            {"op":"box","size":[1000,2000,3000]},
+            {"op":"activate_layer","name":"Layer 0"},
+            {"op":"set_layer_state","name":"frozen","locked":true},
+            {"op":"linework","points":[[0,0,0],[100,0,0]]}
+        ]));
+        assert_eq!(scene.groups.len(), 1);
+        assert_eq!((scene.triangles.len(), scene.edges.len()), (12, 13));
+        assert!(scene.triangles.iter().all(|t| t.object.is_none()));
+        for edge in &scene.edges[..12] {
+            assert!(
+                edge.selection_id().is_none()
+                    && edge.object.is_none()
+                    && edge.locked_owner.is_some()
+            );
+        }
+        let line = &scene.edges[12];
+        assert_eq!(line.selection_id().as_ref(), scene.groups.first());
+        assert!(line.id.is_none() && line.locked_owner.is_none());
+    }
+
+    #[test]
+    fn untagged_parts_of_closed_groups_follow_the_default_layer() {
+        let scene = view(json!([
+            {"op":"define_layer","name":"shell"},
+            {"op":"activate_layer","name":"shell"},
+            {"op":"box","size":[1000,2000,3000]},
+            {"op":"set_layer_state","name":"Layer 0","visible":false}
+        ]));
+        assert!(scene.edges.is_empty() && scene.triangles.is_empty());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn file_units_control_input_and_dimension_style_controls_annotations() {
+    use crate::native::{Job, Projects};
+    use serde_json::json;
+    let mut file: serde_json::Value =
+        serde_json::from_str(include_str!("../../../examples/model/measured.fm")).unwrap();
+    file["scene"]["units"] = json!({"length":"mm","precision":0,"angle":"grad","decimal":","});
+    let style = &mut file["scene"]["dimension_style"];
+    style["units"] = json!("cm");
+    style["decimals"] = json!(1);
+    style["show_unit"] = json!(false);
+    style["ends"] = json!("tick");
+    style["font_size"] = json!(17);
+    style["color"] = json!([11, 33, 55]);
+    let host = Projects::default();
+    let bytes = serde_json::to_vec(&file).unwrap();
+    let opened = host
+        .run(Job::Open {
+            name: "units.fm".into(),
+            bytes,
+        })
+        .unwrap();
+    assert_eq!(opened.units.parse_native("length", "250"), Some(0.25));
+    assert_eq!(opened.units.parse_native("length", "1,5 m"), Some(1.5));
+    assert_eq!(opened.units.length.format(1.5), "1500 mm");
+    assert!(
+        (opened.units.parse_native("angle", "100").unwrap() - std::f64::consts::FRAC_PI_2).abs()
+            < 1e-12
+    );
+    assert_eq!(
+        opened.units.parse_native("angle", "90deg"),
+        Some(std::f64::consts::FRAC_PI_2)
+    );
+    let scene = opened.mesh.unwrap();
+    assert_eq!(scene.dimensions[0].label, "200,0");
+    assert!(matches!(scene.dimension_ends, DimensionEnds::Tick));
+    assert_eq!(scene.dimension_ink.color, [11, 33, 55]);
+    assert_eq!(scene.dimension_ink.font_size, 17);
+    let saved = host
+        .save(&opened.session, opened.revision.as_deref().unwrap(), None)
+        .unwrap();
+    let new: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    for key in ["units", "dimension_style", "dimensions"] {
+        assert_eq!(new["scene"][key], file["scene"][key]);
+    }
+    file["scene"]["units"]["length"] = json!("unknown");
+    assert!(
+        host.run(Job::Open {
+            name: "unsupported.fm".into(),
+            bytes: serde_json::to_vec(&file).unwrap()
+        })
+        .is_err()
+    );
+}

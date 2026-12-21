@@ -2407,8 +2407,11 @@ def face_count(mesh) -> int:
 def edge_materials(mesh):
     """Independent edge paints, including those of an unbuilt mesh."""
     if type(mesh) is DeferredMesh:
+        from core.lazy_mesh import plan_of
         from formats.igz import _edge_material_map
-        yield from _edge_material_map(mesh.__dict__["_deferred_source"]["meta"]).values()
+        meta = mesh.__dict__["_deferred_source"]["meta"]
+        if meta.get("edge_materials"):
+            yield from _edge_material_map(meta, plan_of(mesh)).values()
     else:
         for edge in mesh.edges:
             if edge.material:

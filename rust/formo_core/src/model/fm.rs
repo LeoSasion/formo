@@ -7,14 +7,24 @@ use formo_api::Layer;
 use serde::{Serialize, Serializer};
 use std::collections::HashMap;
 
+// Older readers store placement columns as f32. Opening an oblique
+// matrix there can silently detach dimension endpoints on a subsequent
+// save. Use the existing version gate only when f64 columns are needed.
+pub(super) const RIGID_FORMAT: u8 = 4;
+
+pub(super) struct Presentation<'a> {
+    pub workbench: Option<&'a super::fm_input::Workbench>,
+    pub view: &'a super::fm_input::FileView,
+}
+
 pub(super) fn snapshot<'a>(
-    id: &'a str,
+    ctx: &'a super::Context,
     tree: &'a super::hierarchy::FileTree<'a>,
     materials: &'a Palette,
     layers: &'a [Layer],
-    active: Option<&'a str>,
+    dimensions: &'a [super::dimensions::Dimension],
     plugin_data: &'a super::data::Records,
-    workbench: Option<&'a super::fm_input::Workbench>,
+    presentation: Presentation<'a>,
 ) -> impl Serialize + 'a {
     #[derive(Serialize)]
     struct File<'a, G, M, P> {
@@ -32,6 +42,8 @@ pub(super) fn snapshot<'a>(
         camera: Option<&'a super::fm_input::Camera>,
         #[serde(skip_serializing_if = "Option::is_none")]
         dimension_style: Option<&'a super::fm_input::DimensionStyle>,
+        #[serde(skip_serializing_if = "<[super::dimensions::Dimension]>::is_empty")]
+        dimensions: &'a [super::dimensions::Dimension],
         edges: [(); 0],
         faces: [(); 0],
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -58,7 +70,7 @@ pub(super) fn snapshot<'a>(
         #[serde(skip_serializing_if = "Option::is_none")]
         visible: Option<bool>,
     }
-    type Placement = (
+    type SignedPlacement = (
         i8,
         i8,
         i8,
@@ -76,6 +88,12 @@ pub(super) fn snapshot<'a>(
         f64,
         i8,
     );
+    #[derive(Serialize)]
+    #[serde(untagged)]
+    enum Placement {
+        Signed(SignedPlacement),
+        Rigid([f64; 16]),
+    }
     #[derive(Serialize)]
     struct Group<'a> {
         #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -98,7 +116,7 @@ pub(super) fn snapshot<'a>(
     }
     #[derive(Serialize)]
     struct PaletteEntry<'a> {
-        color: Option<Point>,
+        color: Point,
         name: &'a str,
     }
     #[derive(Serialize)]
@@ -164,7 +182,13 @@ pub(super) fn snapshot<'a>(
             };
             let pose = entry.pose();
             let [x, y, z] = pose.origin;
-            let [[a, b, c], [d, e, f], [g, h, i]] = pose.orientation.rows();
+            let rows = pose.orientation.rows();
+            let xform = if let Some([[a, b, c], [d, e, f], [g, h, i]]) = rows.signed() {
+                Placement::Signed((a, d, g, 0, b, e, h, 0, c, f, i, 0, x, y, z, 1))
+            } else {
+                let [[a, b, c], [d, e, f], [g, h, i]] = rows.0;
+                Placement::Rigid([a, d, g, 0., b, e, h, 0., c, f, i, 0., x, y, z, 1.])
+            };
             Group {
                 children: entry
                     .children()
@@ -174,7 +198,7 @@ pub(super) fn snapshot<'a>(
                 component: source.is_some(),
                 ext: mesh.and_then(|m| {
                     if m.is_explicit() {
-                        let history = m.history().expect("explicit graph");
+                        let history = m.history().map_or(&[][..], |trail| trail.as_slice());
                         return Some(
                             if !first && !history.is_empty() && !self.tree.repeated_history {
                                 Extension::MeshRef {
@@ -204,7 +228,7 @@ pub(super) fn snapshot<'a>(
                 name: &object.name,
                 proto,
                 uid: &object.id,
-                xform: (a, d, g, 0, b, e, h, 0, c, f, i, 0, x, y, z, 1),
+                xform,
             }
         }
     }
@@ -216,6 +240,7 @@ pub(super) fn snapshot<'a>(
         next: 0,
     };
     let groups = objects.iter().map(move |entry| writer.group(entry));
+    let Presentation { workbench, view } = presentation;
     let plain = workbench.is_some_and(|m| m.plain);
     let include_groups = workbench.is_none() || !objects.is_empty();
     // Preserve workbench rim IDs by definition. For newly forked or added
@@ -253,18 +278,25 @@ pub(super) fn snapshot<'a>(
         });
     File {
         app_version: workbench.map_or(env!("CARGO_PKG_VERSION"), |m| &m.version),
-        igz_format: 1,
+        igz_format: if super::hierarchy::walk(objects)
+            .any(|entry| !entry.pose().orientation.aligned())
+        {
+            RIGID_FORMAT
+        } else {
+            1
+        },
         layout: plain.then_some("plain-json"),
         scene: Scene {
-            active_layer: active,
+            active_layer: ctx.active_layer.as_deref(),
             dimension_style: workbench.map(|m| &m.style),
-            camera: workbench.and_then(|m| m.camera.as_deref()),
-            views: workbench.and_then(|m| m.views.as_deref()),
+            dimensions,
+            camera: view.camera.as_deref(),
+            views: view.views.as_deref(),
             units: workbench.and_then(|m| m.units.as_ref()),
             edges: [],
             faces: [],
             groups: include_groups.then_some(Rows(groups)),
-            ifc_namespace: id,
+            ifc_namespace: &ctx.namespace,
             // Omit the implicit Layer 0 for byte-identical legacy snapshots.
             layers: (layers.len() > 1 || layers.first().is_some_and(|l| !l.writable())).then(
                 || {
@@ -281,19 +313,16 @@ pub(super) fn snapshot<'a>(
             materials: (!materials.is_empty()
                 || !workbench.is_some_and(|m| m.omit_empty_materials))
             .then(|| {
-                Rows(materials.iter().map(|(name, &rgb)| PaletteEntry {
-                    color: color(rgb),
-                    name,
-                }))
+                Rows(
+                    materials
+                        .iter()
+                        .map(|(name, &color)| PaletteEntry { color, name }),
+                )
             }),
             plugin_data,
             protos: include_groups.then_some(Rows(protos)),
         },
     }
-}
-
-pub(super) fn color(rgb: Option<[u8; 3]>) -> Option<Point> {
-    rgb.map(|rgb| rgb.map(|v| f64::from(v) / 255.))
 }
 
 /// The iterators hold slices, never a cloned scene. Serde borrows the
@@ -313,14 +342,13 @@ struct Proto<'a>([u64; 2], Option<&'a Mesh>, &'a Palette);
 
 #[derive(Serialize)]
 struct Paint<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    color: Option<Point>,
+    color: Point,
     mat: &'a str,
 }
 
 fn paint<'a>(palette: &Palette, mat: &'a str) -> Paint<'a> {
     Paint {
-        color: color(palette[mat]),
+        color: palette[mat],
         mat,
     }
 }
@@ -413,7 +441,7 @@ impl Serialize for Proto<'_> {
                             .map(|m| Back::Material(paint(self.2, m)))
                     }
                 }),
-                color: mat.and_then(|m| color(self.2[m])),
+                color: mat.map(|m| self.2[m]),
                 hidden: attr.is_some_and(|a| a.hidden).then_some(true),
                 layer: attr.and_then(|a| a.layer.as_deref()),
                 mat,

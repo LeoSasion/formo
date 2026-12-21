@@ -8,11 +8,16 @@ use super::{
 use formo_api::{ComponentScope, EditTargets, MeshHandle, TopologyEdit};
 
 impl<H: Host> Batch<'_, H> {
-    fn writable_family(&mut self, target: Target, expected: usize) -> Result<Vec<Object>> {
-        if expected == 0 || expected > self.edit_budget {
+    pub(super) fn reserve_edits(&mut self, count: usize) -> Result<()> {
+        if count == 0 || count > self.edit_budget {
             return fail("limit", "Edit 1 to 8192 placements per recipe.");
         }
-        self.edit_budget -= expected;
+        self.edit_budget -= count;
+        Ok(())
+    }
+
+    fn writable_family(&mut self, target: Target, expected: usize) -> Result<Vec<Object>> {
+        self.reserve_edits(expected)?;
         let targets = EditTargets::Matching {
             filter: ObjectFilter {
                 instances_of: Some(target),
@@ -68,6 +73,7 @@ impl<H: Host> Batch<'_, H> {
             self.segments_left -= corners as u32;
             mesh
         };
+        self.check_mesh_labels(&mesh)?;
         mesh.set_height(height)?;
         let last_id = members[expected - 1].id.clone();
         self.replace_definition(members, mesh)?;
@@ -91,9 +97,7 @@ impl<H: Host> Batch<'_, H> {
         }
         let (members, object, detached) = match scope {
             ComponentScope::Instance => {
-                self.edit_budget = self.edit_budget.checked_sub(1).ok_or_else(|| {
-                    Failure::new("limit", "Edit up to 8192 placements per recipe.")
-                })?;
+                self.reserve_edits(1)?;
                 let object = self.detach(original.clone())?;
                 (vec![object.clone()], object, Some(original))
             }
@@ -125,7 +129,7 @@ impl<H: Host> Batch<'_, H> {
             // Even an earlier height edit cannot bypass the source's metadata,
             // anchor and sharing checks.
             self.host
-                .editable_mesh(source, Some(scope), staged)?
+                .editable_mesh(source, Some(scope), staged, &edit)?
                 .ok_or_else(|| {
                     Failure::new(
                         "protected_mesh",
@@ -143,7 +147,7 @@ impl<H: Host> Batch<'_, H> {
         }
         let (handle, change, topics) = super::super::topology::apply(
             &mut mesh,
-            (&self.host.context().namespace, &object),
+            (&self.host.context().namespace, &object, None),
             detached.as_ref(),
             expected,
             edit,
@@ -161,8 +165,9 @@ impl<H: Host> Batch<'_, H> {
 
     fn replace_definition(&mut self, members: Vec<Object>, mesh: Mesh) -> Result<()> {
         let owner = members[0].id.clone();
-        let local = mesh.local();
+        let local = mesh.extent();
         for (i, item) in members.into_iter().enumerate() {
+            self.control.check()?;
             let position = item.translation.ok_or_else(|| {
                 Failure::new("placement", "The component needs a supported placement.")
             })?;

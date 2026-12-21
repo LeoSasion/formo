@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "unit": "mm",
+  "action": "apply",
+  "steps": [
+    {
+      "op": "rectangle",
+      "as": "sheet",
+      "size": [
+        4000,
+        2000
+      ]
+    },
+    {
+      "op": "rotate",
+      "target": {
+        "ref": "sheet"
+      },
+      "axis": "x",
+      "degrees": 30
+    },
+    {
+      "op": "rotate",
+      "target": {
+        "ref": "sheet"
+      },
+      "axis": [
+        0,
+        -1,
+        1.7320508075688772
+      ],
+      "degrees": 37.125,
+      "pivot": [
+        2000,
+        866.0254037844386,
+        500
+      ]
+    },
+    {
+      "op": "extrude",
+      "target": {
+        "ref": "sheet"
+      },
+      "height": 400
+    },
+    {
+      "op": "measure",
+      "target": {
+        "ref": "sheet"
+      }
+    }
+  ]
+}

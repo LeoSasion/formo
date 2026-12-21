@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod discovery;
+mod input;
 mod revision;
 pub(crate) use revision::Head;
 
 use crate::workbench;
-use formo_api::{Action, Failure, Reply, Request, MAX_REQUEST_BYTES};
-use formo_core::model::{self, Access, Document};
+use formo_api::{Action, EventEntry, EventSource, Failure, Reply, Request};
+use formo_core::model::{self, Access, Document, RequestControl};
 use formo_plugin_host::{Entry, Plan, Registry};
 use serde_json::{json, Value};
 
@@ -16,7 +17,59 @@ pub enum Save {
     Published,
 }
 
+/// Host-only, tied to this one open document. A successful application
+/// consumes the grant. The same historical transaction can still be redone.
+#[derive(Default)]
+pub enum RemovalGrant {
+    #[default]
+    None,
+    Selection {
+        revision: String,
+        ids: std::collections::BTreeSet<String>,
+    },
+    Applied,
+}
+
+impl RemovalGrant {
+    pub fn new(local: Option<&Document>, ids: std::collections::BTreeSet<String>) -> Self {
+        match local {
+            Some(doc) if !ids.is_empty() => Self::Selection {
+                revision: doc.status().revision,
+                ids,
+            },
+            _ => Self::None,
+        }
+    }
+
+    fn pending(&self, local: Option<&Document>) -> Option<&std::collections::BTreeSet<String>> {
+        if let Self::Selection { revision, ids } = self {
+            if local?.status().revision == *revision {
+                return Some(ids);
+            }
+        }
+        None
+    }
+
+    fn permits(&self, local: Option<&Document>, request: &Request) -> bool {
+        match (request.action, request.steps.as_slice()) {
+            (Action::Apply, [formo_api::Step::RemoveObjects { ids }]) => {
+                self.pending(local).is_some_and(|expected| {
+                    ids.len() == expected.len()
+                        && ids
+                            .iter()
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .into_iter()
+                            .eq(expected)
+                })
+            }
+            (Action::Redo, []) => matches!(self, Self::Applied),
+            _ => false,
+        }
+    }
+}
+
 pub struct Session {
+    pub removal: RemovalGrant,
     pub local: Option<Document>,
     pub feed: revision::Feed,
     pub access: Access,
@@ -42,15 +95,13 @@ impl Session {
         writable: bool,
         name: &str,
         input: &[u8],
+        control: &RequestControl,
     ) -> Result<Plan<'a>, Failure> {
         if name == "formo_model" {
             model::decode(input).map(Plan::Model)
-        } else if input.len() > MAX_REQUEST_BYTES {
-            Err(Failure::new("limit", "Plugin input exceeds 1 MiB."))
         } else {
-            let args = serde_json::from_slice(input)
-                .map_err(|_| Failure::new("invalid_request", "Expected a plugin invocation."))?;
-            plugins.prepare(entry, writable, name, args)
+            let args = formo_api::read_message(input)?;
+            plugins.prepare_checked(entry, writable, name, args, &|_| control.check())
         }
     }
 
@@ -59,31 +110,69 @@ impl Session {
     }
 
     pub fn invoke(&mut self, name: &str, input: &[u8]) -> (Option<Action>, Reply) {
+        self.invoke_controlled(name, input, &RequestControl::default())
+    }
+
+    fn invoke_controlled(
+        &mut self,
+        name: &str,
+        input: &[u8],
+        control: &RequestControl,
+    ) -> (Option<Action>, Reply) {
         let access = self.access;
         let fresh = self.fresh_run;
-        let plan = Self::plan(&self.plugins, self.entry, access.write, name, input);
+        let plan = match Self::plan(
+            &self.plugins,
+            self.entry,
+            access.write,
+            name,
+            input,
+            control,
+        ) {
+            Ok(plan) => plan,
+            Err(error) => return (None, self.failure(error)),
+        };
+        // Only the active registry can resolve this name. A plan cannot
+        // supply its own provenance, including on a plugin's final write.
+        let source = EventSource {
+            entry: match self.entry {
+                Entry::Cli => EventEntry::Cli,
+                Entry::Mcp => EventEntry::Mcp,
+                Entry::Workbench => EventEntry::Workbench,
+            },
+            plugin_command: (name != "formo_model").then(|| name.to_owned()),
+        };
         let local = &mut self.local;
         match plan {
-            Ok(Plan::Model(request)) => (
-                Some(request.action),
-                Self::execute(local, access, fresh, request),
-            ),
-            Ok(Plan::Extension(command)) => {
+            Plan::Model(request) => {
+                let mut grant = access;
+                grant.remove = source.plugin_command.is_none()
+                    && self.removal.permits(local.as_ref(), &request);
+                let action = request.action;
+                let reply = Self::execute(local, grant, fresh, request, control, &source);
+                if grant.remove && action == Action::Apply && reply.ok {
+                    self.removal = RemovalGrant::Applied;
+                }
+                (Some(action), reply)
+            }
+            Plan::Extension(command) => {
                 let action = command.action();
                 let initial = if fresh && action == Action::Apply {
                     local.as_ref().map(|d| d.status().revision)
                 } else {
                     None
                 };
-                let result = command.run(initial, |request| {
-                    Ok(Self::execute(local, access, false, request))
+                let result = command.run_checked(initial, &|| control.check(), |request| {
+                    control.check()?;
+                    let reply = Self::execute(local, access, false, request, control, &source);
+                    control.check()?;
+                    Ok(reply)
                 });
                 (
                     Some(action),
                     result.unwrap_or_else(|error| self.failure(error)),
                 )
             }
-            Err(error) => (None, self.failure(error)),
         }
     }
 
@@ -92,6 +181,8 @@ impl Session {
         access: Access,
         fresh: bool,
         mut request: Request,
+        control: &RequestControl,
+        source: &EventSource,
     ) -> Reply {
         // One-shot local runs read a private snapshot and never overwrite
         // the input. Stateful and live writers always need an explicit base.
@@ -99,15 +190,18 @@ impl Session {
             if fresh && request.action == Action::Apply && request.base.is_none() {
                 request.base = Some(doc.status().revision);
             }
-            return doc.execute(access, request);
+            return doc.execute_from(access, request, control, source);
         }
-        if !access.write && matches!(request.action, Action::Apply | Action::Undo | Action::Redo) {
+        if !access.write && request.requires_write_grant() {
             return Reply::empty("", "").failed(Failure::new(
                 "permission",
                 "The local MCP host is read-only.",
             ));
         }
-        workbench::model(&request).unwrap_or_else(|error| Reply::empty("", "").failed(error))
+        control
+            .before_forward(request.action)
+            .and_then(|_| workbench::model(&request))
+            .unwrap_or_else(|error| Reply::empty("", "").failed(error))
     }
 
     /// Only the host may publish files. A guest cannot return a save step
@@ -172,23 +266,9 @@ impl Session {
         )
     }
 
-    /// Stdio JSON-RPC. Notifications never execute tools or emit a reply.
-    pub fn rpc(&mut self, bytes: &[u8]) -> Option<Value> {
-        let message: Value = match serde_json::from_slice(bytes) {
-            Ok(v) if bytes.len() <= MAX_REQUEST_BYTES => v,
-            _ => return Some(rpc_error(Value::Null, -32700, "Invalid or oversized JSON.")),
-        };
-        if message["jsonrpc"] != "2.0" || !message["method"].is_string() {
-            return Some(rpc_error(Value::Null, -32600, "Invalid JSON-RPC request."));
-        }
+    /// The input reader has validated the envelope and consumed notifications.
+    fn rpc(&mut self, message: Value, control: &RequestControl) -> Option<Value> {
         let id = message.get("id")?.clone();
-        if !id.is_string() && !id.is_i64() && !id.is_u64() {
-            return Some(rpc_error(
-                Value::Null,
-                -32600,
-                "Expected a string or integer request ID.",
-            ));
-        }
         let params = &message["params"];
         let result = match message["method"].as_str()? {
             "initialize" => {
@@ -210,6 +290,7 @@ impl Session {
             }
             "tools/list" => self.directory(),
             "tools/call" => {
+                control.check().ok()?;
                 let Some(name) = params["name"].as_str() else {
                     return Some(rpc_error(id, -32602, "Expected tool name."));
                 };
@@ -218,6 +299,9 @@ impl Session {
                         id,
                         service_result(self.describe(&params["arguments"])),
                     ));
+                }
+                if name == "save_document" {
+                    control.begin_commit().ok()?;
                 }
                 if self.local.is_none() {
                     if let Some(result) = workbench::call(
@@ -232,7 +316,10 @@ impl Session {
                     let result = self.save_local(params.get("arguments"));
                     return Some(rpc_response(id, service_result(result)));
                 }
-                let mut result = self.call(name, params["arguments"].to_string().as_bytes());
+                let mut result = self
+                    .invoke_controlled(name, params["arguments"].to_string().as_bytes(), control)
+                    .1;
+                control.check().ok()?;
                 let mut content = vec![Value::Null];
                 for item in &mut result.results {
                     if let formo_api::Outcome::Render { png_base64, .. }

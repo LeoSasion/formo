@@ -1,15 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! World-space queries on the original graph. An edge crossing is not
 //! necessarily a vertex, and a curve group still has its stored segments.
-use super::{fail, geometry::Point, Result};
+use super::{edges, fail, geometry::Point, RequestControl, Result};
 use crate::segment::Projection;
-use formo_api::{EdgeInfo, Failure, Outcome, SnapFeature, SnapHit};
+use formo_api::{
+    EdgeInfo, Failure, MeshHandle, MeshInstance, MeshTopology, Outcome, SnapFeature, SnapHit,
+};
 use sculta_core::{
     bvh4::Bvh4,
     math::{Aabb, Vec3},
 };
 
-type Part = (String, Vec<EdgeInfo>);
+type Part = (String, Vec<Segment>);
+
+/// Only data that participates in snapping. In particular, no incidence
+/// reconstruction is needed when a caller also requests graph handles.
+pub(super) struct Segment {
+    index: usize,
+    vertices: [usize; 2],
+    start: Point,
+    end: Point,
+    soft: bool,
+    hidden: bool,
+    curved: bool,
+}
+
+impl From<EdgeInfo> for Segment {
+    fn from(e: EdgeInfo) -> Self {
+        Self {
+            index: e.index,
+            vertices: e.vertices,
+            start: e.start,
+            end: e.end,
+            soft: e.soft,
+            hidden: e.hidden,
+            curved: e.curved,
+        }
+    }
+}
+
+pub(super) fn charge_edges(left: &mut usize, count: usize) -> Result<()> {
+    *left = left.checked_sub(count).ok_or_else(|| {
+        Failure::new(
+            "limit",
+            "Snap to at most 32768 edges per batch, including hidden edges.",
+        )
+    })?;
+    Ok(())
+}
 
 pub(super) struct Probes {
     points: Vec<Point>,
@@ -46,13 +84,80 @@ impl Probes {
         })
     }
 
-    pub(super) fn snap(self, parts: &[Part]) -> Outcome {
+    /// Project the very graph used for the stamp. Never request a second
+    /// page of edges from the host or rely on tessellated vertex ordinals.
+    pub(super) fn snap_graphs(
+        self,
+        instances: Vec<MeshInstance>,
+        definitions: &[MeshTopology],
+        include_hidden: bool,
+        left: &mut usize,
+        control: &RequestControl,
+    ) -> Result<Outcome> {
+        let flags: Vec<_> = definitions
+            .iter()
+            .map(|graph| {
+                let mut flags = vec![0u8; graph.edges.len()];
+                for (mask, selection) in [(1, &graph.soft), (2, &graph.hidden), (4, &graph.curved)]
+                {
+                    for &i in selection {
+                        flags[i] |= mask;
+                    }
+                }
+                flags
+            })
+            .collect();
+        let mut targets = Vec::with_capacity(instances.len());
+        let mut parts = Vec::with_capacity(instances.len());
+        for (slot, instance) in instances.into_iter().enumerate() {
+            control.check()?;
+            let graph = &definitions[instance.definition];
+            let mut project = || -> Result<Vec<Segment>> {
+                charge_edges(left, graph.edges.len())?;
+                let mut lines = Vec::with_capacity(graph.edges.len());
+                for (index, &vertices) in graph.edges.iter().enumerate() {
+                    let [start, end] = vertices.map(|i| instance.world_point(graph.points[i]));
+                    edges::validate_segment(vertices, start, end)?;
+                    let flag = flags[instance.definition][index];
+                    let hidden = flag & 2 != 0;
+                    if include_hidden || !hidden {
+                        lines.push(Segment {
+                            index,
+                            vertices,
+                            start,
+                            end,
+                            soft: flag & 1 != 0,
+                            hidden,
+                            curved: flag & 4 != 0,
+                        });
+                    }
+                }
+                Ok(lines)
+            };
+            let lines = project().map_err(|mut error| {
+                error.item = Some(slot);
+                error
+            })?;
+            targets.push(instance.handle);
+            parts.push((instance.object.id, lines));
+        }
+        self.snap(&parts, targets, control)
+    }
+
+    pub(super) fn snap(
+        self,
+        parts: &[Part],
+        targets: Vec<MeshHandle>,
+        control: &RequestControl,
+    ) -> Result<Outcome> {
         let mut probes: Vec<_> = self
             .points
             .into_iter()
             .map(|point| Probe {
                 point,
                 radius: self.tolerance,
+                tolerance: self.tolerance,
+                edges_in_range: 0,
                 best: None,
             })
             .collect();
@@ -78,9 +183,10 @@ impl Probes {
                     }
                 }
             }
-            indexed(&lines, &mut probes, self.feature, pad);
+            indexed(&lines, &mut probes, self.feature, pad, control)?;
         } else {
             for (owner, (_, rows)) in parts.iter().enumerate() {
+                control.check()?;
                 for row in rows {
                     let line = Line::new(owner, row);
                     for probe in &mut probes {
@@ -89,9 +195,13 @@ impl Probes {
                 }
             }
         }
-        Outcome::Snaps {
-            items: probes.into_iter().map(|p| p.finish(parts)).collect(),
-        }
+        Ok(Outcome::Snaps {
+            items: probes
+                .into_iter()
+                .map(|p| p.finish(parts, !targets.is_empty()))
+                .collect(),
+            targets,
+        })
     }
 }
 
@@ -102,7 +212,8 @@ fn indexed<'a>(
     probes: &mut [Probe<'a>],
     feature: Option<SnapFeature>,
     pad: f64,
-) {
+    control: &RequestControl,
+) -> Result<()> {
     const BLOCK: usize = 4;
     let boxes: Vec<_> = lines
         .chunks(BLOCK)
@@ -117,6 +228,7 @@ fn indexed<'a>(
         .collect();
     let tree = Bvh4::build(boxes.len(), |i| boxes[i], |i| boxes[i].center());
     for probe in probes {
+        control.check()?;
         let mut query = Aabb::empty();
         query.include(Vec3::from_array(probe.point));
         tree.for_each_aabb_overlap(&query, pad, |leaf| {
@@ -128,17 +240,18 @@ fn indexed<'a>(
             }
         });
     }
+    Ok(())
 }
 
 struct Line<'a> {
     owner: usize,
-    edge: &'a EdgeInfo,
+    edge: &'a Segment,
     projection: Projection,
     middle: Point,
 }
 
 impl<'a> Line<'a> {
-    fn new(owner: usize, edge: &'a EdgeInfo) -> Self {
+    fn new(owner: usize, edge: &'a Segment) -> Self {
         let projection = Projection::new(edge.start, edge.end);
         let middle = std::array::from_fn(|i| (edge.start[i] + edge.end[i]) * 0.5);
         Self {
@@ -174,7 +287,7 @@ impl<'a> Line<'a> {
 
 struct Best<'a> {
     owner: usize,
-    edge: &'a EdgeInfo,
+    edge: &'a Segment,
     feature: SnapFeature,
     parameter: f64,
     point: Point,
@@ -183,6 +296,8 @@ struct Best<'a> {
 struct Probe<'a> {
     point: Point,
     radius: f64,
+    tolerance: f64,
+    edges_in_range: u8,
     best: Option<Best<'a>>,
 }
 
@@ -210,6 +325,11 @@ impl<'a> Probe<'a> {
         } else {
             sum.sqrt()
         };
+        // The ordering radius shrinks. Keep the original query radius
+        // for ambiguity, otherwise the first hit can hide a second one.
+        if feature == SnapFeature::Edge && distance <= self.tolerance {
+            self.edges_in_range = self.edges_in_range.saturating_add(1);
+        }
         if distance > self.radius {
             return;
         }
@@ -231,7 +351,7 @@ impl<'a> Probe<'a> {
         });
     }
 
-    fn finish(self, parts: &[Part]) -> Option<SnapHit> {
+    fn finish(self, parts: &[Part], handles: bool) -> Option<SnapHit> {
         let Best {
             owner,
             edge,
@@ -241,12 +361,14 @@ impl<'a> Probe<'a> {
         } = self.best?;
         Some(SnapHit {
             id: parts[owner].0.clone(),
+            target: handles.then_some(owner),
             edge: edge.index,
             vertex: (feature == SnapFeature::Vertex).then(|| edge.vertices[parameter as usize]),
             feature,
             parameter,
             point,
             distance_m: self.radius,
+            multiple_edges: feature == SnapFeature::Edge && self.edges_in_range > 1,
             soft: edge.soft,
             hidden: edge.hidden,
             curved: edge.curved,

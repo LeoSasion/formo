@@ -1,5 +1,9 @@
 # FORMO Rust 复用实测
 
+[SDK 边面诊断](sdk-skin-1/README.md) · [原始内面诊断](sdk-internal-1/README.md) · [执行中的 WASM 取消](sdk-callbacks-1/README.md)
+
+[原生尺寸读写](sdk-native-dimensions-1/README.md) · [发布版 13 项复跑](sdk-release-checks-1/README.md) · [装配中逐件独立编辑](sdk-member-forks-1/README.md) · [命中后的局部属性](sdk-neighborhood-1/README.md) · [捕捉与原始子元素引用](sdk-snap-handles-1/README.md) · [MCP 长批次的取消与提交](sdk-cancellation-1/README.md)
+
 [中文路线图](../../../docs/workbench-rust-migration.md) · [逐项源码审计](../../../docs/rust-source-audit.md) · [复用目录](../../../docs/rust-open-source-reuse.md) · [复测命令](../../reuse/README.md) · [版本、依赖与测试范围](../../reuse/projects.json)
 
 [共享边面属性与插件预算](sdk-attributes-1/README.md) · [尺寸锚点与历史刷新](sdk-anchors-1/README.md) · [间接依赖与外部修订提示](sdk-dependencies-1/README.md) · [共享组件事件与几何特征](sdk-definitions-1/README.md) · [MCP 修订通知](sdk-notifications-1/README.md) · [批量求交](sdk-intersections-1/README.md) · [文档生命周期](sdk-lifecycle-1/README.md) · [逐件点分类与精简量测](sdk-containment-1/README.md) · [原图剖切、邻接与清单校准](sdk-sections-1/README.md) · [持续视口会话](sdk-stream-1/README.md) · [桌面瞬时观察器](sdk-view-events-1/README.md) · [原位图像离线验收](sdk-viewport-1/README.md) · [多命中射线与最近表面](sdk-spatial-1/README.md) · [事件过滤和观察器](sdk-events-1/README.md) · [独立提供器回放](sdk-pointer-1/README.md) · [共享组件修复](sdk-components-1/README.md) · [记录版本与依赖](sdk-records-1/README.md) · [独立网格修复和常驻工具会话](sdk-topology-2/README.md) · [插件 ABI v2 的五模块实测](sdk-protocol-2/README.md) · [交互工具回放](sdk-tool-1/README.md) · [真实拓扑传输](sdk-transfer-3/README.md)

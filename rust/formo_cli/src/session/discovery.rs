@@ -66,7 +66,7 @@ impl Session {
     fn model_tool(&self, compact: bool) -> Value {
         let mut model = json!({
             "name":"formo_model",
-            "description":"Query with version 1 and action query to obtain revision. Validate or preview ordered steps, apply with base set to revision, undo or redo one batch. Lengths in replies are metres."
+            "description":"Query with version 1 and action query to obtain revision. Validate or preview ordered steps, apply with base set to revision, undo or redo one batch. Lengths in replies are metres. remove_objects requires a separate, one-use host grant for the exact set."
         });
         if compact {
             model["inputSchema"] = discovery::compact_request_schema();
@@ -75,6 +75,9 @@ impl Session {
         } else {
             model["inputSchema"] = formo_api::request_schema();
             model["outputSchema"] = formo_api::reply_schema();
+        }
+        if let Some(ids) = self.removal.pending(self.local.as_ref()) {
+            model["_meta"]["formo/confirmedRemovalCount"] = json!(ids.len());
         }
         model
     }

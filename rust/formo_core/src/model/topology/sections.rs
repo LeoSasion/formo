@@ -129,16 +129,11 @@ fn dot(a: Point, b: Point) -> f64 {
 }
 
 fn local_direction(instance: &MeshInstance, world: Point) -> Point {
-    std::array::from_fn(|j| {
-        dot(
-            std::array::from_fn(|i| f64::from(instance.axes[i][j])),
-            world,
-        )
-    })
+    instance.axes.transposed().apply(world)
 }
 
 /// Use local coordinates for predicates, measures and ordering. Only
-/// transform emitted points. Signed permutation frames preserve lengths.
+/// transform emitted points. Rigid placement frames preserve lengths.
 struct CrossingTable {
     sides: Vec<f64>,
     vertices: Vec<Option<usize>>,

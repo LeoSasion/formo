@@ -1,0 +1,45 @@
+replay-09 exe=f3b11129c62578084a925134e7fe528aac881bd9a84cfa169058d3d0978d2322
+FORMO standalone · Dx12 · DiscreteGpu · NVIDIA RTX PRO 6000 Blackwell Workstation Edition
+Error: Custom { kind: Other, error: "stage 94: restored plugin wall and empty history" }
+replay-10 exe=a80d36b8b9b81e86f472baec29b8f4f8fb31d399d2735e5e1b973fc813b213ea
+FORMO standalone · Dx12 · DiscreteGpu · NVIDIA RTX PRO 6000 Blackwell Workstation Edition
+PASS rectangle, face pick, extrusion, history, FM reopen, line continuation, cancel, pane camera, late saves, selection inversion, move and rotate copies
+replay-11 exe=5655a329d863ce6154b1ba8ee59f101b7e1df09fbf547c4605824b6d5e33a3c8
+FORMO standalone · Dx12 · DiscreteGpu · NVIDIA RTX PRO 6000 Blackwell Workstation Edition
+Error: Custom { kind: Other, error: "stage 106: old gesture survived a recipe commit" }
+replay-12 exe=27b2739890ff80fe265ed528a05496a8b3f30690c862e43cbdc30eed03c0e250
+FORMO standalone · Dx12 · DiscreteGpu · NVIDIA RTX PRO 6000 Blackwell Workstation Edition
+PASS WASM tools, cancel, quantities, inspection, reopen, stale gesture invalidation
+PASS rectangle, face pick, extrusion, history, FM reopen, line continuation, cancel, pane camera, late saves, selection inversion, move and rotate copies
+replay-13 exe=fd8cef839b70a4cacfe22889acf102b289ec1ff6acb6230ae1efbff9ee1a2bea
+FORMO standalone · Dx12 · DiscreteGpu · NVIDIA RTX PRO 6000 Blackwell Workstation Edition
+Error: Custom { kind: Other, error: "stage 120: Supply at least one origin and create at most 8192 groups per batch." }
+replay-14 exe=2350193901b6e4c9d2e48d32ac14f207e0c5f41fa97249293e5ab32636870add
+FORMO standalone · Dx12 · DiscreteGpu · NVIDIA RTX PRO 6000 Blackwell Workstation Edition
+selection_update trial=0 count=8193 elapsed_us=497695
+selection_update trial=1 count=8193 elapsed_us=492219
+selection_update trial=2 count=8193 elapsed_us=485386
+selection_update trial=3 count=8193 elapsed_us=488065
+selection_update trial=4 count=8193 elapsed_us=493507
+selection_update trial=5 count=8193 elapsed_us=523074
+PASS WASM tools, cancel, quantities, inspection, reopen, stale gesture invalidation
+PASS rectangle, face pick, extrusion, history, FM reopen, line continuation, cancel, pane camera, late saves, selection inversion, move and rotate copies
+replay-15 exe=fec450cb461599ef27486b018a415f3bf513f746ba2e389d052df1f9f394488d
+FORMO standalone · Dx12 · DiscreteGpu · NVIDIA RTX PRO 6000 Blackwell Workstation Edition
+selection_update trial=0 count=8193 elapsed_us=461028
+selection_update trial=1 count=8193 elapsed_us=476778
+selection_update trial=2 count=8193 elapsed_us=466379
+selection_update trial=3 count=8193 elapsed_us=471712
+selection_update trial=4 count=8193 elapsed_us=488083
+selection_update trial=5 count=8193 elapsed_us=473591
+PASS WASM tools, cancel, quantities, inspection, reopen, stale gesture invalidation
+PASS rectangle, face pick, extrusion, history, FM reopen, line continuation, cancel, pane camera, late saves, selection inversion, move and rotate copies
+
+replay-16 exe=72dc8db84a3c826281d0110b0ed1e9354b032aef46c16d92fb66fc5367345c00
+FORMO standalone · Dx12 · DiscreteGpu · NVIDIA RTX PRO 6000 Blackwell Workstation Edition
+Error: Custom { kind: Other, error: "stage 89: pending tool survived opening command search" }
+replay-17 exe=c21b3a1f111153d7863054f30debc93b47081402d027f48755d4706b36d768ab
+FORMO standalone · Dx12 · DiscreteGpu · NVIDIA RTX PRO 6000 Blackwell Workstation Edition
+cancelled queued confirmation on F3
+PASS WASM tools, cancel, quantities, inspection, reopen, stale gesture invalidation
+PASS rectangle, face pick, extrusion, history, FM reopen, line continuation, cancel, pane camera, late saves, selection inversion, move and rotate copies

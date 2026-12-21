@@ -70,6 +70,7 @@ impl Command for DrawWall {
                 Step::Extrude {
                     target: target.clone(),
                     height: args.height_mm,
+                    reverse: false,
                 },
                 Step::Measure { target },
             ],
@@ -228,6 +229,7 @@ impl State {
 }
 
 impl Tool for DrawWall {
+    const COALESCE_MOVES: bool = true;
     type Options = Options;
     type State = State;
 

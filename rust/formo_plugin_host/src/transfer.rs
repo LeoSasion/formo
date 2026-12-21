@@ -6,6 +6,69 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
+/// Compare the same reports in both compiled guests. The model has already
+/// produced both snapshots. Use the actual initial Resume allowance for each.
+#[test]
+#[ignore = "release lab with paired property snapshots and both versions of the guest"]
+fn transfer_properties() {
+    assert!(!std::hint::black_box(cfg!(debug_assertions)));
+    let [old, new] = ["FORMO_PAST_SOLIDS", "FORMO_SOLIDS_WASM"].map(|name| {
+        let registry = Registry::load(&[PathBuf::from(std::env::var_os(name).unwrap())]).unwrap();
+        registry.guests[0].module().unwrap()
+    });
+    let file = std::fs::read(std::env::var_os("FORMO_PROPERTY_INPUT").unwrap()).unwrap();
+    let pairs: Vec<(usize, [Snapshot; 2])> = serde_json::from_slice(&file).unwrap();
+    let mut log =
+        std::fs::File::create_new(std::env::var_os("FORMO_TRANSFER_LOG").unwrap()).unwrap();
+    assert_eq!(pairs.len(), 3);
+    for (faces, pair) in pairs {
+        assert_eq!(pair[0].revision, pair[1].revision);
+        assert_eq!(pair[0].document_id, pair[1].document_id);
+        let mut expected = None;
+        for which in [0, 1, 1, 0] {
+            let module = [&old, &new][which];
+            let snapshot = &pair[which];
+            let budget = extension::resume_fuel(snapshot, extension::MAX_READS as u64 * CALL_FUEL);
+            let mut samples = Vec::new();
+            for i in 0..=9 {
+                let call = Call::Resume {
+                    command: "attributes".into(),
+                    context: Context {
+                        entry: Entry::Mcp,
+                        action: Action::Query,
+                    },
+                    state: Value::Null,
+                    snapshot: Snapshot {
+                        document_id: snapshot.document_id.clone(),
+                        revision: snapshot.revision.clone(),
+                        results: snapshot.results.clone(),
+                    },
+                };
+                let start = Instant::now();
+                let bytes = encode_call(call).unwrap();
+                let encode_ns = start.elapsed().as_nanos();
+                let run = Instant::now();
+                let packet = exchange(module, &bytes, budget).unwrap();
+                let guest_ns = run.elapsed().as_nanos();
+                let ns = start.elapsed().as_nanos();
+                let Response::Finish { recipe, output } = packet.response else {
+                    panic!("missing report")
+                };
+                assert!(recipe.steps.is_empty());
+                assert_eq!(output["instances"].as_array().unwrap().len(), 64);
+                assert_eq!(output["definitions"].as_array().unwrap().len(), 1);
+                assert_eq!(expected.get_or_insert_with(|| output.clone()), &output);
+                if i > 0 {
+                    samples.push(json!({"ns":ns,"encode_ns":encode_ns,"guest_ns":guest_ns,
+                        "stable":true,"bytes":bytes.len(),"fuel":packet.fuel,"memory":packet.memory}));
+                }
+            }
+            writeln!(log,"{}",json!({"case":format!("properties.{faces}.{}",["before","native"][which]),
+                "calls":1, "samples":samples,"values":{"placements":64,"faces":faces,"budget":budget}})).unwrap();
+        }
+    }
+}
+
 #[test]
 fn untrusted_state_cannot_expand_the_host_packet() {
     let mut packet = Packet(Vec::new());
@@ -19,10 +82,10 @@ fn untrusted_state_cannot_expand_the_host_packet() {
     assert_eq!(encode_call(call).unwrap_err().code, "limit");
 }
 
-fn fixture(segments: usize) -> Snapshot {
+fn fixture(segments: usize, operation: &str) -> Snapshot {
     let body = json!({"action":"preview","unit":"mm","version":1,"steps":[
         {"op":"cylinder","as":"part","radius":800,"height":2500,"segments":segments},
-        {"op":"read_meshes","targets":[{"ref":"part"}]}
+        {"op":operation,"targets":[{"ref":"part"}]}
     ]});
     preview(body)
 }
@@ -62,10 +125,18 @@ fn transfer_cylinders() {
         std::fs::File::create_new(std::env::var_os("FORMO_TRANSFER_LOG").unwrap()).unwrap();
     let version = std::env::var("FORMO_AUDIT_LABEL").unwrap();
     // The "unknown" command decodes and drops the entire snapshot but never
-    // invokes the algorithm. "inspect" includes decoding and real diagnosis.
-    for n in [16, 64, 128, 256, 512, 768, 1024] {
+    // invokes the algorithm. "inspect" consumes the real compact query
+    // response. The native incidence pass runs outside this transfer timer.
+    for n in [16, 64, 128, 256, 512, 768, 1024, 2048] {
         for command in ["unknown", "inspect"] {
-            let sample = fixture(n);
+            let sample = fixture(
+                n,
+                if command == "inspect" {
+                    "inspect_skin"
+                } else {
+                    "read_meshes"
+                },
+            );
             let make_call = || Call::Resume {
                 command: command.to_owned(),
                 context: Context {
@@ -252,6 +323,8 @@ fn transfer_events() {
     for n in [1usize, 256, 1000, 5000, 10_000, 16_384] {
         let event = Event {
             origin: EventOrigin::Model,
+            source: Default::default(),
+            replay_of: None,
             action: Action::Apply,
             revision: "b".repeat(34),
             changes: Changes {

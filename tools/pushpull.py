@@ -49,7 +49,7 @@ from PySide6.QtWidgets import QApplication
 
 from core.geometry import Face
 from core.i18n import tr
-from core.mesh import _STITCH_TOL, PAINT_KEYS, Mesh, turn_face_over
+from core.mesh import _STITCH_TOL, PAINT_KEYS, Mesh, _newell_normal, turn_face_over
 # MeshFace is core.mesh's Face — the class scene meshes are built from. The
 # geometry.Face imported above is a DIFFERENT legacy class; an isinstance
 # against IT is always False, so the preselection arm checks MeshFace.
@@ -3375,6 +3375,12 @@ class PushPullTool(Tool):
             # base stayed facing into the new block (#550). Wound outward by
             # construction instead — the base faces away from the sweep, the
             # cap and the sides along it.
+            # Existing sheets may store a hole in the outer loop's direction.
+            # Normalize only the sweep copies so the inner walls face the void.
+            for loop, bottom, upper in zip(face.hole_loops, base_holes, top_holes):
+                if QVector3D.dotProduct(_newell_normal(loop), normal) > 0:
+                    bottom.reverse()
+                    upper.reverse()
             if d > 0:
                 turn_face_over(face)
             else:

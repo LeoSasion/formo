@@ -122,6 +122,7 @@ impl Registry {
             }
         }
         Ok(DispatchPermit {
+            command: &self.guests[i].manifest.commands[j],
             _loaded: self.guests[i].require_loaded()?,
             _inputs: ids
                 .into_iter()
@@ -144,6 +145,7 @@ impl Bound {
         binding: ProviderBinding,
         context: &ToolContext,
         fuel: &mut u64,
+        tool: &super::tool::Binding<'_>,
     ) -> Result<Self, Failure> {
         let &(i, j) = registry
             .providers
@@ -163,6 +165,7 @@ impl Bound {
                 "Check the pointer provider options schema.",
             ));
         }
+        tool.check()?;
         let mut bound = Self {
             name: spec.name.clone(),
             features: binding.features.clone(),
@@ -176,6 +179,7 @@ impl Bound {
                 features: binding.features,
             },
             fuel,
+            tool,
         )?;
         if reply != Candidates::default() {
             return Err(invalid());
@@ -188,6 +192,7 @@ impl Bound {
         context: &ToolContext,
         input: ProviderInput,
         fuel: &mut u64,
+        tool: &super::tool::Binding<'_>,
     ) -> Result<Candidates, Failure> {
         if *fuel == 0 {
             return Err(Failure::new(
@@ -200,7 +205,9 @@ impl Bound {
             context: context.clone(),
             input,
         })?;
-        let result = self.instance.exchange(&data, CALL_FUEL.min(*fuel))?;
+        let result = self
+            .instance
+            .exchange_checked(&data, CALL_FUEL.min(*fuel), &|| tool.check())?;
         *fuel -= result.fuel;
         match result.response {
             Response::Provider { output } if output.sequence == self.sequence + 1 => {
@@ -259,7 +266,7 @@ impl Nearest {
 
 pub(super) fn enrich(
     context: &ToolContext,
-    names: &[String],
+    tool: &super::tool::Binding<'_>,
     providers: &mut [Bound],
     fuel: &mut u64,
     phase: PointerPhase,
@@ -276,14 +283,14 @@ pub(super) fn enrich(
         return Ok(());
     }
     let (mut pick, mut snap) = (Nearest::default(), Nearest::default());
-    for (name, provider) in names.iter().zip(providers) {
+    for (name, provider) in tool.inputs.iter().zip(providers) {
         // All providers see exactly the original sample, never prior results.
         let input = ProviderInput::Sample {
             sequence: provider.sequence,
             phase,
             pointer: Box::new(sample.clone()),
         };
-        let out = provider.send(context, input, fuel)?;
+        let out = provider.send(context, input, fuel, tool)?;
         pick.offer(
             name,
             provider.features.contains(&Feature::Pick),
@@ -314,11 +321,13 @@ mod tests {
         let fields = json!({"name":"grid","description":"survey","features":["pick","snap"],
             "options":{"type":"object"},"entry":"workbench","access":"pointer_read","provider_version":1});
         let mut spec: ProviderSpec = serde_json::from_value(fields.clone()).unwrap();
+        assert!(!spec.coalesce_moves);
         validate(&spec).unwrap();
         spec.provider_version = 2;
         assert_eq!(validate(&spec).unwrap_err().code, "plugin_version");
         for (key, value) in [
             ("access", json!("model_write")),
+            ("coalesce_moves", json!(1)),
             ("features", json!(["write"])),
             ("entry", json!("cli")),
             ("features", json!([])),

@@ -100,11 +100,11 @@ impl LengthFormat {
                 } else {
                     ""
                 };
-                format!("{sign}{number}\"")
+                format!("{sign}{number}{}", self.symbol)
             }
             _ => {
                 let number = decimal_length(value, precision);
-                let space = if matches!(self.symbol.as_str(), "\"" | "'") {
+                let space = if matches!(self.symbol.as_str(), "" | "\"" | "'") {
                     ""
                 } else {
                     " "
@@ -173,6 +173,111 @@ pub(crate) struct UnitsSnapshot {
     angle_hint: String,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl LengthFormat {
+    fn native(code: &str, precision: u8, decimal: &str, show_unit: bool) -> Result<Self, String> {
+        use formo_api::Unit;
+        // Combined feet and inches use inches for bare input and the same
+        // denominator table as the workbench's fractional length labels.
+        let (unit, symbol) = match code {
+            "m" => (Unit::M, "m"),
+            "mm" => (Unit::Mm, "mm"),
+            "cm" => (Unit::Cm, "cm"),
+            "ft" => (Unit::Ft, "'"),
+            "in" | "in-frac" | "ft-in" | "ft-in-frac" => (Unit::In, "\""),
+            _ => return Err("独立版尚不支持此文件的长度单位。".into()),
+        };
+        Ok(Self {
+            code: code.into(),
+            precision: precision.min(6),
+            factor: unit.metres(),
+            symbol: if show_unit { symbol.into() } else { String::new() },
+            decimal: decimal.into(),
+            denominator: code.ends_with("-frac").then(|| [1, 4, 16, 32, 64][usize::from(precision.min(4))]),
+        })
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl UnitsSnapshot {
+    pub(crate) fn from_native(units: Option<&formo_core::model::display::Units>) -> Result<Self, String> {
+        let mut settings = Settings::default();
+        if let Some(u) = units {
+            settings.length.clone_from(&u.length);
+            settings.precision = u.precision.min(6);
+            settings.decimal = u.decimal.as_deref().unwrap_or(".").into();
+            settings.angle = u.angle.as_deref().unwrap_or("deg").into();
+            settings.angle_precision = u.angle_precision.unwrap_or(1).min(6);
+        }
+        let length = LengthFormat::native(&settings.length, settings.precision, &settings.decimal, true)?;
+        let (angle, suffix) = match settings.angle.as_str() {
+            "deg" => (45., "°"),
+            "grad" => (50., " grad"),
+            "rad" => (std::f64::consts::FRAC_PI_4, " rad"),
+            _ => return Err("独立版尚不支持此文件的角度单位。".into()),
+        };
+        if !matches!(settings.decimal.as_str(), "." | ",") {
+            return Err("独立版尚不支持此文件的小数分隔符。".into());
+        }
+        let angle_hint = format!("{:.*}{suffix}", usize::from(settings.angle_precision), angle)
+            .replace('.', &settings.decimal);
+        Ok(Self { settings, length, angle_hint })
+    }
+
+    pub(crate) fn dimension_format(&self, style: Option<&formo_core::model::display::DimensionStyle>) -> Result<LengthFormat, String> {
+        match style {
+            None => Ok(self.length.clone()),
+            Some(s) => LengthFormat::native(&s.units, s.decimals, &self.settings.decimal, s.show_unit),
+        }
+    }
+
+    /// A tool hint is also an instruction the user can type back. A
+    /// rounded label or a fractional-inch caption may not be such an input.
+    pub(super) fn through_input(&self, remaining: f64) -> Option<String> {
+        use formo_core::model::display::placement_fits;
+        if remaining <= 0.0001 || !placement_fits(0., remaining) {
+            return None;
+        }
+        // Subtracting stored planes (e.g. 8 m and 7.8 m) can leave a
+        // sub-micron tail. Only round a pasteable distance by less than
+        // half a micron, well within the 0.05 mm through tolerance.
+        const HALF_MICRON: f64 = 0.5e-6;
+        let usable = |text: &str| {
+            self.parse_native("length", text).is_some_and(|x| {
+                placement_fits(0., x) && x < -0.0001 && (x + remaining).abs() < HALF_MICRON
+            })
+        };
+        let label = self.length.format(-remaining);
+        if usable(&label) {
+            return Some(label);
+        }
+        // Prefer a simple millimetre input when it survives the same
+        // conversion as the numeric field and still reaches the back.
+        for digits in [0, 3, 6, 9] {
+            let value = format!("{:.*}", digits, -1000. * remaining);
+            let text = format!("{}mm", value.replace('.', &self.settings.decimal));
+            if usable(&text) {
+                return Some(text);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn parse_native(&self, kind: &str, text: &str) -> Option<f64> {
+        let bare = match kind {
+            "length" => self.length.factor,
+            "angle" => match self.settings.angle.as_str() {
+                "rad" => 1.,
+                "deg" => std::f64::consts::PI / 180.,
+                "grad" => std::f64::consts::PI / 200.,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        crate::native::measurement(kind, text, bare, self.settings.decimal == ",")
+    }
+}
+
 #[derive(Deserialize)]
 struct Catalog {
     length: Vec<String>,
@@ -196,7 +301,8 @@ struct Preview {
 
 #[derive(Deserialize)]
 struct Values {
-    values: Vec<Option<f32>>,
+    // Keep typed model distances intact until the kernel stores its points.
+    values: Vec<Option<f64>>,
 }
 
 #[derive(Clone, Copy)]
@@ -359,6 +465,27 @@ impl Workbench {
         original: String,
         values: &[&str],
     ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            if !self.busy && self.session.is_some() {
+                let parsed = values.iter().map(|text| {
+                    let v = self.units.document.parse_native(kind, text);
+                    if kind == "length" && matches!(target, ValueTarget::Tool | ValueTarget::MoveFields)
+                        && v.is_some_and(|x| !formo_core::model::display::placement_fits(0., x))
+                    {
+                        return Err(self.t("The entered distance cannot be stored within 0.05 mm.",
+                            "输入的距离无法保证 0.05 毫米精度。").to_owned());
+                    }
+                    Ok(v.filter(|&x| (x as f32).is_finite()))
+                }).collect::<Result<_, _>>().map(|values| Values { values });
+                self.begin();
+                let _ = self.units.replies.0.send(Reply::Values(
+                    target, original, self.selected.clone(), self.tool, parsed,
+                ));
+                ctx.request_repaint();
+            }
+            return;
+        }
         let Some(url) = self.session_url("unit-values").filter(|_| !self.busy) else {
             return;
         };
@@ -418,14 +545,14 @@ impl Workbench {
                     #[cfg(not(target_arch = "wasm32"))]
                     if let ValueTarget::WalkHeight(slot) = target {
                         let value = result.ok().and_then(|values| values.values.into_iter().next().flatten());
-                        self.finish_walk_height(ctx, slot, original, value);
+                        self.finish_walk_height(ctx, slot, original, value.map(|x| x as f32));
                         continue;
                     }
                     if let ValueTarget::Camera(field, slot, id) = target {
                         let value = result
                             .ok()
                             .and_then(|values| values.values.into_iter().next().flatten());
-                        self.finish_camera_length(ctx, field, slot, id, original, value);
+                        self.finish_camera_length(ctx, field, slot, id, original, value.map(|x| x as f32));
                         continue;
                     }
                     if self.selected != selected || self.tool != tool {
@@ -458,7 +585,7 @@ impl Workbench {
                             self.value_invalid = true;
                             self.value_focus = true;
                         }
-                        self.error = result.err().or_else(|| {
+                        self.error = result.err().or_else(|| self.error.take()).or_else(|| {
                             Some(
                                 self.t("Check the value and try again.", "请检查输入数值后重试。")
                                     .to_owned(),
@@ -846,6 +973,103 @@ fn precision_choice(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn opening_through_hint_round_trips_at_coarse_display_precision() {
+        for (code, precision, separator) in [
+            ("m", 2, "."),
+            ("cm", 0, ","),
+            ("ft-in-frac", 2, "."),
+            ("mm", 1, ","),
+        ] {
+            let wire = serde_json::from_value(
+                serde_json::json!({"length":code,"precision":precision,"decimal":separator}),
+            )
+            .unwrap();
+            let units = UnitsSnapshot::from_native(Some(&wire)).unwrap();
+            for depth in [0.124_f64, 0.124375, 0.0002, 0.2] {
+                let hint = units.through_input(depth).unwrap();
+                let input = units
+                    .parse_native("length", &hint)
+                    .unwrap_or_else(|| panic!("invalid hint {hint}"));
+                assert_eq!(input as f32, -(depth as f32), "{code} {depth} {hint}");
+            }
+            // A coarse label can alias a distinct depth in viewport f32.
+            let depth = 1024.00003;
+            let hint = units.through_input(depth).unwrap();
+            let typed = units.parse_native("length", &hint).unwrap();
+            assert!((typed + depth).abs() < 0.0000005, "{hint}");
+            assert!(units.through_input(2048.0001).is_none());
+            assert!(units.through_input(0.0001).is_none());
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn opening_tip_survives_subtracting_stored_offsets() {
+        let wall = 8. - f64::from(7.8_f32);
+        for (code, separator) in [("m", "."), ("mm", ","), ("ft-in-frac", ".")] {
+            let wire = serde_json::from_value(
+                serde_json::json!({"length":code,"precision":2,"decimal":separator}),
+            )
+            .unwrap();
+            let units = UnitsSnapshot::from_native(Some(&wire)).unwrap();
+            let tip = units.through_input(wall).unwrap();
+            let parsed = units.parse_native("length", &tip).unwrap();
+            assert_eq!(parsed as f32, -0.2_f32, "{tip}");
+            let other = wall + 0.000002;
+            let label = units.through_input(other).unwrap();
+            let n = units.parse_native("length", &label).unwrap();
+            assert_ne!(n as f32, -0.2_f32, "{label}");
+            assert!((f64::from(n as f32) + other).abs() < 0.0000005, "{label}");
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn opening_paste_the_hint_and_verify_the_hole_through_both_skins() {
+        use formo_core::model::{Access, Document, display::DrawingCache};
+        use serde_json::{Value, json};
+        let mut doc = Document::default();
+        let mut example: Value =
+            serde_json::from_str(include_str!("../../../examples/model/window-niche.json"))
+                .unwrap();
+        let steps = example["steps"].as_array_mut().unwrap();
+        steps.truncate(6);
+        steps[5]["edit"]["distance"] = json!(-76);
+        example["base"] = json!(doc.status().revision);
+        let created =
+            json!(doc.execute_json(Access::OWNER, &serde_json::to_vec(&example).unwrap()));
+        assert_eq!(created["ok"], true, "{created}");
+        let target = json!({"id":created["events"][0]["changes"]["created"][0]});
+        let stored = doc.export_fm();
+        let drawing = doc.drawing(&mut DrawingCache::default()).unwrap();
+        let cap = drawing.definitions[0].opening().unwrap().panel.unwrap();
+        assert!((cap.depth - 0.124).abs() < 0.000001);
+        for code in ["m", "ft-in-frac", "cm"] {
+            let wire =
+                serde_json::from_value(json!({"length":code,"precision":2,"decimal":","})).unwrap();
+            let units = UnitsSnapshot::from_native(Some(&wire)).unwrap();
+            let label = units.through_input(cap.depth).unwrap();
+            if code == "m" {
+                assert_eq!(label, "-124mm");
+            }
+            let input = units.parse_native("length", &label).unwrap();
+            let mut restored = Document::from_fm(&stored).unwrap();
+            let steps = json!({"version":1,"unit":"m","action":"apply","base":restored.status().revision,
+            "steps":[{"op":"edit_topology","target":target,"expected":created["results"][5]["handle"],
+                "edit":{"kind":"pull_face","face":cap.face,"distance":input}},
+            {"op":"cast_rays","targets":[target],"rays":[
+                {"origin":[0.6,-0.5,1.7],"direction":[0,1,0]},
+                {"origin":[0.6,0.5,1.7],"direction":[0,-1,0]}
+            ]}]});
+            let res =
+                json!(restored.execute_json(Access::OWNER, &serde_json::to_vec(&steps).unwrap()));
+            assert_eq!(res["ok"], true, "{label} {res}");
+            assert_eq!(res["results"][1]["items"], json!([null, null]));
+        }
+    }
 
     #[test]
     fn live_labels_follow_wire_units_rounding_and_decimal_separator() {

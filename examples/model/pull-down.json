@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {
+      "op": "extrude",
+      "target": {"id": "b19f9a4f20204032939712b8ce19a424"},
+      "height": 250,
+      "reverse": true
+    },
+    {"op": "inspect", "target": {"id": "b19f9a4f20204032939712b8ce19a424"}}
+  ]
+}

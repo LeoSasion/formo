@@ -1,16 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Bind a dimension to an occurrence in one verified FM snapshot."""
+import json
 import logging
+from uuid import UUID
 
+from core._native import native
 from core.dimension import VertexAnchor
-from core.ifc_identity import document_guids
 
 
 class DimensionBindings:
     def __init__(self, scene, prototypes):
         self.scene = scene
         self.prototypes = prototypes
-        self.identity = document_guids(scene.ifc_namespace)
+        self.namespace = UUID(scene.ifc_namespace).bytes
+        self._rows = []
+        self._targets = []
+        self._escaped_ids = set()
         self.siblings = {}
         self.legacy = []
 
@@ -21,6 +26,11 @@ class DimensionBindings:
         for uid in ids:
             if not isinstance(uid, str) or not uid:
                 raise ValueError("Missing group ID")
+            if not uid.isascii() and uid not in self._escaped_ids:
+                try:
+                    uid.encode("utf-8")
+                except UnicodeEncodeError:
+                    self._escaped_ids.add(uid)
             if parent not in self.siblings:
                 index = self.siblings[parent] = {}
                 for g in (self.scene.groups if parent is None else parent.children or ()):
@@ -37,8 +47,33 @@ class DimensionBindings:
         leaf = chain[-1]
         return leaf.mesh, self.prototypes[id(leaf.mesh)] if leaf.xform is not None else None
 
+    def _address(self, address):
+        if self._escaped_ids and not self._escaped_ids.isdisjoint(address[1]):
+            # Preserve a legacy JSON escape that has no UTF-8 equivalent.
+            escaped = json.dumps(address[1], ensure_ascii=True, separators=(",", ":"))
+            return (address[0], escaped, *address[2:])
+        return address
+
     def _proof(self, which, path, proto, edge, end, local):
-        return self.identity("formo.dimension.anchor.v1", which, path, proto, edge, end, local)
+        # Finish the output record immediately. Queuing duplicate references
+        # to the dictionaries being written can trigger a full host GC.
+        address = self._address((which, path, proto, edge, end, local))
+        proof, = native.model_dimension_proofs(self.namespace, [address])
+        if proof is None:
+            raise ValueError("Cannot preserve the dimension endpoint")
+        return proof
+
+    def flush(self):
+        if not self._rows:
+            return
+        proofs = native.model_dimension_proofs(self.namespace, self._rows)
+        for row, (item, dim, anchor), proof in zip(self._rows, self._targets, proofs, strict=True):
+            if proof is not None and item.get("proof") == proof:
+                dim._hold(row[0], anchor)
+            else:
+                logging.getLogger(__name__).warning("Unresolved dimension endpoint %s kept static", row[0])
+        self._rows.clear()
+        self._targets.clear()
 
     def write_all(self, dims):
         # Keep only endpoints needed by the document. Even a shared definition
@@ -94,8 +129,8 @@ class DimensionBindings:
             edge, end = addresses[mesh][anchor.vertex]
             local = anchor.vertex.position.toTuple()
             row[which] = list(anchor.position().toTuple())
-            data[which] = {"path": path, "proto": proto, "edge": edge, "end": end,
-                           "local": local, "proof": self._proof(which, path, proto, edge, end, local)}
+            data[which] = {"path": path, "proto": proto, "edge": edge, "end": end, "local": local}
+            data[which]["proof"] = self._proof(which, path, proto, edge, end, local)
         row["offset"] = list(dim.offset.toTuple())
         for field in ("axis", "layer", "text"):
             if value := getattr(dim, field, None):
@@ -116,10 +151,9 @@ class DimensionBindings:
         link = mesh.edges[edge]
         anchor = VertexAnchor(link.v1 if end else link.v0, mesh, chain)
         local = anchor.vertex.position.toTuple()
-        if (item["local"] != list(local) or anchor.position() != world
-                or item["proof"] != self._proof(which, path, proto, edge, end, local)):
+        if item["local"] != list(local) or anchor.position() != world:
             raise ValueError("Dimension source changed")
-        return anchor
+        return anchor, (which, path, proto, edge, end, local)
 
     def bind(self, dim, raw):
         if "anchors" not in raw:
@@ -132,10 +166,16 @@ class DimensionBindings:
             try:
                 if type(data["version"]) is not int or data["version"] != 1:
                     raise ValueError("Unknown dimension binding version")
-                if data[which] is not None:
-                    anchor = self._read(which, data[which], getattr(dim, "_" + which))
-                    dim._hold(which, anchor)
+                item = data[which]
+                if item is None:
+                    continue
+                anchor, address = self._read(which, item, getattr(dim, "_" + which))
             except (KeyError, TypeError, ValueError, IndexError):
                 # With no remembered hold, history refresh cannot reacquire
                 # a different vertex at these coordinates.
                 logging.getLogger(__name__).warning("Unresolved dimension endpoint %s kept static", which)
+            else:
+                self._rows.append(self._address(address))
+                self._targets.append((item, dim, anchor))
+                if len(self._rows) == 512:
+                    self.flush()

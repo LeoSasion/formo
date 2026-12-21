@@ -5,7 +5,8 @@ use super::super::analysis;
 use super::super::geometry::{coordinate, translate, Orientation};
 use super::{fail, layer_label, name, Batch, Failure, Host, Object, ObjectEdit, Outcome, Result};
 use formo_api::{
-    Axis, ClearanceTargets, EditTargets, PreviewTargets, PreviewView, SelectionTargets,
+    Axis, ClearanceTargets, EditTargets, PreviewTargets, PreviewView, RotationAxis,
+    SelectionTargets,
 };
 use std::collections::HashSet;
 
@@ -14,28 +15,38 @@ fn at(index: usize, mut failure: Failure) -> Failure {
     failure
 }
 
-fn rotate(
+fn rotate<H: Host>(
     item: &mut Object,
-    axis: Axis,
-    degrees: i32,
+    axis: RotationAxis,
+    degrees: f64,
     pivot: Option<[f64; 3]>,
     scale: f64,
-) -> Result<()> {
-    let old = item.translation.ok_or_else(|| {
-        Failure::new(
-            "placement",
-            "Only supported axis-aligned placements can be rotated.",
-        )
-    })?;
-    if degrees % 90 != 0 {
-        return fail("rotation", "Use an integral multiple of 90 degrees.");
+) -> Result<Option<[f64; 3]>> {
+    let old = item
+        .translation
+        .ok_or_else(|| Failure::new("placement", "Select a supported placement to rotate."))?;
+    if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&degrees) {
+        return fail(
+            "rotation",
+            "Use a finite angle within the signed 32-bit degree range.",
+        );
     }
-    let turn = Orientation::turn(axis, degrees.rem_euclid(360) as u16);
+    if !H::RIGID_PLACEMENTS && (axis.cardinal().is_none() || degrees % 90. != 0.) {
+        return fail(
+            "rotation",
+            "This host supports only quarter turns. Use a native document for other angles.",
+        );
+    }
+    let turn = Orientation::about(axis, degrees)?;
     turn.after(Orientation::from(&*item)).write(item);
     if let Some(center) = pivot {
-        item.translation = Some(turn.pivoted(old, center.map(|v| v * scale))?);
+        let (stored, exact) = turn.pivoted(old, center.map(|v| v * scale))?;
+        item.translation = Some(stored);
+        // Carry actual rounding into the vertex/descendant check. Exact
+        // permutations with no loss preserve headless local placements.
+        return Ok((!turn.aligned() || stored != exact).then_some(exact));
     }
-    Ok(())
+    Ok(None)
 }
 
 impl<H: Host> Batch<'_, H> {
@@ -55,20 +66,20 @@ impl<H: Host> Batch<'_, H> {
         match edit {
             ObjectEdit::Translate { delta } => {
                 let old = before.translation.ok_or_else(|| {
-                    Failure::new(
-                        "placement",
-                        "Only supported axis-aligned placements can be moved.",
-                    )
+                    Failure::new("placement", "Select a supported placement to move.")
                 })?;
-                after.translation = Some(translate(old, delta.map(|v| v * scale))?);
-                self.measure(&after)?;
+                let delta = delta.map(|v| v * scale);
+                let stored = translate(old, delta)?;
+                after.translation = Some(stored);
+                let exact = std::array::from_fn(|i| old[i] + delta[i]);
+                // An exact translation may be temporary in a batch. Verify
+                // its projected labels and display on the final pose, as
+                // for an exact axis permutation. Check lossy origins now.
+                self.measure_at(&(&after).into(), (stored != exact).then_some(exact))?;
             }
             ObjectEdit::Mirror { axis, at } => {
                 let old = before.translation.ok_or_else(|| {
-                    Failure::new(
-                        "placement",
-                        "Only supported axis-aligned placements can be mirrored.",
-                    )
+                    Failure::new("placement", "Select a supported placement to mirror.")
                 })?;
                 if let Some(at) = at {
                     let dim = axis.index();
@@ -81,22 +92,22 @@ impl<H: Host> Batch<'_, H> {
                 self.measure(&after)?;
             }
             ObjectEdit::RotateZ { degrees, pivot } => {
-                rotate(
+                let exact = rotate::<H>(
                     &mut after,
-                    Axis::Z,
+                    Axis::Z.into(),
                     *degrees,
                     pivot.map(|[x, y]| [x, y, 0.]),
                     scale,
                 )?;
-                self.measure(&after)?;
+                self.measure_at(&(&after).into(), exact)?;
             }
             ObjectEdit::Rotate {
                 axis,
                 degrees,
                 pivot,
             } => {
-                rotate(&mut after, *axis, *degrees, *pivot, scale)?;
-                self.measure(&after)?;
+                let exact = rotate::<H>(&mut after, *axis, *degrees, *pivot, scale)?;
+                self.measure_at(&(&after).into(), exact)?;
             }
             // Single-object calls always start at zero. In an edit_objects
             // step, the resource is identical for every target and its
@@ -167,6 +178,7 @@ impl<H: Host> Batch<'_, H> {
         tolerance: f64,
         feature: Option<formo_api::SnapFeature>,
         include_hidden: bool,
+        with_handles: bool,
     ) -> Result<Outcome> {
         if !(1..=formo_api::MAX_ANALYSES).contains(&targets.requested_count())
             || points.is_empty()
@@ -179,32 +191,41 @@ impl<H: Host> Batch<'_, H> {
         }
         self.snap_points_left -= points.len();
         let probes = super::super::snap::Probes::new(points, tolerance, feature, self.scale)?;
+        if with_handles {
+            let (instances, definitions) = self.read_graphs(targets, None)?;
+            return probes.snap_graphs(
+                instances,
+                &definitions,
+                include_hidden,
+                &mut self.snap_edges_left,
+                self.control,
+            );
+        }
         let parts = self.map_selection(
             targets,
             "Each placement may occur only once per snap query.",
             |batch, object| {
                 batch.analysis.reserve_object()?;
-                let (total, mut edges) = batch.edge_page(&object, 0, batch.snap_edges_left)?;
-                if total > batch.snap_edges_left {
-                    return fail(
-                        "limit",
-                        "Snap to at most 32768 edges per batch, including hidden edges.",
-                    );
-                }
-                batch.snap_edges_left -= total;
-                if !include_hidden {
-                    edges.retain(|edge| !edge.hidden);
-                }
-                Ok((object.id, edges))
+                let (total, edges) = batch.edge_page(&object, 0, batch.snap_edges_left)?;
+                super::super::snap::charge_edges(&mut batch.snap_edges_left, total)?;
+                Ok((
+                    object.id,
+                    edges
+                        .into_iter()
+                        .filter(|e| include_hidden || !e.hidden)
+                        .map(Into::into)
+                        .collect(),
+                ))
             },
         )?;
-        Ok(probes.snap(&parts))
+        probes.snap(&parts, Vec::new(), self.control)
     }
 
     pub(super) fn cast_rays(
         &mut self,
         targets: PreviewTargets,
         rays: Vec<formo_api::ModelRay>,
+        with_handles: bool,
     ) -> Result<Outcome> {
         if !(1..=formo_api::MAX_ANALYSES).contains(&targets.requested_count())
             || rays.is_empty()
@@ -216,8 +237,15 @@ impl<H: Host> Batch<'_, H> {
             );
         }
         self.ray_budget -= rays.len();
-        let parts = self.selection(targets, "Each placement may occur only once per ray query.")?;
-        analysis::cast(parts, rays, self.scale)
+        let (targets, parts) = if with_handles {
+            self.project_surfaces(targets, true)?
+        } else {
+            let parts =
+                self.selection(targets, "Each placement may occur only once per ray query.")?;
+            (Vec::new(), parts)
+        };
+        let items = analysis::cast(&parts, rays, self.scale, with_handles, self.control)?;
+        Ok(Outcome::RayHits { targets, items })
     }
 
     pub(super) fn render_selection(
@@ -252,7 +280,7 @@ impl<H: Host> Batch<'_, H> {
             targets,
             "Each placement may occur only once per clearance check.",
         )?;
-        analysis::check_clearances(parts, max_gap * self.scale, offset, limit)
+        analysis::check_clearances(parts, max_gap * self.scale, offset, limit, self.control)
     }
 
     fn selection<const MIN: usize>(
@@ -291,6 +319,7 @@ impl<H: Host> Batch<'_, H> {
         let mut seen = HashSet::with_capacity(rows.len());
         let mut parts = Vec::with_capacity(rows.len());
         for (index, (id, record)) in rows.iter_mut().enumerate() {
+            self.control.check()?;
             if !seen.insert(id.as_str()) {
                 return Err(at(index, Failure::new("duplicate_target", duplicate)));
             }
@@ -321,19 +350,84 @@ impl<H: Host> Batch<'_, H> {
         Self::ensure_writable(self.effective_object(object))
     }
 
+    fn check_distinct_roots(&self, ids: &[String]) -> Result<()> {
+        let mut unique = HashSet::with_capacity(ids.len());
+        for (i, id) in ids.iter().enumerate() {
+            self.control.check()?;
+            if !unique.insert(id.as_str()) {
+                return Err(at(
+                    i,
+                    Failure::new("duplicate_target", "Supply each ID once."),
+                ));
+            }
+            self.writable(formo_api::Target::Id { id: id.clone() })
+                .map_err(|e| at(i, e))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn group_objects(&mut self, ids: Vec<String>, name: String) -> Result<Outcome> {
+        if ids.is_empty() || ids.len() > formo_api::MAX_GROUP_MEMBERS {
+            return fail("limit", "Group between 1 and 255 independent objects.");
+        }
+        self.check_distinct_roots(&ids)?;
+        let mut id = self.new_root_id(None)?;
+        if self.dry_run {
+            // Size admission also charges the parent in every redirected anchor.
+            id = format!("{id:0<32}");
+        }
+        let mut root = self.placement_record(id, Some(name), [0.; 3], "", None)?;
+        root.child_count = ids.len();
+        self.regroup(root, Some(ids))
+    }
+
+    pub(super) fn ungroup(&mut self, id: String) -> Result<Outcome> {
+        let root = self.writable(formo_api::Target::Id { id })?;
+        self.regroup(root, None)
+    }
+
+    fn regroup(&mut self, root: Object, ids: Option<Vec<String>>) -> Result<Outcome> {
+        let plan = self.host.plan_regroup(root, ids, |item, mesh| {
+            self.control.check()?;
+            if !self.allowed(&item.into()) {
+                return fail(
+                    "locked",
+                    "Keep hidden, locked or protected members in place.",
+                );
+            }
+            self.check_mesh_labels(mesh)
+        })?;
+        let result = Outcome::Reparented {
+            parent: plan.parent_change(),
+            ids: plan.members.clone(),
+        };
+        self.patch.attribute_topics.layers |= plan.root.layer.is_some();
+        self.patch.attribute_topics.materials |= plan.root.material.is_some();
+        self.patch.regroup = Some(Box::new(plan));
+        Ok(result)
+    }
+
+    pub(super) fn remove_objects(&mut self, ids: Vec<String>) -> Result<Outcome> {
+        if ids.is_empty() || ids.len() > formo_api::MAX_REMOVALS {
+            return fail("limit", "Confirm between 1 and 255 top-level object IDs.");
+        }
+        self.check_distinct_roots(&ids)?;
+        let removal = self
+            .host
+            .plan_removal(ids, |mesh| self.check_mesh_labels(mesh))?;
+        self.patch.attribute_topics.include(removal.topics);
+        let ids = removal.ids.clone();
+        self.patch.removal = Some(Box::new(removal));
+        Ok(Outcome::Removed { ids })
+    }
+
     pub(super) fn edit_objects(
         &mut self,
         targets: EditTargets,
         edit: ObjectEdit,
     ) -> Result<Outcome> {
         let count = targets.requested_count();
-        if count == 0 || count > self.edit_budget {
-            return fail(
-                "limit",
-                "Select at least one object and edit at most 8192 batch targets per recipe.",
-            );
-        }
-        self.edit_budget -= count;
+        self.reserve_edits(count)?;
         if matches!(&edit, ObjectEdit::Rename { names } if names.len() != count) {
             return fail("names", "Supply one name per selected object.");
         }
@@ -348,6 +442,7 @@ impl<H: Host> Batch<'_, H> {
         let mut rows = self.selected(targets, limit, |id, item| (id, item.cloned()))?;
         let mut seen = HashSet::with_capacity(count);
         for (index, (id, record)) in rows.iter_mut().enumerate() {
+            self.control.check()?;
             if !seen.insert(id.as_str()) {
                 return Err(at(
                     index,

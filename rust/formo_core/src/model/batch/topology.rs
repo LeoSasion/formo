@@ -1,27 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::{fail, Batch, Host, Object, Orientation, Outcome, Result, Target};
-use crate::model::topology;
+use crate::model::{attributes, topology};
 use formo_api::{
     CutPlane, Element, MeshHandle, MeshInstance, MeshTopology, PreviewTargets, MAX_ANALYSES,
 };
 use std::collections::HashMap;
 
 impl<H: Host> Batch<'_, H> {
-    fn mesh_definition(&self, owner: &str) -> Result<topology::Snapshot> {
-        if let Some(mesh) = self.patch.definitions.get(owner) {
-            return topology::Snapshot::new(mesh);
-        }
+    // A pending definition always wins over a stored projection. An
+    // unmodified fork still borrows its source until the batch commits.
+    fn graph_source<'b>(&'b self, owner: &'b str) -> (&'b str, Option<&'b crate::model::Mesh>) {
         let source = self
             .patch
             .forks
             .sources
             .get(owner)
             .map_or(owner, String::as_str);
-        if let Some(mesh) = self.staged_mesh(source) {
-            topology::Snapshot::new(mesh)
-        } else {
-            self.host.topology(source)
-        }
+        (
+            source,
+            self.patch
+                .definitions
+                .get(owner)
+                .or_else(|| self.pending_mesh(source)),
+        )
     }
 
     fn path(target: &Target) -> Option<Vec<String>> {
@@ -40,19 +41,145 @@ impl<H: Host> Batch<'_, H> {
         Ok(object.prototype_id.as_deref().unwrap_or(&object.id))
     }
 
-    pub(super) fn read_definition(&mut self, owner: &str) -> Result<topology::Snapshot> {
-        let mesh = self.mesh_definition(owner)?;
+    pub(super) fn surface_stamp(&mut self, owner: &str) -> Result<String> {
+        // A staged edit may retain the same ID and even the same shape but
+        // have a new lineage. Only reuse the unedited source of a placement.
+        let (source, staged) = self.graph_source(owner);
+        if staged.is_some() {
+            return Ok(self.read_definition(owner)?.stamp());
+        }
+        if let Some((stamp, cost)) = self.analysis.surface_stamps.get(source) {
+            self.topology_left = self
+                .topology_left
+                .checked_sub(*cost)
+                .ok_or_else(topology::topology_limit)?;
+            return Ok(stamp.clone());
+        }
+        let mesh = match self.member_meshes.get(source) {
+            Some(mesh) => topology::Snapshot::new(mesh)?,
+            None => self.host.surface_topology(source)?,
+        };
+        let source = source.to_owned();
+        let before = self.topology_left;
+        topology::charge(&mesh.graph, &mut self.topology_left)?;
+        let stamp = mesh.stamp();
+        self.analysis
+            .surface_stamps
+            .insert(source, (stamp.clone(), before - self.topology_left));
+        Ok(stamp)
+    }
+
+    fn read_definition(&mut self, owner: &str) -> Result<topology::Snapshot> {
+        let (source, staged) = self.graph_source(owner);
+        let mesh = match staged.or_else(|| self.member_meshes.get(source)) {
+            Some(mesh) => topology::Snapshot::new(mesh)?,
+            None => self.host.topology(source, None)?,
+        };
         topology::charge(&mesh.graph, &mut self.topology_left)?;
         Ok(mesh)
     }
 
-    fn read_leaf(&mut self, target: Target) -> Result<(MeshHandle, topology::Snapshot)> {
+    fn read_leaf(&mut self, target: Target) -> Result<(MeshHandle, topology::Snapshot, Object)> {
         let path = Self::path(&target);
         let object = self.query_leaf(target)?;
         let owner = self.reserve_leaf(&object)?;
         let mesh = self.read_definition(owner)?;
         let handle = topology::handle(&self.host.context().namespace, &object, path, mesh.stamp());
-        Ok((handle, mesh))
+        // A nested occurrence's opaque public owner is not the internal
+        // definition key. Keep the same scope for geometry and attributes.
+        Ok((handle, mesh, object))
+    }
+
+    fn read_properties(
+        &mut self,
+        owner: &str,
+        graph: &MeshTopology,
+        scope: Option<&attributes::Selection>,
+    ) -> Result<formo_api::MeshAttributes> {
+        let (source, staged) = self.graph_source(owner);
+        let table = if let Some(mesh) = staged.or_else(|| self.member_meshes.get(source)) {
+            attributes::project(mesh.attributes(), scope)
+        } else {
+            self.host.mesh_attributes(source, scope)?
+        };
+        let cost = attributes::cost(&table, graph.edges.len(), graph.faces.len())?;
+        attributes::charge(&mut self.attribute_bytes, cost)?;
+        Ok(table)
+    }
+
+    pub(super) fn pull_target(
+        &mut self,
+        target: Target,
+        face: usize,
+        expected: Option<MeshHandle>,
+        axis_only: bool,
+    ) -> Result<Outcome> {
+        let (handle, mesh, object) = self.read_leaf(target)?;
+        if expected.as_ref().is_some_and(|value| value != &handle) {
+            return fail(
+                "stale",
+                "Resolve the face on the current occurrence before pulling.",
+            );
+        }
+        if face >= mesh.graph.faces.len() {
+            return fail("face", "Choose an existing face.");
+        }
+        let probe = topology::pull_target(&mesh.graph, face, axis_only)?;
+        let axis = Orientation::from(&object).apply(probe.axis);
+        let mut stop = None;
+        let mut levels = Vec::new();
+        if probe.stop.is_some() || !probe.levels.is_empty() {
+            let mut faces = probe.walls;
+            let owner = object.prototype_id.as_ref().unwrap_or(&object.id);
+            faces.push(face);
+            faces.extend(probe.stop.map(|end| end.opposite));
+            faces.sort_unstable();
+            faces.dedup();
+            let scope = attributes::Selection {
+                faces,
+                edges: Vec::new(),
+            };
+            // A topology command checks the original definition's layers,
+            // including edge-only assignments. Stay sparse in unblocked documents.
+            let restricted = !self.host.context().blocked_layers.is_empty()
+                || self
+                    .patch
+                    .layer_changes
+                    .values()
+                    .any(|c| !c.after.writable());
+            let props =
+                self.read_properties(owner, &mesh.graph, (!restricted).then_some(&scope))?;
+            let allowed = |id: &usize| {
+                let row = props
+                    .faces
+                    .binary_search_by_key(id, |a| a.face)
+                    .ok()
+                    .map(|i| &props.faces[i]);
+                !row.is_some_and(|a| a.hidden)
+            };
+            if object.editable
+                && !object.hidden
+                && !object.locked
+                && self.can_edit_layer(object.layer.as_deref())
+                && scope.faces.iter().all(allowed)
+                && (!restricted
+                    || self
+                        .check_mesh_layers(&props, || {
+                            mesh.graph.faces.len() + mesh.graph.edges.len()
+                        })
+                        .is_ok())
+            {
+                stop = probe.stop;
+                levels = probe.levels;
+            }
+        }
+        Ok(Outcome::PullTarget {
+            handle,
+            face,
+            axis,
+            stop,
+            levels,
+        })
     }
 
     pub(super) fn adjacency(
@@ -60,11 +187,13 @@ impl<H: Host> Batch<'_, H> {
         target: Target,
         expected: Option<MeshHandle>,
         elements: Vec<Element>,
+        with_attributes: bool,
+        with_placement: bool,
     ) -> Result<Outcome> {
         if !(1..=256).contains(&elements.len()) {
             return fail("limit", "Request neighborhoods of 1 to 256 elements.");
         }
-        let (handle, mesh) = self.read_leaf(target)?;
+        let (handle, mesh, object) = self.read_leaf(target)?;
         if expected.as_ref().is_some_and(|h| h != &handle) {
             return fail(
                 "stale",
@@ -72,7 +201,29 @@ impl<H: Host> Batch<'_, H> {
             );
         }
         let items = topology::neighborhoods(&mesh.graph, elements, &mut self.adjacency_left)?;
-        Ok(Outcome::Adjacency { handle, items })
+        let attributes = if with_attributes {
+            let scope = attributes::Selection::neighborhood(&items);
+            let owner = object.prototype_id.as_ref().unwrap_or(&object.id);
+            Some(self.read_properties(owner, &mesh.graph, Some(&scope))?)
+        } else {
+            None
+        };
+        // Reuse the resolved leaf. The client needs no second lookup or
+        // copy of its whole definition to place a stroke in local coordinates.
+        let placement = if with_placement {
+            object.translation.map(|origin| formo_api::Placement {
+                origin,
+                frame: Orientation::from(&object).rows(),
+            })
+        } else {
+            None
+        };
+        Ok(Outcome::Adjacency {
+            handle,
+            placement,
+            items,
+            attributes,
+        })
     }
 
     pub(super) fn resolve_elements(
@@ -84,7 +235,7 @@ impl<H: Host> Batch<'_, H> {
         if !(1..=256).contains(&elements.len()) {
             return fail("limit", "Resolve 1 to 256 elements.");
         }
-        let (handle, mesh) = self.read_leaf(target)?;
+        let (handle, mesh, _) = self.read_leaf(target)?;
         let matches = topology::resolve(&handle, &mesh, &from, elements)?;
         Ok(Outcome::Elements { handle, matches })
     }
@@ -180,11 +331,74 @@ impl<H: Host> Batch<'_, H> {
         })
     }
 
-    fn read_graphs(
+    pub(super) fn read_graphs(
         &mut self,
         targets: PreviewTargets,
         mut properties: Option<&mut Vec<formo_api::MeshAttributes>>,
     ) -> Result<(Vec<MeshInstance>, Vec<MeshTopology>)> {
+        self.project_graphs(targets, |batch, owner| {
+            let mesh = batch.read_definition(owner)?;
+            if let Some(tables) = properties.as_mut() {
+                tables.push(batch.read_properties(owner, &mesh.graph, None)?);
+            }
+            Ok((mesh.stamp(), mesh.graph))
+        })
+    }
+
+    pub(super) fn read_mesh_attributes(&mut self, targets: PreviewTargets) -> Result<Outcome> {
+        let (instances, definitions) = self.project_graphs(targets, |batch, owner| {
+            // Check the original graph, budget and lineage before releasing
+            // its vertices and rings. Keep flags even on unpainted edges.
+            let mesh = batch.read_definition(owner)?;
+            let attributes = batch.read_properties(owner, &mesh.graph, None)?;
+            Ok((
+                mesh.stamp(),
+                formo_api::MeshProperties {
+                    edge_count: mesh.graph.edges.len(),
+                    face_count: mesh.graph.faces.len(),
+                    soft: mesh.graph.soft,
+                    hidden: mesh.graph.hidden,
+                    curved: mesh.graph.curved,
+                    attributes,
+                },
+            ))
+        })?;
+        Ok(Outcome::MeshProperties {
+            instances,
+            definitions,
+        })
+    }
+
+    pub(super) fn inspect_skin(&mut self, targets: PreviewTargets) -> Result<Outcome> {
+        let (instances, definitions) = self.project_graphs(targets, |batch, owner| {
+            let (source, staged) = batch.graph_source(owner);
+            let mut remaining = batch.topology_left;
+            let result = match staged {
+                Some(mesh) => {
+                    topology::diagnose(topology::Snapshot::new(mesh)?, Vec::new(), &mut remaining)?
+                }
+                None => batch.host.inspect_skin(
+                    source,
+                    batch.member_meshes.get(source),
+                    &mut remaining,
+                )?,
+            };
+            batch.topology_left = remaining;
+            Ok(result)
+        })?;
+        Ok(Outcome::Skin {
+            instances,
+            definitions,
+        })
+    }
+
+    // Scope and stamp instances exactly as for read_meshes. A compact
+    // projection can release each graph before requesting the next one.
+    fn project_graphs<T>(
+        &mut self,
+        targets: PreviewTargets,
+        mut project: impl FnMut(&mut Self, &str) -> Result<(String, T)>,
+    ) -> Result<(Vec<MeshInstance>, Vec<T>)> {
         if !(1..=MAX_ANALYSES).contains(&targets.requested_count()) {
             return fail("limit", "Read 1 to 64 leaf placements.");
         }
@@ -198,35 +412,10 @@ impl<H: Host> Batch<'_, H> {
                 let (definition, stamp) = if let Some(row) = indices.get(owner) {
                     row.clone()
                 } else {
-                    let mesh = batch.read_definition(owner)?;
-                    if let Some(tables) = properties.as_mut() {
-                        let source = batch
-                            .patch
-                            .forks
-                            .sources
-                            .get(owner)
-                            .map_or(owner, String::as_str);
-                        let table = if let Some(staged) = batch
-                            .patch
-                            .definitions
-                            .get(owner)
-                            .or_else(|| batch.staged_mesh(source))
-                        {
-                            staged.attributes().cloned().unwrap_or_default()
-                        } else {
-                            batch.host.mesh_attributes(source)?
-                        };
-                        let cost = crate::model::attributes::cost(
-                            &table,
-                            mesh.graph.edges.len(),
-                            mesh.graph.faces.len(),
-                        )?;
-                        crate::model::attributes::charge(&mut batch.attribute_bytes, cost)?;
-                        tables.push(table);
-                    }
-                    let row = (definitions.len(), mesh.stamp());
+                    let (stamp, value) = project(batch, owner)?;
+                    let row = (definitions.len(), stamp);
                     indices.insert(owner.to_owned(), row.clone());
-                    definitions.push(mesh.graph);
+                    definitions.push(value);
                     row
                 };
                 let nested = path.is_some();

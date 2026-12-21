@@ -141,6 +141,7 @@ impl<H: Host> Batch<'_, H> {
                 definitions: keys.definitions.into_iter().collect(),
                 layers: keys.layers.into_iter().collect(),
                 materials: keys.materials.into_iter().collect(),
+                ..EventDependencies::default()
             },
         })
     }
@@ -246,8 +247,13 @@ impl<H: Host> Batch<'_, H> {
     fn descendants(&self, node: &H::Group<'_>, depth: usize, keys: &mut Keys) -> Result<()> {
         let count = node.count()?;
         if depth != 0 {
-            self.host.mesh_dependencies(node, keys)?;
-            if count == 0 {
+            let replacement = self.member_replacement(node)?;
+            if let Some(mesh) = replacement {
+                keys.attributes(mesh)?;
+            } else {
+                self.host.mesh_dependencies(node, keys)?;
+            }
+            if count == 0 && replacement.is_none() {
                 let source = self.host.member_source(node)?;
                 let owner =
                     hierarchy::Handoff::current_owner(&self.patch.forks.handoffs, source.visible);

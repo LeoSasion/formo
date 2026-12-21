@@ -104,6 +104,7 @@ pub(in crate::model) fn classify(
     scale: f64,
     tolerance_m: f64,
     work: &mut usize,
+    control: &crate::model::RequestControl,
 ) -> Result<Vec<PointLocations>> {
     let probes = nearest::world_points(points, scale).collect::<Result<Vec<_>>>()?;
     let mut rows: Vec<_> = probes
@@ -114,6 +115,7 @@ pub(in crate::model) fn classify(
         .collect();
     let mut candidates = Vec::with_capacity(probes.len());
     for (target, part) in parts.iter().enumerate() {
+        control.check()?;
         if let Some(reason) = issue(part.data.topology()) {
             for row in &mut rows {
                 row.relations.push(PointRelation::Indeterminate { reason });
@@ -159,12 +161,14 @@ pub(in crate::model) fn classify(
             std::slice::from_ref(part),
             candidates.iter().map(|&i| Ok(probes[i])),
             tolerance_m,
+            control,
         )
         .map_err(|mut error| {
             error.item = error.item.map(|i| candidates[i]);
             error
         })?;
         for (&i, near) in candidates.iter().zip(adjacent) {
+            control.check()?;
             rows[i].relations.push(if let Some(mut nearest) = near {
                 nearest.hit.target = target;
                 PointRelation::Boundary { nearest }

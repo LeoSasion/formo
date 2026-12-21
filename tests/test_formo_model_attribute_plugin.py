@@ -7,6 +7,7 @@ from tests.test_formo_model_build_mesh import PANEL, SPLIT
 from tests.test_formo_model_members import FILE, PAIR
 from tests.test_formo_native_save import connect
 from tests.test_formo_rust_sdk import bound_flags, guest
+from tests.test_formo_wasm_plugins import modules
 from tests.test_formo_workbench import request_workbench  # noqa: F401
 
 
@@ -31,8 +32,48 @@ SETUP = [
 ]
 
 
+@pytest.mark.parametrize("bound", [False, True])
+def test_query_properties_from_a_mirrored_occurrence_without_exporting_the_definition(request, bound):
+    flags, env = bound_flags(request, bound)
+    _, _, inspector = modules()
+    with connect(*flags, "--plugin", inspector, env=env) as call:
+        base = call(body=recipe("query"))["revision"]
+        made = call(body=recipe("apply", SETUP[:8], base))
+        first, second = made["events"][0]["changes"]["created"]
+        rev = made["revision"]
+        pick = {"op": "snap_points", "targets": [{"id": first}, {"id": second}],
+                "points": [[5000, 2000, 1500]], "tolerance": 0, "with_handles": True,
+                "include_hidden": True, "feature": "midpoint"}
+        snap, = call(body=recipe("query", [pick], rev))["results"]
+        hit, = snap["items"]
+        assert hit["target"] == 1 and hit["edge"] == 0 and hit["hidden"]
+        handle = snap["targets"][hit["target"]]
+        args = {"target": {"id": second}, "expected": handle, "with_attributes": True,
+                "elements": [{"kind": "edge", "index": hit["edge"]}]}
+        raw = call(body=recipe("query", [{"op": "adjacency", **args}], rev))
+        invocation = {"action": "query", "base": rev, "arguments": args}
+        plugin = call("formo.inspect.adjacency", invocation)
+        assert plugin["ok"] and plugin["revision"] == rev and not plugin["events"]
+        assert raw["results"] == plugin["results"]
+        row, = raw["results"]
+        assert row["handle"] == handle and row["attributes"] == {"edges": [ATTRS["edges"][0]]}
+        assert not row["items"][0]["faces"] and not row["items"][0]["edges"]
+        wrong = dict(invocation, arguments=dict(args, expected=snap["targets"][0]))
+        assert call("formo.inspect.adjacency", wrong)["error"]["code"] == "stale"
+        assert call("formo.inspect.adjacency", dict(invocation, base=base))["error"]["code"] == "conflict"
+
+
 def query(targets, **options):
     return {"action": "query", "arguments": {"targets": targets}, **options}
+
+
+def properties(graph):
+    tables = []
+    for mesh, rows in zip(graph["definitions"], graph["attributes"], strict=True):
+        flags = {key: mesh[key] for key in ("hidden", "soft", "curved") if mesh.get(key)}
+        tables.append(dict(edge_count=len(mesh["edges"]), face_count=len(mesh["faces"]),
+                           attributes=rows, **flags))
+    return {"kind": "mesh_properties", "instances": graph["instances"], "definitions": tables}
 
 
 def verify(call, targets, base):
@@ -40,6 +81,9 @@ def verify(call, targets, base):
                                       "with_attributes": True}], base))
     assert raw["ok"], raw.get("error")
     graph, = raw["results"]
+    compact = call(body=recipe("query", [{"op": "read_mesh_attributes", "targets": targets}], base))
+    assert compact["ok"] and not compact["events"] and compact["revision"] == base
+    assert compact["results"] == [properties(graph)]
     result = call(TOOL, query(targets, base=base))
     assert result["ok"], result.get("error")
     assert result["events"] == result["results"] == []

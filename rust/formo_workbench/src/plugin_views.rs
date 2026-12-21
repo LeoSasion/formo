@@ -290,7 +290,7 @@ pub(super) mod tests {
     use super::*;
     use crate::viewport::{Viewport, ViewportTool};
     use eframe::egui;
-    use plugins::live_tests::{desktop_session, desktop_url};
+    use plugins::live_tests::desktop_session;
     use std::time::Duration;
 
     const NAME: &str = "formo.info.view";
@@ -468,11 +468,11 @@ pub(super) mod tests {
     #[test]
     #[ignore = "test_formo_model_observers supplies a temporary loopback document"]
     fn live_view_observer() {
-        let (base, call) = desktop_session();
+        let (base, endpoint, call) = desktop_session();
         let query = json!({"version":1,"action":"query","steps":[]});
         let before = call(query.clone(), &base);
         let doc = before["document_id"].as_str().unwrap();
-        let url = desktop_url();
+        let url = endpoint.key().to_owned();
         let ctx = Context::default();
         let mut watches = Watches::default();
         let announced = call(json!({"plugin":"list"}), &base);
@@ -494,7 +494,7 @@ pub(super) mod tests {
         };
         let control = |w: &mut Watches, body: Value| {
             let value = super::super::super::model_input(&body.to_string(), Some(&base)).unwrap();
-            w.control(&ctx, value, doc, &url, &base).unwrap()
+            w.control(&ctx, value, doc, &endpoint, &base).unwrap()
         };
         let start = json!({"observer":NAME,"view":{"version":1,"topics":["camera","selection","tool","pointer","scene","environment"]}});
         let wait = |w: &mut Watches, src: &Source<'_>| {
@@ -503,8 +503,17 @@ pub(super) mod tests {
             loop {
                 w.tick_views(&ctx, doc, &url, &base, Some(src), &mut lines);
                 if let Some(line) = lines.pop() {
-                    assert!(!line.contains(&url));
-                    return serde_json::from_str::<Value>(&line).unwrap();
+                    let event = serde_json::from_str::<Value>(&line).unwrap();
+                    if event.get("error").is_some() {
+                        assert_eq!(event, json!({"observer":NAME,"error":"cancelled"}));
+                    } else {
+                        assert_eq!(event["key"]["document"], doc);
+                        assert!(event["key"]["session"].is_u64());
+                    }
+                    if let plugins::Endpoint::Service(address) = &endpoint {
+                        assert!(!line.contains(address));
+                    }
+                    return event;
                 }
                 assert!(begin.elapsed() < Duration::from_secs(10), "no notification");
                 std::thread::sleep(Duration::from_millis(3));

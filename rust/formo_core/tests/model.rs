@@ -722,6 +722,8 @@ fn shared_instances_have_distinct_placements_and_a_single_definition_on_disk() {
         run(&mut reopened, "redo", json!([])).events,
         vec![formo_api::Event {
             origin: formo_api::EventOrigin::Model,
+            source: Default::default(),
+            replay_of: Some(more.revision.clone()),
             action: Action::Redo,
             revision: reopened.status().revision,
             changes: more.events[0].changes.clone()
@@ -1016,7 +1018,7 @@ fn upright_rotations_follow_world_axes_and_preserve_the_definition() {
         "apply",
         json!([
             {"op":"rotate_z","target":{"id":ids[0]},"degrees":180},
-            {"op":"rotate_z","target":{"id":ids[1]},"degrees":45}
+            {"op":"rotate_z","target":{"id":ids[1]},"degrees":2147483648_f64}
         ]),
     );
     assert_eq!(failed.error.unwrap().code, "rotation");
@@ -2329,6 +2331,91 @@ fn empty_workbench_saves_gain_and_lose_their_first_object_in_one_edit() {
 }
 
 #[test]
+fn workbench_removal_keeps_sparse_and_new_cylinder_ids() {
+    let mut source = Document::default();
+    let made = run(
+        &mut source,
+        "apply",
+        json!([
+            {"op":"box","size":[300,300,300]},
+            {"op":"cylinder","segments":7,"radius":500,"height":3000},
+            {"op":"cylinder","segments":9,"radius":350,"height":3000}
+        ]),
+    );
+    let ids = &made.events[0].changes.created;
+    let mut input = workbench_scene(&source);
+    for (i, numbers) in [[1_u64, 999_999_999_999_999], [4, 7]]
+        .into_iter()
+        .enumerate()
+    {
+        for row in input["scene"]["protos"][i + 1]["edges"]
+            .as_array_mut()
+            .unwrap()
+            .chunks_mut(3)
+        {
+            row[0]["curve"] = json!(numbers[0]);
+            row[1]["curve"] = json!(numbers[1]);
+        }
+    }
+    let mut doc = Document::from_fm(&serde_json::to_vec(&input).unwrap()).unwrap();
+    let added = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"cylinder","segments":11,"radius":250,"height":3000},
+            {"op":"cylinder","segments":13,"radius":200,"height":3000}
+        ]),
+    );
+    let new = &added.events[0].changes.created;
+    let before = doc.export_fm();
+    let remove = |d: &mut Document, ids: Value| {
+        let request = serde_json::from_value(
+            json!({"version":1,"action":"apply","base":d.status().revision,
+            "steps":[{"op":"remove_objects","ids":ids}]}),
+        )
+        .unwrap();
+        d.execute(
+            Access {
+                remove: true,
+                ..Access::OWNER
+            },
+            request,
+        )
+    };
+    // The first newly numbered cylinder must not make the second take its IDs.
+    assert_eq!(
+        remove(&mut doc, json!([new[0]])).error.unwrap().code,
+        "protected_curve"
+    );
+    assert_eq!(doc.export_fm(), before);
+    assert!(remove(&mut doc, json!([ids[0], ids[1]])).ok);
+    let after = doc.export_fm();
+    let old: Value = serde_json::from_slice(&before).unwrap();
+    let kept: Value = serde_json::from_slice(&after).unwrap();
+    assert_eq!(
+        kept["scene"]["protos"].as_array().unwrap(),
+        &old["scene"]["protos"].as_array().unwrap()[2..]
+    );
+    assert_eq!(Document::from_fm(&after).unwrap().export_fm(), after);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), before);
+    assert!(
+        doc.execute(
+            Access {
+                remove: true,
+                ..Access::OWNER
+            },
+            serde_json::from_value(
+                json!({"version":1, "action":"redo","base":doc.status().revision})
+            )
+            .unwrap()
+        )
+        .ok
+    );
+    assert_eq!(doc.export_fm(), after);
+}
+
+#[test]
 fn workbench_rim_ids_survive_forks_and_never_merge_two_circles() {
     let mut doc = Document::default();
     let r = run(
@@ -2625,15 +2712,30 @@ fn hidden_default_and_new_layers_cannot_leak_past_history_or_batch_boundaries() 
             .code,
         "layer"
     );
+    let define = json!({"op":"define_layer","name":"Plan"});
+    let activate = json!({"op":"activate_layer","name":"Plan"});
+    // Activating Plan only assigns the group. A primitive would still
+    // create its unlabelled elements on the hidden default layer.
+    for action in ["preview", "apply"] {
+        let rejected = run(&mut doc, action, json!([define, activate, create]));
+        assert_eq!(rejected.error.unwrap().code, "layer");
+        assert!(rejected.events.is_empty());
+        assert_eq!(doc.export_fm(), protected);
+    }
+    let drawing = json!({
+        "op":"build_mesh",
+        "mesh":{"points":[[0,0,0],[800,0,0]],"edges":[[0,1]]},
+        "attributes":{"edges":[{"edge":0,"layer":"Plan"}]}
+    });
     let batch = run(
         &mut doc,
         "apply",
         json!([
-            {"op":"define_layer","name":"Plan"},{"op":"activate_layer","name":"Plan"},create,
+            define, activate, drawing,
             {"op":"set_layer_state","name":"Plan","locked":true},{"op":"list"}
         ]),
     );
-    assert!(batch.ok);
+    assert!(batch.ok, "{:?}", batch.error);
     assert_eq!(json!(batch.results)[4]["items"][0]["editable"], false);
     let changes = &batch.events[0].changes;
     assert_eq!(changes.layers_added, ["Plan"]);
@@ -2647,16 +2749,7 @@ fn hidden_default_and_new_layers_cannot_leak_past_history_or_batch_boundaries() 
     for _ in 0..2 {
         assert!(run(&mut doc, "undo", json!([])).ok);
         assert_eq!(doc.export_fm(), protected);
-        assert!(
-            run(
-                &mut doc,
-                "preview",
-                json!([
-                    {"op":"define_layer","name":"Plan"},{"op":"activate_layer","name":"Plan"},create
-                ])
-            )
-            .ok
-        );
+        assert!(run(&mut doc, "preview", json!([define, activate, drawing])).ok);
         assert!(run(&mut doc, "redo", json!([])).ok);
         assert_eq!(doc.export_fm(), both);
     }
@@ -3866,7 +3959,7 @@ fn nested_workbench_containers_preserve_order_references_and_history() {
             "not_found",
         ),
         (
-            json!({"op":"rotate","axis":"x","degrees":37,"target":target}),
+            json!({"op":"rotate","axis":"x","degrees":-2147483649_f64,"target":target}),
             "rotation",
         ),
         (

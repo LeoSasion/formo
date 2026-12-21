@@ -51,6 +51,7 @@ mod solid_mesh;
 mod membership;
 mod history;
 mod mesh_plan;
+mod paint_weld;
 mod junction;
 mod layer_geometry;
 mod gltf;
@@ -58,7 +59,6 @@ mod obj;
 mod occlusion;
 mod orientation;
 mod paper;
-mod paint;
 mod parity;
 mod photo;
 mod pick;
@@ -113,6 +113,7 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(model::bridge::model_material_color, m)?)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_replay, m)?)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_orientation, m)?)?;
+    m.add_function(wrap_pyfunction!(model::bridge::model_dimension_proofs, m)?)?;
     m.add_function(wrap_pyfunction!(model::bridge::model_schema, m)?)?;
     m.add_function(wrap_pyfunction!(camera::camera_ease, m)?)?;
     m.add_function(wrap_pyfunction!(camera::camera_turn, m)?)?;
@@ -211,6 +212,8 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(covering_faces, m)?)?;
     m.add_function(wrap_pyfunction!(qt_vector_probe, m)?)?;
     m.add_function(wrap_pyfunction!(qt_matching_hypot, m)?)?;
+    m.add_function(wrap_pyfunction!(drawing_newell, m)?)?;
+    m.add_function(wrap_pyfunction!(reverse_drawn_face, m)?)?;
     m.add_function(wrap_pyfunction!(qt_dot_rows, m)?)?;
     m.add_function(wrap_pyfunction!(weld_points, m)?)?;
     m.add_function(wrap_pyfunction!(weld_cells, m)?)?;
@@ -224,6 +227,9 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(weld::cut_indices, m)?)?;
     m.add_class::<WeldedPointIndex>()?;
     m.add_function(wrap_pyfunction!(shell::shell_closed, m)?)?;
+    m.add_function(wrap_pyfunction!(shell::inspector_internal_faces, m)?)?;
+    m.add_function(wrap_pyfunction!(shell::inspector_edge_incidence, m)?)?;
+    m.add_function(wrap_pyfunction!(shell::inspector_duplicate_faces, m)?)?;
     m.add_function(wrap_pyfunction!(shell::shell_volume, m)?)?;
     m.add_function(wrap_pyfunction!(shell::skin_moments, m)?)?;
     m.add_function(wrap_pyfunction!(shell::shell_totals, m)?)?;
@@ -259,6 +265,8 @@ fn formo_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(solid_mesh::solid_shell, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::planned_topology, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::planned_i32_topology, m)?)?;
+    m.add_function(wrap_pyfunction!(paint_weld::welded_paint_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(paint_weld::binary_paint_rows, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::welded_boundaries, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::ordered_region_plan, m)?)?;
     m.add_function(wrap_pyfunction!(mesh_plan::drawing_part, m)?)?;
@@ -687,6 +695,32 @@ fn covering_faces(
     py.detach(|| coverage::first_owners(points, triangles, counts, &probes, h))
         .map(|hits| (hits, areas))
         .map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn drawing_newell(points: Vec<[f32; 3]>) -> [f32; 3] {
+    let facegeom::V3(x, y, z) =
+        facegeom::newell(points.into_iter().map(|[x, y, z]| facegeom::V3(x, y, z)));
+    [x, y, z]
+}
+
+#[pyfunction]
+#[pyo3(signature = (points, eye, arithmetic))]
+fn reverse_drawn_face(
+    points: Vec<[f32; 3]>,
+    eye: Option<[f32; 3]>,
+    arithmetic: Option<&str>,
+) -> PyResult<bool> {
+    let vec = |[x, y, z]: [f32; 3]| facegeom::V3(x, y, z);
+    let h = arithmetic
+        .map(hypot_of)
+        .transpose()?
+        .unwrap_or_else(facegeom::Hypot::native);
+    Ok(crate::drawing_vector::reverse_new_face(
+        points.iter().copied().map(vec),
+        eye.map(vec),
+        h,
+    ))
 }
 
 fn hypot_of(name: &str) -> PyResult<facegeom::Hypot> {
@@ -1942,7 +1976,8 @@ fn weld_points<'py>(
 
 /// `formats.igz._parse_native`'s kernel: ``(the document without its mesh
 /// arrays, [(pos (N,3) float64, flags, curves, layers, layer names, ring
-/// sizes, rings per face, face → attrs, attrs, faces with several holes), …])``,
+/// sizes, rings per face, face → attrs, attrs, faces with several holes,
+/// original painted edges as one JSON array or empty bytes), …])``,
 /// or ``None`` when the document is one for the old parser (jsondoc.rs).
 #[pyfunction]
 #[allow(clippy::type_complexity)]
@@ -1955,11 +1990,21 @@ fn json_mesh_blocks<'py>(py: Python<'py>, doc: &Bound<'py, PyAny>) -> PyResult<O
         // SAFETY: the caller's own buffer, which nobody touches meanwhile.
         unsafe { doc.cast::<PyByteArray>()?.as_bytes() }
     };
-    let Ok((text, blocks)) = py.detach(|| jsondoc::mesh_blocks(d)) else {
+    let Some((text, blocks)) = py.detach(|| {
+        let (text, blocks) = jsondoc::mesh_blocks(d).ok()?;
+        let mut owned = Vec::with_capacity(blocks.len());
+        for mut block in blocks {
+            let paints = block.painted_rows(d);
+            let rows = std::mem::take(&mut block.edge_materials)
+                .into_iter().map(|paint| paint.edge as i64).collect::<Vec<_>>();
+            owned.push((block, rows, paints));
+        }
+        Some((text, owned))
+    }) else {
         return Ok(None);
     };
     let mut out = Vec::with_capacity(blocks.len());
-    for b in blocks {
+    for (b, rows, paints) in blocks {
         let n = b.pos.len() / 3;
         let pos = PyArray1::from_vec(py, b.pos).reshape([n, 3])?;
         let names: Vec<Bound<'py, PyBytes>> = b.layer_names.iter().map(|x| PyBytes::new(py, x)).collect();
@@ -1975,6 +2020,8 @@ fn json_mesh_blocks<'py>(py: Python<'py>, doc: &Bound<'py, PyAny>) -> PyResult<O
             PyArray1::from_vec(py, b.face_attr).into_any(),
             pyo3::types::PyList::new(py, attrs)?.into_any(),
             PyArray1::from_vec(py, b.multi).into_any(),
+            if rows.is_empty() { py.None().into_bound(py) } else { PyArray1::from_vec(py, rows).into_any() },
+            PyBytes::new(py, &paints).into_any(),
         ])?);
     }
     Ok(Some((PyBytes::new(py, &text), out)))

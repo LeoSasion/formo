@@ -9,9 +9,13 @@ mod attributes;
 pub mod discovery;
 pub use attributes::*;
 mod events;
+mod frame;
+pub use frame::{Frame, WorkPlane};
 pub mod viewport;
 pub use events::*;
 mod intersections;
+mod message;
+pub use message::read_message;
 mod resources;
 pub use intersections::*;
 mod sections;
@@ -28,6 +32,10 @@ pub const MAX_STEPS: usize = 256;
 pub const MAX_CREATED: usize = 8192;
 /// Total targets across compact edit_objects steps within a single request.
 pub const MAX_OBJECT_EDITS: usize = 8192;
+/// Explicit, separately confirmed top-level IDs. No filters or aliases.
+pub const MAX_REMOVALS: usize = 255;
+/// One wrapper and up to 255 existing members in a structural command.
+pub const MAX_GROUP_MEMBERS: usize = 255;
 /// Repeated surface inspections count towards the same per-batch limit.
 pub const MAX_ANALYSES: usize = 64;
 pub const MAX_RAYS: usize = 256;
@@ -92,6 +100,32 @@ impl Unit {
     }
 }
 
+/// A client-chosen operation ID is distinct from a JSON-RPC message ID.
+/// Prefer a fresh UUID in its compact lowercase representation.
+pub const OPERATION_ID_PATTERN: &str = "^[0-9a-f]{32}$";
+
+/// An omitted field opts out. Explicit null must not silently disable retry protection.
+pub fn deserialize_operation_id<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
+}
+
+pub fn check_operation_id(id: &str) -> Result<(), Failure> {
+    if id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        Ok(())
+    } else {
+        Err(Failure::new(
+            "invalid_operation_id",
+            "Use exactly 32 lowercase hexadecimal digits for operation_id.",
+        ))
+    }
+}
+
 /// Query with empty steps to obtain the current revision. For every write,
 /// copy that revision into base. A recipe can never grant itself access.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -102,6 +136,15 @@ pub struct Request {
     pub action: Action,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// Check for a prior commit in this open document. Only a committed
+    /// revision records an ID. A probe requires the same host write grant.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_operation_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "String", length(min = 32, max = 32), regex(pattern = OPERATION_ID_PATTERN))]
+    pub operation_id: Option<String>,
     #[serde(default)]
     pub unit: Unit,
     #[serde(default)]
@@ -110,11 +153,19 @@ pub struct Request {
 }
 
 impl Request {
+    /// Probes can reveal an earlier publication even when sent as a query.
+    /// Use this on every hop, including reads requested by a running guest.
+    pub fn requires_write_grant(&self) -> bool {
+        self.operation_id.is_some()
+            || matches!(self.action, Action::Apply | Action::Undo | Action::Redo)
+    }
+
     pub fn new(action: Action) -> Self {
         Self {
             version: VERSION,
             action,
             base: None,
+            operation_id: None,
             unit: Unit::M,
             steps: Vec::new(),
         }
@@ -131,8 +182,8 @@ pub enum Target {
         #[serde(rename = "ref")]
         alias: String,
     },
-    /// Read-only address relative to an existing top-level group. Each ID
-    /// must identify one direct child of the preceding placement.
+    /// Address relative to an existing top-level group. Each ID identifies
+    /// a direct child. A path does not itself grant edit permission.
     Member {
         root_id: String,
         #[schemars(length(min = 1, max = 32))]
@@ -243,7 +294,7 @@ impl<const MAX: usize, const MIN: usize> SelectionTargets<MAX, MIN> {
     }
 }
 
-/// World axis used by quarter turns and coordinate-plane reflections.
+/// A world coordinate axis.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Axis {
@@ -261,10 +312,70 @@ impl Axis {
     }
 }
 
+/// A signed world direction is dimensionless. Its magnitude does not
+/// change the geometry, angular unit, or distance from the pivot.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum RotationAxis {
+    Coordinate(Axis),
+    Direction([f64; 3]),
+}
+
+impl From<Axis> for RotationAxis {
+    fn from(value: Axis) -> Self {
+        Self::Coordinate(value)
+    }
+}
+
+impl RotationAxis {
+    /// Preserve the exact principal axis path only for genuine cardinal
+    /// directions. A tiny nonzero component still changes the rotation.
+    pub fn cardinal(self) -> Option<(Axis, f64)> {
+        match self {
+            Self::Coordinate(a) => Some((a, 1.)),
+            Self::Direction(v) => {
+                let mut nonzero = [Axis::X, Axis::Y, Axis::Z]
+                    .into_iter()
+                    .filter(|a| v[a.index()] != 0.);
+                let axis = nonzero.next()?;
+                let x = v[axis.index()];
+                (nonzero.next().is_none() && x.is_finite()).then_some((axis, x.signum()))
+            }
+        }
+    }
+}
+
+/// Pick two real vertices on one occurrence. A span binds its selected
+/// endpoints once. It never searches for different extrema on subsequent edits.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DimensionBinding {
+    Span {
+        axis: Axis,
+    },
+    Vertices {
+        expected: MeshHandle,
+        vertices: [usize; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        axis: Option<Axis>,
+    },
+}
+
+/// A read-only projection in metres. Paths identify the attached occurrence,
+/// not a mutable vertex index. A null path denotes a fixed endpoint.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq)]
+pub struct DimensionInfo {
+    pub anchors_m: [[f64; 3]; 2],
+    pub paths: [Option<Vec<String>>; 2],
+    pub offset_m: [f64; 3],
+    pub axis: Option<String>,
+    pub layer: String,
+    pub text: Option<String>,
+    pub length_m: f64,
+}
+
 /// Existing SDK name for reflection commands.
 pub type MirrorAxis = Axis;
-/// Signed permutation matrix in row order. Maps local to world directions.
-pub type Frame = [[i8; 3]; 3];
 
 /// Per-placement edits. These never modify a prototype's local geometry.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -274,13 +385,15 @@ pub enum ObjectEdit {
         delta: [f64; 3],
     },
     Rotate {
-        axis: Axis,
-        degrees: i32,
+        axis: RotationAxis,
+        #[schemars(range(min = i32::MIN, max = i32::MAX))]
+        degrees: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pivot: Option<[f64; 3]>,
     },
     RotateZ {
-        degrees: i32,
+        #[schemars(range(min = i32::MIN, max = i32::MAX))]
+        degrees: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pivot: Option<[f64; 2]>,
     },
@@ -352,7 +465,7 @@ pub enum AssemblyPart {
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
-    /// An isolated XY face. Origin is the lower left corner.
+    /// An isolated face in a working plane. Defaults to world XY.
     Rectangle {
         #[serde(rename = "as", default)]
         alias: Option<String>,
@@ -361,6 +474,8 @@ pub enum Step {
         #[serde(default)]
         origin: [f64; 3],
         size: [f64; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plane: Option<WorkPlane>,
     },
     /// An isolated, outward-facing solid. Origin is the minimum XYZ corner.
     Box {
@@ -438,17 +553,39 @@ pub enum Step {
     FillProfile {
         target: Target,
     },
-    /// Extrude an independent horizontal profile along +Z without changing its ID.
-    /// Existing groups must contain a single plain face with no managed metadata.
+    /// Extrude one independent local XY profile. Height is a positive distance.
+    /// Preserve the base, object ID and supported paints on each side.
     Extrude {
         target: Target,
         height: f64,
+        /// Pull toward local -Z. The fixed face keeps its original front.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reverse: bool,
     },
     /// Set an independent prism's absolute local +Z height, keeping its base,
     /// placement, topology and object ID. Use the request's length unit.
     SetHeight {
         target: Target,
         height: f64,
+    },
+    /// Relocate the sorted, distinct local X and Y planes of an independent
+    /// orthogonal prism. The plane counts, ring order and placement stay fixed.
+    /// Height is the new absolute local +Z extent, in the request's unit.
+    ResizePrism {
+        target: Target,
+        #[schemars(length(min = 2, max = 512))]
+        x: Vec<f64>,
+        #[schemars(length(min = 2, max = 512))]
+        y: Vec<f64>,
+        height: f64,
+    },
+    /// Scale an independent leaf in its local frame. Factors are positive.
+    /// Anchor coordinates are fractions of the current local bounds, with
+    /// 0 at minimum, 1 at maximum and 0.5 at the centre on each axis.
+    Scale {
+        target: Target,
+        factors: [f64; 3],
+        anchor: [f64; 3],
     },
     /// Set the local +Z height of every placement of this component.
     /// The expected number of placements includes the original.
@@ -467,6 +604,16 @@ pub enum Step {
     /// appearance or pose. Existing siblings retain their shared geometry.
     MakeUnique {
         target: Target,
+    },
+    /// Duplicate a writable native leaf at its current pose. Independent
+    /// objects keep independent geometry. Components share their definition.
+    /// Use the alias to transform or edit the new object in the same batch.
+    Duplicate {
+        target: Target,
+        #[serde(rename = "as", default)]
+        alias: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
     },
     /// Place a component at an absolute origin, inheriting the source heading.
     /// Each placement has its own name, active layer and optional paint.
@@ -512,17 +659,34 @@ pub enum Step {
         targets: EditTargets,
         edit: ObjectEdit,
     },
+    /// Wrap independent top-level objects in document order. Native standalone step.
+    GroupObjects {
+        #[schemars(length(min = 1, max = MAX_GROUP_MEMBERS))]
+        ids: Vec<String>,
+        name: String,
+    },
+    /// Lift a plain container's independent members, preserving their world poses.
+    Ungroup {
+        id: String,
+    },
+    /// Native-only standalone step. Applying it requires separate host
+    /// authorization for this exact selection, in addition to model writes.
+    RemoveObjects {
+        #[schemars(length(min = 1, max = MAX_REMOVALS))]
+        ids: Vec<String>,
+    },
     /// Update the placement origin without editing the shared prototype.
     Translate {
         target: Target,
         delta: [f64; 3],
     },
     /// Rotate about a world axis through a pivot in request units.
-    /// Use multiples of 90 degrees. The default pivot is the placement origin.
+    /// Signed decimal degrees. Defaults to the placement origin.
     Rotate {
         target: Target,
-        axis: Axis,
-        degrees: i32,
+        axis: RotationAxis,
+        #[schemars(range(min = i32::MIN, max = i32::MAX))]
+        degrees: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pivot: Option<[f64; 3]>,
     },
@@ -534,11 +698,12 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<f64>,
     },
-    /// Rotate this placement about a vertical world line by a multiple of 90°.
+    /// Rotate this placement about a vertical world line in signed degrees.
     /// With no pivot the placement keeps its own origin.
     RotateZ {
         target: Target,
-        degrees: i32,
+        #[schemars(range(min = i32::MIN, max = i32::MAX))]
+        degrees: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pivot: Option<[f64; 2]>,
     },
@@ -620,6 +785,27 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         with_attributes: bool,
     },
+    /// Read sparse edge and face assignments and edge flags once per
+    /// definition, without transferring vertex positions or face loops.
+    ReadMeshAttributes {
+        targets: PreviewTargets,
+    },
+    /// Diagnose the original boundary graph once per shared definition.
+    /// Return edge and face indices, not vertex buffers or triangulation.
+    InspectSkin {
+        targets: PreviewTargets,
+    },
+    /// Resolve an inward stop and neighboring levels for an observed panel.
+    /// A missing stop gives no permission to bridge other geometry.
+    PullTarget {
+        target: Target,
+        face: usize,
+        /// Skip reference surfaces for a signed numeric stroke.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        axis_only: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<MeshHandle>,
+    },
     /// Read a bounded neighborhood of original elements on one leaf.
     /// Supply the previous handle when using saved element indices.
     Adjacency {
@@ -628,6 +814,26 @@ pub enum Step {
         expected: Option<MeshHandle>,
         #[schemars(length(min = 1, max = 256))]
         elements: Vec<Element>,
+        /// Include sparse edge and face properties for the union of seeds and neighbors.
+        #[serde(default)]
+        with_attributes: bool,
+        /// Include the resolved occurrence's transform in the same snapshot.
+        #[serde(default)]
+        with_placement: bool,
+    },
+    /// Place a linear dimension in the active layer. Offset is a world
+    /// vector in request units. The host owns the persisted anchor proof.
+    AddDimension {
+        target: Target,
+        binding: DimensionBinding,
+        offset: [f64; 3],
+    },
+    /// A page of dimensions at the committed document revision.
+    ListDimensions {
+        #[serde(default)]
+        offset: usize,
+        #[schemars(range(min = 1, max = 100))]
+        limit: usize,
     },
     /// Edit a leaf. Components require an explicit scope. Existing groups
     /// require the observed handle and base. A new group may use its alias.
@@ -757,6 +963,10 @@ pub enum Step {
         targets: PreviewTargets,
         #[schemars(length(min = 1, max = 256))]
         rays: Vec<ModelRay>,
+        /// Include the scoped occurrence table, without computing the number
+        /// of deeper hits. Reuse its mesh handles with the original face.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        with_handles: bool,
     },
     /// Closest feature on the original edges, in world space. Without a
     /// feature restriction equal distances prefer vertices, then midpoints.
@@ -770,6 +980,9 @@ pub enum Step {
         feature: Option<SnapFeature>,
         #[serde(default)]
         include_hidden: bool,
+        /// Read each original definition once and bind hits to its occurrence.
+        #[serde(default)]
+        with_handles: bool,
     },
     /// Find oriented or extreme faces without persisting face ordinals.
     SelectFaces {
@@ -952,6 +1165,7 @@ impl Step {
         !matches!(
             self,
             Self::Get { .. }
+                | Self::ListDimensions { .. }
                 | Self::GetDocumentData { .. }
                 | Self::InspectResourceBundle { .. }
                 | Self::GetResource { .. }
@@ -966,6 +1180,9 @@ impl Step {
                 | Self::SummarizeAssembly { .. }
                 | Self::ListEdges { .. }
                 | Self::ReadMeshes { .. }
+                | Self::ReadMeshAttributes { .. }
+                | Self::InspectSkin { .. }
+                | Self::PullTarget { .. }
                 | Self::Adjacency { .. }
                 | Self::IntersectElements { .. }
                 | Self::IntersectPlanes { .. }
@@ -1068,11 +1285,11 @@ pub struct Object {
     pub child_count: usize,
     /// Metres, present on supported placements.
     pub translation: Option<[f64; 3]>,
-    /// Complete local-to-world direction transform for non-upright placements.
+    /// Full local-to-world direction transform for tilted or oblique placements.
     /// When present this includes the reflection and supersedes rotation_z.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<Frame>,
-    /// Upright counterclockwise degrees about +Z. Zero is omitted.
+    /// Compact upright quarter turns about +Z in degrees. Zero is omitted.
     #[serde(default, skip_serializing_if = "unrotated")]
     pub rotation_z: u16,
     /// Negative determinant. In the upright encoding negate Y before rotation_z.
@@ -1127,6 +1344,22 @@ pub struct Placement {
     /// Translation in metres. Frame rows map column vectors to the parent or world axes.
     pub origin: [f64; 3],
     pub frame: Frame,
+}
+
+impl Placement {
+    /// Transform from the parent or world frame back into a model placement.
+    /// The axes are orthonormal, including for mirrored instances.
+    pub fn local_point(&self, world: [f64; 3]) -> [f64; 3] {
+        self.frame
+            .transposed()
+            .apply(std::array::from_fn(|i| world[i] - self.origin[i]))
+    }
+
+    /// Transform a local point using the same basis as a geometry query.
+    pub fn transform_point(&self, point: [f64; 3]) -> [f64; 3] {
+        let delta = self.frame.apply(point);
+        std::array::from_fn(|i| self.origin[i] + delta[i])
+    }
 }
 
 /// One direct child. Flags, material and layer describe the child itself.
@@ -1203,9 +1436,16 @@ pub struct SnapHit {
     /// Stable placement. Edge and optional vertex ordinals refer to list_edges
     /// at the same revision and at the same position within a recipe.
     pub id: String,
+    /// Index in this step's targets, only present when handles were requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<usize>,
     pub edge: usize,
     pub vertex: Option<usize>,
     pub feature: SnapFeature,
+    /// An edge hit has another original edge inside the search tolerance.
+    /// The nearest edge is still reported for non-editing clients.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiple_edges: bool,
     /// Fraction from the edge's directed start to end, in [0, 1].
     pub parameter: f64,
     pub point: [f64; 3],
@@ -1230,6 +1470,9 @@ pub struct ModelRay {
 pub struct RayHit {
     /// Stable placement ID. The face index is local to its current geometry.
     pub id: String,
+    /// Index in this step's target table only when handles were requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<usize>,
     pub face: usize,
     pub point: [f64; 3],
     pub normal: [f64; 3],
@@ -1323,17 +1566,26 @@ pub struct MeshInstance {
 
 impl MeshInstance {
     pub fn world_point(&self, point: [f64; 3]) -> [f64; 3] {
-        let offset = self.object.translation.unwrap_or_default();
-        std::array::from_fn(|i| {
-            let [x, y, z] = self.axes[i].map(f64::from);
-            x * point[0] + y * point[1] + z * point[2] + offset[i]
-        })
+        Placement {
+            origin: self.object.translation.unwrap_or_default(),
+            frame: self.axes,
+        }
+        .transform_point(point)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
+    DimensionAdded {
+        handle: MeshHandle,
+        vertices: [usize; 2],
+        dimension: Box<DimensionInfo>,
+    },
+    Dimensions {
+        total: usize,
+        items: Vec<DimensionInfo>,
+    },
     TopologyChanged {
         object: Object,
         handle: MeshHandle,
@@ -1349,6 +1601,14 @@ pub enum Outcome {
         /// When requested, one sparse table per definition, including empty ones.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attributes: Vec<MeshAttributes>,
+    },
+    MeshProperties {
+        instances: Vec<MeshInstance>,
+        definitions: Vec<MeshProperties>,
+    },
+    Skin {
+        instances: Vec<MeshInstance>,
+        definitions: Vec<SkinDiagnosis>,
     },
     Object {
         object: Object,
@@ -1408,6 +1668,15 @@ pub enum Outcome {
         count: usize,
         first_id: String,
         last_id: String,
+    },
+    /// Unchanged child IDs in their original relative order.
+    Reparented {
+        parent: ParentChange,
+        ids: Vec<String>,
+    },
+    /// Confirmed IDs in request order, also returned for dry runs.
+    Removed {
+        ids: Vec<String>,
     },
     /// The committed IDs occupy changes.created[start..start + count].
     /// Prototype ownership is reported as of this step, before later edits.
@@ -1503,9 +1772,26 @@ pub enum Outcome {
         total: usize,
         items: Vec<ClearanceHit>,
     },
+    PullTarget {
+        handle: MeshHandle,
+        face: usize,
+        /// World unit vector for positive travel. On an existing cap this
+        /// follows the original seam, which can differ from a pick normal.
+        axis: [f64; 3],
+        stop: Option<PullStop>,
+        /// Adjacent reference planes by original face, excluding the current level.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        levels: Vec<PullLevel>,
+    },
     Adjacency {
         handle: MeshHandle,
+        /// Transform of this occurrence in the same revision and batch.
+        /// World metres. Omitted unless requested and the placement is supported.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        placement: Option<Placement>,
         items: Vec<Neighborhood>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attributes: Option<MeshAttributes>,
     },
     ElementIntersections {
         targets: Vec<MeshHandle>,
@@ -1535,9 +1821,13 @@ pub enum Outcome {
         items: Vec<Option<NearestSurface>>,
     },
     RayHits {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        targets: Vec<SurfaceTarget>,
         items: Vec<Option<RayHit>>,
     },
     Snaps {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        targets: Vec<MeshHandle>,
         items: Vec<Option<SnapHit>>,
     },
     Faces {
@@ -1573,6 +1863,13 @@ pub struct ActiveLayerChange {
     pub after: String,
 }
 
+/// A missing parent denotes the document root. Each member keeps its ID.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct ParentChange {
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
 /// One event per accepted transaction, never emitted for a dry run.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Changes {
@@ -1584,6 +1881,9 @@ pub struct Changes {
     pub created: Vec<String>,
     pub updated: Vec<String>,
     pub removed: Vec<String>,
+    /// Applies to every ID in `updated` for this standalone transaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reparented: Option<ParentChange>,
     pub materials_added: Vec<String>,
     pub materials_removed: Vec<String>,
     /// Existing palette entries changed, including all their references.
@@ -1613,12 +1913,25 @@ pub const MAX_EVENT_REFERENCES: usize = 16_384;
 pub const MAX_EVENT_DEFINITIONS: usize = 16_384;
 
 impl Changes {
+    /// Net number of top-level objects introduced by this revision.
+    /// A reparented ID can enter or leave the root list without being
+    /// created or removed from the document.
+    pub fn top_level_delta(&self) -> i64 {
+        let roots = self.created.len() as i64 - self.removed.len() as i64;
+        let Some(parent) = &self.reparented else {
+            return roots;
+        };
+        let direction = i64::from(parent.before.is_some()) - i64::from(parent.after.is_some());
+        roots + direction * self.updated.len() as i64
+    }
+
     /// Count object and resource references once per transaction. Both
     /// the journal and read-only WASM host use this definition.
     pub fn reference_count(&self) -> usize {
         self.created.len()
             + self.updated.len()
             + self.removed.len()
+            + usize::from(self.reparented.is_some())
             + self.materials_added.len()
             + self.materials_removed.len()
             + self.materials_updated.len()
@@ -1637,6 +1950,10 @@ impl Changes {
             created: self.removed.clone(),
             updated: self.updated.clone(),
             removed: self.created.clone(),
+            reparented: self.reparented.as_ref().map(|p| ParentChange {
+                before: p.after.clone(),
+                after: p.before.clone(),
+            }),
             materials_added: self.materials_removed.clone(),
             materials_removed: self.materials_added.clone(),
             materials_updated: self.materials_updated.clone(),
@@ -1656,6 +1973,11 @@ impl Changes {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Event {
     pub origin: EventOrigin,
+    pub source: EventSource,
+    /// Undo and redo link to the first successful apply, even when the
+    /// current event journal no longer retains the original transaction.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replay_of: Option<String>,
     pub action: Action,
     pub revision: String,
     /// Shared with the document history and event journal. Wire format is a plain object.
@@ -1700,6 +2022,10 @@ pub struct Reply {
     pub ok: bool,
     pub document_id: String,
     pub revision: String,
+    /// On operation_used, the revision that consumed the ID. This says
+    /// nothing about payload equality or the current state of the objects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_revision: Option<String>,
     pub unit: Unit,
     pub results: Vec<Outcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1716,6 +2042,7 @@ impl Reply {
             ok: true,
             document_id: document_id.into(),
             revision: revision.into(),
+            operation_revision: None,
             unit: Unit::M,
             results: vec![],
             plugin: None,
@@ -1727,6 +2054,7 @@ impl Reply {
     pub fn failed(mut self, error: Failure) -> Self {
         self.ok = false;
         self.error = Some(error);
+        self.operation_revision = None;
         self.events.clear();
         self.results.clear();
         self.plugin = None;

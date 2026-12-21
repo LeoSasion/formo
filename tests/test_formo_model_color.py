@@ -391,3 +391,60 @@ def test_group_paint_checks_same_layer_but_each_owner_and_visibility(document, b
         doc.command({"op": "apply_material", "ids": [a.uid, b.uid], "material": "水泥"})
     assert a.material is original[0] and b.material is original[1]
     assert doc.revision == before and len(doc.history.undo_stack) == 1
+
+
+@pytest.mark.parametrize("fmt", ["auto", "json"])
+@pytest.mark.parametrize("channels", [(.3, .5, .7), (.5/255, 126.5/255, 253.5/255)])
+def test_precise_workbench_palette_round_trips_without_quantizing(document, tmp_path, channels, fmt):
+    from tests.test_formo_native_save import connect
+
+    cli, guest = binaries()
+    assert apply(document, stamp())["ok"]
+    item = Material("砖红", channels)
+    scene = document.scene
+    scene.materials[item.name] = item
+    for group in scene.groups:
+        group.material = item.face_attrs()
+    src, dst, restored = [tmp_path / f"{tag}.fm" for tag in ("原始", "改名", "撤销")]
+    igz.save_scene(scene, src, fmt=fmt)
+    original = src.read_bytes()
+    uid = scene.groups[1].uid
+    identical = [round(x * 255) for x in channels]
+    query = recipe("query", [PALETTE, {"op": "list"}])
+    live = apply(document, query["steps"], action="query", access=False)
+    expected = json.loads(json.dumps(live["results"]))
+    assert expected[0]["items"][0]["rgb"] == identical
+    assert execute_cli([cli, "run", "--open", src], query)["results"] == expected
+    steps = [edit(rgb=identical), {"op": "rename", "target": {"id": uid}, "name": "改名"}]
+    result = execute_cli([cli, "run", "--open", src, "--output", dst], recipe("apply", steps))
+    assert "materials_updated" not in result["events"][0]["changes"]
+    edited = json.loads(original)
+    edited["scene"]["groups"][1]["name"] = "改名"
+    assert json.loads(dst.read_bytes()) == edited
+    opened = Document(dst)
+    try:
+        left, right = opened.scene.groups
+        assert left.mesh is right.mesh
+        assert opened.scene.materials[item.name].color == channels
+        assert tuple(left.material["color"]) == tuple(right.material["color"]) == channels
+    finally:
+        opened.close()
+
+    with connect("--plugin", guest, "--open", src, "--allow-modeling",
+                 "--allow-save", "--output", restored) as call:
+        start = call(body=query)
+        failed = call(body=recipe("apply", [edit(), edit("未知")], start["revision"]))
+        assert failed["error"]["code"] == "missing_material" and call(body=query) == start
+        req = {"action": "apply", "base": start["revision"], "arguments": {
+            "colors": [{"name": item.name, "rgb": [0, 1, 255]}]}}
+        changed = call(RECOLOR, req)
+        assert changed["events"][0]["changes"]["materials_updated"] == [item.name]
+        for i in range(2):
+            assert call(body=query)["results"][0]["items"][0]["rgb"] == [0, 1, 255]
+            undo = call(body=recipe("undo", base=changed["revision"]))
+            assert call(body=query)["results"] == expected
+            if not i:
+                changed = call(body=recipe("redo", base=undo["revision"]))
+        assert call("save_document", {"base": undo["revision"]})["saved"]
+    assert json.loads(restored.read_bytes()) == json.loads(original)
+    assert src.read_bytes() == original

@@ -3,6 +3,7 @@
 
 use crate::facegeom::{self, Hypot, V3};
 use crate::parity::{self, Tris};
+use crate::skin::incidence::Components;
 use numpy::{PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -14,12 +15,10 @@ type Point = [f64; 3];
 type Probe = (usize, [f32; 3], [f32; 3]);
 type Rays = [Point; 7];
 
-fn component_root(parents: &mut [usize], mut row: usize) -> usize {
-    while parents[row] != row {
-        parents[row] = parents[parents[row]];
-        row = parents[row];
-    }
-    row
+// Keep the Python list borrowed through the scan. A repeated face object
+// resolves to its last row, as in the original component dictionary.
+pub(crate) fn face_rows(faces: &Bound<'_, PyList>) -> HashMap<*mut pyo3::ffi::PyObject, usize> {
+    faces.iter().enumerate().map(|(i, face)| (face.as_ptr(), i)).collect()
 }
 
 type FaceIncidence = (Vec<isize>, Vec<usize>, Vec<usize>);
@@ -31,11 +30,9 @@ type FaceIncidence = (Vec<isize>, Vec<usize>, Vec<usize>);
 pub fn face_incidence(
     faces: &Bound<'_, PyList>, edge_faces: &Bound<'_, PyList>, label_components: bool,
 ) -> PyResult<FaceIncidence> {
-    // Mesh faces use object identity. Keep the Python lists borrowed through
-    // the pass, so every key is the identity of a live object.
-    let rows: HashMap<_, _> = faces.iter().enumerate().map(|(i, face)| (face.as_ptr(), i)).collect();
+    let rows = face_rows(faces);
     let mut marks = vec![0u8; faces.len()];
-    let mut parents: Vec<_> = if label_components { (0..faces.len()).collect() } else { Vec::new() };
+    let mut parts = label_components.then(|| Components::new(faces.len()));
     let mut first_rows = Vec::new();
     if label_components {
         first_rows.reserve(edge_faces.len());
@@ -47,22 +44,15 @@ pub fn face_incidence(
         for face in incident.iter() {
             let Some(&row) = rows.get(&face.as_ptr()) else { continue; };
             marks[row] |= mark;
-            if !label_components {
-                continue;
-            }
-            if let Some(other) = first {
-                let a = component_root(&mut parents, other);
-                let b = component_root(&mut parents, row);
-                parents[a.max(b)] = a.min(b);
-            } else {
-                first = Some(row);
+            if let Some(parts) = &mut parts {
+                parts.connect(&mut first, row);
             }
         }
         if label_components {
             first_rows.push(first.map_or_else(|| if incident.is_empty() { -2 } else { -1 }, |row| row as isize));
         }
     }
-    let labels = (0..parents.len()).map(|row| component_root(&mut parents, row)).collect();
+    let labels = parts.map(Components::labels).unwrap_or_default();
     let partitions = marks.into_iter().enumerate().filter_map(|(i, mark)| (mark == 2).then_some(i)).collect();
     Ok((first_rows, labels, partitions))
 }

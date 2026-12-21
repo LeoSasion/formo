@@ -166,6 +166,11 @@ fn quota_is_shared_with_top_level_placements_and_depth_is_bounded() {
     let make = |root: &Value| json!([fixture()[0], fixture()[1], root]);
     let preview = run(&mut doc, "preview", make(&root));
     assert!(preview.ok, "{:?}", preview.error);
+    apply(&mut doc, make(&root));
+    let deepest = snapshot(&doc);
+    replay(&mut doc, "undo", &empty);
+    replay(&mut doc, "redo", &deepest);
+    replay(&mut doc, "undo", &empty);
     root["children"][0] = json!({"op":"group","name":"deep","children":[branch]});
     let too_deep = run(&mut doc, "apply", make(&root));
     assert_eq!(too_deep.error.unwrap().code, "limit");

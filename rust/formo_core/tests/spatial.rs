@@ -34,12 +34,19 @@ fn coincident_and_triangulated_faces_keep_order_and_untruncated_counts() {
             {"op":"trace_rays","targets":t,"rays":[ray()],"limit":3,"with_handles":true},
             {"op":"read_meshes","targets":t},
             {"op":"nearest_surfaces","targets":t,"points":[[500,500,1500],[500,500,500],[1000,1000,1000],[500,1000,1000]],"with_handles":true},
-            {"op":"cast_rays","targets":t,"rays":[ray()]}
+            {"op":"cast_rays","targets":t,"rays":[ray()]},
+            {"op":"cast_rays","targets":t,"rays":[ray()],"with_handles":true}
         ]),
     );
     let rows = &made["results"];
     let trace = &rows[3];
     let handles = &trace["targets"];
+    assert!(rows[6].get("targets").is_none());
+    assert!(rows[6]["items"][0].get("target").is_none());
+    assert_eq!(handles, &rows[7]["targets"]);
+    let picked = &rows[7]["items"][0];
+    assert_eq!(picked["target"], 0);
+    assert_eq!(picked["id"], handles[0]["path"][0]);
     assert_eq!(handles, &rows[5]["targets"]);
     assert_eq!(handles[0]["owner"], handles[1]["owner"]);
     for i in 0..2 {
@@ -56,6 +63,7 @@ fn coincident_and_triangulated_faces_keep_order_and_untruncated_counts() {
     }
     for key in ["face", "point", "normal", "distance_m", "front"] {
         assert_eq!(hits[0][key], rows[6]["items"][0][key]);
+        assert_eq!(hits[0][key], picked[key]);
     }
     let closest = &rows[5]["items"];
     for (i, ties) in [2, 12, 6, 4].iter().enumerate() {

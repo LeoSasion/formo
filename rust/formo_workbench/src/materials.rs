@@ -61,7 +61,10 @@ impl From<&Material> for MaterialFields {
     }
 }
 
+#[derive(Default)]
 struct MaterialDialog {
+    #[cfg(not(target_arch = "wasm32"))]
+    base: Option<String>,
     ticket: u64,
     library: bool,
     query: String,
@@ -72,6 +75,66 @@ struct MaterialDialog {
 }
 
 impl MaterialDialog {
+    fn new_solid(&mut self) {
+        self.select(None);
+        self.library = false;
+        self.fields = Some(MaterialFields {
+            name: String::new(),
+            color: [200, 200, 200],
+            opacity: 100,
+            texture: None,
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn native_request(&self, selected: &[String]) -> Result<formo_api::Request, String> {
+        use formo_api::{Action, EditTargets, ObjectEdit, Request, Step, Target};
+
+        let fields = self.fields.as_ref().ok_or("请选择或新建材质。")?;
+        let mut request = Request::new(Action::Apply);
+        // Bind to the version that supplied the swatch. Never refresh the
+        // base from a later snapshot just before submitting a stale draft.
+        request.base = Some(self.base.clone().ok_or("请重新打开材质库。")?);
+        let name = if self.choice.is_some() {
+            fields.name.as_str()
+        } else {
+            fields.name.trim()
+        };
+        if fields.opacity != 100 || fields.texture.is_some() || self.library {
+            return Err("独立版目前只能编辑不透明纯色材质。".into());
+        }
+        if let Some(choice) = &self.choice {
+            if choice.library.is_some() || fields.name != choice.base.name {
+                return Err("独立版暂不支持外部材质和改名。".into());
+            }
+            if fields.color != choice.base.color[..3] {
+                request.steps.push(Step::SetMaterialColor {
+                    name: name.to_owned(),
+                    rgb: fields.color,
+                });
+            }
+        } else {
+            request.steps.push(Step::DefineMaterial {
+                name: name.to_owned(),
+                rgb: fields.color,
+            });
+        }
+        if !selected.is_empty() {
+            let targets = selected
+                .iter()
+                .cloned()
+                .map(|id| Target::Id { id })
+                .collect();
+            request.steps.push(Step::EditObjects {
+                targets: EditTargets::Items(targets),
+                edit: ObjectEdit::Paint {
+                    material: name.to_owned(),
+                },
+            });
+        }
+        Ok(request)
+    }
+
     fn select(&mut self, choice: Option<MaterialChoice>) {
         self.fields = choice
             .as_ref()
@@ -125,7 +188,8 @@ impl Workbench {
     }
 
     pub(super) fn open_materials(&mut self, ctx: &Context) {
-        let Some(url) = self.session_url("materials") else {
+        let native = self.is_native();
+        let Some(session) = self.session.clone().filter(|_| !self.busy) else {
             return;
         };
         let mut found = None;
@@ -146,20 +210,24 @@ impl Workbench {
         let state = &mut self.material_library;
         state.serial += 1;
         let mut dialog = MaterialDialog {
+            #[cfg(not(target_arch = "wasm32"))]
+            base: self.modeling.revision().map(str::to_owned),
             ticket: state.serial,
             library: found.is_none(),
-            query: String::new(),
-            choice: None,
-            fields: None,
-            uploading: false,
-            error: None,
+            ..Default::default()
         };
         dialog.select(found.map(|base| MaterialChoice {
             library: None,
             base,
         }));
+        if native && dialog.choice.is_none() {
+            dialog.new_solid();
+        }
         state.dialog = Some(dialog);
-        let session = self.session.clone().unwrap();
+        let Some(url) = self.session_url("materials") else {
+            return;
+        };
+        let state = &mut self.material_library;
         if state.session.as_ref() == Some(&session)
             && state.catalog.as_ref().is_ok_and(Option::is_some)
         {
@@ -286,9 +354,10 @@ impl Workbench {
         let Some(mut dialog) = self.material_library.dialog.take() else {
             return;
         };
-        let mut close = ctx.input(|input| input.key_pressed(Key::Escape));
+        let escape = ctx.input(|input| input.key_pressed(Key::Escape));
+        let mut close = false;
         let mut apply = false;
-        chrome::modal(ctx, "material-library", |ui| {
+        let shown = chrome::modal(ctx, "material-library", |ui| {
             let width = chrome::dialog_width(ctx, 868.0);
             ui.set_width(width);
             ui.horizontal(|ui| {
@@ -349,16 +418,19 @@ impl Workbench {
                 .is_some_and(|(choice, fields)| {
                     fields != &MaterialFields::from(&choice.base) || choice.library.is_some()
                 });
+            let creating = self.is_native() && dialog.choice.is_none();
             let apply_to_selection = !self.selected.is_empty();
             chrome::dialog_footer(ui, |ui| {
-                let label = if apply_to_selection {
+                let label = if self.is_native() && changed && apply_to_selection {
+                    self.t("Recolor and Apply", "全局改色并涂装")
+                } else if apply_to_selection {
                     self.t("Apply to Selection", "应用到选区")
                 } else {
                     self.t("Save Material", "保存材质")
                 };
                 let enabled = !self.busy
                     && !dialog.uploading
-                    && (changed || apply_to_selection)
+                    && (changed || creating || apply_to_selection)
                     && dialog
                         .fields
                         .as_ref()
@@ -374,7 +446,15 @@ impl Workbench {
                     .clicked();
             });
         });
+        // Escape in the native color editor cancels just that edit. The
+        // enclosing material draft still owns its name and last applied RGB.
+        close |= escape && (!self.is_native() || (shown.is_top_modal && !shown.any_popup_open));
         if apply {
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.is_native() {
+                self.submit_material(ctx, dialog);
+                return;
+            }
             if let Some((choice, fields)) = dialog.choice.zip(dialog.fields) {
                 let original = MaterialFields::from(&choice.base);
                 let mut command = json!({"op":"material_edit", "ids":self.selected});
@@ -402,6 +482,44 @@ impl Workbench {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn submit_material(&mut self, ctx: &Context, mut dialog: MaterialDialog) {
+        match dialog.native_request(&self.selected) {
+            Ok(request) => self.submit_native(
+                ctx,
+                request,
+                api::Update::Edited {
+                    select_result: false,
+                    line: false,
+                },
+            ),
+            Err(error) => {
+                dialog.error = Some(error);
+                self.material_library.dialog = Some(dialog);
+            }
+        }
+    }
+
+    #[cfg(all(
+        feature = "standalone",
+        feature = "qa-benchmark",
+        not(target_arch = "wasm32")
+    ))]
+    pub(super) fn replay_new_color(&mut self, ctx: &Context, name: &str, stale: bool) {
+        self.open_materials(ctx);
+        let mut dialog = self
+            .material_library
+            .dialog
+            .take()
+            .expect("material dialog");
+        dialog.new_solid();
+        dialog.fields.as_mut().unwrap().name = name.to_owned();
+        if stale {
+            dialog.base = Some("old-revision".into());
+        }
+        self.submit_material(ctx, dialog);
+    }
+
     fn material_tabs(&self, ui: &mut Ui, dialog: &mut MaterialDialog, inline: bool) {
         ui.spacing_mut().item_spacing.y = 3.0;
         ui.add_space(8.0);
@@ -409,6 +527,12 @@ impl Workbench {
             (false, self.t("In Model", "本文件")),
             (true, self.t("Library", "材质库")),
         ] {
+            if self.is_native() && library {
+                if ui.button(self.t("New Color", "新建纯色")).clicked() {
+                    dialog.new_solid();
+                }
+                break;
+            }
             let selected = dialog.library == library;
             let response = ui.add_enabled(
                 !dialog.uploading,
@@ -589,8 +713,11 @@ impl Workbench {
             .show(ui, |ui| {
                 ui.label(self.t("Name", "名称"));
                 ui.add(
-                    chrome::dialog_input(egui::TextEdit::singleline(&mut fields.name))
-                        .desired_width(140.0),
+                    chrome::dialog_input(
+                        egui::TextEdit::singleline(&mut fields.name)
+                            .interactive(!self.is_native() || dialog.choice.is_none()),
+                    )
+                    .desired_width(140.0),
                 );
                 ui.end_row();
                 ui.label(self.t("Color", "颜色"));
@@ -602,11 +729,14 @@ impl Workbench {
                 chrome::color_edit(
                     ui,
                     &mut fields.color,
-                    Some(&mut fields.opacity),
+                    (!self.is_native()).then_some(&mut fields.opacity),
                     &title,
                     self.chinese,
                 );
                 ui.end_row();
+                if self.is_native() {
+                    return;
+                }
                 ui.label(self.t("Opacity", "不透明度"));
                 ui.add(
                     egui::DragValue::new(&mut fields.opacity)
@@ -646,6 +776,15 @@ impl Workbench {
                     ui.end_row();
                 }
             });
+        if self.is_native() && dialog.choice.is_some() {
+            ui.label(
+                RichText::new(self.t(
+                    "Changing this color updates all uses in the model.",
+                    "改色会更新整个工程中使用此材质的对象。",
+                ))
+                .color(MUTED),
+            );
+        }
         if replace {
             dialog.uploading = true;
             self.choose_material_image(ui.ctx(), dialog.ticket);
@@ -699,4 +838,176 @@ pub(super) fn draw_texture_swatch(
         painter.rect_filled(rect, 1, Color32::from_rgba_unmultiplied(r, g, b, a));
     }
     painter.rect_stroke(rect, 1, border, egui::StrokeKind::Inside);
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::{
+        api::Snapshot,
+        native::{Job, Projects},
+    };
+    use formo_api::{Action, Request as Recipe, Step};
+
+    fn commit(snapshot: &Snapshot, mut request: Recipe) -> Job {
+        if request.base.is_none() {
+            request.base.clone_from(&snapshot.revision);
+        }
+        Job::Command {
+            session: snapshot.session.clone(),
+            request,
+        }
+    }
+
+    fn save(projects: &Projects, view: &Snapshot) -> Vec<u8> {
+        projects
+            .save(&view.session, view.revision.as_deref().unwrap(), None)
+            .unwrap()
+    }
+
+    fn building(projects: &Projects) -> Snapshot {
+        let blank = projects.run(Job::New).unwrap();
+        let recipe = serde_json::from_str(include_str!(
+            "../../../examples/model/standalone-building.json"
+        ))
+        .unwrap();
+        projects.run(commit(&blank, recipe)).unwrap()
+    }
+
+    fn pick(view: &Snapshot, name: &str, color: [u8; 3]) -> MaterialDialog {
+        let mut dialog = MaterialDialog {
+            base: view.revision.clone(),
+            ..Default::default()
+        };
+        if let Some(found) = view.materials.iter().find(|m| m.name == name) {
+            dialog.select(Some(MaterialChoice {
+                base: found.clone(),
+                library: None,
+            }));
+        } else {
+            dialog.new_solid();
+            dialog.fields.as_mut().unwrap().name = name.into();
+        }
+        dialog.fields.as_mut().unwrap().color = color;
+        dialog
+    }
+
+    #[test]
+    fn new_color_and_selected_instances_share_one_revision_and_survive_reopen() {
+        let projects = Projects::default();
+        let scene = building(&projects);
+        let before = save(&projects, &scene);
+        let posts: Vec<_> = scene
+            .objects
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter(|o| o.name.starts_with('柱'))
+            .map(|o| o.id.clone())
+            .collect();
+        assert_eq!(posts.len(), 3);
+        let draft = pick(&scene, "釉蓝", [22, 62, 97]);
+        let paint = draft.native_request(&posts[..2]).unwrap();
+        assert_eq!(paint.steps.len(), 2);
+        let painted = projects.run(commit(&scene, paint.clone())).unwrap();
+        let after = save(&projects, &painted);
+        assert_ne!(before, after);
+        assert!(
+            projects
+                .run(commit(&painted, paint))
+                .err()
+                .unwrap()
+                .contains("conflict")
+        );
+        let back = projects
+            .run(commit(&painted, Recipe::new(Action::Undo)))
+            .unwrap();
+        assert_eq!(save(&projects, &back), before);
+        let again = projects
+            .run(commit(&back, Recipe::new(Action::Redo)))
+            .unwrap();
+        assert_eq!(save(&projects, &again), after);
+        projects.close(&again.session);
+        let opened = projects
+            .run(Job::Open {
+                name: "改色.fm".into(),
+                bytes: after.clone(),
+            })
+            .unwrap();
+        assert_eq!(save(&projects, &opened), after);
+        assert!(!opened.can_undo);
+        let recolor = pick(&opened, "釉蓝", [19, 84, 150])
+            .native_request(&[])
+            .unwrap();
+        assert!(matches!(
+            recolor.steps.as_slice(),
+            [Step::SetMaterialColor { .. }]
+        ));
+        let tinted = projects.run(commit(&opened, recolor)).unwrap();
+        for (i, id) in posts.iter().enumerate() {
+            let colors: Vec<_> = tinted
+                .mesh
+                .as_ref()
+                .unwrap()
+                .triangles
+                .iter()
+                .filter(|t| t.object.as_ref() == Some(id))
+                .map(|t| t.color)
+                .collect();
+            let expected = if i == 2 {
+                [174, 182, 191, 255]
+            } else {
+                [19, 84, 150, 255]
+            };
+            assert_eq!(colors, vec![expected; 12]);
+        }
+        let restored = projects
+            .run(commit(&tinted, Recipe::new(Action::Undo)))
+            .unwrap();
+        assert_eq!(save(&projects, &restored), after);
+    }
+
+    #[test]
+    fn locked_second_target_rolls_back_palette_and_first_assignment() {
+        let projects = Projects::default();
+        let scene = building(&projects);
+        let items = scene.objects.as_ref().unwrap();
+        let selected = [items[0].id.clone(), items[1].id.clone()];
+        let lock = crate::native::command(&json!({"op":"object_lock","ids":[selected[1]]}), items)
+            .unwrap();
+        let locked = projects.run(commit(&scene, lock)).unwrap();
+        let before = save(&projects, &locked);
+        for name in ["新釉", "陶土"] {
+            let paint = pick(&locked, name, [22, 62, 97])
+                .native_request(&selected)
+                .unwrap();
+            assert!(
+                projects
+                    .run(commit(&locked, paint))
+                    .err()
+                    .unwrap()
+                    .contains("locked")
+            );
+            assert_eq!(save(&projects, &locked), before);
+        }
+        let reopened = projects
+            .run(commit(&locked, Recipe::new(Action::Undo)))
+            .unwrap();
+        assert_eq!(reopened.history_state, scene.history_state);
+    }
+
+    #[test]
+    fn no_draft_can_silently_change_an_unsupported_property() {
+        let projects = Projects::default();
+        let scene = building(&projects);
+        let mut edit = pick(&scene, "陶土", [22, 62, 97]);
+        edit.fields.as_mut().unwrap().opacity = 95;
+        assert!(edit.native_request(&[]).is_err());
+        edit.fields.as_mut().unwrap().opacity = 100;
+        edit.fields.as_mut().unwrap().texture = Some("unsupported".into());
+        assert!(edit.native_request(&[]).is_err());
+        edit.fields.as_mut().unwrap().texture = None;
+        edit.fields.as_mut().unwrap().name = "混凝土".into();
+        assert!(edit.native_request(&[]).is_err());
+    }
 }

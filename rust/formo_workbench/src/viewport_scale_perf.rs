@@ -434,6 +434,13 @@ fn commit(
             .frames
             .insert(id.to_owned(), Mat3::IDENTITY.to_cols_array_2d());
         let object = crate::api::Object {
+            profile_axis: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            placement: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            local_height_mm: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            wall: None,
             id: id.to_owned(),
             name: id.to_owned(),
             kind: "group".into(),
@@ -450,7 +457,7 @@ fn commit(
         viewport
             .complete_placement_patch(&mut patch, &[object])
             .unwrap();
-        viewport.set_scene_update(patch, None);
+        viewport.set_scene_update(patch, None, false);
     } else {
         let translate = |p| (Vec3::from_array(p) + delta).to_array();
         let [tri_start, tri_len, _] = span.triangles;
@@ -476,7 +483,7 @@ fn commit(
         };
         let spans = [span];
         viewport.complete_group_patch(&mut patch, &spans).unwrap();
-        viewport.set_scene_update(patch, Some(&spans));
+        viewport.set_scene_update(patch, Some(&spans), false);
     }
 }
 

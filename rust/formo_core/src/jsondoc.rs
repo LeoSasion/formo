@@ -17,6 +17,7 @@
 #[cfg(feature = "python")]
 use rayon::prelude::*;
 use std::collections::HashMap;
+use std::ops::Range;
 
 pub(crate) mod proof;
 
@@ -25,7 +26,8 @@ pub(crate) mod proof;
 pub struct Bail;
 type R<T> = Result<T, Bail>;
 
-const MAX_DEPTH: usize = 32;
+/// The outermost placement has depth zero. The scene wrapper is not a placement.
+pub(crate) const MAX_DEPTH: usize = 32;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -39,6 +41,16 @@ struct Span {
     faces: Option<(usize, usize)>,
 }
 
+/// Offsets in the input buffer, never in the stripped document. Native
+/// models read a material by edge number. The workbench keeps the complete
+/// authored row, including exact JSON numbers and optional edge flags.
+pub(crate) struct EdgePaint {
+    pub edge: usize,
+    pub material: Range<usize>,
+    #[cfg(any(test, feature = "python"))]
+    row: Range<usize>,
+}
+
 /// One mesh block, in `_json_arrays`'s order: the two ends of every edge,
 /// then each face's ring and its holes.
 #[derive(Default)]
@@ -49,8 +61,7 @@ pub struct Block {
     pub layers: Vec<i32>,
     /// Layer names as they are spelled in the document, quotes included.
     pub layer_names: Vec<Vec<u8>>,
-    /// Ordinal and original JSON of painted edges in native model files.
-    pub edge_materials: Vec<(usize, Vec<u8>)>,
+    pub(crate) edge_materials: Vec<EdgePaint>,
     pub sizes: Vec<i64>,
     pub counts: Vec<i64>,
     pub face_attr: Vec<i64>,
@@ -58,6 +69,29 @@ pub struct Block {
     pub attrs: Vec<Vec<u8>>,
     /// The faces with more than one hole (`_maximal_holes` is Python's).
     pub multi: Vec<i64>,
+}
+
+#[cfg(any(test, feature = "python"))]
+impl Block {
+    /// One sparse JSON array per painted block, before returning to the
+    /// interpreter. Do not reconstruct coordinates from rounded arrays.
+    pub(crate) fn painted_rows(&self, input: &[u8]) -> Vec<u8> {
+        if self.edge_materials.is_empty() {
+            return Vec::new();
+        }
+        let size = 1 + self
+            .edge_materials
+            .iter()
+            .map(|p| 1 + p.row.len())
+            .sum::<usize>();
+        let mut rows = Vec::with_capacity(size);
+        for paint in &self.edge_materials {
+            rows.push(if rows.is_empty() { b'[' } else { b',' });
+            rows.extend_from_slice(&input[paint.row.clone()]);
+        }
+        rows.push(b']');
+        rows
+    }
 }
 
 #[inline]
@@ -230,9 +264,9 @@ impl Walker<'_> {
                     end
                 }
                 b"\"_njb\"" => return Err(Bail),
-                b"\"protos\"" if kind == Kind::Scene => self.blocks(v, Kind::Proto, depth + 1)?,
+                b"\"protos\"" if kind == Kind::Scene => self.blocks(v, Kind::Proto, 0)?,
                 b"\"groups\"" | b"\"kept_components\"" if kind == Kind::Scene => {
-                    self.blocks(v, Kind::Group, depth + 1)?
+                    self.blocks(v, Kind::Group, 0)?
                 }
                 b"\"children\"" if kind == Kind::Group => self.blocks(v, Kind::Group, depth + 1)?,
                 _ => skip_value(d, v)?,
@@ -368,16 +402,13 @@ fn flag(d: &[u8], i: usize) -> R<(bool, usize)> {
     }
 }
 
-fn parse_edges(
-    d: &[u8],
-    s: usize,
-    b: &mut Block,
-    names: &mut HashMap<Vec<u8>, i32>,
-    edge_materials: bool,
-) -> R<()> {
+fn parse_edges(d: &[u8], s: usize, b: &mut Block, names: &mut HashMap<Vec<u8>, i32>) -> R<()> {
     let mut i = ws(d, s + 1);
     loop {
+        #[cfg(any(test, feature = "python"))]
+        let start = i;
         i = ws(d, expect(d, i, b'{')?);
+        let mut material = None;
         let (mut pa, mut pb) = ([0.0f64; 3], [0.0f64; 3]);
         let mut seen = 0u8;
         let mut fl = 0u8;
@@ -426,10 +457,15 @@ fn parse_edges(
                         end = e;
                     }
                 }
-                b"\"material\"" if edge_materials => {
+                b"\"material\"" => {
                     bit = 64;
+                    // A non-object needs the full document reader. Stop before
+                    // allocating the rest of this block and its sparse rows.
+                    if at(d, v)? != b'{' {
+                        return Err(Bail);
+                    }
                     end = skip_value(d, v)?;
-                    b.edge_materials.push((b.flags.len(), d[v..end].to_vec()));
+                    material = Some(v..end);
                 }
                 b"\"layer\"" => {
                     bit = 32;
@@ -470,6 +506,14 @@ fn parse_edges(
         }
         if seen & 3 != 3 {
             return Err(Bail);
+        }
+        if let Some(material) = material {
+            b.edge_materials.push(EdgePaint {
+                edge: b.flags.len(),
+                material,
+                #[cfg(any(test, feature = "python"))]
+                row: start..i,
+            });
         }
         b.pos.extend_from_slice(&pa);
         b.pos.extend_from_slice(&pb);
@@ -586,18 +630,7 @@ fn parse_faces(d: &[u8], s: usize, b: &mut Block) -> R<()> {
 
 /// The document with every mesh block's arrays taken out (`"_njb": n` left
 /// in each: its number in the second value), and those blocks.
-#[cfg(feature = "python")]
-pub fn mesh_blocks(d: &[u8]) -> R<(Vec<u8>, Vec<Block>)> {
-    // The Python array tuple has no edge paint table. Preserve its fallback
-    // to the full document loader whenever a painted edge is encountered.
-    read_mesh_blocks(d, false)
-}
-
-pub(crate) fn model_mesh_blocks(d: &[u8]) -> R<(Vec<u8>, Vec<Block>)> {
-    read_mesh_blocks(d, true)
-}
-
-fn read_mesh_blocks(d: &[u8], edge_materials: bool) -> R<(Vec<u8>, Vec<Block>)> {
+pub(crate) fn mesh_blocks(d: &[u8]) -> R<(Vec<u8>, Vec<Block>)> {
     let mut w = Walker {
         d,
         spans: Vec::new(),
@@ -638,7 +671,7 @@ fn read_mesh_blocks(d: &[u8], edge_materials: bool) -> R<(Vec<u8>, Vec<Block>)> 
             let mut b = Block::default();
             if let Some((s, _)) = sp.edges {
                 let mut names = HashMap::new();
-                parse_edges(d, s, &mut b, &mut names, edge_materials)?;
+                parse_edges(d, s, &mut b, &mut names)?;
             }
             if let Some((s, _)) = sp.faces {
                 parse_faces(d, s, &mut b)?;
@@ -663,11 +696,38 @@ fn read_mesh_blocks(d: &[u8], edge_materials: bool) -> R<(Vec<u8>, Vec<Block>)> 
 
 #[cfg(test)]
 #[test]
-fn painted_edges_require_a_reader_with_an_edge_material_table() {
-    let document = br#"{"scene":{"protos":[{"edges":[{"a":[0,0,0],"b":[1,0,0],
-        "material":{"color":[1,0,0],"mat":"Red"}}],"faces":[]}]}}"#;
-    assert!(read_mesh_blocks(document, false).is_err());
-    let (_, blocks) = model_mesh_blocks(document).unwrap();
-    assert_eq!(blocks[0].edge_materials.len(), 1);
-    assert_eq!(blocks[0].edge_materials[0].0, 0);
+fn unsupported_edge_paint_stops_at_its_row() {
+    for value in ["null", "4", "false", "\"name\"", "[]"] {
+        let rows = format!(
+            r#"[{{"a":[0,0,0],"b":[1,0,0]}},
+            {{"a":[1,0,0],"b":[2,0,0],"material": {value}}},
+            {{"a":[2,0,0],"b":[3,0,0],"material":{{}}}}]"#
+        );
+        let mut block = Block::default();
+        assert!(parse_edges(rows.as_bytes(), 0, &mut block, &mut HashMap::new()).is_err());
+        assert_eq!(block.flags.len(), 1);
+        assert_eq!(block.pos.len(), 6);
+        assert!(block.edge_materials.is_empty());
+        let file = format!(r#"{{"scene":{{"edges":{rows}}}}}"#);
+        assert!(mesh_blocks(file.as_bytes()).is_err());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn same_paint_spans_feed_the_native_material_and_the_original_sparse_rows() {
+    let document = br#"{"scene":{"protos":[{"edges":[
+        {"a":[0,0,0],"b":[1,0,0]},
+        {"a":[1,0,0],"material":{"color":[1,0,0],"mat":"Red"},"b":[2,0,0],"curve":42},
+        {"material":{"mat":"Blue"},"b":[3.0,-0.0,0],"a":[2,0,0]}],"faces":[]}]}}"#;
+    let (_, blocks) = mesh_blocks(document).unwrap();
+    let paints = &blocks[0].edge_materials;
+    assert_eq!(paints.len(), 2);
+    assert_eq!([paints[0].edge, paints[1].edge], [1, 2]);
+    assert_eq!(
+        &document[paints[0].material.clone()],
+        br#"{"color":[1,0,0],"mat":"Red"}"#
+    );
+    assert_eq!(blocks[0].painted_rows(document),
+        br#"[{"a":[1,0,0],"material":{"color":[1,0,0],"mat":"Red"},"b":[2,0,0],"curve":42},{"material":{"mat":"Blue"},"b":[3.0,-0.0,0],"a":[2,0,0]}]"#);
 }

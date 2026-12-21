@@ -26,26 +26,35 @@ impl Workbench {
         }
         Some(match (&self.tool, &self.gesture) {
             (Tool::Extrude, _) => (self.t("Distance", "距离"), self.units.length(1.0)),
-            (Tool::Line, Gesture::Line(_)) => (self.t("Length", "长度"), self.units.length(1.0)),
-            (Tool::Move, Gesture::Move { .. }) => {
+            (Tool::Line, Gesture::Line { .. } | Gesture::Inset { .. }) => (self.t("Length", "长度"), self.units.length(1.0)),
+            (Tool::Move, Gesture::MoveLinked { .. }) => (
+                self.t("Displacement", "位移"), self.units.length(1.0),
+            ),
+            (Tool::Move, Gesture::Move { .. } | Gesture::MoveBoundary { .. }) => {
                 (self.t("Distance", "距离"), self.units.length(1.0))
             }
-            (Tool::Rectangle, Gesture::Drawing(_))
+            (Tool::Rectangle, Gesture::Drawing(..))
                 if self.plane.rectangle == crate::viewport::RectangleLock::Square =>
                     (self.t("Side", "边长"), self.units.length(1.0)),
-            (Tool::Rectangle, Gesture::Drawing(_)) => (
+            (Tool::Rectangle, Gesture::Drawing(..)) => (
                 self.t("Size", "尺寸"),
                 format!("{} × {}", self.units.length(1.0), self.units.length(0.6)),
             ),
-            (Tool::Circle | Tool::Polygon, Gesture::Drawing(_)) => {
+            (Tool::Circle | Tool::Polygon, Gesture::Drawing(..)) => {
                 (self.t("Radius", "半径"), self.units.length(0.5))
             }
             (Tool::Circle | Tool::Polygon, _) => (self.t("Sides", "边数"), "24s".into()),
-            (Tool::CenterArc | Tool::Pie | Tool::Protractor, Gesture::Sketch { start, second: Some(arm) })
-            | (Tool::Rotate, Gesture::Rotate { center: start, arm: Some(arm), .. }) => {
+            (Tool::Rotate, Gesture::Rotate { center, arm: Some(arm), .. }) => {
                 let angle = self.value_point.map_or_else(
                     || self.units.angle_hint().to_owned(),
-                    |p| start.angle_label(*arm, p.position),
+                    |p| center.angle_label(*arm, p.position),
+                );
+                (self.t("Angle", "角度"), angle)
+            }
+            (Tool::CenterArc | Tool::Pie | Tool::Protractor, Gesture::Sketch { start, second: Some(arm) }) => {
+                let angle = self.value_point.map_or_else(
+                    || self.units.angle_hint().to_owned(),
+                    |p| start.angle_label(*arm, p.display().position),
                 );
                 (self.t("Angle", "角度"), angle)
             }
@@ -57,7 +66,7 @@ impl Workbench {
                 (self.t("Length", "长度"), self.units.length(1.0)),
             (Tool::Arc | Tool::TwoPointArc | Tool::CenterArc | Tool::Pie, _) =>
                 (self.t("Segments", "段数"), format!("{}s", self.arc_segments)),
-            (Tool::Scale, Gesture::Scale(_)) => (self.t("Factor", "比例"), "1.5".into()),
+            (Tool::Scale, Gesture::Scale { .. }) => (self.t("Factor", "比例"), "1.5".into()),
             (Tool::Offset, Gesture::Offset { .. }) => {
                 (self.t("Offset", "偏移"), self.units.length(0.1))
             }
@@ -148,19 +157,29 @@ impl Workbench {
         });
     }
 
-    fn linear_target(&self, start: ConstructionPoint, length: f32) -> ConstructionPoint {
-        if let Some(axis) = self.viewport.axis_lock {
+    fn linear_target(&mut self, start: ConstructionPoint, length: f32) -> Option<ConstructionPoint> {
+        let delta = if let Some(axis) = self.viewport.axis_lock {
             let dir = axis.direction();
             let origin = Vec3::from_array(start.position);
             let negative = self
                 .value_point
-                .is_some_and(|p| (Vec3::from_array(p.position) - origin).dot(dir) < 0.0);
-            return ConstructionPoint {
-                position: (origin + dir * if negative { -length } else { length }).to_array(),
-                ..start
-            };
+                .is_some_and(|p| (Vec3::from_array(p.display().position) - origin).dot(dir) < 0.0);
+            dir * if negative { -length } else { length }
+        } else {
+            distance_delta(start, self.value_point.map(|p| p.display()), length)
+        };
+        self.typed_endpoint(start, delta, false)
+    }
+
+    fn typed_endpoint(&mut self, start: ConstructionPoint, delta: Vec3, centered: bool) -> Option<ConstructionPoint> {
+        if !input_fits(self.is_native(), start, delta, centered) {
+            self.error = Some(self.t(
+                "Use a nearer origin to keep the entered length within 0.1 mm.",
+                "此位置无法保证输入长度的 0.1 毫米精度。请使用较近的局部原点。",
+            ).to_owned());
+            return None;
         }
-        at_distance(start, self.value_point, length)
+        Some(offset_point(start, delta))
     }
     fn apply_value(&mut self, ctx: &Context, text: &str) -> bool {
         if self.reference_image.sizing() {
@@ -172,7 +191,7 @@ impl Workbench {
             return true;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.tracing_path() {
+        if self.tracing_path() || matches!(self.gesture, Gesture::MoveLinked { .. }) {
             let mut parts = text.split([';', '；']).collect::<Vec<_>>();
             if parts.len() == 1 && text.matches(',').count() == 2 {
                 parts = text.split(',').collect();
@@ -217,7 +236,7 @@ impl Workbench {
                 return true;
             }
         }
-        if let (Tool::Scale, Gesture::Scale(grip)) = (&self.tool, &self.gesture) {
+        if let (Tool::Scale, Gesture::Scale { grip, .. }) = (&self.tool, &self.gesture) {
             let values: Option<Vec<_>> = text.split([',', '×', 'x', '，']).map(number).collect();
             let Some(values) = values else {
                 return false;
@@ -227,14 +246,14 @@ impl Workbench {
                 [x, y, z] => [*x, *y, *z],
                 _ => return false,
             };
-            if factor.iter().any(|v| v.abs() < 1e-4) {
+            if !self.is_native() && factor.iter().any(|v| v.abs() < 1e-4) {
                 return false;
             }
             self.apply_scale(ctx, *grip, factor);
             return true;
         }
         match (&self.tool, &self.gesture) {
-            (Tool::Rectangle, Gesture::Drawing(_)) => {
+            (Tool::Rectangle, Gesture::Drawing(..)) => {
                 let square = self.plane.rectangle == crate::viewport::RectangleLock::Square;
                 let Some((width, depth)) = measure_pair(text).or_else(|| square.then_some((text, text))) else {
                     return false;
@@ -252,11 +271,11 @@ impl Workbench {
                 self.parse_measurements(ctx, ValueTarget::Tool, "angle", text.to_owned(), &[text]);
             }
             (Tool::Extrude, _)
-            | (Tool::Line, Gesture::Line(_))
+            | (Tool::Line, Gesture::Line { .. } | Gesture::Inset { .. })
             | (Tool::RotatedRectangle, Gesture::Sketch { .. })
             | (Tool::TwoPointArc, Gesture::Sketch { second: Some(_), .. })
-            | (Tool::Circle | Tool::Polygon, Gesture::Drawing(_))
-            | (Tool::Move, Gesture::Move { .. })
+            | (Tool::Circle | Tool::Polygon, Gesture::Drawing(..))
+            | (Tool::Move, Gesture::Move { .. } | Gesture::MoveBoundary { .. })
             | (Tool::Offset, Gesture::Offset { .. }) => {
                 self.parse_measurements(ctx, ValueTarget::Tool, "length", text.to_owned(), &[text]);
             }
@@ -269,23 +288,27 @@ impl Workbench {
         &mut self,
         ctx: &Context,
         text: &str,
-        values: &[f32],
+        values: &[f64],
     ) -> bool {
+        let Some(&entered) = values.first() else { return false };
+        if values.iter().any(|&v| !(v as f32).is_finite()) {
+            return false;
+        }
+        // Only viewport construction and overlays use single precision.
+        let viewport_values = || values.iter().map(|&x| x as f32).collect::<Vec<_>>();
         if self.reference_image.sizing() {
-            return self.finish_reference_image(ctx, values);
+            return self.finish_reference_image(ctx, &viewport_values());
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.tracing_path() { return self.trace_length(values); }
-        let Some(value) = values.first().copied().filter(|value| value.is_finite()) else {
-            return false;
-        };
+        if self.tracing_path() { return self.trace_length(&viewport_values()); }
+        let value = entered as f32;
         #[cfg(not(target_arch = "wasm32"))]
         if self.sculpt_value().is_some() {
-            return self.finish_sculpt_value(ctx,values);
+            return self.finish_sculpt_value(ctx, &viewport_values());
         }
         match (&self.tool, &self.gesture) {
             (Tool::Extrude, gesture) => {
-                let mut height = value;
+                let mut height = entered;
                 if height.abs() < 0.0001 {
                     return false;
                 }
@@ -294,7 +317,7 @@ impl Workbench {
                     _ => match self.selected.last().filter(|id| {
                         self.objects
                             .iter()
-                            .any(|object| &object.id == *id && object.kind == "face")
+                            .any(|object| &object.id == *id && object.can_extrude())
                     }) {
                         Some(id) => id.clone(),
                         None => return false,
@@ -309,45 +332,89 @@ impl Workbench {
                 }
                 self.push_pull(ctx, id, height);
             }
-            (Tool::Line, Gesture::Line(points)) => {
+            (Tool::Line, Gesture::Line { points, .. } | Gesture::Inset { points, .. }) => {
                 if value.abs() < 0.0001 {
                     return false;
                 }
                 let start = *points.last().expect("a line gesture has a start");
-                let point = self.linear_target(start, value);
-                self.line_click(ctx, point, self.value_eye);
+                let Some(point) = self.linear_target(start, value) else { return false; };
+                if matches!(self.gesture, Gesture::Inset { .. }) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Gesture::Inset { source, .. } = &self.gesture
+                        && !self.viewport.visible_stroke_point(&source.id, source.index, point.position)
+                    {
+                        self.error = Some(self.t(
+                            "The endpoint must be visible inside the original face.",
+                            "请让输入长度的终点落在原面的可见区域内。",
+                        ).into());
+                        return false;
+                    }
+                    self.stroke_point(ctx, point);
+                } else {
+                    self.line_click(ctx, point, self.value_eye);
+                }
             }
-            (Tool::Rectangle, Gesture::Drawing(start)) => {
+            (Tool::Rectangle, Gesture::Drawing(start, _)) => {
                 let &[w, h] = values else {
                     return false;
                 };
-                if !h.is_finite() || w <= 0.0 || h <= 0.0 {
+                if !(w > 0. && h > 0. && w.is_finite() && h.is_finite()) {
                     return false;
                 }
-                let [u, v] = axes(start.normal);
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.is_native() {
+                    let cursor = self.value_point.map_or(start.position, |p| p.position);
+                    self.native_rectangle(ctx, cursor, Some([w, h]));
+                    return true;
+                }
+                let (w, h) = (w as f32, h as f32);
+                let start = start.display();
+                let [u, v] = crate::viewport::rectangle_axes(start.normal);
                 let origin = Vec3::from_array(start.position);
                 let offset = self.value_point.map_or(Vec3::ZERO, |point| {
-                    Vec3::from_array(point.position) - origin
+                    Vec3::from_array(point.display().position) - origin
                 });
                 let sx = if offset.dot(u) < 0.0 { -w } else { w };
                 let sy = if offset.dot(v) < 0.0 { -h } else { h };
-                let point = ConstructionPoint {
-                    position: (origin + (u * sx + v * sy) * if self.alternate_mode { 0.5 } else { 1.0 }).to_array(),
-                    ..*start
-                };
+                let delta = (u * sx + v * sy) * if self.alternate_mode { 0.5 } else { 1.0 };
+                let Some(point) = self.typed_endpoint(start, delta, self.alternate_mode) else { return false; };
                 self.shape_click(ctx, point);
             }
-            (Tool::Circle | Tool::Polygon, Gesture::Drawing(start)) => {
+            (Tool::Circle | Tool::Polygon, Gesture::Drawing(start, _)) => {
                 if value <= 0.0 {
                     return false;
                 }
-                self.shape_click(ctx, at_distance(*start, self.value_point, value));
+                self.shape_click(ctx, at_distance(start.display(), self.value_point.map(|p| p.display()), value));
+            }
+            (Tool::Move, Gesture::MoveLinked { grip, .. }) => {
+                let delta = match values {
+                    [x,y,z] => [*x,*y,*z],
+                    [distance] => {
+                        let axis = if let Some(axis) = self.viewport.axis_lock {
+                            axis.direction().as_dvec3()
+                        } else {
+                            let Some(p) = self.value_point else { return false };
+                            (glam::DVec3::from(p.position) - glam::DVec3::from(grip.anchor.position)).normalize_or_zero()
+                        };
+                        (axis * *distance).to_array()
+                    }
+                    _ => return false,
+                };
+                if glam::DVec3::from(delta).length() <= 0.0001 { return false; }
+                self.move_linked(ctx, delta);
+            }
+            (Tool::Move, Gesture::MoveBoundary { .. }) => {
+                if entered.abs() < 0.0001 {
+                    return false;
+                }
+                self.move_boundary(ctx, entered);
             }
             (Tool::Move, Gesture::Move { anchor, .. }) => {
                 if value.abs() < 0.0001 {
                     return false;
                 }
-                self.transform_click(ctx, None, self.linear_target(*anchor, value));
+                let Some(point) = self.linear_target(*anchor, value) else { return false; };
+                self.transform_click(ctx, None, point.into(), None);
             }
             (
                 Tool::Rotate,
@@ -357,14 +424,14 @@ impl Workbench {
                     arm: Some(_),
                 },
             ) => {
-                let angle_deg = value.to_degrees();
+                let angle_deg = entered.to_degrees();
                 if angle_deg == 0.0 || !angle_deg.is_finite() {
                     return false;
                 }
                 crate::viewport::TransformPreview::set(
                     &mut self.transform_preview,
                     ids,
-                    crate::viewport::TransformPreview::rotation(*center, value),
+                    crate::viewport::TransformPreview::rotation(*center, angle_deg),
                     self.alternate_mode,
                 );
                 let command = json!({ "op":"rotate", "ids":ids, "center":center.position,
@@ -372,7 +439,7 @@ impl Workbench {
                 self.edit_gesture(ctx, command, Gesture::Idle);
             }
             (Tool::Offset, Gesture::Offset { id, .. }) => {
-                let mut distance = value;
+                let mut distance = entered;
                 if distance.abs() < 0.0001 {
                     return false;
                 }
@@ -396,7 +463,7 @@ impl Workbench {
                 if value.abs() < 0.0001 {
                     return false;
                 }
-                self.sketch_click(ctx, at_distance(*start, self.value_point, value));
+                self.sketch_click(ctx, at_distance(*start, self.value_point.map(|p| p.display()), value));
             }
             (Tool::RotatedRectangle | Tool::TwoPointArc, Gesture::Sketch { start, second: Some(base) }) => {
                 if value.abs() < 0.0001 {
@@ -409,7 +476,7 @@ impl Workbench {
                 let normal = Vec3::from_array(start.normal);
                 let default = normal.cross(axis).normalize_or_zero();
                 let mut direction = self.value_point.map_or(default, |contact| {
-                    let offset = Vec3::from_array(contact.position) - midpoint;
+                    let offset = Vec3::from_array(contact.display().position) - midpoint;
                     if self.tool == Tool::TwoPointArc {
                         if offset.dot(default) < 0.0 { -default } else { default }
                     } else {
@@ -433,9 +500,9 @@ impl Workbench {
     }
 }
 
-fn number(text: &str) -> Option<f32> {
+fn number(text: &str) -> Option<f64> {
     text.trim()
-        .parse::<f32>()
+        .parse::<f64>()
         .ok()
         .filter(|value| value.is_finite())
 }
@@ -445,15 +512,35 @@ fn measure_pair(text: &str) -> Option<(&str, &str)> {
         .or_else(|| text.split_once([',', '，']))
 }
 
-fn axes(normal: [f32; 3]) -> [Vec3; 2] {
-    let n = Vec3::from_array(normal).normalize_or(Vec3::Z);
-    let x = Vec3::X - n * n.x;
-    let u = if x.length_squared() >= 0.01 {
-        x.normalize()
-    } else {
-        (Vec3::Y - n * n.y).normalize()
-    };
-    [u, n.cross(u)]
+// Check the requested displacement before adding it to large f32 world
+// coordinates. A centered rectangle must preserve both opposite corners.
+#[cfg(not(target_arch = "wasm32"))]
+fn input_fits(native: bool, start: ConstructionPoint, delta: Vec3, centered: bool) -> bool {
+    use formo_core::model::display::placement_fits;
+    !native || start.position.into_iter().zip(delta.to_array()).all(|(base, offset)| {
+        placement_fits(base.into(), offset.into())
+            && (!centered || placement_fits(base.into(), -f64::from(offset)))
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn input_fits(_: bool, _: ConstructionPoint, _: Vec3, _: bool) -> bool { true }
+
+fn offset_point(start: ConstructionPoint, delta: Vec3) -> ConstructionPoint {
+    ConstructionPoint {
+        position: (Vec3::from_array(start.position) + delta).to_array(),
+        ..start
+    }
+}
+
+fn distance_delta(
+    start: ConstructionPoint,
+    toward: Option<ConstructionPoint>,
+    length: f32,
+) -> Vec3 {
+    let origin = Vec3::from_array(start.position);
+    let direction = toward.map_or(Vec3::ZERO, |end| Vec3::from_array(end.position) - origin);
+    direction.normalize_or(crate::viewport::rectangle_axes(start.normal)[0]) * length
 }
 
 fn at_distance(
@@ -461,18 +548,38 @@ fn at_distance(
     toward: Option<ConstructionPoint>,
     length: f32,
 ) -> ConstructionPoint {
-    let origin = Vec3::from_array(start.position);
-    let direction = toward.map_or(Vec3::ZERO, |end| Vec3::from_array(end.position) - origin);
-    let direction = direction.normalize_or(axes(start.normal)[0]);
-    ConstructionPoint {
-        position: (origin + direction * length).to_array(),
-        ..start
-    }
+    offset_point(start, distance_delta(start, toward, length))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn typed_offsets_are_checked_before_adding_the_model_origin() {
+        let start = ConstructionPoint {position: [8192., 0., 0.], normal: [0., 0., 1.]};
+        assert!(!input_fits(true, start, Vec3::new(0.2, 3., 0.), false));
+        assert!(!input_fits(true, start, Vec3::new(0.1, 1.5, 0.), true));
+        assert!(!input_fits(true, start, distance_delta(start, None, 0.2), false));
+        assert!(input_fits(true, start, Vec3::new(0.25, 3., 0.), false));
+        assert!(input_fits(true, start, Vec3::new(0.125, 1.5, 0.), true));
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn centered_input_uses_the_validated_half_extents_on_both_sides() {
+        let center = ConstructionPoint { position: [1024., 0., 0.], normal: [0., 0., 1.] };
+        let half = Vec3::new(-2.00017, 3., 0.) * 0.5;
+        assert!(input_fits(true, center, half, true));
+        let end = offset_point(center, half);
+        let opposite = offset_point(center, -half);
+        let error = |corner: ConstructionPoint| {
+            (f64::from(corner.position[0]) - f64::from(end.position[0]) - 2.00017).abs()
+        };
+        assert!(error(center.rectangle_start(end.position, true)) > 0.0001);
+        assert!(error(opposite) < 0.0001);
+    }
 
     #[test]
     fn measure_pairs_prefer_an_explicit_separator_over_decimal_commas() {

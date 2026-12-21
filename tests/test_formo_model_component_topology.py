@@ -125,7 +125,7 @@ def test_private_edit_preserves_nested_and_retained_definitions(document, tmp_pa
     denied = change(chosen, split(0), observed, definition(1 if single else 2))
     for failed in (apply(document, [denied]), refused(source, [denied])):
         assert failed["error"]["code"] == "definition_conflict"
-    assert apply(document, [change(nested, split(0), old_child)])["error"]["code"] == "read_only"
+    assert apply(document, [change(nested, split(0), old_child)])["error"]["code"] == "locked"
     steps = [change(chosen, split(0), observed), meshes(chosen, nested),
              resolve(nested, old_child, ("edge", 0)), resolve(chosen, observed, ("edge", 0))]
     got = results(document, steps)

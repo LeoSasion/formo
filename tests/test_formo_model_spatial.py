@@ -10,9 +10,11 @@ from formats import igz
 from scripts.formo_workbench import Document
 from tests.test_formo_model_api import apply, document, execute_cli, recipe  # noqa: F401
 from tests.test_formo_model_edges import CYLINDER
+from tests.test_formo_model_edit_topology import DIAGONAL, edit as change, matches, resolve
 from tests.test_formo_model_linework import EXAMPLES, as_json
 from tests.test_formo_model_members import FILE, PAIR, tower  # noqa: F401
 from tests.test_formo_model_rays import BOX, P, STEPS, cast, ray
+from tests.test_formo_model_snap import snap
 from tests.test_formo_model_topology import meshes
 from tests.test_formo_native_save import connect
 from tests.test_formo_rust_sdk import bound_flags
@@ -22,6 +24,22 @@ from tests.test_formo_workbench import request_workbench  # noqa: F401
 
 def trace(targets, *rays, **kw):
     return dict(op="trace_rays", targets=targets, rays=list(rays), **kw)
+
+
+def scoped(targets, *rays):
+    return dict(cast(*rays, targets=targets), with_handles=True)
+
+
+def assert_first(hits, stacks):
+    assert hits["targets"] == stacks["targets"]
+    for hit, stack in zip(hits["items"], stacks["items"], strict=True):
+        if not stack["hits"]:
+            assert hit is None
+            continue
+        first = stack["hits"][0]
+        handle = hits["targets"][first["target"]]
+        assert hit == dict(first, id=handle["path"][-1])
+        assert handle["stamp"] and handle["owner"]
 
 
 def nearest(targets, *points, **kw):
@@ -48,8 +66,14 @@ def test_projection_sees_the_atrium_and_returns_topology_handles_across_fm(docum
     made = apply(document, steps)
     slab, ground = made["events"][0]["changes"]["created"]
     targets = [{"id": ground}, {"id": slab}]
-    queries = [trace(targets, *down, with_handles=True), nearest(targets, *points, with_handles=True)]
-    rays, near, references = check(document, *queries, meshes(*targets))
+    queries = [trace(targets, *down, with_handles=True), nearest(targets, *points, with_handles=True),
+               scoped(targets, *down)]
+    rays, near, picked, references = check(document, *queries, meshes(*targets))
+    assert_first(picked, rays)
+    plain, = check(document, cast(*down, targets=targets))
+    assert "targets" not in plain
+    assert plain["items"] == [None if h is None else {k: v for k, v in h.items() if k != "target"}
+                             for h in picked["items"]]
     assert rays["targets"] == near["targets"] == [t["handle"] for t in references["instances"]]
     assert [s["total"] for s in rays["items"]] == [3, 1, 0, 2]
     assert [hit["target"] for hit in rays["items"][0]["hits"]] == [1, 1, 0]
@@ -63,16 +87,56 @@ def test_projection_sees_the_atrium_and_returns_topology_handles_across_fm(docum
     content = path.read_bytes()
     command = [cli, "run", "--open", path]
     native = execute_cli(command, recipe("query", queries))
-    assert native["results"] == [rays, near]
-    for op, query, expected in zip(["trace", "nearest"], queries, [rays, near], strict=True):
+    assert native["results"] == [rays, near, picked]
+    for op, query, expected in zip(["trace", "nearest", "rays"], queries, [rays, near, picked], strict=True):
         reply = execute_cli([*command, "--plugin", wasm, "--command", "formo.inspect." + op], invocation(query))
         assert reply["results"] == [expected] and not reply["events"]
     reopened = Document(path)
     try:
-        assert check(reopened, *queries) == [rays, near]
+        assert check(reopened, *queries) == [rays, near, picked]
     finally:
         reopened.close()
     assert path.read_bytes() == content
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_first_hit_is_a_checked_edit_reference_and_a_split_has_two_successors(request, bound):
+    flags, env = bound_flags(request, bound)
+    with connect(*flags, env=env) as call:
+        start = call(body=recipe("query"))["revision"]
+        panel = {"op": "rectangle", "size": [1000, 1000]}
+        made = call(body=recipe("apply", [panel], start))
+        uid, = made["events"][0]["changes"]["created"]
+        target = {"id": uid}
+        base = made["revision"]
+        pick = scoped([target], ray(200, 700), ray(800, 200))
+        before, = call(body=recipe("query", [pick], base))["results"]
+        hit = before["items"][0]
+        handle = before["targets"][hit["target"]]
+        assert hit["face"] == before["items"][1]["face"] == 0
+        old = {"op": "adjacency", "target": target, "expected": handle,
+               "elements": [{"kind": "face", "index": hit["face"]}]}
+        split = change(target, dict(DIAGONAL, face=hit["face"]), handle)
+        lineage = resolve(target, handle, ("face", hit["face"]))
+
+        failed = call(body=recipe("apply", [split, pick, old], base))
+        assert failed["error"]["code"] == "stale" and failed["error"]["step"] == 2
+        assert failed["revision"] == base and not failed["events"] and not failed["results"]
+        original = call(body=recipe("query", [pick, old], base))["results"]
+        assert original[0] == before and original[1]["handle"] == handle
+        steps = [split, pick, lineage]
+        preview = call(body=recipe("preview", steps, base))
+        assert preview["ok"] and not preview["events"]
+        changed = call(body=recipe("apply", steps, base))
+        assert changed["results"] == preview["results"] and len(changed["events"]) == 1
+        edited, after, resolved = changed["results"]
+        assert edited["handle"] == after["targets"][0] == resolved["handle"] != handle
+        assert {item["face"] for item in after["items"]} == {0, 1}
+        assert matches(resolved) == [("ambiguous", [0, 1])]
+        undo = call(body=recipe("undo", base=changed["revision"]))
+        assert call(body=recipe("query", [pick, old], undo["revision"]))["results"] == original
+        redo = call(body=recipe("redo", base=undo["revision"]))
+        assert call(body=recipe("query", [pick, lineage], redo["revision"]))["results"] == [after, resolved]
 
 
 @pytest.mark.parametrize("bound", [False, True])
@@ -86,11 +150,12 @@ def test_mirrored_definition_replay_and_stale_request_are_identical_for_plugin_a
         a, b = made["events"][0]["changes"]["created"]
         selected = {"filter": {"layer": "Layer 0"}, "expected": 2}
         probes = [trace(selected, ray(500, 500), ray(-500, 500), with_handles=True),
-                  nearest(selected, [500, 500, 2000], [-500, 500, 1000], with_handles=True)]
+                  nearest(selected, [500, 500, 2000], [-500, 500, 1000], with_handles=True),
+                  scoped(selected, ray(500, 500), ray(-500, 500))]
 
         def inspect(rev):
             result = []
-            for name, step in zip(("trace", "nearest"), probes, strict=True):
+            for name, step in zip(("trace", "nearest", "rays"), probes, strict=True):
                 direct = call(body=recipe("query", [step], rev))
                 command = "formo.inspect." + name
                 assert direct["ok"] and not direct["events"], direct.get("error")
@@ -99,6 +164,7 @@ def test_mirrored_definition_replay_and_stale_request_are_identical_for_plugin_a
                 assert call(command, dict(args, action="apply"))["error"]["code"] == "permission"
                 assert call(command, dict(args, base=start))["error"]["code"] == "conflict"
                 result.append(direct["results"][0])
+            assert_first(result[2], result[0])
             return result
 
         first = inspect(made["revision"])
@@ -123,16 +189,69 @@ def test_mirrored_definition_replay_and_stale_request_are_identical_for_plugin_a
         assert inspect(redo["revision"]) == second
 
 
+def test_nested_snap_reuses_readable_original_graph_handles(tower):
+    cli, _, inspector = modules()
+    edges = check(tower, *[{"op": "list_edges", "target": t, "limit": 1} for t in PAIR])
+    probes = [[v * 1000 for v in e["items"][0]["start"]] for e in edges]
+    step = snap(*probes, [1e6, 1e6, 0], targets=PAIR, tolerance=1e-6, with_handles=True)
+    result, refs = check(tower, step, meshes(*PAIR))
+    assert result["targets"] == [i["handle"] for i in refs["instances"]]
+    assert len(refs["definitions"]) == 1
+    assert result["items"][-1] is None
+    for i, (hit, t) in enumerate(zip(result["items"][:-1], PAIR, strict=True)):
+        assert hit["target"] == i and hit["id"] == t["path"][-1]
+        assert result["targets"][i]["path"] == [t["root_id"], *t["path"]]
+        assert hit["vertex"] == edges[i]["items"][0]["vertices"][0]
+        element = {"kind": "vertex", "index": hit["vertex"]}
+        adj, = check(tower, {"op": "adjacency", "target": t, "expected": result["targets"][i],
+                             "elements": [element]})
+        assert adj["handle"] == result["targets"][i]
+    run = [cli, "run", "--open", FILE]
+    assert execute_cli(run, recipe("query", [step]))["results"] == [result]
+    arguments = invocation(step)
+    assert execute_cli([*run, "--plugin", inspector, "--command", "formo.inspect.snap"],
+                       arguments)["results"] == [result]
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_snap_filter_and_mirrored_shared_edge_through_mcp(request, bound):
+    _, _, inspector = modules()
+    flags, env = bound_flags(request, bound)
+    with connect(*flags, "--plugin", inspector, env=env) as call:
+        base = call(body=recipe("query"))["revision"]
+        made = call(body=recipe("apply", [BOX, {"op": "make_component", "target": P},
+                    {"op": "instance", "target": P, "origin": [6000, 0, 0], "as": "peer"},
+                    {"op": "mirror", "target": {"ref": "peer"}, "axis": "x"}], base))
+        a, b = made["events"][0]["changes"]["created"]
+        scope = {"filter": {"layer": "Layer 0"}, "expected": 2}
+        step = snap([0, 0, 0], [5000, 0, 0], targets=scope, with_handles=True)
+        rev = made["revision"]
+        direct = call(body=recipe("query", [step], rev))
+        plugin = call("formo.inspect.snap", dict(invocation(step), base=rev))
+        assert direct["ok"] and plugin["ok"] and not plugin["events"]
+        assert direct["results"] == plugin["results"] and plugin["revision"] == rev
+        row, = direct["results"]
+        h0, h1 = row["targets"]
+        assert h0["owner"] == h1["owner"] and h0["stamp"] == h1["stamp"]
+        assert {h0["path"][0], h1["path"][0]} == {a, b}
+        for hit, uid in zip(row["items"], (a, b), strict=True):
+            assert hit["id"] == uid and row["targets"][hit["target"]]["path"] == [uid]
+        assert row["items"][1]["feature"] == "midpoint"
+        assert call("formo.inspect.snap", dict(invocation(step), base=base))["error"]["code"] == "conflict"
+
+
 def test_nested_placements_preserve_full_paths_and_reject_duplicate_uids(tower):
     cli, _, inspector = modules()
     rays = [ray(11000, 15000, 15000), ray(10000, 14000, 15000)]
     points = [[11000, 15000, 6800], [8000, 13000, 8000]]
-    queries = [trace(PAIR, *rays, with_handles=True), nearest(PAIR, *points, with_handles=True), meshes(*PAIR)]
+    queries = [trace(PAIR, *rays, with_handles=True), nearest(PAIR, *points, with_handles=True),
+               scoped(PAIR, *rays), meshes(*PAIR)]
     before = check(tower, *queries)
-    assert before[0]["targets"] == before[1]["targets"] == [item["handle"] for item in before[2]["instances"]]
+    assert_first(before[2], before[0])
+    assert before[0]["targets"] == before[1]["targets"] == [item["handle"] for item in before[3]["instances"]]
     assert [t["path"] for t in before[0]["targets"]] == [[addr["root_id"], *addr["path"]] for addr in PAIR]
     assert execute_cli([cli, "run", "--open", FILE], recipe("query", queries))["results"] == before
-    for step, tool, expected in zip(queries[:2], ["trace", "nearest"], before[:2], strict=True):
+    for step, tool, expected in zip(queries[:3], ["trace", "nearest", "rays"], before[:3], strict=True):
         reply = execute_cli([cli, "run", "--open", FILE, "--plugin", inspector,
                              "--command", "formo.inspect." + tool], invocation(step))
         assert reply["results"] == [expected]
@@ -160,17 +279,21 @@ def test_wire_orphan_edges_and_nonmanifold_radial_faces(document):
                      "edges": [[0, 1], [1, 2], [2, 0], [0, 3], [3, 1], [1, 4], [4, 0], [5, 6]],
                      "faces": [[[0, 1, 2]], [[1, 0, 3]], [[0, 1, 4]]]}}
     queries = [trace([P], ray(1000, 0), ray(5200, 0), with_handles=True),
-               nearest([P], [1000, 0, 0], [5200, 0, 0], max_distance=0, with_handles=True)]
+               nearest([P], [1000, 0, 0], [5200, 0, 0], max_distance=0, with_handles=True),
+               scoped([P], ray(1000, 0), ray(5200, 0))]
     made = apply(document, [spec, *queries])
     assert made["ok"], made.get("error")
-    _, seen, near = as_json(made["results"])
+    _, seen, near, picked = as_json(made["results"])
+    assert_first(picked, seen)
     assert [s["total"] for s in seen["items"]] == [2, 0]
     assert near["items"][0]["ties"] == 3 and near["items"][1] is None
     uid, = made["events"][0]["changes"]["created"]
-    assert check(document, *(dict(step, targets=[{"id": uid}]) for step in queries)) == [seen, near]
+    assert check(document, *(dict(step, targets=[{"id": uid}]) for step in queries)) == [seen, near, picked]
     line = {"op": "linework", "points": [[0, 0, 0], [5000, 0, 0]], "as": "p"}
     free = apply(document, [line, *queries])
     assert free["ok"] and free["results"][-1]["items"] == [None, None]
+    assert free["results"][-2]["items"] == [None, None]
+    assert_first(free["results"][-1], free["results"][1])
     assert all(item == {"total": 0, "hits": []} for item in free["results"][1]["items"])
 
 
@@ -271,13 +394,62 @@ def test_bvh_and_linear_paths_agree_at_cap_seams_after_mirroring(document):
     made = apply(document, spec)
     uid, = made["events"][0]["changes"]["created"]
     targets = [{"id": uid}]
-    small = check(document, nearest(targets, *points), trace(targets, *rays))
-    large = check(document, nearest(targets, *(points*16)), trace(targets, *(rays*16)))
+    small = check(document, nearest(targets, *points), trace(targets, *rays, with_handles=True),
+                  scoped(targets, *rays))
+    large = check(document, nearest(targets, *(points*16)), trace(targets, *(rays*16), with_handles=True))
+    large += check(document, scoped(targets, *(rays*16)))
+    assert_first(small[-1], small[1])
+    assert_first(large[-1], large[1])
     for a, b in zip(small, large, strict=True):
         assert a["items"]*16 == b["items"]
     assert small[0]["items"][0]["hit"]["distance_m"] == pytest.approx(.2)
     assert small[0]["items"][2]["hit"]["distance_m"] == pytest.approx(.5)
     assert small[1]["items"][2]["total"] == 2
+
+
+def test_live_scoped_queries_sample_one_graph_per_request(document, monkeypatch):
+    from scripts import workbench_model_api as model
+
+    apply(document, [BOX])
+    group, = document.scene.groups
+    assert len(group.mesh.faces) == 6  # materialize during setup
+    targets = [{"id": group.uid}]
+    first = scoped(targets, ray(100, 100))
+    stack = trace(targets, ray(100, 100), with_handles=True)
+    closest = nearest(targets, [100, 100, 3000], with_handles=True)
+    calls = []
+
+    def observe(owner, key):
+        method = getattr(owner, key)
+
+        def counted(*args, **kwargs):
+            calls.append(key)
+            return method(*args, **kwargs)
+
+        monkeypatch.setattr(owner, key, counted)
+
+    for owner, key in [(model._LiveScene, "surface"), (model, "_face_indices"), (model, "_local_points")]:
+        observe(owner, key)
+
+    for steps in [(first,), (stack, first, closest), (closest, stack, first)]:
+        calls.clear()
+        reports = check(document, *steps)
+        assert all(row["targets"] == reports[0]["targets"] for row in reports)
+        assert reports[steps.index(first)]["items"][0]["distance_m"] == 2
+        assert sorted(calls) == ["_face_indices", "_local_points", "surface"]
+
+
+def test_reused_scoped_hits_still_pay_for_each_checked_definition(document):
+    apply(document, [CYLINDER])
+    group, = document.scene.groups
+    read = scoped([{"id": group.uid}], ray(10, 30))
+    before = document.revision, document.history.state
+    assert len(check(document, *[read] * 12)) == 12
+    failed = apply(document, [read] * 13, action="query", access=False)
+    assert failed["error"]["code"] == "limit" and not failed["events"]
+    assert "mesh definitions" in failed["error"]["message"]
+    assert (document.revision, document.history.state) == before
+    assert check(document, read)[0]["items"][0]["distance_m"] == pytest.approx(.5)
 
 
 def test_live_projections_recheck_unchanged_revision_after_in_place_edits(document):
@@ -286,7 +458,8 @@ def test_live_projections_recheck_unchanged_revision_after_in_place_edits(docume
     made = apply(document, [CYLINDER])
     uid, = made["events"][0]["changes"]["created"]
     target = [{"id": uid}]
-    probes = [nearest(target, *([[50, 20, 4000]]*40)), trace(target, ray(50, 20, 4000))]
+    probes = [nearest(target, *([[50, 20, 4000]]*40), with_handles=True),
+              trace(target, ray(50, 20, 4000), with_handles=True)]
     original = check(document, *probes)
     assert original[0]["items"][0]["hit"]["distance_m"] == pytest.approx(1.5)
     group, = document.scene.groups

@@ -61,8 +61,20 @@ impl Geometry {
         axis: ModelAxis,
         options: InferenceOptions,
     ) -> ConstructionHit<'_> {
+        self.direction_point_with(cursor, start, close, axis.direction(), options)
+    }
+
+    /// Constrain to a world direction, including a non-axial edge normal.
+    /// Only give a cardinal label to an actual world-axis constraint.
+    pub(super) fn direction_point_with(
+        &self,
+        cursor: CursorProjection,
+        start: ConstructionPoint,
+        close: Option<[f32; 3]>,
+        dir: Vec3,
+        options: InferenceOptions,
+    ) -> ConstructionHit<'_> {
         let origin = Vec3::from_array(start.position);
-        let dir = axis.direction();
         let foot = |v: Vec3| origin + dir * (v - origin).dot(dir);
         let distance = |v| {
             cursor
@@ -71,11 +83,13 @@ impl Geometry {
                 .map_or(f32::INFINITY, |p| p.distance(cursor.pointer))
         };
         let make = |v: Vec3, inference| ConstructionHit {
+            source: Default::default(),
+            region: None,
             point: ConstructionPoint {
                 position: foot(v).to_array(),
                 ..start
             },
-            inference: Some(inference),
+            inference,
             edge: None,
             object: None,
         };
@@ -83,7 +97,7 @@ impl Geometry {
             && p.distance_squared(foot(p)) < 1e-8
             && distance(p) <= ENDPOINT_PICK_RADIUS
         {
-            return make(p, Inference::Close);
+            return make(p, Some(Inference::Close));
         }
         let mut candidates = Vec::new();
         let mut reference = |p: Vec3, endpoint: bool| {
@@ -146,15 +160,17 @@ impl Geometry {
                 .screen(cursor.rect, reference)
                 .is_some_and(|pixel| self.visible_at(cursor, reference, pixel))
             {
-                return make(target, inference);
+                return make(target, Some(inference));
             }
         }
         if let Some(hit) = self.edge_at(cursor, EdgePick::Construction(None, options)) {
             let [a, b] = hit.edge.points.map(Vec3::from_array);
-            if options.intersection && let Some(t) = crossing(origin, dir, a, b) {
-                return make(a.lerp(b, t), Inference::Intersection);
+            if options.intersection
+                && let Some(t) = crossing(origin, dir, a, b)
+            {
+                return make(a.lerp(b, t), Some(Inference::Intersection));
             }
-            return make(hit.point, Inference::FromPoint(hit.point));
+            return make(hit.point, Some(Inference::FromPoint(hit.point)));
         }
         if let Some(surface) = self.surface(cursor.ray()) {
             let normal = Vec3::from_array(surface.point.normal);
@@ -163,7 +179,7 @@ impl Geometry {
                 let t =
                     (Vec3::from_array(surface.point.position) - origin).dot(normal) / denominator;
                 if cursor.frame.screen(cursor.rect, origin + dir * t).is_some() {
-                    return make(origin + dir * t, Inference::Face);
+                    return make(origin + dir * t, Some(Inference::Face));
                 }
             }
         }
@@ -183,7 +199,10 @@ impl Geometry {
         let t = ray
             .axis_distance(origin, dir)
             .unwrap_or_else(|| (ray.origin - origin).dot(dir));
-        make(origin + dir * t, Inference::Axis(axis))
+        let axis = [ModelAxis::X, ModelAxis::Y, ModelAxis::Z]
+            .into_iter()
+            .find(|a| dir.abs() == a.direction());
+        make(origin + dir * t, axis.map(Inference::Axis))
     }
 }
 #[cfg(test)]

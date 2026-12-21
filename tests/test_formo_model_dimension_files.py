@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Dimension endpoints are addresses within a verified FM snapshot."""
 import json
-import subprocess
 import zipfile
 
 import pytest
@@ -10,7 +9,7 @@ from PySide6.QtGui import QVector3D
 from core.dimension import Dimension
 from core.scene import Scene
 from formats import igz
-from tests.test_formo_model_api import apply, binaries, document, recipe  # noqa: F401
+from tests.test_formo_model_api import apply, document, recipe  # noqa: F401
 from tests.test_formo_model_component_height import family
 from tests.test_formo_model_dimension_anchors import _assert_endpoints, _dimension
 from tests.test_formo_model_edit_topology import edit, graph, split
@@ -119,16 +118,21 @@ def test_legacy_coordinates_and_explicitly_static_endpoint_are_distinct(document
     _assert_endpoints(scene.dimensions[0], scene.groups[0])
 
 
-def test_native_open_refuses_to_discard_the_bound_endpoint(document, tmp_path):
-    cli, _ = binaries()
+def test_native_open_preserves_the_bound_endpoint_even_with_coincident_groups(document, tmp_path):
+    from tests.test_formo_native_save import connect
+
     coincident(document)
     path, out = tmp_path / "measured.fm", tmp_path / "out.fm"
     igz.save_scene(document.scene, path)
     old = path.read_bytes()
-    run = subprocess.run([cli, "run", "--open", path, "--output", out],
-                         input=json.dumps(recipe("query")).encode(), capture_output=True, timeout=20)
-    assert run.returncode and b"Unsupported" in run.stderr
-    assert path.read_bytes() == old and not out.exists()
+    with connect("--open", path, "--allow-save", "--output", out) as call:
+        rev = call(body=recipe("query"))["revision"]
+        assert call("save_document", {"base": rev})["saved"]
+    assert path.read_bytes() == old
+    assert json.loads(out.read_bytes()) == json.loads(old)
+    scene = Scene()
+    igz.load_into(scene, out)
+    _assert_endpoints(scene.dimensions[0], scene.groups[1])
 
 
 def test_staged_split_and_height_survive_the_native_text_reader(document, tmp_path, monkeypatch):

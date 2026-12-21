@@ -1,0 +1,57 @@
+{
+  "tool": "rust-anything 5.3.1",
+  "scope": "internal_rows over ordered original face loops, by identity. Internal Python adapter remains the oracle only.",
+  "comparison": "exact",
+  "source_ref": "16812d09",
+  "bridge_features": [
+    "python-module",
+    "global-allocator",
+    "python"
+  ],
+  "first_attempt": "C compiler not found. Built the isolated allocator with Zig 0.15.2 (Windows GNU). Initial gate rejected the size ratio for a wrapper-only 17-line unit. Recreated the unit including the 5 actual Python functions unchanged. No tolerance, waiver or reduced case count.",
+  "recorded": 1786,
+  "dropped": 0,
+  "original_tests": 12,
+  "held_out_seed": 81219,
+  "checks": [
+    "pass  fmt         formatted",
+    "pass  clippy      no warnings",
+    "pass  cargo test  passed",
+    "pass  unsafe      no unsafe code",
+    "pass  lockfile    Cargo.lock matches Cargo.toml",
+    "pass  ported      nothing in port.rs is `unimplemented!`, `todo!` or only a `panic!`",
+    "pass  size        109 lines of Rust in 2 files for 56 lines of Python in 1 file (the unit) (1.9x)",
+    "pass  literals    no recorded values written into the port",
+    "pass  runtime     no program started, no library loaded, no file included from outside the crate or from the recording",
+    "pass  spawns      the port starts no other program",
+    "pass  tests       0 tests, 0 assertions; saved as the baseline once gate passes",
+    "pass  error cases the original fails on purpose nowhere",
+    "pass  panics      no unwrap, expect or panic where the original returns an error",
+    "pass  build       built",
+    "pass  recording   1786 cases recorded, unchanged since `record` wrote it, from an original that has not changed; record generated 1786 and dropped 0",
+    "pass  coverage    the recorded cases ran 44 of the original's 44 lines (100%)",
+    "pass  api         exports internal_rows",
+    "pass  behavior    1786/1786 recorded cases match",
+    "pass  held-out    380 fresh and 400 perturbed inputs match the original (seed 81219, 0.8s)"
+  ],
+  "gate": "passed",
+  "shadow": {
+    "calls": 1786,
+    "mismatches": 0
+  },
+  "production_matches": {
+    "debug": 1786,
+    "release": 1786
+  },
+  "sha256": {
+    "skin_rows.py": "96f9389291078a54ae98b2c3093ca71b5cf38c706e23d5fa19abfe1c9472a1f5",
+    "test_rows.py": "0a9ece046b4926e149e0b0bf0300f15007764eb2af594b1451078b59744578e3",
+    "original.py": "fb4a46cd8c4ba20507f0f12c3ef1909b66157fa5f9eb177d4dbcb0162f8cfb53",
+    "make_faces.py": "234012a678d2d1623a22da474427ee0fcb1989ca3c3a05654886fb2d7aee3115",
+    "faces.jsonl": "2d8240a7c55de4357e4e842cc4a39ae097f79a8a873d473f5f60b8e9cc6a89b3",
+    "port.rs": "bbecf54b9f1c988753e7ea6b6d37c541f015ceb8f93a1363588c7f2072976c32",
+    "skin.rs": "660c92a50f192e8817a151cca3fe5d571aba60744ba64b5eaf762be7d5bcd942",
+    "Cargo.lock": "83e7e017464d0e79670aeb7940236ff8054ce34c220c0ca79efb9a931aca01db",
+    "cases.jsonl": "4916ac04163f6fb4300ab8b9909e7df4a157f60c01799d8659c2091f60d40808"
+  }
+}

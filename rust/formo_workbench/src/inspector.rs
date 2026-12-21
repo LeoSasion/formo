@@ -244,6 +244,10 @@ impl Workbench {
                             .inner_margin(margin)
                             .show(ui, |ui| match self.panel {
                                 Panel::Structure => {
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    if self.is_native() {
+                                        self.native_building(ui);
+                                    }
                                     let short = short_outliner(ui);
                                     let compact = compact_outliner(ui);
                                     self.outliner(ui);
@@ -868,7 +872,7 @@ impl Workbench {
                         let selected = self.selected.contains(&id)
                             || self.hidden_selection.contains(&id)
                             || self.focused_object.as_ref() == Some(&id);
-                        let draggable = group && !locked && !self.busy;
+                        let draggable = group && !self.is_native() && !locked && !self.busy;
                         let (_, line) =
                             ui.allocate_space(egui::vec2(ui.available_width(), row_height));
                         let indent = 22.0 + depth.min(7) as f32 * 12.0;
@@ -987,6 +991,12 @@ impl Workbench {
                                 if row.clicked() || !self.hidden_selection.contains(&id) {
                                     self.select_outliner_row(&id, modifiers, true);
                                 }
+                            } else if self.is_native() && group && !in_context {
+                                self.select([], egui::Modifiers::NONE);
+                                self.error = Some(self.t(
+                                    "This is a nested object. Select the top-level group to edit it.",
+                                    "这是组内子件。请先选择顶层组，再整体编辑或解组。"
+                                ).into());
                             } else if group
                                 && !in_context
                                 && !locked
@@ -1005,6 +1015,9 @@ impl Workbench {
                             }
                         }
                         chrome::context_menu(&row.on_hover_text(&name)).show(|ui| {
+                            if self.is_native() && self.enabled(Action::MakeGroup, ui.ctx()) {
+                                self.menu_item(ui, Action::MakeGroup);
+                            }
                             for action in [
                                 Action::EnterGroup,
                                 Action::Rename,
@@ -1040,7 +1053,7 @@ impl Workbench {
             });
     }
 
-    fn select_outliner_row(&mut self, id: &str, modifiers: egui::Modifiers, hidden: bool) {
+    pub(super) fn select_outliner_row(&mut self, id: &str, modifiers: egui::Modifiers, hidden: bool) {
         if modifiers.ctrl {
             if self.selected.iter().any(|selected| selected == id) {
                 self.select([id.to_owned()], egui::Modifiers::SHIFT);

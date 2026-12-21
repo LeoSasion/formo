@@ -8,6 +8,9 @@ use crate::{api, chrome};
 
 const IDENTITY: &str = include_str!("../../../core/branding.py");
 const VERSION_SOURCE: &str = include_str!("../../../core/version.py");
+const STANDALONE_VERSION: &str = include_str!("../../standalone-version.txt");
+const STANDALONE_DOCS: &str = "https://github.com/LeoSasion/formo/blob/main/docs/rust-standalone.md";
+const STANDALONE_RELEASE: &str = "https://github.com/LeoSasion/formo/blob/main/docs/standalone-release.txt";
 
 fn constant(source: &'static str, key: &str) -> &'static str {
     source
@@ -98,7 +101,10 @@ impl About {
         }
     }
 
-    fn version(&self) -> &str {
+    fn version(&self, native: bool) -> &str {
+        if native {
+            return STANDALONE_VERSION.trim();
+        }
         self.identity
             .as_ref()
             .map_or(constant(VERSION_SOURCE, "__version__"), |info| {
@@ -106,13 +112,19 @@ impl About {
             })
     }
 
-    fn docs(&self) -> &str {
+    fn docs(&self, native: bool) -> &str {
+        if native {
+            return STANDALONE_DOCS;
+        }
         self.identity
             .as_ref()
             .map_or(constant(IDENTITY, "DOCUMENTATION_URL"), |info| &info.docs)
     }
 
-    fn releases(&self) -> String {
+    fn releases(&self, native: bool) -> String {
+        if native {
+            return STANDALONE_RELEASE.to_owned();
+        }
         self.identity
             .as_ref()
             .map(|info| info.releases.clone())
@@ -147,6 +159,9 @@ impl Workbench {
     }
 
     fn read_about(&mut self, ctx: &Context) {
+        if self.is_native() {
+            return;
+        }
         if self.about.identity.is_none() && !self.about.identity_requested {
             self.about.identity_requested = true;
             self.about.request(
@@ -158,11 +173,11 @@ impl Workbench {
     }
 
     pub(super) fn open_documentation(&self, ctx: &Context) {
-        ctx.open_url(egui::OpenUrl::new_tab(self.about.docs()));
+        ctx.open_url(egui::OpenUrl::new_tab(self.about.docs(self.is_native())));
     }
 
     pub(super) fn open_release_notes(&self, ctx: &Context) {
-        ctx.open_url(egui::OpenUrl::new_tab(self.about.releases()));
+        ctx.open_url(egui::OpenUrl::new_tab(self.about.releases(self.is_native())));
     }
 
     pub(super) fn about_dialog(&mut self, ctx: &Context) {
@@ -221,6 +236,9 @@ impl Workbench {
                     (false, self.t("Version", "版本")),
                     (true, self.t("Updates", "更新")),
                 ] {
+                    if show_updates && self.is_native() {
+                        continue;
+                    }
                     let (rect, response) =
                         ui.allocate_exact_size(egui::vec2(104.0, 36.0), egui::Sense::click());
                     let selected = self.about.updates == show_updates;
@@ -271,12 +289,13 @@ impl Workbench {
     fn about_version_page(&self, ui: &mut Ui) {
         ui.label(RichText::new(self.t("Version", "版本")).strong());
         for (label, value) in [
-            (self.t("Project version", "项目版本"), self.about.version()),
+            (self.t("Project version", "项目版本"), self.about.version(self.is_native())),
             (self.t("Client", "客户端"), self.about_client()),
             (
                 self.t("Graphics backend", "图形后端"),
                 self.about.backend.as_str(),
             ),
+            (self.t("Graphics adapter", "图形适配器"), self.about.adapter.as_str()),
         ] {
             super::inspector::field_row(ui, label, |ui| {
                 ui.label(value);
@@ -386,7 +405,9 @@ impl Workbench {
     }
 
     fn about_client(&self) -> &'static str {
-        if cfg!(target_arch = "wasm32") {
+        if self.is_native() {
+            self.t("Rust standalone", "Rust 独立桌面版")
+        } else if cfg!(target_arch = "wasm32") {
             self.t("Rust Web", "Rust 网页端")
         } else {
             self.t("Rust desktop", "Rust 桌面端")
@@ -397,7 +418,7 @@ impl Workbench {
         let mut lines = vec![
             format!(
                 "FORMO {} (Workbench {})",
-                self.about.version(),
+                self.about.version(self.is_native()),
                 env!("CARGO_PKG_VERSION")
             ),
             format!(
@@ -413,7 +434,9 @@ impl Workbench {
             format!("Graphics adapter: {}", self.about.adapter),
             format!("Language: {}", if self.chinese { "zh-CN" } else { "en" }),
         ];
-        if let Some(info) = &self.about.identity {
+        if self.is_native() {
+            lines.push("Modeling engine: formo_core (in-process)".into());
+        } else if let Some(info) = &self.about.identity {
             let runtime = &info.runtime;
             lines.extend([
                 format!("Modeling engine: {}", runtime.engine),
@@ -440,6 +463,16 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_identity_is_independent_of_the_legacy_service() {
+        let about = About::new(None);
+        assert_eq!(about.version(true), concat!(env!("CARGO_PKG_VERSION"), " Alpha"));
+        assert!(about.docs(true).ends_with("/formo/blob/main/docs/rust-standalone.md"));
+        assert!(about.releases(true).ends_with("/formo/blob/main/docs/standalone-release.txt"));
+        assert_eq!(about.version(false), constant(VERSION_SOURCE, "__version__"));
+        assert_eq!(about.docs(false), constant(IDENTITY, "DOCUMENTATION_URL"));
+    }
 
     #[test]
     fn about_reads_shared_product_identity() {

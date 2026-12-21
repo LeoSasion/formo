@@ -249,6 +249,8 @@ mod tests {
         let scene = geometry("", "");
         let q = Vec3::X * 2.;
         let tool = ViewportTool::Line {
+            outline: &[],
+            divide: false,
             start: Some(start(Vec3::X * 5.)),
             close: None,
         };
@@ -266,7 +268,7 @@ mod tests {
             let hit = scene.construction(cursor(p), tool).unwrap();
             assert!(matches!(hit.inference, Some(Inference::Tangent)));
             assert!(Vec3::from(hit.point.position).distance(p) < 1e-5);
-            let rect = ViewportTool::Rectangle(Some(start(Vec3::X * 5.)));
+            let rect = ViewportTool::Rectangle(Some(start(Vec3::X * 5.).into()));
             let hit = scene.construction(cursor(p), rect).unwrap();
             assert!(matches!(hit.inference, Some(Inference::GuideLine)));
         }
@@ -281,6 +283,8 @@ mod tests {
         let a = Vec3::new(1., 3_f32.sqrt(), 0.);
         let b = Vec3::new(1., -3_f32.sqrt(), 0.);
         let tool = ViewportTool::Line {
+            outline: &[],
+            divide: false,
             start: Some(start(a)),
             close: None,
         };

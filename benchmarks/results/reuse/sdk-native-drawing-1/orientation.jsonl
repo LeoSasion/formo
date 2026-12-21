@@ -1,0 +1,13 @@
+{"workload": 2042, "arithmetic": "msvc", "source_hash": "979ed19c454bed7e"}
+{"trial": 0, "host": "orig", "elapsed_ns": 27729300, "valid": true}
+{"trial": 0, "host": "rust", "elapsed_ns": 12850700, "valid": true}
+{"trial": 1, "host": "rust", "elapsed_ns": 12842800, "valid": true}
+{"trial": 1, "host": "orig", "elapsed_ns": 27243900, "valid": true}
+{"trial": 2, "host": "orig", "elapsed_ns": 27419500, "valid": true}
+{"trial": 2, "host": "rust", "elapsed_ns": 14411100, "valid": true}
+{"trial": 3, "host": "rust", "elapsed_ns": 12478700, "valid": true}
+{"trial": 3, "host": "orig", "elapsed_ns": 27227500, "valid": true}
+{"trial": 4, "host": "orig", "elapsed_ns": 27864900, "valid": true}
+{"trial": 4, "host": "rust", "elapsed_ns": 15068500, "valid": true}
+{"trial": 5, "host": "rust", "elapsed_ns": 14889100, "valid": true}
+{"trial": 5, "host": "orig", "elapsed_ns": 29263200, "valid": true}

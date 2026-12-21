@@ -50,17 +50,24 @@ pub(super) fn candidate(
         return Err(unsupported());
     }
     let mut base = 0;
+    let mut negative_z = Vec::new();
     let mut rings = sizes.iter().map(|&len| {
         (0..len)
             .map(|_| {
-                let [[x, y, _], _] = at(base)?;
+                let [[x, y, z], _] = at(base)?;
+                if z != 0. {
+                    return Err(unsupported());
+                }
+                if z.is_sign_negative() {
+                    negative_z.push(base / 3);
+                }
                 base += 3;
                 Ok([x, y])
             })
             .collect::<Result<Vec<_>>>()
     });
     let outer = rings.next().ok_or_else(unsupported)??;
-    let mut mesh = Mesh::polygon(outer, rings.collect::<Result<_>>()?, 1.)?;
+    let mut mesh = Mesh::stored_profile(outer, rings.collect::<Result<_>>()?, negative_z)?;
     mesh.extrude(at(1)?[0][2])?;
     Ok(mesh)
 }

@@ -16,7 +16,7 @@ use crate::app::appearance::ModelingAids;
 #[path = "viewport_plugin.rs"]
 mod plugin;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use plugin::ToolProjection;
+pub(crate) use plugin::{ToolProjection, raw_pointer};
 #[path = "viewport_texture_position.rs"]
 mod texture_placement;
 #[cfg(not(target_arch = "wasm32"))]
@@ -102,6 +102,11 @@ use picking::{PICK_BLOCK, pick_blocks};
 mod shadow;
 #[path = "viewport_shared_faces.rs"]
 mod shared_faces;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "viewport_native.rs"]
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::{CutPick, PartitionTarget};
 #[path = "viewport_shared_geometry.rs"]
 pub(crate) mod shared_geometry;
 #[path = "viewport_watermark.rs"]
@@ -165,10 +170,21 @@ pub struct RenderScene {
     dimension_ink: DimensionInk,
     #[serde(default)]
     face_outlines: Vec<FaceOutline>,
+    #[serde(skip)]
+    partitions: HashMap<String, HashMap<usize, PlaneLoops>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    edge_controls: HashMap<String, native::EdgeControls>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pick_sources: Vec<formo_core::model::display::PickSource>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    editable_sources: HashMap<String, usize>,
     drawing_frame: Option<[[f32; 3]; 4]>,
     #[serde(default)]
     frames: HashMap<String, [[f32; 3]; 3]>,
-    camera_home: Option<HomeCamera>,
+    pub(crate) camera_home: Option<HomeCamera>,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -210,7 +226,26 @@ pub(crate) struct CameraLens {
 }
 
 impl HomeCamera {
-    #[cfg(any(debug_assertions, feature = "qa-benchmark"))]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn storable(&self) -> bool {
+        self.target.iter().all(|x| x.is_finite()) && self.yaw.is_finite() && self.pitch.is_finite()
+            && self.distance.is_finite() && self.distance > 0.0 && self.fov_deg > 0.0 && self.fov_deg < 180.0
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn after_loading(&self) -> Self {
+        let mut camera = Camera::default();
+        camera.apply_home(self);
+        Self {
+            distance: camera.home_distance.unwrap_or(self.distance),
+            pitch: camera.pitch,
+            fov_deg: camera.fov.to_degrees(),
+            roll_deg: camera.roll.to_degrees(),
+            ..*self
+        }
+    }
+
+    #[cfg(any(test, debug_assertions, feature = "qa-benchmark"))]
     pub(crate) fn orbit_for_benchmark(&mut self, phase: f32) {
         self.yaw += 0.55 * phase.sin();
         self.pitch += 0.1 * phase.sin();
@@ -235,7 +270,7 @@ impl HomeCamera {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 impl HomeCamera {
     pub(crate) fn same_framing(&self, other: &Self) -> bool {
         self.perspective == other.perspective
@@ -273,6 +308,21 @@ impl HomeCamera {
 
 #[derive(Clone, Default, Deserialize)]
 pub struct Triangle {
+    /// Includes locked, nested and shared geometry. Pick precision must not
+    /// depend on whether a face is eligible for an edit.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    native_face: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pick_key: rotation::PickKey,
+    /// Original ordinal in this snapshot, never a persistent identity.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    source_face: Option<u16>,
+    /// Editable region, using the same ordinal range as its source face.
+    #[serde(skip)]
+    region: Option<u16>,
     pub points: [[f32; 3]; 3],
     pub color: [u8; 4],
     material_rgba: Option<[f64; 4]>,
@@ -298,10 +348,26 @@ enum BackMaterial {
     },
 }
 
+impl Edge {
+    fn selection_id(&self) -> Option<String> {
+        // Standalone linework and visible outlines use the root object.
+        // Keep them out of the loose-edge editing paths.
+        if self.select_owner { self.object.clone() } else { self.id.clone() }
+    }
+}
+
 #[derive(Clone, Default, Deserialize)]
 pub struct Edge {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    source_edge: Option<u16>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pick_key: rotation::PickKey,
     pub points: [[f32; 3]; 2],
     pub object: Option<String>,
+    #[serde(skip)]
+    select_owner: bool,
     id: Option<String>,
     copy_faces: Option<Box<[String]>>,
     curve: Option<String>,
@@ -310,6 +376,9 @@ pub struct Edge {
     outside_fade: Option<u8>,
     #[serde(default)]
     ink: Option<[u8; 3]>,
+    // A material follows model-edge visibility, selection and silhouette rules.
+    #[serde(skip)]
+    material_color: Option<[u8; 3]>,
     #[serde(default)]
     decorative: bool,
     #[serde(default)]
@@ -334,6 +403,8 @@ struct Guide {
     origin: Option<[f32; 3]>,
     radius: Option<f32>,
 }
+
+type PlaneLoops = Vec<Vec<Vec3>>;
 
 #[derive(Deserialize)]
 struct FaceOutline {
@@ -499,18 +570,28 @@ enum SurfaceAlpha {
 #[derive(Default)]
 pub struct ViewportResponse {
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) plugin_pointer: Option<formo_plugin_host::Pointer>,
+    pub(crate) plugin_pointers: Vec<plugin::PointerSample>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) plugin_projection: Option<ToolProjection>,
     pub clicked: bool,
-    pub(crate) drag_anchor: Option<(Option<String>, ConstructionPoint)>,
+    pub(crate) drag_anchor: Option<(Option<String>, PlaneAnchor)>,
+    pub(crate) boundary_pick: Option<BoundaryPick>,
     pub(crate) transform_released: bool,
     pub object: Option<String>,
     pub box_hits: Option<Vec<String>>,
     pub outside_group: bool,
     pub point: Option<ConstructionPoint>,
-    pub(crate) plane_surface: Option<[f32; 3]>,
+    pub(crate) anchor: Option<PlaneAnchor>,
+    pub(crate) plane_surface: Option<[f64; 3]>,
+    pub(crate) plane_edge: Option<[f64; 3]>,
     pub(crate) exact_point: bool,
+    pub(crate) dial_degrees: Option<f64>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) cut_feature: Option<CutPick>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) cut_requested: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) partition_target: PartitionTarget,
     pub edge: Option<[[f32; 3]; 2]>,
     pub annotation_edge: Option<[[f32; 3]; 2]>,
     pub bevel_target: Option<BevelTarget>,
@@ -519,7 +600,8 @@ pub struct ViewportResponse {
     pub(crate) erase_mode: &'static str,
     pub(crate) freehand: Vec<[f32; 3]>,
     pub(crate) section_box_face: Option<(u64, usize, f32)>,
-    pub extrude_height: Option<f32>,
+    pub extrude_height: Option<f64>,
+    pub region: Option<u16>,
     pub scale_grip: Option<ScaleGrip>,
     pub scale_factor: Option<[f32; 3]>,
     pub(crate) scale_pivot: Option<[f32; 3]>,
@@ -551,7 +633,7 @@ pub struct ScaleGrip {
     pub handle: [f32; 3],
     pub center: [f32; 3],
     pub axes: [[f32; 3]; 3],
-    mask: [bool; 3],
+    direction: [i8; 3],
     corner: bool,
 }
 
@@ -564,12 +646,24 @@ impl ScaleGrip {
         }
     }
 
-    pub fn factors(self, value: f32, uniform: bool) -> [f32; 3] {
-        self.mask.map(|active| {
-            if active || uniform || self.corner {
+    fn mask(self) -> [bool; 3] {
+        self.direction.map(|side| side != 0)
+    }
+
+    pub(crate) fn fractions(self, centered: bool) -> [f64; 3] {
+        if centered {
+            [0.5; 3]
+        } else {
+            self.direction.map(|side| 0.5 * (1. - f64::from(side)))
+        }
+    }
+
+    pub fn factors<T: Copy + From<f32>>(self, value: T, uniform: bool) -> [T; 3] {
+        self.direction.map(|side| {
+            if side != 0 || uniform || self.corner {
                 value
             } else {
-                1.0
+                T::from(1.)
             }
         })
     }
@@ -589,6 +683,101 @@ pub(crate) enum ScalePivotPick {
     Inference,
 }
 
+#[derive(Debug)]
+pub(crate) enum BoundaryPick {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Blocked,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Edge(String, BoundaryGrip),
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Linked(String, LinkedGrip),
+}
+
+/// A lightweight outline tied to the first click. Only the engine can
+/// authorize the displacement and publish new topology.
+#[derive(Debug)]
+pub struct LinkedGrip {
+    pub(crate) index: usize,
+    pub(crate) kind: &'static str,
+    pub(crate) anchor: PlaneAnchor,
+    segments: Vec<([Vec3;2],[bool;2])>,
+}
+
+impl LinkedGrip {
+    fn preview(&self, painter:&egui::Painter, frame:Frame, rect:Rect, target:Option<ConstructionPoint>) {
+        let delta = target.map_or(Vec3::ZERO, |p| Vec3::from(p.position) - Vec3::from(self.anchor.display().position));
+        let stroke = Stroke::new(1.8_f32, MARKER);
+        for &(edge,moving) in &self.segments {
+            let line: [Vec3;2] = std::array::from_fn(|i| if moving[i] { edge[i] + delta } else { edge[i] });
+            draw_path(painter, frame, rect, line, false, stroke);
+        }
+    }
+}
+
+/// One line on a divided surface or the matching rims on a through cut.
+/// Rendering uses these positions only until the gesture is committed.
+#[derive(Clone, Copy, Debug)]
+struct SlidingLine {
+    points: [Vec3;2],
+    travel: [Vec3;2],
+}
+
+impl SlidingLine {
+    fn moved(self, distance: f32) -> [Vec3;2] {
+        std::array::from_fn(|i| self.points[i] + self.travel[i] * distance)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+enum BoundaryKind {
+    Divider,
+    Opening(SlidingLine),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct BoundaryGrip {
+    pub(crate) edge: usize,
+    anchor: ConstructionPoint,
+    line: SlidingLine,
+    kind: BoundaryKind,
+    outward: Vec3,
+}
+
+impl BoundaryGrip {
+    pub(crate) fn divider(self) -> bool {
+        matches!(self.kind, BoundaryKind::Divider)
+    }
+
+    pub(crate) fn distance(self, point: Vec3) -> f32 {
+        (point - Vec3::from(self.anchor.position)).dot(self.outward)
+    }
+
+    fn preview(self, painter:&egui::Painter, frame:Frame, rect:Rect, target:Option<ConstructionPoint>) {
+        let distance = target.map_or(0.0, |p| self.distance(p.position.into()));
+        let front = self.line.moved(distance);
+        let stroke = Stroke::new(1.8_f32, MARKER);
+        draw_path(painter,frame,rect,front,false,stroke);
+        if let BoundaryKind::Opening(second) = self.kind {
+            let back = second.moved(distance);
+            for edge in [back, [front[0], back[0]], [front[1], back[1]]] {
+                draw_path(painter,frame,rect,edge,false,stroke);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct PullPreview<'a> {
+    pub object: &'a str,
+    pub start: ConstructionPoint,
+    pub region: Option<u16>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub stop: Option<formo_api::PullStop>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub levels: &'a [formo_api::PullLevel],
+}
+
 #[derive(Clone, Copy)]
 pub enum ViewportTool<'a> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -602,8 +791,12 @@ pub enum ViewportTool<'a> {
     ZoomWindow,
     Paint,
     FollowMe,
-    Rectangle(Option<ConstructionPoint>),
+    Rectangle(Option<PlaneAnchor>),
     Line {
+        // Pending segments of an interior stroke. Ordinary lines have
+        // already been committed and are drawn by the document.
+        outline: &'a [ConstructionPoint],
+        divide: bool,
         start: Option<ConstructionPoint>,
         close: Option<[f32; 3]>,
     },
@@ -653,9 +846,11 @@ pub enum ViewportTool<'a> {
         anchor: Option<[f32; 3]>,
     },
     Move(Option<ConstructionPoint>),
+    MoveBoundary(&'a BoundaryGrip),
+    MoveLinked(Option<&'a LinkedGrip>),
     Rotate {
-        center: Option<ConstructionPoint>,
-        arm: Option<[f32; 3]>,
+        center: Option<PlaneAnchor>,
+        arm: Option<[f64; 3]>,
     },
     Scale {
         grip: Option<ScaleGrip>,
@@ -683,7 +878,7 @@ pub enum ViewportTool<'a> {
     },
     Erase(&'a [SitePath]),
     Extrude {
-        face: Option<(&'a str, ConstructionPoint)>,
+        face: Option<PullPreview<'a>>,
     },
 }
 
@@ -751,15 +946,19 @@ impl TransformPreview {
         }
     }
 
-    pub(crate) fn rotation(center: ConstructionPoint, radians: f32) -> Mat4 {
-        let pivot = Vec3::from(center.position);
-        let axis = Vec3::from(center.normal).normalize_or_zero();
-        if axis == Vec3::ZERO {
+    pub(crate) fn rotation(center: PlaneAnchor, degrees: f64) -> Mat4 {
+        let pivot = glam::DVec3::from(center.position);
+        let axis = glam::DVec3::from(center.normal).normalize_or_zero();
+        if axis == glam::DVec3::ZERO {
             return Mat4::IDENTITY;
         }
-        Mat4::from_translation(pivot)
-            * Mat4::from_axis_angle(axis, radians)
-            * Mat4::from_translation(-pivot)
+        // Reduce the typed angle in f64 before making a viewport matrix.
+        // Casting complete revolutions to f32 can lose the remaining angle.
+        let turns = degrees % 360.;
+        let angle = (turns - (turns / 360.).round() * 360.).to_radians();
+        (glam::DMat4::from_translation(pivot)
+            * glam::DMat4::from_axis_angle(axis, angle)
+            * glam::DMat4::from_translation(-pivot)).as_mat4()
     }
 }
 
@@ -794,6 +993,9 @@ impl ScaleGrip {
 mod cube_labels;
 #[path = "viewport_dial.rs"]
 mod dial;
+#[path = "viewport_rotation.rs"]
+mod rotation;
+pub use rotation::PlaneAnchor;
 #[path = "viewport_plane.rs"]
 mod plane;
 pub(crate) use plane::RectangleLock;
@@ -825,7 +1027,7 @@ pub struct Viewport {
     pub(crate) plugin_input: bool,
     #[cfg(not(target_arch = "wasm32"))]
     recording: snapshot::Recorder,
-    pub(crate) plane_hint: Option<[f32; 3]>,
+    pub(crate) plane_hint: Option<[f64; 3]>,
     pub(crate) rectangle_lock: RectangleLock,
     drag_origin: Option<Pos2>,
     drag_pivot: Option<Vec3>,
@@ -836,6 +1038,8 @@ pub struct Viewport {
     box_start: Option<Pos2>,
     scale_drag: Option<(ScaleGrip, Pos2)>,
     ignore_model_release: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    line_ctrl_down: bool,
     scale_cage_cache: Option<(Vec<String>, bool, Option<(Bounds, Mat3)>)>,
     last_rect: Rect,
     pub(crate) display: DisplayOptions,
@@ -947,6 +1151,8 @@ impl Viewport {
             box_start: None,
             scale_drag: None,
             ignore_model_release: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            line_ctrl_down: false,
             scale_cage_cache: None,
             last_rect,
             display: DisplayOptions::default(),
@@ -1033,13 +1239,14 @@ impl Viewport {
     }
 
     pub fn set_scene(&mut self, scene: RenderScene) {
-        self.set_scene_update(scene, None);
+        self.set_scene_update(scene, None, false);
     }
 
     pub(crate) fn set_scene_update(
         &mut self,
         mut scene: RenderScene,
         spans: Option<&[crate::api::GroupSplice]>,
+        keep_frame: bool,
     ) {
         if self.geometry.appearance != scene.appearance {
             self.display = if scene.appearance.is_none() {
@@ -1061,11 +1268,17 @@ impl Viewport {
         if geometry.watermarks == self.geometry.watermarks {
             geometry.watermarks = Arc::clone(&self.geometry.watermarks);
         }
-        self.replace_geometry(geometry);
+        self.replace_geometry(geometry, keep_frame);
     }
 
-    fn replace_geometry(&mut self, geometry: Geometry) {
+    fn replace_geometry(&mut self, geometry: Geometry, keep_frame: bool) {
         let was_empty = self.geometry.faces.is_empty() && self.geometry.edges.is_empty();
+        let keep_frame = keep_frame && self.last_rect.is_positive() && self.last_rect.is_finite();
+        if keep_frame {
+            // An automatic view depends on the previous bounds even after
+            // the first segment. Preserve scale before installing new bounds.
+            self.camera.pin_framing(self.last_rect, self.geometry.bounds);
+        }
         self.geometry = Arc::new(geometry);
         self.clear_capture_scene();
         self.scale_cage_cache = None;
@@ -1073,9 +1286,26 @@ impl Viewport {
         self.eraser = EraseStroke::default();
         self.box_start = None;
         self.scale_drag = None;
-        if was_empty {
+        if was_empty && !keep_frame {
             self.fit();
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn selected_wire(&self, selection: &[String]) -> bool {
+        self.editable_source(selection)
+            .and_then(|slot| self.geometry.pick_sources.get(slot))
+            .is_some_and(|source| source.wire_candidate())
+    }
+
+    pub(crate) fn editable_source(&self, selection: &[String]) -> Option<usize> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let [id] = selection {
+            return self.geometry.editable_sources.get(id).copied();
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = selection;
+        None
     }
 
     pub(super) fn has_model_press(&self) -> bool {
@@ -1089,6 +1319,10 @@ impl Viewport {
     }
 
     pub(super) fn cancel_navigation(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::mem::take(&mut self.line_ctrl_down) {
+            self.ignore_model_release = true;
+        }
         self.scale_drag = None;
         self.box_start = None;
         self.drag_pivot = None;
@@ -1107,6 +1341,8 @@ impl Viewport {
         {
             return *bounds;
         }
+        // A drag from another selection must never land on this one.
+        self.scale_drag = None;
         let bounds = if world_axes {
             self.geometry.selection_bounds(selection, Mat3::IDENTITY).map(|bounds| (bounds, Mat3::IDENTITY))
         } else {
@@ -1317,6 +1553,18 @@ impl Viewport {
             frame_aspect: self.camera.frame_aspect,
             lens: self.camera.lens,
         }
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "qa-benchmark", feature = "standalone"))]
+    pub(crate) fn replay_position(&self, position: [f32; 3]) -> Option<egui::Pos2> {
+        let rect = self.last_rect;
+        if rect.width() < 160. || rect.height() < 160. {
+            return None;
+        }
+        let frame = self.camera.frame(rect, self.geometry.bounds);
+        frame
+            .screen(rect, Vec3::from_array(position))
+            .filter(|point| rect.shrink(10.).contains(*point))
     }
 
     pub(crate) fn apply_pose(&mut self, pose: &HomeCamera) {
@@ -1686,8 +1934,8 @@ impl Viewport {
         let tool = if orbit_tool {
             ViewportTool::Orbit
         } else if let Some(position) = drawing_anchor {
-            ViewportTool::Rectangle(Some(ConstructionPoint {
-                position,
+            ViewportTool::Rectangle(Some(PlaneAnchor {
+                position: position.map(f64::from),
                 normal: [0.0, 0.0, 1.0],
             }))
         } else {
@@ -1727,6 +1975,14 @@ impl Viewport {
         preview: &mut Option<TransformPreview>,
         copy: bool,
     ) -> ViewportResponse {
+        // Share M's inference, axis locks and second click, but keep the
+        // original selection fixed throughout this local preview.
+        let (tool, picking_link, linked) = match tool {
+            ViewportTool::MoveLinked(grip) => (
+                ViewportTool::Move(grip.map(|g| g.anchor.display())), grip.is_none(), grip,
+            ),
+            _ => (tool, false, None),
+        };
         let scale_cage = matches!(
             tool, ViewportTool::Scale { .. } | ViewportTool::PreciseScale { .. } | ViewportTool::Flip(_)
         )
@@ -1743,33 +1999,72 @@ impl Viewport {
         let bounds = self.geometry.bounds;
         let cube = OrientationCube::in_rect(rect);
         let (mut frame, mut _matrices) = self.camera.draw_frame(rect, bounds);
-        let (focused, positioned, press_origin, shift, primary_down, middle_down, middle_active) =
-            ui.input(|input| {
-                let pointer = &input.pointer;
-                (
-                    input.focused && input_allowed,
-                    pointer.latest_pos().is_some(),
-                    input.events.iter().find_map(|event| match event {
-                        egui::Event::PointerButton {
-                            pos,
-                            button,
-                            pressed: true,
-                            ..
-                        } if matches!(
-                            button,
-                            egui::PointerButton::Primary | egui::PointerButton::Middle
-                        ) =>
-                        {
-                            Some((*button, *pos))
-                        }
-                        _ => None,
-                    }),
-                    input.modifiers.shift,
-                    pointer.primary_down(),
-                    pointer.middle_down(),
-                    pointer.middle_down() || pointer.button_released(egui::PointerButton::Middle),
-                )
-            });
+        let (focused, positioned, shift, primary_down, middle_down, middle_active) = ui.input(|input| {
+            let pointer = &input.pointer;
+            (
+                input.focused && input_allowed,
+                pointer.latest_pos().is_some(),
+                input.modifiers.shift,
+                pointer.primary_down(),
+                pointer.middle_down(),
+                pointer.middle_down() || pointer.button_released(egui::PointerButton::Middle),
+            )
+        });
+        let scaling = matches!(tool, ViewportTool::Scale { .. });
+        let transforming = !picking_link && !middle_active && (scaling || matches!(tool,
+            ViewportTool::Move(_) | ViewportTool::MoveBoundary(_)
+                | ViewportTool::Rotate { center: Some(_), .. }
+        ));
+        let continuing = (scaling && self.scale_drag.is_some())
+            || self.drag_origin.is_some() && matches!(tool,
+                ViewportTool::Move(Some(_)) | ViewportTool::MoveBoundary(_)
+                    | ViewportTool::Rotate { arm: Some(_), .. }
+            );
+        // One model action per frame. Finish a drag already being previewed
+        // at its own release. Otherwise track the newest press and only the
+        // release following it. egui's click/stop flags cover the whole frame.
+        let mut press_origin = None;
+        let mut released = None;
+        let mut restarted = false;
+        let mut finish_previous = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut cut_requested = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        let line_start = focused && positioned && matches!(tool, ViewportTool::Line { start: None, .. });
+        ui.input(|input| {
+            for event in &input.events {
+                let egui::Event::PointerButton { pos, button, pressed, modifiers: _mods } = event else { continue };
+                #[cfg(not(target_arch = "wasm32"))]
+                if line_start && *button == egui::PointerButton::Primary {
+                    // A chord begins on mouse-down. Releasing Ctrl before
+                    // mouse-up must not silently start an ordinary line.
+                    if *pressed {
+                        self.line_ctrl_down = _mods.ctrl && rect.contains(*pos);
+                    } else {
+                        cut_requested = std::mem::take(&mut self.line_ctrl_down) || _mods.ctrl;
+                    }
+                }
+                if !matches!(button, egui::PointerButton::Primary | egui::PointerButton::Middle) {
+                    continue;
+                }
+                if !pressed {
+                    released = Some((*button, *pos));
+                } else if transforming {
+                    if released.is_some() && continuing {
+                        finish_previous = true;
+                        break;
+                    }
+                    restarted |= released.take().is_some();
+                    press_origin = Some((*button, *pos));
+                } else {
+                    press_origin.get_or_insert((*button, *pos));
+                }
+            }
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        if !line_start || !primary_down {
+            self.line_ctrl_down = false;
+        }
         // A fast drag can arrive entirely between repaints, after egui has
         // already cleared its press origin. Keep the origin through release.
         if !focused || !positioned {
@@ -1781,23 +2076,6 @@ impl Viewport {
             self.drag_origin = Some(point);
             self.drag_pivot = None;
         }
-        let released = ui.input(|input| {
-            input.events.iter().rev().find_map(|event| match event {
-                egui::Event::PointerButton {
-                    pos,
-                    button,
-                    pressed: false,
-                    ..
-                } if matches!(
-                    button,
-                    egui::PointerButton::Primary | egui::PointerButton::Middle
-                ) =>
-                {
-                    Some((*button, *pos))
-                }
-                _ => None,
-            })
-        });
         if !focused || !positioned || primary_down {
             self.last_middle_click = None;
         }
@@ -1910,7 +2188,7 @@ impl Viewport {
             }
         }
         let press_point = self.drag_origin;
-        if !primary_down && !middle_down {
+        if finish_previous || (!primary_down && !middle_down) {
             self.drag_origin = None;
             self.drag_pivot = None;
         }
@@ -1926,12 +2204,15 @@ impl Viewport {
             self.ignore_model_release = false;
         }
         let ignore_release = self.ignore_model_release;
-        if !primary_down {
+        if finish_previous {
+            self.ignore_model_release = primary_down;
+        } else if !primary_down {
             self.ignore_model_release = false;
         }
         let primary_clicked = focused
             && !middle_active
             && !ignore_release
+            && (!restarted || released.is_some())
             && response.clicked_by(egui::PointerButton::Primary);
         if let Some(side) = cube_face.filter(|_| primary_clicked && !self.locked) {
             let height = self.camera.height(rect, bounds);
@@ -2064,27 +2345,28 @@ impl Viewport {
                 && !ignore_release && navigation.is_none() && rect.contains(start)
                 && !cube.is_some_and(|cube| cube.hit(frame, start).is_some())
         });
-        let transform_drag = focused
+        let transform_drag = transforming
+            && focused
             && positioned
-            && !middle_active
+            && !ignore_release
             && navigation.is_none()
             && (primary_down || primary_release.is_some())
-            && matches!(
-                tool,
-                ViewportTool::Move(_)
-                    | ViewportTool::Rotate {
-                        center: Some(_),
-                        ..
-                    }
-            )
             && press_point.zip(drag_end).is_some_and(|(start, end)| {
                 !cube.is_some_and(|cube| cube.hit(frame, start).is_some())
-                    && (response.dragged_by(egui::PointerButton::Primary)
-                        || response.drag_stopped_by(egui::PointerButton::Primary)
+                    && ((!restarted && (response.dragged_by(egui::PointerButton::Primary)
+                        || response.drag_stopped_by(egui::PointerButton::Primary)))
                         || start.distance(end)
                             > ui.ctx().options(|o| o.input_options.max_click_dist))
             });
-        let drag_anchor = if transform_drag
+        #[cfg(not(target_arch = "wasm32"))]
+        let pick_boundary = |cursor| self.geometry.boundary_pick(cursor, selection);
+        #[cfg(target_arch = "wasm32")]
+        let pick_boundary = |_: CursorProjection| None::<BoundaryPick>;
+        let can_pick_boundary = !picking_link && matches!(tool, ViewportTool::Move(None)) && !copy;
+        let pressed_boundary = press_point.filter(|_| transform_drag && can_pick_boundary)
+            .and_then(|pointer| pick_boundary(CursorProjection { frame, rect, pointer }));
+        let snapping = InferenceOptions::read(ui);
+        let drag_anchor = if transform_drag && pressed_boundary.is_none()
             && matches!(
                 tool,
                 ViewportTool::Move(None) | ViewportTool::Rotate { arm: None, .. }
@@ -2095,7 +2377,7 @@ impl Viewport {
                     rect,
                     pointer,
                 };
-                let hit = self.geometry.construction(cursor, tool)?;
+                let hit = self.geometry.construction_with(cursor, tool, snapping)?;
                 let object = if selection.is_empty() {
                     self.geometry
                         .pick(cursor.ray())
@@ -2103,15 +2385,20 @@ impl Viewport {
                 } else {
                     None
                 };
-                Some((object, hit.point))
+                Some((object, self.geometry.resolve_pick(hit)))
             })
         } else {
             None
         };
         // Compute the release target on the same construction plane even when the OS
         // delivers press, drag, and release together.
+        let pressed_grip = match &pressed_boundary {
+            Some(BoundaryPick::Edge(_, grip)) => Some(*grip),
+            _ => None,
+        };
+        let tool = pressed_grip.as_ref().map_or(tool, ViewportTool::MoveBoundary);
         let tool = match (tool, &drag_anchor) {
-            (ViewportTool::Move(None), Some((_, anchor))) => ViewportTool::Move(Some(*anchor)),
+            (ViewportTool::Move(None), Some((_, anchor))) => ViewportTool::Move(Some(anchor.display())),
             (ViewportTool::Rotate { center, arm: None }, Some((_, anchor))) => {
                 ViewportTool::Rotate {
                     center,
@@ -2125,6 +2412,14 @@ impl Viewport {
             None
         } else if dial_press.is_some() || transform_drag {
             drag_end.map(|end| end.clamp(rect.min, rect.max))
+        } else if clicked && matches!(tool,
+            ViewportTool::Offset { .. } | ViewportTool::Extrude { .. } | ViewportTool::Line { .. }
+                | ViewportTool::Rectangle(_) | ViewportTool::Move(_) | ViewportTool::MoveBoundary(_)
+                | ViewportTool::Rotate { .. }
+        ) {
+            // Later motion in this frame can already be off the endpoint
+            // or across a shared seam. Use the actual release position.
+            primary_release.map(|(_, pos)| pos).or_else(|| response.interact_pointer_pos())
         } else if clicked {
             response.interact_pointer_pos()
         } else {
@@ -2138,7 +2433,7 @@ impl Viewport {
             pointer,
         });
         let ray = projection.map(CursorProjection::ray);
-        let snapping = InferenceOptions::read(ui);
+        let hover_boundary = projection.filter(|_| can_pick_boundary && !transform_drag).and_then(pick_boundary);
         let mut construction = projection
             .filter(|_| !zoom_tool && !matches!(tool, ViewportTool::Bevel { .. }))
             .and_then(|cursor| match (self.axis_lock, tool) {
@@ -2147,8 +2442,12 @@ impl Viewport {
                     ViewportTool::Line {
                         start: Some(start),
                         close,
+                        ..
                     },
                 ) => Some(self.geometry.locked_point_with(cursor, start, close, axis, snapping)),
+                (_, ViewportTool::MoveBoundary(grip)) => Some(self.geometry.direction_point_with(
+                    cursor, grip.anchor, None, grip.outward, snapping,
+                )),
                 (Some(axis), ViewportTool::Move(Some(start))) => {
                     Some(self.geometry.locked_point_with(cursor, start, None, axis, snapping))
                 }
@@ -2158,31 +2457,38 @@ impl Viewport {
                 }) if !matches!(self.rectangle_lock, RectangleLock::Direction(_)) => Some(self.geometry.locked_point_with(
                     cursor, ConstructionPoint { position, ..start }, None, axis, snapping,
                 )),
+                #[cfg(not(target_arch = "wasm32"))]
+                _ if picking_link => self.geometry.linked_hit(cursor, snapping),
                 _ => self.geometry.construction_with(cursor, tool, snapping),
             });
-        let mut plane_surface = construction.map(|s| s.point.normal);
+        let mut dial_degrees = None;
+        let mut anchor = construction.filter(|_| linked.is_some() || tool.placing_origin()
+            || matches!(tool, ViewportTool::Rotate { .. } | ViewportTool::Rectangle(Some(_)))).map(|s| self.geometry.resolve_pick(s));
+        let mut plane_surface = anchor.map(|p| p.normal);
         let mut drag_axis = None;
         if let Some(cursor) = projection {
             if let Some(press) = dial_press
                 && let Some(mut center) = self.geometry.construction_with(
                     CursorProjection { pointer: press, ..cursor }, tool, snapping)
             {
-                if press.distance(cursor.pointer) > 8.0
-                    && let Some(target) = construction
-                    && let Some(direction) = (Vec3::from(target.point.position)
-                        - Vec3::from(center.point.position)).try_normalize()
+                let mut pivot = self.geometry.resolve_pick(center);
+                if self.plane_hint.is_none() && press.distance(cursor.pointer) > 8.0
+                    && let Some(target) = anchor
+                    && let Some(direction) = (glam::DVec3::from(target.position)
+                        - glam::DVec3::from(pivot.position)).try_normalize()
                 {
-                    drag_axis = Some([Vec3::from(center.point.position), Vec3::from(target.point.position)]);
-                    center.point.normal = direction.to_array();
-                    plane_surface = Some(center.point.normal);
-                } else {
-                    plane_surface = Some(center.point.normal);
-                    center.point.normal = self.plane_hint.unwrap_or(center.point.normal);
+                    drag_axis = Some([Vec3::from(center.point.position), Vec3::from(target.display().position)]);
+                    pivot.normal = direction.to_array();
                 }
+                plane_surface = Some(pivot.normal);
+                pivot.normal = self.plane_hint.unwrap_or(pivot.normal);
+                anchor = Some(pivot);
+                center.point = pivot.display();
                 construction = Some(center);
             } else if let Some(hit) = construction.as_mut() {
-                if let Some(normal) = self.plane_hint.filter(|_| tool.placing_origin()) {
-                    hit.point.normal = normal;
+                if let Some(pivot) = anchor.as_mut().filter(|_| tool.placing_origin()) {
+                    pivot.normal = self.plane_hint.unwrap_or(pivot.normal);
+                    hit.point.normal = pivot.display().normal;
                 }
                 let exact = !matches!(hit.inference, None | Some(Inference::Face));
                 if let ViewportTool::Sketch {
@@ -2198,15 +2504,19 @@ impl Viewport {
                     }
                     hit.point.position = projected;
                 } else {
-                    hit.point = dial::snap(tool, cursor, hit.point, exact);
+                    (hit.point, dial_degrees) = dial::snap(tool, cursor, hit.point, exact);
+                    if !exact && matches!(tool, ViewportTool::Rotate { center: Some(_), .. }) {
+                        anchor = Some(hit.point.into());
+                    }
                 }
                 let force_square = shift || self.rectangle_lock == RectangleLock::Square;
                 if let ViewportTool::Rectangle(Some(start)) = tool
                     && (!exact || force_square)
-                    && let Some(square) = plane::square(start, hit.point, force_square)
+                    && let Some(square) = plane::square(start, anchor.unwrap_or_else(|| hit.point.into()), force_square)
                 {
-                    hit.point.position = square;
+                    hit.point = square.display();
                     hit.inference = None;
+                    anchor = Some(square);
                 }
             }
         }
@@ -2223,18 +2533,15 @@ impl Viewport {
         };
         let object = if clicked {
             let pick = || {
-                projection
-                    .filter(|_| matches!(tool, ViewportTool::Select))
-                    .and_then(|cursor| self.geometry.edge_at(cursor, EdgePick::Snap(None)))
-                    .and_then(|hit| hit.edge.id.clone())
-                    .or_else(|| {
-                        let ray = dial_press.map(|p| frame.ray(rect, p)).or(ray)?;
-                        self.geometry.pick(ray)
-                    })
+                let cursor = projection.filter(|_| matches!(tool, ViewportTool::Select));
+                let ray = dial_press.map(|p| frame.ray(rect, p)).or(ray);
+                self.geometry.pick_target(cursor, ray)
                     .or_else(|| construction?.object.map(str::to_owned))
             };
             match tool {
                 ViewportTool::Offset { .. } => offset_candidate.map(|(id, _)| id.to_owned()),
+                ViewportTool::Extrude { face: None } =>
+                    construction.and_then(|h| h.object.map(str::to_owned)),
                 #[cfg(not(target_arch = "wasm32"))]
                 ViewportTool::TerrainHeight => construction.and_then(|h| h.object.map(str::to_owned)),
                 _ => pick(),
@@ -2249,10 +2556,7 @@ impl Viewport {
                     rect,
                     pointer,
                 };
-                self.geometry
-                    .edge_at(cursor, EdgePick::Snap(None))
-                    .and_then(|hit| hit.edge.id.clone())
-                    .or_else(|| self.geometry.pick(cursor.ray()))
+                self.geometry.pick_target(Some(cursor), Some(cursor.ray()))
             })
         } else {
             None
@@ -2278,7 +2582,7 @@ impl Viewport {
         let mut scale_release = false;
         let mut cage_overlay = None;
         let mut matrix = match (tool, point) {
-            (ViewportTool::Move(Some(start)), Some(target)) => Some(Mat4::from_translation(
+            (ViewportTool::Move(Some(start)), Some(target)) if linked.is_none() => Some(Mat4::from_translation(
                 Vec3::from(target.position) - Vec3::from(start.position),
             )),
             (
@@ -2289,7 +2593,7 @@ impl Viewport {
                 Some(target),
             ) => Some(TransformPreview::rotation(
                 center,
-                center.rotation_angle(arm, target.position),
+                dial_degrees.unwrap_or_else(|| center.degrees(arm, anchor.unwrap_or_else(|| target.into()).position)),
             )),
             _ => None,
         };
@@ -2300,7 +2604,14 @@ impl Viewport {
         } = tool
             && let Some((cage, axes)) = scale_cage
         {
-            let candidates = edit::grips(cage, axes);
+            let mut candidates = edit::grips(cage, axes);
+            if self.geometry.native_scale() && !frame.perspective {
+                // On a principal view the near and far grips project onto
+                // a different control. Only offer axes the user can see.
+                let visible = [axes.x_axis, axes.y_axis, axes.z_axis]
+                    .map(|axis| axis.cross(frame.eye).length_squared() > 1e-10);
+                candidates.retain(|g| (0..3).all(|i| visible[i] || g.direction[i] == 0));
+            }
             let cursor = interaction.map(|pointer| CursorProjection {
                 frame,
                 rect,
@@ -2308,22 +2619,10 @@ impl Viewport {
             });
             let hovered = cursor.and_then(|cursor| edit::nearest_handle(cursor, &candidates));
             let primary = egui::PointerButton::Primary;
-            let (press, release) = ui.input(|input| {
-                let pointer_event = |pressed| {
-                    input.events.iter().rev().find_map(|event| match event {
-                        egui::Event::PointerButton {
-                            pos,
-                            button,
-                            pressed: down,
-                            ..
-                        } if *button == primary && *down == pressed => Some(*pos),
-                        _ => None,
-                    })
-                };
-                (pointer_event(true), pointer_event(false))
-            });
+            let press = press_origin.filter(|(button, _)| *button == primary).map(|(_, p)| p);
+            let release = primary_release.map(|(_, p)| p);
             let dragged = response.drag_stopped_by(primary);
-            if !focused || !positioned || middle_active {
+            if !focused || !positioned || middle_active || ignore_release {
                 self.scale_drag = None;
             } else if grip.is_none()
                 && let Some(press) = press.filter(|point| rect.contains(*point))
@@ -2353,15 +2652,18 @@ impl Viewport {
                 });
             let point = release.or(interaction);
             let factors = picked.zip(point).and_then(|(handle, point)| {
-                edit::scale_factors(handle, frame.ray(rect, point), about_center, uniform)
+                let cursor = CursorProjection {frame, rect, pointer: point};
+                self.geometry.scale_at(selection, handle, cursor, about_center, uniform)
             });
-            scale_release = (dragged || quick_drag) && drag_grip.is_some() && factors.is_some();
+            scale_release = release.is_some() && (dragged || quick_drag)
+                && drag_grip.is_some() && factors.is_some();
             if grip.is_some() || scale_release {
                 scale_factor = factors;
             }
             scale_grip = picked.or(hovered);
             let active = picked.zip(factors.filter(|values| {
                 values.iter().all(|f| f.is_finite() && f.abs() >= 1e-4)
+                    && (!self.geometry.native_scale() || values.iter().all(|v| *v > 0.))
                     && (grip.is_some() || primary_down || scale_release)
             }));
             matrix = active.map(|(handle, values)| handle.matrix(about_center, values));
@@ -2372,7 +2674,7 @@ impl Viewport {
                 hovered,
                 active.map(|(g, f)| (g.anchor(about_center), f)),
             ));
-            if !primary_down {
+            if finish_previous || !primary_down {
                 self.scale_drag = None;
             }
         } else {
@@ -2476,7 +2778,7 @@ impl Viewport {
         }
         let tool = match (tool, point) {
             (ViewportTool::Rectangle(Some(start)), Some(end)) if copy =>
-                ViewportTool::Rectangle(Some(start.rectangle_start(end.position, true))),
+                ViewportTool::Rectangle(Some(start.opposite(end.position))),
             _ => tool,
         };
         if let ViewportTool::Sketch { mode: SketchMode::Protractor,
@@ -2762,18 +3064,26 @@ impl Viewport {
                     .and_then(|bounds| edit::screen_bounds(frame, rect, bounds))
                     .is_none_or(|area| !area.expand(8.0).contains(pos))
             });
+        if let Some(grip) = linked {
+            grip.preview(&painter, frame, rect, point);
+        } else if let ViewportTool::MoveBoundary(grip) = tool {
+            grip.preview(&painter, frame, rect, point);
+        } else if let Some(BoundaryPick::Edge(_, grip)) = &hover_boundary {
+            grip.preview(&painter, frame, rect, None);
+        }
         let extrude_height = if let ViewportTool::Extrude {
-            face: Some((object, start)),
+            face: Some(pull),
         } = tool
         {
             let height = projection.and_then(|cursor| {
-                let (height, reference) = self.geometry.extrusion_height(cursor, object, start, snapping)?;
+                let (height, reference) = self.geometry.extrusion_height(cursor, pull, snapping)?;
                 construction = reference;
                 Some(height)
             });
             if let Some(height) = height {
-                self.geometry
-                    .draw_extrude_preview(&painter, frame, rect, object, start, height);
+                self.geometry.draw_extrude_preview(
+                    &painter, frame, rect, (pull.object, pull.region), pull.start, height as f32,
+                );
             }
             height
         } else {
@@ -2863,26 +3173,62 @@ impl Viewport {
                 Vec::new()
             };
         feedback::draw(&painter, frame, rect, tool, pointer, construction,
-            &self.length_format, self.chinese, extrude_height, offset_distance,
+            &self.length_format, self.chinese, extrude_height.map(|h| h as f32), offset_distance,
             live_scale.or(scale_factor), &self.geometry);
         if let Some(cube) = cube {
             draw_orientation(&painter, frame, cube, self.chinese, &mut self.cube_labels);
         }
+        let boundary_pick = pressed_boundary.or_else(|| hover_boundary.filter(|_| clicked));
+        #[cfg(not(target_arch = "wasm32"))]
+        let boundary_pick = if picking_link && clicked {
+            Some(projection.zip(construction)
+                .and_then(|(cursor,hit)| self.geometry.linked_pick(cursor, selection, hit))
+                .unwrap_or(BoundaryPick::Blocked))
+        } else { boundary_pick };
+        let blocked = matches!(boundary_pick, Some(BoundaryPick::Blocked));
         ViewportResponse {
             #[cfg(not(target_arch = "wasm32"))]
-            plugin_pointer: projection.filter(|_| self.plugin_input)
-                .map(|cursor| self.tool_pointer(cursor, construction)),
+            plugin_pointers: projection.filter(|_| self.plugin_input)
+                .map(|cursor| self.tool_samples(ui, cursor, construction, snapping)).unwrap_or_default(),
             #[cfg(not(target_arch = "wasm32"))]
             plugin_projection: projection.filter(|_| self.plugin_input).map(ToolProjection::capture),
-            clicked: (clicked || transform_released) && pointer.is_some() || scale_release,
+            clicked: !blocked && (clicked || transform_released) && pointer.is_some() || scale_release,
             drag_anchor,
-            transform_released: transform_released || scale_release,
+            boundary_pick,
+            transform_released: !blocked && transform_released || scale_release,
             box_hits,
             outside_group,
             object,
             point,
+            anchor,
             plane_surface,
+            plane_edge: construction.filter(|_| tool.placing_origin()).and_then(|hit| self.geometry.plane_edge(hit)),
+            dial_degrees,
             exact_point: construction.is_some_and(|h| !matches!(h.inference, None | Some(Inference::Face))),
+            #[cfg(not(target_arch = "wasm32"))]
+            cut_requested,
+            #[cfg(not(target_arch = "wasm32"))]
+            cut_feature: projection
+                .filter(|_| clicked && matches!(tool, ViewportTool::Line { outline: [], .. }))
+                .zip(construction)
+                .and_then(|(cursor, hit)| {
+                    let from = match tool {
+                        ViewportTool::Line { divide: true, start: Some(a), .. } => Some(a.position),
+                        _ => None,
+                    };
+                    self.geometry.cut_feature(cursor, hit, selection, self.axis_lock.is_some(), from)
+                }),
+            #[cfg(not(target_arch = "wasm32"))]
+            partition_target: projection.filter(|_| clicked)
+                .zip(construction)
+                .map(|(cursor, hit)| match tool {
+                    ViewportTool::Rectangle(None) => self.geometry.rectangle_target(cursor, hit),
+                    ViewportTool::Line { start, outline, .. } if selection.len() == 1
+                        && (start.is_none() || !outline.is_empty()) =>
+                            self.geometry.stroke_target(cursor, hit, outline.is_empty()),
+                    _ => PartitionTarget::Free,
+                })
+                .unwrap_or_default(),
             edge: construction.and_then(|sample| sample.edge),
             annotation_edge: construction
                 .filter(|sample| matches!(sample.inference, Some(Inference::Edge)))
@@ -2893,7 +3239,31 @@ impl Viewport {
             erase_mode: self.eraser.mode.name(),
             freehand,
             section_box_face,
-            extrude_height,
+            // Empty space in an axial view has no direction. Moving to the
+            // keyboard or the value field keeps the last actual inference.
+            extrude_height: extrude_height.or_else(|| {
+                #[cfg(not(target_arch = "wasm32"))]
+                if projection.is_some()
+                    && matches!(tool, ViewportTool::Extrude { face: Some(p) } if !p.levels.is_empty())
+                {
+                    return Some(0.);
+                }
+                None
+            }),
+            region: construction.and_then(|hit| {
+                let face = hit.region?;
+                #[cfg(not(target_arch = "wasm32"))]
+                if clicked && matches!(tool, ViewportTool::Extrude { face: None })
+                    && hit.object.is_some_and(|id| self.geometry.edge_controls.contains_key(id)
+                        || self.geometry.partitions.contains_key(id))
+                    && (!self.geometry.pull_interior(hit.object?, face, hit.point.position)
+                        || !matches!(self.geometry.rectangle_target(projection?, hit),
+                            PartitionTarget::Face {face: original, ..} if original == usize::from(face)))
+                {
+                    return None;
+                }
+                Some(face)
+            }),
             scale_grip,
             scale_factor,
             scale_pivot,
@@ -3376,10 +3746,21 @@ impl Ray {
     }
 
     fn triangle(self, points: [Vec3; 3]) -> Option<f32> {
-        self.triangle_with_margin(points, 0.0)
+        self.triangle_with_margin(points, 0.0, false)
     }
 
-    fn triangle_with_margin(self, [a, b, c]: [Vec3; 3], margin: f32) -> Option<f32> {
+    fn face_distance(self, t: &Triangle, points: [Vec3; 3], margin: f32) -> Option<f32> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let confirm = t.native_face && margin == 0.;
+        #[cfg(target_arch = "wasm32")]
+        let confirm = {
+            let _ = t;
+            false
+        };
+        self.triangle_with_margin(points, margin, confirm)
+    }
+
+    fn triangle_with_margin(self, [a, b, c]: [Vec3; 3], margin: f32, confirm: bool) -> Option<f32> {
         let ab = b - a;
         let ac = c - a;
         let cross = self.direction.cross(ac);
@@ -3391,7 +3772,7 @@ impl Ray {
         let u = delta.dot(cross) / determinant;
         // Keep the hot path independent of edge length. Only a near miss
         // needs the bounded tolerance used by the offset tool.
-        let band = if margin > 0.0 { 0.001 } else { 0.0 };
+        let band = if margin > 0.0 || confirm { 0.001 } else { 0.0 };
         if !(-band..=1.0 + band).contains(&u) {
             return None;
         }
@@ -3400,6 +3781,17 @@ impl Ray {
         let sum = u + v;
         if !(v >= -band && sum <= 1.0 + band) {
             return None;
+        }
+        // Recheck both sides of a native boundary. A rounded sum of 1
+        // can also be a false positive just outside a real edge.
+        #[cfg(not(target_arch = "wasm32"))]
+        if confirm && (u <= band || v <= band || sum >= 1.0 - band) {
+            return formo_core::model::display::confirm_pick(
+                self.origin.to_array(),
+                self.direction.to_array(),
+                self.limit,
+                [a.to_array(), b.to_array(), c.to_array()],
+            );
         }
         if margin > 0.0 && (u < 0.0 || v < 0.0 || sum > 1.0) {
             let miss = (-u).max(-v).max(sum - 1.0);
@@ -3413,19 +3805,19 @@ impl Ray {
     }
 }
 
-fn rectangle_corners(start: ConstructionPoint, end: Vec3) -> [Vec3; 4] {
-    let center = Vec3::from_array(start.position);
-    let normal = Vec3::from_array(start.normal).normalize_or_zero();
-    let mut u = Vec3::X - normal * normal.x;
-    if u.length() < 0.1 {
-        u = Vec3::Y - normal * normal.y;
-    }
-    let u = u.normalize_or_zero();
-    let v = normal.cross(u);
-    let span = end - center;
-    let du = u * span.dot(u);
-    let dv = v * span.dot(v);
-    [center, center + du, center + du + dv, center + dv]
+pub(crate) fn rectangle_axes(normal: [f32; 3]) -> [Vec3; 2] {
+    let n = Vec3::from_array(normal).normalize_or(Vec3::Z);
+    let x = Vec3::X - n * n.x;
+    let u = if x.length_squared() >= 0.01 {
+        x.normalize()
+    } else {
+        (Vec3::Y - n * n.y).normalize()
+    };
+    [u, n.cross(u)]
+}
+
+fn rectangle_corners(start: PlaneAnchor, end: Vec3) -> [Vec3; 4] {
+    start.outline(end.as_dvec3().to_array()).map(|p| p.as_vec3())
 }
 
 fn draw_path(
@@ -3509,6 +3901,12 @@ fn draw_tool_preview(
 ) {
     if dial::paint(painter, frame, rect, tool, point) { return; }
     let stroke = Stroke::new(1.5_f32, axis.map_or(MARKER, ModelAxis::color));
+    if let ViewportTool::Line { outline, .. } = tool && outline.len() >= 2 {
+        draw_path(
+            painter, frame, rect, outline.iter().map(|p| Vec3::from_array(p.position)),
+            false, Stroke::new(1.5_f32, MARKER),
+        );
+    }
     if let ViewportTool::Section { axis } = tool
         && let Some(hit) = point
     {
@@ -3884,6 +4282,8 @@ enum Inference {
 
 #[derive(Clone, Copy)]
 struct ConstructionHit<'a> {
+    source: rotation::PickRefs<'a>,
+    region: Option<u16>,
     point: ConstructionPoint,
     inference: Option<Inference>,
     object: Option<&'a str>,
@@ -4242,7 +4642,14 @@ struct Geometry {
     circle_centers: Vec<[f32; 3]>,
     dimension_ends: DimensionEnds,
     dimension_ink: DimensionInk,
-    face_outlines: HashMap<String, Vec<Vec<Vec3>>>,
+    face_outlines: HashMap<String, PlaneLoops>,
+    partitions: HashMap<String, HashMap<usize, PlaneLoops>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    edge_controls: HashMap<String, native::EdgeControls>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pick_sources: Vec<formo_core::model::display::PickSource>,
+    #[cfg(not(target_arch = "wasm32"))]
+    editable_sources: HashMap<String, usize>,
     ids: HashMap<String, f32>,
     camera_home: Option<HomeCamera>,
     drawing_frame: Option<[[f32; 3]; 4]>,
@@ -4298,6 +4705,13 @@ impl Geometry {
         }
         geometry.reference_images = scene.reference_images;
         geometry.collect_image_borders();
+        geometry.partitions = scene.partitions;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            geometry.edge_controls = scene.edge_controls;
+            geometry.pick_sources = scene.pick_sources;
+            geometry.editable_sources = scene.editable_sources;
+        }
         geometry.face_outlines = scene
             .face_outlines
             .into_iter()
@@ -4503,9 +4917,19 @@ impl Geometry {
         }
         index.first_hit_by(
             &self.triangles, ray,
-            |p| ray.triangle_with_margin(p, margin),
+            |t, p| ray.face_distance(t, p, margin),
             |id| self.face_outlines.contains_key(id),
         )
+    }
+
+    fn pick_target(&self, cursor: Option<CursorProjection>, ray: Option<Ray>) -> Option<String> {
+        if let Some(hit) = cursor.and_then(|c| self.edge_at(c, EdgePick::Snap(None)))
+            && (hit.edge.select_owner || hit.edge.id.is_some())
+        {
+            // A locked outline consumes the hit, just like a locked face.
+            return hit.edge.selection_id();
+        }
+        self.pick(ray?)
     }
 
     fn pick(&self, ray: Ray) -> Option<String> {
@@ -4518,6 +4942,7 @@ impl Geometry {
             .map(|(distance, _)| ray.origin + ray.direction * distance)
     }
 
+    #[cfg(test)]
     fn construction(
         &self,
         cursor: CursorProjection,
@@ -4555,6 +4980,8 @@ impl Geometry {
                 )
             };
             return Some(ConstructionHit {
+                source: Default::default(),
+                region: None,
                 point: ConstructionPoint {
                     position: point.to_array(),
                     ..plane
@@ -4569,8 +4996,9 @@ impl Geometry {
             let p = Vec3::from(anchor);
             let height = cursor.ray().axis_distance(p, Vec3::Z)?;
             return Some(ConstructionHit {
+                source: Default::default(),
                 point: ConstructionPoint { position: (p + height*Vec3::Z).to_array(), normal: Vec3::Z.to_array() },
-                inference: None, object: None, edge: None,
+                inference: None, object: None, edge: None, region: None,
             });
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -4602,14 +5030,16 @@ impl Geometry {
                 let normal = (Vec3::from(position) - Vec3::from(start.position)).try_normalize()?;
                 (Some(ConstructionPoint { position, normal: normal.to_array() }), None)
             }
-            ViewportTool::Rectangle(start)
-            | ViewportTool::ReferenceImage(start)
+            ViewportTool::Rectangle(start) => (start.map(PlaneAnchor::display), None),
+            ViewportTool::ReferenceImage(start)
             | ViewportTool::Circle(start)
             | ViewportTool::Polygon { center: start, .. }
             | ViewportTool::Arc { start, .. }
-            | ViewportTool::Sketch { start, .. }
-            | ViewportTool::Rotate { center: start, .. } => (start, None),
-            ViewportTool::Line { start, close } => (start, close),
+            | ViewportTool::Sketch { start, .. } => (start, None),
+            ViewportTool::Rotate { center, .. } => (center.map(PlaneAnchor::display), None),
+            // The first silhouette can snap from outside a sloped face. Its fallback
+            // drawing plane must not constrain the next independent boundary pick.
+            ViewportTool::Line { start, close, divide, .. } => (if divide { None } else { start }, close),
             ViewportTool::Tape { .. }
             | ViewportTool::TapeGuide { .. }
             | ViewportTool::Section { .. }
@@ -4628,7 +5058,20 @@ impl Geometry {
                 }),
                 None,
             ),
-            ViewportTool::Paint | ViewportTool::Extrude { face: None } | ViewportTool::Solid { .. } => {
+            #[cfg(not(target_arch = "wasm32"))]
+            ViewportTool::Extrude { face: None } => {
+                let ray = cursor.ray();
+                let (depth, mut hit) = self.surface_depth(ray)?;
+                if hit.object.is_some_and(|id| self.overlapping_profiles(ray, depth, id)) {
+                    hit.object = None;
+                    hit.region = None;
+                    hit.source.face = None;
+                }
+                return Some(hit);
+            }
+            #[cfg(target_arch = "wasm32")]
+            ViewportTool::Extrude { face: None } => return self.surface(cursor.ray()),
+            ViewportTool::Paint | ViewportTool::Solid { .. } => {
                 return self.surface(cursor.ray());
             }
             _ => return None,
@@ -4660,6 +5103,8 @@ impl Geometry {
             .or_else(|| surface.map(|s| s.point.normal))
             .unwrap_or(fallback.to_array());
         let make = |position: Vec3, inference, object| ConstructionHit {
+            source: surface.map(|s| s.source).unwrap_or_default(),
+            region: None,
             point: ConstructionPoint {
                 position: position.to_array(),
                 normal,
@@ -4722,6 +5167,11 @@ impl Geometry {
         }
         if let Some(hit) = edge {
             return Some(ConstructionHit {
+                source: rotation::PickRefs {
+                    edge: Some(hit.edge),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    face: surface.and_then(|s| s.source.face),
+                },
                 edge: (matches!(hit.inference, Inference::Edge) || tool.placing_origin()).then_some(hit.edge.points),
                 ..make(hit.point, Some(hit.inference), hit.edge.object.as_deref())
             });
@@ -4767,12 +5217,22 @@ impl Geometry {
     }
 
     fn surface(&self, ray: Ray) -> Option<ConstructionHit<'_>> {
+        self.surface_depth(ray).map(|(_, hit)| hit)
+    }
+
+    fn surface_depth(&self, ray: Ray) -> Option<(f32, ConstructionHit<'_>)> {
         let (depth, triangle) = self.first_hit(ray)?;
         if self.drawing_frame.is_some() && triangle.object.is_none() {
             return None;
         }
         let [a, b, c] = triangle.points.map(Vec3::from_array);
-        Some(ConstructionHit {
+        Some((depth, ConstructionHit {
+            source: rotation::PickRefs {
+                edge: None,
+                #[cfg(not(target_arch = "wasm32"))]
+                face: Some(triangle),
+            },
+            region: triangle.region,
             point: ConstructionPoint {
                 position: (ray.origin + ray.direction * depth).to_array(),
                 normal: (b - a).cross(c - a).normalize_or_zero().to_array(),
@@ -4780,7 +5240,7 @@ impl Geometry {
             inference: Some(Inference::Face),
             object: triangle.object.as_deref(),
             edge: None,
-        })
+        }))
     }
 
     fn offset_reference(&self, cursor: CursorProjection) -> Option<(&str, OffsetReference)> {
@@ -4795,6 +5255,10 @@ impl Geometry {
         let (depth, face) = self.first_hit_with_margin(ray, margin)?;
         let object = face.object.as_deref()?;
         let loop_points = self.face_outlines.get(object)?.first()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.overlapping_profiles(ray, depth, object) {
+            return None;
+        }
         let first = *loop_points.first()?;
         let normal = loop_segments(loop_points)
             .fold(Vec3::ZERO, |normal, [a, b]| {
@@ -4853,7 +5317,7 @@ impl Geometry {
             .filter(|edge| !edge.outside && !edge.decorative && !edge.soft)
     }
 
-    fn edge_at(&self, cursor: CursorProjection, mode: EdgePick) -> Option<EdgeHit<'_>> {
+    fn edge_hits(&self, cursor: CursorProjection, mode: EdgePick) -> Vec<EdgeHit<'_>> {
         let mut hits = Vec::new();
         let (plane, endpoints, midpoint, intersections, on_edge) = match mode {
             EdgePick::Construction(plane, options) =>
@@ -4956,7 +5420,11 @@ impl Geometry {
                         .total_cmp(&(b.point - cursor.frame.eye_position).length_squared())
                 })
         });
-        hits.into_iter()
+        hits
+    }
+
+    fn edge_at(&self, cursor: CursorProjection, mode: EdgePick) -> Option<EdgeHit<'_>> {
+        self.edge_hits(cursor, mode).into_iter()
             .find(|candidate| self.visible_at(cursor, candidate.point, candidate.pixel))
     }
 
@@ -5272,17 +5740,35 @@ impl Geometry {
         }
     }
 
+    fn face_boundaries(&self, object: &str, region: Option<u16>) -> Option<&PlaneLoops> {
+        match region {
+            Some(0) if !self.partitions.contains_key(object) => self.face_outlines.get(object),
+            Some(i) => self.partitions.get(object)?.get(&usize::from(i)),
+            None => self.face_outlines.get(object),
+        }
+    }
+
     fn draw_extrude_preview(
         &self,
         painter: &egui::Painter,
         frame: Frame,
         rect: Rect,
-        object: &str,
+        (object, region): (&str, Option<u16>),
         start: ConstructionPoint,
         height: f32,
     ) {
         let lift = Vec3::from_array(start.normal) * height;
         let stroke = Stroke::new(1.5_f32, MARKER);
+        if region.is_some() {
+            if let Some(loops) = self.face_boundaries(object, region) {
+                for ring in loops {
+                    for [a, b] in loop_segments(ring) {
+                        draw_path(painter, frame, rect, [a, a + lift, b + lift, b], false, stroke);
+                    }
+                }
+            }
+            return;
+        }
         for edge in self.line_segments.iter().filter(|edge| {
             !edge.soft
                 && (edge.object.as_deref() == Some(object) || edge.id.as_deref() == Some(object))
@@ -7087,6 +7573,8 @@ mod tests {
             .construction(
                 cursor,
                 ViewportTool::Line {
+                    outline: &[],
+                    divide: false,
                     start: Some(start),
                     close: Some(close),
                 },
@@ -7104,7 +7592,7 @@ mod tests {
             normal: [1.0, 0.0, 0.0],
         };
         assert_eq!(
-            rectangle_corners(vertical, Vec3::new(4.0, 1.0, 2.0)),
+            rectangle_corners(vertical.into(), Vec3::new(4.0, 1.0, 2.0)),
             [
                 Vec3::new(4.0, 0.0, 0.0),
                 Vec3::new(4.0, 1.0, 0.0),
@@ -7357,6 +7845,8 @@ mod tests {
             freehand: FreehandStroke::default(),
             scale_drag: None,
             ignore_model_release: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            line_ctrl_down: false,
             scale_cage_cache: None,
             last_rect: rect,
             display: DisplayOptions::default(),
@@ -7464,6 +7954,8 @@ mod tests {
             freehand: FreehandStroke::default(),
             scale_drag: None,
             ignore_model_release: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            line_ctrl_down: false,
             scale_cage_cache: None,
             last_rect: canvas,
             display: DisplayOptions::default(),
@@ -7734,6 +8226,47 @@ mod tests {
     }
 
     #[test]
+    fn drawing_keeps_pixels_in_a_plan_or_perspective_until_the_user_reframes() {
+        let canvas = Rect::from_min_size(Pos2::new(132., 173.), Vec2::new(920., 630.));
+        let drawing = |width| RenderScene {
+            edges: vec![Edge {
+                points: [[0., 0., 0.], [width, 0., 0.]],
+                object: Some("outline".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let pixels = |v: &Viewport| {
+            let frame = v.camera.frame(canvas, v.geometry.bounds);
+            [Vec3::ZERO, Vec3::X, Vec3::Y].map(|p| frame.screen(canvas, p).unwrap())
+        };
+        for projection in [View::Perspective, View::Standard(CubeFace::Top)] {
+            let mut view = navigation_viewport(canvas);
+            view.set_view(projection);
+            let original = pixels(&view);
+            for width in [1.25, 5.5, 2.75] {
+                view.set_scene_update(drawing(width), None, true);
+                for (a, b) in pixels(&view).into_iter().zip(original) {
+                    assert!(a.distance(b) < 0.01, "{a:?} changed to {b:?}");
+                }
+            }
+            view.camera.zoom_about(canvas, view.geometry.bounds, 0.7, Some(Vec3::X));
+            let zoomed = pixels(&view);
+            assert_ne!(zoomed, original);
+            view.set_scene_update(drawing(3.), None, true);
+            assert_eq!(pixels(&view), zoomed);
+            view.fit();
+            assert!(view.follows_canvas());
+            assert_eq!(view.camera.target, view.geometry.bounds.center());
+            assert_ne!(pixels(&view), zoomed);
+            let mut fresh = navigation_viewport(canvas);
+            fresh.set_scene(drawing(3.));
+            assert_eq!(fresh.camera.target, fresh.geometry.bounds.center());
+            assert!(fresh.follows_canvas());
+        }
+    }
+
+    #[test]
     fn export_selection_reframes_the_geometry_independently_of_the_previous_pan() {
         let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 500.0));
         let mut view = navigation_viewport(canvas);
@@ -7838,7 +8371,7 @@ mod tests {
             vec![Event::PointerMoved(end)],
             true,
         );
-        let anchor = drag.drag_anchor.unwrap().1;
+        let anchor = drag.drag_anchor.unwrap().1.display();
         let pose = preview.as_ref().unwrap().clone();
         assert!(!drag.clicked && !drag.transform_released && pose.copy);
         assert_eq!(pose.ids.as_ref(), &ids[..]);
@@ -7906,7 +8439,7 @@ mod tests {
             assert!(!cancelled.clicked);
         }
         let rotate = ViewportTool::Rotate {
-            center: Some(center),
+            center: Some(center.into()),
             arm: None,
         };
         let arm = start + Vec2::new(40., 0.);
@@ -7979,7 +8512,7 @@ mod tests {
             handle: [1., 6., 3.],
             center: [1., 4., 3.],
             axes: [[0., 1., 0.], [-1., 0., 0.], [0., 0., 1.]],
-            mask: [true, false, false],
+            direction: [1, 0, 0],
             corner: false,
         };
         let m = grip.matrix(false, [-2., 1., 1.]);

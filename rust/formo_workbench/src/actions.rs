@@ -126,6 +126,8 @@ pub(super) enum Dialog {
         focus: bool,
     },
     AssignLayer(Vec<String>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Remove(super::native_removal::Confirmation),
     BatchRename(BatchRename),
     Shortcuts,
 }
@@ -260,6 +262,8 @@ pub(super) enum Action {
     FitModel,
     FitSelection,
     PreciseScale,
+    MoveElement,
+    FillLoops,
     FlipAlong(ModelAxis),
     FollowMe,
     SolidTools,
@@ -383,6 +387,8 @@ const TOOLS: &[Action] = &[
     Tool(super::Tool::Select),
     Tool(super::Tool::Extrude),
     Tool(super::Tool::Move),
+    MoveElement,
+    FillLoops,
     Tool(super::Tool::Rotate),
     Tool(super::Tool::Scale),
     PreciseScale,
@@ -596,6 +602,8 @@ impl Action {
             ExpandView => ("Expand Active View", "放大活动视口"),
             FitModel => ("Zoom to Model", "缩放至模型"),
             FitSelection => ("Zoom to Selection", "缩放至选区"),
+            MoveElement => ("Move Vertex, Edge or Face", "联动移动点、边或面"),
+            FillLoops => ("Form Face from Closed Edges", "闭合边线成面"),
             PreciseScale => ("Precise Scale…", "精确缩放…"),
             FollowMe => ("Follow Me", "路径跟随"),
             FlipAlong(ModelAxis::X) => ("Flip Along X", "沿 X 轴翻转"),
@@ -649,6 +657,29 @@ impl Action {
     }
 
     fn visible(self, app: &Workbench) -> bool {
+        // The independent host cannot present service-only commands as
+        // available. Menus, keyboard shortcuts and search share this gate.
+        if matches!(self, MoveElement | FillLoops) {
+            return app.is_native();
+        }
+        if app.is_native() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if self == ModelRecipe {
+                return true;
+            }
+            use super::Tool as T;
+            return matches!(self,
+                New | Open | Save | SaveAs | Demo | Close | CloseProject | RecoverProjects
+                | CopyPath | Undo | Redo | SelectAll | InvertSelection | SelectNone
+                | MakeGroup | Explode | MakeComponent | MakeUnique | Rename | RenameSelection | AssignLayer | Delete
+                | Hide | Show | Lock | Unlock | Standard(_) | Isometric | ToggleProjection
+                | Perspective | Parallel | LockView | ExpandView | FitModel | FitSelection
+                | CameraSettings | TogglePanel | FindObject | NewLayer | MaterialLibrary | Search | About
+                | ShowPanel(Panel::Structure | Panel::Layers | Panel::Display)
+                | Tool(T::Select | T::Line | T::Rectangle | T::Extrude | T::Offset | T::Move | T::Rotate | T::Scale
+                    | T::Paint | T::Orbit | T::Pan | T::Zoom | T::ZoomWindow)
+            );
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if matches!(self, PythonConsole | ShowPanel(Panel::AiAssistant)) {
             return app.private_desktop_token().is_some();
@@ -705,6 +736,8 @@ impl Action {
             ExpandView => (Modifiers::CTRL, Key::Space),
             Search => (Modifiers::NONE, Key::F3),
             FollowMe => (Modifiers::NONE, Key::W),
+            MoveElement => (Modifiers::SHIFT, Key::M),
+            FillLoops => (Modifiers::SHIFT, Key::J),
             Tool(super::Tool::Protractor) => (Modifiers::SHIFT, Key::H),
             Tool(super::Tool::CenterArc) => (Modifiers::SHIFT, Key::O),
             Tool(super::Tool::TwoPointArc) => (Modifiers::NONE, Key::A),
@@ -752,13 +785,13 @@ pub(super) fn actions() -> impl Iterator<Item = Action> {
 
 impl Workbench {
     fn select_editable(&mut self, invert: bool) {
+        self.begin_selection_change();
         let old = std::mem::take(&mut self.selected);
         let excluded = invert.then(|| old.iter().collect::<std::collections::HashSet<_>>());
         self.selected = self.objects.iter().filter(|obj| obj.editable).map(|obj| &obj.id)
             .chain(&self.editable_edges)
             .filter(|id| excluded.as_ref().is_none_or(|excluded| !excluded.contains(id)))
             .cloned().collect();
-        self.focused_object = None;
         self.hidden_selection.clear();
     }
 
@@ -832,7 +865,7 @@ impl Workbench {
                 self.delivery.video_available && !self.delivery.busy && self.views.len() > 1
             }
             Undo if self.texture_position.open() => self.texture_position.can_undo(),
-            Undo => self.can_undo || matches!(self.gesture, Gesture::Line(_)),
+            Undo => self.can_undo || self.gesture.drawing_line(),
             Redo if self.texture_position.open() => false,
             Redo => self.can_redo,
             RepeatLast => self.last_repeatable.is_some_and(|last| self.enabled(last, _ctx)),
@@ -842,6 +875,8 @@ impl Workbench {
                 self.objects.iter().any(|obj| obj.editable) || !self.editable_edges.is_empty()
             }
             JoinSegments => self.can_join_segments(),
+            #[cfg(not(target_arch = "wasm32"))]
+            FillLoops => self.hidden_selection.is_empty() && self.viewport.selected_wire(&self.selected),
             SelectNone => {
                 !self.selected.is_empty()
                     || !self.hidden_selection.is_empty()
@@ -853,6 +888,18 @@ impl Workbench {
             RenameSelection => self.rename_rows().nth(1).is_some(),
             EditSolidText => self.solid_text_target().is_some(),
             LeaveGroup => !self.edit_path.is_empty(),
+            #[cfg(not(target_arch = "wasm32"))]
+            MakeGroup if self.is_native() => {
+                self.hidden_selection.is_empty()
+                    && (1..=formo_api::MAX_GROUP_MEMBERS).contains(&self.selected.len())
+            }
+            Explode if self.is_native() => {
+                self.hidden_selection.is_empty()
+                    && self.selected.len() == 1
+                    && self.outliner_groups.iter().any(|g| {
+                        g.parent.as_deref() == Some(self.selected[0].as_str())
+                    })
+            }
             MakeGroup => {
                 self.can_group
                     && !self.selected.is_empty()
@@ -1002,6 +1049,11 @@ impl Workbench {
                 Update::Selection,
             ),
             Delete if self.sheets_active() => self.remove_sheet_item(ctx),
+            #[cfg(not(target_arch = "wasm32"))]
+            Delete if self.is_native() => self.request_removal(),
+            MakeGroup if self.is_native() => {
+                self.edit(ctx, json!({"op":"make_group","ids":self.selected,"name":self.t("Group", "组")}));
+            }
             Delete | MakeGroup | Explode | Hide | Lock => {
                 let op = match action {
                     Delete => "delete",
@@ -1058,6 +1110,15 @@ impl Workbench {
             ExpandView => self.expand_active_view(),
             FitModel => self.viewport.fit(),
             FitSelection => self.viewport.fit_selection(&self.selected),
+            MoveElement => {
+                self.set_tool(super::Tool::Move);
+                self.gesture = super::Gesture::PickLinked;
+            }
+            FillLoops => {
+                self.set_tool(super::Tool::Select);
+                self.edit(ctx, json!({"op":"fill_loops","id":self.selected[0],
+                    "eye": self.viewport.camera_pose().eye()}));
+            }
             PreciseScale => self.open_precise_scale(),
             FlipAlong(axis) => self.flip_selection(ctx, axis, false),
             SolidTools => self.open_solid_tools(ctx, SolidOperation::Union, false),
@@ -1137,6 +1198,10 @@ impl Workbench {
                 self.dialog = Some(Dialog::Shortcuts);
             }
         }
+        // Search and information dialogs can open while a confirmed tool
+        // is still waiting on the document. Invalidate it in this frame.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.check_pending_tool(ctx);
         match action {
             JoinSegments if self.join_segments.open => self.last_repeatable = Some(action),
             Tool(tool) if !matches!(tool,
@@ -1174,6 +1239,7 @@ impl Workbench {
             Walkthrough(mode) => self.walkthrough.active(mode),
             Perspective => self.viewport.perspective(),
             Parallel => !self.viewport.perspective(),
+            MoveElement => self.gesture.linked(),
             PreciseScale => self.precise_scale.is_some(),
             SolidTools => self.solid_tools.is_open(),
             ShowPanel(panel) => !self.sheets_active() && self.panel == panel && self.inspector_visible(ui.ctx()),
@@ -1657,6 +1723,8 @@ impl Workbench {
                         .clicked();
                 });
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::Remove(selection) => finished = self.removal_form(ui, selection),
             Dialog::Shortcuts => self.shortcut_editor(ui, &mut finished),
         });
         if !finished && !result.should_close() {

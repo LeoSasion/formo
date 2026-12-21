@@ -88,38 +88,23 @@ def _step_key(a, b) -> frozenset:
     return frozenset((id(a), id(b)))
 
 
-def _face_key(face) -> tuple:
-    """Same key ⇔ same corners, whatever the starting point or winding."""
-    return (frozenset(id(v) for v in face.loop),
-            frozenset(frozenset(id(v) for v in h) for h in face.hole_loops))
+def _duplicates(mesh):
+    """Ordered pairs of original and copy, including marked partitions."""
+    from core._native import native
+
+    return native.inspector_duplicate_faces(mesh.faces)
 
 
 def internal_faces(mesh) -> list:
     """Faces inside the solid that are not marked as partitions.
 
-    First every face repeating another one's corners (only the first copy
+    First every face repeating another one's boundary (only the first copy
     stays: a doubled top is still a top, not two). Then, among the rest,
     every face whose edges ALL see more than two faces — a wall with skin
     on both of its sides."""
-    seen: set = set()
-    duplicates, rest = [], []
-    for f in mesh.faces:
-        if not _live(f):
-            continue
-        key = _face_key(f)
-        if key in seen:
-            duplicates.append(f)
-        else:
-            seen.add(key)
-            rest.append(f)
-    counts: dict = {}
-    for f in rest:
-        for a, b in _steps(f):
-            k = _step_key(a, b)
-            counts[k] = counts.get(k, 0) + 1
-    walls = [f for f in rest
-             if all(counts[_step_key(a, b)] > 2 for a, b in _steps(f))]
-    return duplicates + walls
+    from core._native import native
+
+    return native.inspector_internal_faces(mesh.faces)
 
 
 def _copy_faces(faces):
@@ -141,7 +126,7 @@ def reversed_faces(mesh) -> list:
     return _check_skin(mesh, measure=False)[0]
 
 
-def _check_skin(mesh, *, measure):
+def _check_skin(mesh, *, measure, components=None):
     """The sign of each closed piece and the volume of the entire skin
     have different origins, precisions and reduction orders. Both can
     consume one ordered triangulation. Only suspects need ray tests.
@@ -151,10 +136,12 @@ def _check_skin(mesh, *, measure):
     from core._native import native, qt_hypot
     from core.mesh import Face
 
-    # The volume request already verified exactly two live faces per edge.
-    if not measure and not is_closed(mesh):
-        return [], None
-    components = _face_components(mesh)
+    # Full inspection already checked raw closure and grouped the faces.
+    # Standalone orientation queries do not request an edge report.
+    if components is None:
+        if not measure and not is_closed(mesh):
+            return [], None
+        components = _face_components(mesh)
     pieces = {}
     for face, c in components.items():
         pieces.setdefault(c, []).append(face)
@@ -220,19 +207,15 @@ def inspect_mesh(mesh) -> dict:
     ``volume`` is in m³ (or ``None`` when the mesh is not closed, or
     closed with faces turned inward).
     """
-    stray, open_borders, over = [], [], []
-    for e in mesh.edges:
-        n = sum(1 for f in e.faces if _live(f))
-        if n == 0:
-            stray.append(e)
-        elif n == 1:
-            open_borders.append(e)
-        elif n > 2:
-            over.append(e)
+    from core._native import native
 
-    watertight = (not stray and not open_borders and not over
-                  and bool(mesh.faces))
-    turned, volume = _check_skin(mesh, measure=watertight)
+    stray, open_borders, over, labels, watertight = native.inspector_edge_incidence(
+        mesh.faces, mesh.edges)
+    if labels is None:
+        turned, volume = [], None
+    else:
+        turned, volume = _check_skin(mesh, measure=watertight,
+                                     components=dict(zip(mesh.faces, labels, strict=True)))
 
     return {
         "faces": len(mesh.faces),
@@ -439,15 +422,35 @@ def why_not_repairable(mesh, item) -> Optional[str]:
     return None
 
 
+def _repair_action(mesh, item):
+    """Resolve a displayed issue against current faces before opening history."""
+    if item["kind"] in ("open", "stray", "reversed"):
+        return item["kind"]
+    if item["kind"] != "internal":
+        return None
+    face = item["ents"][0]
+    if not _live(face):
+        return None
+    if any(a is not b and (face is a or face is b) for a, b in _duplicates(mesh)):
+        return "duplicate"
+    # A previously reported copy can have a distinct boundary now.
+    # Mark a partition only if it still has overconnected edges.
+    if any(f is face for f in internal_faces(mesh)):
+        return "partition"
+    return None
+
+
 def repair_item(mesh, item) -> dict:
     """Repair ONE problem of :func:`problem_items`, in place. Returns the
     same counts as :func:`repair_mesh`; all zero when it had no single
     right repair (see :func:`why_not_repairable`)."""
+    action = None if why_not_repairable(mesh, item) else _repair_action(mesh, item)
+    return _repair_resolved(mesh, item["ents"], action)
+
+
+def _repair_resolved(mesh, ents, kind):
     done = {"stray": 0, "duplicates": 0, "holes": 0, "partitions": 0,
             "reversed": 0}
-    if why_not_repairable(mesh, item) is not None:
-        return done
-    kind, ents = item["kind"], item["ents"]
     if kind == "open":
         if _cap(mesh, _border_loops(mesh, ents)[0]) is not None:
             done["holes"] = 1
@@ -457,15 +460,12 @@ def repair_item(mesh, item) -> dict:
                 mesh.remove_edge(e)
                 done["stray"] += 1
         mesh.prune_orphan_vertices()
-    elif kind == "internal":
-        face = ents[0]
-        key = _face_key(face)
-        if any(f is not face and _face_key(f) == key for f in mesh.faces):
-            mesh.remove_face(face)
-            done["duplicates"] = 1
-        else:
-            face.interior = True
-            done["partitions"] = 1
+    elif kind == "duplicate":
+        mesh.remove_face(ents[0])
+        done["duplicates"] = 1
+    elif kind == "partition":
+        ents[0].interior = True
+        done["partitions"] = 1
     elif kind == "reversed":
         from core.mesh import turn_face_over
         turn_face_over(ents[0])
@@ -488,15 +488,10 @@ def repair_mesh(mesh) -> dict:
         mesh.remove_edge(e)
         done["stray"] += 1
 
-    # 2. Duplicated faces: the second copy of the same corners.
-    seen: set = set()
-    for f in list(mesh.faces):
-        key = _face_key(f)
-        if key in seen:
-            mesh.remove_face(f)
-            done["duplicates"] += 1
-        else:
-            seen.add(key)
+    # 2. Keep the first occurrence of each complete boundary.
+    for _, duplicate in _duplicates(mesh):
+        mesh.remove_face(duplicate)
+        done["duplicates"] += 1
 
     # 3. Holes with a flat rim get their cap back.
     for loop in _border_loops(mesh):
@@ -1295,8 +1290,13 @@ class SolidInspectorPanel(QWidget):
             vp.flash_status(reason, 5000)
             return None
         item = cur["item"]
+        action = _repair_action(cur["mesh"], item)
+        if action is None:
+            self.refresh()
+            vp.flash_status(tr("Nothing to repair"))
+            return None
         cmd = RepairSolidsCommand([cur["mesh"]],
-                                  fix=lambda mesh: repair_item(mesh, item))
+                                  fix=lambda mesh: _repair_resolved(mesh, item["ents"], action))
         vp.history.execute(cmd)
         if vp.history.last_error:
             vp.flash_status(vp.history.last_error)

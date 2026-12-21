@@ -2,8 +2,8 @@
 //! Deliver committed pages outside model execution. The only input to a
 //! callback is a validated, read-only result. Its output cannot plan a write.
 use super::{
-    encode_call, exchange, invalid, Call, Entry, Execution, ExecutionKind, Failure, Registry,
-    Response, CALL_FUEL,
+    encode_call, invalid, Call, Entry, Execution, ExecutionKind, Failure, Registry, Response,
+    CALL_FUEL,
 };
 use formo_api::{Action, Outcome, PluginResult, Reply, Request, VERSION};
 use formo_plugin_api::observer::EventPage;
@@ -25,6 +25,7 @@ impl Execution<'_> {
     /// retained in the reply so recipients can resume even when it is empty.
     pub(super) fn observe(
         self,
+        check: &dyn Fn() -> Result<(), Failure>,
         execute: impl FnOnce(Request) -> Result<Reply, Failure>,
     ) -> Result<Reply, Failure> {
         let query = serde_json::from_value(self.invocation.arguments).map_err(|_| {
@@ -35,11 +36,11 @@ impl Execution<'_> {
         })?;
         deliver(
             self.guest,
-            self.spec,
-            self.output,
+            (self.spec, self.output),
             self.entry,
             query,
             self.invocation.base,
+            check,
             execute,
         )
     }
@@ -47,11 +48,11 @@ impl Execution<'_> {
 
 fn deliver(
     guest: &super::Guest,
-    spec: &formo_plugin_api::CommandSpec,
-    schema: &jsonschema::Validator,
+    (spec, schema): (&formo_plugin_api::CommandSpec, &jsonschema::Validator),
     entry: Entry,
     query: EventQuery,
     base: Option<String>,
+    check: &dyn Fn() -> Result<(), Failure>,
     execute: impl FnOnce(Request) -> Result<Reply, Failure>,
 ) -> Result<Reply, Failure> {
     drop(guest.require_loaded()?);
@@ -61,6 +62,7 @@ fn deliver(
     request.base = base.clone();
     request.steps.push(query.into_step());
     let mut reply = execute(request)?;
+    check()?;
     drop(guest.require_loaded()?);
     if !reply.ok {
         if reply.version != VERSION
@@ -133,7 +135,8 @@ fn deliver(
     // the total callback budget, independent of the requested page length.
     let work = (references + definitions).min(formo_api::MAX_EVENT_REFERENCES);
     let budget = CALL_FUEL + work as u64 * 6144;
-    let response = exchange(&guest.module()?, &bytes, budget)?.response;
+    let response = guest.exchange_checked(&bytes, budget, check)?.response;
+    check()?;
     drop(guest.require_loaded()?);
     let data = match response {
         Response::Notification { output } if schema.is_valid(&output) => output,
@@ -154,7 +157,7 @@ fn deliver(
     Ok(reply)
 }
 
-/// Keep this handle on the owner thread while a bounded page runs elsewhere.
+/// Keep this handle on the owning thread while a callback runs elsewhere.
 #[derive(Clone, Default)]
 pub struct Cancellation(Arc<AtomicBool>);
 
@@ -162,11 +165,11 @@ impl Cancellation {
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Release);
     }
-    pub(super) fn check(&self) -> Result<(), Failure> {
+    pub fn check(&self) -> Result<(), Failure> {
         if self.0.load(Ordering::Acquire) {
             Err(Failure::new(
                 "cancelled",
-                "The subscription is no longer active.",
+                "This operation is no longer active.",
             ))
         } else {
             Ok(())
@@ -254,11 +257,14 @@ impl Subscription<'_> {
         let guest = &self.registry.guests[i];
         let reply = deliver(
             guest,
-            &guest.manifest.commands[j],
-            guest.contracts[j].output.as_ref().ok_or_else(invalid)?,
+            (
+                &guest.manifest.commands[j],
+                guest.contracts[j].output.as_ref().ok_or_else(invalid)?,
+            ),
             self.entry,
             self.query.clone(),
             Some(revision.to_owned()),
+            &|| self.stop.check(),
             |request| {
                 self.stop.check()?;
                 let reply = execute(request)?;

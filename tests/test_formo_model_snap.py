@@ -123,6 +123,9 @@ def test_hidden_loose_non_manifold_and_locked(document):
     same, exposed = query(document, dict(q, include_hidden=True))
     assert shared == same
     assert all(exposed[k] for k in ("hidden", "soft", "curved"))
+    assert query(document, dict(q, with_handles=True)) == [dict(shared, target=0), None]
+    assert query(document, dict(q, with_handles=True, include_hidden=True)) == [
+        dict(shared, target=0), dict(exposed, target=0)]
     group.children.append(Group(name="Child"))
     error = apply(document, [q], action="query", access=False)["error"]
     assert (error["code"], error["item"]) == ("placement", 0)
@@ -159,6 +162,8 @@ def test_snap_budget_counts_instances_repeated_points_and_probes(document):
     first = dict(single, targets=ids[:14])
     assert query(document, first)[0]["id"] == ids[0]["id"]
     for steps, index in [([dict(first, targets=ids)], 14), ([first, single], 0),
+                         ([dict(first, targets=ids, with_handles=True)], 14),
+                         ([dict(first, with_handles=True), single], 0),
                          ([dict(single, points=single["points"]*256), single], None)]:
         response = apply(document, steps, action="query", access=False)
         error = response["error"]
@@ -258,6 +263,8 @@ def test_snap_matches_every_original_edge_with_or_without_deferred_plan(document
         options = {"feature": feature} if feature else {}
         step = snap(*probes, targets=[target], tolerance=275, **options)
         actual = query(document, step)
+        handled = query(document, dict(step, with_handles=True))
+        assert handled == [None if hit is None else dict(hit, target=0) for hit in actual]
         calls.append((step, actual))
         for expected, got in zip(brute_force(edges, probes, feature, 275), actual, strict=True):
             if expected is None:
@@ -291,7 +298,14 @@ def test_tied_targets_tight_inclusive_limit_and_long_coordinates(document):
         for targets in (ids, ids[::-1]):
             single = query(document, snap(point, targets=targets[:1], tolerance=radius))
             bulk = query(document, snap(*([point]*32), targets=targets, tolerance=radius))
-            assert single * 32 == bulk
+            # The same edge on two coincident occurrences is still ambiguous.
+            # Changing the number of probes alone cannot change any field.
+            tied = query(document, snap(point, targets=targets, tolerance=radius))
+            assert tied * 32 == bulk
+            if single[0] is not None and single[0]["feature"] == "edge":
+                assert tied == [dict(single[0], multiple_edges=True)]
+            else:
+                assert tied == single
             if radius == .99:
                 assert single == [None]
             else:

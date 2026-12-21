@@ -68,3 +68,19 @@ impl MeshAttributes {
         self.edges.is_empty() && self.faces.is_empty()
     }
 }
+
+/// A compact projection of one definition at the returned instance handles.
+/// Flag arrays and attribute rows use the same local indices as read_meshes.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MeshProperties {
+    pub edge_count: usize,
+    pub face_count: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub soft: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub curved: Vec<usize>,
+    pub attributes: MeshAttributes,
+}

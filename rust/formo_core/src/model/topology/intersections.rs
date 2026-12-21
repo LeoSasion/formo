@@ -4,6 +4,8 @@
 mod area;
 mod faces;
 mod linear;
+mod stroke;
+pub use stroke::StrokeSight;
 
 use crate::model::{fail, geometry::Point, Result};
 use faces::Face;
@@ -16,6 +18,69 @@ use std::{collections::HashMap, rc::Rc};
 
 type Span = [Point; 2];
 type Contact<T = Hit> = std::result::Result<T, Issue>;
+
+/// Adaptive projected sign shared by segment, seam and junction checks.
+pub(super) fn projected_side(line: Span, p: Point, axis: usize) -> f64 {
+    linear::side(line, p, axis)
+}
+
+pub(super) fn collinear(segment: Span, point: Point) -> bool {
+    (0..3).all(|axis| linear::side(segment, point, axis) == 0.)
+}
+
+/// The same bounded segment predicate used for pair queries, also available
+/// to local edits. Exclude separated bounds before testing the carriers.
+pub(super) fn finite_segments(a: Span, b: Span) -> Result<Hit> {
+    if (0..3).any(|axis| {
+        a[0][axis].max(a[1][axis]) < b[0][axis].min(b[1][axis])
+            || b[0][axis].max(b[1][axis]) < a[0][axis].min(a[1][axis])
+    }) {
+        return Ok(Hit::Disjoint);
+    }
+    let finite = |p| Line { p, finite: true };
+    finite(a).intersect(finite(b)).map_err(|_| {
+        Failure::new(
+            "precision",
+            "Cannot resolve a segment intersection at this scale.",
+        )
+    })
+}
+
+/// Intersect an original directed edge with a chord in their validated
+/// common plane. Use the same adaptive signs and interpolation as line
+/// queries, but retain the actual 3-D position on the original seam.
+pub(super) fn projected_join(edge: Span, stroke: Span, axis: usize) -> Result<Option<Point>> {
+    let span = Line {
+        p: edge,
+        finite: true,
+    };
+    let line = Line {
+        p: stroke,
+        finite: true,
+    };
+    let a = edge.map(|p| linear::side(stroke, p, axis));
+    let b = stroke.map(|p| linear::side(edge, p, axis));
+    if span.outside(a) || line.outside(b) {
+        return Ok(None);
+    }
+    if a == [0.; 2] {
+        // Collinear overlap cannot supply a unique joint. Check the
+        // projected bounds so a remote, disjoint seam is immaterial.
+        if (0..3).filter(|&i| i != axis).any(|i| {
+            edge[0][i].max(edge[1][i]) < stroke[0][i].min(stroke[1][i])
+                || stroke[0][i].max(stroke[1][i]) < edge[0][i].min(edge[1][i])
+        }) {
+            return Ok(None);
+        }
+        return fail("diagonal", "Do not draw along an existing partition.");
+    }
+    span.at(a).map(Some).map_err(|_| {
+        Failure::new(
+            "precision",
+            "Cannot locate a unique joint on the partition.",
+        )
+    })
+}
 
 pub(in crate::model) struct IntersectionBudget {
     pairs: usize,

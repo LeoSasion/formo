@@ -38,6 +38,26 @@ class Plan:
     def nfaces(self) -> int:
         return len(self.ring_counts)
 
+    def edge_paint(self, rows):
+        return welded_paint_rows(rows, self.extra.get("paint_endpoints"))
+
+
+def welded_paint_rows(rows, endpoints):
+    """Project sparse rows onto this weld without editing saved metadata."""
+    if not endpoints or not isinstance(rows, list):
+        return rows
+    result = list(rows)
+    for index, a, b in endpoints:
+        result[index] = {**rows[index], "a": a, "b": b}
+    return result
+
+
+def binary_paint_rows(positions, edges, inverse, painted):
+    if edges.dtype not in (np.int32, np.int64):
+        edges = np.ascontiguousarray(edges, dtype=np.int64)
+    return _native.native.binary_paint_rows(
+        positions, np.ascontiguousarray(edges), inverse, painted, _mesh._KEY_SCALE, (10.0 ** -_mesh._KEY_DECIMALS) ** 2)
+
 
 def weld(pos: np.ndarray, sequential: bool = False):
     """``(vpos, point_ids)``: what :meth:`Mesh.bulk_weld` returns on an EMPTY
@@ -55,7 +75,7 @@ def weld(pos: np.ndarray, sequential: bool = False):
 
 
 def plan(pos, edges, flags, curves, layers, layer_names, rings, sizes,
-         counts, sequential=False) -> Plan:
+         counts, sequential=False, *, painted=None, paint_rows=None) -> Plan:
     """The built mesh of a format-3 block (already cleared of non-finite
     points), as :class:`Plan`. ``sequential``: built by the per-entity
     walk (vertices in the order each one's point comes)."""
@@ -86,8 +106,15 @@ def plan(pos, edges, flags, curves, layers, layer_names, rings, sizes,
         curve = [None] * len(all_edges)
     layer = ([None] * len(all_edges) if layer_ids is None else
              [layer_names[i] if i is not None else None for i in layer_ids])
-    return Plan(vpos, all_edges, soft, hidden, curve, layer, corners,
-                sizes, counts, ef_start, ef_face)
+    result = Plan(vpos, all_edges, soft, hidden, curve, layer, corners,
+                  sizes, counts, ef_start, ef_face)
+    if isinstance(painted, list) and painted:
+        endpoints = (_native.native.welded_paint_rows(pos, inverse, vpos, i64(edges[paint_rows]))
+                     if paint_rows is not None else
+                     binary_paint_rows(vpos, edges, inverse, painted))
+        if endpoints:
+            result.extra["paint_endpoints"] = endpoints
+    return result
 
 
 def plan_of(mesh) -> Plan | None:
@@ -102,7 +129,8 @@ def plan_of(mesh) -> Plan | None:
         hit = d["_deferred_plan"] = plan(
             s["pos"], s["edges"], s["flags"], s["curves"], s["layers"],
             s["meta"].get("edge_layers") or [], s["rings"], s["sizes"],
-            s["counts"], s.get("sequential", False))
+            s["counts"], s.get("sequential", False), painted=s["meta"].get("edge_materials"),
+            paint_rows=s.get("paint_rows"))
     return hit
 
 

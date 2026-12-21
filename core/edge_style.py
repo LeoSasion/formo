@@ -142,7 +142,7 @@ def edge_vertices(mesh, scene, paint=None, inherited_layer=None, average=None) -
         normal_signs = plan_normal_signs(plan)
         from formats.igz import _edge_material_map, _face_attrs_from_json
         from core.mesh import edge_material_key
-        paints = _edge_material_map(mesh.__dict__["_deferred_source"]["meta"])
+        paints = _edge_material_map(mesh.__dict__["_deferred_source"]["meta"], plan)
         materials = ([paints.get(edge_material_key(a, b)) for a, b in points]
                      if paints else [None] * len(points))
         soft = plan.soft

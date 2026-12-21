@@ -5,6 +5,7 @@ const SOFT: u32 = 2u;
 const OUTSIDE: u32 = 4u;
 const START: u32 = 8u;
 const END: u32 = 16u;
+const PAINT: u32 = 32u;
 
 struct ModelEdge {
     @location(0) a: vec3<f32>,
@@ -30,7 +31,8 @@ fn flag_set(flags: u32, bit: u32) -> bool {
 }
 
 fn edge_ink(object_id: f32, flags: u32) -> vec3<f32> {
-    let model = select(vec3<f32>(0.39, 0.37, 0.34), camera.edge.rgb, camera.edge.w > 0.5);
+    let style = select(vec3<f32>(0.39, 0.37, 0.34), camera.edge.rgb, camera.edge.w > 0.5);
+    let model = select(style, unpack4x8unorm(flags).yzw, flag_set(flags, PAINT));
     let fade = select(0.0, f32((flags >> 8u) & 255u) / 255.0, flag_set(flags, OUTSIDE));
     let ink = mix(model, vec3<f32>(0.87, 0.86, 0.85), fade);
     return select(ink, selection_ink(vec3<f32>(0.86, 0.24, 0.05)), selected(object_id));

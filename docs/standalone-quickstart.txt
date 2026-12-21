@@ -1,0 +1,254 @@
+FORMO 0.1.0 Alpha · 独立 Rust 桌面版（Windows x64）
+
+先阅读 RELEASE.txt。请用工程副本试用，保留原件。按 Esc 取消未确认的操作。
+
+1. 完整解压，双击 formo_workbench.exe 新建工程。不需要启动服务或安装 Python。
+2. 试用样板时将 standalone-building.fm 拖到程序图标上，或在工作台里打开它。
+   工程包含楼板、四面墙、门窗洞、三根共享柱、图层、基础材质和三条标注。
+3. 在结构树搜索“柱 2”，选中后打开“编辑”，将此实例独立并改高至 3600 mm。
+   检查另外两根柱仍为 3200 mm，试用撤销和重做。另存新文件，关闭再重新打开。
+4. 自行建模可用结构面板的楼板、墙体和柱列。先选楼板，再按楼板顶面定位墙。
+   视口可用 R 画矩形、P 推拉独立轮廓、L 画线。输入数值时可带单位。
+5. 选中顶层单件，用 M 移动、Q 绕坐标轴或拾取面的法向旋转，轻按 Ctrl 切换复制。
+   确认后选中副本。组件副本仍共享定义，单独改高时请先独立此实例。
+   用 flat-panel.fm 的副本测试。按 Ctrl+1、Shift+Z，选板面，按 Q。
+   点左下角和右下角，轻按 Ctrl，输入 37.125°。适配后用 P 点副本，输入 +400mm。
+   oblique-placement.fm 是对应结果。斜向摆放使用 FM v4，仅用新版原生程序打开。
+   仅含轴向摆放时保留旧 FM v1。
+   打开 inclined-sheet.fm 的副本。俯视适配后按 R，悬停在板面，按 ↓ 锁斜面。
+   点左下角，向左上移动，输入 1250mm,1000mm。保存重开，按 P 将新板拉高 250mm。
+   inclined-profile.fm 是原板拉伸示例。directed-rotation.fm 演示沿斜面法向旋转。
+   在 inclined-profile.fm 副本俯视选中斜板，按 S，点左边靠上三枚手柄的中间一个，
+   输入 1.25,1.5,2 并回车。与 scaled-profile.fm 比较。撤销重做后保存重开。
+   再用 S 点右边中点，轻按 Ctrl，输入 0.8，从中心把长边从 5 米缩到 4 米。
+6. 选中构件后按 F3 搜索“材质库”。用“新建纯色”给选中件单独着色，输入名称后
+   点击色块输入六位颜色值。编辑已有材质会更新整个工程中使用它的所有对象。
+
+7. 选样板的“北墙”，打开“编辑”。墙厚改为 240、墙高改为 3600，再改窗洞宽高。
+   点“修改墙体”一次应用。保留基面和洞口类型，不会自动移动邻墙。
+8. 在副本中选中“柱 3”后按 Delete。核对名称和 ID，再确认或用 Esc 取消。
+   一次撤销可恢复完整选区。若某个构件仍有标注或其他引用，整批都将保留。
+9. 选北墙，按住 Ctrl 再选南墙，松开后按 Ctrl+G 建组，按 M 整体移动。
+   另存重开后，点击墙面选中整组，按 Ctrl+Shift+G 解组。只支持一层独立构件。
+10. 打开 painted-profile.fm，按 P，点选楼板面，输入 -250mm 后回车。
+    检查两个天井、8 米底边标注与正背面颜色。撤销一次回到原平面。
+    关闭桌面后可用随包配方对照，输出文件须为新路径。
+    .\formo.exe run pull-down.json --open painted-profile.fm --output slab-down.fm
+
+11. 新建工程。按 R 画 8 米 × 6 米矩形，按 F 在边的内侧单击，输入 +200mm 回车。
+    按 P 点外围窄带，输入 +3000mm 回车。撤销一次后可改点中心面试 -300mm。
+    墙和地面共边，整件不是封闭实体。关闭桌面，用新文件名运行同一矩形样板。
+    .\formo.exe run perimeter-walls.json --output perimeter.fm
+    打开 painted-perimeter.fm 可检查双天井、内墙朝向和 8 米底边尺寸。
+
+12. 新建工程。按 L，在同一平面依次点选至少三个角，再点击起点闭合。
+    可逐段撤销。按 P 点选新面，输入 +200mm 回车。保存重开后检查边与侧壁。
+    关闭桌面后可用下方配方建一面竖直山墙，厚 200 mm，脊高 4.6 m。
+    .\formo.exe run drawn-gable.json --output gable.fm
+
+13. 选中一个独立的顶层对象。按 L，按住 Ctrl 点击可见面的一条外边或端点，
+    松开 Ctrl，再点另一侧的外边。Esc 可取消。连线须留在同一对象的可见共面区域内并避开孔洞。
+    也可在起笔前轻按并松开 Ctrl，然后单击两条边。再轻按 Ctrl 可切回画线。
+    一次撤销同时恢复原面和两条边。下方命令可在距楼板左侧 3 米处作分割。
+    .\formo.exe run divide-face.json --output divided.fm
+    另可打开 join-wires.fm，Ctrl+1 俯视，Shift+Z 适应画面。选中斜面所在对象，
+    用上述方法依次点低檐和高檐的中点。分界线接合三条孤边，得到 16 点、18 边、3 面。
+    跨过已有分区可用 span-panels.fm。俯视并适应画面，选中对象，按 L，轻按 Ctrl。
+    点击最左和最右外边的中点，得到六个面。两处分界都应连通，一次撤销恢复三个面。
+    局部推拉用 inclined-grid.fm。按 Ctrl+1、Shift+Z，按 P，点九格中央一格内部。
+    输入 +223.6068mm。保存、重开，再用 P 点已抬高的中心，输入 -111.8034mm。
+    只改变中间一格的高度。每次撤销或重做一笔。
+    另开一份原始九格斜板，俯视选中，按 L，轻按 Ctrl。从左下角画到右上角。
+    直线穿过两个原交点，九格变成十二个面。保存重开，用 P 拉中间格右下半个三角形。
+    移边用原始九格斜板。按 Ctrl+1、Shift+Z，按 M，点中心格右边的边内，输入
+    +350mm。保存重开，俯视按 M 点中心格下边的边内，输入 +223.6068mm。
+    检查两条分界均带动各自的交点。按 P 拉起中心格，撤销并重做。
+    相邻推拉请重新打开原始九格。俯视按 P，中心格输入 +447.2136mm，右邻格输入
+    +223.6068mm。保存重开后，中心格输入 -111.8034mm，右邻格输入 -55.9017mm。
+    每次点当前顶面内部。两格应保持高低差，逐笔撤销、重做后共墙仍只有一份。
+    接平请另开原始九格，中心和右邻都输入 +223.6068mm。两格应共用一条顶边。
+    保存重开后点中心输入 -55.9017mm，再点右邻输入 +111.8034mm。核对两次撤销、重做。
+    三格接合请从原始九格开始，按 P 依次点中排左、右、中，各输入 +223.6068mm。
+    保存重开后，中心输入 -55.9017mm，右侧 +111.8034mm，左侧 +55.9017mm。
+    检查两个接缝仍在，左侧高于中间、低于右侧。每笔都可以独立撤销。
+    试画闭合轮廓可打开 sloping-sheet.fm，俯视并适应画面。选中斜板，按 L 再轻按 Ctrl。
+    在面内依次点出 L 形，避开外边，捕捉起点闭合。Ctrl+Z 退回一点，Esc 取消。
+    闭合后按 P 点内面并输入 +300mm。参照随包的 raised-profile.fm。
+    .\formo.exe run raised-profile.json --output lifted.fm
+    试贯通可打开 sloped-through.fm 副本。俯视并适应画面。按 P 点三角形内部。
+    关闭保留底面，推到提示的对面，或输入 -223.6068mm。先撤销重做，再保存重开。
+    按 P 重新点选 L 形内面，同样推穿。凹口处应保留板面。
+    也可分步推入 L 形。输入 -100mm，保存重开，再对凹底输入 +40mm。
+    剩余 163.607mm。再次按 P 点凹底并输入 -163.607mm。撤销应恢复 60mm 凹深。
+    重做贯通后，按 M 选三角孔水平边中段，输入 +190.06578mm。边长变为约 1430mm。
+    保存重开后按 M 选 L 形孔内拐角的竖边中段，输入 +200mm。窄段加宽至 1100mm。
+
+14. 从空白文件按 R 画 4000mm × 200mm，按 P 点窄面并输入 +3000mm。
+    按 Shift+Z 适应画面，转到能看见长侧面的位置。按 R 在面内点两个对角点。
+    避开顶点和边。按 P 点矩形内面，关闭保留底面，向内推至对面或输入 -200mm。
+    按 M 点一条竖直洞边的中段，输入 300mm 扩大，两侧同步。Esc 可取消。
+    撤销、重做，另存后重开，按 M 再点同一边，输入 -100mm 缩窄。
+    在同一对平行面上可继续开窗，每个矩形推穿后再画下一个。多选或复制会移动整件。
+    打开 free-window.fm 可从 1500 mm × 1500 mm 的净洞开始练习改宽。
+    打开 two-windows.fm，按 M 点左窗的右竖边，输入 100mm。左窗变为 900 mm，
+    右窗仍宽 1500 mm。最多 32 个窗，每条边距和窗间距均须大于 0.1 mm。
+    关闭桌面后也可以用以下配方生成新文件。
+    .\formo.exe run free-window.json --output my-window.fm
+15. 试做壁龛。在厚 200 mm 的体块侧面画内框，按 P 点内面，输入 -80mm 后另存重开。
+    也可打开 window-niche.fm，左侧为深 80 mm 的壁龛，右侧已贯通。
+    按 P 点壁龛底面，输入 +20mm 拉回到 60 mm 深，再按 P 点底面输入 -140mm 打通。
+    一次撤销回到深 60 mm，再撤销回到深 80 mm。新洞打通后可继续开下一扇窗。
+
+16. 在步骤 11 的同一圈墙上继续。Ctrl+2 转到正视，Shift+Z 适应画面。
+    按 R 在外墙面内画窗，P 点内面并输入 -200mm。Ctrl+3 转到相邻墙。
+    按 R 从墙脚向面内画门，或从门顶吸附到墙脚。直边分点可复用，避开转角。
+    既有中间分点须仍有边连接。移动时不能越过地面固定分点。
+    触边矩形须用 P 一次推穿。输入 -200mm。按 M 选竖边中段改宽。
+    另存、关闭、重开，核对门口地面和另一洞口。保留旧文件的副本，早期版本
+    可能无法读取记录一条边拆成三段的文件。
+    打开 connected-room.fm 可从窗宽 1500 mm、门宽 1000 mm 继续。
+    关闭桌面后也可从空白重放样例，输出使用新文件名。
+    .\formo.exe run connected-room.json --output room-copy.fm
+
+17. Shift+M 联动移动原始顶点、一段边或整个面。预览时 Esc 取消，空格回到选择。
+    用 inclined-wire.fm 的副本，按 Ctrl+1、Shift+Z。Shift+M 点外框右边中点，
+    按右箭头锁定 X，输入 250mm 回车。按空格，撤销、重做、保存、关闭并重开。
+    单击边线选中线框，按 Shift+J 闭合边线成面。按 P 点孔左侧板面，拉 +223.6068mm。
+    确认孔贯通，保存重开。锁层、开放或分叉的线框无法成面。M 仍用于调整门窗。
+
+当前支持可无损保存的无附件 FM 子集。文件上限 64 MiB，其中预留 16 KiB 给相机和分屏。
+复杂项目请保留原件。
+formo.exe 是无界面工具。需要重新生成样板时，在此目录用 PowerShell 运行下方命令。
+输出使用新文件名。构建信息见 BUILD.txt，依赖和字体声明随包提供。
+附带插件的包另有 PLUGINS.txt。七个 Rust 示例默认关闭，按需启用并单独授权写入。
+
+FORMO 0.1.0 Alpha · Standalone Rust desktop for Windows x64
+
+Read RELEASE.txt first. Work on a copy and keep the original. Esc cancels a pending tool.
+
+Extract the folder and start formo_workbench.exe. No Python or document server is required.
+Open standalone-building.fm or drop it on the program icon. Find 柱 2 in the hierarchy,
+make that instance unique, change its height to 3600 mm and check the other two stay
+at 3200 mm. Undo, redo, save a copy and reopen it. Use the structure panel to create a
+slab, walls and repeated posts. R draws a rectangle, P extrudes a loose profile and L draws lines.
+Use M to move and Q to turn around a coordinate axis or a picked face normal by signed decimal degrees. Tap Ctrl to copy selected top-level leaves.
+Component copies share their definition. Make a copy unique before changing its height alone.
+Open a copy of flat-panel.fm. Press Ctrl+1 and Shift+Z. Select the panel and press Q.
+Pick the lower left and lower right corners. Tap Ctrl and enter 37.125°. Fit and pull
+the copy +400mm. Compare with oblique-placement.fm. Open oblique FM v4 files in this
+native build. Axis-only files retain FM v1.
+Fit a top view of a copy of inclined-sheet.fm. Press R, hover over the face and press
+Down. Click the lower left corner, move up and left and enter 1250mm,1000mm. Save and
+reopen, then use P on the new sheet and enter +250mm. See inclined-profile.fm for the
+original sheet extruded and directed-rotation.fm for a turn around the surface normal.
+In a top view of inclined-profile.fm select the plate, press S and click the middle
+of the three handles near the upper left. Enter 1.25,1.5,2 and compare the result
+with scaled-profile.fm. Undo, redo, save a copy and reopen it. Select it and press S,
+pick the right midpoint, tap Ctrl and enter 0.8 to shorten 5 m to 4 m about the center.
+Press F3 and find Material Library. Use New Color to paint selected objects independently.
+Editing an existing color updates all its uses throughout the project.
+Select 北墙 and choose Edit. Change its thickness, height and window dimensions. Click Update wall.
+The base plane stays fixed. Adjacent walls are unchanged.
+In a copy of the sample select 柱 3 and press Delete. Review the names and IDs.
+Confirm or press Esc to cancel. One undo restores all selected objects. References can block removal.
+Select 北墙, Ctrl-click 南墙, then press Ctrl+G to group them. Press M to move the group.
+Save a copy and reopen it. Pick a wall and press Ctrl+Shift+G to ungroup the pair.
+Open painted-profile.fm, press P, click the slab and type -250mm followed by Enter.
+Check both openings, the 8 m dimension and the two paint colors. Undo once to restore
+the flat profile. Close the desktop and run the pull-down.json command above to compare.
+Draw an 8 m by 6 m rectangle with R. Press F, click just inside the edge and enter +200mm.
+Press P, click the narrow band and enter +3000mm. Undo, then try -300mm in the center.
+The walls and floor share edges. The combined mesh is not a closed solid.
+Close the desktop before running the perimeter-walls.json example above.
+Open painted-perimeter.fm to check both courtyards, the inner walls and the 8 m dimension.
+
+In a new file press L. Click at least three corners in one plane, then click the first to close.
+Undo works one segment at a time. Press P, click the face, type +200mm and press Enter.
+Save and reopen. For a vertical gable with a 4.6 m ridge, close the desktop and run the
+drawn-gable.json example above. Use a new output name.
+Select an independent top-level object. Press L and Ctrl-click an outer edge or vertex.
+Release Ctrl and click another outer edge on the same planar sheet. Avoid holes.
+Escape cancels. One undo restores the original face and edges. See divide-face.json.
+You can also tap and release Ctrl before picking the first edge. Tap again to cancel.
+Try join-wires.fm. Press Ctrl+1 and Shift+Z. Select the object. Use L as above from the
+midpoint of the low eave to the midpoint of the high eave. Check for 16 vertices, 18 edges
+and 3 faces. One undo restores all three loose edges.
+To cross existing divisions, open span-panels.fm. Fit the top view, select the object,
+press L and tap Ctrl. Click the midpoints of the far left and right edges. Check that
+both seams connect to the new line. Undo once to go from six faces back to three.
+For a local pull, open inclined-grid.fm. Press Ctrl+1 and Shift+Z. Press P and pick
+inside the middle cell. Enter +223.6068mm. Save, reopen, then pick the lifted cap
+with P and enter -111.8034mm. Only the center should move. Undo and redo each step.
+Open a fresh grid in top view. Select the sheet, press L and tap Ctrl. Draw from
+bottom left to top right through both junctions. Check for twelve faces. Reopen
+and pull the lower right triangle in the middle cell with P.
+On a fresh grid press Ctrl+1, Shift+Z, then M. Click halfway along the right edge
+of the center cell. Enter +350mm. Save, reopen and fit the top view. Press M on
+the lower edge of the center cell and enter +223.6068mm. Both lines keep their
+junctions. Pull the resized cell with P. Undo and redo.
+To share a wall between adjacent cells, start with a fresh grid. Fit the top view.
+Use P to raise the middle cell by +447.2136mm and its right neighbor by +223.6068mm.
+Save and reopen. Pick inside the two caps in the same order and enter -111.8034mm
+and -55.9017mm. Undo and redo each change. Check the single shared wall.
+For a level joint open the original grid again. Use +223.6068mm for both cells.
+Check the single top edge, save and reopen. Pull the center by -55.9017mm and
+the right cell by +111.8034mm. Check both undo and redo steps.
+Start again and pick the left, right and center caps of the middle row, in that
+order. Enter +223.6068mm each time. Reopen and enter -55.9017mm for the center,
++111.8034mm for the right and +55.9017mm for the left. Check both seams and undo.
+For a closed outline, open sloping-sheet.fm, fit the top view and select the sheet.
+Press L and tap Ctrl. Click an L shape inside the face and snap to its start to close.
+Ctrl+Z backs up one corner while drawing. Escape cancels. After closing, press P,
+pick the inner face and type +300mm. Compare the result with raised-profile.fm.
+Open a copy of sloped-through.fm in the fitted top view. Press P and pick inside the
+triangle. Turn off Keep Base. Push to the stop or enter -223.6068mm. Undo, redo, save
+and reopen. Pick the L with P and push through. The notch of the L must stay solid.
+For a staged cut in the L, enter -100mm, save and reopen. Pick the recessed cap
+with P, enter +40mm and pick it again. Enter -163.607mm. Undo once to restore the
+60mm recess. Redo and use M on the middle of the horizontal triangle edge. Enter
++190.06578mm. Its length should reach about 1430mm. Save and reopen. Use M at
+the vertical inside edge of the L. Enter +200mm. The narrow part is now 1100mm.
+
+Press R in a new file and draw a 4000mm × 200mm rectangle. Press P, pick the narrow
+face and enter +3000mm. Fit with Shift+Z. Orbit until the long side is visible.
+Press R and pick two opposite corners inside that face, clear of its edges.
+Press P, pick the inner panel, turn off Keep Base and push through or type -200mm.
+Press M and click the middle of a vertical rim. Enter 300mm to widen both sides.
+Undo, redo, save a copy and reopen. Use -100mm on the same edge to narrow the opening.
+Finish each opening before drawing the next one on the same pair of faces. Leave more
+than 0.1 mm to every margin and other opening. The limit is 32 openings per block.
+Copy mode and multiple selection move entire objects. Open free-window.fm for a 1500 mm
+square opening. In two-windows.fm press M, pick the right jamb of the left opening and
+enter 100mm. The left opening is now 900 mm wide. The right opening stays 1500 mm wide.
+
+To make a niche, push a new panel by -80mm in a 200 mm thick block, save and reopen.
+Or open window-niche.fm. Press P, pick the recessed panel on the left and enter +20mm.
+The recess is now 60 mm deep. Pick it again with P and enter -140mm to cut through.
+Undo once to return to 60 mm and again for 80 mm. The other opening stays clear.
+
+Continue on the raised perimeter. Press Ctrl+2 and Shift+Z for the front view.
+Draw a rectangle inside the wall with R. Pick its panel with P and enter -200mm.
+Use Ctrl+3 for the adjacent side. Start R partway along the bottom edge and draw
+into the wall, or snap down to it from the top corner. Avoid turns. Straight
+splits may be reused if they keep incident edges. Do not move past floor splits.
+A panel touching one outer edge must go all the way through. Enter -200mm with P.
+Pick a vertical rim with M to change its width. Save a copy and reopen to check
+the floor and both openings. Earlier builds can reject three-way edge splits.
+Open connected-room.fm to resume with a 1500 mm window and a 1000 mm door.
+The connected-room.json command above replays this sample in a blank document.
+
+Use Shift+M for one vertex, edge or face. Press Escape to cancel or Space to select.
+Open a copy of inclined-wire.fm. Press Ctrl+1, Shift+Z and Shift+M. Click the midpoint
+of the right outer edge. Press the right arrow to lock X and enter 250mm. Press Space.
+Undo, redo, save, close and reopen. Select the wire. Press Shift+J to form a face.
+Press P, pick the surface left of the hole and enter +223.6068mm. Save and reopen.
+The hole goes through. Open, branched or locked wires cannot form a face.
+Use M to resize openings.
+
+Only a verified subset of attachment-free FM files is supported. The 64 MiB limit includes
+16 KiB reserved for cameras and panes. Keep originals.
+Packages built with -WithPlugins include PLUGINS.txt and seven optional Rust examples.
+Loading plugins and granting write access are separate steps. Both are off by default.
+To rebuild the example with the included headless tool, use an unused output path.
+
+.\formo.exe run .\standalone-building.json --output .\new-building.fm

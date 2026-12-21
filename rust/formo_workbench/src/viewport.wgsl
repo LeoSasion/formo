@@ -51,7 +51,9 @@ struct Fragment {
     @builtin(position) position: vec4<f32>,
     @location(0) rgb: vec3<f32>,
     @location(1) world: vec3<f32>,
-    @location(2) grid: f32,
+    // Line-grid flags and face sides are discrete per primitive. Perspective
+    // interpolation can turn 3.0 into 2.9999998 and let the back draw win.
+    @location(2) @interpolate(flat) grid: f32,
     @location(3) uv: vec2<f32>,
     @location(4) surface: vec4<f32>,
     @location(5) moved: f32,

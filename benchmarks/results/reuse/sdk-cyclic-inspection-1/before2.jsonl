@@ -1,0 +1,111 @@
+{"formo.exe": "fe4e47c9b0c4c6b384aac31cc4f190e3487ec53aef48ef7f9bf5745de9749c40", "formo_solids.wasm": "466fa9d81012f5568ffc64e74ec31537e77195a282cb2414ce444135917ae18c", "formo_wall.wasm": "737a8815b66bee12f79f0dff454157f7ac3a695c1746ae0a9eaf0e8970dcf64d"}
+{"series": "first", "segments": 16, "process": {"peak_rss": 20504576, "rss": 16859136}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 20475904, "rss": 16879616}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 20123648, "rss": 16887808}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 20254720, "rss": 16887808}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 20160512, "rss": 16920576}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 20254720, "rss": 16891904}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 20635648, "rss": 16961536}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 20504576, "rss": 16842752}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 20525056, "rss": 16855040}}
+{"series": "first", "segments": 16, "process": {"peak_rss": 20582400, "rss": 16887808}}
+{"case":"mcp.first.16","calls":1,"values":{"digest":"0b28b3fa31b1d27a92bbb41a20be161ca90e793dfc09a1eed106e9f8a152a419"},"samples":[{"ns":5852000,"stable":true},{"ns":3996000,"stable":true},{"ns":4414400,"stable":true},{"ns":4108300,"stable":true},{"ns":5614400,"stable":true},{"ns":3831500,"stable":true},{"ns":4516000,"stable":true},{"ns":3693200,"stable":true},{"ns":4644800,"stable":true}],"before":{"peak_rss":64552960,"rss":21991424},"after":{"peak_rss":64552960,"rss":22396928},"version":"before2"}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 20635648, "rss": 16879616}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 20635648, "rss": 17010688}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 20635648, "rss": 17010688}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 20635648, "rss": 17010688}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 20635648, "rss": 17010688}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 20635648, "rss": 17010688}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 20635648, "rss": 17010688}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 20635648, "rss": 17010688}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 20635648, "rss": 17014784}}
+{"series": "warm", "segments": 16, "process": {"peak_rss": 20635648, "rss": 17014784}}
+{"case":"mcp.warm.16","calls":1,"values":{"digest":"0b28b3fa31b1d27a92bbb41a20be161ca90e793dfc09a1eed106e9f8a152a419"},"samples":[{"ns":2525100,"stable":true},{"ns":1557000,"stable":true},{"ns":1677900,"stable":true},{"ns":1907200,"stable":true},{"ns":2056500,"stable":true},{"ns":2505000,"stable":true},{"ns":2030300,"stable":true},{"ns":1797500,"stable":true},{"ns":2248900,"stable":true}],"before":{"peak_rss":64552960,"rss":22396928},"after":{"peak_rss":64552960,"rss":22396928},"version":"before2"}
+{"series": "first", "segments": 256, "process": {"peak_rss": 20598784, "rss": 16969728}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 20512768, "rss": 16904192}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 20209664, "rss": 17002496}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 20525056, "rss": 16908288}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 20537344, "rss": 16920576}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 20553728, "rss": 16982016}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 20533248, "rss": 16941056}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 20365312, "rss": 17027072}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 20238336, "rss": 16936960}}
+{"series": "first", "segments": 256, "process": {"peak_rss": 20602880, "rss": 17006592}}
+{"case":"mcp.first.256","calls":1,"values":{"digest":"6fe6a3caceb432a0d31236a1c78eb068ff576efac178f013a63658196956a43f"},"samples":[{"ns":3888200,"stable":true},{"ns":11437300,"stable":true},{"ns":4354500,"stable":true},{"ns":5537500,"stable":true},{"ns":3862600,"stable":true},{"ns":5388800,"stable":true},{"ns":4242600,"stable":true},{"ns":4353100,"stable":true},{"ns":5164000,"stable":true}],"before":{"peak_rss":64552960,"rss":22396928},"after":{"peak_rss":64552960,"rss":22458368},"version":"before2"}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 20574208, "rss": 16941056}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 20574208, "rss": 17076224}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 20574208, "rss": 17076224}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 20574208, "rss": 17076224}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 20574208, "rss": 17076224}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 20574208, "rss": 17076224}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 20574208, "rss": 17076224}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 20574208, "rss": 17076224}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 20574208, "rss": 17076224}}
+{"series": "warm", "segments": 256, "process": {"peak_rss": 20574208, "rss": 17076224}}
+{"case":"mcp.warm.256","calls":1,"values":{"digest":"6fe6a3caceb432a0d31236a1c78eb068ff576efac178f013a63658196956a43f"},"samples":[{"ns":2111100,"stable":true},{"ns":1408100,"stable":true},{"ns":1379200,"stable":true},{"ns":1960000,"stable":true},{"ns":1430000,"stable":true},{"ns":1237400,"stable":true},{"ns":1366000,"stable":true},{"ns":3751700,"stable":true},{"ns":1652400,"stable":true}],"before":{"peak_rss":64552960,"rss":22458368},"after":{"peak_rss":64552960,"rss":22458368},"version":"before2"}
+{"series": "first", "segments": 768, "process": {"peak_rss": 20570112, "rss": 17313792}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 20504576, "rss": 17260544}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 20267008, "rss": 17330176}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 20238336, "rss": 17272832}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 20267008, "rss": 17305600}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 20561920, "rss": 17252352}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 20238336, "rss": 17309696}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 20594688, "rss": 17334272}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 20234240, "rss": 17485824}}
+{"series": "first", "segments": 768, "process": {"peak_rss": 20619264, "rss": 17346560}}
+{"case":"mcp.first.768","calls":1,"values":{"digest":"c7d3a01ec163e70076fe6db5edc078379cbeb699930b7982b578183db88eefbd"},"samples":[{"ns":4726700,"stable":true},{"ns":13834700,"stable":true},{"ns":5305900,"stable":true},{"ns":18026300,"stable":true},{"ns":17279200,"stable":true},{"ns":4992600,"stable":true},{"ns":4735200,"stable":true},{"ns":5201300,"stable":true},{"ns":6475400,"stable":true}],"before":{"peak_rss":64552960,"rss":22458368},"after":{"peak_rss":64552960,"rss":22462464},"version":"before2"}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 20553728, "rss": 17289216}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 20553728, "rss": 17293312}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 20553728, "rss": 17293312}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 20553728, "rss": 17293312}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 20553728, "rss": 17293312}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 20553728, "rss": 17293312}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 20553728, "rss": 17293312}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 20553728, "rss": 17293312}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 20553728, "rss": 17293312}}
+{"series": "warm", "segments": 768, "process": {"peak_rss": 20553728, "rss": 17293312}}
+{"case":"mcp.warm.768","calls":1,"values":{"digest":"c7d3a01ec163e70076fe6db5edc078379cbeb699930b7982b578183db88eefbd"},"samples":[{"ns":2055100,"stable":true},{"ns":2531600,"stable":true},{"ns":2661700,"stable":true},{"ns":3301400,"stable":true},{"ns":2504400,"stable":true},{"ns":2276100,"stable":true},{"ns":2085100,"stable":true},{"ns":2974400,"stable":true},{"ns":11812400,"stable":true}],"before":{"peak_rss":64552960,"rss":22462464},"after":{"peak_rss":64552960,"rss":22462464},"version":"before2"}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 20561920, "rss": 17326080}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 20566016, "rss": 17539072}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 20115456, "rss": 17514496}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 20512768, "rss": 17477632}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 20553728, "rss": 17600512}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 20295680, "rss": 17539072}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 20111360, "rss": 17518592}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 20271104, "rss": 17514496}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 20549632, "rss": 17637376}}
+{"series": "first", "segments": 1024, "process": {"peak_rss": 20541440, "rss": 17489920}}
+{"case":"mcp.first.1024","calls":1,"values":{"digest":"0f2d397b53cfbf17f04e8ffea2912fd8aa024a76bef46a731d4d8cd3d3d8578f"},"samples":[{"ns":5010600,"stable":true},{"ns":5114300,"stable":true},{"ns":4562300,"stable":true},{"ns":5273100,"stable":true},{"ns":5501800,"stable":true},{"ns":5675900,"stable":true},{"ns":4500100,"stable":true},{"ns":5019500,"stable":true},{"ns":5782200,"stable":true}],"before":{"peak_rss":64552960,"rss":22462464},"after":{"peak_rss":64552960,"rss":22462464},"version":"before2"}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 20566016, "rss": 17563648}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 20566016, "rss": 17567744}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 20566016, "rss": 17567744}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 20566016, "rss": 17567744}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 20566016, "rss": 17567744}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 20566016, "rss": 17567744}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 20566016, "rss": 17567744}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 20566016, "rss": 17567744}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 20566016, "rss": 17567744}}
+{"series": "warm", "segments": 1024, "process": {"peak_rss": 20566016, "rss": 17567744}}
+{"case":"mcp.warm.1024","calls":1,"values":{"digest":"0f2d397b53cfbf17f04e8ffea2912fd8aa024a76bef46a731d4d8cd3d3d8578f"},"samples":[{"ns":2369500,"stable":true},{"ns":1903600,"stable":true},{"ns":1811200,"stable":true},{"ns":1992500,"stable":true},{"ns":2242900,"stable":true},{"ns":2206800,"stable":true},{"ns":3620200,"stable":true},{"ns":2704800,"stable":true},{"ns":1785500,"stable":true}],"before":{"peak_rss":64552960,"rss":22462464},"after":{"peak_rss":64552960,"rss":22462464},"version":"before2"}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 20561920, "rss": 17756160}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 20594688, "rss": 17723392}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 20578304, "rss": 17620992}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 20525056, "rss": 17809408}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 20254720, "rss": 17666048}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 20160512, "rss": 17793024}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 20574208, "rss": 17879040}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 20328448, "rss": 17743872}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 20230144, "rss": 17559552}}
+{"series": "first", "segments": 2048, "process": {"peak_rss": 20504576, "rss": 17862656}}
+{"case":"mcp.first.2048","calls":1,"values":{"digest":"947a3156918e96539bcc0b3b41e463068b4c3ce7d1901004b29bffc76f5ad2fc"},"samples":[{"ns":5758700,"stable":true},{"ns":6225500,"stable":true},{"ns":5798800,"stable":true},{"ns":5428500,"stable":true},{"ns":5498300,"stable":true},{"ns":17993000,"stable":true},{"ns":6346500,"stable":true},{"ns":5541900,"stable":true},{"ns":5236100,"stable":true}],"before":{"peak_rss":64552960,"rss":22462464},"after":{"peak_rss":64552960,"rss":22466560},"version":"before2"}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 20557824, "rss": 17666048}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 20557824, "rss": 17739776}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 20557824, "rss": 17739776}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 20557824, "rss": 17739776}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 20557824, "rss": 17739776}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 20557824, "rss": 17739776}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 20557824, "rss": 17739776}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 20557824, "rss": 17739776}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 20557824, "rss": 17739776}}
+{"series": "warm", "segments": 2048, "process": {"peak_rss": 20557824, "rss": 17739776}}
+{"case":"mcp.warm.2048","calls":1,"values":{"digest":"947a3156918e96539bcc0b3b41e463068b4c3ce7d1901004b29bffc76f5ad2fc"},"samples":[{"ns":1553600,"stable":true},{"ns":1540300,"stable":true},{"ns":1766900,"stable":true},{"ns":2455100,"stable":true},{"ns":1391100,"stable":true},{"ns":1606300,"stable":true},{"ns":1745000,"stable":true},{"ns":1633700,"stable":true},{"ns":1518300,"stable":true}],"before":{"peak_rss":64552960,"rss":22466560},"after":{"peak_rss":64552960,"rss":22466560},"version":"before2"}

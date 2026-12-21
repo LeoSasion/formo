@@ -1256,6 +1256,10 @@ def test_turning_a_cut_wall_preserves_the_hole_and_original_mesh(document):
 
 def test_bound_rust_mcp_services_scope_and_save_handshake(request_workbench):
     """Exercise the real queue. Only the desktop's file completion is simulated."""
+    from contextlib import contextmanager
+    from itertools import count
+    from queue import Queue
+    from threading import Thread
     from time import monotonic, sleep
 
     cli, _ = binaries()
@@ -1278,20 +1282,68 @@ def test_bound_rust_mcp_services_scope_and_save_handshake(request_workbench):
     def service(name, **args):
         return request(endpoint, {"tool": name, **args}, Authorization="Bearer " + bridge["token"])
 
-    def invoke(name, args=None, seq=1):
+    # The same stream pipelines several requests before reading responses.
+    # Each request must be independently addressable for cancellation.
+    sequence = count(2)
+
+    def invoke(name, args=None):
         params = {"name": name}
         if args is not None:
             params["arguments"] = args
-        return {"jsonrpc": "2.0", "id": seq, "method": "tools/call", "params": params}
+        return {"jsonrpc": "2.0", "id": next(sequence), "method": "tools/call", "params": params}
 
     discovery = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
 
+    @contextmanager
+    def stream(*flags):
+        with subprocess.Popen([cli, "mcp", *flags], env=env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            frames = Queue()
+
+            def drain():
+                for line in proc.stdout:
+                    frames.put(line)
+
+            def send(msg):
+                proc.stdin.write(json.dumps(msg).encode() + b"\n")
+                proc.stdin.flush()
+
+            def receive():
+                line = frames.get(timeout=8)
+                if bridge["token"].encode() in line:
+                    pytest.fail("bridge credential in MCP output")
+                return json.loads(line)
+
+            reader = Thread(target=drain, daemon=True)
+            reader.start()
+            try:
+                yield send, receive
+            finally:
+                proc.stdin.close()
+                assert proc.wait(10) == 0
+                reader.join(timeout=2)
+                assert not reader.is_alive()
+            if proc.stderr.read():
+                pytest.fail("unexpected MCP diagnostics")
+            assert frames.empty()
+
     def exchange(flags, messages):
-        out = subprocess.run([cli, "mcp", *flags], capture_output=True, env=env, check=True,
-                             input=b"".join(json.dumps(m).encode() + b"\n" for m in messages), timeout=12)
-        assert not out.stderr
-        assert not any(bridge["token"].encode() in line for line in out.stdout.splitlines())
-        return [json.loads(line)["result"] for line in out.stdout.splitlines()]
+        # Keep the seven-request burst. Busy replies may overtake accepted
+        # calls. Retry only rejected IDs once after draining the first burst.
+        with stream(*flags) as (send, receive):
+            for msg in messages:
+                send(msg)
+            replies = [receive() for _ in messages]
+            by_id = {row["id"]: row for row in replies}
+            assert len(by_id) == len(messages) and set(by_id) == {msg["id"] for msg in messages}
+            for msg in messages:
+                if by_id[msg["id"]].get("error", {}).get("code") == -32000:
+                    follow = dict(msg, id=next(sequence))
+                    send(follow)
+                    reply = receive()
+                    assert reply["id"] == follow["id"]
+                    by_id[msg["id"]] = reply
+            return [by_id[msg["id"]]["result"] for msg in messages]
 
     assert [t["name"] for t in exchange([], [discovery])[0]["tools"]] == ["formo_model"]
     for flags in [["mcp", "--allow-save"], ["stdio", "--workbench", "--allow-save"]]:
@@ -1315,45 +1367,62 @@ def test_bound_rust_mcp_services_scope_and_save_handshake(request_workbench):
     edit_only = exchange(["--workbench", "--allow-modeling"], [invoke("save_document")])[0]
     assert edit_only["structuredContent"]["error"]["code"] == "permission"
 
-    command = [cli, "mcp", "--workbench", "--allow-modeling", "--allow-save"]
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env) as proc:
-        def send(msg):
-            proc.stdin.write(json.dumps(msg).encode() + b"\n")
-            proc.stdin.flush()
-
+    with stream("--workbench", "--allow-modeling", "--allow-save") as (send, receive):
         def answer():
-            return json.loads(proc.stdout.readline())["result"]["structuredContent"]
+            return receive()["result"]["structuredContent"]
 
-        try:
-            send(invoke("document_info"))
-            assert answer() == service("document_info")
-            for ok in (True, False):
-                send(invoke("save_document"))
-                deadline = monotonic() + 5
-                while not (job := poll().get("request")):
-                    assert monotonic() < deadline
-                    sleep(.025)
+        send(invoke("document_info"))
+        assert answer() == service("document_info")
+        for ok in (True, False):
+            save = invoke("save_document")
+            send(save)
+            deadline = monotonic() + 5
+            while not (job := poll().get("request")):
+                assert monotonic() < deadline
+                sleep(.025)
+            try:
                 assert service("save_status", request=job)["state"] == "running"
-                write = service("formo_model", arguments=recipe("apply", WALL, state["revision"]))
+                edit = recipe("apply", WALL, state["revision"])
+                write = service("formo_model", arguments=edit)
                 assert write["error"]["code"] == "permission"
-                poll(action="saved", request=job, ok=ok)
-                result = answer()
                 if ok:
-                    assert result["id"] == job and result["state"] == "done"
-                else:
-                    assert result["error"]["code"] == "save_failed"
-            poll(allow_modeling=False, allow_save=False)
-            send(invoke("save_document"))
-            assert answer()["error"]["code"] == "save_unavailable"
-            send(invoke("formo_model", recipe("apply", WALL, state["revision"])))
-            assert answer()["error"]["code"] == "permission"
-            assert request(route + "?sync=1", **desktop)["revision"] == state["revision"]
-            assert not poll(action="stop")["active"]
-            send(invoke("document_info"))
-            assert answer()["error"]["code"] == "workbench"
-        finally:
-            proc.stdin.close()
-            assert proc.wait(10) == 0
+                    # The active save pins the document owner. Saturate all
+                    # four queued slots and test cancellation behind overflow.
+                    queued = invoke("formo_model", edit)
+                    send(queued)
+                    pings = [{"jsonrpc": "2.0", "id": next(sequence), "method": "ping"}
+                             for _ in range(3)]
+                    for ping in pings:
+                        send(ping)
+                    for cancel in (False, True):
+                        if cancel:
+                            send({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                  "params": {"requestId": queued["id"]}})
+                        rejected = invoke("formo_model", edit)
+                        send(rejected)
+                        busy = receive()
+                        assert busy["id"] == rejected["id"] and busy["error"]["code"] == -32000
+            finally:
+                poll(action="saved", request=job, ok=ok)
+            reply = receive()
+            assert reply["id"] == save["id"]
+            result = reply["result"]["structuredContent"]
+            if ok:
+                assert result["id"] == job and result["state"] == "done"
+                for ping in pings:
+                    assert receive() == {"jsonrpc": "2.0", "id": ping["id"], "result": {}}
+                assert request(route + "?sync=1", **desktop)["revision"] == state["revision"]
+            else:
+                assert result["error"]["code"] == "save_failed"
+        poll(allow_modeling=False, allow_save=False)
+        send(invoke("save_document"))
+        assert answer()["error"]["code"] == "save_unavailable"
+        send(invoke("formo_model", recipe("apply", WALL, state["revision"])))
+        assert answer()["error"]["code"] == "permission"
+        assert request(route + "?sync=1", **desktop)["revision"] == state["revision"]
+        assert not poll(action="stop")["active"]
+        send(invoke("document_info"))
+        assert answer()["error"]["code"] == "workbench"
 
 
 def _separate(g):

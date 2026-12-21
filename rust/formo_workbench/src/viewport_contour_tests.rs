@@ -215,6 +215,80 @@ impl Harness {
 
 #[test]
 #[ignore = "requires a real WGPU adapter and color readback"]
+fn perspective_paint_on_the_opposite_side_never_leaks_into_visible_pixels() {
+    use crate::native::{Job, Projects};
+    let original = Projects::default()
+        .run(Job::Open {
+            name: "双天井.fm".into(),
+            bytes: include_bytes!("../../../tests/data/standalone/painted-profile.fm").to_vec(),
+        })
+        .unwrap()
+        .mesh
+        .unwrap()
+        .triangles;
+    assert!(!original.is_empty());
+    let mut harness = Harness::new([704, 480]);
+    let mut viewport = Viewport::empty(1);
+    viewport.display = DisplayOptions {
+        axes: false,
+        grid: false,
+        edges: false,
+        ..Default::default()
+    };
+    // Use the actual triangulated FM. Change the paint of each side
+    // independently. Only the side facing the camera can affect pixels.
+    for perspective in [true, false] {
+        for pitch in [0.2, -0.2] {
+            let mut render = |change_front: Option<bool>| {
+                let mut scene = RenderScene {
+                    triangles: original.clone(),
+                    ..Default::default()
+                };
+                for tri in &mut scene.triangles {
+                    if let Some(front) = change_front {
+                        let (rgb, rgba) = if front {
+                            (&mut tri.color, &mut tri.material_rgba)
+                        } else if let Some(BackMaterial::Paint {
+                            color,
+                            material_rgba,
+                            ..
+                        }) = &mut tri.back
+                        {
+                            (color, material_rgba)
+                        } else {
+                            panic!("missing back color");
+                        };
+                        *rgb = [240, 40, 20, 255];
+                        *rgba = None;
+                    }
+                }
+                viewport.set_scene(scene);
+                viewport.camera.orthographic = !perspective;
+                viewport.camera.pitch = pitch;
+                viewport.fit();
+                harness.frame(&mut viewport, &[], true).1.unwrap()
+            };
+            let reference = render(None);
+            let changed = |bytes: Vec<u8>| {
+                reference
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(bytes.as_chunks::<4>().0)
+                    .filter(|(a, b)| a != b)
+                    .count()
+            };
+            let visible = changed(render(Some(pitch > 0.)));
+            let hidden = changed(render(Some(pitch < 0.)));
+            eprintln!("perspective={perspective} pitch={pitch} visible={visible} hidden={hidden}");
+            assert!(visible > 1_000, "the selected side is not visible");
+            assert_eq!(hidden, 0, "opposite paint bled into the visible side");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a real WGPU adapter and color readback"]
 fn depth_occludes_selected_groups_and_preserves_same_owner_material() {
     let size = [512, 384];
     let mut harness = Harness::new(size);

@@ -181,6 +181,10 @@ fn readout(
         format!("{deg:.1}°")
     };
     Some(match tool {
+        ViewportTool::MoveBoundary(grip) => {
+            let p = point?;
+            (Some(Vec3::from(grip.anchor.position).midpoint(p)), signed(grip.distance(p)))
+        }
         ViewportTool::Line { start: Some(a), .. } | ViewportTool::Move(Some(a)) => {
             dist(a.position.into(), point?)
         }
@@ -245,8 +249,8 @@ fn readout(
         ViewportTool::Rotate {
             center: Some(center),
             arm: Some(arm),
-        }
-        | ViewportTool::Sketch {
+        } => (point, center.angle_label(arm, point?.as_dvec3().to_array())),
+        ViewportTool::Sketch {
             mode: SketchMode::Protractor | SketchMode::CenterArc | SketchMode::Pie,
             start: Some(center),
             second: Some(arm),
@@ -304,7 +308,7 @@ fn readout(
             }
         }
         ViewportTool::Extrude {
-            face: Some((_, start)),
+            face: Some(PullPreview { start, .. }),
         } => {
             let mid = Vec3::from(start.position) + Vec3::from(start.normal) * (0.5 * height?);
             (Some(mid), signed(height?))
@@ -320,7 +324,7 @@ fn readout(
             let text = if f[0] == f[1] && f[1] == f[2] {
                 format!("× {:.2}", f[0])
             } else {
-                let mask = grip.map(|g| g.mask).unwrap_or_else(|| f.map(|k| k != 1.0));
+                let mask = grip.map(|g| g.mask()).unwrap_or_else(|| f.map(|k| k != 1.0));
                 ["X", "Y", "Z"]
                     .into_iter()
                     .enumerate()
@@ -361,8 +365,8 @@ pub(super) fn draw(
     let point = hit.map(|h| Vec3::from(h.point.position));
     let dial = match tool {
         ViewportTool::North(center) => center.or(point),
-        ViewportTool::Rotate { center, .. }
-        | ViewportTool::Sketch {
+        ViewportTool::Rotate { center, .. } => center.map(|c| Vec3::from(c.display().position)).or(point),
+        ViewportTool::Sketch {
             mode: SketchMode::Protractor,
             start: center,
             ..
@@ -420,7 +424,7 @@ pub(super) fn draw(
             );
         }
         if let ViewportTool::Extrude {
-            face: Some((_, start)),
+            face: Some(PullPreview { start, .. }),
         } = tool
             && let Some(h) = height
         {
@@ -491,12 +495,20 @@ mod tests {
             "R 5.00 m  ·  24 sides"
         );
         assert_eq!(
-            measure(ViewportTool::Rectangle(Some(ORIGIN))),
+            measure(ViewportTool::Rectangle(Some(ORIGIN.into()))),
             (Some(Vec3::new(1.5, 2.0, 0.0)), "3.00 m × 4.00 m".to_owned())
         );
         assert_eq!(
             measure(ViewportTool::Extrude {
-                face: Some(("wall", ORIGIN))
+                face: Some(PullPreview {
+                    object: "wall",
+                    start: ORIGIN,
+                    region: None,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    stop: None,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    levels: &[],
+                })
             }),
             (Some(Vec3::new(0.0, 0.0, -0.625)), "-1.25 m".to_owned())
         );
@@ -512,8 +524,8 @@ mod tests {
     #[test]
     fn angle_uses_same_plane_and_sign_as_rotation() {
         let tool = ViewportTool::Rotate {
-            center: Some(ORIGIN),
-            arm: Some(Vec3::X.to_array()),
+            center: Some(ORIGIN.into()),
+            arm: Some(glam::DVec3::X.to_array()),
         };
         let text = readout(
             tool,
@@ -538,10 +550,10 @@ mod tests {
             position: [2.0, 1.0, 0.0],
             ..ORIGIN
         };
-        let far = plane::square(ORIGIN, target, true).unwrap();
+        let far = plane::square(ORIGIN.into(), target.into(), true).unwrap().display().position;
         let centered = ORIGIN.rectangle_start(far, true);
         let (mid, text) = readout(
-            ViewportTool::Rectangle(Some(centered)),
+            ViewportTool::Rectangle(Some(centered.into())),
             Some(far.into()),
             &units,
             true,

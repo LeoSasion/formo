@@ -2,8 +2,8 @@
 //! Group explicit subelement assignments by name, once per source mesh.
 use super::{Selection, ENTRIES};
 use formo_plugin_api::{
-    Capability, Context, Entry, Extension, ExtensionResult, Failure, MeshAttributes, MeshHandle,
-    MeshTopology, Next, Outcome, Snapshot, Step,
+    Capability, Context, Entry, Extension, ExtensionResult, Failure, MeshHandle, MeshProperties,
+    Next, Outcome, Snapshot, Step,
 };
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -67,7 +67,8 @@ fn malformed() -> Failure {
     Failure::new("topology", "Mesh attributes do not match the source graph.")
 }
 
-fn collect(mesh: MeshTopology, attrs: MeshAttributes) -> Result<Assignments, Failure> {
+fn collect(mesh: MeshProperties) -> Result<Assignments, Failure> {
+    let attrs = mesh.attributes;
     // Sparse rows are strictly ordered. Validate the join without allocating
     // a marker for every unpainted element in a large source mesh.
     if !attrs.edges.is_sorted_by(|a, b| a.edge < b.edge)
@@ -75,11 +76,13 @@ fn collect(mesh: MeshTopology, attrs: MeshAttributes) -> Result<Assignments, Fai
         || attrs
             .edges
             .last()
-            .is_some_and(|a| a.edge >= mesh.edges.len())
+            .is_some_and(|a| a.edge >= mesh.edge_count)
         || attrs
             .faces
             .last()
-            .is_some_and(|a| a.face >= mesh.faces.len())
+            .is_some_and(|a| a.face >= mesh.face_count)
+        || !mesh.hidden.is_sorted_by(|a, b| a < b)
+        || mesh.hidden.last().is_some_and(|&i| i >= mesh.edge_count)
     {
         return Err(malformed());
     }
@@ -141,35 +144,32 @@ impl Extension for Attributes {
 
     fn start(_: Context, args: Selection) -> ExtensionResult<Self> {
         Ok(Next::read(
-            vec![Step::ReadMeshes {
+            vec![Step::ReadMeshAttributes {
                 targets: args.targets,
-                with_attributes: true,
             }],
             (),
         ))
     }
 
     fn resume(_: Context, _: (), mut snapshot: Snapshot) -> ExtensionResult<Self> {
-        let Some(Outcome::Meshes {
+        let Some(Outcome::MeshProperties {
             instances,
             definitions,
-            attributes,
         }) = snapshot.results.pop()
         else {
             return Err(malformed());
         };
-        if definitions.len() != attributes.len()
-            || instances
-                .iter()
-                .any(|item| item.definition >= definitions.len())
+        if instances
+            .iter()
+            .any(|item| item.definition >= definitions.len())
         {
             return Err(malformed());
         }
         // Bound the expansion into per-name indices independently of the
         // host's byte and fuel budgets. Shared placements consume no extra rows.
-        if attributes
+        if definitions
             .iter()
-            .map(|a| a.edges.len() + a.faces.len())
+            .map(|d| d.attributes.edges.len() + d.attributes.faces.len())
             .sum::<usize>()
             > 1024
         {
@@ -187,8 +187,7 @@ impl Extension for Attributes {
             .collect();
         let definitions = definitions
             .into_iter()
-            .zip(attributes)
-            .map(|(mesh, attrs)| collect(mesh, attrs))
+            .map(collect)
             .collect::<Result<_, _>>()?;
         Ok(Next::report(Report {
             instances,
@@ -219,38 +218,42 @@ mod tests {
             };
             assert!(spec.permits(entry, &recipe));
             assert!(matches!(recipe.steps.as_slice(),
-                [Step::ReadMeshes { with_attributes: true, targets: PreviewTargets::Items(items) }]
+                [Step::ReadMeshAttributes { targets: PreviewTargets::Items(items) }]
                 if matches!(items.as_slice(), [Target::Id {id}] if id == "panel")));
         }
     }
 
     #[test]
     fn protected_rows_keep_their_original_indices_and_require_an_ordered_join() {
-        let mesh = MeshTopology {
-            points: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
-            edges: vec![[0, 1], [1, 2], [2, 0]],
-            faces: vec![vec![vec![0, 1, 2]]],
+        let mut mesh = MeshProperties {
+            edge_count: 3,
+            face_count: 1,
+            hidden: vec![1],
+            attributes: formo_plugin_api::MeshAttributes {
+                edges: vec![EdgeAttributes {
+                    edge: 2,
+                    protected: true,
+                    ..Default::default()
+                }],
+                faces: vec![FaceAttributes {
+                    face: 0,
+                    protected: true,
+                    ..Default::default()
+                }],
+            },
             ..Default::default()
         };
-        let mut attrs = MeshAttributes {
-            edges: vec![EdgeAttributes {
-                edge: 2,
-                protected: true,
-                ..Default::default()
-            }],
-            faces: vec![FaceAttributes {
-                face: 0,
-                protected: true,
-                ..Default::default()
-            }],
-        };
-        let report = collect(mesh.clone(), attrs.clone()).unwrap();
+        let report = collect(mesh.clone()).unwrap();
         assert_eq!(report.protected_edges, [2]);
         assert_eq!(report.protected_faces, [0]);
-        attrs.edges.push(attrs.edges[0].clone());
-        assert!(collect(mesh.clone(), attrs.clone()).is_err());
-        attrs.edges.clear();
-        attrs.faces[0].face = 1;
-        assert!(collect(mesh, attrs).is_err());
+        assert_eq!(report.hidden_edges, [1]);
+        mesh.hidden.push(3);
+        assert!(collect(mesh.clone()).is_err());
+        mesh.hidden.clear();
+        mesh.attributes.edges.push(mesh.attributes.edges[0].clone());
+        assert!(collect(mesh.clone()).is_err());
+        mesh.attributes.edges.clear();
+        mesh.attributes.faces[0].face = 1;
+        assert!(collect(mesh).is_err());
     }
 }

@@ -65,8 +65,8 @@ impl RectangleLock {
     /// Down takes precedence over a plane reference only at a square inference.
     pub(crate) fn toggle_square(
         &mut self,
-        start: ConstructionPoint,
-        hover: Option<ConstructionPoint>,
+        start: PlaneAnchor,
+        hover: Option<PlaneAnchor>,
     ) -> bool {
         if *self == Self::Square {
             *self = Self::Free;
@@ -115,18 +115,21 @@ impl RectangleLock {
 }
 
 pub(super) fn square(
-    start: ConstructionPoint,
-    end: ConstructionPoint,
+    start: PlaneAnchor,
+    end: PlaneAnchor,
     force: bool,
-) -> Option<[f32; 3]> {
-    let [a, b, _, d] = rectangle_corners(start, end.position.into());
+) -> Option<PlaneAnchor> {
+    let [a, b, _, d] = start.outline(end.position);
     let (u, v) = (b - a, d - a);
     let (w, h) = (u.length(), v.length());
     let side = w.max(h);
     if w.min(h) < 1e-6 || (!force && (w - h).abs() > 0.04 * side) {
         return None;
     }
-    Some((a + (u / w + v / h) * side).to_array())
+    Some(PlaneAnchor {
+        position: (a + (u / w + v / h) * side).to_array(),
+        ..start
+    })
 }
 
 pub(super) fn hover(
@@ -144,7 +147,9 @@ pub(super) fn hover(
         tool,
         ViewportTool::Paint | ViewportTool::Extrude { face: None }
     ) {
-        if let Some(boundaries) = hit.object.and_then(|id| geometry.face_outlines.get(id)) {
+        // Paint applies to the object. Only P picks one of its two regions.
+        let region = if matches!(tool, ViewportTool::Paint) { None } else { hit.region };
+        if let Some(boundaries) = hit.object.and_then(|id| geometry.face_boundaries(id, region)) {
             for boundary in boundaries {
                 draw_path(
                     painter,
@@ -271,18 +276,67 @@ impl Geometry {
     pub(super) fn extrusion_height(
         &self,
         cursor: CursorProjection,
-        object: &str,
-        start: ConstructionPoint,
+        pull: PullPreview<'_>,
         snapping: InferenceOptions,
-    ) -> Option<(f32, Option<ConstructionHit<'_>>)> {
+    ) -> Option<(f64, Option<ConstructionHit<'_>>)> {
+        let PullPreview { object, start, .. } = pull;
         let ray = cursor.ray();
         let normal = Vec3::from(start.normal).try_normalize()?;
         let origin = Vec3::from(start.position);
+        let visible = self.surface_depth(ray);
+        // The active gesture owns this hint, including when two unrelated
+        // panels on the same object have different depths.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(formo_api::PullStop { opposite, depth_m: depth, .. }) = pull.stop {
+            let target = origin - normal * depth as f32;
+            let opposite_hit = visible.is_some_and(|(_, hit)| {
+                hit.object == Some(object)
+                    && hit.source.face.and_then(|t| t.source_face).map(usize::from) == Some(opposite)
+            });
+            let near_stop = cursor.frame.screen(cursor.rect, target)
+                .zip(cursor.frame.screen(cursor.rect, origin))
+                .is_some_and(|(end, start)| {
+                    let distance = cursor.pointer.distance(end);
+                    distance <= ENDPOINT_PICK_RADIUS && distance < start.distance(end) * 0.5
+                });
+            if opposite_hit || (snapping.intersection && near_stop) {
+                if !formo_core::model::display::placement_fits(0., depth) {
+                    return None;
+                }
+                return Some((-depth, Some(ConstructionHit {
+                    source: Default::default(),
+                    region: None,
+                    point: ConstructionPoint {position:target.to_array(), ..start},
+                    inference: Some(Inference::Intersection),
+                    object: None,
+                    edge: None,
+                })));
+            }
+        }
+        // An original adjacent cap is a signed reference even when the
+        // viewing ray is parallel to the extrusion axis. Never infer this
+        // from the depth of an arbitrary triangle on the same object.
+        #[cfg(not(target_arch = "wasm32"))]
+        if !pull.levels.is_empty()
+            && let Some((depth, hit)) = visible
+            && hit.object == Some(object)
+            && let Some(face) = hit.source.face.and_then(|t| t.source_face)
+            && let Ok(i) = pull.levels.binary_search_by_key(&usize::from(face), |p| p.face)
+        {
+            if self.covers(ray, depth, |t| {
+                t.object.as_deref() == Some(object) && t.source_face == Some(face)
+            }) {
+                return None;
+            }
+            return Some((pull.levels[i].distance_m, Some(hit)));
+        }
         // Level to an actual feature. A sloping surface under the cursor
         // must not cause a continuous jump away from the normal drag.
         let reference = self
             .edge_at(cursor, EdgePick::Construction(None, snapping))
             .map(|hit| ConstructionHit {
+                source: Default::default(),
+                region: None,
                 point: ConstructionPoint {
                     position: hit.point.to_array(),
                     ..start
@@ -292,7 +346,7 @@ impl Geometry {
                 edge: None,
             })
             .or_else(|| {
-                self.surface(ray).filter(|hit| {
+                visible.map(|(_, hit)| hit).filter(|hit| {
                     hit.object != Some(object)
                         && Vec3::from(hit.point.normal).dot(normal).abs() > 0.9999
                 })
@@ -300,16 +354,33 @@ impl Geometry {
         if let Some(hit) = reference {
             let height = (Vec3::from(hit.point.position) - origin).dot(normal);
             if height.abs() >= 0.0002 {
-                return Some((height, Some(hit)));
+                return Some((f64::from(height), Some(hit)));
             }
         }
-        Some((ray.height_along(start)?, None))
+        Some((f64::from(ray.height_along(start)?), None))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn rectangle_preview_uses_the_selected_side_of_the_axis_threshold() {
+        for s in [0.1 - 1e-10_f64, 0.1 + 1e-10_f64] {
+            let normal = [(1.-s*s).sqrt(), 0.6*s, 0.8*s];
+            let start = PlaneAnchor { normal, position: [0.; 3] };
+            let end = [0., 1., 2.];
+            let drawn = rectangle_corners(start, Vec3::from(end));
+            let submitted = formo_core::model::display::sketch_rectangle(
+                start.position, end.map(f64::from), normal, None, false,
+            ).unwrap();
+            for (a,b) in drawn.into_iter().zip(submitted) {
+                assert!(a.as_dvec3().distance(glam::DVec3::from(b)) < 1e-6, "{s} {a:?} {b:?}");
+            }
+        }
+    }
+
     #[test]
     fn centered_rectangle_preserves_size_and_plane() {
         let center = ConstructionPoint {
@@ -325,13 +396,13 @@ mod tests {
             position: [1., -2., 6.9],
             ..center
         };
-        assert_eq!(square(center, end, false), Some(far));
+        assert_eq!(square(center.into(), end.into(), false).map(|p| p.display().position), Some(far));
         let wide = ConstructionPoint {
             position: [1., -2., 5.],
             ..center
         };
-        assert!(square(center, wide, false).is_none());
-        assert_eq!(square(center, wide, true), Some(far));
+        assert!(square(center.into(), wide.into(), false).is_none());
+        assert_eq!(square(center.into(), wide.into(), true).map(|p| p.display().position), Some(far));
     }
 
     #[test]
@@ -343,14 +414,14 @@ mod tests {
         let near = ConstructionPoint { position: [1., -2., 6.85], ..start };
         let wide = ConstructionPoint { position: [1., -2., 4.], ..start };
         let mut lock = RectangleLock::Free;
-        assert!(!lock.toggle_square(start, Some(wide)));
-        assert!(!lock.toggle_square(start, Some(start)));
-        assert!(lock.toggle_square(start, Some(near)));
+        assert!(!lock.toggle_square(start.into(), Some(wide.into())));
+        assert!(!lock.toggle_square(start.into(), Some(start.into())));
+        assert!(lock.toggle_square(start.into(), Some(near.into())));
         assert_eq!(lock, RectangleLock::Square);
-        assert_eq!(square(start, wide, lock == RectangleLock::Square), Some([1., -2., 7.]));
-        assert!(lock.toggle_square(start, Some(wide)));
+        assert_eq!(square(start.into(), wide.into(), lock == RectangleLock::Square).map(|p| p.display().position), Some([1., -2., 7.]));
+        assert!(lock.toggle_square(start.into(), Some(wide.into())));
         assert_eq!(lock, RectangleLock::Free);
-        assert!(square(start, wide, lock == RectangleLock::Square).is_none());
+        assert!(square(start.into(), wide.into(), lock == RectangleLock::Square).is_none());
     }
 
     #[test]

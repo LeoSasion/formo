@@ -81,7 +81,7 @@ impl Watch {
         ctx: &Context,
         name: String,
         doc: &str,
-        url: &str,
+        endpoint: &plugins::Endpoint,
         query: EventQuery,
         slot: Arc<()>,
     ) -> Result<Self, Failure> {
@@ -90,7 +90,7 @@ impl Watch {
         let watch = Self {
             name: name.clone(),
             document: doc.into(),
-            url: url.into(),
+            url: endpoint.key().into(),
             next: query.since.clone(),
             requested: None,
             conflict: None,
@@ -100,7 +100,7 @@ impl Watch {
             earliest: Instant::now(),
             initial: true,
         };
-        let (ctx, doc, url) = (ctx.clone(), doc.to_owned(), url.to_owned());
+        let (ctx, doc, endpoint) = (ctx.clone(), doc.to_owned(), endpoint.clone());
         std::thread::Builder::new()
             .name("model-observer".into())
             .spawn(move || {
@@ -116,8 +116,7 @@ impl Watch {
                     publish(Ok(Message::Ready(sub.cancellation(), write)))?;
                     while let Ok(head) = work.recv() {
                         let read = plugins::available(&name, write, &[]);
-                        match sub.poll(&doc, &head, read, |req| plugins::execute(&url, &name, req))
-                        {
+                        match sub.poll(&doc, &head, read, |req| endpoint.observe(&name, req)) {
                             Ok(page) => publish(Ok(Message::Page(page)))?,
                             Err(e) if e.code == "conflict" => publish(Ok(Message::Conflict))?,
                             Err(e) => return Err(e),
@@ -232,9 +231,10 @@ impl Watches {
         ctx: &Context,
         body: Value,
         doc: &str,
-        url: &str,
+        endpoint: &plugins::Endpoint,
         head: &str,
     ) -> Result<Value, Failure> {
+        let url = endpoint.key();
         let Control {
             observer,
             base,
@@ -344,7 +344,7 @@ impl Watches {
                     ctx,
                     observer.clone(),
                     doc,
-                    url,
+                    endpoint,
                     query,
                     self.workers.clone(),
                 )?);
@@ -434,21 +434,18 @@ impl Watches {
             }
             true
         });
-        if lines.len() > 250 {
-            lines.drain(..lines.len() - 220);
-        }
     }
 }
 
 impl Workbench {
     pub(in crate::app) fn finish_plugin_observers(&mut self, phase: Phase) {
         let scope = self
-            .session_url("model")
+            .model_endpoint()
             .zip(self.modeling.document_id())
             .zip(self.modeling.revision());
         let watches = &mut self.python_console.watches;
-        if let Some(((url, doc), head)) = scope {
-            drop(watches.finish(doc, &url, head, phase));
+        if let Some(((endpoint, doc), head)) = scope {
+            drop(watches.finish(doc, endpoint.key(), head, phase));
         } else {
             watches.release();
         }
@@ -459,15 +456,15 @@ impl Workbench {
             if self.closing || !self.edit_path.is_empty() {
                 return Err(invalid());
             }
-            let url = self.session_url("model").ok_or_else(invalid)?;
+            let endpoint = self.model_endpoint().ok_or_else(invalid)?;
             let doc = self.modeling.document_id().ok_or_else(invalid)?;
             let head = self.modeling.revision().ok_or_else(invalid)?;
             self.python_console
                 .watches
-                .control(ctx, body, doc, &url, head)
+                .control(ctx, body, doc, &endpoint, head)
         };
         let value = run().unwrap_or_else(|error| json!({"error":error}));
-        self.python_console.current.lines.push(value.to_string());
+        self.python_console.current.push(value.to_string());
     }
 
     pub(in crate::app) fn poll_plugin_observers(&mut self, ctx: &Context) {
@@ -480,12 +477,12 @@ impl Workbench {
         let scope = if self.closing || !self.edit_path.is_empty() {
             None
         } else {
-            self.session_url("model")
+            self.model_endpoint()
                 .zip(self.modeling.document_id())
                 .zip(self.modeling.revision())
         };
         let console = &mut self.python_console;
-        let Some(((url, doc), head)) = scope else {
+        let Some(((endpoint, doc), head)) = scope else {
             console.watches.release();
             return;
         };
@@ -494,6 +491,7 @@ impl Workbench {
         } else {
             &mut console.other
         };
+        let previous = buffer.lines.len();
         if !console.watches.views.is_empty() {
             let src = self
                 .viewport
@@ -505,20 +503,28 @@ impl Workbench {
                     plugin: console.tool.as_ref().map(|t| t.command()),
                     scene: self.current_view.as_deref(),
                 });
-            console
-                .watches
-                .tick_views(ctx, doc, &url, head, src.as_ref(), &mut buffer.lines);
+            console.watches.tick_views(
+                ctx,
+                doc,
+                endpoint.key(),
+                head,
+                src.as_ref(),
+                &mut buffer.lines,
+            );
         }
         console
             .watches
-            .tick(ctx, doc, &url, head, &mut buffer.lines);
+            .tick(ctx, doc, endpoint.key(), head, &mut buffer.lines);
+        if previous != buffer.lines.len() {
+            buffer.bound_output();
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use plugins::live_tests::{desktop_session, desktop_url};
+    use plugins::live_tests::desktop_session;
 
     const OBSERVER: &str = "formo.info.activity";
 
@@ -545,7 +551,13 @@ mod tests {
         ] {
             assert!(
                 watches
-                    .control(&Context::default(), input, "d", "u", "r")
+                    .control(
+                        &Context::default(),
+                        input,
+                        "d",
+                        &plugins::Endpoint::Service("u".into()),
+                        "r"
+                    )
                     .is_err()
             );
         }
@@ -555,16 +567,16 @@ mod tests {
     #[test]
     #[ignore = "started by test_formo_model_observers with a temporary document"]
     fn live_desktop_observer() {
-        let (base, call) = desktop_session();
+        let (base, endpoint, call) = desktop_session();
         let query = json!({"version":1,"action":"query","steps":[]});
         let initial = call(query.clone(), &base);
         let doc = initial["document_id"].as_str().unwrap();
-        let url = desktop_url();
+        let url = endpoint.key().to_owned();
         let ctx = Context::default();
         let mut watches = Watches::default();
         let control = |w: &mut Watches, body: Value, head: &str| {
             let value = super::super::model_input(&body.to_string(), Some(head)).unwrap();
-            w.control(&ctx, value, doc, &url, head).unwrap()
+            w.control(&ctx, value, doc, &endpoint, head).unwrap()
         };
         let wait = |w: &mut Watches, head: &str| {
             let mut lines = vec![];
@@ -597,7 +609,10 @@ mod tests {
         let steps = json!([
             {"op":"box","size":[100,200,300],"as":"column"},
             {"op":"make_component","target":{"ref":"column"}},
-            {"op":"instance","target":{"ref":"column"},"origin":[400,0,0]}
+            {"op":"instance","target":{"ref":"column"},"origin":[400,0,0]},
+            {"op":"set_document_data","plugin":"org.columns","value":{"count":2}},
+            {"op":"define_layer","name":"Joinery"},
+            {"op":"activate_layer","name":"Joinery"}
         ]);
         assert!(
             call(json!({"version":1,"action":"preview","steps":steps}), &base)["events"]
@@ -665,10 +680,19 @@ mod tests {
         assert_eq!(replay[1], both[1]);
         control(&mut watches, cancel.clone(), head);
         // A placement ID selects the family only when it is its prototype.
-        for (key, matches) in [(&objects[0], 3), (&objects[1], 0)] {
+        for (filter, matches) in [
+            (json!({"definitions":[objects[0]]}), 3),
+            (json!({"definitions":[objects[1]]}), 0),
+            (json!({"affected":{"active_layer":true}}), 3),
+            (json!({"affected":{"document_data":["org.columns"]}}), 3),
+            (
+                json!({"affected":{"resource_libraries":["org.columns"]}}),
+                0,
+            ),
+        ] {
             control(
                 &mut watches,
-                json!({"observer":OBSERVER,"since":&base,"filter":{"definitions":[key]}}),
+                json!({"observer":OBSERVER,"since":&base,"filter":filter}),
                 head,
             );
             let page = wait(&mut watches, head);

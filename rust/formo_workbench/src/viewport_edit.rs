@@ -98,7 +98,27 @@ impl Geometry {
             .collect()
     }
 
+    pub(super) fn native_scale(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return !self.pick_sources.is_empty();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
     pub(super) fn scale_bounds(&self, selection: &[String]) -> Option<(Bounds, Mat3)> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.native_scale() {
+            let [id] = selection else { return None };
+            let source = self.pick_sources.get(*self.editable_sources.get(id)?)?;
+            let (pose, limits) = source.local_box();
+            let axes = pose.frame.transposed();
+            let offset = axes.apply(pose.origin);
+            let [min, max] = limits.map(|p| Vec3::from_array(
+                std::array::from_fn(|i| (offset[i] + p[i]) as f32)
+            ));
+            let columns = axes.0.map(|col| col.map(|v| v as f32));
+            return Some((Bounds { min, max }, Mat3::from_cols_array_2d(&columns)));
+        }
         if selection.is_empty() {
             return None;
         }
@@ -113,6 +133,39 @@ impl Geometry {
             Mat3::from_cols(x, y, z)
         });
         self.selection_bounds(selection, axes).map(|bounds| (bounds, axes))
+    }
+
+    pub(super) fn scale_at(
+        &self, selection: &[String], grip: ScaleGrip, cursor: CursorProjection,
+        about_center: bool, uniform: bool,
+    ) -> Option<[f32; 3]> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.native_scale() {
+            let [id] = selection else { return None };
+            let source = self.pick_sources.get(*self.editable_sources.get(id)?)?;
+            let (pose, [lo, hi]) = source.local_box();
+            let anchor = grip.fractions(about_center);
+            let extent: [f64; 3] = std::array::from_fn(|i| hi[i] - lo[i]);
+            let fixed = pose.transform_point(std::array::from_fn(|i| lo[i] + anchor[i] * extent[i]));
+            let arm = pose.frame.apply(std::array::from_fn(|i| {
+                f64::from(grip.direction[i]) * extent[i] * if about_center { 0.5 } else { 1. }
+            }));
+            // Subtract the true pivot before narrowing to the viewport
+            // basis. Never estimate a short arm by differencing distant
+            // rounded world-space handle positions.
+            let mut frame = cursor.frame;
+            frame.eye_position = (frame.eye_position.as_dvec3() - glam::DVec3::from(fixed)).as_vec3();
+            let relative = ScaleGrip {
+                center: [0.; 3],
+                fixed: [0.; 3],
+                handle: arm.map(|v| v as f32),
+                ..grip
+            };
+            return scale_factors(relative, frame.ray(cursor.rect, cursor.pointer), about_center, uniform);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = selection;
+        scale_factors(grip, cursor.ray(), about_center, uniform)
     }
 
     pub(super) fn selection_bounds(&self, selection: &[String], axes: Mat3) -> Option<Bounds> {
@@ -207,7 +260,7 @@ pub(super) fn grips(bounds: Bounds, axes: Mat3) -> Vec<ScaleGrip> {
                         axes.y_axis.to_array(),
                         axes.z_axis.to_array(),
                     ],
-                    mask,
+                    direction: params,
                     corner: active == mask && active.iter().filter(|&&v| v).count() > 1,
                 });
             }
@@ -240,15 +293,16 @@ pub(super) fn scale_factors(
     let anchor = Vec3::from_array(grip.anchor(about_center));
     let diagonal = Vec3::from_array(grip.handle) - anchor;
     let axes = grip.axes.map(Vec3::from_array);
-    if uniform || grip.corner || grip.mask.iter().filter(|&&v| v).count() == 1 {
+    let mask = grip.mask();
+    if uniform || grip.corner || mask.iter().filter(|&&v| v).count() == 1 {
         let distance = ray.axis_distance(anchor, diagonal.try_normalize()?)?;
         let uniform = uniform || grip.corner;
         return Some(grip.factors(distance / diagonal.length(), uniform));
     }
-    let inactive = grip.mask.iter().position(|&active| !active)?;
+    let inactive = mask.iter().position(|&active| !active)?;
     let target = ray.plane(anchor, axes[inactive])? - anchor;
     Some(std::array::from_fn(|i| {
-        if grip.mask[i] {
+        if mask[i] {
             target.dot(axes[i]) / diagonal.dot(axes[i])
         } else {
             1.0

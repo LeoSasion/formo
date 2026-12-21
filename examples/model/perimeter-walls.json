@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "rectangle", "as": "room", "name": "周边墙与地面", "size": [8000, 6000]},
+    {
+      "op": "edit_topology", "target": {"ref": "room"},
+      "edit": {"kind": "offset_face", "face": 0, "distance": 200}
+    },
+    {
+      "op": "edit_topology", "target": {"ref": "room"},
+      "edit": {"kind": "pull_face", "face": 0, "distance": 3000}
+    },
+    {"op": "measure", "target": {"ref": "room"}},
+    {"op": "inspect", "target": {"ref": "room"}}
+  ]
+}

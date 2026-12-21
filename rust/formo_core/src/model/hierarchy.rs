@@ -5,12 +5,15 @@
 use super::geometry::{self, Orientation, Point};
 use super::{Creation, Result};
 
-pub(super) const MAX_DEPTH: usize = 32;
+pub(super) use crate::jsondoc::MAX_DEPTH;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Pose {
     pub orientation: Orientation,
     pub origin: Point,
+    // Transient only. Track unsnapped positions through an oblique
+    // hierarchy, even when two opposite turns cancel the final tilt.
+    pub exact_origin: Option<Point>,
 }
 
 impl Pose {
@@ -18,14 +21,37 @@ impl Pose {
         Ok(Self {
             orientation: Orientation::read(matrix).ok_or_else(super::fm_input::unsupported)?,
             origin: geometry::point([matrix[12], matrix[13], matrix[14]])?,
+            exact_origin: None,
         })
     }
 
     /// Compose from the root down, rounding at every level as in the workbench.
     pub fn child(self, local: Self) -> Result<Self> {
+        let delta = self.orientation.apply(local.origin);
+        let origin = geometry::translate_checked(
+            self.origin,
+            delta,
+            self.orientation.offset_roundoff(local.origin),
+        )?;
+        let exact_origin = (self.exact_origin.is_some()
+            || !self.orientation.aligned()
+            || !local.orientation.aligned())
+        .then(|| {
+            let base = self.exact_origin.unwrap_or(self.origin);
+            std::array::from_fn(|i| base[i] + delta[i])
+        });
+        if exact_origin.is_some_and(|expected| {
+            (0..3).any(|i| (origin[i] - expected[i]).abs() >= geometry::DISPLAY_TOLERANCE_M)
+        }) {
+            return super::fail(
+                "precision",
+                "Use a local origin to preserve nested placements.",
+            );
+        }
         Ok(Self {
             orientation: self.orientation.after(local.orientation),
-            origin: geometry::translate(self.origin, self.orientation.apply(local.origin))?,
+            origin,
+            exact_origin,
         })
     }
 }
@@ -115,6 +141,7 @@ impl Creation {
         Pose {
             orientation: Orientation::from(&self.object),
             origin: self.object.translation.unwrap_or_default(),
+            exact_origin: None,
         }
     }
 
@@ -256,6 +283,7 @@ pub(super) fn resolve<N: Node>(
         Some(origin) => Pose {
             origin: geometry::point(origin)?,
             orientation: root.into(),
+            exact_origin: None,
         },
         None => parent.transform()?,
     };
@@ -311,7 +339,8 @@ pub(super) fn page<N: Node>(
 #[derive(Clone, Debug)]
 pub(super) struct Embedded {
     pub id: String,
-    pub root_index: usize,
+    // Root positions can change when an unrelated placement is removed.
+    pub root: String,
     pub original: String,
 }
 
@@ -335,6 +364,12 @@ pub(super) struct Nested {
 }
 
 pub(super) type NestedMeshes = std::collections::HashMap<String, Nested>;
+
+#[derive(Clone, Debug)]
+pub(super) struct MemberFork {
+    pub embedded: String,
+    pub visible: Option<String>,
+}
 
 pub(super) struct MemberSource {
     pub embedded: String,
@@ -432,7 +467,7 @@ impl<'a> FileTree<'a> {
         let mut aliases = std::collections::HashMap::with_capacity(shared.len());
         let mut curves = std::collections::HashMap::with_capacity(shared.len());
         for (visible, child) in shared {
-            let (first, later) = if index[visible] < child.root_index {
+            let (first, later) = if index[visible] < index[&child.root] {
                 (visible, &child.id)
             } else {
                 (&child.id, visible)
@@ -468,14 +503,14 @@ pub(super) fn measure<N: Node>(
     mut pose: Pose,
     depth: usize,
     budget: &std::cell::Cell<usize>,
-    mut local: impl FnMut(&N, Pose) -> Result<Option<formo_api::Measurement>>,
+    mut local: impl FnMut(&N, Pose) -> Result<Option<geometry::Extent>>,
 ) -> Result<formo_api::Measurement> {
     fn visit<N: Node>(
         current: N,
         world: Pose,
         depth: usize,
         left: &std::cell::Cell<usize>,
-        local: &mut impl FnMut(&N, Pose) -> Result<Option<formo_api::Measurement>>,
+        local: &mut impl FnMut(&N, Pose) -> Result<Option<geometry::Extent>>,
         total: &mut formo_api::Measurement,
     ) -> Result<()> {
         if depth > MAX_DEPTH || left.get() == 0 {
@@ -487,7 +522,7 @@ pub(super) fn measure<N: Node>(
         left.set(left.get() - 1);
         let count = current.count()?;
         if let Some(bounds) = local(&current, world)? {
-            let placed = geometry::placed(bounds, world.origin, world.orientation)?;
+            let placed = world.placed(bounds)?;
             geometry::accumulate(total, placed)?;
         } else if count == 0 {
             return super::fail("geometry", "Every leaf must contain measurable geometry.");

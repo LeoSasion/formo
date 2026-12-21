@@ -2,7 +2,7 @@
 //! Example guest. The host owns the geometry, identities, permissions and history.
 use formo_plugin_api::{
     BoundsFilter, BoundsRelation, Capability, Command, EditTargets, Entry, Failure, MirrorAxis,
-    ObjectEdit, ObjectFilter, OriginFilter, Recipe, Step, Target, Unit,
+    ObjectEdit, ObjectFilter, OriginFilter, Recipe, Step, Target, TopologyEdit, Unit,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -14,6 +14,8 @@ pub struct Dimensions {
     pub thickness_mm: f64,
     pub height_mm: f64,
     #[serde(default)]
+    pub plane: Option<formo_plugin_api::WorkPlane>,
+    #[serde(default)]
     pub origin_mm: [f64; 3],
     #[serde(default)]
     pub name: Option<String>,
@@ -24,7 +26,8 @@ pub struct Wall;
 impl Command for Wall {
     type Arguments = Dimensions;
     const NAME: &'static str = "wall";
-    const DESCRIPTION: &'static str = "Create and measure an isolated wall along X in millimetres.";
+    const DESCRIPTION: &'static str =
+        "Create and measure an isolated wall in millimetres, optionally on a work plane.";
     const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
     const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
 
@@ -38,14 +41,162 @@ impl Command for Wall {
                 Step::Rectangle {
                     alias: Some("wall".into()),
                     origin: args.origin_mm,
+                    plane: args.plane,
                     size: [args.length_mm, args.thickness_mm],
                     name: Some(args.name.unwrap_or_else(|| "Wall".into())),
                 },
                 Step::Extrude {
                     target: target.clone(),
                     height: args.height_mm,
+                    reverse: false,
                 },
                 Step::Measure { target },
+            ],
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GableArgs {
+    pub length_mm: f64,
+    pub thickness_mm: f64,
+    /// Height of both eaves above the local base.
+    pub eaves_mm: f64,
+    /// Total height to the ridge, measured from the same base.
+    pub ridge_mm: f64,
+    /// Horizontal distance to the ridge from the left corner. Defaults to half the span.
+    #[serde(default)]
+    pub ridge_x_mm: Option<f64>,
+    #[serde(default)]
+    pub origin_mm: [f64; 3],
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+pub struct GableWall;
+
+impl Command for GableWall {
+    type Arguments = GableArgs;
+    const NAME: &'static str = "gable_wall";
+    const DESCRIPTION: &'static str =
+        "Build and measure a gable end in XZ with positive thickness along Y, in millimetres.";
+    const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: GableArgs) -> Result<Recipe, Failure> {
+        let x = args.length_mm;
+        let z = args.eaves_mm;
+        let peak = args.ridge_x_mm.unwrap_or(0.5 * x);
+        if !(z > 0. && args.ridge_mm > z && peak > 0. && peak < x && args.thickness_mm > 0.) {
+            return Err(Failure::new(
+                "gable",
+                "Use positive dimensions and place the ridge above and between the eaves.",
+            ));
+        }
+        let target = Target::Ref {
+            alias: "gable".into(),
+        };
+        let edit = |edit| Step::EditTopology {
+            target: target.clone(),
+            expected: None,
+            scope: None,
+            edit,
+        };
+        // All corners are known. Submit one ordered path instead of
+        // issuing a host call for each point. Its front faces -Y.
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![
+                Step::Linework {
+                    alias: Some("gable".into()),
+                    name: args.name,
+                    origin: args.origin_mm,
+                    points: vec![
+                        [0., 0., 0.],
+                        [x, 0., 0.],
+                        [x, 0., z],
+                        [peak, 0., args.ridge_mm],
+                        [0., 0., z],
+                    ],
+                    edges: None,
+                },
+                edit(TopologyEdit::ClosePath { eye: None }),
+                edit(TopologyEdit::PullFace {
+                    face: 0,
+                    distance: -args.thickness_mm,
+                    keep_base: false,
+                }),
+                Step::Measure {
+                    target: target.clone(),
+                },
+                Step::Inspect { target },
+            ],
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PerimeterArgs {
+    /// Simple building footprint in local XY. Do not repeat the first corner.
+    #[schemars(length(min = 3, max = 256))]
+    pub vertices_mm: Vec<[f64; 2]>,
+    #[serde(default)]
+    pub origin_mm: [f64; 3],
+    /// Positive on the inside of the outline, negative on the outside.
+    pub offset_mm: f64,
+    pub height_mm: f64,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+pub struct PerimeterWalls;
+
+impl Command for PerimeterWalls {
+    type Arguments = PerimeterArgs;
+    const NAME: &'static str = "perimeter_walls";
+    const DESCRIPTION: &'static str =
+        "Raise a perimeter band around a flat floor. Shared floor edges are non-manifold.";
+    const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: PerimeterArgs) -> Result<Recipe, Failure> {
+        let target = Target::Ref {
+            alias: "room".into(),
+        };
+        let edit = |edit| Step::EditTopology {
+            target: target.clone(),
+            expected: None,
+            scope: None,
+            edit,
+        };
+        // The two face numbers are local to the fresh partition created
+        // in this recipe. No index is retained across transactions.
+        let band = usize::from(args.offset_mm < 0.);
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![
+                Step::Polygon {
+                    alias: Some("room".into()),
+                    name: args.name,
+                    origin: args.origin_mm,
+                    vertices: args.vertices_mm,
+                    holes: vec![],
+                },
+                edit(TopologyEdit::OffsetFace {
+                    face: 0,
+                    distance: args.offset_mm,
+                }),
+                edit(TopologyEdit::PullFace {
+                    face: band,
+                    distance: args.height_mm,
+                    keep_base: false,
+                }),
+                Step::Measure {
+                    target: target.clone(),
+                },
+                Step::Inspect { target },
             ],
         })
     }
@@ -223,6 +374,9 @@ pub struct Profiles {
     /// Explicitly fill each plain closed wire group before extrusion.
     #[serde(default)]
     pub fill_first: bool,
+    /// Pull toward local -Z without flipping the fixed face's paint.
+    #[serde(default)]
+    pub reverse: bool,
 }
 
 /// Build one typed transaction. Resolve profiles, validate geometry and
@@ -241,10 +395,9 @@ impl Command for ExtrudeProfiles {
         heights(
             args.ids,
             args.height_mm,
-            if args.fill_first {
-                Mode::Fill
-            } else {
-                Mode::Extrude
+            Mode::Extrude {
+                fill_first: args.fill_first,
+                reverse: args.reverse,
             },
         )
     }
@@ -310,8 +463,7 @@ impl Command for SetComponentHeight {
 }
 
 enum Mode {
-    Fill,
-    Extrude,
+    Extrude { fill_first: bool, reverse: bool },
     Resize,
 }
 
@@ -320,8 +472,14 @@ fn heights(objects: Vec<String>, height: f64, mode: Mode) -> Result<Recipe, Fail
         return Err(Failure::new("limit", "Select 1 to 64 objects."));
     }
     let mut ids = std::collections::BTreeSet::new();
-    let mut steps =
-        Vec::with_capacity(objects.len() * if matches!(mode, Mode::Fill) { 4 } else { 3 });
+    let fill = matches!(
+        mode,
+        Mode::Extrude {
+            fill_first: true,
+            ..
+        }
+    );
+    let mut steps = Vec::with_capacity(objects.len() * if fill { 4 } else { 3 });
     for id in objects {
         if id.trim().is_empty() || id.len() > 256 || !ids.insert(id.clone()) {
             return Err(Failure::new(
@@ -330,7 +488,7 @@ fn heights(objects: Vec<String>, height: f64, mode: Mode) -> Result<Recipe, Fail
             ));
         }
         let target = Target::Id { id };
-        if matches!(mode, Mode::Fill) {
+        if fill {
             steps.push(Step::FillProfile {
                 target: target.clone(),
             });
@@ -340,9 +498,10 @@ fn heights(objects: Vec<String>, height: f64, mode: Mode) -> Result<Recipe, Fail
                 target: target.clone(),
                 height,
             },
-            Mode::Fill | Mode::Extrude => Step::Extrude {
+            Mode::Extrude { reverse, .. } => Step::Extrude {
                 target: target.clone(),
                 height,
+                reverse,
             },
         });
         steps.push(Step::Measure {
@@ -435,12 +594,45 @@ pub struct MirrorInstances;
 #[serde(deny_unknown_fields)]
 pub struct TurnSelection {
     pub targets: EditTargets,
-    pub axis: formo_plugin_api::Axis,
-    /// A signed multiple of 90 degrees.
-    pub degrees: i32,
+    pub axis: formo_plugin_api::RotationAxis,
+    /// Signed decimal degrees about a coordinate axis or a directed world vector.
+    #[schemars(range(min = i32::MIN, max = i32::MAX))]
+    pub degrees: f64,
     /// World pivot in mm. Omit to turn each placement about its own origin.
     #[serde(default)]
     pub pivot_mm: Option<[f64; 3]>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScaleArguments {
+    pub target: Target,
+    /// Positive factors along the object's local X, Y and Z.
+    pub factors: [f64; 3],
+    /// Fixed point as fractions of the local bounds, 0 to 1.
+    pub anchor: [f64; 3],
+}
+
+pub struct ScaleObject;
+
+impl Command for ScaleObject {
+    type Arguments = ScaleArguments;
+    const NAME: &'static str = "scale";
+    const DESCRIPTION: &'static str =
+        "Scale an independent group from a local bounding box anchor.";
+    const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
+    const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
+
+    fn plan(args: ScaleArguments) -> Result<Recipe, Failure> {
+        Ok(Recipe {
+            unit: Unit::Mm,
+            steps: vec![Step::Scale {
+                target: args.target,
+                factors: args.factors,
+                anchor: args.anchor,
+            }],
+        })
+    }
 }
 
 pub struct RotateInstances;
@@ -449,7 +641,7 @@ impl Command for RotateInstances {
     type Arguments = TurnSelection;
     const NAME: &'static str = "rotate_instances";
     const DESCRIPTION: &'static str =
-        "Turn selected placements about a world axis in 90 degree steps, keeping shared definitions.";
+        "Rotate selected placements by signed degrees about a world axis, keeping shared definitions.";
     const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
     const PERMISSIONS: &'static [Capability] = &[Capability::ModelRead, Capability::ModelWrite];
 
@@ -581,11 +773,14 @@ formo_plugin_api::export_plugin!(
     "formo.example",
     Recolor,
     Wall,
+    GableWall,
+    PerimeterWalls,
     InspectNamed,
     PlaceInstances,
     ShiftInstances,
     MirrorInstances,
     RotateInstances,
+    ScaleObject,
     ExtrudeProfiles,
     SetHeights,
     SetComponentHeight,

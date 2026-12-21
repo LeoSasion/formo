@@ -32,6 +32,8 @@ pub struct ProviderSpec {
     pub access: Access,
     pub features: Vec<Feature>,
     pub options: Value,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub coalesce_moves: bool,
 }
 
 /// Only the host assigns the qualified provider name. The local ID has
@@ -78,6 +80,9 @@ pub trait PointerProvider {
     const NAME: &'static str;
     const DESCRIPTION: &'static str;
     const FEATURES: &'static [Feature];
+    /// Set only for providers that can skip intermediate motion samples.
+    /// A provider that tracks a stroke or accumulates distance needs them all.
+    const COALESCE_MOVES: bool = false;
     type Options: DeserializeOwned + JsonSchema;
     type State: 'static;
 
@@ -107,6 +112,7 @@ pub trait PointerProvider {
             access: Access::PointerRead,
             features: Self::FEATURES.to_vec(),
             options: schemars::schema_for!(Self::Options).to_value(),
+            coalesce_moves: Self::COALESCE_MOVES,
         }
     }
 

@@ -200,16 +200,12 @@ _PARALLEL_MEMBER_MIN = 512 << 10
 _GEOM_DTYPES = frozenset(("<f4", "<i4", "<i8", "|u1"))
 
 
-# Keys the texture walk never needs to enter: pure coordinate blocks, and
-# the edge list (fixed ``_edge_json`` schema — no attrs, no textures).
-# Descending into every vertex triple and edge dict made the walk itself
-# cost seconds on a 300k-face document.
-_TEXTURE_WALK_SKIP = frozenset(("vertices", "holes", "a", "b", "edges",
-                                "arrays"))
+# Skip coordinate blocks, including the endpoints of painted edges.
+_TEXTURE_WALK_SKIP = frozenset(("vertices", "holes", "a", "b", "arrays"))
 
 
 def _texture_entries(node):
-    """Yield every ``"texture"`` dict inside a serialized payload — face
+    """Yield every ``"texture"`` dict inside a serialized payload — edge and face
     materials, back-side materials (``attrs["back"]``), and whatever nests one
     later. Walking the JSON keeps this honest as the schema grows: a new place
     to hang a texture is embedded without touching this module. Coordinate
@@ -220,25 +216,49 @@ def _texture_entries(node):
         yield parent[key]
 
 
-def _texture_slots(node):
+def _texture_slots(node, *, plugin=False):
     """Yield ``(parent, key)`` for every ``"texture"`` dict that
     :func:`_texture_entries` walks, so a caller can put a copy in its place."""
     if isinstance(node, dict):
         for key, value in node.items():
-            if key == "texture" and isinstance(value, dict):
+            if key == "plugin_data" and isinstance(value, dict):
+                # Versioned Rust records are opaque JSON. Keep the old
+                # texture walk for legacy extensions, which never included
+                # extension-defined edge lists.
+                for owner, record in value.items():
+                    if isinstance(owner, str) and owner.startswith("formo.plugin.v") and "/" in owner:
+                        continue
+                    yield from _texture_slots(record, plugin=True)
+            elif key == "texture" and isinstance(value, dict):
                 yield node, key
+            elif (key == "texture" and not plugin and isinstance(value, list)
+                  and value and all(isinstance(v, list) and len(v) == 2
+                                    and isinstance(v[0], str) for v in value)):
+                # The material decoder accepts key/value pairs via dict().
+                # Validate and restore the same effective keys before loading.
+                node[key] = dict(value)
+                yield node, key
+            elif key == "edges" and isinstance(value, list):
+                if plugin:
+                    continue
+                # Plain JSON may have millions of unpainted edges. Only
+                # their material can contain images, including a tint base.
+                for row in value:
+                    if isinstance(row, dict) and isinstance(paint := row.get("material"), dict):
+                        yield from _texture_slots(paint)
             elif key not in _TEXTURE_WALK_SKIP:
                 if isinstance(value, dict):
-                    yield from _texture_slots(value)
+                    yield from _texture_slots(value, plugin=plugin)
                 elif (isinstance(value, list) and value
-                      and isinstance(value[0], (dict, list))):
+                      and (key in ("edge_materials", "face_attrs") or isinstance(value[0], (dict, list)))):
+                    # A malformed sparse row cannot hide later valid rows.
                     for child in value:
-                        yield from _texture_slots(child)
+                        yield from _texture_slots(child, plugin=plugin)
     elif isinstance(node, list):
         if node and not isinstance(node[0], (dict, list)):
             return                       # a leaf value list (colour, offsets)
         for value in node:
-            yield from _texture_slots(value)
+            yield from _texture_slots(value, plugin=plugin)
 
 
 def _pack_textures(payload, *, blobs=None, resolved=None) -> tuple[dict, int]:
@@ -459,13 +479,15 @@ def _edge_json(e) -> dict:
     return entry
 
 
-def _edge_material_map(meta) -> dict:
+def _edge_material_map(meta, plan=None) -> dict:
     """Read optional sparse edge paint; old documents simply have none."""
     from core.mesh import edge_material_key
     out = {}
     entries = meta.get("edge_materials") or []
     if not isinstance(entries, list):
         return out
+    if plan is not None:
+        entries = plan.edge_paint(entries)
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get("material"), dict):
             continue
@@ -479,9 +501,9 @@ def _edge_material_map(meta) -> dict:
     return out
 
 
-def _restore_edge_materials(mesh, meta) -> None:
+def _restore_edge_materials(mesh, meta, plan=None) -> None:
     from core.mesh import edge_material_key
-    paints = _edge_material_map(meta)
+    paints = _edge_material_map(meta, plan)
     if paints:
         import copy
         for edge in mesh.edges:
@@ -518,7 +540,7 @@ def _plan_json(mesh, plan) -> dict:
     same order."""
     pos = plan.pos.tolist()
     from core.mesh import edge_material_key
-    paints = _edge_material_map(mesh.__dict__["_deferred_source"]["meta"])
+    paints = _edge_material_map(mesh.__dict__["_deferred_source"]["meta"], plan)
     edges = []
     for i, (a, b) in enumerate(plan.edges.tolist()):
         entry = {"a": list(pos[a]), "b": list(pos[b])}
@@ -866,7 +888,7 @@ def _pack_plan(mesh, plan, sink: dict) -> dict:
     meta = _write_geometry(arrays, table, layer_table, sink)
     if src["meta"].get("edge_materials"):
         import copy
-        meta["edge_materials"] = copy.deepcopy(src["meta"]["edge_materials"])
+        meta["edge_materials"] = copy.deepcopy(plan.edge_paint(src["meta"]["edge_materials"]))
     return meta
 
 
@@ -1571,7 +1593,7 @@ def _native_blocks(meta) -> dict:
     import numpy as np
     from core.topology import _maximal_holes
     pos, flags, curves, layers, raw_names, sizes, counts, face_attr, \
-        raw_attrs, multi = meta
+        raw_attrs, multi, paint_rows, raw_paints = meta
     ne = len(flags)
     n_edge_pts = 2 * ne
     nf = len(counts)
@@ -1619,6 +1641,10 @@ def _native_blocks(meta) -> dict:
         sizes = new_sizes[keep_rings]
         counts = new_counts
     meta_out: dict = {"face_attrs": table}
+    if raw_paints:
+        # Make the sparse table visible to embedded-only validation and
+        # unpacking immediately. These rows already belong to this block.
+        meta_out["edge_materials"] = json.loads(raw_paints, parse_constant=_note_constant)
     if names:
         meta_out["edge_layers"] = list(names)
     # In the dtypes of a format-3 block, for the arrays this stays alive as:
@@ -1626,7 +1652,10 @@ def _native_blocks(meta) -> dict:
     # (hundreds of MB on the plant of #158). A value that is not one keeps
     # its double.
     pos32 = pos.astype(np.float32)
-    if pos32.astype(np.float64).tobytes() == pos.tobytes():
+    # The scanner accepts finite coordinates only. The cast preserves the
+    # sign of zero. Compare in NumPy without a second double buffer and
+    # two whole byte strings.
+    if np.array_equal(pos32, pos):
         pos = pos32
     index = np.int32 if len(pos) < 2 ** 31 else np.int64
     return dict(
@@ -1640,6 +1669,7 @@ def _native_blocks(meta) -> dict:
         sizes=sizes.astype(np.int32),
         counts=counts.astype(np.int32),
         face_attr=face_attr,
+        paint_rows=paint_rows,
         sequential=small)
 
 
@@ -2300,6 +2330,8 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
             bindings = DimensionBindings(scene, {id(m): i for i, m in enumerate(proto_meshes)})
         bindings.bind(dim, raw)
         scene.dimensions.append(dim)
+    if bindings is not None:
+        bindings.flush()
 
     # A document from before the ends could be chosen drew oblique ticks:
     # it keeps them. Only a NEW document is born with arrows.
@@ -2526,7 +2558,8 @@ def _load_mesh_small(mesh, payload) -> None:
         if raw.get("layer"):
             edge.layer = raw["layer"]
         if isinstance(raw.get("material"), dict):
-            edge.material = _face_attrs_from_json(raw["material"])
+            if paint := _face_attrs_from_json(raw["material"]):
+                edge.material = paint
         cid = raw.get("curve")
         if cid is not None:
             edge.curve = cid
@@ -2655,8 +2688,8 @@ def _json_arrays(payload) -> dict | None:
     ne = len(raw_edges)
     meta: dict = {"face_attrs": table}
     import copy
-    painted = [copy.deepcopy(raw) for raw in raw_edges
-               if isinstance(raw.get("material"), dict)]
+    indices = [i for i, raw in enumerate(raw_edges) if isinstance(raw.get("material"), dict)]
+    painted = [copy.deepcopy(raw_edges[i]) for i in indices]
     if painted:
         meta["edge_materials"] = painted
     if names:
@@ -2673,6 +2706,7 @@ def _json_arrays(payload) -> dict | None:
         sizes=np.asarray(ring_sizes, dtype=np.int64),
         counts=np.asarray(ring_counts, dtype=np.int64),
         face_attr=np.asarray(face_attr, dtype=np.int64),
+        paint_rows=np.asarray(indices, dtype=np.int64) if indices else None,
         sequential=small)
 
 
@@ -2687,8 +2721,11 @@ def _payload_from_arrays(src) -> dict:
     curves = src["curves"].tolist() if src["curves"] is not None else None
     layers = src["layers"].tolist() if src["layers"] is not None else None
     edges = []
-    from core.mesh import edge_material_key
-    paints = _edge_material_map(src["meta"])
+    # The JSON reader preserves the original painted row number. Two
+    # occurrences of one coordinate need not have the same weld history.
+    paint_rows = src.get("paint_rows")
+    paints = {int(i): row.get("material") for i, row in zip(
+        paint_rows, src["meta"]["edge_materials"], strict=True)} if paint_rows is not None else {}
     for i, (a, b) in enumerate(src["edges"].tolist()):
         raw = {"a": pos[a], "b": pos[b]}
         if flags[i] & 1:
@@ -2699,9 +2736,8 @@ def _payload_from_arrays(src) -> dict:
             raw["curve"] = curves[i]
         if layers is not None and layers[i] >= 0:
             raw["layer"] = names[layers[i]]
-        paint = paints.get(edge_material_key(pos[a], pos[b])) if paints else None
-        if paint:
-            raw["material"] = _face_attrs_json(SimpleNamespace(attrs=paint))
+        if i in paints:
+            raw["material"] = paints[i]
         edges.append(raw)
     rings = src["rings"].tolist()
     sizes = src["sizes"].tolist()
@@ -3017,7 +3053,15 @@ def _build_geometry(mesh, meta, pos, edges, flags, curves, layers, rings,
     half, run at once or, for a lazy mesh, on its first touch."""
     import numpy as np
 
-    vobjs, inverse = mesh.bulk_weld(pos.astype(np.float64))
+    painted = meta.get("edge_materials")
+    if isinstance(painted, list) and painted:
+        from core import lazy_mesh
+        vobjs, inverse, resolved = mesh.bulk_weld(pos.astype(np.float64), with_positions=True)
+        endpoints = lazy_mesh.binary_paint_rows(resolved.astype(np.float64), edges, inverse, painted)
+        if endpoints:
+            meta = {**meta, "edge_materials": lazy_mesh.welded_paint_rows(painted, endpoints)}
+    else:
+        vobjs, inverse = mesh.bulk_weld(pos.astype(np.float64))
     emap = None
     if len(edges):
         eflags = None
@@ -3084,4 +3128,4 @@ def _build_planned_geometry(mesh, meta, plan, face_attr) -> None:
         v0.edges.add(edge)
         v1.edges.add(edge)
         edges.append(edge)
-    _restore_edge_materials(mesh, meta)
+    _restore_edge_materials(mesh, meta, plan)

@@ -132,7 +132,18 @@ def test_instance_mirror_and_replay_consistent_across_entries(request, bound):
                 check_loop(g, loop)
             return results
 
+        def placed(rev, local, x):
+            assert "placement" not in local
+            request = dict(second, with_placement=True, expected=local["handle"])
+            direct = call(body=recipe("query", [request], rev))
+            assert direct["ok"] and not direct["events"]
+            guest = call("formo.inspect.adjacency", dict(invocation(request), base=rev))
+            assert guest == direct
+            expected = {"origin": [0., 0., 0.], "frame": [[x, 0, 0], [0, 1, 0], [0, 0, 1]]}
+            assert direct["results"] == [dict(local, placement=expected)]
+
         before = query(made["revision"])
+        placed(made["revision"], before[1], 1)
         flip = {"op": "mirror", "target": {"id": b}, "axis": "x"}
         bad = links({"id": b}, VERTEX, expected=before[0]["targets"][0])
         failed = call(body=recipe("apply", [flip, *read, bad], made["revision"]))
@@ -142,12 +153,15 @@ def test_instance_mirror_and_replay_consistent_across_entries(request, bound):
         assert len(changed["events"]) == 1
         after = query(changed["revision"])
         assert after == changed["results"][1:] and before[1] == after[1]
+        placed(changed["revision"], after[1], -1)
         assert [len(g["points"]) for g in before[0]["items"][1]["cuts"]] == [4, 4]
         assert [len(g["points"]) for g in after[0]["items"][1]["cuts"]] == [4, 0]
         undo = call(body=recipe("undo", base=changed["revision"]))
         assert query(undo["revision"]) == before
+        placed(undo["revision"], before[1], 1)
         redo = call(body=recipe("redo", base=undo["revision"]))
         assert query(redo["revision"]) == after
+        placed(redo["revision"], after[1], -1)
 
 
 def test_nested_paths_and_world_frames_are_preserved(tower):

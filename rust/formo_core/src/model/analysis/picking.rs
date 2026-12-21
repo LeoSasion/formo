@@ -3,7 +3,7 @@
 //! Cache local triangles and source ordinals on the checked projection.
 use super::{fail, Located, Result, Surface};
 use crate::{ray_triangle, triangulation::projected_triangles};
-use formo_api::{Failure, ModelRay, Outcome, RayHit, RayStack, SurfaceHit};
+use formo_api::{Failure, ModelRay, RayHit, RayStack, SurfaceHit};
 mod containment;
 pub(in crate::model) use containment::classify;
 mod nearest;
@@ -266,6 +266,7 @@ pub(in crate::model) fn trace(
     rays: Vec<ModelRay>,
     scale: f64,
     limit: usize,
+    control: &crate::model::RequestControl,
 ) -> Result<Vec<RayStack>> {
     let rays = normalize(rays, scale)?;
     let tables = tables(parts, rays.len())?;
@@ -273,6 +274,7 @@ pub(in crate::model) fn trace(
     let mut candidates = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for ray in rays {
+        control.check()?;
         candidates.clear();
         seen.clear();
         for (target, (part, &(table, tree))) in parts.iter().zip(&tables).enumerate() {
@@ -314,14 +316,17 @@ pub(in crate::model) fn trace(
 }
 
 pub(in crate::model) fn cast(
-    parts: Vec<Located>,
+    parts: &[Located],
     rays: Vec<ModelRay>,
     scale: f64,
-) -> Result<Outcome> {
+    with_handles: bool,
+    control: &crate::model::RequestControl,
+) -> Result<Vec<Option<RayHit>>> {
     let rays = normalize(rays, scale)?;
-    let tables = tables(&parts, rays.len())?;
+    let tables = tables(parts, rays.len())?;
     let mut items = Vec::with_capacity(rays.len());
     for ray in rays {
+        control.check()?;
         let mut best = ray.limit;
         let mut selected = None;
         for (i, (part, &(table, tree))) in parts.iter().zip(&tables).enumerate() {
@@ -336,6 +341,7 @@ pub(in crate::model) fn cast(
         }
         items.push(selected.map(|(i, tri)| RayHit {
             id: parts[i].id.clone(),
+            target: with_handles.then_some(i),
             face: tri.face,
             point: (ray.origin + ray.direction * best).to_array(),
             normal: tri.normal.to_array(),
@@ -343,7 +349,7 @@ pub(in crate::model) fn cast(
             front: tri.normal.dot(ray.direction) < 0.,
         }));
     }
-    Ok(Outcome::RayHits { items })
+    Ok(items)
 }
 
 #[cfg(test)]

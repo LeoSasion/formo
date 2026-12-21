@@ -32,8 +32,7 @@ struct Face {
 
 impl Reader<'_> {
     fn paint_name(&self, paint: Paint) -> Result<String> {
-        let rgb = self.palette.get(&paint.mat).copied().flatten();
-        if super::super::fm::color(rgb) != Some(paint.color) {
+        if self.palette.get(&paint.mat) != Some(&paint.color) {
             return Err(unsupported());
         }
         Ok(paint.mat)
@@ -78,12 +77,13 @@ impl Reader<'_> {
             .collect::<Result<Vec<_>>>()?;
         let mut paints = block.edge_materials.iter().peekable();
         for (edge, &index) in block.layers.iter().enumerate() {
-            let paint = paints.next_if(|p| p.0 == edge);
+            let paint = paints.next_if(|p| p.edge == edge);
             if index < 0 && paint.is_none() {
                 continue;
             }
             let material = match paint {
-                Some((_, bytes)) => {
+                Some(paint) => {
+                    let bytes = &self.source[paint.material.clone()];
                     let stamp = serde_json::from_slice(bytes).map_err(|_| unsupported())?;
                     Some(self.paint_name(stamp)?)
                 }

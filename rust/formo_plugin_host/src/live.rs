@@ -79,7 +79,14 @@ impl Callback<'_> {
         let command = self.guest.manifest.commands[self.command].name.clone();
         let bytes = encode_call(call(command))?;
         self.check()?;
-        let response = self.instance.exchange(&bytes, CALL_FUEL)?.response;
+        let response = self
+            .instance
+            .exchange_checked(&bytes, CALL_FUEL, &|| {
+                self.stop.check()?;
+                drop(self.guest.require_loaded()?);
+                Ok(())
+            })?
+            .response;
         self.check()?;
         let schema = self.guest.contracts[self.command]
             .output

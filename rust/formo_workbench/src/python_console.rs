@@ -4,6 +4,9 @@ mod events;
 mod plugins;
 #[path = "plugin_tools.rs"]
 mod tools;
+#[path = "recipe_output.rs"]
+mod output;
+use output::model_reply;
 
 use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -14,7 +17,7 @@ use serde_json::json;
 use super::Workbench;
 use crate::{api::{self, Request, Update}, chrome};
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Reply {
     output: String,
     error: String,
@@ -41,6 +44,7 @@ pub(super) struct PythonConsole {
     other: Buffer,
     waiting: bool,
     tool: Option<tools::Interaction>,
+    pending_tool: Option<tools::Pending>,
     watches: events::Watches,
     edit_ids: Vec<String>,
     replies: (Sender<Result<Reply, String>>, Receiver<Result<Reply, String>>),
@@ -59,6 +63,7 @@ impl Default for PythonConsole {
             },
             waiting: false,
             tool: None,
+            pending_tool: None,
             watches: events::Watches::default(),
             edit_ids: Vec::new(),
             replies: mpsc::channel(),
@@ -67,37 +72,17 @@ impl Default for PythonConsole {
 }
 
 fn model_input(source: &str, revision: Option<&str>) -> Result<serde_json::Value, String> {
-    let mut value: serde_json::Value = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    let mut value = formo_api::read_message(source.as_bytes()).map_err(|e| e.message)?;
     if let Some(object) = value.as_object_mut()
         && !object.contains_key("base")
+        // History stores the original recipe text. Never silently rebase a
+        // keyed retry after the display changes or its receipt expires.
+        && !object.contains_key("operation_id")
         && let Some(base) = revision
     {
         object.insert("base".into(), json!(base));
     }
     Ok(value)
-}
-
-fn model_reply(bytes: Vec<u8>) -> Result<Reply, String> {
-    use base64::Engine;
-    let mut response: serde_json::Value = super::delivery::decode(bytes)?;
-    let mut preview = None;
-    if let Some(rows) = response["results"].as_array_mut() {
-        for row in rows {
-            if matches!(row["kind"].as_str(), Some("render" | "render_selection"))
-                && let Some(serde_json::Value::String(data)) = row.as_object_mut().and_then(|o| o.remove("png_base64"))
-            {
-                let png = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
-                preview = Some(super::components::png_thumbnail(png)?);
-            }
-        }
-    }
-    let error = response["error"]["message"].as_str().unwrap_or_default().to_owned();
-    let refresh = response["events"].as_array().is_some_and(|v| !v.is_empty())
-        || response["error"]["code"] == "conflict";
-    Ok(Reply {
-        output: serde_json::to_string_pretty(&response).map_err(|e| e.to_string())?,
-        refresh, error, rolled_back: false, preview,
-    })
 }
 
 impl PythonConsole {
@@ -112,6 +97,34 @@ impl PythonConsole {
 }
 
 impl Workbench {
+    fn model_endpoint(&self) -> Option<plugins::Endpoint> {
+        if let Some(projects) = &self.native {
+            let session = self.session.as_ref()?;
+            return (self.modeling.document_id()? == session).then(|| plugins::Endpoint::Native {
+                projects: projects.clone(),
+                session: session.clone(),
+            });
+        }
+        self.session_url("model").map(plugins::Endpoint::Service)
+    }
+
+    fn refresh_console(&mut self, ctx: &Context, update: Update) {
+        // A recipe can move a picked face without changing its object ID.
+        // Both desktop transports must discard the previous anchors. Ordinary
+        // reads do not reach this path, so a query leaves the gesture intact.
+        let message = self.error.take();
+        self.pending_gesture = None;
+        self.set_tool(super::Tool::Select);
+        if let Some(plugins::Endpoint::Native { session, .. }) = self.model_endpoint() {
+            self.native_snapshot(ctx, crate::native::Job::Refresh(session), update);
+        } else if let Some(url) = self.session_url("") {
+            self.modeling.snapshot(Request::get(url), update, self.client.0.clone(), ctx.clone());
+        } else {
+            self.busy = false;
+        }
+        self.error = message;
+    }
+
     pub(super) fn private_desktop_token(&self) -> Option<&str> {
         self.python_console.token.as_deref().filter(|_| self.endpoint.strip_prefix("http://127.0.0.1:")
             .is_some_and(|port| port.parse::<u16>().is_ok()))
@@ -134,39 +147,40 @@ impl Workbench {
     pub(super) fn python_console_dialog(&mut self, ctx: &Context) {
         if let Ok(reply) = self.python_console.replies.1.try_recv() {
             self.python_console.waiting = false;
+            // A late cancel cannot win once the engine entered publication.
+            // Always process the actual result of such a commit.
+            if self.python_console.pending_tool.take().is_some_and(|p| p.cancelled()) {
+                self.busy = false;
+                return;
+            }
             match reply {
                 Ok(reply) => {
                     self.python_console.current.preview = reply.preview.map(|image|
                         ctx.load_texture("model-preview", image, egui::TextureOptions::LINEAR));
                     if !reply.output.is_empty() {
-                        self.python_console.current.lines.push(reply.output);
+                        self.python_console.current.push(reply.output);
                     }
                     if !reply.error.is_empty() {
                         if self.python_console.open {
-                            self.python_console.current.lines.push(reply.error);
+                            self.python_console.current.push(reply.error);
                         } else {
                             self.error = Some(reply.error);
                         }
                     }
                     if reply.rolled_back {
                         let label = self.t("The modeling transaction was rolled back.", "建模事务已回滚。");
-                        self.python_console.current.lines.push(label.into());
+                        self.python_console.current.push(label.into());
                     }
-                    if reply.refresh && let Some(url) = self.session_url("") {
-                        self.modeling.snapshot(Request::get(url), Update::Edited { select_result: false, line: false },
-                            self.client.0.clone(), ctx.clone());
+                    if reply.refresh {
+                        self.refresh_console(ctx, Update::Edited { select_result: false, line: false });
                     } else {
                         self.busy = false;
                     }
                 }
                 Err(error) => {
                     if !self.python_console.open { self.error = Some(error.clone()); }
-                    self.python_console.current.lines.push(error);
-                    if let Some(url) = self.session_url("") {
-                        self.modeling.snapshot(Request::get(url), Update::Resynced, self.client.0.clone(), ctx.clone());
-                    } else {
-                        self.busy = false;
-                    }
+                    self.python_console.current.push(error);
+                    self.refresh_console(ctx, Update::Resynced);
                 }
             }
         }
@@ -240,13 +254,21 @@ impl Workbench {
         if close || response.should_close() {
             console.open = false;
         }
-        if run && !self.busy && !console.current.input.trim().is_empty() {
-            let (route, body, source) = if recipe {
+        if run {
+            self.run_console_input(ctx);
+        }
+    }
+
+    fn run_console_input(&mut self, ctx: &Context) {
+        let console = &mut self.python_console;
+        let recipe = console.recipe;
+        if !self.busy && !console.current.input.trim().is_empty() {
+            let (body, source) = if recipe {
                 let source = console.current.input.clone();
                 match model_input(&source, self.modeling.revision()) {
-                    Ok(body) => ("model", body, source),
+                    Ok(body) => (body, source),
                     Err(error) => {
-                        console.current.lines.push(error);
+                        console.current.push(error);
                         return;
                     }
                 }
@@ -255,7 +277,7 @@ impl Workbench {
                 console.current.history.push(source.clone());
                 console.current.cursor = console.current.history.len();
                 let body = json!({"source":source,"token":console.token,"ids":self.selected});
-                ("python-console", body, source)
+                (body, source)
             };
             if recipe && body.get("observer").is_some() {
                 self.control_observer(ctx, body);
@@ -266,28 +288,48 @@ impl Workbench {
                 return;
             }
             console.current.preview = None;
-            console.current.lines.push(format!(">>> {source}"));
-            if console.current.lines.len() > 250 {
-                console.current.lines.drain(..console.current.lines.len() - 220);
-            }
+            console.current.push(format!(">>> {source}"));
             let tx = console.replies.0.clone();
-            if let Some(url) = self.session_url(route) {
+            let endpoint = if recipe { self.model_endpoint() } else {
+                self.session_url("python-console").map(plugins::Endpoint::Service)
+            };
+            if let Some(endpoint) = endpoint {
                 self.begin();
                 self.python_console.waiting = true;
                 let ctx = ctx.clone();
-                let finish = move |result: Result<Vec<u8>, String>| {
-                    let reply = if recipe { result.and_then(model_reply) } else { result.and_then(super::delivery::decode) };
+                let finish = move |reply| {
                     if tx.send(reply).is_ok() {
                         ctx.request_repaint();
                     }
                 };
                 if recipe {
-                    plugins::dispatch(url, body, finish);
-                } else {
-                    api::fetch(api::json_request(url, body), finish);
+                    plugins::dispatch(endpoint, body, move |r| finish(r.and_then(model_reply)));
+                } else if let plugins::Endpoint::Service(url) = endpoint {
+                    api::fetch(api::json_request(url, body), move |r| finish(r.and_then(super::delivery::decode)));
                 }
+            } else {
+                self.python_console.current.push(self.t("Open a document first.", "请先打开工程。").into());
             }
         }
+    }
+}
+
+#[cfg(all(feature = "qa-benchmark", feature = "standalone"))]
+impl Workbench {
+    pub(super) fn replay_recipe(&mut self, ctx: &Context, input: serde_json::Value) -> Result<(), String> {
+        self.run(ctx, super::Action::ModelRecipe);
+        if !self.python_console.open || !self.python_console.recipe || self.busy {
+            return Err("Model Recipe is unavailable".into());
+        }
+        self.python_console.current.input = input.to_string();
+        self.run_console_input(ctx);
+        self.python_console.open = false;
+        Ok(())
+    }
+
+    pub(super) fn replay_console_result(&self) -> Result<serde_json::Value, String> {
+        let text = self.python_console.current.lines.last().ok_or("No response")?;
+        serde_json::from_str(text).map_err(|_| format!("Unexpected response {}", text.chars().take(100).collect::<String>()))
     }
 }
 
@@ -296,13 +338,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pasted_input_never_overwrites_an_earlier_action_or_target() {
+        for input in [
+            r#"{"version":1,"action":"preview","action":"apply","steps":[{"op":"box","size":[1,1,1]}]}"#,
+            r#"{"action":"apply","base":"old","base":"new"}"#,
+            r#"{"plugin":"formo.tools.wall","action":"preview","act\u0069on":"apply"}"#,
+            r#"{"steps":[{"target":{"id":"first","id":"other"}}]}"#,
+        ] {
+            assert!(model_input(input, Some("next")).is_err());
+        }
+    }
+
+    #[test]
     fn recipes_bind_the_displayed_revision_and_keep_explicit_stale_bases() {
         assert_eq!(model_input(r#"{"version":1}"#, Some("doc-7")).unwrap()["base"], "doc-7");
         assert_eq!(model_input(r#"{"base":"doc-6"}"#, Some("doc-7")).unwrap()["base"], "doc-6");
         assert!(model_input("print(42)", Some("doc-7")).is_err());
-        assert!(!model_reply(br#"{"ok":true,"events":[]}"#.to_vec()).unwrap().refresh);
-        assert!(model_reply(br#"{"ok":true,"events":[{}]}"#.to_vec()).unwrap().refresh);
-        assert!(model_reply(br#"{"error":{"code":"conflict"}}"#.to_vec()).unwrap().refresh);
+    }
+
+    #[test]
+    fn keyed_recipes_never_adopt_a_different_display_revision() {
+        for action in ["query", "apply", "undo", "redo"] {
+            let mut request = json!({"version":1,"action":action,
+                "operation_id":"b3170b76fc35402bb7a3e049e95b660c"});
+            for explicit in [false, true] {
+                if explicit {
+                    request["base"] = json!("doc-5");
+                }
+                for displayed in [None, Some("doc-5"), Some("doc-6")] {
+                    assert_eq!(model_input(&request.to_string(), displayed).unwrap(), request);
+                }
+            }
+        }
     }
 
     #[test]

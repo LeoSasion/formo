@@ -2,7 +2,7 @@
 //! Host-owned file publication. Model data always comes from formo_core.
 use formo_core::model::Document;
 use std::fs::File;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, Write};
 use std::path::Path;
 
 fn publish<T>(path: &Path, write: impl FnOnce(&mut File) -> io::Result<T>) -> io::Result<T> {
@@ -25,6 +25,7 @@ pub fn message(error: io::Error) -> &'static str {
             "Cannot create output. Existing files are never overwritten."
         }
         io::ErrorKind::NotFound => "Cannot stage output in the destination directory.",
+        io::ErrorKind::FileTooLarge => "The encoded native document exceeds 64 MiB.",
         _ => "Failed to write the new document.",
     }
 }
@@ -33,43 +34,8 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> Result<(), &'static str> {
     publish(path, |file| file.write_all(bytes)).map_err(message)
 }
 
-// Enforce the limit on buffered blocks. A request over the native open
-// limit must not first allocate the whole encoded file in memory.
-struct LimitedFile<'a> {
-    file: &'a mut File,
-    limit: usize,
-    written: usize,
-}
-
-impl Write for LimitedFile<'_> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if buf.len() > self.limit - self.written {
-            return Err(io::ErrorKind::FileTooLarge.into());
-        }
-        let n = self.file.write(buf)?;
-        self.written += n;
-        Ok(n)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
-    }
-}
-
 pub fn model(path: &Path, doc: &Document, limit: usize) -> io::Result<usize> {
-    publish(path, |file| {
-        let mut writer = BufWriter::with_capacity(
-            128 * 1024,
-            LimitedFile {
-                file,
-                limit,
-                written: 0,
-            },
-        );
-        doc.write_fm(&mut writer)?;
-        writer.flush()?;
-        Ok(writer.get_ref().written)
-    })
+    publish(path, |file| doc.write_fm_limited(file, limit))
 }
 
 #[cfg(test)]

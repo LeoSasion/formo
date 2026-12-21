@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "action": "apply",
+  "unit": "mm",
+  "steps": [
+    {"op": "define_layer", "name": "Dividers"},
+    {"op": "define_material", "name": "Ink", "rgb": [36, 60, 95]},
+    {"op": "define_material", "name": "Clay", "rgb": [220, 181, 132]},
+    {
+      "op": "build_mesh",
+      "as": "slope",
+      "mesh": {
+        "points": [
+          [0,0,0], [4000,0,0], [4000,3000,1500], [0,3000,1500],
+          [4000,0,-2000], [0,0,-2000], [-900,-1100,-600],
+          [1000,500,250], [3000,500,250], [2000,1000,500],
+          [3500,1000,500], [2000,1750,875], [2000,2250,1125]
+        ],
+        "edges": [[6,0], [1,0], [3,0], [2,1], [2,3], [7,8], [9,10], [11,12]],
+        "faces": [[[0,5,4,1]], [[0,1,2,3]]]
+      },
+      "attributes": {
+        "edges": [
+          {"edge":5, "material":"Ink", "layer":"Dividers"},
+          {"edge":7, "material":"Clay", "layer":"Dividers"}
+        ],
+        "faces": [{"face":1, "material":"Clay", "back_material":"Ink"}]
+      }
+    }
+  ]
+}

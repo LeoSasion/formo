@@ -1,0 +1,2 @@
+{"case":"mcp.grid.commit","calls":1,"values":{"cancelled":false,"created":8192,"events":1},"samples":[{"ns":20531400,"stable":true},{"ns":16969100,"stable":true},{"ns":12918000,"stable":true},{"ns":21633600,"stable":true},{"ns":12115500,"stable":true},{"ns":11335800,"stable":true},{"ns":12428700,"stable":true},{"ns":9332200,"stable":true},{"ns":12475600,"stable":true}],"before":{"peak_rss":21864448,"rss":21860352},"after":{"peak_rss":26673152,"rss":25657344}}
+{"process": "native", "series": "commit", "after": {"peak_rss": 15835136, "rss": 12566528}}

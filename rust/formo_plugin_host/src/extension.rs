@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The only plugin path to the model is a bounded sequence of authorized queries
 //! followed by a single checked request. No callback can run after that request.
-use super::{encode_call, exchange, invalid, invoke, Entry, Guest, Invocation, CALL_FUEL};
+use super::{encode_call, invalid, Entry, Guest, Invocation, CALL_FUEL};
 use formo_api::{Action, Failure, PluginResult, Reply, Request, MAX_STEPS, VERSION};
 use formo_plugin_api::{Call, CommandSpec, Context, Recipe, Response, Snapshot};
 
@@ -30,10 +30,22 @@ impl Execution<'_> {
     pub fn run(
         self,
         initial: Option<String>,
+        execute: impl FnMut(Request) -> Result<Reply, Failure>,
+    ) -> Result<Reply, Failure> {
+        self.run_checked(initial, &|| Ok(()), execute)
+    }
+
+    /// Check for host cancellation during guest execution. The executor
+    /// still owns the final, atomic decision to publish a model mutation.
+    pub fn run_checked(
+        self,
+        initial: Option<String>,
+        check: &dyn Fn() -> Result<(), Failure>,
         mut execute: impl FnMut(Request) -> Result<Reply, Failure>,
     ) -> Result<Reply, Failure> {
+        check()?;
         if self.spec.execution == formo_plugin_api::ExecutionKind::Observer {
-            return self.observe(execute);
+            return self.observe(check, execute);
         }
         let Self {
             guest,
@@ -52,35 +64,49 @@ impl Execution<'_> {
             invocation,
             initial,
             |request| {
+                check()?;
                 drop(guest.require_loaded()?);
                 execute(request)
             },
             |call| {
-                let module = guest.module()?;
                 let Call::Resume { ref snapshot, .. } = call else {
-                    return invoke(&module, call);
+                    return Ok(guest
+                        .exchange_checked(&encode_call(call)?, CALL_FUEL, check)?
+                        .response);
                 };
-                let work = snapshot
-                    .results
-                    .iter()
-                    .map(|result| match result {
-                        formo_api::Outcome::Meshes {
-                            definitions,
-                            attributes,
-                            ..
-                        } => {
-                            definitions.iter().map(graph_work).sum::<usize>()
-                                + attributes.iter().map(attribute_work).sum::<usize>()
-                        }
-                        _ => 0,
-                    })
-                    .sum::<usize>();
-                let packet = exchange(&module, &encode_call(call)?, read_fuel(work, remaining))?;
+                let fuel = resume_fuel(snapshot, remaining);
+                let packet = guest.exchange_checked(&encode_call(call)?, fuel, check)?;
                 remaining -= packet.fuel;
                 drop(guest.require_loaded()?);
                 Ok(packet.response)
             },
         )
+    }
+}
+
+// Count delivered rows, including a scoped attribute table without its
+// original mesh. The filtered-out rows never cross the guest boundary.
+fn result_work(result: &formo_api::Outcome) -> usize {
+    use formo_api::Outcome;
+    match result {
+        Outcome::Meshes {
+            definitions,
+            attributes,
+            ..
+        } => {
+            definitions.iter().map(graph_work).sum::<usize>()
+                + attributes.iter().map(attribute_work).sum::<usize>()
+        }
+        Outcome::Adjacency {
+            attributes: Some(rows),
+            ..
+        } => attribute_work(rows),
+        Outcome::MeshProperties { definitions, .. } => definitions
+            .iter()
+            .map(|d| attribute_work(&d.attributes) + d.soft.len() + d.hidden.len() + d.curved.len())
+            .sum(),
+        Outcome::Skin { definitions, .. } => definitions.iter().map(skin_work).sum(),
+        _ => 0,
     }
 }
 
@@ -97,6 +123,22 @@ fn graph_work(mesh: &formo_api::MeshTopology) -> usize {
 // definition, with the same per-call ceiling and shared total as geometry.
 fn attribute_work(table: &formo_api::MeshAttributes) -> usize {
     (table.edges.len() + table.faces.len()) * 8
+}
+
+// Only the indices actually delivered to the guest consume work. Totals
+// and instance counts cannot inflate the per-callback or shared limits.
+fn skin_work(skin: &formo_api::SkinDiagnosis) -> usize {
+    skin.loose.len()
+        + skin.boundary.len()
+        + skin.non_manifold.len()
+        + skin.same_direction.len()
+        + skin.duplicate_faces.len()
+        + skin.internal_walls.len()
+        + skin.partitions.len()
+}
+
+pub(super) fn resume_fuel(snapshot: &formo_plugin_api::Snapshot, remaining: u64) -> u64 {
+    read_fuel(snapshot.results.iter().map(result_work).sum(), remaining)
 }
 
 fn read_fuel(work: usize, remaining: u64) -> u64 {
@@ -116,6 +158,7 @@ fn run_protocol(
     let Invocation {
         action,
         base,
+        operation_id,
         arguments,
     } = invocation;
     let context = Context { entry, action };
@@ -145,7 +188,7 @@ fn run_protocol(
                     ));
                 }
                 reads += 1;
-                let request = request(
+                let mut request = request(
                     owner,
                     spec,
                     entry,
@@ -154,6 +197,9 @@ fn run_protocol(
                     recipe,
                     &mut steps_left,
                 )?;
+                // Forward only to the authorized host. A retry must see the
+                // prior revision before any stale query can mislead the guest.
+                request.operation_id.clone_from(&operation_id);
                 let count = request.steps.len();
                 let reply = execute(request)?;
                 if !reply.ok {
@@ -201,7 +247,7 @@ fn run_protocol(
                         "The extension result does not match its declared output schema.",
                     ));
                 }
-                let request = request(
+                let mut request = request(
                     owner,
                     spec,
                     entry,
@@ -210,6 +256,7 @@ fn run_protocol(
                     recipe,
                     &mut steps_left,
                 )?;
+                request.operation_id = operation_id;
                 let mut reply = if request.steps.is_empty() && action != Action::Apply {
                     Reply::empty(&document_id, &revision)
                 } else {
@@ -257,6 +304,7 @@ fn request(
         version: VERSION,
         action,
         base,
+        operation_id: None,
         unit: recipe.unit,
         steps: recipe.steps,
     })
@@ -271,35 +319,111 @@ mod tests {
 
     #[test]
     #[ignore = "requires FORMO_SOLIDS_WASM"]
-    fn unloading_during_an_authorized_read_cannot_resume_or_submit() {
+    fn cancellation_or_unload_during_an_authorized_read_blocks_resume_and_submit() {
         let reg = crate::Registry::load(&[std::env::var_os("FORMO_SOLIDS_WASM").unwrap().into()])
             .unwrap();
-        let Plan::Extension(command) = reg
-            .prepare(
-                Entry::Workbench,
-                true,
-                "formo.solid.fill",
-                json!({"action":"apply","base":"rev1","arguments":{"ids":["sheet"]}}),
-            )
-            .unwrap()
-        else {
-            panic!()
-        };
-        let mut count = 0;
-        let result = command.run(None, |request| {
-            count += 1;
-            assert_eq!(request.action, Action::Query);
-            reg.unload("formo.solid").unwrap();
-            let mut reply = Reply::empty("doc", "rev1");
-            reply.results.push(formo_api::Outcome::Meshes {
-                definitions: vec![],
-                instances: vec![],
-                attributes: vec![],
+        for failure in ["cancelled", "plugin_unloaded"] {
+            let stop = crate::Cancellation::default();
+            let Plan::Extension(command) = reg
+                .prepare(
+                    Entry::Workbench,
+                    true,
+                    "formo.solid.fill",
+                    json!({"action":"apply","base":"rev1","arguments":{"ids":["sheet"]}}),
+                )
+                .unwrap()
+            else {
+                panic!()
+            };
+            let mut count = 0;
+            let result = command.run_checked(None, &|| stop.check(), |request| {
+                count += 1;
+                assert_eq!(request.action, Action::Query);
+                if failure == "cancelled" {
+                    stop.cancel();
+                } else {
+                    reg.unload("formo.solid").unwrap();
+                }
+                let mut reply = Reply::empty("doc", "rev1");
+                reply.results.push(formo_api::Outcome::Meshes {
+                    definitions: vec![],
+                    instances: vec![],
+                    attributes: vec![],
+                });
+                Ok(reply)
             });
-            Ok(reply)
+            assert!(matches!(result,Err(e) if e.code==failure));
+            assert_eq!(count, 1);
+        }
+    }
+
+    #[test]
+    fn compact_skin_pages_charge_only_the_actual_rows() {
+        let mut skin = formo_api::SkinDiagnosis {
+            edges: usize::MAX,
+            faces: usize::MAX,
+            ..Default::default()
+        };
+        assert_eq!(skin_work(&skin), 0);
+        skin.boundary = vec![5, 6];
+        skin.loose = vec![1];
+        skin.non_manifold = vec![2];
+        skin.same_direction = vec![3];
+        skin.duplicate_faces = vec![4];
+        skin.internal_walls = vec![7];
+        skin.partitions = vec![8];
+        assert_eq!(skin_work(&skin), 8);
+        assert_eq!(read_fuel(skin_work(&skin), 7), 7);
+    }
+
+    #[test]
+    fn compact_properties_charge_rows_and_flags_without_full_geometry() {
+        let out = formo_api::Outcome::MeshProperties {
+            instances: vec![],
+            definitions: vec![formo_api::MeshProperties {
+                edge_count: 8192,
+                face_count: 2048,
+                hidden: vec![2],
+                soft: vec![7, 8],
+                curved: vec![8],
+                attributes: formo_api::MeshAttributes {
+                    edges: vec![Default::default()],
+                    faces: vec![Default::default()],
+                },
+            }],
+        };
+        assert_eq!(result_work(&out), 2 * 8 + 4);
+    }
+
+    #[test]
+    fn adjacency_only_borrows_for_the_actual_attributes_in_the_snapshot() {
+        let page = |attributes| formo_api::Outcome::Adjacency {
+            handle: formo_api::MeshHandle {
+                path: vec!["root".into(), "part".into()],
+                owner: "shape".into(),
+                stamp: "v1".into(),
+            },
+            items: Vec::new(),
+            placement: None,
+            attributes,
+        };
+        assert_eq!(result_work(&page(None)), 0);
+        let mut table = formo_api::MeshAttributes::default();
+        assert_eq!(result_work(&page(Some(table.clone()))), 0);
+        table.edges.push(formo_api::EdgeAttributes {
+            edge: 8191,
+            ..Default::default()
         });
-        assert!(matches!(result,Err(e) if e.code=="plugin_unloaded"));
-        assert_eq!(count, 1);
+        table.faces.push(formo_api::FaceAttributes {
+            face: 500,
+            ..Default::default()
+        });
+        let work = result_work(&page(Some(table)));
+        let cap = MAX_READS as u64 * CALL_FUEL;
+        assert_eq!(work, 16);
+        assert_eq!(read_fuel(work, cap), CALL_FUEL + 16 * 8192);
+        assert_eq!(read_fuel(work, CALL_FUEL - 1), CALL_FUEL - 1);
+        assert_eq!(read_fuel(work, 0), 0);
     }
 
     #[test]
@@ -352,6 +476,7 @@ mod tests {
         Invocation {
             action: Action::Apply,
             base: Some("rev1".into()),
+            operation_id: None,
             arguments: json!({}),
         }
     }
@@ -384,6 +509,7 @@ mod tests {
         let write = || Recipe {
             unit: Unit::M,
             steps: vec![Step::Rectangle {
+                plane: None,
                 alias: None,
                 name: None,
                 origin: [0.; 3],

@@ -37,7 +37,8 @@ impl ModelJournal {
 /// A recipe may ask several questions about the same source rows. Keep
 /// just the first requested fields, never any mesh or staged changes.
 type Fields = [bool; 6];
-type Pose = ([f64; 3], u16, bool, Option<formo_api::Frame>);
+type Signed = [[i8; 3]; 3];
+type Pose = ([f64; 3], u16, bool, Option<Signed>);
 // Ownership, explicit hidden flag, explicit lock. Do not fold in the
 // current layer: its state can change while this recipe is being planned.
 type PlacementState = (bool, bool, bool);
@@ -64,7 +65,7 @@ fn full_object(
 ) -> Object {
     let (translation, rotation_z, mirrored, frame) = pose
         .map_or((None, 0, false, None), |(p, angle, mirror, frame)| {
-            (Some(p), angle, mirror, frame)
+            (Some(p), angle, mirror, frame.map(Into::into))
         });
     Object {
         id,
@@ -119,7 +120,7 @@ fn visit_rows(
                 .map(|(_, degrees, mirrored, frame)| Orientation {
                     degrees,
                     mirrored,
-                    frame,
+                    frame: frame.map(Into::into),
                 })
                 .unwrap_or_default(),
             complete: None,
@@ -186,12 +187,20 @@ impl super::hierarchy::Node for LiveGroup<'_> {
             .call_method0(pyo3::intern!(self.0.py(), "data"))
             .and_then(|v| v.extract())
             .map_err(|_| invalid_scene())?;
-        super::hierarchy::Pose::read(&matrix).map_err(|_| {
-            Failure::new(
-                "placement",
-                "Use axis-aligned parent and child placements with supported origins.",
-            )
-        })
+        super::hierarchy::Pose::read(&matrix)
+            .and_then(|pose| {
+                if pose.orientation.aligned() {
+                    Ok(pose)
+                } else {
+                    Err(invalid_scene())
+                }
+            })
+            .map_err(|_| {
+                Failure::new(
+                    "placement",
+                    "Use axis-aligned parent and child placements with supported origins.",
+                )
+            })
     }
 
     fn count(&self) -> Result<usize> {
@@ -242,6 +251,9 @@ struct Live<'py> {
     last_container: std::cell::RefCell<Option<Object>>,
     member_children: std::cell::RefCell<std::collections::HashMap<usize, SiblingIds>>,
     assembly_meshes: std::cell::RefCell<LocalMeshes<'py>>,
+    // Bound to this invocation only. The journal can outlive edits that
+    // leave the displayed revision unchanged, so never store buffers there.
+    surface_inputs: std::cell::RefCell<std::collections::HashMap<String, Bound<'py, PyAny>>>,
     projection: Option<OnceCell<Projection>>,
     // One immutable reference tessellation per live request. Each incoming
     // mesh still has to prove every edge, ring, point and display flag.
@@ -259,6 +271,88 @@ struct Live<'py> {
 }
 
 impl<'py> Live<'py> {
+    /// Request only attachment indices of affected placements. No Python
+    /// mesh construction or mutation is required during validation.
+    fn check_retired(&self, patch: &Patch) -> Result<()> {
+        let affected: std::collections::HashSet<_> = patch
+            .vertex_maps
+            .iter()
+            .filter_map(|(id, m)| m.contains(&u16::MAX).then_some(id.as_str()))
+            .collect();
+        if affected.is_empty() {
+            return Ok(());
+        }
+        let owners = super::dimensions::vertex_owners(patch);
+        let ids = owners
+            .iter()
+            .filter_map(|(id, owner)| affected.contains(owner).then_some(*id))
+            .collect::<Vec<_>>();
+        let holds: Vec<(String, usize)> = self
+            .scene
+            .call_method1("held_vertices", (ids,))
+            .and_then(|v| v.extract().map_err(PyErr::from))
+            .map_err(|_| invalid_scene())?;
+        for (id, v) in holds {
+            let map = owners
+                .get(id.as_str())
+                .and_then(|owner| patch.vertex_maps.get(*owner))
+                .ok_or_else(invalid_scene)?;
+            super::dimensions::transferred_vertex(map, v)?;
+        }
+        Ok(())
+    }
+
+    fn read_graph(
+        &self,
+        id: &str,
+        partitions: Option<&mut Vec<usize>>,
+        project: bool,
+    ) -> Result<super::topology::Snapshot> {
+        let record = self
+            .scene
+            .call_method1("surface", (id, true, partitions.is_some(), project))
+            .map_err(|_| invalid_scene())?;
+        if record.is_instance_of::<pyo3::types::PyString>() {
+            return super::fail(
+                "placement",
+                "Read an axis-aligned leaf without managed geometry.",
+            );
+        }
+        if record.is_none() {
+            return super::fail(
+                "limit",
+                "Select a nonempty mesh within the topology budget.",
+            );
+        }
+        let record = if project {
+            let (graph, input): (Bound<'py, PyAny>, Bound<'py, PyAny>) =
+                record.extract().map_err(|_| invalid_scene())?;
+            self.surface_inputs
+                .borrow_mut()
+                .insert(id.to_owned(), input);
+            graph
+        } else {
+            record
+        };
+        let (buffers, history, marked): (Bound<'_, PyAny>, Bound<'_, PyAny>, Bound<'_, PyAny>) =
+            record.extract().map_err(|_| invalid_scene())?;
+        if let Some(output) = partitions {
+            *output = marked.extract().map_err(|_| invalid_scene())?;
+        }
+        let data = graph(&buffers)
+            .ok_or_else(|| Failure::new("geometry", "Cannot read this mesh's indexed topology."))?;
+        let invalid_history = || Failure::new("topology_history", "Invalid topology record.");
+        let history = if history.is_instance_of::<pyo3::types::PyString>() {
+            let text = history
+                .extract::<std::borrow::Cow<'_, str>>()
+                .map_err(|_| invalid_history())?;
+            serde_json::from_str(&text).map_err(|_| invalid_history())?
+        } else {
+            depythonize(&history).map_err(|_| invalid_history())?
+        };
+        super::topology::Snapshot::live(data, history)
+    }
+
     fn new(scene: Bound<'py, PyAny>) -> PyResult<Self> {
         let ctx = depythonize(&scene.call_method0("context")?)?;
         let journal = scene.getattr("journal")?.extract()?;
@@ -272,6 +366,7 @@ impl<'py> Live<'py> {
             last_container: Default::default(),
             member_children: Default::default(),
             assembly_meshes: Default::default(),
+            surface_inputs: Default::default(),
             menu_turn: None,
             flag_edit: None,
             selected: None,
@@ -379,11 +474,11 @@ fn planned_mesh<'py>(py: Python<'py>, item: &super::Mesh) -> PyResult<Bound<'py,
     mesh.set_item("face_attr", PyArray1::from_vec(py, vec![-1_i32; nf]))?;
     if let Some(graph) = &wire.explicit {
         mesh.set_item("explicit", PyArray1::from_vec(py, graph.flags.clone()))?;
-        if let Some(attributes) = graph.attributes.as_deref() {
+        if let Some(attributes) = item.attributes() {
             mesh.set_item("attributes", pythonize(py, attributes)?)?;
         }
-        if !graph.history.is_empty() {
-            mesh.set_item("history", pythonize(py, graph.history.as_ref())?)?;
+        if let Some(history) = item.history() {
+            mesh.set_item("history", pythonize(py, history.as_ref())?)?;
         }
     }
     if let Some(cylinder) = wire.cylinder {
@@ -466,7 +561,7 @@ fn topology_members(patch: &Patch) -> bool {
         return false;
     }
     let (owner, mesh) = patch.definitions.first_key_value().expect("one definition");
-    mesh.history().is_some_and(|trail| !trail.is_empty())
+    mesh.history().is_some()
         && patch.edited.iter().all(|c| {
             !c.repaint && c.before == c.after && c.after.prototype_id.as_ref() == Some(owner)
         })
@@ -529,7 +624,7 @@ fn live_patch<'py>(
                 &first.layer,
                 first.rotation_z,
                 first.mirrored,
-                first.frame,
+                first.frame.and_then(formo_api::Frame::signed),
                 origins,
             ),
         )?;
@@ -572,6 +667,9 @@ fn live_patch<'py>(
             )?;
         }
         data.set_item("geometry", meshes)?;
+        if !patch.member_paths.is_empty() {
+            data.set_item("member_paths", pythonize(py, &patch.member_paths)?)?;
+        }
     }
     if !patch.definitions.is_empty() {
         // One replacement per final owner. The original source supplies
@@ -613,7 +711,7 @@ fn live_patch<'py>(
         let mut frames = std::collections::HashMap::new();
         for frame in patch.edited.iter().filter_map(|change| change.after.frame) {
             if let std::collections::hash_map::Entry::Vacant(slot) = frames.entry(frame) {
-                slot.insert(frame.into_pyobject(py)?);
+                slot.insert(frame.signed().expect("axis placement").into_pyobject(py)?);
             }
         }
         let poses = PyList::new(
@@ -637,10 +735,14 @@ fn live_patch<'py>(
             patch.edited.iter().map(|change| {
                 let item = &change.after;
                 let moved = pose_changed(change);
-                let pose = item
-                    .translation
-                    .filter(|_| moved)
-                    .map(|[x, y, z]| ((x, y, z), item.rotation_z, item.mirrored, item.frame));
+                let pose = item.translation.filter(|_| moved).map(|[x, y, z]| {
+                    (
+                        (x, y, z),
+                        item.rotation_z,
+                        item.mirrored,
+                        item.frame.and_then(formo_api::Frame::signed),
+                    )
+                });
                 (
                     &item.id,
                     &item.name,
@@ -827,6 +929,17 @@ impl<'py> Host for Live<'py> {
         Ok(())
     }
 
+    fn check_member_write(&self, group: &LiveGroup<'py>) -> Result<()> {
+        let permitted: bool = read(self.scene.call_method1("editable_member", (&group.0,)))?;
+        if !permitted {
+            return super::fail(
+                "protected_mesh",
+                "A member is ambiguous or has unsupported metadata.",
+            );
+        }
+        Ok(())
+    }
+
     fn member_source(&self, group: &LiveGroup<'py>) -> Result<super::hierarchy::MemberSource> {
         // This small internal row has a fixed shape on every placement.
         let item: Option<(String, Option<String>)> = self
@@ -853,7 +966,10 @@ impl<'py> Host for Live<'py> {
         pose: super::hierarchy::Pose,
         depth: usize,
         budget: &std::cell::Cell<usize>,
-        mut include: impl FnMut(&Self::Group<'a>, super::hierarchy::Pose) -> Result<()>,
+        mut include: impl FnMut(
+            &Self::Group<'a>,
+            super::hierarchy::Pose,
+        ) -> Result<Option<super::geometry::Extent>>,
     ) -> Result<Measurement> {
         let member = self
             .scene
@@ -895,9 +1011,11 @@ impl<'py> Host for Live<'py> {
                 }
             };
             if cached.1.is_some() {
-                include(child, world)?;
+                if let Some(measurement) = include(child, world)? {
+                    return Ok(Some(measurement));
+                }
             }
-            Ok(cached.1.clone())
+            Ok(cached.1.clone().map(Into::into))
         })
     }
 
@@ -929,6 +1047,12 @@ impl<'py> Host for Live<'py> {
                         | formo_api::Step::ReadMeshes {
                             targets: formo_api::PreviewTargets::Matching { .. },
                             ..
+                        }
+                        | formo_api::Step::ReadMeshAttributes {
+                            targets: formo_api::PreviewTargets::Matching { .. },
+                        }
+                        | formo_api::Step::InspectSkin {
+                            targets: formo_api::PreviewTargets::Matching { .. },
                         }
                         | formo_api::Step::IntersectElements {
                             targets: Some(formo_api::PreviewTargets::Matching { .. }),
@@ -1143,24 +1267,26 @@ impl<'py> Host for Live<'py> {
         read(self.scene.call_method1("can_promote", (id,)))
     }
 
-    fn profile(&self, id: &str, want_wire: bool) -> Result<Option<super::Mesh>> {
-        type Profile = (Vec<[f64; 3]>, Vec<[usize; 2]>, Vec<Vec<usize>>);
+    fn profile(&self, id: &str, want_wire: bool) -> Result<Option<super::profile::Input>> {
+        type Profile = (Vec<[f64; 3]>, Vec<[usize; 2]>, Vec<Vec<usize>>, bool);
         let source = self
             .scene
             .call_method1("profile", (id, want_wire))
             .map_err(|_| invalid_scene())?;
-        if source.is_instance_of::<pyo3::types::PyString>() {
-            return super::fail("protected_mesh", "Cannot remap anchored profile vertices.");
-        }
         let record: Option<Profile> = depythonize(&source).map_err(|_| invalid_scene())?;
-        let Some((points, edges, rings)) = record else {
+        let Some((points, edges, rings, measured)) = record else {
             return Ok(None);
         };
         if want_wire {
             if !rings.is_empty() {
                 return Ok(None);
             }
-            return super::Mesh::linework(points, Some(edges), 1.).map(Some);
+            let mut ids = Vec::new();
+            let wire = super::linework::ordered(points, Some(edges), 1., &mut ids)?;
+            return Ok(Some(super::profile::Input {
+                mesh: super::Mesh::from_graph(wire),
+                vertices: measured.then_some(ids),
+            }));
         }
         let n = points.len();
         if !(3..=super::profile::MAX_CORNERS).contains(&n)
@@ -1193,7 +1319,12 @@ impl<'py> Host for Live<'py> {
             loops.push(outline);
         }
         let outer = loops.remove(0);
-        let mesh = super::Mesh::polygon(outer, loops, 1.)?;
+        let negative_z = rings
+            .iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(j, &i)| points[i][2].is_sign_negative().then_some(j));
+        let mesh = super::Mesh::stored_profile(outer, loops, negative_z)?;
         // Winding and precision changes are allowed at creation only.
         // Do not silently reverse or snap an existing authored face.
         if !mesh
@@ -1205,7 +1336,16 @@ impl<'py> Host for Live<'py> {
         {
             return Ok(None);
         }
-        Ok(Some(mesh))
+        // Polygon construction emits the validated rings in sequence. A
+        // workbench profile may still have its original, shuffled wire order.
+        let vertices = measured.then(|| {
+            let mut ids = vec![0; n];
+            for (i, &host) in rings.iter().flatten().enumerate() {
+                ids[host] = i as u16;
+            }
+            ids
+        });
+        Ok(Some(super::profile::Input { mesh, vertices }))
     }
 
     fn prism(&self, id: &str, shared: bool) -> Result<Option<super::Mesh>> {
@@ -1226,10 +1366,10 @@ impl<'py> Host for Live<'py> {
         Ok(mesh)
     }
 
-    fn local_measurement(&self, id: &str) -> Result<Measurement> {
+    fn local_measurement(&self, id: &str) -> Result<super::geometry::Extent> {
         let summary: Option<Measurement> =
             read(self.scene.call_method1("local_measurement", (id,)))?;
-        summary.ok_or_else(|| {
+        summary.map(Into::into).ok_or_else(|| {
             Failure::new(
                 "geometry",
                 "Measure a nonempty leaf mesh with a supported axis-aligned placement.",
@@ -1265,9 +1405,14 @@ impl<'py> Host for Live<'py> {
         read(self.scene.call_method1("solid_stamp", (name,)))
     }
 
-    fn mesh_attributes(&self, id: &str) -> Result<formo_api::MeshAttributes> {
+    fn mesh_attributes(
+        &self,
+        id: &str,
+        scope: Option<&super::attributes::Selection>,
+    ) -> Result<formo_api::MeshAttributes> {
+        let selected = scope.map(|s| (s.edges.as_slice(), s.faces.as_slice()));
         let data: Option<formo_api::MeshAttributes> =
-            read(self.scene.call_method1("mesh_attributes", (id,)))?;
+            read(self.scene.call_method1("mesh_attributes", (id, selected)))?;
         data.ok_or_else(|| Failure::new("limit", "Select fewer attributed elements."))
     }
 
@@ -1276,6 +1421,7 @@ impl<'py> Host for Live<'py> {
         id: &str,
         scope: Option<formo_api::ComponentScope>,
         staged: Option<&super::Mesh>,
+        edit: &formo_api::TopologyEdit,
     ) -> Result<Option<super::Mesh>> {
         let sharing = scope.map(|s| matches!(s, formo_api::ComponentScope::Definition { .. }));
         let result = self
@@ -1285,15 +1431,21 @@ impl<'py> Host for Live<'py> {
         if result.is_instance_of::<pyo3::types::PyString>() {
             return super::fail("definition_conflict", "The definition has other uses.");
         }
-        let editable = result.extract::<bool>().map_err(|_| invalid_scene())?;
-        if !editable {
+        let Some((explicit,)) = result
+            .extract::<Option<(bool,)>>()
+            .map_err(|_| invalid_scene())?
+        else {
             return Ok(None);
-        }
+        };
         if let Some(mesh) = staged {
             return Ok(Some(mesh.clone()));
         }
-        let mut mesh = self.topology(id)?.editable()?;
-        let attrs = self.mesh_attributes(id)?;
+        // Rebuilding the indexed graph below would otherwise turn an
+        // untagged profile into an explicit mesh before eligibility checks.
+        let snapshot = self.topology(id, None)?;
+        super::topology::check_source(edit, explicit, &snapshot.graph)?;
+        let mut mesh = snapshot.editable()?;
+        let attrs = self.mesh_attributes(id, None)?;
         if !attrs.is_empty() {
             let n = mesh.local();
             super::attributes::check(&attrs, n.edges, n.faces)?;
@@ -1302,44 +1454,31 @@ impl<'py> Host for Live<'py> {
         Ok(Some(mesh))
     }
 
-    fn topology(&self, id: &str) -> Result<super::topology::Snapshot> {
-        let record = self
-            .scene
-            .call_method1("surface", (id, true))
-            .map_err(|_| invalid_scene())?;
-        if record.is_instance_of::<pyo3::types::PyString>() {
-            return super::fail(
-                "placement",
-                "Read an axis-aligned leaf without managed geometry.",
-            );
-        }
-        if record.is_none() {
-            return super::fail(
-                "limit",
-                "Select a nonempty mesh within the topology budget.",
-            );
-        }
-        let (buffers, history): (Bound<'_, PyAny>, Bound<'_, PyAny>) =
-            record.extract().map_err(|_| invalid_scene())?;
-        let data = graph(&buffers)
-            .ok_or_else(|| Failure::new("geometry", "Cannot read this mesh's indexed topology."))?;
-        let invalid_history = || Failure::new("topology_history", "Invalid topology record.");
-        let history = if history.is_instance_of::<pyo3::types::PyString>() {
-            let text = history
-                .extract::<std::borrow::Cow<'_, str>>()
-                .map_err(|_| invalid_history())?;
-            serde_json::from_str(&text).map_err(|_| invalid_history())?
-        } else {
-            depythonize(&history).map_err(|_| invalid_history())?
-        };
-        super::topology::Snapshot::live(data, history)
+    fn topology(
+        &self,
+        id: &str,
+        partitions: Option<&mut Vec<usize>>,
+    ) -> Result<super::topology::Snapshot> {
+        self.read_graph(id, partitions, false)
     }
 
-    fn surface(&self, id: &str, orientation: Orientation) -> Result<Arc<Surface>> {
-        let record = self
-            .scene
-            .call_method1("surface", (id,))
-            .map_err(|_| invalid_scene())?;
+    fn surface_topology(&self, id: &str) -> Result<super::topology::Snapshot> {
+        self.read_graph(id, None, true)
+    }
+
+    fn surface(
+        &self,
+        id: &str,
+        orientation: Orientation,
+        _member: Option<&super::Mesh>,
+    ) -> Result<Arc<Surface>> {
+        let record = match self.surface_inputs.borrow().get(id) {
+            Some(input) => input.clone(),
+            None => self
+                .scene
+                .call_method1("surface", (id,))
+                .map_err(|_| invalid_scene())?,
+        };
         if record.is_instance_of::<pyo3::types::PyString>() {
             return Err(Failure::new(
                 "placement",
@@ -1360,7 +1499,12 @@ impl<'py> Host for Live<'py> {
         })
     }
 
-    fn commit(&mut self, patch: Patch, changes: &Arc<Changes>) -> Result<()> {
+    fn check_preview(&mut self, patch: Patch) -> Result<()> {
+        self.check_retired(&patch)
+    }
+
+    fn commit(&mut self, patch: Patch, receipt: super::Receipt) -> Result<()> {
+        self.check_retired(&patch)?;
         // Check before packaging or invoking any workbench mutation.
         if self
             .menu_turn
@@ -1374,8 +1518,7 @@ impl<'py> Host for Live<'py> {
         }
         let py = self.scene.py();
         let data = live_patch(py, &patch, self.flag_edit).map_err(|_| invalid_scene())?;
-        let changes =
-            Py::new(py, ModelChanges(super::Receipt::new(changes))).map_err(|_| invalid_scene())?;
+        let changes = Py::new(py, ModelChanges(receipt)).map_err(|_| invalid_scene())?;
         self.scene
             .call_method1("commit", (data, changes))
             .map_err(|_| {
@@ -1385,7 +1528,7 @@ impl<'py> Host for Live<'py> {
         Ok(())
     }
 
-    fn history(&mut self, action: Action) -> Result<Arc<Changes>> {
+    fn history(&mut self, action: Action) -> Result<(Arc<Changes>, String)> {
         let undo = action == Action::Undo;
         let changes: Option<PyRefMut<'_, ModelChanges>> = self
             .scene
@@ -1423,6 +1566,11 @@ fn dispatch_menu(mut live: Live<'_>, action: Action, steps: Vec<formo_api::Step>
         Access::OWNER,
         request,
         formo_api::EventOrigin::Menu,
+        &super::RequestControl::default(),
+        &formo_api::EventSource {
+            entry: formo_api::EventEntry::Workbench,
+            plugin_command: None,
+        },
     )
     .map(|_| ())
 }
@@ -1611,8 +1759,8 @@ pub(crate) fn model_rotate_groups(
         scene,
         rows,
         formo_api::ObjectEdit::Rotate {
-            axis,
-            degrees,
+            axis: axis.into(),
+            degrees: f64::from(degrees),
             pivot: Some(pivot),
         },
         Some(MenuTurn {
@@ -1706,12 +1854,76 @@ pub(crate) fn model_replay(scene: Bound<'_, PyAny>, redo: bool) -> PyResult<()> 
     )
 }
 
-/// Recognize exactly the same axis-aligned orientations as FM import.
+#[derive(FromPyObject)]
+enum DimensionPath {
+    Groups(Vec<String>),
+    Escaped(String),
+}
+
+// Loose and untransformed geometry may have no FM prototype.
+type Endpoint = (String, DimensionPath, Option<usize>, usize, u8, [f64; 3]);
+
+fn endpoint_proof(
+    ns: uuid::Uuid,
+    (side, path, proto, edge, end, local): Endpoint,
+) -> Option<String> {
+    use super::dimensions::proof::stamp;
+    use serde_json::value::RawValue;
+    const DEPTH: usize = super::hierarchy::MAX_DEPTH + 1;
+    if !matches!(side.as_str(), "a" | "b") || end > 1 {
+        return None;
+    }
+    let address = (proto, edge, end);
+    match path {
+        DimensionPath::Groups(ids) if ids.len() <= DEPTH && !ids.iter().any(String::is_empty) => {
+            stamp(ns, &side, &ids, address, local)
+        }
+        // Old JSON can contain a lone surrogate that Rust str cannot hold.
+        // Retain its canonical ASCII spelling, only inside a path of strings.
+        DimensionPath::Escaped(text) if text.is_ascii() => {
+            let ids: Vec<&RawValue> = serde_json::from_str(&text).ok()?;
+            if ids.len() > DEPTH
+                || ids
+                    .iter()
+                    .any(|s| !s.get().starts_with('"') || s.get().len() <= 2)
+            {
+                return None;
+            }
+            stamp(ns, &side, &ids, address, local)
+        }
+        _ => None,
+    }
+}
+
+/// A batch contains only resolved addresses, never a document or mesh.
 #[pyfunction]
-pub(crate) fn model_orientation(
-    matrix: [f64; 16],
-) -> Option<(u16, bool, Option<formo_api::Frame>)> {
-    Orientation::read(&matrix).map(|o| (o.degrees, o.mirrored, o.frame))
+pub(crate) fn model_dimension_proofs(
+    namespace: &[u8],
+    rows: &Bound<'_, pyo3::types::PyList>,
+) -> PyResult<Vec<Option<String>>> {
+    use pyo3::exceptions::PyValueError;
+    let namespace = uuid::Uuid::from_slice(namespace)
+        .map_err(|_| PyValueError::new_err("Invalid dimension namespace"))?;
+    if rows.len() > 512 {
+        return Err(PyValueError::new_err(
+            "At most 512 dimension endpoints per batch",
+        ));
+    }
+    rows.iter()
+        .map(|item| Ok(endpoint_proof(namespace, item.extract()?)))
+        .collect()
+}
+
+/// This adapter exchanges only the exact signed axes supported by the live host.
+#[pyfunction]
+pub(crate) fn model_orientation(matrix: [f64; 16]) -> Option<(u16, bool, Option<Signed>)> {
+    Orientation::read(&matrix).filter(|o| o.aligned()).map(|o| {
+        (
+            o.degrees,
+            o.mirrored,
+            o.frame.and_then(formo_api::Frame::signed),
+        )
+    })
 }
 
 #[pyfunction]
@@ -1727,7 +1939,14 @@ pub(crate) fn model_request<'py>(
     } else {
         Access::READ
     };
-    let mut reply = super::execute_json(&mut live, access, request);
+    // The live owner is issued by the workbench. Never forward its value or
+    // trust a remote claim about a particular registered guest or transport.
+    let entry = if live.scene.getattr("owner")?.is_none() {
+        formo_api::EventEntry::Workbench
+    } else {
+        formo_api::EventEntry::Bridge
+    };
+    let mut reply = super::execute_json(&mut live, access, request, entry);
     // The two large paged results can each repeat their field names up to
     // 1024 times. Leave envelope, errors and all other outcomes to serde.
     enum Rows {
@@ -1781,7 +2000,7 @@ fn append_children<'py>(
         let axes: &Bound<'py, PyTuple> = match frames.entry(frame) {
             std::collections::hash_map::Entry::Occupied(saved) => saved.into_mut(),
             std::collections::hash_map::Entry::Vacant(slot) => {
-                let [[a, b, c], [d, e, f], [g, h, i]] = frame;
+                let [[a, b, c], [d, e, f], [g, h, i]] = frame.signed().expect("axis placement");
                 slot.insert(((a, b, c), (d, e, f), (g, h, i)).into_pyobject(py)?)
             }
         };

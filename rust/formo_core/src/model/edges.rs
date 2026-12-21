@@ -61,6 +61,28 @@ fn invalid() -> Failure {
     Failure::new("geometry", "Cannot read a consistent page of edge records.")
 }
 
+/// Both paged rows and graph-backed snaps must reject edge collapse after
+/// transforming into world coordinates, including for hidden edges.
+pub(super) fn validate_segment(vertices: [usize; 2], start: Point, end: Point) -> Result<()> {
+    if start
+        .iter()
+        .chain(&end)
+        .any(|v| !v.is_finite() || v.abs() > 1e9)
+    {
+        return fail(
+            "range",
+            "Edge coordinates must be finite and within one billion metres.",
+        );
+    }
+    if vertices[0] == vertices[1] || start == end {
+        return fail(
+            "precision",
+            "An edge collapses to one point in world space.",
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn world(
     object: &Object,
     offset: usize,
@@ -81,22 +103,7 @@ pub(super) fn world(
         let [x, y, z] = std::array::from_fn(|k| b[k] - a[k]);
         let length_m = (x * x + y * y + z * z).sqrt();
         let (start, end): (Point, Point) = (place(a), place(b));
-        if start
-            .iter()
-            .chain(&end)
-            .any(|v| !v.is_finite() || v.abs() > 1e9)
-        {
-            return fail(
-                "range",
-                "Edge coordinates must be finite and within one billion metres.",
-            );
-        }
-        if vertices[0] == vertices[1] || start == end {
-            return fail(
-                "precision",
-                "An edge collapses to one point in world space.",
-            );
-        }
+        validate_segment(vertices, start, end)?;
         items.push(EdgeInfo {
             index: offset + i,
             vertices,

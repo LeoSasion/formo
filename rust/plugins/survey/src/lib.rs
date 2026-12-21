@@ -33,6 +33,7 @@ impl PointerProvider for Grid {
     const DESCRIPTION: &'static str =
         "Offer nearby survey stations on a rotated horizontal site grid.";
     const FEATURES: &'static [Feature] = &[Feature::Pick, Feature::Snap];
+    const COALESCE_MOVES: bool = true;
     type Options = GridOptions;
     type State = Self;
 

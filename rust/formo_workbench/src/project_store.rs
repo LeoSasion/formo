@@ -1,6 +1,7 @@
 //! Desktop-only recent files and unsaved IGZ copies.
 
 use std::{
+    collections::HashMap,
     env, fs, io,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -16,6 +17,7 @@ const RETIRED_LIMIT: usize = 20;
 pub(crate) struct ProjectStore {
     folder: PathBuf,
     recent: Vec<PathBuf>,
+    leases: HashMap<String, fs::File>,
 }
 
 pub(crate) struct Recovery {
@@ -37,10 +39,14 @@ impl ProjectStore {
         Self::open_at(data_folder()?)
     }
 
-    fn open_at(folder: PathBuf) -> io::Result<Self> {
+    pub(crate) fn open_at(folder: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&folder)?;
         let recent = read_recent(&folder)?;
-        Ok(Self { folder, recent })
+        Ok(Self {
+            folder,
+            recent,
+            leases: HashMap::new(),
+        })
     }
 
     pub(crate) fn recent(&self) -> &[PathBuf] {
@@ -60,33 +66,70 @@ impl ProjectStore {
 
     pub(crate) fn recoveries(&self) -> io::Result<Vec<Recovery>> {
         let folder = self.folder.join("recovery");
-        let mut recoveries: Vec<_> = archive_files(&folder)?
-            .into_iter()
-            .filter_map(|(path, modified)| {
-                let key = path.file_stem()?.to_str()?.to_owned();
-                if !valid_key(&key) {
-                    return None;
+        let mut recoveries = Vec::new();
+        for (path, modified) in archive_files(&folder)? {
+            let Some(key) = path
+                .file_stem()
+                .and_then(|v| v.to_str())
+                .filter(|v| valid_key(v))
+            else {
+                continue;
+            };
+            if self.leases.contains_key(key) {
+                continue;
+            }
+            // Listing is only a hint. Acquire again before accepting a choice.
+            let _lease = match crate::api::lease(&path) {
+                Ok(lease) => lease,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::AlreadyExists | io::ErrorKind::WouldBlock
+                    ) =>
+                {
+                    continue;
                 }
-                let metadata = fs::read(path.with_extension("json"))
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice::<RecoveryMetadata>(&bytes).ok());
-                Some(Recovery {
-                    key,
-                    name: metadata
-                        .as_ref()
-                        .map_or_else(|| "Untitled.fm".into(), |metadata| metadata.name.clone()),
-                    source_path: metadata.and_then(|metadata| metadata.source_path),
-                    path,
-                    modified,
-                })
-            })
-            .collect();
+                Err(error) => return Err(error),
+            };
+            if !path.try_exists()? {
+                continue;
+            }
+            let metadata = fs::read(path.with_extension("json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<RecoveryMetadata>(&bytes).ok());
+            recoveries.push(Recovery {
+                key: key.to_owned(),
+                name: metadata
+                    .as_ref()
+                    .map_or_else(|| "Untitled.fm".into(), |metadata| metadata.name.clone()),
+                source_path: metadata.and_then(|metadata| metadata.source_path),
+                path,
+                modified,
+            });
+        }
         recoveries.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.key.cmp(&b.key)));
         Ok(recoveries)
     }
 
+    pub(crate) fn claim(&mut self, recovery: &Recovery) -> io::Result<()> {
+        let path = self.recovery_path(&recovery.key)?;
+        let lease = crate::api::lease(&path)?;
+        if path != recovery.path || fs::metadata(&path)?.modified()? != recovery.modified {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Recovery changed",
+            ));
+        }
+        self.leases.insert(recovery.key.clone(), lease);
+        Ok(())
+    }
+
+    pub(crate) fn release(&mut self, key: &str) {
+        self.leases.remove(key);
+    }
+
     pub(crate) fn backup(
-        &self,
+        &mut self,
         key: &str,
         name: &str,
         source_path: Option<&Path>,
@@ -94,19 +137,39 @@ impl ProjectStore {
     ) -> io::Result<()> {
         let path = self.recovery_path(key)?;
         fs::create_dir_all(path.parent().expect("recovery folder"))?;
+        let lease = if self.leases.contains_key(key) {
+            None
+        } else {
+            let lease = crate::api::lease(&path)?;
+            if path.try_exists()? {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "Recovery is unclaimed",
+                ));
+            }
+            Some(lease)
+        };
         let metadata = RecoveryMetadata {
             name: name.to_owned(),
             source_path: source_path.map(Path::to_owned),
         };
         write_json(&path.with_extension("json"), &metadata)?;
-        crate::api::write_model(&path, bytes)
+        crate::api::write_model(&path, bytes)?;
+        if let Some(lease) = lease {
+            self.leases.insert(key.to_owned(), lease);
+        }
+        Ok(())
     }
 
-    pub(crate) fn retire(&self, key: &str) -> io::Result<()> {
+    pub(crate) fn retire(&mut self, key: &str) -> io::Result<()> {
         let path = self.recovery_path(key)?;
-        if !path.exists() {
+        let lease = self.leases.remove(key);
+        if !path.try_exists()? {
             return Ok(());
         }
+        let _lease = lease.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::PermissionDenied, "Recovery is unclaimed")
+        })?;
         let retired = self.folder.join("retired");
         fs::create_dir_all(&retired)?;
         let stamp = SystemTime::now()
@@ -215,14 +278,49 @@ mod tests {
     }
 
     #[test]
+    fn live_backup_is_not_another_instances_recovery() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut owner = ProjectStore::open_at(folder.path().join("data"))?;
+        owner.backup("active", "设计.fm", None, b"in progress")?;
+        let mut other = ProjectStore::open_at(owner.folder.clone())?;
+        assert!(
+            other.recoveries()?.is_empty(),
+            "another instance offered a live backup"
+        );
+        assert!(
+            other
+                .backup("active", "other.fm", None, b"overwrite")
+                .is_err()
+        );
+        assert!(other.retire("active").is_err());
+        drop(owner);
+        let available = other.recoveries()?;
+        assert_eq!(available.len(), 1);
+        assert_eq!(fs::read(&available[0].path)?, b"in progress");
+        let mut rival = ProjectStore::open_at(other.folder.clone())?;
+        let stale = rival.recoveries()?.pop().unwrap();
+        other.claim(&available[0])?;
+        assert!(rival.claim(&stale).is_err());
+        other.release("active"); // failed open releases the claim without retiring the file
+        rival.claim(&stale)?;
+        rival.backup("active", "设计.fm", None, b"recovered edits")?;
+        assert!(other.recoveries()?.is_empty());
+        rival.retire("active")?;
+        assert!(other.claim(&stale).is_err());
+        assert!(other.recoveries()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn recovery_survives_reopen_updates_and_retires() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
-        let store = ProjectStore::open_at(folder.path().join("data"))?;
+        let mut store = ProjectStore::open_at(folder.path().join("data"))?;
         let source = folder.path().join("Courtyard.igz");
         store.backup("project-a", "Courtyard.igz", Some(&source), b"first")?;
         store.backup("project-a", "Courtyard.igz", Some(&source), b"updated")?;
         store.backup("project-b", "Untitled.igz", None, b"unsaved")?;
-        let reopened = ProjectStore::open_at(store.folder.clone())?;
+        let mut reopened = ProjectStore::open_at(store.folder.clone())?;
+        drop(store);
         let recoveries = reopened.recoveries()?;
         assert_eq!(recoveries.len(), 2);
         let recovered = recoveries
@@ -232,12 +330,13 @@ mod tests {
         assert_eq!(recovered.name, "Courtyard.igz");
         assert_eq!(recovered.source_path.as_ref(), Some(&source));
         assert_eq!(fs::read(&recovered.path)?, b"updated");
+        reopened.claim(recovered)?;
         reopened.retire("project-a")?;
         assert_eq!(reopened.recoveries()?[0].key, "project-b");
-        let retired = archive_files(&store.folder.join("retired"))?;
+        let retired = archive_files(&reopened.folder.join("retired"))?;
         assert_eq!(retired.len(), 1);
         assert_eq!(fs::read(&retired[0].0)?, b"updated");
-        assert!(store.backup("../unsafe", "ignored", None, b"?").is_err());
+        assert!(reopened.backup("../unsafe", "ignored", None, b"?").is_err());
         Ok(())
     }
 }

@@ -200,7 +200,7 @@ fn failures_keep_layers_revision_and_existing_redo_intact() {
         ),
         (
             all.clone(),
-            json!({"op":"rotate_z","degrees":45}),
+            json!({"op":"rotate_z","degrees":2147483648_f64}),
             "rotation",
             Some(0),
         ),

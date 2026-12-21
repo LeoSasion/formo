@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Align a connected set with an explicitly chosen reference face. A sheet
 //! need not bound a volume. Do not guess an outside for it.
-use super::{malformed, walks, ENTRIES};
+use super::{malformed, ENTRIES};
 use formo_plugin_api::{
     Action, Capability, ComponentScope, Context, Entry, Extension, ExtensionResult, Failure,
-    MeshHandle, MeshTopology, Next, Outcome, PreviewTargets, Snapshot, Step, Target, TopologyEdit,
+    MeshHandle, MeshTopology, Next, Outcome, PreviewTargets, Snapshot, Step, TopologyEdit,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,8 @@ pub struct Selection {
 #[derive(Serialize, JsonSchema)]
 pub struct Patch {
     id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<Vec<String>>,
     reference: usize,
     connected: usize,
     reverse: Vec<usize>,
@@ -61,8 +63,9 @@ fn plan(mesh: &MeshTopology, seed: usize) -> Result<(usize, Vec<usize>), Failure
     let mut edges = vec![Uses::Free; mesh.edges.len()];
     let mut offsets = vec![0; mesh.faces.len() + 1];
     let mut links = Vec::with_capacity(2 * mesh.edges.len());
-    walks(mesh, |face, edge, direction| {
-        let record = (face, direction);
+    mesh.visit_edges(|step| {
+        let (face, edge) = (step.face, step.edge);
+        let record = (face, step.reversed);
         edges[edge] = match edges[edge] {
             Uses::Free => Uses::One(record),
             Uses::One(first) if first.0 != face => Uses::Two(first, record),
@@ -126,10 +129,7 @@ impl Extension for Align {
     fn start(_: Context, args: Selection) -> ExtensionResult<Self> {
         let mut targets = Vec::with_capacity(args.seeds.len());
         for seed in &args.seeds {
-            let [id] = seed.handle.path.as_slice() else {
-                return Err(Failure::new("read_only", "Select a top-level occurrence."));
-            };
-            targets.push(Target::Id { id: id.clone() });
+            targets.push(seed.handle.target()?);
         }
         Ok(Next::read(
             vec![Step::ReadMeshes {
@@ -169,7 +169,7 @@ impl Extension for Align {
             let id = item.object.id;
             if ctx.action != Action::Query && !reverse.is_empty() {
                 steps.push(Step::EditTopology {
-                    target: Target::Id { id: id.clone() },
+                    target: item.handle.target()?,
                     scope: seed.scope,
                     expected: Some(item.handle),
                     edit: TopologyEdit::ReverseFaces {
@@ -179,6 +179,7 @@ impl Extension for Align {
             }
             output.push(Patch {
                 id,
+                path: (seed.handle.path.len() > 1).then_some(seed.handle.path),
                 reference: seed.face,
                 connected,
                 reverse,
