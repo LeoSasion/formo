@@ -51,7 +51,7 @@ try {
     }
     $exe = & "$PSScriptRoot/build_formo_workbench.ps1" -Target Desktop -Release -Standalone
     $bin = Split-Path -Parent $exe.Path
-    $cli = Join-Path $bin 'formo.exe'
+    $cli = Join-Path $bin 'tools/formo-cli.exe'
     if ((& $cli --version) -cne $product -or $LASTEXITCODE) { throw 'CLI product version mismatch.' }
     $notices = @('rust/THIRD_PARTY.txt', 'rust/formo_workbench/THIRD_PARTY.txt')
     $covered = @{}
@@ -63,7 +63,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot verify desktop dependencies.' }
     $packages += @(& cargo tree --manifest-path rust/Cargo.toml -p formo --locked --offline --target $target --edges 'normal,build' --prefix none --format '{p}')
     if ($LASTEXITCODE -ne 0) { throw 'Cannot verify CLI dependencies.' }
-    $targetRoot = Split-Path -Parent (Split-Path -Parent $bin)
+    $targetRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $bin))
     $guests = @()
     if ($WithPlugins) {
         $modules = @('formo_wall', 'formo_inspector', 'formo_levels', 'formo_solids', 'formo_wall_tool', 'formo_survey', 'formo_model_info')
@@ -98,26 +98,34 @@ try {
     }
 
     [void](New-Item -ItemType Directory -Path $output)
-    Copy-Item -LiteralPath $exe.Path, $cli, 'LICENSE' -Destination $output
+    $examples = Join-Path $output 'examples'
+    $info = Join-Path $output 'info'
+    $licenses = Join-Path $output 'licenses'
+    $tools = Join-Path $output 'tools'
+    [void](New-Item -ItemType Directory -Path $examples, $info, $licenses, $tools)
+    Copy-Item -LiteralPath $exe.Path -Destination $output
+    Copy-Item -LiteralPath $cli -Destination $tools
+    $packagedCli = Join-Path $tools 'formo-cli.exe'
     Copy-Item -LiteralPath 'docs/standalone-quickstart.txt' -Destination (Join-Path $output 'START.txt')
-    Copy-Item -LiteralPath 'docs/standalone-release.txt' -Destination (Join-Path $output 'RELEASE.txt')
+    Copy-Item -LiteralPath 'docs/standalone-release.txt' -Destination (Join-Path $info 'RELEASE.txt')
     if ($WithPlugins) {
-        Copy-Item -LiteralPath $guests -Destination $output
-        Copy-Item -LiteralPath 'docs/standalone-plugins.txt' -Destination (Join-Path $output 'PLUGINS.txt')
-        Copy-Item -LiteralPath 'examples/model/tool-wall.json' -Destination $output
+        $plugins = New-Item -ItemType Directory -Path (Join-Path $output 'plugins')
+        Copy-Item -LiteralPath $guests -Destination $plugins.FullName
+        Copy-Item -LiteralPath 'docs/standalone-plugins.txt' -Destination (Join-Path $plugins.FullName 'PLUGINS.txt')
+        Copy-Item -LiteralPath 'examples/model/tool-wall.json' -Destination $examples
     }
-    Copy-Item -LiteralPath $notices[0] -Destination $output
-    Copy-Item -LiteralPath $notices[1] -Destination (Join-Path $output 'DESKTOP_THIRD_PARTY.txt')
-    Copy-Item -Path 'resources/fonts/*-OFL.txt' -Destination $output
+    Copy-Item -LiteralPath 'LICENSE', $notices[0] -Destination $licenses
+    Copy-Item -LiteralPath $notices[1] -Destination (Join-Path $licenses 'DESKTOP_THIRD_PARTY.txt')
+    Copy-Item -Path 'resources/fonts/*-OFL.txt' -Destination $licenses
     Copy-Item -LiteralPath 'tests/data/standalone/painted-profile.fm', 'tests/data/standalone/painted-perimeter.fm',
         'examples/model/pull-down.json', 'examples/model/perimeter-walls.json', 'examples/model/drawn-gable.json',
-        'examples/model/divide-face.json' -Destination $output
+        'examples/model/divide-face.json' -Destination $examples
     foreach ($name in 'standalone-building', 'free-window', 'two-windows', 'window-niche', 'join-wires', 'span-panels', 'inclined-grid', 'inclined-wire', 'raised-profile', 'sloped-through', 'oblique-placement',
             'directed-rotation', 'inclined-profile', 'scaled-profile') {
-        $recipe = Join-Path $output "$name.json"
-        $sample = Join-Path $output "$name.fm"
+        $recipe = Join-Path $examples "$name.json"
+        $sample = Join-Path $examples "$name.fm"
         Copy-Item -LiteralPath "examples/model/$name.json" -Destination $recipe
-        & (Join-Path $output 'formo.exe') run $recipe --output $sample | Out-Null
+        & $packagedCli run $recipe --output $sample | Out-Null
         if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $sample)) { throw "Sample failed: $name" }
     }
 
@@ -127,20 +135,20 @@ try {
         @{Recipe='inclined-profile'; Sheet='inclined-sheet'},
         @{Recipe='raised-profile'; Sheet='sloping-sheet'}
     )) {
-        $recipe = Get-Content -LiteralPath (Join-Path $output "$($entry.Recipe).json") -Raw | ConvertFrom-Json
+        $recipe = Get-Content -LiteralPath (Join-Path $examples "$($entry.Recipe).json") -Raw | ConvertFrom-Json
         $recipe.steps = @($recipe.steps[0])
-        $sheet = Join-Path $output "$($entry.Sheet).fm"
-        $recipe | ConvertTo-Json -Depth 24 -Compress | & (Join-Path $output 'formo.exe') run --output $sheet | Out-Null
+        $sheet = Join-Path $examples "$($entry.Sheet).fm"
+        $recipe | ConvertTo-Json -Depth 24 -Compress | & $packagedCli run --output $sheet | Out-Null
         if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $sheet)) { throw "Could not prepare $sheet" }
     }
 
     # Record the actual ray and rim picks with the public Rust API, then
     # replay the generated recipe in a fresh process of the bundled CLI.
-    $room = Join-Path $output 'connected-room.json'
-    $sample = Join-Path $output 'connected-room.fm'
+    $room = Join-Path $examples 'connected-room.json'
+    $sample = Join-Path $examples 'connected-room.fm'
     & cargo run --quiet --locked --offline --manifest-path rust/Cargo.toml -p formo --release --target $target --target-dir $targetRoot --example connected_room -- $room
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $room)) { throw 'Could not record the connected room.' }
-    & (Join-Path $output 'formo.exe') run $room --output $sample | Out-Null
+    & $packagedCli run $room --output $sample | Out-Null
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $sample)) { throw 'Connected room replay failed.' }
 
     $end = Get-PreviewRevision $revision
@@ -148,11 +156,13 @@ try {
     $profile = if ($WithPlugins) { 'standalone release + optional Rust SDK examples' } else { 'standalone release' }
     @($source, (& rustc --version), $target, $profile, $product, "Tree $tree",
         "Source https://github.com/LeoSasion/formo/tree/$revision") |
-        Set-Content -LiteralPath (Join-Path $output 'BUILD.txt') -Encoding ASCII
-    $entries = Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
-        "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)"
+        Set-Content -LiteralPath (Join-Path $info 'BUILD.txt') -Encoding ASCII
+    # Paths in the checksum file are relative to the extracted package root.
+    $entries = Get-ChildItem -LiteralPath $output -Recurse -File | Sort-Object FullName | ForEach-Object {
+        $relative = [IO.Path]::GetRelativePath($output, $_.FullName).Replace('\', '/')
+        "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $relative"
     }
-    $entries | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS') -Encoding ASCII
+    $entries | Set-Content -LiteralPath (Join-Path $info 'SHA256SUMS') -Encoding ASCII
     Compress-Archive -LiteralPath $output -DestinationPath $zip
     if ($Candidate) {
         # Source and checksums travel beside the binary. Do not modify Git refs.
@@ -167,7 +177,7 @@ try {
         $pairs | Set-Content -LiteralPath $checks -Encoding ASCII
         Get-Item -LiteralPath $sourceZip, $checks
     }
-    Get-Item -LiteralPath (Join-Path $output 'formo_workbench.exe'), $zip
+    Get-Item -LiteralPath (Join-Path $output 'FORMO.exe'), $zip
 } finally {
     Pop-Location
 }

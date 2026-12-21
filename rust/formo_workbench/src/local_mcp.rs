@@ -20,6 +20,18 @@ struct Status {
 
 type Reply = (String, Result<Status, String>);
 
+fn companion_path(desktop: &std::path::Path) -> std::path::PathBuf {
+    // On Windows a sibling named formo.exe would resolve to FORMO.exe itself.
+    if desktop
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("FORMO.exe"))
+    {
+        desktop.with_file_name("tools").join("formo-cli.exe")
+    } else {
+        desktop.with_file_name(format!("formo{}", std::env::consts::EXE_SUFFIX))
+    }
+}
+
 /// Use the companion built with this desktop. The separate service command
 /// remains available to development builds without the native CLI.
 fn connection_command(
@@ -282,7 +294,7 @@ impl Workbench {
         {
             let cli = std::env::current_exe()
                 .ok()
-                .map(|p| p.with_file_name(format!("formo{}", std::env::consts::EXE_SUFFIX)))
+                .map(|p| companion_path(&p))
                 .filter(|p| p.is_file());
             let invocation = connection_command(
                 cli.as_deref(),
@@ -307,8 +319,23 @@ impl Workbench {
 
 #[cfg(test)]
 mod tests {
-    use super::connection_command;
+    use super::{companion_path, connection_command};
     use std::path::Path;
+
+    #[test]
+    fn packaged_cli_cannot_resolve_to_the_desktop() {
+        for name in ["FORMO.exe", "formo.exe", "Formo.EXE"] {
+            let root = Path::new("test folder");
+            assert_eq!(
+                companion_path(&root.join(name)),
+                root.join("tools").join("formo-cli.exe")
+            );
+        }
+        assert_eq!(
+            companion_path(Path::new("formo_workbench")),
+            Path::new(&format!("formo{}", std::env::consts::EXE_SUFFIX))
+        );
+    }
 
     #[test]
     fn copied_config_is_limited_to_explicit_grants() {

@@ -31,7 +31,7 @@ $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 ./scripts/test_formo_standalone.ps1 -Archive $archive -Revision $revision -Sha256 $digest -WithPlugins
 ```
 
-The script creates the binary ZIP, `-source.zip` and `-SHA256SUMS.txt` locally. Compare hashes against a trusted external record and verify the product, commit, tree, compiler, target and features in `BUILD.txt`. The source ZIP includes build inputs, scripts and tests. Extract it and run `./scripts/build_formo_workbench.ps1 -Target Desktop -Release -Standalone` at its root. Only the old Linux converter and archived ZIPs under `benchmarks` and `qa/foldline` are omitted. See the revision URL in `BUILD.txt` for the full tree. Packaging an identified candidate also needs a clean Git checkout. There is no signing, upload or tagging step.
+The script creates the binary ZIP, `-source.zip` and `-SHA256SUMS.txt` locally. Compare hashes against a trusted external record and verify the product, commit, tree, compiler, target and features in `info/BUILD.txt`. The source ZIP includes build inputs, scripts and tests. Extract it and run `./scripts/build_formo_workbench.ps1 -Target Desktop -Release -Standalone` at its root. Only the old Linux converter and archived ZIPs under `benchmarks` and `qa/foldline` are omitted. See the revision URL in `info/BUILD.txt` for the full tree. Packaging an identified candidate also needs a clean Git checkout. There is no signing, upload or tagging step.
 
 ### Clean-system acceptance
 
@@ -55,7 +55,7 @@ Pick an independent top-level rectangular block. Up to 32 rectangular openings c
 
 ### Edit one continuous perimeter
 
-The [local preview `1ec2afcb`](../../rust-stage-review.md#同一墙圈的-windows-发行程序) passed this workflow in two separately extracted desktop processes. Extract the entire ZIP and run `formo_workbench.exe`. The seven optional plugins are off by default.
+The [local preview `1ec2afcb`](../../rust-stage-review.md#同一墙圈的-windows-发行程序) passed this workflow in two separately extracted desktop processes. For the current release, extract the entire ZIP and run `FORMO.exe`. The seven optional plugins are off by default.
 
 Start in a blank document. The [native input replay](../../../rust/formo_workbench/src/desktop_replay_room.rs) follows these steps. Use Ctrl+Z and Ctrl+Y after each edit.
 
@@ -63,7 +63,7 @@ Start in a blank document. The [native input replay](../../../rust/formo_workben
 2. Press Ctrl+2 for the front view, then Shift+Z. Draw a 1200 × 1500 mm rectangle on the wall with R. The replay starts 1400 mm from the left, 900 mm above the floor. With Keep Base off, use P on the new panel and enter `-200mm` to cut through.
 3. Press Ctrl+3 for the right view. Use R to draw from the bottom edge into the face or from the top of the doorway down to the bottom edge. The replay uses Y = 1200 to 2100 mm and a height of 2100 mm. Follow one straight run and keep clear of corners. In `1ec2afcb` also avoid existing splits. With center mode off, start on this edge and draw into the face to divide it. Drawing outwards creates a separate rectangle. Use P with `-200mm`. A partial push such as `-100mm` leaves this panel unchanged.
 4. Press M and pick the middle of the right window jamb. Enter `+300mm`. Move the right door jamb by `+100mm`. The widths are now 1500 and 1000 mm. Save, close and reopen. Reduce the door width by 50 mm and the window width by 100 mm. Check both corners and the 200 mm wall thickness. The interior floor ends at the doorway. The space between the skins stays clear.
-5. Packages containing `connected-room.fm` let you start with both widened openings. With the desktop closed, run `.\formo.exe run connected-room.json --output room-copy.fm` in the package directory using a new file name. The [Rust recorder](../../../rust/formo_cli/examples/connected_room.rs) picks the current source faces and edges using rays and snaps. Replay this recipe in a blank document only. Always obtain fresh references for other projects.
+5. Packages containing `examples/connected-room.fm` let you start with both widened openings. With the desktop closed, run `.\tools\formo-cli.exe run .\examples\connected-room.json --output room-copy.fm` in the package directory using a new file name. The [Rust recorder](../../../rust/formo_cli/examples/connected_room.rs) picks the current source faces and edges using rays and snaps. Replay this recipe in a blank document only. Always obtain fresh references for other projects.
 
 Later source builds allow an existing straight split as the first point on a visible face. Subdivisions can remain where the floor still uses them. A jamb cannot touch or pass a fixed split. Avoid ambiguous endpoints shared by different objects. See the [desktop replay with unequal subdivisions](../../rust-stage-review.md#已有分点的局部接合).
 
@@ -119,7 +119,7 @@ Select one independent top-level object, press L and Ctrl-click an outer edge of
 
 **Pull two panels separately.** Close the L shape and leave it flat. Select the same sheet and draw a separate triangle to its right with L and Ctrl. Use P to lift the L shape by 300 mm. Save a copy and reopen it. Push the triangle by −150 mm. Check that undo and redo leave the other panel and the sheet in place. Pick inside each panel. An obstructed sweep is refused.
 
-Extract the Windows x64 preview. Start `formo_workbench.exe` and open the supplied `standalone-building.fm`. The adjacent `formo.exe` is the headless CLI. See [START.txt](../../standalone-quickstart.txt) for a short walkthrough. To package locally, use PowerShell at the repository root with a Windows GNU x64 Rust toolchain and linker. Run `./scripts/package_formo_standalone.ps1` to create a directory and ZIP under `dist`. Choose a fresh `-Label` if a previous build exists. Add `-WithPlugins` to the packaging command to include seven optional Rust SDK examples. This requires the `wasm32-unknown-unknown` build target. Follow [PLUGINS.txt](../../standalone-plugins.txt) to enable selected modules. They are off by default. Window → Model Recipe shares the active native document and history with regular desktop edits.
+Extract the Windows x64 preview. Start `FORMO.exe` and open `examples/standalone-building.fm`. Use `tools/formo-cli.exe` for CLI and MCP. See `licenses/` for notices and `info/` for release records. Checksums use paths relative to the package root. See [START.txt](../../standalone-quickstart.txt) for a short walkthrough. To package locally, use PowerShell at the repository root with a Windows GNU x64 Rust toolchain and linker. Run `./scripts/package_formo_standalone.ps1` to create a directory and ZIP under `dist`. Choose a fresh `-Label` if a previous build exists. Add `-WithPlugins` to the packaging command to include seven optional Rust SDK examples. This requires the `wasm32-unknown-unknown` build target. Follow [plugins/PLUGINS.txt](../../standalone-plugins.txt) to enable selected modules. They are off by default. Window → Model Recipe shares the active native document and history with regular desktop edits.
 
 To run the desktop from source, use the following command.
 

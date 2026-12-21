@@ -1,8 +1,9 @@
 FORMO 0.1.0 Alpha · 独立 Rust 桌面版（Windows x64）
 
-先阅读 RELEASE.txt。请用工程副本试用，保留原件。按 Esc 取消未确认的操作。
+样板工程和配方在 examples 文件夹。请从解压后的根目录运行以下命令。
+先阅读 info\RELEASE.txt。请用工程副本试用，保留原件。按 Esc 取消未确认的操作。
 
-1. 完整解压，双击 formo_workbench.exe 新建工程。不需要启动服务或安装 Python。
+1. 完整解压，双击 FORMO.exe 新建工程。不需要启动服务或安装 Python。
 2. 试用样板时将 standalone-building.fm 拖到程序图标上，或在工作台里打开它。
    工程包含楼板、四面墙、门窗洞、三根共享柱、图层、基础材质和三条标注。
 3. 在结构树搜索“柱 2”，选中后打开“编辑”，将此实例独立并改高至 3600 mm。
@@ -33,24 +34,24 @@ FORMO 0.1.0 Alpha · 独立 Rust 桌面版（Windows x64）
 10. 打开 painted-profile.fm，按 P，点选楼板面，输入 -250mm 后回车。
     检查两个天井、8 米底边标注与正背面颜色。撤销一次回到原平面。
     关闭桌面后可用随包配方对照，输出文件须为新路径。
-    .\formo.exe run pull-down.json --open painted-profile.fm --output slab-down.fm
+    .\tools\formo-cli.exe run .\examples\pull-down.json --open .\examples\painted-profile.fm --output slab-down.fm
 
 11. 新建工程。按 R 画 8 米 × 6 米矩形，按 F 在边的内侧单击，输入 +200mm 回车。
     按 P 点外围窄带，输入 +3000mm 回车。撤销一次后可改点中心面试 -300mm。
     墙和地面共边，整件不是封闭实体。关闭桌面，用新文件名运行同一矩形样板。
-    .\formo.exe run perimeter-walls.json --output perimeter.fm
+    .\tools\formo-cli.exe run .\examples\perimeter-walls.json --output perimeter.fm
     打开 painted-perimeter.fm 可检查双天井、内墙朝向和 8 米底边尺寸。
 
 12. 新建工程。按 L，在同一平面依次点选至少三个角，再点击起点闭合。
     可逐段撤销。按 P 点选新面，输入 +200mm 回车。保存重开后检查边与侧壁。
     关闭桌面后可用下方配方建一面竖直山墙，厚 200 mm，脊高 4.6 m。
-    .\formo.exe run drawn-gable.json --output gable.fm
+    .\tools\formo-cli.exe run .\examples\drawn-gable.json --output gable.fm
 
 13. 选中一个独立的顶层对象。按 L，按住 Ctrl 点击可见面的一条外边或端点，
     松开 Ctrl，再点另一侧的外边。Esc 可取消。连线须留在同一对象的可见共面区域内并避开孔洞。
     也可在起笔前轻按并松开 Ctrl，然后单击两条边。再轻按 Ctrl 可切回画线。
     一次撤销同时恢复原面和两条边。下方命令可在距楼板左侧 3 米处作分割。
-    .\formo.exe run divide-face.json --output divided.fm
+    .\tools\formo-cli.exe run .\examples\divide-face.json --output divided.fm
     另可打开 join-wires.fm，Ctrl+1 俯视，Shift+Z 适应画面。选中斜面所在对象，
     用上述方法依次点低檐和高檐的中点。分界线接合三条孤边，得到 16 点、18 边、3 面。
     跨过已有分区可用 span-panels.fm。俯视并适应画面，选中对象，按 L，轻按 Ctrl。
@@ -74,7 +75,7 @@ FORMO 0.1.0 Alpha · 独立 Rust 桌面版（Windows x64）
     试画闭合轮廓可打开 sloping-sheet.fm，俯视并适应画面。选中斜板，按 L 再轻按 Ctrl。
     在面内依次点出 L 形，避开外边，捕捉起点闭合。Ctrl+Z 退回一点，Esc 取消。
     闭合后按 P 点内面并输入 +300mm。参照随包的 raised-profile.fm。
-    .\formo.exe run raised-profile.json --output lifted.fm
+    .\tools\formo-cli.exe run .\examples\raised-profile.json --output lifted.fm
     试贯通可打开 sloped-through.fm 副本。俯视并适应画面。按 P 点三角形内部。
     关闭保留底面，推到提示的对面，或输入 -223.6068mm。先撤销重做，再保存重开。
     按 P 重新点选 L 形内面，同样推穿。凹口处应保留板面。
@@ -93,7 +94,7 @@ FORMO 0.1.0 Alpha · 独立 Rust 桌面版（Windows x64）
     打开 two-windows.fm，按 M 点左窗的右竖边，输入 100mm。左窗变为 900 mm，
     右窗仍宽 1500 mm。最多 32 个窗，每条边距和窗间距均须大于 0.1 mm。
     关闭桌面后也可以用以下配方生成新文件。
-    .\formo.exe run free-window.json --output my-window.fm
+    .\tools\formo-cli.exe run .\examples\free-window.json --output my-window.fm
 15. 试做壁龛。在厚 200 mm 的体块侧面画内框，按 P 点内面，输入 -80mm 后另存重开。
     也可打开 window-niche.fm，左侧为深 80 mm 的壁龛，右侧已贯通。
     按 P 点壁龛底面，输入 +20mm 拉回到 60 mm 深，再按 P 点底面输入 -140mm 打通。
@@ -108,7 +109,7 @@ FORMO 0.1.0 Alpha · 独立 Rust 桌面版（Windows x64）
     可能无法读取记录一条边拆成三段的文件。
     打开 connected-room.fm 可从窗宽 1500 mm、门宽 1000 mm 继续。
     关闭桌面后也可从空白重放样例，输出使用新文件名。
-    .\formo.exe run connected-room.json --output room-copy.fm
+    .\tools\formo-cli.exe run .\examples\connected-room.json --output room-copy.fm
 
 17. Shift+M 联动移动原始顶点、一段边或整个面。预览时 Esc 取消，空格回到选择。
     用 inclined-wire.fm 的副本，按 Ctrl+1、Shift+Z。Shift+M 点外框右边中点，
@@ -118,15 +119,16 @@ FORMO 0.1.0 Alpha · 独立 Rust 桌面版（Windows x64）
 
 当前支持可无损保存的无附件 FM 子集。文件上限 64 MiB，其中预留 16 KiB 给相机和分屏。
 复杂项目请保留原件。
-formo.exe 是无界面工具。需要重新生成样板时，在此目录用 PowerShell 运行下方命令。
-输出使用新文件名。构建信息见 BUILD.txt，依赖和字体声明随包提供。
-附带插件的包另有 PLUGINS.txt。七个 Rust 示例默认关闭，按需启用并单独授权写入。
+tools\formo-cli.exe 是无界面工具。需要重新生成样板时，在解压后的根目录用 PowerShell 运行下方命令。
+输出使用新文件名。构建信息见 info\BUILD.txt，依赖和字体声明随包提供。
+附带插件的包另有 plugins\PLUGINS.txt。七个 Rust 示例默认关闭，按需启用并单独授权写入。
 
 FORMO 0.1.0 Alpha · Standalone Rust desktop for Windows x64
 
-Read RELEASE.txt first. Work on a copy and keep the original. Esc cancels a pending tool.
+Find sample files and recipes under examples. Run commands from the extracted root folder.
+Read info\RELEASE.txt first. Work on a copy and keep the original. Esc cancels a pending tool.
 
-Extract the folder and start formo_workbench.exe. No Python or document server is required.
+Extract the folder and start FORMO.exe. No Python or document server is required.
 Open standalone-building.fm or drop it on the program icon. Find 柱 2 in the hierarchy,
 make that instance unique, change its height to 3600 mm and check the other two stay
 at 3200 mm. Undo, redo, save a copy and reopen it. Use the structure panel to create a
@@ -247,8 +249,8 @@ Use M to resize openings.
 
 Only a verified subset of attachment-free FM files is supported. The 64 MiB limit includes
 16 KiB reserved for cameras and panes. Keep originals.
-Packages built with -WithPlugins include PLUGINS.txt and seven optional Rust examples.
+Packages built with -WithPlugins include plugins\PLUGINS.txt and seven optional Rust examples.
 Loading plugins and granting write access are separate steps. Both are off by default.
 To rebuild the example with the included headless tool, use an unused output path.
 
-.\formo.exe run .\standalone-building.json --output .\new-building.fm
+.\tools\formo-cli.exe run .\examples\standalone-building.json --output .\new-building.fm

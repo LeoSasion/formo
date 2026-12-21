@@ -36,15 +36,15 @@ $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 ./scripts/test_formo_standalone.ps1 -Archive $archive -Revision $revision -Sha256 $digest -WithPlugins
 ```
 
-输出为二进制 ZIP、`-source.zip` 和 `-SHA256SUMS.txt`。先用独立可信记录核对外层摘要，再对照 `BUILD.txt` 的版本、提交、Git 树、编译器、目标和功能。源码包含构建输入、脚本及测试。解压后在源码根目录运行 `./scripts/build_formo_workbench.ps1 -Target Desktop -Release -Standalone`。仅旧 Linux 转换程序和 `benchmarks`、`qa/foldline` 下的 ZIP 归档留在原提交，完整树地址见 `BUILD.txt`。制作可追溯候选还需要有对应提交的干净 Git 检出。脚本不签名、不上传、不推标签。
+输出为二进制 ZIP、`-source.zip` 和 `-SHA256SUMS.txt`。先用独立可信记录核对外层摘要，再对照 `info/BUILD.txt` 的版本、提交、Git 树、编译器、目标和功能。源码包含构建输入、脚本及测试。解压后在源码根目录运行 `./scripts/build_formo_workbench.ps1 -Target Desktop -Release -Standalone`。仅旧 Linux 转换程序和 `benchmarks`、`qa/foldline` 下的 ZIP 归档留在原提交，完整树地址见 `info/BUILD.txt`。制作可追溯候选还需要有对应提交的干净 Git 检出。脚本不签名、不上传、不推标签。
 
-[打包](../scripts/package_formo_standalone.ps1)前后检查提交和工作树。对照 ZIP 时使用对应提交内的复核脚本，样例清单随版本变化。检查其他机器传来的可信候选包时，在[复核命令](../scripts/test_formo_standalone.ps1)里直接填写完整提交号和 ZIP 路径，另加 `-Sha256` 指定收到的外部摘要。脚本解压到新的临时目录，核对 `BUILD.txt`、`SHA256SUMS` 与实际文件，使用仅包含系统目录的搜索路径运行解压出的 CLI。检查样板重新生成与重开、共享柱、图层、材质和尺寸、损坏文件拒绝打开且原件不变、末步失败不输出文件、分面与获准加载的墙体插件预览。新构建另验单窗、双窗、壁龛重开续推、重开移边、越界及破坏窗间墙的拒绝，带插件时还将插件改宽结果与直接命令逐字节比较。无插件包在两条命令中都省去 `-WithPlugins`。输出保留在打印的目录内。
+[打包](../scripts/package_formo_standalone.ps1)前后检查提交和工作树。对照 ZIP 时使用对应提交内的复核脚本，样例清单随版本变化。检查其他机器传来的可信候选包时，在[复核命令](../scripts/test_formo_standalone.ps1)里直接填写完整提交号和 ZIP 路径，另加 `-Sha256` 指定收到的外部摘要。脚本解压到新的临时目录，核对 `info/BUILD.txt`、`info/SHA256SUMS` 与实际文件，使用仅包含系统目录的搜索路径运行解压出的 CLI。检查样板重新生成与重开、共享柱、图层、材质和尺寸、损坏文件拒绝打开且原件不变、末步失败不输出文件、分面与获准加载的墙体插件预览。新构建另验单窗、双窗、壁龛重开续推、重开移边、越界及破坏窗间墙的拒绝，带插件时还将插件改宽结果与直接命令逐字节比较。无插件包在两条命令中都省去 `-WithPlugins`。输出保留在打印的目录内。
 
 ### 全新系统验收
 
 1. 在全新 Windows x64 系统用普通账户另验。使用没有 Python、Rust、源码、项目环境和文档服务的机器，断网后解压，在资源管理器启动。单独记录系统、后端、适配器、启动异常和结果。开发机隔离、输入回放和 CLI 均单列，不能替代这一项。
 2. 默认不加载插件，从空白完成下方工程和同一墙圈门窗，另验移动、复制、旋转、缩放、图层、纯色、尺寸及外部修改冲突。保存新文件并关闭，另起进程重开，编辑共享柱中的单件，检查另两根、尺寸与撤销重做。试开不支持或损坏的副本，核对活动项目和原文件。用实际输入与菜单完成操作。
-3. 再按 [PLUGINS.txt](standalone-plugins.txt) 显式加载。先只读验证查询和越权拒绝，再在授权会话预览、提交、撤销和重做。不带插件重开，确认几何仍可用。只在关闭桌面后做 CLI 对照。
+3. 再按 [plugins/PLUGINS.txt](standalone-plugins.txt) 显式加载。先只读验证查询和越权拒绝，再在授权会话预览、提交、撤销和重做。不带插件重开，确认几何仍可用。只在关闭桌面后做 CLI 对照。
 
 ### 候选包之后的自由建模
 
@@ -62,7 +62,7 @@ $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 
 ### 同一圈墙连续编辑
 
-[增强预览 `1ec2afcb`](rust-stage-review.md#同一墙圈的-windows-发行程序)已在两个普通发行进程验证。将本地 ZIP 完整解压后启动 `formo_workbench.exe`。7 个可选插件默认关闭。
+[增强预览 `1ec2afcb`](rust-stage-review.md#同一墙圈的-windows-发行程序)已在两个普通发行进程验证。当前版请完整解压后启动 `FORMO.exe`。7 个可选插件默认关闭。
 
 从空白工程开始。下列步骤使用[原生桌面回放](../rust/formo_workbench/src/desktop_replay_room.rs)的几何。键盘输入长度时可带单位。每个尺寸确认一次，`Ctrl+Z` 和 `Ctrl+Y` 逐步撤销和重做。
 
@@ -70,7 +70,7 @@ $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 2. `Ctrl+2` 转到正视，按 `Shift+Z`。按 R 在外墙面画 1200 × 1500 mm 矩形，窗台高 900 mm，左边距 1400 mm。用 P 点新增内面，关闭保留底面，输入 `-200mm` 打通。先点面内的点再画框，避免误选整条轮廓。
 3. `Ctrl+3` 转到右视。按 R 从墙脚边中段向面内画，或从门顶向下吸附墙脚。回放的右墙从 Y = 1200 到 2100 mm，净高 2100 mm。只贴一段直线边界，两端避开转角。`1ec2afcb` 还须避开既有分点。从边上起笔时，向面内画可分区，向面外画会创建独立矩形。贴边分区请关闭中心绘制。P 输入 `-200mm` 一次推到背面。试输 `-100mm` 会被拒绝，分区仍在。
 4. 用 M 点窗右竖边中段，输入 `+300mm`。同法将门的右竖边移 `+100mm`。此时净宽分别为 1500、1000 mm。保存、关闭、重开，再将门收窄 50 mm、窗收窄 100 mm。转角和另一洞口保持原位，墙厚仍为 200 mm。门口保留室内地面的边，墙厚范围内没有门槛。
-5. 包中有 `connected-room.fm` 时可直接从第 4 步改宽后的状态继续。关闭桌面后，可在包目录执行 `.\formo.exe run connected-room.json --output room-copy.fm`，使用新文件名。[Rust 录制例](../rust/formo_cli/examples/connected_room.rs)按实际射线和原边捕捉取得每一项引用。配方仅用于从空白重现当前样例，其他文件必须重新拾取。
+5. 包中有 `examples/connected-room.fm` 时可直接从第 4 步改宽后的状态继续。关闭桌面后，可在包目录执行 `.\tools\formo-cli.exe run .\examples\connected-room.json --output room-copy.fm`，使用新文件名。[Rust 录制例](../rust/formo_cli/examples/connected_room.rs)按实际射线和原边捕捉取得每一项引用。配方仅用于从空白重现当前样例，其他文件必须重新拾取。
 
 后续源码还可从同一面的直线分点起笔。贴边可以跨越仍有地面连接的分点，移边时不能碰到或越过固定分点。不同方向的直边、被另一面挡住的分点和多个对象的重合端点不能作为同一条可编辑边。前后分段不同的[桌面复测](rust-stage-review.md#已有分点的局部接合)另记。
 
@@ -129,9 +129,9 @@ $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
 
 ## 启动并复测
 
-Windows x64 预览包解压后直接启动 `formo_workbench.exe`，选择“打开工程”打开同目录的 `standalone-building.fm`。同目录的 `formo.exe` 是 CLI。随包提供[快速入门](standalone-quickstart.txt)、配方、依赖声明和校验清单。
+Windows x64 预览包解压后直接启动 `FORMO.exe`，选择“打开工程”打开 `examples/standalone-building.fm`。命令行和 MCP 使用 `tools/formo-cli.exe`。许可在 `licenses/`，版本记录和校验表在 `info/`，路径以包根目录为准。随包提供[快速入门](standalone-quickstart.txt)、配方、依赖声明和校验清单。
 
-在仓库根目录通过 PowerShell 执行 `./scripts/package_formo_standalone.ps1` 生成预览包。当前[打包脚本](../scripts/package_formo_standalone.ps1)使用 Windows GNU x64 工具链和本机链接依赖，生成 `dist/FORMO-Rust-<提交短号>` 和对应 ZIP。已有同名文件时使用新的 `-Label`。要附带七个 Rust 插件示例，先安装 `wasm32-unknown-unknown` 构建目标，然后在打包命令末尾增加 `-WithPlugins`。普通启动不扫描插件目录，示例需要按 [PLUGINS.txt](standalone-plugins.txt) 显式启用。选择“窗口 → 建模配方”可以直接使用 [v1 命令](formo-api.md)。用户配方、获准的插件操作和桌面工具共享打开工程的模型及历史。
+在仓库根目录通过 PowerShell 执行 `./scripts/package_formo_standalone.ps1` 生成预览包。当前[打包脚本](../scripts/package_formo_standalone.ps1)使用 Windows GNU x64 工具链和本机链接依赖，生成 `dist/FORMO-Rust-<提交短号>` 和对应 ZIP。已有同名文件时使用新的 `-Label`。要附带七个 Rust 插件示例，先安装 `wasm32-unknown-unknown` 构建目标，然后在打包命令末尾增加 `-WithPlugins`。普通启动不扫描插件目录，示例需要按 [plugins/PLUGINS.txt](standalone-plugins.txt) 显式启用。选择“窗口 → 建模配方”可以直接使用 [v1 命令](formo-api.md)。用户配方、获准的插件操作和桌面工具共享打开工程的模型及历史。
 
 在 `7f88c2f7` 以后的独立构建中，按 F3 搜索“材质库”。选中需要涂装的顶层构件，点“新建纯色”，填写名称，点击色块输入六位色值，确认并应用到选区。创建材质和涂装只需撤销一次。修改已有颜色影响全工程所有同名材质引用，包括隐藏的对象。先按 Esc 取消拾色器可保留外层草稿。独立面板只支持不透明纯色。打开已有工程时，面板显示六位色值。未改色或提交相同色值时保留原有小数通道。
 

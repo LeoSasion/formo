@@ -4,10 +4,11 @@ FORMO 0.1.0 Alpha · Windows x64
 ================
 
 本版适合离线试做小型建筑。请保留原件，用副本试用。先核对整包 SHA-256，再完整解压。
-入口是 formo_workbench.exe。日常建模无需 Python、Rust 工具链、文档服务或插件。
-formo.exe 是命令行和 MCP 入口。可选的 Rust 插件须显式加载，写入还要另行授权。
+从根目录双击 FORMO.exe。日常建模无需 Python、Rust 工具链、文档服务或插件。
+tools\formo-cli.exe 是命令行和 MCP 入口。可选的 Rust 插件须显式加载，写入还要另行授权。
 本包未进行代码签名。请从可信渠道取得，遵循所在组织的安全策略。
 
+样板与配方在 examples，许可文件在 licenses。info\SHA256SUMS 中的路径相对解压根目录。
 先打开 standalone-building.fm 看楼板、墙、共享柱、图层、纯色材质和尺寸。
 connected-room.fm 展示同一圈墙上的窗与相邻贴地门。按 START.txt 从空白工程练习。
 可在选定的相邻台阶顶面上用 P 推拉至另一个顶面的高度，或输入带符号的距离改变高低。
@@ -28,13 +29,13 @@ connected-room.fm 展示同一圈墙上的窗与相邻贴地门。按 START.txt 
 报告问题
 --------
 请到 https://github.com/LeoSasion/formo/issues 提交最短复现步骤、预期与实际结果、
-BUILD.txt 中的版本和提交、Windows 版本及“关于”中的图形后端与适配器。
+info\BUILD.txt 中的版本和提交、Windows 版本及“关于”中的图形后端与适配器。
 附件只用可公开的最小样例。不要提交项目原件、账号信息、密钥或带凭据的日志。
 
 许可与源码
 ----------
 程序采用 GPL-3.0-or-later。见 LICENSE、THIRD_PARTY.txt、DESKTOP_THIRD_PARTY.txt 和
-各字体的 OFL 文件。BUILD.txt 列出提交和源码地址。对应源码压缩包与二进制包同名，
+各字体的 OFL 文件。info\BUILD.txt 列出提交和源码地址。对应源码压缩包与二进制包同名，
 另加 -source 后缀。包含构建输入、脚本及测试，省去旧 Linux 转换程序和基准、截图的 ZIP
 归档。完整仓库见上述提交。源码内的 docs/rust-standalone.md 说明构建与复核方法。
 
@@ -43,8 +44,10 @@ Standalone Rust desktop
 =======================
 
 This Alpha is for trying small building projects offline. Keep your originals and work on copies.
-Check the archive SHA-256 and extract the entire folder. Start formo_workbench.exe.
-Modeling needs no Python, Rust toolchain, document server or plugin. formo.exe hosts the CLI
+See examples for projects and recipes, and licenses for notices. Paths in info\SHA256SUMS
+are relative to the extracted root folder.
+Check the archive SHA-256 and extract the entire folder. Start FORMO.exe.
+Modeling needs no Python, Rust toolchain, document server or plugin. tools\formo-cli.exe hosts the CLI
 and MCP. Optional Rust plugins require explicit loading and separate permission to write.
 The executables are unsigned. Use a trusted source and follow your organization's security policy.
 
@@ -71,13 +74,13 @@ Limits
 Feedback
 --------
 Use https://github.com/LeoSasion/formo/issues. Include minimal steps, expected and actual
-results, the version and commit from BUILD.txt, Windows version, backend and adapter from
+results, the version and commit from info\BUILD.txt, Windows version, backend and adapter from
 About. Share only a minimal public example. Omit private models, account details and credentials.
 
 License and source
 ------------------
 GPL-3.0-or-later. See LICENSE, THIRD_PARTY.txt, DESKTOP_THIRD_PARTY.txt and the font OFL files.
-BUILD.txt identifies the source revision and URL. The matching source archive uses the same
+info\BUILD.txt identifies the source revision and URL. The matching source archive uses the same
 base name with a -source suffix. It includes build inputs, scripts and tests. The old Linux
 converter and archived benchmark and screenshot ZIPs remain in the repository. See
 docs/locales/en/rust-standalone.md for build and verification steps.

@@ -16,6 +16,7 @@ if ($Standalone) {
     $profileArgs += @('--features', 'standalone', '--bin', 'formo_workbench')
 }
 $originalPath = $env:Path
+$originalStrip = $env:CARGO_PROFILE_RELEASE_STRIP
 
 Push-Location -LiteralPath $workbench
 try {
@@ -37,6 +38,10 @@ try {
         if ($Standalone -and !$nativeTarget) { $nativeTarget = $hostTriple }
         $nativeArgs = @('--target-dir', $targetDirectory)
         if ($nativeTarget) { $nativeArgs += @('--target', $nativeTarget) }
+        if ($Standalone -and $Release) {
+            # Omit COFF symbols only from standalone release binaries.
+            $env:CARGO_PROFILE_RELEASE_STRIP = 'symbols'
+        }
         & cargo build --locked @nativeArgs @profileArgs
         if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed.' }
         # Keep the native MCP host next to the desktop binary. The benchmark
@@ -54,7 +59,17 @@ try {
             & $nativeCli --help | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "Native MCP host startup failed ($LASTEXITCODE). Check the Windows linker and dlltool." }
         }
-        Write-Output (Resolve-Path -LiteralPath (Join-Path $nativeDirectory "$profile/formo_workbench.exe"))
+        $desktop = Join-Path $nativeDirectory "$profile/formo_workbench.exe"
+        if ($Standalone) {
+            # Cargo's formo.exe is the CLI. Keep the Windows desktop name in a
+            # separate directory because the filesystem folds case.
+            $stage = Join-Path $nativeDirectory "$profile/standalone"
+            [void](New-Item -ItemType Directory -Path (Join-Path $stage 'tools') -Force)
+            Copy-Item -LiteralPath (Join-Path $nativeDirectory "$profile/formo.exe") -Destination (Join-Path $stage 'tools/formo-cli.exe')
+            Copy-Item -LiteralPath $desktop -Destination (Join-Path $stage 'FORMO.exe')
+            $desktop = Join-Path $stage 'FORMO.exe'
+        }
+        Write-Output (Resolve-Path -LiteralPath $desktop)
     }
     if ($Target -in @('Web', 'Both')) {
         # Prepare the embedded subset before cargo reads it and publish the
@@ -80,5 +95,6 @@ try {
     }
 } finally {
     $env:Path = $originalPath
+    $env:CARGO_PROFILE_RELEASE_STRIP = $originalStrip
     Pop-Location
 }

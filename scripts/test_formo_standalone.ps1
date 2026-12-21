@@ -21,45 +21,59 @@ $roots = @(Get-ChildItem -LiteralPath $trial -Force)
 if ($roots.Count -ne 1 -or !$roots[0].PSIsContainer) { throw 'Expected one release directory.' }
 $bundle = $roots[0].FullName
 $manifest = @{}
-foreach ($line in Get-Content -LiteralPath (Join-Path $bundle 'SHA256SUMS')) {
-    if ($line -notmatch '^([0-9a-f]{64})  ([a-z0-9_.-]+)$') { throw 'Invalid checksum line.' }
+foreach ($line in Get-Content -LiteralPath (Join-Path $bundle 'info/SHA256SUMS')) {
+    if ($line -notmatch '^([0-9a-f]{64})  ((?:[a-z]+/)?[a-z0-9_-][a-z0-9_.-]*)$') { throw 'Invalid checksum line.' }
     $manifest.Add($Matches[2], $Matches[1])
 }
-$files = @(Get-ChildItem -LiteralPath $bundle -Force | Where-Object Name -ne 'SHA256SUMS')
-if ($files.Count -ne $manifest.Count) { throw 'Unexpected release inventory.' }
-foreach ($file in $files) {
+$files = @(Get-ChildItem -LiteralPath $bundle -Force -File -Recurse)
+$paths = @($files | ForEach-Object { [IO.Path]::GetRelativePath($bundle, $_.FullName).Replace('\', '/') })
+$paths = @($paths | Where-Object { $_ -cne 'info/SHA256SUMS' })
+if ($paths.Count -ne $manifest.Count) { throw 'Unexpected release inventory.' }
+foreach ($path in $paths) {
+    $file = Get-Item -LiteralPath (Join-Path $bundle $path)
     if ($file.PSIsContainer -or $file.Length -eq 0 -or
-        (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $manifest[$file.Name]) {
-        throw "Unlisted, empty or damaged entry $($file.Name)"
+        (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $manifest[$path]) {
+        throw "Unlisted, empty or damaged entry $path"
     }
 }
 $expected = @(
-    'BUILD.txt', 'START.txt', 'RELEASE.txt', 'LICENSE', 'THIRD_PARTY.txt', 'DESKTOP_THIRD_PARTY.txt',
-    'Inter-OFL.txt', 'Source-Han-Sans-OFL.txt', 'Source-Han-Serif-OFL.txt',
-    'formo_workbench.exe', 'formo.exe', 'standalone-building.json', 'standalone-building.fm',
-    'painted-perimeter.fm', 'painted-profile.fm', 'perimeter-walls.json', 'drawn-gable.json',
-    'pull-down.json', 'divide-face.json', 'free-window.json', 'free-window.fm', 'two-windows.json', 'two-windows.fm',
-    'window-niche.json', 'window-niche.fm', 'connected-room.json', 'connected-room.fm',
-    'join-wires.json', 'join-wires.fm', 'raised-profile.json', 'raised-profile.fm', 'sloping-sheet.fm',
-    'sloped-through.json', 'sloped-through.fm', 'span-panels.json', 'span-panels.fm',
-    'inclined-grid.json', 'inclined-grid.fm', 'flat-panel.fm', 'oblique-placement.json', 'oblique-placement.fm',
-    'directed-rotation.json', 'directed-rotation.fm', 'inclined-profile.json', 'inclined-profile.fm', 'inclined-sheet.fm',
-    'scaled-profile.json', 'scaled-profile.fm', 'inclined-wire.json', 'inclined-wire.fm'
+    'info/BUILD.txt', 'START.txt', 'info/RELEASE.txt', 'licenses/LICENSE', 'licenses/THIRD_PARTY.txt', 'licenses/DESKTOP_THIRD_PARTY.txt',
+    'licenses/Inter-OFL.txt', 'licenses/Source-Han-Sans-OFL.txt', 'licenses/Source-Han-Serif-OFL.txt',
+    'FORMO.exe', 'tools/formo-cli.exe', 'examples/standalone-building.json', 'examples/standalone-building.fm',
+    'examples/painted-perimeter.fm', 'examples/painted-profile.fm', 'examples/perimeter-walls.json', 'examples/drawn-gable.json',
+    'examples/pull-down.json', 'examples/divide-face.json', 'examples/free-window.json', 'examples/free-window.fm', 'examples/two-windows.json', 'examples/two-windows.fm',
+    'examples/window-niche.json', 'examples/window-niche.fm', 'examples/connected-room.json', 'examples/connected-room.fm',
+    'examples/join-wires.json', 'examples/join-wires.fm', 'examples/raised-profile.json', 'examples/raised-profile.fm', 'examples/sloping-sheet.fm',
+    'examples/sloped-through.json', 'examples/sloped-through.fm', 'examples/span-panels.json', 'examples/span-panels.fm',
+    'examples/inclined-grid.json', 'examples/inclined-grid.fm', 'examples/flat-panel.fm', 'examples/oblique-placement.json', 'examples/oblique-placement.fm',
+    'examples/directed-rotation.json', 'examples/directed-rotation.fm', 'examples/inclined-profile.json', 'examples/inclined-profile.fm', 'examples/inclined-sheet.fm',
+    'examples/scaled-profile.json', 'examples/scaled-profile.fm', 'examples/inclined-wire.json', 'examples/inclined-wire.fm'
 )
 $profile = 'standalone release'
 if ($WithPlugins) {
     $profile += ' + optional Rust SDK examples'
-    $expected += @('tool-wall.json', 'PLUGINS.txt', 'formo_wall_tool.wasm', 'formo_wall.wasm',
-        'formo_inspector.wasm', 'formo_solids.wasm', 'formo_levels.wasm', 'formo_survey.wasm',
-        'formo_model_info.wasm')
+    $expected += @('examples/tool-wall.json', 'plugins/PLUGINS.txt', 'plugins/formo_wall_tool.wasm', 'plugins/formo_wall.wasm',
+        'plugins/formo_inspector.wasm', 'plugins/formo_solids.wasm', 'plugins/formo_levels.wasm', 'plugins/formo_survey.wasm',
+        'plugins/formo_model_info.wasm')
 }
-if (Compare-Object $expected $files.Name) { throw 'Release contents differ from the expected profile.' }
-$build = @(Get-Content -LiteralPath (Join-Path $bundle 'BUILD.txt'))
+# Check the PE subsystem before launching anything. A swapped GUI would hang a CLI test.
+foreach ($pair in @(@('FORMO.exe', 2), @('tools/formo-cli.exe', 3))) {
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead((Join-Path $bundle $pair[0])))
+    try {
+        $reader.BaseStream.Position = 60
+        $reader.BaseStream.Position = $reader.ReadUInt32()
+        if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw 'Expected Windows x64 executable.' }
+        $reader.BaseStream.Position += 18 + 68
+        if ($reader.ReadUInt16() -ne $pair[1]) { throw "Wrong Windows subsystem for $($pair[0])" }
+    } finally { $reader.Dispose() }
+}
+if (Compare-Object -CaseSensitive $expected $paths) { throw 'Release contents differ from the expected profile.' }
+$build = @(Get-Content -LiteralPath (Join-Path $bundle 'info/BUILD.txt'))
 if ($build.Count -ne 7 -or $build[0] -ne $Revision -or $build[1] -notmatch '^rustc ' -or
     $build[2] -ne 'x86_64-pc-windows-gnu' -or $build[3] -ne $profile -or
     $build[4] -cne 'FORMO 0.1.0 Alpha' -or $build[5] -notmatch '^Tree [0-9a-f]{40}$' -or
     $build[6] -cne "Source https://github.com/LeoSasion/formo/tree/$Revision") { throw 'Wrong release identity.' }
-foreach ($guide in 'START.txt', 'RELEASE.txt') {
+foreach ($guide in 'START.txt', 'info/RELEASE.txt') {
     $content = Get-Content -Raw -LiteralPath (Join-Path $bundle $guide) -Encoding utf8
     if (!$content.StartsWith($build[4]) -or $content -notmatch 'Windows x64' -or $content -notmatch '独立') {
         throw "Missing product and bilingual guidance in $guide."
@@ -69,7 +83,7 @@ foreach ($guide in 'START.txt', 'RELEASE.txt') {
 # Restrict only child processes. Avoid inheriting a developer's plugin list,
 # credentials, Python paths, network settings or compiler runtime directories.
 function Start-PreviewProcess([string[]] $Arguments) {
-    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $bundle 'formo.exe'))
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $bundle 'tools/formo-cli.exe'))
     $start.WorkingDirectory = $bundle
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
@@ -109,7 +123,7 @@ function Invoke-PreviewCommand {
             }
             return
         }
-        if ($Arguments[0] -eq '--version') { return $body.Trim() }
+        if ($Arguments[0] -in '--version', '--help') { return $body.Trim() }
         $reply = $body | ConvertFrom-Json
         if ($reply.ok -ne ($ExpectedStatus -eq 0)) { throw "Unexpected reply for $Arguments" }
         return $reply
@@ -174,6 +188,9 @@ function Test-PreviewMcp([bool] $Writable, [string] $File) {
 }
 
 if ((Invoke-PreviewCommand -Arguments '--version') -cne $build[4]) { throw 'CLI product identity mismatch.' }
+if ((Invoke-PreviewCommand -Arguments '--help') -cnotmatch '^formo-cli run ') {
+    throw 'Packaged CLI help should identify formo-cli.'
+}
 $fromMcp = Join-Path $trial 'agent.fm'
 Test-PreviewMcp $false $fromMcp
 Test-PreviewMcp $true $fromMcp
@@ -181,12 +198,12 @@ $checked = Invoke-PreviewCommand -Arguments 'run','--open',$fromMcp -InputJson '
 if ($checked.results[0].items.Count -ne 1) { throw 'CLI could not reopen the MCP output.' }
 
 $copy = Join-Path $trial 'copy.fm'
-$built = Invoke-PreviewCommand -Arguments 'run','standalone-building.json','--output',$copy
+$built = Invoke-PreviewCommand -Arguments 'run','examples/standalone-building.json','--output',$copy
 if ($built.events.Count -ne 1 -or $built.events[0].changes.created.Count -ne 8) {
     throw 'Building recipe must commit exactly once and create eight objects.'
 }
 $query = '{"version":1,"action":"query","steps":[{"op":"list"},{"op":"list_dimensions","limit":8}]}'
-foreach ($path in @($copy, (Join-Path $bundle 'standalone-building.fm'))) {
+foreach ($path in @($copy, (Join-Path $bundle 'examples/standalone-building.fm'))) {
     $opened = Invoke-PreviewCommand -Arguments 'run','--open',$path -InputJson $query
     $items = $opened.results[0].items
     $dims = @($opened.results[1].items.length_m | Sort-Object)
@@ -202,7 +219,7 @@ $reject = Join-Path $trial 'rejected.fm'
 $broken = Join-Path $trial 'incomplete.fm'
 [IO.File]::WriteAllText($broken, '{"scene":')
 $before = (Get-FileHash -LiteralPath $broken).Hash
-Invoke-PreviewCommand -Arguments 'run','divide-face.json','--open',$broken,'--output',$reject -ExpectedStatus 2
+Invoke-PreviewCommand -Arguments 'run','examples/divide-face.json','--open',$broken,'--output',$reject -ExpectedStatus 2
 if ((Test-Path -LiteralPath $reject) -or (Get-FileHash -LiteralPath $broken).Hash -ne $before) {
     throw 'Opening damaged input modified a file.'
 }
@@ -211,18 +228,18 @@ $failed = Invoke-PreviewCommand -Arguments 'run','--output',$reject -InputJson $
 if ($failed.error.code -ne 'diagonal' -or $failed.events.Count -or (Test-Path -LiteralPath $reject)) {
     throw 'Failed batch did not roll back.'
 }
-$divided = Invoke-PreviewCommand -Arguments 'run','divide-face.json','--output',(Join-Path $trial 'divided.fm')
+$divided = Invoke-PreviewCommand -Arguments 'run','examples/divide-face.json','--output',(Join-Path $trial 'divided.fm')
 $mesh = $divided.results[2].geometry
 if ($mesh.vertices -ne 6 -or $mesh.edges -ne 7 -or $mesh.faces -ne 2 -or
     $divided.results[3].topology.area_m2 -ne 48) { throw 'Unexpected face division.' }
 if ($WithPlugins) {
-    $wall = Invoke-PreviewCommand -Arguments 'run','tool-wall.json','--plugin','formo_wall_tool.wasm','--command','formo.tools.wall'
+    $wall = Invoke-PreviewCommand -Arguments 'run','examples/tool-wall.json','--plugin','plugins/formo_wall_tool.wasm','--command','formo.tools.wall'
     if ($wall.events.Count -or $wall.results[-1].geometry.faces -ne 6) { throw 'Unexpected SDK preview.' }
 }
 
 # A free extrusion, face partition and through cut share a single object.
 $generated = Join-Path $trial 'generated-window.fm'
-$window = Invoke-PreviewCommand -Arguments 'run','free-window.json','--output',$generated
+$window = Invoke-PreviewCommand -Arguments 'run','examples/free-window.json','--output',$generated
 $rays = $window.results[7].items
 if ($window.events.Count -ne 1 -or $window.events[0].changes.created.Count -ne 1 -or
     $rays.Count -ne 3 -or $null -ne $rays[0] -or $rays[1].face -ne 2 -or
@@ -247,7 +264,7 @@ function Read-OpeningBlock($file, $vertices, $edges, $faces, $volume, $area) {
     }
     [pscustomobject]@{ Id=$id; Handle=$geometry.results[0].instances[0].handle; Inspect=$request }
 }
-$packaged = Join-Path $bundle 'free-window.fm'
+$packaged = Join-Path $bundle 'examples/free-window.fm'
 $null = Read-OpeningBlock $generated 16 24 10 1.95 23.5
 $single = Read-OpeningBlock $packaged 16 24 10 1.95 23.5
 $windowId = $single.Id
@@ -272,7 +289,7 @@ if ($failed.error.code -ne 'opening_size' -or $failed.events.Count -or (Test-Pat
 if ($WithPlugins) {
     $alternative = Join-Path $trial 'sdk-window.fm'
     $plugin = @{action='apply'; arguments=@{handle=$handle; point_mm=@(2900,0,1650); distance_mm=-100}}
-    $sdkArgs = $argsContinue + @($alternative,'--plugin','formo_solids.wasm','--command','formo.solid.resize_opening')
+    $sdkArgs = $argsContinue + @($alternative,'--plugin','plugins/formo_solids.wasm','--command','formo.solid.resize_opening')
     $result = Invoke-PreviewCommand -Arguments $sdkArgs -InputJson ($plugin | ConvertTo-Json -Depth 12 -Compress)
     if ($result.events.Count -ne 1 -or
         (Get-FileHash -LiteralPath $alternative).Hash -ne (Get-FileHash -LiteralPath $continued).Hash) {
@@ -283,7 +300,7 @@ if ($WithPlugins) {
 # Both rectangular voids belong to one object. The wall between them must
 # survive the edit. The edge ordinal below belongs to the packaged example.
 $other = Join-Path $trial 'generated-pair.fm'
-$pair = Invoke-PreviewCommand -Arguments 'run','two-windows.json','--output',$other
+$pair = Invoke-PreviewCommand -Arguments 'run','examples/two-windows.json','--output',$other
 $hits = $pair.results[9].items
 if ($pair.events.Count -ne 1 -or $pair.events[0].changes.created.Count -ne 1 -or
     $hits.Count -ne 5 -or $null -ne $hits[0] -or $hits[1].face -ne 2 -or $null -ne $hits[2] -or
@@ -291,7 +308,7 @@ if ($pair.events.Count -ne 1 -or $pair.events[0].changes.created.Count -ne 1 -or
     throw 'Expected two clear windows with an intact pier.'
 }
 $null = Read-OpeningBlock $other 24 36 14 1.71 22.02
-$two = Join-Path $bundle 'two-windows.fm'
+$two = Join-Path $bundle 'examples/two-windows.fm'
 $block = Read-OpeningBlock $two 24 36 14 1.71 22.02
 $move = @{op='edit_topology'; target=@{id=$block.Id}; expected=$block.Handle; edit=@{kind='move_opening_edge'; edge=15; distance=400}}
 $body = @{version=1; action='apply'; unit='mm'; steps=@($move)} | ConvertTo-Json -Depth 12 -Compress
@@ -302,7 +319,7 @@ if ($bad.error.code -ne 'opening_gap' -or $bad.events.Count -or (Test-Path -Lite
 if ($WithPlugins) {
     $widened = Join-Path $trial 'sdk-pair.fm'
     $modify = @{action='apply'; arguments=@{handle=$block.Handle; point_mm=@(1000,200,1650); distance_mm=100}}
-    $changePair = @('run','--open',$two,'--output',$widened,'--plugin','formo_solids.wasm','--command','formo.solid.resize_opening')
+    $changePair = @('run','--open',$two,'--output',$widened,'--plugin','plugins/formo_solids.wasm','--command','formo.solid.resize_opening')
     $result = Invoke-PreviewCommand -Arguments $changePair -InputJson ($modify | ConvertTo-Json -Depth 12 -Compress)
     $moved = Read-OpeningBlock $widened 24 36 14 1.68 21.76
     if ($result.events.Count -ne 1 -or $moved.Id -ne $block.Id) { throw 'Plugin replaced the block.' }
@@ -311,14 +328,14 @@ if ($WithPlugins) {
 # An 80 mm niche in the same block as a through window. After reopening
 # the remaining material is 120 mm, not the original 200 mm.
 $newNiche = Join-Path $trial 'niche.fm'
-$created = Invoke-PreviewCommand -Arguments 'run','window-niche.json','--output',$newNiche
+$created = Invoke-PreviewCommand -Arguments 'run','examples/window-niche.json','--output',$newNiche
 $probes = $created.results[8].items
 if ($created.events.Count -ne 1 -or $created.events[0].changes.created.Count -ne 1 -or
     $probes.Count -ne 4 -or $probes[0].face -ne 10 -or $probes[1].face -ne 3 -or
     [Math]::Abs($probes[0].point[1] - 0.08) -gt 0.00005 -or [Math]::Abs($probes[1].point[1] - 0.2) -gt 0.00005 -or
     $null -ne $probes[2] -or $probes[3].normal[0] -ne -1) { throw 'Expected a niche next to a clear window.' }
 $null = Read-OpeningBlock $newNiche 24 36 15 1.944 24.648
-$niche = Join-Path $bundle 'window-niche.fm'
+$niche = Join-Path $bundle 'examples/window-niche.fm'
 $item = Read-OpeningBlock $niche 24 36 15 1.944 24.648
 $pullPanel = @{op='edit_topology'; target=@{id=$item.Id}; expected=$item.Handle; edit=@{kind='pull_face'; face=10; distance=-130}}
 $body = @{version=1; action='apply'; unit='mm'; steps=@($pullPanel)}
@@ -365,12 +382,12 @@ function Read-ConnectedRoom([string]$File, [int]$DoorWidth) {
     [pscustomobject]@{ Id=$id; Handle=$state.instances[0].handle; Grip=$snap.items[0].edge }
 }
 $recorded = Join-Path $trial 'new-room.fm'
-$created = Invoke-PreviewCommand -Arguments 'run','connected-room.json','--output',$recorded
+$created = Invoke-PreviewCommand -Arguments 'run','examples/connected-room.json','--output',$recorded
 if ($created.events.Count -ne 1 -or $created.events[0].changes.created.Count -ne 1) {
     throw 'Connected room must commit as one object in one revision.'
 }
 $null = Read-ConnectedRoom $recorded 1000
-$room = Join-Path $bundle 'connected-room.fm'
+$room = Join-Path $bundle 'examples/connected-room.fm'
 $info = Read-ConnectedRoom $room 1000
 $continued = Join-Path $trial 'continued-room.fm'
 $shrink = @{op='edit_topology'; target=@{id=$info.Id}; expected=$info.Handle; edit=@{
@@ -384,7 +401,7 @@ if ($done.events.Count -ne 1 -or (Read-ConnectedRoom $continued 950).Id -ne $inf
 if ($WithPlugins) {
     $otherRoom = Join-Path $trial 'sdk-room.fm'
     $argsJson = @{action='apply'; arguments=@{handle=$info.Handle; point_mm=@(7800,2200,1200); distance_mm=-50}}
-    $operation = @('run','--open',$room,'--output',$otherRoom,'--plugin','formo_solids.wasm','--command','formo.solid.resize_opening')
+    $operation = @('run','--open',$room,'--output',$otherRoom,'--plugin','plugins/formo_solids.wasm','--command','formo.solid.resize_opening')
     $run = Invoke-PreviewCommand -Arguments $operation -InputJson ($argsJson | ConvertTo-Json -Depth 12 -Compress)
     if ($run.events.Count -ne 1 -or (Get-FileHash -LiteralPath $otherRoom).Hash -ne (Get-FileHash -LiteralPath $continued).Hash) {
         throw 'SDK door width differs from the native command.'
@@ -393,7 +410,7 @@ if ($WithPlugins) {
 
 # Divide the inclined face through X, T and collinear wires. Reopen the
 # result in another process and compare the same operation from a WASM guest.
-$slope = Join-Path $bundle 'join-wires.fm'
+$slope = Join-Path $bundle 'examples/join-wires.fm'
 $listed = Invoke-PreviewCommand -Arguments 'run','--open',$slope -InputJson $query
 $slopeId = $listed.results[0].items[0].id
 $readSlope = @{version=1; action='query'; unit='mm'; steps=@(
@@ -437,7 +454,7 @@ if ($made.events.Count -ne 1 -or $made.events[0].changes.updated[0] -ne $slopeId
 }
 if ($WithPlugins) {
     $other = Join-Path $trial 'sdk-slope.fm'
-    $op = @('run','--open',$slope,'--output',$other,'--plugin','formo_solids.wasm','--command','formo.solid.divide')
+    $op = @('run','--open',$slope,'--output',$other,'--plugin','plugins/formo_solids.wasm','--command','formo.solid.divide')
     $argsJson = @{action='apply'; arguments=@{handle=$handle; face=$face; join_crossings=$true;
         points_mm=$ends}} | ConvertTo-Json -Depth 12 -Compress
     $run = Invoke-PreviewCommand -Arguments $op -InputJson $argsJson
@@ -449,7 +466,7 @@ if ($WithPlugins) {
 # Derive the complete path from the original sheet, never from sample
 # ordinals. All three faces and both seams must remain in one operation.
 foreach ($name in 'span-panels', 'inclined-grid') {
-    $panels = Join-Path $bundle "$name.fm"
+    $panels = Join-Path $bundle "examples/$name.fm"
     if ($name -eq 'span-panels') {
         $ends = @(@(0,1500,750),@(6000,1500,750))
         $samples = @(@(1000,1500),@(3000,1500),@(5000,1500))
@@ -511,7 +528,7 @@ foreach ($name in 'span-panels', 'inclined-grid') {
     }
     if ($WithPlugins) {
         $other = Join-Path $trial "sdk-$name.fm"
-        $op = @('run','--open',$panels,'--output',$other,'--plugin','formo_solids.wasm','--command','formo.solid.divide')
+        $op = @('run','--open',$panels,'--output',$other,'--plugin','plugins/formo_solids.wasm','--command','formo.solid.divide')
         $argsJson = @{action='apply'; arguments=@{handle=$handle; face=$faces[0]; across=$faces[1..2]; join_crossings=$true;
             points_mm=$ends}} | ConvertTo-Json -Depth 12 -Compress
         $run = Invoke-PreviewCommand -Arguments $op -InputJson $argsJson
@@ -524,8 +541,8 @@ foreach ($name in 'span-panels', 'inclined-grid') {
 # Rotate the same seed and re-open the file without a desktop session.
 # A non-right turn uses f64 orientation columns and must not be read by
 # clients that would silently narrow them when resaving a dimension.
-$turned = Join-Path $bundle 'oblique-placement.fm'
-$seed = Join-Path $bundle 'flat-panel.fm'
+$turned = Join-Path $bundle 'examples/oblique-placement.fm'
+$seed = Join-Path $bundle 'examples/flat-panel.fm'
 $items = (Invoke-PreviewCommand -Arguments 'run','--open',$turned -InputJson $query).results[0].items
 $angle = 37.125 * [Math]::PI / 180
 if ($items.Count -ne 2 -or $items[0].id -eq $items[1].id -or
@@ -553,7 +570,7 @@ if ($WithPlugins) {
     $guest = @{action='apply'; arguments=@{
         targets=$targets; axis=$rot.axis; degrees=$rot.degrees; pivot_mm=$rot.pivot
     }} | ConvertTo-Json -Depth 12 -Compress
-    $op = @('run','--open',$seed,'--output',$other,'--plugin','formo_wall.wasm','--command','formo.example.rotate_instances')
+    $op = @('run','--open',$seed,'--output',$other,'--plugin','plugins/formo_wall.wasm','--command','formo.example.rotate_instances')
     $sdk = Invoke-PreviewCommand -Arguments $op -InputJson $guest
     if ($sdk.events.Count -ne 1 -or (Get-FileHash -LiteralPath $other).Hash -ne (Get-FileHash -LiteralPath $continued).Hash) {
         throw 'SDK rotation differs from the native command.'
@@ -576,9 +593,9 @@ function Get-SheetHit([string] $Path, [hashtable] $Ray = @{origin=@(1000,1000,40
         Mesh=$seen[0].definitions[0]; Area=$seen[2].topology.area_m2}
 }
 # Directed rotation and first placement on an arbitrary work plane.
-$tilt = Join-Path $bundle 'directed-rotation.fm'
-$panel = Join-Path $bundle 'inclined-profile.fm'
-$planeSeed = Join-Path $bundle 'inclined-sheet.fm'
+$tilt = Join-Path $bundle 'examples/directed-rotation.fm'
+$panel = Join-Path $bundle 'examples/inclined-profile.fm'
+$planeSeed = Join-Path $bundle 'examples/inclined-sheet.fm'
 $tilted = (Invoke-PreviewCommand -Arguments 'run','--open',$tilt -InputJson $query).results[0].items[0]
 if ([Math]::Abs($tilted.frame[2][0] - 0.5 * [Math]::Sin($angle)) -gt 1e-12 -or
     [Math]::Abs($tilted.frame[1][2] + 0.5) -gt 1e-12) {
@@ -607,7 +624,7 @@ if ($WithPlugins) {
         length_mm=4000; thickness_mm=2000; height_mm=250; origin_mm=@(2000,3000,1000)
         plane=@{normal=@(0,-3,4)}
     }} | ConvertTo-Json -Depth 12 -Compress
-    $op = @('run','--output',$built,'--plugin','formo_wall.wasm','--command','formo.example.wall')
+    $op = @('run','--output',$built,'--plugin','plugins/formo_wall.wasm','--command','formo.example.wall')
     $created = Invoke-PreviewCommand -Arguments $op -InputJson $recipe
     $guestPlane = (Invoke-PreviewCommand -Arguments 'run','--open',$built -InputJson $query).results[0].items[0]
     $guestShape = Get-SheetHit $built $planeRay
@@ -626,7 +643,7 @@ $scaleRequest = @{version=1; action='apply'; unit='mm'; steps=@(@{op='scale'} + 
     ConvertTo-Json -Depth 12 -Compress
 $changed = Invoke-PreviewCommand -Arguments 'run','--open',$panel,'--output',$scaledPlate -InputJson $scaleRequest
 $sized = Get-SheetHit $scaledPlate $planeRay
-$sample = Get-SheetHit (Join-Path $bundle 'scaled-profile.fm') $planeRay
+$sample = Get-SheetHit (Join-Path $bundle 'examples/scaled-profile.fm') $planeRay
 $record = (Invoke-PreviewCommand -Arguments 'run','--open',$scaledPlate -InputJson $query).results[0].items[0]
 if ($changed.events.Count -ne 1 -or $sized.Target.id -ne $raised.Target.id -or
     [Math]::Abs($sized.Area - 38) -gt 1e-5 -or
@@ -639,7 +656,7 @@ if ($changed.events.Count -ne 1 -or $sized.Target.id -ne $raised.Target.id -or
 if ($WithPlugins) {
     $guestPlate = Join-Path $trial 'scaled-guest.fm'
     $callScale = @{action='apply'; arguments=$scaleArguments} | ConvertTo-Json -Depth 12 -Compress
-    $op = @('run','--open',$panel,'--output',$guestPlate,'--plugin','formo_wall.wasm','--command','formo.example.scale')
+    $op = @('run','--open',$panel,'--output',$guestPlate,'--plugin','plugins/formo_wall.wasm','--command','formo.example.scale')
     $viaGuest = Invoke-PreviewCommand -Arguments $op -InputJson $callScale
     if ($viaGuest.events.Count -ne 1 -or
         (Get-FileHash -LiteralPath $guestPlate).Hash -ne (Get-FileHash -LiteralPath $scaledPlate).Hash) {
@@ -649,7 +666,7 @@ if ($WithPlugins) {
 
 # Read the current wire handle on each open and compare both command
 # paths. The first loop is a hole. Edge order is deliberately unrelated to it.
-$wire = Join-Path $bundle 'inclined-wire.fm'
+$wire = Join-Path $bundle 'examples/inclined-wire.fm'
 $targetWire = @{id=(Invoke-PreviewCommand -Arguments 'run','--open',$wire -InputJson $query).results[0].items[0].id}
 $probeWire = @{version=1; action='query'; unit='mm'; steps=@(
     @{op='read_meshes';targets=@($targetWire)},
@@ -676,7 +693,7 @@ foreach ($name in 'move_element','fill_loops') {
     if ($replyWire.events.Count -ne 1) { throw 'Wrong event count on wire edit.' }
     if ($WithPlugins) {
         $guestCopy = Join-Path $trial "sdk-$name.fm"
-        $op = @('run','--open',$wire,'--output',$guestCopy,'--plugin','formo_solids.wasm','--command',"formo.solid.$name")
+        $op = @('run','--open',$wire,'--output',$guestCopy,'--plugin','plugins/formo_solids.wasm','--command',"formo.solid.$name")
         $guestJob = @{action='apply'; arguments=$argWire} | ConvertTo-Json -Depth 12 -Compress
         $replyGuest = Invoke-PreviewCommand -Arguments $op -InputJson $guestJob
         if ($replyGuest.events.Count -ne 1 -or (Get-FileHash -LiteralPath $guestCopy).Hash -ne (Get-FileHash -LiteralPath $resultWire).Hash) {
@@ -694,7 +711,7 @@ if ($formed.Target.id -ne $targetWire.id -or $formed.Mesh.points.Count -ne 8 -or
 
 # Slide two intersecting lines. Resolve the hit on each freshly opened
 # drawing and compare the SDK and direct commands on the same input FM.
-$sourceGrid = Join-Path $bundle 'inclined-grid.fm'
+$sourceGrid = Join-Path $bundle 'examples/inclined-grid.fm'
 $inside = @{origin=@(2000,1500,4000); direction=@(0,0,-1); max_distance=5000}
 $start = Get-SheetHit $sourceGrid $inside
 foreach ($stroke in @(
@@ -735,7 +752,7 @@ foreach ($stroke in @(
     if ($moved -ne 4) { throw 'Wrong divider station count.' }
     if ($WithPlugins) {
         $other = Join-Path $trial "sdk-divider-$($stroke.axis).fm"
-        $op = @('run','--open',$sourceGrid,'--output',$other,'--plugin','formo_solids.wasm','--command','formo.solid.move_partition')
+        $op = @('run','--open',$sourceGrid,'--output',$other,'--plugin','plugins/formo_solids.wasm','--command','formo.solid.move_partition')
         $argsJson = @{action='apply'; arguments=@{handle=$start.Handle;
             point_mm=$stroke.point; distance_mm=$stroke.distance}} | ConvertTo-Json -Depth 12 -Compress
         $run = Invoke-PreviewCommand -Arguments $op -InputJson $argsJson
@@ -763,7 +780,7 @@ function Invoke-GridPull([string] $Grid, [hashtable] $GridRay, [double] $Delta, 
     }
     if ($WithPlugins) {
         $other = Join-Path $trial "sdk-grid-$Name.fm"
-        $op = @('run','--open',$grid,'--output',$other,'--plugin','formo_solids.wasm','--command','formo.solid.pull')
+        $op = @('run','--open',$grid,'--output',$other,'--plugin','plugins/formo_solids.wasm','--command','formo.solid.pull')
         $argsJson = @{action='apply'; arguments=@{handle=$beforeGrid.Handle;
             ray_mm=$gridRay; distance_mm=$delta}} | ConvertTo-Json -Depth 12 -Compress
         $run = Invoke-PreviewCommand -Arguments $op -InputJson $argsJson
@@ -776,7 +793,7 @@ function Invoke-GridPull([string] $Grid, [hashtable] $GridRay, [double] $Delta, 
 
 # Match the actual panel picks across independent FM loads. The second
 # stroke moves the existing four vertices rather than creating new walls.
-$grid = Join-Path $bundle 'inclined-grid.fm'
+$grid = Join-Path $bundle 'examples/inclined-grid.fm'
 $gridRay = @{origin=@(1875,1500,4000); direction=@(0,0,-1); max_distance=5000}
 $height = 0.0
 foreach ($delta in 223.6068, -111.8034) {
@@ -811,7 +828,7 @@ foreach ($plan in @(
     @{Name='corner'; Moves=@(447.2136,223.6068,335.4102,55.9017); Counts=@(@(20,32,14),@(24,40,19),@(28,48,23),@(28,48,23))},
     @{Name='flush-corner'; Moves=@(223.6068,223.6068,223.6068,-55.9017); Counts=@(@(20,32,14),@(23,39,19),@(24,42,21),@(27,47,23))}
 )) {
-    $cornerFile = Join-Path $bundle 'inclined-grid.fm'
+    $cornerFile = Join-Path $bundle 'examples/inclined-grid.fm'
     $heights = @(0.0,0.0,0.0)
     foreach ($i in 0..3) {
         $index = [Math]::Min($i,2)
@@ -849,7 +866,7 @@ foreach ($plan in @(
     @{Name='shared'; Moves=@(447.2136, 223.6068, -111.8034, -55.9017)},
     @{Name='level'; Moves=@(223.6068, 223.6068, -55.9017, 111.8034)}
 )) {
-    $grid = Join-Path $bundle 'inclined-grid.fm'
+    $grid = Join-Path $bundle 'examples/inclined-grid.fm'
     $leftHeight = 0.0
     $rightHeight = 0.0
     for ($i=0; $i -lt $plan.Moves.Count; $i++) {
@@ -888,7 +905,7 @@ foreach ($plan in @(
 
 # Two independent contacts. Close the gap with one stroke, lower the
 # common panel, then pick and lift the outer panels independently.
-$grid = Join-Path $bundle 'inclined-grid.fm'
+$grid = Join-Path $bundle 'examples/inclined-grid.fm'
 $rays = @(@{origin=@(625,1500,4000); direction=@(0,0,-1); max_distance=5000}, $gridRay, $rightRay)
 $levels = @(0.0,0.0,0.0)
 $widths = @(1.25,1.25,2.5)
@@ -926,9 +943,9 @@ foreach ($step in @(
     $index++
 }
 
-$sheet = Join-Path $bundle 'sloping-sheet.fm'
+$sheet = Join-Path $bundle 'examples/sloping-sheet.fm'
 $hit = Get-SheetHit $sheet
-$drawing = Get-Content -LiteralPath (Join-Path $bundle 'raised-profile.json') -Raw | ConvertFrom-Json
+$drawing = Get-Content -LiteralPath (Join-Path $bundle 'examples/raised-profile.json') -Raw | ConvertFrom-Json
 $points = $drawing.steps[1].edit.points
 $outline = @{version=1; action='apply'; unit='mm'; steps=@(
     @{op='edit_topology'; target=$hit.Target; expected=$hit.Handle; edit=@{
@@ -942,7 +959,7 @@ if ($done.events.Count -ne 1 -or $panel.Mesh.faces.Count -ne 2 -or $panel.Target
 }
 if ($WithPlugins) {
     $other = Join-Path $trial 'sdk-partitioned.fm'
-    $op = @('run','--open',$sheet,'--output',$other,'--plugin','formo_solids.wasm','--command','formo.solid.inset')
+    $op = @('run','--open',$sheet,'--output',$other,'--plugin','plugins/formo_solids.wasm','--command','formo.solid.inset')
     $argsJson = @{action='apply'; arguments=@{handle=$hit.Handle; face=$hit.Face;
         points_mm=$points}} | ConvertTo-Json -Depth 14 -Compress
     $run = Invoke-PreviewCommand -Arguments $op -InputJson $argsJson
@@ -957,7 +974,7 @@ $lift = @{version=1; action='apply'; unit='mm'; steps=@(
 $raised = Join-Path $trial 'lifted.fm'
 $done = Invoke-PreviewCommand -Arguments 'run','--open',$split,'--output',$raised -InputJson $lift
 $after = Get-SheetHit $raised
-$sample = Get-SheetHit (Join-Path $bundle 'raised-profile.fm')
+$sample = Get-SheetHit (Join-Path $bundle 'examples/raised-profile.fm')
 $area = 20 * [Math]::Sqrt(1.25) + 0.3 * (6 + 5 * [Math]::Sqrt(1.25))
 if ($done.events.Count -ne 1 -or $after.Target.id -ne $hit.Target.id -or
     $after.Mesh.points.Count -ne 16 -or $after.Mesh.edges.Count -ne 22 -or $after.Mesh.faces.Count -ne 8 -or
@@ -967,7 +984,7 @@ if ($done.events.Count -ne 1 -or $after.Target.id -ne $hit.Target.id -or
 }
 if ($WithPlugins) {
     $other = Join-Path $trial 'sdk-raised.fm'
-    $op = @('run','--open',$split,'--output',$other,'--plugin','formo_solids.wasm','--command','formo.solid.pull')
+    $op = @('run','--open',$split,'--output',$other,'--plugin','plugins/formo_solids.wasm','--command','formo.solid.pull')
     $argsJson = @{action='apply'; arguments=@{handle=$panel.Handle; distance_mm=300;
         ray_mm=@{origin=@(1000,1000,4000); direction=@(0,0,-1); max_distance=5000}
     }} | ConvertTo-Json -Depth 14 -Compress
@@ -980,8 +997,8 @@ if ($WithPlugins) {
 
 # Resolve the current hit again after the first cap disappears. There is
 # no stored face number or precomputed thickness in the pull commands.
-$incline = Join-Path $bundle 'sloped-through.fm'
-$inputRecipe = Get-Content -LiteralPath (Join-Path $bundle 'sloped-through.json') -Raw | ConvertFrom-Json
+$incline = Join-Path $bundle 'examples/sloped-through.fm'
+$inputRecipe = Get-Content -LiteralPath (Join-Path $bundle 'examples/sloped-through.json') -Raw | ConvertFrom-Json
 $rays = $inputRecipe.steps[-1].rays
 $root = (Invoke-PreviewCommand -Arguments 'run','--open',$incline -InputJson $query).results[0].items[0].id
 $node = @{id=$root}
@@ -1018,7 +1035,7 @@ for ($i=0; $i -lt 2; $i++) {
     }
     if ($WithPlugins) {
         $other = Join-Path $trial "sdk-cut-$i.fm"
-        $op = @('run','--open',$incline,'--output',$other,'--plugin','formo_solids.wasm','--command','formo.solid.pull')
+        $op = @('run','--open',$incline,'--output',$other,'--plugin','plugins/formo_solids.wasm','--command','formo.solid.pull')
         $argsJson = @{action='apply'; arguments=@{handle=$handle; ray_mm=$rays[$i]; through=$true}
         } | ConvertTo-Json -Depth 16 -Compress
         $run = Invoke-PreviewCommand -Arguments $op -InputJson $argsJson
@@ -1029,4 +1046,4 @@ for ($i=0; $i -lt 2; $i++) {
     }
     $incline = $file
 }
-[pscustomobject]@{ Revision = $Revision; SHA256 = $hash; Files = $files.Count + 1; Extracted = $bundle }
+[pscustomobject]@{ Revision = $Revision; SHA256 = $hash; Files = $files.Count; Extracted = $bundle }
