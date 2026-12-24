@@ -216,6 +216,21 @@ def test_save_as_fm_preserves_same_stem_igz_and_unrelated_files(textured, tmp_pa
     assert _texture(_check_survey(old, 1)).get("path")
 
 
+@pytest.mark.parametrize("name", ["Archive.fm", "Archive.IGZ", "Archive.fm.bak", "Archive.json"])
+def test_retiring_assets_keeps_renamed_copies_readable(textured, tmp_path, name):
+    out = tmp_path / "Casa.fm"
+    textured.photo_mesh = _survey(1)
+    igz.save_scene(textured, out, fmt="json")
+    copy = tmp_path / name
+    shutil.copy2(out, copy)
+    assets = tmp_path / "Casa.assets"
+    original = {f: f.read_bytes() for f in assets.rglob("*") if f.is_file()}
+    igz.save_scene(Scene(), out, fmt="json")
+    assert "assets" not in json.loads(out.read_bytes())
+    assert all(f.is_file() and f.read_bytes() == data for f, data in original.items())
+    assert _texture(_check_survey(copy, 1)).get("path")
+
+
 @pytest.mark.parametrize("large", [False, True])
 def test_cleanup_leaves_assets_when_backup_cannot_be_checked(textured, tmp_path, large):
     out = tmp_path / "Casa.igz"

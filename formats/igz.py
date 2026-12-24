@@ -1523,10 +1523,12 @@ def _prune_assets(assets: Path, keep: set, path: Path) -> None:
 
     if not assets.is_dir() or assets.resolve() != assets:
         return
-    # Saving a legacy Casa.igz as Casa.fm shares the same assets folder.
-    for suffix in (".fm", ".igz"):
-        other = path.with_suffix(suffix)
-        if other != path and (other.exists() or other.with_suffix(suffix + ".bak").exists()):
+    # A renamed copy still names the original sidecar in its JSON. Avoid
+    # parsing every neighbouring project during save. If ownership is
+    # uncertain, leave the generated files in place.
+    backup = path.with_name(path.name + ".bak")
+    for other in path.parent.iterdir():
+        if other not in (path, backup) and other.suffix.lower() in (".fm", ".igz", ".json", ".bak"):
             return
 
     def references(row):
@@ -1537,7 +1539,7 @@ def _prune_assets(assets: Path, keep: set, path: Path) -> None:
         return row
 
     try:
-        with path.with_name(path.name + ".bak").open("rb") as src:
+        with backup.open("rb") as src:
             # Cleanup is optional. Don't build another large document in
             # memory during a save, or guess what an unreadable backup needs.
             if src.read(4) != _ZIP_MAGIC:
@@ -1989,28 +1991,45 @@ def _prepare_meshes(payload: dict, geom: dict) -> None:
     """
     import core.mesh as _mesh_mod
     prototypes = payload.get("protos", [])
+    if not isinstance(prototypes, list) or any(not isinstance(p, dict) for p in prototypes):
+        raise ValueError("Invalid placement prototype table")
+
+    # QMatrix4x4 stores float32 values. Reject overflow as well as NaN
+    # before clearing the active document, including for nested placements.
+    max_float = float.fromhex("0x1.fffffep127")
+
+    def check_matrix(values):
+        if (not isinstance(values, list) or len(values) != 16
+                or not all(type(v) in (float, int) and abs(v) <= max_float
+                           for v in values)):
+            raise ValueError("Invalid placement matrix")
 
     def group_meshes(groups, depth=0):
+        if not isinstance(groups, list):
+            raise ValueError("Invalid placement list")
         if groups and depth > _MAX_GROUP_DEPTH:
             raise ValueError("Unsupported group nesting depth")
         for raw in groups:
             if not isinstance(raw, dict):
-                continue
+                raise ValueError("Invalid placement")
+            if "axes" in raw:
+                check_matrix(raw["axes"])
             # A placement uses its prototype, not any local geometry block.
-            if "proto" in raw:
-                proto = raw["proto"]
-                if (type(proto) is not int or not 0 <= proto < len(prototypes)
-                        or raw.get("xform") is None):
+            if "proto" in raw or "xform" in raw:
+                proto = raw.get("proto")
+                if type(proto) is not int or not 0 <= proto < len(prototypes):
                     raise ValueError("Invalid placement prototype")
+                check_matrix(raw.get("xform"))
             else:
                 yield raw
-            yield from group_meshes(raw.get("children", []) or [], depth + 1)
+            if "children" in raw:
+                yield from group_meshes(raw["children"], depth + 1)
 
     def meshes():
         yield payload
         yield from prototypes
-        yield from group_meshes(payload.get("groups", []) or [])
-        yield from group_meshes(payload.get("kept_components", []) or [])
+        yield from group_meshes(payload.get("groups", []))
+        yield from group_meshes(payload.get("kept_components", []))
 
     text_edges = []
     binary_meshes = []
