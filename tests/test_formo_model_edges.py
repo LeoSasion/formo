@@ -65,7 +65,7 @@ def test_edge_page_order_attributes_and_fm_hosts(document, tmp_path, spec, n, ad
     finally:
         back.close()
     vertices = {v: i for i, v in enumerate(group.mesh.vertices)}
-    for offset, page in zip(offsets, expected):
+    for offset, page in zip(offsets, expected, strict=True):
         assert page["kind"] == "edges" and page["id"] == uid
         assert (page["total"], page["offset"]) == (n, offset)
         assert [r["index"] for r in page["items"]] == list(range(offset, min(offset + 13, n)))

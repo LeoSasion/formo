@@ -524,19 +524,30 @@ def _pick_native(name):
     return mod if mod is not None and hasattr(mod, name) else None
 
 
+def _box_entries(o, d, blo, bhi):
+    """Entry distances and hits, including rays parallel to a closed slab."""
+    import numpy as np
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        inv_d = 1.0 / d
+        t1 = (blo - o) * inv_d
+        t2 = (bhi - o) * inv_d
+    low, high = np.minimum(t1, t2), np.maximum(t1, t2)
+    for k in np.flatnonzero(np.isinf(inv_d)):
+        low[:, k] = -np.inf
+        outside = ((o[k] < np.minimum(blo[:, k], bhi[:, k]))
+                   | (o[k] > np.maximum(blo[:, k], bhi[:, k])))
+        high[:, k] = np.where(outside, -np.inf, np.inf)
+    entry = _slab_far(low)
+    return entry, _slab_near(high) >= np.maximum(entry, 0.0)
+
+
 def _boxes_meet_numpy(o, d, blo, bhi, reach=None):
     """The indices of the boxes ``blo``/``bhi`` (B, 3) the forward ray from
     ``o`` along ``d`` (NumPy (3,) arrays) meets, not past ``reach``: the
     vectorised slab test of ``Viewport._ray_hits_np`` over thousands of
-    span boxes at once (its tiny direction components read as 1e-12)."""
+    span boxes at once."""
     import numpy as np
-    with np.errstate(divide="ignore", invalid="ignore"):
-        inv_d = 1.0 / np.where(np.abs(d) > 1e-12, d, 1e-12)
-        t1 = (blo - o) * inv_d
-        t2 = (bhi - o) * inv_d
-    tmin = _slab_far(np.minimum(t1, t2))
-    tmax = _slab_near(np.maximum(t1, t2))
-    meet = tmax >= np.maximum(tmin, 0.0)
+    tmin, meet = _box_entries(o, d, blo, bhi)
     if reach is not None:
         meet &= tmin <= reach
     return np.flatnonzero(meet)

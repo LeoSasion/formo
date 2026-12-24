@@ -186,7 +186,7 @@ def test_window_dimensions_follow_both_corners_across_punch_move_undo_and_reload
         assert all(d["paths"] == [handle["path"], handle["path"]] for d in items)
         assert [v[0] for v in items[1]["anchors_m"]] == pytest.approx([1.4, 1.4 + width])
         assert all(v[2] == pytest.approx(.9) for v in items[1]["anchors_m"])
-        assert all(s == "unique" for s, _ in matches(state[2])[1:])
+        assert [s for s, _ in matches(state[2])[1:]] == ["unique"] * len(ends)
 
     dimensions(original, 1.2)
     punch = edit(target, PUNCH, handle)
@@ -448,7 +448,7 @@ def test_recess_and_through_cut_keep_dimension_anchors_and_face_lineage(document
     assert dim["length_m"] == pytest.approx(.2)
     assert [v[1] for v in dim["anchors_m"]] == pytest.approx([0., .2])
     assert matches(check[2])[:2] == [("removed", []), ("unique", [10])]
-    assert all(k == "unique" for k, _ in matches(check[2])[2:])
+    assert [k for k, _ in matches(check[2])[2:]] == ["unique"] * len(ends)
     assert results(document, steps) == success["results"]
     igz.save_scene(document.scene, service)
     assert native_query(cli, service, observe) == check
@@ -540,7 +540,8 @@ def test_recess_reveals_keep_distinct_paint_and_mirrored_depth_labels(document, 
     assert reopened[0] == actual[1]
     dims = reopened[1]["items"]
     assert [row["length_m"] for row in dims] == pytest.approx([.2 if whole else .08, .2])
-    for row, handle in zip(dims, handles):
+    for row, handle in zip(dims, handles, strict=True):
+        assert len(row["anchors_m"]) == 2
         assert row["paths"] == [handle["path"], handle["path"]]
     if not whole:
         assert dims[0] == initial[1]["items"][0]

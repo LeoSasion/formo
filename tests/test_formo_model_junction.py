@@ -78,6 +78,7 @@ def test_junction_has_one_vertex_per_crossing_and_keeps_the_other_panels_and_wit
         verify(before[0], after[0])
         assert matches(after[1]) == [("ambiguous", [path[1], 10]), ("unique", [1]),
                                       ("unique", [0]), *[("unique", [v]) for v in corners]]
+        assert before[2]["items"][0]["anchors_m"] == [mesh["points"][v] for v in corners]
         assert before[2]["items"][0]["anchors_m"] == after[2]["items"][0]["anchors_m"]
         undo = call(body=recipe("undo", base=reply["revision"]))
         assert call(body=recipe("query", follow))["results"] == before

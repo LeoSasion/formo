@@ -419,16 +419,28 @@ GEOMETRY_ENTRY = "survey/geometry.npz"
 ATLAS_ENTRY = "survey/atlas-{:02d}.jpg"
 
 
-def pack_mesh(mesh: PhotoMesh) -> tuple[dict, dict]:
-    """``(json_metadata, blobs)`` for storing ``mesh`` in an ``.igz``."""
+def pack_mesh(mesh: PhotoMesh, *, sidecar=False) -> tuple[dict, dict]:
+    """Return metadata and blobs. Sidecars can outlive the current document."""
+    import hashlib
     import io
 
     import numpy as np
 
+    blobs = {}
+
+    def store(member, data):
+        # A ZIP replaces all its members together. Plain JSON and its backup
+        # share a directory, so changed bytes must get a new member name.
+        if sidecar:
+            digest = hashlib.sha256(data).hexdigest()
+            member = f"survey/{digest}-{Path(member).name}"
+        blobs[member] = data
+        return member
+
     buffer = io.BytesIO()
     np.savez_compressed(buffer, vertices=mesh.vertices, uvs=mesh.uvs,
                         triangles=mesh.triangles)
-    blobs = {GEOMETRY_ENTRY: buffer.getvalue()}
+    geometry = store(GEOMETRY_ENTRY, buffer.getvalue())
 
     materials = []
     for index, material in enumerate(mesh.materials):
@@ -439,12 +451,11 @@ def pack_mesh(mesh: PhotoMesh) -> tuple[dict, dict]:
             member = ATLAS_ENTRY.format(index)
             data = _image_bytes(image)
             if data:
-                blobs[member] = data
-                entry["atlas"] = member
+                entry["atlas"] = store(member, data)
         materials.append(entry)
 
     meta = {"materials": materials, "visible": bool(mesh.visible),
-            "geometry": GEOMETRY_ENTRY, "layer": mesh.layer,
+            "geometry": geometry, "layer": mesh.layer,
             # Saved explicitly: a document reopened next year has to be able to
             # say what its elevations are measured against.
             "vertical_reference": mesh.vertical_reference}

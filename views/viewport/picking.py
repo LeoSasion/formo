@@ -20,8 +20,8 @@ from views.viewport._support import (_PERF, _NO_SPAN_GRID, _SPAN_GRID_MIN,
                                      _cache_ver, _content_ver,
                                      _plain_edge_rules, _edge_rows, _px_near,
                                      _nearest_order, _FRONT_LEAN, _placed_maps,
-                                     _cat_kept, _offset_kept, _slab_far,
-                                     _slab_near, _moller_trumbore, _MT_SHADOW,
+                                     _cat_kept, _offset_kept, _box_entries,
+                                     _moller_trumbore, _MT_SHADOW,
                                      _MT_FAILED, _mt_judge, _mt_same,
                                      _mt_arrays_ok, _mt_native,
                                      _moller_trumbore_py, shown_guides,
@@ -630,13 +630,7 @@ class PickingMixin:
             reach = near[3] if len(near) > 3 else None
             o = np.array([o.x(), o.y(), o.z()])
             d = np.array([d.x(), d.y(), d.z()])
-            with np.errstate(divide="ignore", invalid="ignore"):
-                inv = 1.0 / np.where(np.abs(d) > 1e-12, d, 1e-12)
-                t1 = (lo - o) * inv
-                t2 = (hi - o) * inv
-            tmin = _slab_far(np.minimum(t1, t2))
-            tmax = _slab_near(np.maximum(t1, t2))
-            hit = tmax >= np.maximum(tmin, 0.0)
+            tmin, hit = _box_entries(o, d, lo, hi)
             if reach is not None:
                 # A bounded query (the walkthrough's wall feelers, half a
                 # metre ahead) needs nothing past its reach: an unbounded

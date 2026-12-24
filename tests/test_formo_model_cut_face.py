@@ -463,12 +463,14 @@ def test_joined_wires_keep_dimension_anchors_on_the_correct_occurrence(tmp_path,
         assert done["ok"] and len(done["events"]) == 1, done.get("error")
         changed = call(body=recipe("query", observe))["results"]
         assert len(changed[0]["definitions"]) == (1 if whole else 2)
+        assert len(changed[2:]) == len(anchors)
         for i, report in enumerate(changed[2:]):
             row = matches(report)
             assert row[0] == (("ambiguous", [5, 13]) if whole or i else ("unique", [5]))
             assert row[1] == ("unique", [7])
-            assert all(state == "unique" for state, _ in row[2:])
+            assert [state for state, _ in row[2:]] == ["unique"] * 6
         for before, current in zip(original[1]["items"], changed[1]["items"], strict=True):
+            assert len(before["anchors_m"]) == 2
             for key in ("anchors_m", "length_m", "paths"):
                 assert before[key] == current[key]
         undo = call(body=recipe("undo", base=done["revision"]))

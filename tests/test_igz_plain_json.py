@@ -109,6 +109,124 @@ def test_a_texture_taken_off_leaves_the_folder(textured, tmp_path):
     assert keep.read_text() == "mine"
 
 
+def _survey(height):
+    import numpy as np
+    from PySide6.QtGui import QImage
+    from georef.photomesh import PhotoMaterial, PhotoMesh
+
+    mesh = PhotoMesh(np.array([[0, 0, height], [1, 0, 0], [0, 1, 0]], dtype="f4"),
+                     np.zeros((3, 2), dtype="f4"), np.array([[0, 1, 2]], dtype="u4"),
+                     [PhotoMaterial("ground", None, 0, 1)])
+    image = QImage(4, 4, QImage.Format.Format_RGB32)
+    image.fill(0xff0000ff if height == 1 else 0xffff0000)
+    mesh.images = {0: image}
+    return mesh
+
+
+def _check_survey(path, height):
+    back = Scene()
+    igz.load_into(back, path)
+    assert back.photo_mesh.vertices[0, 2] == height
+    pixel = back.photo_mesh.images[0].pixelColor(0, 0)
+    assert (pixel.blue() if height == 1 else pixel.red()) > 240
+    return back
+
+
+@pytest.mark.parametrize("failure", ["nonfinite", "replace"])
+def test_failed_save_preserves_survey_geometry_and_atlas(tmp_path, monkeypatch, failure):
+    out = tmp_path / "Casa.igz"
+    scene = Scene()
+    scene.photo_mesh = _survey(1)
+    igz.save_scene(scene, out, fmt="json")
+    first = out.read_bytes()
+    assets = tmp_path / "Casa.assets" / "survey"
+    old = {p: p.read_bytes() for p in assets.iterdir()}
+    scene.photo_mesh = _survey(2)
+    if failure == "nonfinite":
+        scene.mesh.add_edge(V(0, 0, 0), V(1, 0, 0))
+        scene.mesh.vertices[0].position.setX(float("nan"))
+        with pytest.raises(igz.NonFiniteDocumentError):
+            igz.save_scene(scene, out, fmt="json")
+        assert set(assets.iterdir()) == set(old)
+    else:
+        replace = type(out).replace
+
+        def fail_main(self, target):
+            if target == out:
+                raise OSError("document busy")
+            return replace(self, target)
+
+        monkeypatch.setattr(type(out), "replace", fail_main)
+        with pytest.raises(OSError, match="document busy"):
+            igz.save_scene(scene, out, fmt="json")
+    assert out.read_bytes() == first
+    assert all(p.read_bytes() == data for p, data in old.items())
+    _check_survey(out, 1)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_json_backup_retains_textures_and_survey_after_replacement(textured, tmp_path, legacy):
+    from georef.photomesh import pack_mesh
+
+    out = tmp_path / "Casa.igz"
+    backup = tmp_path / "Casa.igz.bak"
+    textured.photo_mesh = _survey(1)
+    igz.save_scene(textured, out, fmt="json")
+    if legacy:
+        # Old JSON writers used the same fixed names as the ZIP layout.
+        data = json.loads(out.read_bytes())
+        data["scene"]["photo_mesh"], blobs = pack_mesh(textured.photo_mesh)
+        for name, blob in blobs.items():
+            (tmp_path / data["assets"] / name).write_bytes(blob)
+        out.write_text(json.dumps(data), encoding="utf-8")
+    shutil.copy2(out, backup)
+    updated = Scene()
+    updated.photo_mesh = _survey(2)
+    igz.save_scene(updated, out, fmt="json")
+    _check_survey(out, 2)
+    original = _check_survey(backup, 1)
+    assert _texture(original).get("path")
+    shutil.copy2(out, backup)
+    igz.save_scene(Scene(), out, fmt="json")
+    _check_survey(backup, 2)
+    assert not (tmp_path / "Casa.assets" / "textures").exists()
+
+
+def test_conflicting_sidecar_is_never_overwritten(textured, tmp_path):
+    out = tmp_path / "Casa.igz"
+    igz.save_scene(textured, out, fmt="json")
+    first = out.read_bytes()
+    member = next((tmp_path / "Casa.assets" / "textures").iterdir())
+    member.write_bytes(b"changed externally")
+    with pytest.raises(FileExistsError):
+        igz.save_scene(textured, out, fmt="json")
+    assert member.read_bytes() == b"changed externally"
+    assert out.read_bytes() == first
+
+
+def test_save_as_fm_preserves_same_stem_igz_and_unrelated_files(textured, tmp_path):
+    old = tmp_path / "Casa.igz"
+    new = tmp_path / "Casa.fm"
+    textured.photo_mesh = _survey(1)
+    igz.save_scene(textured, old, fmt="json")
+    partial = tmp_path / "Casa.fm.part"
+    partial.write_bytes(b"other work")
+    igz.save_scene(Scene(), new, fmt="json")
+    assert partial.read_bytes() == b"other work"
+    assert _texture(_check_survey(old, 1)).get("path")
+
+
+@pytest.mark.parametrize("large", [False, True])
+def test_cleanup_leaves_assets_when_backup_cannot_be_checked(textured, tmp_path, large):
+    out = tmp_path / "Casa.igz"
+    igz.save_scene(textured, out, fmt="json")
+    backup = b" " * igz._NATIVE_JSON_MIN + b"{}" if large else b"{"
+    (tmp_path / "Casa.igz.bak").write_bytes(backup)
+    igz.save_scene(Scene(), out, fmt="json")
+    assert "assets" not in json.loads(out.read_bytes())
+    assert next((tmp_path / "Casa.assets" / "textures").iterdir()).read_bytes() == _PNG
+
+
 def test_untextured_it_is_a_format_1_document_with_its_mark(tmp_path,
                                                            monkeypatch):
     import itertools

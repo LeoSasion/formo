@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""_maximal_holes keeps its answer while asking _loop_inside_loop far less:
+"""_maximal_holes keeps its answer while asking _hole_strictly_nested far less:
 the boxes of two holes far apart settle it (#158)."""
 import random
 
@@ -10,11 +10,11 @@ from PySide6.QtGui import QVector3D as V
 
 from core import topology
 from core._native import require
-from core.topology import _HolesApart, _loop_inside_loop, _maximal_holes
+from core.topology import _HolesApart, _hole_strictly_nested, _maximal_holes
 
 
 def plain_answer(holes):
-    """_maximal_holes as written before the boxes: every bigger hole asked."""
+    """Check strict projected containment against every bigger hole without boxes."""
     def area(loop):
         a = 0.0
         n = len(loop)
@@ -31,7 +31,7 @@ def plain_answer(holes):
             continue
         nrm = nrm.normalized()
         if not any(j != i and areas[j] > areas[i] + 1e-6
-                   and _loop_inside_loop(h, holes[j], nrm)
+                   and _hole_strictly_nested(h, holes[j], nrm)
                    for j in range(len(holes))):
             keep.append(h)
     return keep
@@ -48,12 +48,12 @@ def ring(cx, cy, r, n=6, z=0.0, tilt=0.0, reverse=False, rng=None):
     return pts[::-1] if reverse else pts
 
 
-def test_a_plate_of_holes_side_by_side_triangulates_nothing(monkeypatch):
+def test_a_plate_of_holes_side_by_side_skips_containment(monkeypatch):
     holes = [ring(float(x), float(y), 0.1 + 0.001 * (x + 7 * y))
              for x in range(8) for y in range(8)]
     calls = []
-    real = _loop_inside_loop
-    monkeypatch.setattr(topology, "_loop_inside_loop",
+    real = _hole_strictly_nested
+    monkeypatch.setattr(topology, "_hole_strictly_nested",
                         lambda *a: calls.append(1) or real(*a))
     assert len(_maximal_holes(holes)) == len(holes)
     assert not calls
@@ -70,11 +70,17 @@ def test_a_hole_touching_a_bigger_one_is_asked(monkeypatch):
     big = ring(0.0, 0.0, 1.0)
     near = ring(1.05, 0.0, 0.05)     # just outside: boxes within the margin?
     calls = []
-    real = _loop_inside_loop
-    monkeypatch.setattr(topology, "_loop_inside_loop",
+    real = _hole_strictly_nested
+    monkeypatch.setattr(topology, "_hole_strictly_nested",
                         lambda *a: calls.append(1) or real(*a))
-    assert plain_answer([big, near]) == _maximal_holes([big, near])
-    assert calls
+    assert plain_answer([big, near]) == _maximal_holes([big, near]) == [big, near]
+    assert calls == [1]
+
+
+def test_a_smaller_ring_touching_from_inside_is_kept():
+    big = ring(0.0, 0.0, 1.0)
+    near = ring(0.75, 0.0, 0.25)
+    assert _maximal_holes([big, near]) == [big, near]
 
 
 def test_loops_off_the_plane_are_seen_along_the_normal():

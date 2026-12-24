@@ -57,8 +57,8 @@ by the user — Preferences, or ``--save-format json`` without a window) is an
 extra layout beside the three above, which it leaves untouched: always
 indented format-1 JSON, whatever the size, so a Git diff shows what changed.
 Images cannot live in a text file, so they go to a sibling folder
-``<name>.assets/`` under the same member names a container uses
-(``textures/<hash>-<name>``, ``survey/…``); the entries keep their
+``<name>.assets/`` under content-based member names
+(``textures/<hash>-<name>``, ``survey/<hash>-<name>``); the entries keep their
 ``"embed"`` and the document names the folder in a top-level ``"assets"``
 key. The header says ``"layout": "plain-json"``, and a document opened with
 it is saved the same way again under Automatic (``Scene.saved_layout``) —
@@ -143,6 +143,7 @@ PLAIN_FORMAT = 1        # bare JSON document (no images to carry)
 CONTAINER_FORMAT = 2    # ZIP container: document.json + textures/
 GEOMETRY_FORMAT = 3     # + big meshes as binary blocks under geom/
 CURRENT_FORMAT = GEOMETRY_FORMAT   # the newest this build reads
+_MAX_GROUP_DEPTH = 32  # Top-level placements are at depth zero.
 #: What :func:`save_scene` can be asked to write: ``auto`` picks format 1, 2
 #: or 3 as described above; ``json`` is the plain-JSON layout for version
 #: control (always format 1 text, images in a sibling assets folder).
@@ -1008,7 +1009,9 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
         protos: list = []
         histories = {}
 
-        def _entry(g):
+        def _entry(g, depth=0):
+            if depth > _MAX_GROUP_DEPTH:
+                raise ValueError("Unsupported group nesting depth")
             xf = getattr(g, "xform", None)
             if xf is not None:
                 idx = proto_index.get(id(g.mesh))
@@ -1083,7 +1086,7 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
                 entry["images"] = [image.to_dict() for image in images]
             kids = getattr(g, "children", None)
             if kids:
-                entry["children"] = [_entry(c) for c in kids]
+                entry["children"] = [_entry(c, depth + 1) for c in kids]
             return entry
 
         payload["groups"] = [_entry(g) for g in groups or ()]
@@ -1294,7 +1297,7 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
     survey = getattr(scene, "photo_mesh", None)
     if survey is not None and getattr(survey, "triangle_count", 0):
         from georef.photomesh import pack_mesh
-        meta, survey_blobs = pack_mesh(survey)
+        meta, survey_blobs = pack_mesh(survey, sidecar=plain)
         payload["photo_mesh"] = meta
         blobs.update(survey_blobs)
     if plain:
@@ -1393,16 +1396,24 @@ def _non_finite_where(node, path: str = "scene") -> str:
     return path
 
 
-def _write_atomic(path: Path, data: bytes) -> None:
-    """Write via a sibling temp file + rename: a failure mid-write must not
-    leave the user's existing document truncated."""
-    tmp = path.with_name(path.name + ".part")
+@contextmanager
+def _staged_document(path: Path):
+    """Only replace the document after closing our own unique sibling."""
+    from tempfile import NamedTemporaryFile
+    file = NamedTemporaryFile(dir=path.parent, suffix=".part", delete=False)
+    tmp = Path(file.name)
     try:
-        tmp.write_bytes(data)
+        with file:
+            yield file
         tmp.replace(path)
-    except OSError:
+    except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    with _staged_document(path) as file:
+        file.write(data)
 
 
 def _write_container(path: Path, doc: str, blobs: dict,
@@ -1414,9 +1425,8 @@ def _write_container(path: Path, doc: str, blobs: dict,
     import zipfile
     from formats.igz_stream import Fragment
 
-    tmp = path.with_name(path.name + ".part")
-    try:
-        with zipfile.ZipFile(tmp, "w") as zf:
+    with _staged_document(path) as file:
+        with zipfile.ZipFile(file, "w") as zf:
             def write(member, data, compression):
                 info = zipfile.ZipInfo(member, date_time=_ZIP_EPOCH)
                 info.compress_type = compression
@@ -1438,23 +1448,13 @@ def _write_container(path: Path, doc: str, blobs: dict,
                 write(member, deflated[member], zipfile.ZIP_DEFLATED)
             for member in sorted(blobs):
                 write(member, blobs[member], zipfile.ZIP_STORED)
-        tmp.replace(path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
 
 
 def _write_stream_atomic(path, chunks):
     """The same atomic replacement for a large, untextured JSON document."""
-    tmp = path.with_name(path.name + ".part")
-    try:
-        with tmp.open("wb") as dest:
-            for chunk in chunks:
-                dest.write(chunk)
-        tmp.replace(path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    with _staged_document(path) as dest:
+        for chunk in chunks:
+            dest.write(chunk)
 
 
 def read_thumbnail(path) -> bytes | None:
@@ -1485,48 +1485,81 @@ def _write_plain_json(path: Path, payload: dict, blobs: dict,
 
     The images go first and the document last, so a document on disk never
     names an image that is not there yet; images whose bytes did not change
-    are not rewritten. Files left in the writer's own sub-folders that the
-    document no longer names are deleted afterwards — a texture taken off
-    must leave the repository too. Nothing else in the folder is touched."""
+    are not rewritten. Keep the previous version's assets while its backup
+    refers to them."""
     assets = _assets_dir_for(path)
-    for member in sorted(blobs):
-        target = assets.joinpath(*member.split("/"))
-        data = blobs[member]
-        try:
-            if target.is_file() and target.read_bytes() == data:
-                continue
-        except OSError:
-            pass
-        target.parent.mkdir(parents=True, exist_ok=True)
-        _write_atomic(target, data)
     data = {"igz_format": PLAIN_FORMAT, "app_version": __version__,
             "layout": PLAIN_JSON_LAYOUT}
     if blobs:
         data["assets"] = assets.name
     data["scene"] = payload
     try:
-        doc = json.dumps(data, indent=2, allow_nan=False)
+        doc = json.dumps(data, indent=2, allow_nan=False).encode("utf-8")
     except ValueError:
         raise NonFiniteDocumentError(_non_finite_where(payload)) from None
-    _write_atomic(path, doc.encode("utf-8"))
-    _prune_assets(assets, set(blobs))
+    root = path.parent.resolve() / assets.name
+    for member in sorted(blobs):
+        target = assets / member
+        if target.resolve() != root / member:
+            raise OSError(f"Redirected document asset: {target}")
+        if target.is_file():
+            if target.read_bytes() != blobs[member]:
+                raise FileExistsError(f"Conflicting document asset: {target}")
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _write_atomic(target, blobs[member])
+    _write_atomic(path, doc)
+    try:
+        _prune_assets(root, {Path(name) for name in blobs}, path)
+    except (OSError, ValueError, RuntimeError):
+        # The document has already committed. Keep any uncertain assets.
+        pass
     return {"embedded": 0, "assets": len(blobs), "missing": missing}
 
 
-def _prune_assets(assets: Path, keep: set) -> None:
-    """Delete the files under the writer's sub-folders of ``assets`` that
-    are not in ``keep`` (member names), then the folders left empty."""
+def _prune_assets(assets: Path, keep: set, path: Path) -> None:
+    """Only prune generated members absent from both document versions."""
+    import re
+
+    if not assets.is_dir() or assets.resolve() != assets:
+        return
+    # Saving a legacy Casa.igz as Casa.fm shares the same assets folder.
+    for suffix in (".fm", ".igz"):
+        other = path.with_suffix(suffix)
+        if other != path and (other.exists() or other.with_suffix(suffix + ".bak").exists()):
+            return
+
+    def references(row):
+        for key in ("embed", "base_embed", "geometry", "atlas"):
+            member = row.get(key)
+            if isinstance(member, str):
+                keep.add(Path(member))
+        return row
+
+    try:
+        with path.with_name(path.name + ".bak").open("rb") as src:
+            # Cleanup is optional. Don't build another large document in
+            # memory during a save, or guess what an unreadable backup needs.
+            if src.read(4) != _ZIP_MAGIC:
+                if src.seek(0, 2) >= _NATIVE_JSON_MIN:
+                    return
+                src.seek(0)
+                json.load(src, object_hook=references)
+    except FileNotFoundError:
+        pass
+
+    generated = re.compile(r"textures/[0-9a-f]{16}-.+|"
+                           r"survey/[0-9a-f]{64}-(?:geometry\.npz|atlas-\d+\.jpg)")
     for sub in _ASSET_DIRS:
         folder = assets / sub
-        if not folder.is_dir():
+        if not folder.is_dir() or folder.resolve() != folder:
             continue
-        for f in sorted(folder.rglob("*"), reverse=True):
-            rel = f.relative_to(assets).as_posix()
+        for f in folder.glob("*"):
+            rel = f.relative_to(assets)
             try:
-                if f.is_file() and rel not in keep:
+                if (rel not in keep and generated.fullmatch(rel.as_posix())
+                        and not f.is_symlink() and f.is_file()):
                     f.unlink()
-                elif f.is_dir() and not any(f.iterdir()):
-                    f.rmdir()
             except OSError:
                 pass
         try:
@@ -1946,8 +1979,8 @@ def _without_nonfinite(payload: dict) -> dict:
     return dict(payload, edges=edges, faces=faces)
 
 
-def _normalize_text_curve_ids(payload: dict, geom: dict) -> None:
-    """Map stored text curve identities to the engine's integer identities.
+def _prepare_meshes(payload: dict, geom: dict) -> None:
+    """Validate placement references and normalize curves before replacing the scene.
 
     JSON documents can carry named curves. Their segments must stay grouped,
     but the engine's counter and binary geometry writer require integer ids.
@@ -1955,21 +1988,27 @@ def _normalize_text_curve_ids(payload: dict, geom: dict) -> None:
     loaded later, so a name cannot collide with an existing numeric curve.
     """
     import core.mesh as _mesh_mod
+    prototypes = payload.get("protos", [])
 
     def group_meshes(groups, depth=0):
+        if groups and depth > _MAX_GROUP_DEPTH:
+            raise ValueError("Unsupported group nesting depth")
         for raw in groups:
             if not isinstance(raw, dict):
                 continue
             # A placement uses its prototype, not any local geometry block.
-            if raw.get("xform") is None or "proto" not in raw:
+            if "proto" in raw:
+                proto = raw["proto"]
+                if (type(proto) is not int or not 0 <= proto < len(prototypes)
+                        or raw.get("xform") is None):
+                    raise ValueError("Invalid placement prototype")
+            else:
                 yield raw
-            if depth < 32:             # the same limit as _group_from
-                yield from group_meshes(raw.get("children", []) or [],
-                                        depth + 1)
+            yield from group_meshes(raw.get("children", []) or [], depth + 1)
 
     def meshes():
         yield payload
-        yield from payload.get("protos", [])
+        yield from prototypes
         yield from group_meshes(payload.get("groups", []) or [])
         yield from group_meshes(payload.get("kept_components", []) or [])
 
@@ -2072,11 +2111,11 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
         )
 
     payload = data.get("scene", {})
+    _prepare_meshes(payload, geom)
     from core.ifc_identity import document_identity
     scene.ifc_namespace = document_identity(payload.get("ifc_namespace"), path)
     project = payload.get("ifc_project", {})
     scene.ifc_project = dict(project) if isinstance(project, dict) else {}
-    _normalize_text_curve_ids(payload, geom)
 
     # A newly opened file is a new runtime target, including reopening the
     # same path. Invalidate queued bridge requests before replacing geometry.
@@ -2218,15 +2257,15 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
     namespace = UUID(scene.ifc_namespace)
     from core.image_plane import ImagePlane
 
-    def _group_from(raw, depth=0):
+    def _group_from(raw):
         nonlocal legacy_group_index
         legacy_group_index += 1
         name = raw.get("name") or None
         uid = raw.get("uid")
         # Preserve element identities in older files that predate group IDs.
         uid = str(uid) if uid else uuid5(namespace, f"legacy-group:{legacy_group_index}").hex
-        if raw.get("xform") is not None and "proto" in raw:
-            group = Group(proto_meshes[int(raw["proto"])], name=name, uid=uid)
+        if "proto" in raw:
+            group = Group(proto_meshes[raw["proto"]], name=name, uid=uid)
             group.xform = _matrix_from_columns(raw["xform"])
         else:
             group = Group(name=name, uid=uid)
@@ -2260,8 +2299,8 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
                         for image in raw.get("images", [])
                         if isinstance(image, dict)]
         children = raw.get("children", []) or []
-        if children and depth < 32:
-            group.adopt(_group_from(c, depth + 1) for c in children)
+        if children:
+            group.adopt(_group_from(c) for c in children)
         if "component" in raw:
             group.component = bool(raw["component"])
         elif any(isinstance(c, dict) and "xform" not in c for c in children):
@@ -2277,14 +2316,13 @@ def _load_into_inner(scene, path: Path, progress=None, *, embedded_only=False) -
     # whatever was opened before it (issue #943).
     stored_names: list = []
 
-    def _collect_name(raw, depth=0):
+    def _collect_name(raw):
         if not isinstance(raw, dict):
             return
         if raw.get("name"):
             stored_names.append(raw["name"])
-        if depth < 32:              # the same limit as _group_from
-            for c in raw.get("children", []) or []:
-                _collect_name(c, depth + 1)
+        for c in raw.get("children", []) or []:
+            _collect_name(c)
 
     for raw in payload.get("groups", []) or []:
         _collect_name(raw)
@@ -2501,7 +2539,10 @@ def _release_in_steps(data, pump) -> None:
         if isinstance(node, dict):
             for key in list(node):
                 child = node.pop(key)
-                if _bulky(child):
+                # Only dismantle the parser's geometry containers. The scene
+                # can still own nested plugin, IFC, paint or view metadata.
+                if key in ("scene", "groups", "kept_components", "children",
+                           "protos", "edges", "faces", "vertices", "holes") and _bulky(child):
                     stack.append(child)
         elif isinstance(node, list):
             while node:
