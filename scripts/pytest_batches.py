@@ -90,6 +90,7 @@ def main() -> int:
     n = len(chunks)
     totals: dict[str, int] = {}
     crashed = []
+    failed_batches = []
     t0 = time.monotonic()
     env = dict(os.environ, QT_QPA_PLATFORM=os.environ.get(
         "QT_QPA_PLATFORM", "offscreen"))
@@ -108,14 +109,21 @@ def main() -> int:
                               text=True, encoding="utf-8", errors="replace")
         lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
         last = lines[-1] if lines else ""
+        counted_failure = False
         for num, kind in _COUNT.findall(last):
             kind = {"error": "errors", "warning": "warnings"}.get(kind, kind)
             totals[kind] = totals.get(kind, 0) + int(num)
+            if kind in ("failed", "errors") and int(num):
+                counted_failure = True
         # 0 ok, 1 failures (counted above), 5 nothing collected for -m.
         if proc.returncode not in (0, 1, 5):
             crashed.append(f"batch {i} (exit {proc.returncode})")
             sys.stderr.write(proc.stdout[-3000:] + proc.stderr[-3000:])
         elif proc.returncode == 1:
+            # Plugins and shutdown hooks can print after the pytest summary.
+            # The exit status still reports a failure even if its count is lost.
+            if not counted_failure:
+                failed_batches.append(i)
             # The failures' own report too: a test that fails once in a
             # while must leave its reason behind, not only its name.
             out = proc.stdout
@@ -131,10 +139,11 @@ def main() -> int:
     order = ("failed", "passed", "skipped", "xfailed", "xpassed", "errors",
              "deselected", "warnings")
     parts = [f"{totals[k]} {k}" for k in order if totals.get(k)]
+    parts += [f"FAILED: batch {i} (exit 1, no failure count)" for i in failed_batches]
     parts += [f"CRASHED: {c}" for c in crashed]
     print(", ".join(parts) + f" in {time.monotonic() - t0:.0f}s "
           f"({n} batches)")
-    return 1 if totals.get("failed") or totals.get("errors") or crashed \
+    return 1 if totals.get("failed") or totals.get("errors") or crashed or failed_batches \
         else 0
 
 
