@@ -109,6 +109,12 @@ struct MaterialDialog {
 }
 
 impl MaterialDialog {
+    fn renaming(&self) -> bool {
+        self.choice.as_ref().zip(self.fields.as_ref()).is_some_and(|(c, f)| {
+            c.library.is_none() && c.base.name != f.name
+        })
+    }
+
     fn new_solid(&mut self) {
         self.select(None);
         self.library = false;
@@ -138,8 +144,21 @@ impl MaterialDialog {
             return Err("请选择文档内的材质。".into());
         }
         if let Some(choice) = &self.choice {
-            if choice.library.is_some() || fields.name != choice.base.name {
-                return Err("独立版暂不支持外部材质和改名。".into());
+            if choice.library.is_some() {
+                return Err("请选择文档内的材质。".into());
+            }
+            if self.renaming() {
+                if fields.color != choice.base.color[..3]
+                    || fields.texture != choice.base.texture
+                    || self.tile.as_ref().is_some_and(|t| self.metres != t.metres)
+                {
+                    return Err("请先单独改名，再修改材质属性。".into());
+                }
+                request.steps.push(Step::RenameMaterial {
+                    name: choice.base.name.clone(),
+                    new_name: fields.name.trim().to_owned(),
+                });
+                return Ok(request);
             }
             if fields.color != choice.base.color[..3] {
                 request.steps.push(Step::SetMaterialColor {
@@ -636,7 +655,9 @@ impl Workbench {
             let creating = self.is_native() && dialog.choice.is_none();
             let apply_to_selection = !self.selected.is_empty();
             chrome::dialog_footer(ui, |ui| {
-                let label = if self.is_native() && self.local_selection() {
+                let label = if self.is_native() && dialog.renaming() {
+                    self.t("Rename Material", "仅重命名材质")
+                } else if self.is_native() && self.local_selection() {
                     self.t("Paint selected fronts", "涂装所选面正面")
                 } else if self.is_native() && changed && apply_to_selection {
                     self.t("Update and Apply", "更新材质并涂装")
@@ -704,7 +725,7 @@ impl Workbench {
         &self,
         dialog: &MaterialDialog,
     ) -> Result<formo_api::Request, String> {
-        if !self.local_selection() {
+        if dialog.renaming() || !self.local_selection() {
             return dialog.native_request(&self.selected);
         }
         let message = self.t(
@@ -989,10 +1010,7 @@ impl Workbench {
             .show(ui, |ui| {
                 ui.label(self.t("Name", "名称"));
                 ui.add(
-                    chrome::dialog_input(
-                        egui::TextEdit::singleline(&mut fields.name)
-                            .interactive(!self.is_native() || dialog.choice.is_none()),
-                    )
+                    chrome::dialog_input(egui::TextEdit::singleline(&mut fields.name))
                     .desired_width(140.0),
                 );
                 ui.end_row();
@@ -1356,6 +1374,68 @@ mod tests {
     }
 
     #[test]
+    fn same_name_textures_remain_distinct_after_rename_history_and_reopen() {
+        use image::ImageEncoder;
+        let dir = tempfile::tempdir().unwrap();
+        let pixels = [[255, 0, 0, 255], [0, 255, 0, 255]];
+        let paths = ["a", "b"].map(|leaf| dir.path().join(leaf).join("tile.png"));
+        for (path, pixel) in paths.iter().zip(pixels) {
+            std::fs::create_dir(path.parent().unwrap()).unwrap();
+            let mut image = Vec::new();
+            image::codecs::png::PngEncoder::new(&mut image)
+                .write_image(&pixel, 1, 1, image::ExtendedColorType::Rgba8)
+                .unwrap();
+            std::fs::write(path, image).unwrap();
+        }
+        let originals = paths.each_ref().map(|p| std::fs::read(p).unwrap());
+        assert_eq!(originals[0].len(), originals[1].len());
+        let projects = Projects::default();
+        let mut scene = building(&projects);
+        let ids = [0, 1].map(|i| scene.objects.as_ref().unwrap()[i].id.clone());
+        for (i, name) in ["Red", "Green"].into_iter().enumerate() {
+            let file = egui::DroppedFile { path: Some(paths[i].clone()), ..Default::default() };
+            let (tx, rx) = mpsc::channel();
+            api::read_dropped_assets(vec![file], Some(MAX_TILE_BYTES), move |result| {
+                tx.send(result).unwrap();
+            });
+            let files = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap();
+            assert_eq!(files[0].name, "tile.png");
+            let tile = load_tile(&files[0].bytes).unwrap();
+            let mut draft = pick(&scene, name, [255; 3]);
+            draft.fields.as_mut().unwrap().texture = Some(tile.id.clone());
+            draft.tile = Some(tile);
+            draft.metres = [1.25, 0.35];
+            let request = draft.native_request(&ids[i..=i]).unwrap();
+            scene = projects.run(commit(&scene, request)).unwrap();
+        }
+        let before = save(&projects, &scene);
+        let mut change = pick(&scene, "Red", [255; 3]);
+        change.fields.as_mut().unwrap().name = "Scarlet".into();
+        let request = change.native_request(&ids).unwrap();
+        assert!(matches!(request.steps.as_slice(), [Step::RenameMaterial { .. }]));
+        let renamed = projects.run(commit(&scene, request)).unwrap();
+        let saved = save(&projects, &renamed);
+        let undo = projects.run(commit(&renamed, Recipe::new(Action::Undo))).unwrap();
+        assert_eq!(save(&projects, &undo), before);
+        let redo = projects.run(commit(&undo, Recipe::new(Action::Redo))).unwrap();
+        assert_eq!(save(&projects, &redo), saved);
+        projects.close(&redo.session);
+        let opened = projects.run(Job::Open { name: "tiles.fm".into(), bytes: saved }).unwrap();
+        let mut seen = HashSet::new();
+        for (i, name) in ["Scarlet", "Green"].into_iter().enumerate() {
+            let owner = opened.objects.as_ref().unwrap().iter().find(|o| o.id == ids[i]).unwrap();
+            assert_eq!(owner.material.as_deref(), Some(name));
+            let paint = opened.materials.iter().find(|m| m.name == name).unwrap();
+            let key = paint.texture.as_deref().unwrap();
+            assert!(seen.insert(key));
+            let tile = projects.material_image(&opened.session, key).unwrap();
+            assert_eq!(tile.metres, [1.25, 0.35]);
+            assert_eq!(&*tile.rgba, &pixels[i]);
+            assert_eq!(std::fs::read(&paths[i]).unwrap(), originals[i]);
+        }
+    }
+
+    #[test]
     fn locked_second_target_rolls_back_palette_and_first_assignment() {
         let projects = Projects::default();
         let scene = building(&projects);
@@ -1396,6 +1476,7 @@ mod tests {
         assert!(edit.native_request(&[]).is_err());
         edit.fields.as_mut().unwrap().texture = None;
         edit.fields.as_mut().unwrap().name = "混凝土".into();
+        edit.fields.as_mut().unwrap().color[0] = edit.choice.as_ref().unwrap().base.color[0] ^ 1;
         assert!(edit.native_request(&[]).is_err());
     }
 }

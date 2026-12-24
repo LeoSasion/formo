@@ -746,6 +746,7 @@ impl Workbench {
                             "Keyboard shortcuts",
                             "json",
                             bytes,
+                            self.export_protected_paths(),
                             move |result| receive(FileEvent::Exported(result)),
                         );
                     }

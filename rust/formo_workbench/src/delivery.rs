@@ -349,7 +349,7 @@ impl Workbench {
             Ok(bytes) => {
                 let (label, extension) = format;
                 let send = self.delivery.send(ctx);
-                api::save_artifact(name, None, label, extension, bytes, move |result| {
+                api::save_artifact(name, None, label, extension, bytes, self.export_protected_paths(), move |result| {
                     send(DeliveryEvent::Saved(result));
                 });
             }

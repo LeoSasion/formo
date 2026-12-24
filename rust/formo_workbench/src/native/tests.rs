@@ -1131,6 +1131,61 @@ fn existing_height_is_local_and_does_not_turn_slabs_and_columns_into_walls() {
 }
 
 #[test]
+fn duplicate_group_ids_cannot_replace_a_project_or_redirect_a_coincident_dimension() {
+    use serde_json::{Value, json};
+
+    // The first two occurrences share a definition and a placement. Only
+    // the second is measured. Re-encode the control just like the bad file.
+    let host = Projects::default();
+    let mut file: Value =
+        serde_json::from_slice(include_bytes!("../../../../examples/model/measured.fm")).unwrap();
+    let open = |data: &Value| {
+        host.run(Job::Open {
+            name: "measured.fm".into(),
+            bytes: serde_json::to_vec(data).unwrap(),
+        })
+    };
+    let initial = open(&file).unwrap();
+    let original = save(&host, &initial).unwrap();
+    let groups = &mut file["scene"]["groups"];
+    assert_eq!(groups[0]["xform"], groups[1]["xform"]);
+    assert_eq!(groups[0]["proto"], groups[1]["proto"]);
+    let measured = groups[1]["uid"].as_str().unwrap().to_owned();
+    let mut edit = Request::new(Action::Apply);
+    edit.steps.push(Step::Rename {
+        target: Target::Id { id: id(&initial) },
+        name: "Peer".into(),
+    });
+    let renamed = host.run(job(&initial, edit)).unwrap();
+    let changed = save(&host, &renamed).unwrap();
+    let undone = host.run(job(&renamed, Request::new(Action::Undo))).unwrap();
+
+    // Preserve the valid endpoint proofs. A duplicate owner alone must
+    // prevent installation, even when both candidate vertices coincide.
+    groups[0]["uid"] = json!(measured);
+    assert!(matches!(open(&file), Err(e) if e.contains("ID 重复")));
+    assert_eq!(host.lock().unwrap().len(), 1);
+    let remove = |s: &Snapshot| Job::ConfirmedRemoval {
+        session: s.session.clone(),
+        base: s.revision.clone().unwrap(),
+        ids: vec![measured.clone()],
+        instances: vec![],
+    };
+    assert!(matches!(host.run(remove(&undone)), Err(e) if e.contains("引用")));
+    assert_eq!(save(&host, &undone).unwrap(), original);
+    let redone = host.run(job(&undone, Request::new(Action::Redo))).unwrap();
+    assert_eq!(save(&host, &redone).unwrap(), changed);
+    host.close(&redone.session);
+    let saved: Value = serde_json::from_slice(&changed).unwrap();
+    assert_eq!(saved["scene"]["groups"][0]["name"], "Peer");
+    assert_eq!(saved["scene"]["groups"][1]["name"], "Box");
+    assert_eq!(saved["scene"]["dimensions"], file["scene"]["dimensions"]);
+    let reopened = open(&saved).unwrap();
+    assert!(matches!(host.run(remove(&reopened)), Err(e) if e.contains("引用")));
+    assert_eq!(save(&host, &reopened).unwrap(), changed);
+}
+
+#[test]
 fn removal_requires_a_current_confirmation_and_retains_the_projects_other_edits() {
     let projects = Projects::default();
     let initial = projects

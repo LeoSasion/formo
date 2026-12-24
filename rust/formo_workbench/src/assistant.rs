@@ -82,39 +82,47 @@ fn provider_choice(id: &str, chinese: bool) -> &str {
 }
 
 impl Workbench {
-    fn assistant_request(&mut self, ctx: &Context, session: String, mut body: Value) {
-        let Some(token) = self.private_desktop_token() else { return };
+    fn assistant_command(&self, session: &str, mut body: Value) -> Option<api::Request> {
+        let token = self.private_desktop_token()?;
         body["token"] = json!(token);
         body["chinese"] = json!(self.chinese);
         let url = format!("{}/api/session/{session}/assistant", self.endpoint);
+        Some(api::json_request(url, body))
+    }
+
+    fn assistant_request(&mut self, ctx: &Context, session: String, body: Value) {
+        let Some(request) = self.assistant_command(&session, body) else { return };
         let epoch = self.assistant.epoch;
         let tx = self.assistant.events.0.clone();
         let ctx = ctx.clone();
         self.assistant.waiting = true;
-        api::fetch(api::json_request(url, body), move |result| {
+        api::fetch(request, move |result| {
             if tx.send(Event::Reply(session, epoch, result.and_then(super::delivery::decode))).is_ok() {
                 ctx.request_repaint();
             }
         });
     }
 
-    pub(super) fn poll_assistant(&mut self, ctx: &Context) {
-        if self.session != self.assistant.session {
-            if self.assistant.waiting || self.assistant.job.is_some() {
-                if let Some(session) = self.assistant.session.clone() {
-                    self.assistant_request(ctx, session, json!({"action":"stop"}));
-                }
-            }
-            self.assistant.epoch += 1;
-            self.assistant.session = self.session.clone();
-            self.assistant.messages.clear();
-            self.assistant.notice = None;
-            self.assistant.job = None;
-            self.assistant.attachment = None;
-            self.assistant.input.clear();
-            self.assistant.picking = false;
-            self.assistant.waiting = false;
+    pub(super) fn reset_assistant(&mut self, next: Option<&str>) {
+        if (self.assistant.waiting || self.assistant.job.is_some())
+            && let Some(old) = self.assistant.session.as_deref()
+            && Some(old) != next
+            && let Some(request) = self.assistant_command(old, json!({"action":"stop"}))
+        {
+            api::fetch(request, |_| {});
         }
+        // Detach queued answers and file pickers before drawing the next panel.
+        // The next document may even reuse the previous session identifier.
+        self.assistant = Assistant {
+            session: next.map(str::to_owned),
+            loaded: self.assistant.loaded,
+            settings: std::mem::take(&mut self.assistant.settings),
+            models: std::mem::take(&mut self.assistant.models),
+            ..Default::default()
+        };
+    }
+
+    pub(super) fn poll_assistant(&mut self, ctx: &Context) {
         while let Ok(event) = self.assistant.events.1.try_recv() {
             match event {
                 Event::Reply(session, epoch, result)
@@ -294,4 +302,34 @@ impl Workbench {
             self.assistant_request(ui.ctx(), session, body);
         }
     }
+}
+
+#[test]
+fn replacement_detaches_answers_and_image_pickers_before_the_panel_draws() {
+    use crate::native::{Job, Projects};
+    use crate::api::Update;
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+    let projects = Projects::default();
+    let a = projects.run(Job::New).unwrap();
+    let session = a.session.clone();
+    app.native = Some(projects.clone());
+    app.apply_snapshot(a, Update::Opened, None);
+    let tx = app.assistant.events.0.clone();
+    app.assistant.input = "draft A".into();
+    app.assistant.picking = true;
+    app.assistant.waiting = true;
+    tx.send(Event::Reply(session.clone(), 0, Err("old reply".into()))).unwrap();
+    app.apply_snapshot(projects.run(Job::New).unwrap(), Update::Opened, None);
+    assert!(app.assistant.input.is_empty() && !app.assistant.picking && !app.assistant.waiting);
+    app.poll_assistant(&ctx);
+    assert!(app.assistant.notice.is_none());
+    app.apply_snapshot(projects.run(Job::Refresh(session.clone())).unwrap(), Update::Opened, None);
+    assert!(tx.send(Event::Image(session.clone(), Err("late picker".into()))).is_err());
+    app.assistant.picking = true;
+    app.assistant.events.0.send(Event::Image(session, Err("current picker".into()))).unwrap();
+    app.poll_assistant(&ctx);
+    assert!(!app.assistant.picking);
+    assert_eq!(app.assistant.notice.as_deref(), Some("current picker"));
 }

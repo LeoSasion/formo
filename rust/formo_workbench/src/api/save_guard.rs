@@ -29,6 +29,56 @@ fn changed() -> io::Error {
     )
 }
 
+/// A previous-version copy is an implicit destination. Do not replace a
+/// different project's binding, including a backup opened for recovery.
+pub(super) fn check_backup(
+    path: &Path,
+    open: &[PathBuf],
+    source: Option<&SourceFile>,
+) -> io::Result<()> {
+    if open.iter().any(|other| same_file(path, other))
+        || source.is_some_and(|s| same_file(path, &s.path))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "The backup is open as a project. Choose a different file.",
+        ));
+    }
+    let metadata = match path.symlink_metadata() {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if metadata.is_symlink() || (metadata.is_file() && multiple_links(path, &metadata)?) {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "The backup is a linked file. Choose a different file.",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn multiple_links(path: &Path, _: &std::fs::Metadata) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let file = File::open(path)?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: file owns the handle through this call and info is writable.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(info.nNumberOfLinks > 1)
+}
+
+#[cfg(unix)]
+fn multiple_links(_: &Path, metadata: &std::fs::Metadata) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(metadata.nlink() > 1)
+}
+
 // Recovery data and saved files are replaced atomically, so a lock on the
 // old file alone cannot cover the hand-off. Use a stable, per-name lease.
 pub(crate) fn lease(path: &Path) -> io::Result<File> {

@@ -196,10 +196,15 @@ impl Document {
             }
         }
         let mut skip = BTreeSet::new();
+        let textured_parent = source
+            .object
+            .material
+            .as_deref()
+            .is_some_and(|name| self.textures().get(name).is_some());
         for indices in seams.complete(pieces.len()) {
             control.check()?;
             let skins = indices.iter().map(|&i| &pieces[i]).collect::<Vec<_>>();
-            let joined = join(&mut batch, source, &skins)?;
+            let joined = join(&mut batch, source, &skins, textured_parent)?;
             change
                 .removed
                 .extend(skins.iter().map(|x| x.object.id.clone()));
@@ -334,7 +339,12 @@ impl Seams {
     }
 }
 
-fn join(batch: &mut Batch<'_, Document>, root: &Creation, skins: &[&Creation]) -> Result<Creation> {
+fn join(
+    batch: &mut Batch<'_, Document>,
+    root: &Creation,
+    skins: &[&Creation],
+    textured_parent: bool,
+) -> Result<Creation> {
     let mut object = skins[0].object.clone();
     object.id = fresh();
     object.name.clear();
@@ -358,6 +368,22 @@ fn join(batch: &mut Batch<'_, Document>, root: &Creation, skins: &[&Creation]) -
         }
         let world = root.pose().child(row.pose())?;
         let g = topology::local(mesh)?;
+        // Default tiling uses each child's local coordinates. Baking a parent
+        // finish into a face would sever inheritance on the next repaint.
+        if textured_parent
+            && o.material.is_none()
+            && (row.pose().origin != skins[0].pose().origin
+                || row.pose().orientation != skins[0].pose().orientation)
+            && mesh.attributes().is_none_or(|attrs| {
+                attrs.faces.len() < g.faces.len()
+                    || attrs.faces.iter().any(|face| face.material.is_none())
+            })
+        {
+            return fail(
+                "protected",
+                "Paint the fragments explicitly before changing the inherited texture frame.",
+            );
+        }
         count += g.faces.len();
         expected.extend(g.points.into_iter().map(|p| key(world, p)));
         parts.push((o.clone(), mesh.clone()));

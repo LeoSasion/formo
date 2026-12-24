@@ -6,12 +6,16 @@ use serde::Deserialize;
 use super::Workbench;
 use crate::{api, chrome};
 
-const IDENTITY: &str = include_str!("../../../core/branding.py");
+#[cfg(not(feature = "standalone"))]
 const VERSION_SOURCE: &str = include_str!("../../../core/version.py");
+// The desktop build must be possible from a checkout without the Qt host.
+const APP_NAME: &str = "FORMO · 方墨";
+const COPYRIGHT: &str = "Copyright © 2026 Marco Sumari Tellez and IngeTrazo contributors.";
 const STANDALONE_VERSION: &str = include_str!("../../standalone-version.txt");
 const STANDALONE_DOCS: &str = "https://github.com/LeoSasion/formo/blob/main/docs/rust-standalone.md";
 const STANDALONE_RELEASE: &str = "https://github.com/LeoSasion/formo/blob/main/docs/standalone-release.txt";
 
+#[cfg(not(feature = "standalone"))]
 fn constant(source: &'static str, key: &str) -> &'static str {
     source
         .lines()
@@ -20,6 +24,17 @@ fn constant(source: &'static str, key: &str) -> &'static str {
             (name == key).then(|| value.trim_matches('"'))
         })
         .expect("FORMO shared identity constant")
+}
+
+#[cfg(feature = "standalone")]
+fn service_version() -> &'static str {
+    // An explicitly connected service supplies its own version on reply.
+    "—"
+}
+
+#[cfg(not(feature = "standalone"))]
+fn service_version() -> &'static str {
+    constant(VERSION_SOURCE, "__version__")
 }
 
 #[derive(Default, Deserialize)]
@@ -107,7 +122,7 @@ impl About {
         }
         self.identity
             .as_ref()
-            .map_or(constant(VERSION_SOURCE, "__version__"), |info| {
+            .map_or(service_version(), |info| {
                 &info.version
             })
     }
@@ -118,7 +133,7 @@ impl About {
         }
         self.identity
             .as_ref()
-            .map_or(constant(IDENTITY, "DOCUMENTATION_URL"), |info| &info.docs)
+            .map_or("https://ingetrazo-docs.pages.dev/", |info| &info.docs)
     }
 
     fn releases(&self, native: bool) -> String {
@@ -128,7 +143,7 @@ impl About {
         self.identity
             .as_ref()
             .map(|info| info.releases.clone())
-            .unwrap_or_else(|| format!("{}/releases", constant(IDENTITY, "UPSTREAM_REPOSITORY")))
+            .unwrap_or_else(|| "https://github.com/ingelibre/ingetrazo/releases".to_owned())
     }
 
     fn request<T: serde::de::DeserializeOwned>(
@@ -227,7 +242,7 @@ impl Workbench {
                 });
             });
             ui.label(
-                RichText::new(constant(IDENTITY, "APP_NAME"))
+                RichText::new(APP_NAME)
                     .font(FontId::new(31.0, chrome::brand_family())),
             );
             #[cfg(not(target_arch = "wasm32"))]
@@ -320,7 +335,7 @@ impl Workbench {
             .about
             .identity
             .as_ref()
-            .map_or(constant(IDENTITY, "COPYRIGHT_NOTICE"), |info| {
+            .map_or(COPYRIGHT, |info| {
                 &info.copyright
             });
         ui.label(RichText::new(copyright).color(chrome::MUTED).size(13.0));
@@ -470,17 +485,20 @@ mod tests {
         assert_eq!(about.version(true), concat!(env!("CARGO_PKG_VERSION"), " Alpha"));
         assert!(about.docs(true).ends_with("/formo/blob/main/docs/rust-standalone.md"));
         assert!(about.releases(true).ends_with("/formo/blob/main/docs/standalone-release.txt"));
-        assert_eq!(about.version(false), constant(VERSION_SOURCE, "__version__"));
-        assert_eq!(about.docs(false), constant(IDENTITY, "DOCUMENTATION_URL"));
+        assert_eq!(about.version(false), service_version());
+        assert_eq!(about.docs(false), "https://ingetrazo-docs.pages.dev/");
     }
 
     #[test]
     fn about_reads_shared_product_identity() {
+        #[cfg(feature = "standalone")]
+        assert_eq!(service_version(), "—");
+        #[cfg(not(feature = "standalone"))]
         assert!(
-            constant(VERSION_SOURCE, "__version__")
+            service_version()
                 .split('.')
                 .all(|part| part.parse::<u32>().is_ok())
         );
-        assert!(constant(IDENTITY, "DOCUMENTATION_URL").starts_with("https://"));
+        assert!(About::new(None).docs(false).starts_with("https://"));
     }
 }

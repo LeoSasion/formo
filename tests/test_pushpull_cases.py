@@ -623,7 +623,7 @@ def test_1083_ring_pushed_through(past):
     """The ring goes right through; the island inside it stays as a block
     of its own (its top where it was, a bottom on the far face), and the
     slab keeps the ring's outline as an opening."""
-    scene, hist = _ringed()
+    scene, _h = _ringed()
     ring = _ring(scene)
     v0, net = signed_volume(scene.mesh), ring.net_area()
     vp = T._push(scene, ring, _toward(ring, (0, 0, 1), -(0.2 + past)))
@@ -636,7 +636,13 @@ def test_1083_ring_pushed_through(past):
     slab_bottom = next(f for f in m.faces if f.holes
                        and abs(f.centroid().z()) < 1e-6)
     assert slab_bottom.normal().z() < 0
-    assert hist.undo() and signed_volume(scene.mesh) == pytest.approx(v0)
+    # _push commits to the tool viewport's history, separate from setup.
+    assert vp.history.undo()
+    _solid_ok(scene, vp, v0, 0.0)
+    assert _ring(scene).net_area() == pytest.approx(net)
+    assert vp.history.redo()
+    _solid_ok(scene, vp, v0, -net * 0.2)
+    assert _plain(scene.mesh, 0.0, 2.0).normal().z() < 0
 
 
 def test_1083_round_ring_pushed_through():

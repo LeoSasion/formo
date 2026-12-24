@@ -75,6 +75,9 @@ fn fail<T>(code: &str, message: &str) -> Result<T> {
 /// owns it. The history limit must not pin a second copy of all the IDs.
 struct Receipt {
     applied: String,
+    // History requests carry no steps. Keep the original grant requirement
+    // even when the event only mentions geometry (e.g. a texture mapping).
+    writes_resources: bool,
     forward: Arc<Changes>,
     reverse: Weak<Changes>,
     // A re-layout publishes a net delta but replays a fresh copy batch.
@@ -82,9 +85,10 @@ struct Receipt {
 }
 
 impl Receipt {
-    fn new(changes: &Arc<Changes>, applied: String) -> Self {
+    fn new(changes: &Arc<Changes>, applied: String, writes_resources: bool) -> Self {
         Self {
             applied,
+            writes_resources,
             forward: Arc::clone(changes),
             reverse: Weak::new(),
             array_output: None,
@@ -343,7 +347,7 @@ struct Patch {
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     layer_changes: std::collections::BTreeMap<String, LayerChange>,
     #[serde(skip)]
-    layer_rename: Option<Box<document::LayerRename>>,
+    resource_rename: Option<Box<document::ResourceRename>>,
     pub active_layer: Option<ActiveLayerChange>,
     #[serde(skip_serializing_if = "Option::is_none")]
     north_deg: Option<formo_api::NorthChange>,
@@ -411,7 +415,7 @@ impl Patch {
             || self.dimension_edit.is_some()
             || self.leader.is_some()
             || !self.layer_changes.is_empty()
-            || self.layer_rename.is_some()
+            || self.resource_rename.is_some()
             || self.active_layer.is_some()
             || !self.materials.is_empty()
             || !self.colors.is_empty()
@@ -574,7 +578,7 @@ impl Patch {
             changes.reparented = Some(parent);
         }
         if let Some(change)=&self.group_change {changes.members=Some(change.clone());}
-        if let Some(rename) = &self.layer_rename {
+        if let Some(rename) = &self.resource_rename {
             rename.changes(&mut changes);
         }
         changes.topics = self.topics(&changes, topology);
@@ -647,8 +651,8 @@ trait Host {
     ) -> Result<scenes::Visibility> {
         fail("unsupported", "Edit members in a native document.")
     }
-    fn plan_layer_rename(&self, _old: &str, _new: &str) -> Result<document::LayerRename> {
-        fail("unsupported_host", "Rename layers in a native document.")
+    fn plan_resource_rename(&self, _kind: document::ResourceKind, _old: &str, _new: &str) -> Result<document::ResourceRename> {
+        fail("unsupported_host", "Rename layers and materials in a native document.")
     }
     fn scene_roots(&self) -> Option<&[Creation]> {
         None
@@ -727,6 +731,10 @@ trait Host {
     }
     fn redo_removes(&self) -> bool {
         false
+    }
+    // Hosts unable to inspect the next entry before replay need the grant.
+    fn history_writes_resources(&self, _action: Action) -> bool {
+        true
     }
     fn copy_leaf_mesh(&self, _source: &Object, _staged: Option<&Mesh>) -> Result<Option<Mesh>> {
         fail(
@@ -1018,10 +1026,12 @@ fn dispatch_with<H: Host>(
             );
         }
     }
+    let writes_resources = write && steps.iter().any(Step::writes_resources);
     if !access.read
         || (requires_write_grant && !access.write)
         || (history && !access.history)
-        || (write && !access.resources && steps.iter().any(Step::writes_resources))
+        || (!access.resources
+            && (writes_resources || history && host.history_writes_resources(action)))
     {
         return fail("permission", "The host has not granted this operation.");
     }
@@ -1319,6 +1329,9 @@ fn dispatch_with<H: Host>(
             "permission",
             "Confirm this set of objects separately before removal.",
         );
+    }
+    if steps.len() != 1 && steps.iter().any(|s| matches!(s, Step::RenameMaterial { .. })) {
+        return fail("invalid_request", "Rename one material in a standalone step.");
     }
     if steps.len() != 1 && steps.iter().any(|s| matches!(s, Step::RenameLayer { .. })) {
         return fail("invalid_request", "Rename one layer in a standalone step.");
@@ -1659,7 +1672,11 @@ fn dispatch_with<H: Host>(
             } else {
                 let mut changes = Arc::new(patch.changes(topology, &nested));
                 let ctx = host.context();
-                let mut receipt = Receipt::new(&changes, ctx.revision_at(ctx.generation + 1));
+                let mut receipt = Receipt::new(
+                    &changes,
+                    ctx.revision_at(ctx.generation + 1),
+                    writes_resources,
+                );
                 if !patch.replaced_copies.is_empty() {
                     let old = std::mem::take(&mut patch.replaced_copies);
                     receipt.array_output = Some(Arc::clone(&changes));

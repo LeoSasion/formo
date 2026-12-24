@@ -131,7 +131,7 @@ impl Document {
     pub(super) fn next_fm_bound(&self, patch: &Patch) -> usize {
         // A longer name may occur on every edge of every definition.
         // Appending a live definition can also widen every stored proto index.
-        if self.curve_changes(patch) || patch.layer_rename.is_some()
+        if self.curve_changes(patch) || patch.resource_rename.is_some()
             || !self.kept.is_empty() && !patch.created.is_empty()
         {
             return usize::MAX;

@@ -2135,8 +2135,8 @@ impl<'a, H: Host> Batch<'a, H> {
                 if self.layer(&new)?.is_some() {
                     return fail("layer_exists", "Choose a different, unused layer name.");
                 }
-                let rename = self.host.plan_layer_rename(&old, &new)?;
-                self.patch.layer_rename = Some(Box::new(rename));
+                let rename = self.host.plan_resource_rename(super::document::ResourceKind::Layer, &old, &new)?;
+                self.patch.resource_rename = Some(Box::new(rename));
                 self.patch.scenes = self.host.scenes().and_then(|s| s.rename_layer(&old, &new));
                 let active = self.active_layer() == old;
                 if active {
@@ -2618,6 +2618,21 @@ impl<'a, H: Host> Batch<'a, H> {
                     rgb: Some(rgb),
                 };
                 self.patch.materials.push(material.clone());
+                Ok(Outcome::Material { material })
+            }
+            Step::RenameMaterial { name: old, new_name } => {
+                let new = name(new_name)?;
+                let mut material = self.material(&old)?.ok_or_else(|| {
+                    Failure::new("missing_material", "Use an existing document material.")
+                })?;
+                if self.material(&new)?.is_some() {
+                    return fail("material_exists", "Choose a different, unused material name.");
+                }
+                let rename = self.host.plan_resource_rename(
+                    super::document::ResourceKind::Material, &old, &new,
+                )?;
+                self.patch.resource_rename = Some(Box::new(rename));
+                material.name = new;
                 Ok(Outcome::Material { material })
             }
             Step::SetMaterialTexture { name, image } => {

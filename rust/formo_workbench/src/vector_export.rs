@@ -109,6 +109,7 @@ impl Workbench {
             }
         };
         let handle = {
+            let protected = self.export_protected_paths();
             let options = options.clone();
             move |result: Artifact| {
                 if save {
@@ -119,6 +120,7 @@ impl Workbench {
                             if file == "svg" { "SVG" } else { "DXF" },
                             file,
                             bytes,
+                            protected,
                             move |result| send(Reply::Exported(result.map(|path| path.is_some()))),
                         ),
                         Err(error) => send(Reply::Exported(Err(error))),

@@ -420,6 +420,46 @@ fn listed(doc: &mut Document) -> Value {
 }
 
 #[test]
+fn identical_dimension_lines_preserve_both_occurrences_after_reopen_and_history() {
+    let mut doc = Document::default();
+    let steps = json!([
+        {"op":"box","size":[500,500,2000],"as":"a"},
+        {"op":"make_component","target":{"ref":"a"}},
+        {"op":"instance","target":{"ref":"a"},"as":"b","origin":[0,0,0]},
+        span(json!({"ref":"a"}), "z", [250,0,0]),
+        span(json!({"ref":"b"}), "z", [250,0,0])
+    ]);
+    let reply = run(&mut doc, "apply", steps);
+    assert_eq!(reply["ok"], true, "{reply}");
+    let before = read(&doc);
+    let scene = &before["scene"];
+    let rows = &scene["dimensions"];
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    for key in ["a", "b", "offset"] {
+        assert_eq!(rows[0][key], rows[1][key]);
+    }
+    let mut reopened = Document::from_fm(&doc.export_fm()).unwrap();
+    let dims = listed(&mut reopened);
+    for i in 0..2 {
+        let id = &scene["groups"][i]["uid"];
+        assert_eq!(dims["items"][i]["paths"], json!([[id], [id]]));
+    }
+    let shift = json!({"op":"translate","target":{"id":scene["groups"][1]["uid"]},"delta":[125,0,0]});
+    assert_eq!(run(&mut reopened, "apply", json!([shift]))["ok"], true);
+    let after = read(&reopened);
+    let moved = &after["scene"]["dimensions"];
+    assert_eq!(moved[0], rows[0]);
+    for end in ["a", "b"] {
+        assert_eq!(moved[1][end][0], rows[1][end][0].as_f64().unwrap() + 0.125);
+        assert_eq!(moved[1]["anchors"][end], rows[1]["anchors"][end]);
+    }
+    assert_eq!(run(&mut reopened, "undo", json!([]))["ok"], true);
+    assert_eq!(read(&reopened), before);
+    assert_eq!(run(&mut reopened, "redo", json!([]))["ok"], true);
+    assert_eq!(read(&reopened), after);
+}
+
+#[test]
 fn a_dimension_created_with_its_instance_survives_detach_resize_and_reopening() {
     let mut doc = Document::default();
     let initial = doc.export_fm();

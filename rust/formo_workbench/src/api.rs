@@ -1028,9 +1028,10 @@ pub(crate) fn save_artifact(
     label: &'static str,
     extension: &'static str,
     bytes: Vec<u8>,
+    open_paths: Vec<PathBuf>,
     receive: impl FnOnce(Result<Option<PathBuf>, String>) + Send + 'static,
 ) {
-    save_desktop_artifact(name, path, label, extension, bytes, Vec::new(), false, None,
+    save_desktop_artifact(name, path, label, extension, bytes, open_paths, false, None,
         move |result, _| receive(result.map(|saved| saved.map(|(path, _)| path))));
 }
 
@@ -1084,13 +1085,7 @@ fn save_desktop_artifact(
         };
         let result = path
             .map(|path| {
-                // Native file filters are suggestions. An export must not
-                // replace a project, its backup or a recovery archive.
                 let export = extension != DOCUMENT_EXTENSION;
-                if export && path.extension().is_some_and(|ext| !ext.eq_ignore_ascii_case(extension)) {
-                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
-                        format!("Choose a file with the .{extension} extension.")));
-                }
                 // A path from the current document is already the exact target,
                 // including when the user opened a file with no extension.
                 let result = write_artifact(path, (from_dialog || export).then_some(extension), &bytes,
@@ -1117,14 +1112,22 @@ fn write_artifact(
     previous_backup: bool,
     source: Option<&SourceFile>,
 ) -> std::io::Result<(PathBuf, Option<String>)> {
-    if path.extension().is_none() && let Some(extension) = dialog_extension {
-        path.set_extension(extension);
-        if path.try_exists()? {
-            // The user never saw an overwrite prompt for this inferred name.
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AlreadyExists,
-                format!("{} already exists. Choose the full file name to replace it.", path.display()),
-            ));
+    // A dialog filter alone does not enforce the suffix. Never retarget a
+    // supplied suffix or accept a backup as a Save As destination.
+    let inferred = path.extension().is_none() && dialog_extension.is_some();
+    if let Some(extension) = dialog_extension {
+        if let Some(actual) = path.extension() {
+            let valid = if extension == DOCUMENT_EXTENSION {
+                DOCUMENT_EXTENSIONS.iter().any(|ext| actual.eq_ignore_ascii_case(*ext))
+            } else {
+                actual.eq_ignore_ascii_case(extension)
+            };
+            if !valid {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
+                    format!("Choose a file with the .{extension} extension.")));
+            }
+        } else if !path.set_extension(extension) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Missing file name."));
         }
     }
     if open_paths.iter().any(|open| same_file(&path, open)) {
@@ -1149,9 +1152,34 @@ fn write_artifact(
     } else {
         None
     };
+    if inferred {
+        // No overwrite prompt covered the inferred name. Create only, even
+        // if a different writer publishes it while this save is staged.
+        temp.persist_noclobber(&path).map_err(|err| {
+            if err.error.kind() == std::io::ErrorKind::AlreadyExists {
+                std::io::Error::new(std::io::ErrorKind::AlreadyExists,
+                    format!("{} already exists. Choose the full file name to replace it.", path.display()))
+            } else {
+                err.error
+            }
+        })?;
+        return Ok((path, None));
+    }
     let current = save_guard::current(source, &path)?;
     let warning = if previous_backup && path.is_file() {
-        backup_previous_file(&path, open_paths, current.as_ref().map(|h| h.as_file()))
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(".bak");
+        let backup = path.with_file_name(name);
+        #[cfg(windows)]
+        let _backup_lease = lease(&backup)?;
+        let staged = stage_backup(&path, &backup, current.as_ref().map(|h| h.as_file()));
+        // Check after the potentially long copy. A conflicting binding is
+        // fatal, unlike an ordinary failed copy.
+        save_guard::check_backup(&backup, open_paths, source)?;
+        if let Some(handle) = &current {
+            save_guard::check_path(handle, &path)?;
+        }
+        staged.and_then(|temp| temp.persist(&backup).map_err(Into::into))
             .err().map(|error| error.to_string())
     } else {
         None
@@ -1166,17 +1194,11 @@ fn write_artifact(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn backup_previous_file(
+fn stage_backup(
     path: &std::path::Path,
-    open_paths: &[PathBuf],
+    backup: &std::path::Path,
     current: Option<&std::fs::File>,
-) -> std::io::Result<()> {
-    let mut filename = path.file_name().unwrap_or_default().to_os_string();
-    filename.push(".bak");
-    let backup = path.with_file_name(filename);
-    if open_paths.iter().any(|open| same_file(&backup, open)) {
-        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "The backup is open as another project."));
-    }
+) -> std::io::Result<tempfile::NamedTempFile> {
     let file;
     let mut source = if let Some(current) = current {
         current
@@ -1184,7 +1206,7 @@ fn backup_previous_file(
         file = std::fs::File::open(path)?;
         &file
     };
-    atomic_model_write(&backup, |temp| std::io::copy(&mut source, temp).map(|_| ()))
+    stage_model(backup, |temp| std::io::copy(&mut source, temp).map(|_| ()))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1271,6 +1293,7 @@ pub(crate) fn save_file(
         "FORMO model",
         DOCUMENT_EXTENSION,
         bytes,
+        Vec::new(),
         move |result| reply.browser_download(result),
     );
 }
@@ -1282,6 +1305,7 @@ pub(crate) fn save_artifact(
     _label: &'static str,
     _extension: &'static str,
     bytes: Vec<u8>,
+    _open_paths: Vec<PathBuf>,
     receive: impl FnOnce(Result<Option<PathBuf>, String>) + Send + 'static,
 ) {
     use wasm_bindgen::{JsCast, JsValue, closure::Closure};
@@ -1468,7 +1492,7 @@ mod tests {
         let export = |path: PathBuf| {
             let (tx, rx) = std::sync::mpsc::channel();
             save_artifact(
-                "profile.csv".into(), Some(path), "CSV", "csv", b"export".to_vec(),
+                "profile.csv".into(), Some(path), "CSV", "csv", b"export".to_vec(), Vec::new(),
                 move |result| tx.send(result).unwrap(),
             );
             rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()
@@ -1649,10 +1673,79 @@ mod tests {
         write_artifact(path.clone(), None, b"third", &[], false, None)?;
         assert_eq!(fs::read(&path)?, b"third");
         assert_eq!(fs::read(&backup)?, b"first");
-        let (_, warning) = write_artifact(path.clone(), None, b"fourth", &[backup.clone()], true, None)?;
-        assert!(warning.is_some());
-        assert_eq!(fs::read(&path)?, b"fourth");
+        let error = write_artifact(path.clone(), None, b"fourth", &[backup.clone()], true, None)
+            .expect_err("a backup bound to another tab must stop the save");
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path)?, b"third");
         assert_eq!(fs::read(&backup)?, b"first");
+        Ok(())
+    }
+
+    #[test]
+    fn save_as_requires_an_explicit_model_destination_before_rotating_backups() -> std::io::Result<()> {
+        use std::fs;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("plan.fm");
+        let backup = dir.path().join("plan.fm.bak");
+        let other = dir.path().join("plan.other");
+        fs::write(&path, b"project")?;
+        fs::write(&backup, b"prior")?;
+        fs::write(&other, b"other")?;
+        for target in [dir.path().join("plan"), other.clone(), backup.clone()] {
+            assert!(write_artifact(target, Some("fm"), b"edit", &[], true, None).is_err());
+            assert_eq!(fs::read(&path)?, b"project");
+            assert_eq!(fs::read(&backup)?, b"prior");
+            assert_eq!(fs::read(&other)?, b"other");
+        }
+        let source = SourceFile { path: backup.clone(), stamp: Some(FileStamp::of(b"prior")) };
+        assert!(write_artifact(path.clone(), Some("fm"), b"edit", &[], true, Some(&source)).is_err());
+        assert_eq!(fs::read(&path)?, b"project");
+        assert_eq!(fs::read(&backup)?, b"prior");
+        Ok(())
+    }
+
+    #[test]
+    fn linked_backup_cannot_be_replaced_by_a_desktop_save() -> std::io::Result<()> {
+        use std::fs;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("plan.fm");
+        let backup = dir.path().join("plan.fm.bak");
+        let sibling = dir.path().join("sibling.fm");
+        fs::write(&path, b"project")?;
+        fs::write(&sibling, b"other project")?;
+        fs::hard_link(&sibling, &backup)?;
+        for open in [vec![], vec![sibling.clone()]] {
+            let (tx, rx) = mpsc::channel();
+            save_file("plan.fm".into(), Some(path.clone()), b"edit".to_vec(), open, true, None,
+                      Some(SourceFile { path: path.clone(), stamp: Some(FileStamp::of(b"project")) }),
+                      SaveReply { sequence: 9, tx, ctx: Context::default() });
+            assert!(matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                             Event::Saved(9, Err(_), None)));
+            assert_eq!(fs::read(&path)?, b"project");
+            assert_eq!(fs::read(&backup)?, b"other project");
+            assert!(same_file(&backup, &sibling));
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn saving_respects_a_concurrent_writer_to_the_backup() -> std::io::Result<()> {
+        use std::fs;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("plan.fm");
+        let backup = dir.path().join("plan.fm.bak");
+        fs::write(&path, b"project")?;
+        fs::write(&backup, b"prior")?;
+        let writer = lease(&backup)?;
+        let save = || write_artifact(path.clone(), None, b"edit", &[], true, None);
+        assert!(save().is_err());
+        assert_eq!(fs::read(&path)?, b"project");
+        assert_eq!(fs::read(&backup)?, b"prior");
+        drop(writer);
+        assert!(save()?.1.is_none());
+        assert_eq!(fs::read(&path)?, b"edit");
+        assert_eq!(fs::read(&backup)?, b"project");
         Ok(())
     }
     use std::io::{BufRead, BufReader, Read, Write};

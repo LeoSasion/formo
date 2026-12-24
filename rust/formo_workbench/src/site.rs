@@ -344,6 +344,9 @@ impl Site {
 
     pub(super) fn apply(&mut self, mut snapshot: Snapshot, replaced: bool) {
         if replaced {
+            // Revisions are local to a project. Old overlay responses must
+            // never populate a new document with a matching revision.
+            self.events = mpsc::channel();
             self.trace = Default::default();
             self.draft = None;
             self.overlays = None;
@@ -361,6 +364,16 @@ impl Site {
         }
         self.snapshot = snapshot;
     }
+}
+
+#[test]
+fn replacing_site_disconnects_old_overlay_responses_even_at_the_same_revision() {
+    let mut site = Site::default();
+    let old = site.events.0.clone();
+    site.apply(Snapshot::default(), true);
+    let event = || Event::Overlays("0".into(), Err("stale overlay".into()));
+    assert!(old.send(event()).is_err());
+    assert!(site.events.0.send(event()).is_ok());
 }
 
 impl Workbench {

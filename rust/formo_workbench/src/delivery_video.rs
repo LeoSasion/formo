@@ -150,6 +150,72 @@ mod desktop {
     }
 
     #[test]
+    fn cancelled_or_conflicting_final_frame_never_reports_success() {
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        app.session = Some("current".into());
+        app.modeling.applied(Some("rev".into()), Some("doc".into()));
+        for movie in [false, true] {
+            for cancel in [false, true] {
+                let folder = tempfile::tempdir().unwrap();
+                let dest = folder.path().join(if movie { "Plan.mkv" } else { "Plan_0001.png" });
+                let temp = tempfile::NamedTempFile::new_in(folder.path()).unwrap();
+                let id = app.delivery.ticket();
+                app.error = None;
+                app.delivery.busy = true;
+                app.delivery.video = Some(VideoExport {
+                    id,
+                    name: "Plan".into(),
+                    base: String::new(),
+                    size: [32, 32],
+                    fps: 24,
+                    display: app.viewport.display,
+                    frames: vec![AnimationFrame {
+                        view: "A".into(),
+                        camera: app.viewport.camera_pose(),
+                    }],
+                    sources: HashMap::new(),
+                    next: 0,
+                    started: true,
+                    finishing: false,
+                    sequence: Some(Sequence {
+                        movie,
+                        folder: folder.path().into(),
+                        session: "current".into(),
+                        revision: "rev".into(),
+                        transparent: false,
+                        writer: None,
+                    }),
+                });
+                app.delivery.video_send(&ctx, id)(Ok(VideoStep::Prepared(temp)));
+                let mut input = egui::RawInput::default();
+                if cancel {
+                    input.events.push(egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: Some(egui::Key::Escape),
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                        repeat: false,
+                    });
+                } else {
+                    std::fs::write(&dest, b"existing").unwrap();
+                }
+                let _ = ctx.run(input, |ctx| app.delivery_received(ctx));
+                assert!(!app.delivery.busy && !app.delivery.video_active());
+                assert!(app.delivery.notice.is_none());
+                if cancel {
+                    assert!(app.error.is_none());
+                    assert_eq!(folder.path().read_dir().unwrap().count(), 0);
+                } else {
+                    assert!(app.error.is_some());
+                    assert_eq!(std::fs::read(dest).unwrap(), b"existing");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn scene_sequence_stays_in_a_new_directory_with_padded_names() {
         for name in [
             "",
@@ -365,8 +431,11 @@ mod desktop {
                 return;
             }
             let mut video = self.delivery.video.take().expect("Current video job");
+            // Worker replies are polled before the progress dialog. Honor an
+            // Escape in this frame before publishing a file or a new folder.
             if let Some(seq) = &video.sequence
-                && (self.session.as_ref() != Some(&seq.session)
+                && (ctx.input(|i| i.key_pressed(egui::Key::Escape))
+                    || self.session.as_ref() != Some(&seq.session)
                     || self.modeling.revision() != Some(seq.revision.as_str()))
             {
                 self.cancel_video(video);

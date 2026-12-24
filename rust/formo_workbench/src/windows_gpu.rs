@@ -5,7 +5,10 @@ use std::time::{Duration, Instant};
 use windows::Win32::Graphics::{
     Direct3D::D3D_FEATURE_LEVEL_11_0,
     Direct3D12::{D3D12CreateDevice, ID3D12Device},
-    Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_UNSUPPORTED, IDXGIFactory1},
+    Dxgi::{
+        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND,
+        DXGI_ERROR_UNSUPPORTED, IDXGIFactory1,
+    },
 };
 
 pub fn with_windows_graphics(
@@ -37,7 +40,12 @@ fn probe_hardware(required: Option<&str>) -> Result<Option<ID3D12Device>, window
     unsafe {
         let factory = CreateDXGIFactory1::<IDXGIFactory1>()?;
         let mut failure = None;
-        for adapter in (0..).map_while(|i| factory.EnumAdapters1(i).ok()) {
+        for i in 0.. {
+            let adapter = match factory.EnumAdapters1(i) {
+                Ok(adapter) => adapter,
+                Err(e) if e.code() == DXGI_ERROR_NOT_FOUND => break,
+                Err(e) => return Err(e),
+            };
             let desc = adapter.GetDesc1()?;
             if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0
                 || required.is_some_and(|name| {
@@ -58,21 +66,35 @@ fn probe_hardware(required: Option<&str>) -> Result<Option<ID3D12Device>, window
     }
 }
 
-fn retry_hardware<T, E>(
-    mut probe: impl FnMut() -> Result<Option<T>, E>,
+fn retry_hardware<D, T, E>(
+    mut probe: impl FnMut() -> Result<Option<D>, E>,
+    mut open: impl FnMut() -> Result<T, E>,
     mut wait: impl FnMut(Duration),
 ) -> Result<Option<T>, E> {
     let start = Instant::now();
-    let mut result = probe();
-    for ms in [80, 180, 360, 640, 1000, 1450, 1600] {
-        let delay = Duration::from_millis(ms);
-        if result.is_ok() || start.elapsed() + delay > Duration::from_secs(8) {
-            break;
+    // Long sleeps used to exhaust the budget after just eight probes. Keep
+    // retrying the complete hand-off, including transient wgpu open failures.
+    let mut delay = Duration::from_millis(40);
+    let mut attempts_left = 32;
+    loop {
+        attempts_left -= 1;
+        let error = match probe() {
+            Ok(None) => return Ok(None),
+            Ok(Some(_device)) => match open() {
+                Ok(opened) => return Ok(Some(opened)),
+                Err(e) => e,
+            },
+            Err(e) => e,
+        };
+        if attempts_left == 0 || start.elapsed() + delay >= Duration::from_secs(8) {
+            return Err(error);
         }
         wait(delay);
-        result = probe();
+        if start.elapsed() >= Duration::from_secs(8) {
+            return Err(error);
+        }
+        delay = (delay * 2).min(Duration::from_millis(180));
     }
-    result
 }
 
 pub(crate) fn open(
@@ -123,20 +145,18 @@ pub(crate) fn open(
     match retry_hardware(
         || {
             attempts += 1;
-            probe_hardware(required)
+            probe_hardware(required).map_err(|e| e.to_string())
         },
+        hardware,
         std::thread::sleep,
     ) {
-        Ok(Some(_ready)) => match hardware() {
-            Ok(opened) => {
-                eprintln!(
-                    "FORMO DX12 recovered on attempt {attempts}: {}",
-                    opened.adapter.get_info().name
-                );
-                return Ok(opened);
-            }
-            Err(message) => error = message,
-        },
+        Ok(Some(opened)) => {
+            eprintln!(
+                "FORMO DX12 recovered on attempt {attempts}: {}",
+                opened.adapter.get_info().name
+            );
+            return Ok(opened);
+        }
         Ok(None) => {}
         Err(driver) => error = format!("{error}: {driver}"),
     }
@@ -162,7 +182,7 @@ mod tests {
     fn available_or_unsupported_never_waits() {
         for result in [Some(1), None] {
             assert_eq!(
-                retry_hardware(|| Ok::<_, ()>(result), |_| panic!()),
+                retry_hardware(|| Ok::<_, ()>(result), || Ok(1), |_| panic!()),
                 Ok(result)
             );
         }
@@ -172,16 +192,35 @@ mod tests {
     fn transient_device_failure_recovers_and_stops() {
         let mut sequence = [Err(1), Err(2), Ok(Some(7))].into_iter();
         let mut waits = 0;
-        let result = retry_hardware(|| sequence.next().unwrap(), |_| waits += 1);
+        let result = retry_hardware(|| sequence.next().unwrap(), || Ok(7), |_| waits += 1);
         assert_eq!((result, waits), (Ok(Some(7)), 2));
     }
 
     #[test]
     fn persistent_failure_has_a_finite_retry_budget() {
         let mut delays = Vec::new();
-        let result = retry_hardware::<u8, _>(|| Err(42), |d| delays.push(d));
+        let result = retry_hardware::<(), (), _>(|| Err(42), || panic!(), |d| delays.push(d));
         assert_eq!(result, Err(42));
-        assert_eq!(delays.len(), 7);
+        assert_eq!(delays.len(), 31);
         assert!(delays.into_iter().sum::<Duration>() < Duration::from_secs(6));
+    }
+
+    #[test]
+    fn late_probe_and_failed_wgpu_handoff_retry_until_device_opens() {
+        let mut probes = 0;
+        let mut opens = [Err("not ready"), Ok(7)].into_iter();
+        let result = retry_hardware(
+            || {
+                probes += 1;
+                if probes <= 9 {
+                    Err("driver")
+                } else {
+                    Ok(Some(()))
+                }
+            },
+            || opens.next().unwrap(),
+            |_| {},
+        );
+        assert_eq!((result, probes), (Ok(Some(7)), 11));
     }
 }

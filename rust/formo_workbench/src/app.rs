@@ -436,6 +436,19 @@ pub struct Workbench {
 }
 
 impl Workbench {
+    // Project contents can be opened under a nonstandard extension. Protect
+    // their paths, including inactive tabs, when exporting unrelated data.
+    fn export_protected_paths(&self) -> Vec<PathBuf> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut paths = self.projects.inactive_paths();
+            paths.extend(self.document_path.iter().chain(&self.pending_open_path).cloned());
+            paths
+        }
+        #[cfg(target_arch = "wasm32")]
+        Vec::new()
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub fn standalone(
         cc: &eframe::CreationContext<'_>,
@@ -1628,6 +1641,12 @@ impl Workbench {
             self.document_name = snapshot.name;
             self.document_path = self.pending_open_path.take();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if replaced || new_document || self.session.as_ref() != Some(&snapshot.session) {
+            self.reset_assistant(Some(&snapshot.session));
+            self.solid_inspector = Default::default();
+            self.solid_tools.close();
+        }
         self.session = Some(snapshot.session);
         self.can_undo = snapshot.can_undo;
         self.can_unhide_last = snapshot.can_unhide_last;
@@ -1828,6 +1847,10 @@ impl Workbench {
         }
         let changed_context = snapshot.instance_counts.is_some() || self.edit_path != snapshot.edit_path
             || matches!(update, Update::Context { .. } | Update::OutlinerPicked);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.python_console.edit_ids != snapshot.edit_ids {
+            self.solid_inspector = Default::default();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         self.plugin_snapshot(snapshot.edit_ids, replaced);
         if self.is_native()
@@ -3941,10 +3964,12 @@ impl Workbench {
             let action = self.shortcuts.consume(input, os, |action| {
                 action != Action::Search && action.visible(self)
             })?;
-            // Keyboard handling precedes both the object tree and viewport
-            // selection in this frame. Don't edit last frame's objects.
+            // Both tree and viewport selection can resolve only on release.
+            // Between press and release a frame may contain only a shortcut.
             if self.is_native()
-                && input.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. }))
+                && (input.pointer.primary_down()
+                    || input.pointer.secondary_down()
+                    || input.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. })))
             {
                 match action {
                     Action::MakeGroup | Action::Explode => {

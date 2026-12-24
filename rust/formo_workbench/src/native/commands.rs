@@ -879,6 +879,7 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
         "terrain_grid" | "terrain_deform" | "terrain_points" | "terrain_contours"
         | "terrain_height" | "terrain_stamp" | "terrain_drape" | "terrain_settings" => {
             use formo_api::TerrainEdit::*;
+            let fields = body.as_object().ok_or("无效的地形参数。")?;
             let edit = match op {
                 "terrain_grid" => Grid {
                     start: read(body, "start")?,
@@ -893,11 +894,18 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
                     radius: read(body, "radius")?,
                     height: read(body, "height")?,
                 },
-                "terrain_settings" => Display {
-                    target: read(body, "terrain_id")?,
-                    show_contours: body["show_contours"].as_bool(),
-                    spacing: body["spacing"].as_f64(),
-                },
+                "terrain_settings" => {
+                    if fields.keys().any(|key| {
+                        !matches!(key.as_str(), "op" | "terrain_id" | "show_contours" | "spacing")
+                    }) {
+                        return Err("地形显示设置不支持重建地形。".into());
+                    }
+                    Display {
+                        target: read(body, "terrain_id")?,
+                        show_contours: read(body, "show_contours")?,
+                        spacing: read(body, "spacing")?,
+                    }
+                }
                 "terrain_stamp" => Stamp {
                     target: read(body, "target")?,
                     footprint: read(body, "footprint")?,
@@ -908,10 +916,18 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
                     target: read(body, "target")?,
                     sources: read(body, "sources")?,
                 },
-                "terrain_points" => Points {
-                    sources: read(body, "sources")?,
-                    guides: read(body, "guides")?,
-                },
+                "terrain_points" => {
+                    // A legacy rim limit must not silently build the full survey hull.
+                    if fields.keys().any(|key| {
+                        !matches!(key.as_str(), "op" | "sources" | "guides")
+                    }) {
+                        return Err("从测量点生成地形不支持限制边长或替换原地形。".into());
+                    }
+                    Points {
+                        sources: read(body, "sources")?,
+                        guides: read(body, "guides")?,
+                    }
+                }
                 "terrain_contours" => Contours {
                     sources: read(body, "sources")?,
                     cell: read(body, "size")?,

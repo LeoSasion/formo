@@ -18,25 +18,41 @@ DOC = (Path(__file__).resolve().parents[1] / "examples"
        / "banca-pergola-yanque.igz")
 
 
-def _live_faces() -> int:
-    gc.collect()
-    return sum(1 for o in gc.get_objects() if type(o).__name__ == "Face")
+def _build_chunks(vp):
+    faces = set()
+    for group in vp._placements():
+        vp._group_chunk(group)
+        faces.update(map(id, group.mesh.faces))
+    assert faces and vp._group_chunks
+    return len(vp._group_chunks), faces
 
 
 def test_reopening_a_document_keeps_no_chunk_or_face_of_the_old_one():
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from core.mesh import Face
     from views.main_window import MainWindow
     win = MainWindow()
-    vp = win.viewport
     try:
         counts = []
         for _ in range(3):
-            win.open_path(DOC)
-            for g in vp._placements():          # what a paint would build
-                vp._group_chunk(g)
-            counts.append((len(vp._group_chunks), _live_faces()))
-        assert counts[0][0] > 0
-        assert counts[1] == counts[2]            # nothing piles up
-        assert counts[2][0] == counts[0][0]
+            assert win.open_path(DOC)
+            doc = win._doc
+            assert doc.same_file(DOC)
+            chunks, faces = _build_chunks(win.viewport)
+            counts.append((chunks, len(faces)))
+            # Opening the same path with its tab still open only activates it.
+            assert win.close_document(doc)
+            assert doc not in win._documents and doc.viewport is None
+            del doc
+            QCoreApplication.processEvents()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            # Collect the viewport first. Its destruction can leave cycles
+            # in the now unreachable mesh until the next collection.
+            gc.collect()
+            gc.collect()
+            assert not any(id(o) in faces for o in gc.get_objects()
+                           if type(o) is Face)
+        assert counts[0] == counts[1] == counts[2]
     finally:
         win._saved_version = win.viewport.scene.version
         win.close()

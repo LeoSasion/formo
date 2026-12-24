@@ -11,7 +11,7 @@ pub use clipboard::GeometryClip;
 pub(super) use family::{Family, FamilyLink};
 pub mod display;
 mod layer_rename;
-pub(super) use layer_rename::LayerRename;
+pub(super) use layer_rename::{ResourceKind, ResourceRename};
 mod loose;
 mod member_join;
 mod member_motion;
@@ -317,8 +317,8 @@ impl Document {
         super::execute_controlled(self, access, request, control, source)
     }
 
-    fn publish_layers(&mut self, patch: &Patch, forward: bool) {
-        if let Some(rename) = &patch.layer_rename {
+    fn publish_resources(&mut self, patch: &Patch, forward: bool) {
+        if let Some(rename) = &patch.resource_rename {
             rename.apply(self, forward);
         }
         if patch.layer_changes.is_empty() {
@@ -454,7 +454,7 @@ impl Document {
             (m.name.clone(), crate::paint::normalized(rgb))
         }));
         self.layers.extend_from_slice(&patch.layers);
-        self.publish_layers(patch, true);
+        self.publish_resources(patch, true);
         self.swap_colors(patch);
         if let Some(edit) = &mut patch.dimension_edit {
             edit.toggle(&mut self.dimensions);
@@ -646,7 +646,7 @@ impl Document {
             self.ctx.active_layer = layer_label(&change.before);
         }
         self.swap_colors(patch);
-        self.publish_layers(patch, false);
+        self.publish_resources(patch, false);
         self.layers.truncate(self.layers.len() - patch.layers.len());
         if let Some((at, row)) = patch.placed_template.as_deref() {
             self.kept.insert(*at, row.clone());
@@ -1175,6 +1175,15 @@ impl Host for Document {
         Removal::plan(self, ids, groups, dimensions, check)
     }
 
+    fn history_writes_resources(&self, action: Action) -> bool {
+        let entry = match action {
+            Action::Undo => self.undo.back(),
+            Action::Redo => self.redo.last(),
+            _ => None,
+        };
+        entry.is_some_and(|entry| entry.receipt.writes_resources)
+    }
+
     fn redo_removes(&self) -> bool {
         self.redo.last().is_some_and(|e| {
             e.patch.removal.is_some()
@@ -1238,8 +1247,8 @@ impl Host for Document {
             &[],
         )
     }
-    fn plan_layer_rename(&self, old: &str, new: &str) -> Result<LayerRename> {
-        LayerRename::plan(self, old, new)
+    fn plan_resource_rename(&self, kind: ResourceKind, old: &str, new: &str) -> Result<ResourceRename> {
+        ResourceRename::plan(self, kind, old, new)
     }
     fn scene_roots(&self) -> Option<&[Creation]> {
         Some(&self.objects)

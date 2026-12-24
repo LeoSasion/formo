@@ -1480,10 +1480,10 @@ impl RenderScene {
                 }
             }
             let first_triangle = scene.triangles.len();
-            let independent = selectable
-                && direct
+            let local_mesh = direct
                 && item.object.child_count == 0
                 && (!item.component || focus.family.is_some());
+            let independent = selectable && local_mesh;
             // Mirror the transaction's definition-wide layer check for
             // partitions as well as opening handles, including edge layers.
             let writable = independent
@@ -1957,12 +1957,15 @@ impl RenderScene {
                 };
                 let caps =
                     (segment != full).then(|| std::array::from_fn(|i| segment[i] == full[i]));
-                if writable && (mesh.hidden(edge) || mesh.soft(edge)) {
+                if local_mesh && (mesh.hidden(edge) || mesh.soft(edge)) {
                     scene.restore_edges.push(Edge {
                         source_edge: u16::try_from(edge).ok(),
                         points: segment,
                         caps,
-                        object: Some(owner.into()),
+                        object: writable.then(|| owner.into()),
+                        // A protected seam blocks a mixed restore stroke. It
+                        // cannot supply an editable ID for tracing or picking.
+                        locked_owner: (!writable).then(|| owner.into()),
                         pick_key: super::rotation::PickKey::new(slot, edge),
                         ..Default::default()
                     });
