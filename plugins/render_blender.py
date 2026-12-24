@@ -285,7 +285,7 @@ class SyncSession(QObject):
         self._proc: QProcess | None = None
         self._ready = False
         self._busy = False
-        self._buf = ""
+        self._buf = b""
         self._scene_key = None      # what the loaded scene was built from
         self._seen_key = None       # camera as last polled
         self._still_since = 0.0
@@ -364,7 +364,7 @@ class SyncSession(QObject):
         proc.finished.connect(self._ended)
         self._proc = proc
         self._ready = self._busy = False
-        self._buf = ""
+        self._buf = b""
         proc.start(argv[0], argv[1:])
 
     def _height(self) -> int:
@@ -389,11 +389,12 @@ class SyncSession(QObject):
     def _read(self) -> None:
         if self._proc is None:
             return
-        self._buf += bytes(self._proc.readAllStandardOutput()).decode(
-            "utf-8", "replace")
-        *lines, self._buf = self._buf.split("\n")
-        for line in lines:
-            if line.startswith("FORMO · 方墨 ready"):
+        # A QProcess read can split a UTF-8 prefix or output path.
+        self._buf += bytes(self._proc.readAllStandardOutput())
+        *lines, self._buf = self._buf.split(b"\n")
+        for raw in lines:
+            line = raw.decode("utf-8", "replace").rstrip("\r")
+            if line == "FORMO · 方墨 ready":
                 self._ready = True
                 self.state.emit(tr("In sync — stop moving to update"))
             elif line.startswith("FORMO · 方墨 done "):

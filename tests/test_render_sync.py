@@ -6,11 +6,16 @@ el render»): one Blender kept open with the scene, a camera per request,
 face-me figures turned in Blender instead of exporting again."""
 from __future__ import annotations
 
+import io
 import json
+import runpy
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
+from threading import Timer
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtGui import QColor, QImage, QMatrix4x4, QVector3D as V
@@ -101,6 +106,36 @@ def test_a_sync_request_is_one_line_with_the_camera_and_a_draft_quality():
     assert req["camera"] == rb.camera_dict(cam)
     assert req["samples"] == rb.SYNC_SAMPLES["cycles"]
     assert (req["width"], req["height"]) == (960, 540)
+
+
+def test_sync_reads_blender_messages_split_inside_utf8(monkeypatch, capsys):
+    from plugins.render_blender import SyncSession
+
+    renders = []
+    render = SimpleNamespace(render=lambda write_still: renders.append(write_still))
+    monkeypatch.setitem(sys.modules, "bpy", SimpleNamespace(ops=SimpleNamespace(render=render)))
+    monkeypatch.setitem(sys.modules, "mathutils",
+                        SimpleNamespace(Matrix=object, Vector=object))
+    serve = runpy.run_path(str(rb.render_script()))["serve"]
+    for name in ("set_camera", "face_figures", "set_samples"):
+        monkeypatch.setitem(serve.__globals__, name, lambda *args: None)
+    output = Path("drafts") / "图 1.png"
+    request = rb.sync_request(OrbitCamera(), output, 160, 90)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(request + '{"quit": true}\n' + request))
+    serve(SimpleNamespace(render=SimpleNamespace()), [])
+    assert renders == [True]
+    stream = capsys.readouterr().out.encode("utf-8")
+    session = SyncSession(None)
+    images = []
+    session.image.connect(images.append)
+    session._busy = True
+    chunks = iter(bytes([byte]) for byte in stream)
+    session._proc = SimpleNamespace(readAllStandardOutput=chunks.__next__)
+    for _ in stream:
+        session._read()
+    assert session._ready
+    assert not session._busy
+    assert images == [output]
 
 
 def test_the_camera_key_changes_with_the_camera_only():
@@ -213,7 +248,7 @@ def test_a_serving_blender_renders_each_camera_and_quits(tmp_path):
                        serve=True)
     proc = subprocess.Popen(rb.command(rb.find_blender(), job),
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            text=True, env=rb.clean_env())
+                            encoding="utf-8", errors="replace", env=rb.clean_env())
     seen = []
 
     def until(tag):
@@ -223,15 +258,26 @@ def test_a_serving_blender_renders_each_camera_and_quits(tmp_path):
                 return line
         raise AssertionError("".join(seen[-30:]))
 
-    until("ready")
-    assert any(line.startswith("FORMO · 方墨 figures 1") for line in seen)
-    for i, yaw in enumerate((-1.0, 1.2)):
-        cam.yaw = yaw
-        proc.stdin.write(rb.sync_request(cam, tmp_path / f"s{i}.png",
-                                         160, 90))
+    # A broken ready/done handshake otherwise leaves both ends reading.
+    deadline = Timer(300, proc.kill)
+    deadline.start()
+    try:
+        until("ready")
+        assert any(line.startswith("FORMO · 方墨 figures 1") for line in seen)
+        for i, yaw in enumerate((-1.0, 1.2)):
+            cam.yaw = yaw
+            proc.stdin.write(rb.sync_request(cam, tmp_path / f"s{i}.png",
+                                             160, 90))
+            proc.stdin.flush()
+            until("done")
+            assert (tmp_path / f"s{i}.png").is_file()
+        proc.stdin.write('{"quit": true}\n')
         proc.stdin.flush()
-        until("done")
-        assert (tmp_path / f"s{i}.png").is_file()
-    proc.stdin.write('{"quit": true}\n')
-    proc.stdin.flush()
-    assert proc.wait(60) == 0
+        assert proc.wait(60) == 0
+    finally:
+        deadline.cancel()
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=10)
+        proc.stdin.close()
+        proc.stdout.close()

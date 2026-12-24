@@ -184,7 +184,7 @@ def test_a_night_render_with_lights(tmp_path):
                                {"kind": "point", "pos": [3, 1, 1]}])
     found = rb.BlenderFound([shutil.which("blender")], "blender")
     run = subprocess.run(rb.command(found, job), capture_output=True,
-                         text=True, env=rb.clean_env(), timeout=600)
+                         encoding="utf-8", errors="replace", env=rb.clean_env(), timeout=600)
     assert run.returncode == 0, run.stdout[-2000:]
     assert "FORMO · 方墨 sky night" in run.stdout
     assert "FORMO · 方墨 lights 2" in run.stdout

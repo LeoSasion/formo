@@ -33,7 +33,7 @@ from mathutils import Matrix, Vector
 
 
 def say(*parts):
-    print("FORMO", *parts, flush=True)
+    print("FORMO · 方墨", *parts, flush=True)
 
 
 def load_job():
@@ -451,4 +451,6 @@ def serve(scene, figures):
         say("done", req["output"])
 
 
-main()
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    main()

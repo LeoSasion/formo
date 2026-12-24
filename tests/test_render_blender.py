@@ -158,7 +158,7 @@ def test_a_real_render_through_the_users_blender(tmp_path):
                        quality=0, width=160, height=90)
     found = rb.find_blender()
     run = subprocess.run(rb.command(found, job), capture_output=True,
-                         text=True, env=rb.clean_env(), timeout=600)
+                         encoding="utf-8", errors="replace", env=rb.clean_env(), timeout=600)
     assert run.returncode == 0, run.stdout[-2000:]
     assert "FORMO · 方墨 done" in run.stdout
     assert _png_size(tmp_path / "render.png") == (160, 90)
