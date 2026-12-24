@@ -1,0 +1,419 @@
+{
+  "igz_format": 1,
+  "app_version": "0.6.3.2",
+  "layout": "plain-json",
+  "scene": {
+    "edges": [],
+    "faces": [],
+    "ifc_namespace": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "groups": [
+      {
+        "proto": 0,
+        "xform": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "component": true,
+        "name": "Panel",
+        "uid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "proto": 0,
+        "xform": [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          6.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "component": true,
+        "name": "Peer",
+        "uid": "cccccccccccccccccccccccccccccccc"
+      }
+    ],
+    "protos": [
+      {
+        "edges": [
+          {
+            "a": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "b": [
+              4.0,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "a": [
+              4.0,
+              0.0,
+              0.0
+            ],
+            "b": [
+              4.0,
+              3.0,
+              0.0
+            ]
+          },
+          {
+            "a": [
+              4.0,
+              3.0,
+              0.0
+            ],
+            "b": [
+              0.0,
+              3.0,
+              0.0
+            ]
+          },
+          {
+            "a": [
+              0.0,
+              3.0,
+              0.0
+            ],
+            "b": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          }
+        ],
+        "faces": [
+          {
+            "vertices": [
+              [
+                0.0,
+                0.0,
+                0.0
+              ],
+              [
+                4.0,
+                0.0,
+                0.0
+              ],
+              [
+                4.0,
+                3.0,
+                0.0
+              ],
+              [
+                0.0,
+                3.0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      }
+    ],
+    "layers": [
+      {
+        "name": "Layer 0"
+      },
+      {
+        "name": "Roof"
+      }
+    ],
+    "saved_views": [
+      {
+        "name": "Plan",
+        "target": [
+          2.0,
+          0.0,
+          0.0
+        ],
+        "distance": 20.0,
+        "yaw": -0.1234567890123456,
+        "pitch": 0.5235987755982988,
+        "parallel": true,
+        "lens": {
+          "shift_x": 0.125,
+          "roll_deg": 5.123456789,
+          "composition_guide": "thirds"
+        },
+        "hidden_layers": [
+          "Roof"
+        ],
+        "style": {
+          "name": "Default",
+          "face_mode": "textures",
+          "edges": true,
+          "profiles": true,
+          "back_edges": false,
+          "edge_color": [
+            0.13,
+            0.17,
+            0.23
+          ],
+          "front_color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "back_color": null,
+          "background": [
+            0.9,
+            0.91,
+            0.92
+          ],
+          "sky": true,
+          "sky_color": [
+            0.925,
+            0.935,
+            0.945
+          ],
+          "ground_color": [
+            0.815,
+            0.82,
+            0.815
+          ],
+          "section_fill": true,
+          "section_fill_color": [
+            0.35,
+            0.37,
+            0.41
+          ],
+          "ambient_occlusion": false,
+          "ao_distance": 0.5,
+          "ao_intensity": 1.0,
+          "fog_enabled": false,
+          "fog_distance": 10.0,
+          "fog_thickness": 10.0,
+          "fog_color": [
+            0.74,
+            0.76,
+            0.78
+          ],
+          "fog_use_background": false
+        },
+        "section": {
+          "active": null,
+          "planes_shown": true,
+          "cuts_shown": true
+        },
+        "georef": {
+          "map": false,
+          "terrain": false,
+          "survey": false
+        },
+        "shadows": {
+          "enabled": false,
+          "month": 3,
+          "day": 21,
+          "hour": 12,
+          "minute": 0,
+          "darkness": 0.55
+        },
+        "hidden_objects": [
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "hidden_shown": {
+          "objects": false,
+          "geometry": false
+        },
+        "folder": "Upper"
+      },
+      {
+        "name": "Street",
+        "target": [
+          2.0,
+          0.0,
+          0.0
+        ],
+        "distance": 20.0,
+        "yaw": 1.321,
+        "pitch": 0.5235987755982988,
+        "two_point": true,
+        "lens": {
+          "shift_x": 0.125,
+          "roll_deg": 5.123456789,
+          "composition_guide": "thirds"
+        },
+        "style": {
+          "name": "Default",
+          "face_mode": "monochrome",
+          "edges": true,
+          "profiles": true,
+          "back_edges": false,
+          "edge_color": [
+            0.13,
+            0.17,
+            0.23
+          ],
+          "front_color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "back_color": null,
+          "background": [
+            0.9,
+            0.91,
+            0.92
+          ],
+          "sky": true,
+          "sky_color": [
+            0.925,
+            0.935,
+            0.945
+          ],
+          "ground_color": [
+            0.815,
+            0.82,
+            0.815
+          ],
+          "section_fill": true,
+          "section_fill_color": [
+            0.35,
+            0.37,
+            0.41
+          ],
+          "ambient_occlusion": false,
+          "ao_distance": 0.5,
+          "ao_intensity": 1.0,
+          "fog_enabled": false,
+          "fog_distance": 10.0,
+          "fog_thickness": 10.0,
+          "fog_color": [
+            0.74,
+            0.76,
+            0.78
+          ],
+          "fog_use_background": false,
+          "profile_width": 3
+        },
+        "section": {
+          "active": null,
+          "planes_shown": true,
+          "cuts_shown": true
+        },
+        "georef": {
+          "map": false,
+          "terrain": false,
+          "survey": false
+        },
+        "shadows": {
+          "enabled": false,
+          "month": 3,
+          "day": 21,
+          "hour": 12,
+          "minute": 0,
+          "darkness": 0.55
+        },
+        "hidden_objects": [],
+        "hidden_shown": {
+          "objects": false,
+          "geometry": false
+        }
+      }
+    ],
+    "scene_folders": [
+      "Exterior",
+      "Upper",
+      "Empty"
+    ],
+    "scene_folder_parents": {
+      "Upper": "Exterior"
+    },
+    "dimension_style": {
+      "decimals": 2,
+      "units": "m",
+      "font_size": 9,
+      "color": [
+        45,
+        55,
+        75
+      ],
+      "norma": "iso",
+      "base_step_mm": 8.0,
+      "ends": "arrow",
+      "show_unit": true
+    },
+    "display_style": {
+      "name": "Default",
+      "face_mode": "monochrome",
+      "edges": true,
+      "profiles": true,
+      "back_edges": false,
+      "edge_color": [
+        0.13,
+        0.17,
+        0.23
+      ],
+      "front_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "back_color": null,
+      "background": [
+        0.9,
+        0.91,
+        0.92
+      ],
+      "sky": true,
+      "sky_color": [
+        0.925,
+        0.935,
+        0.945
+      ],
+      "ground_color": [
+        0.815,
+        0.82,
+        0.815
+      ],
+      "section_fill": true,
+      "section_fill_color": [
+        0.35,
+        0.37,
+        0.41
+      ],
+      "ambient_occlusion": false,
+      "ao_distance": 0.5,
+      "ao_intensity": 1.0,
+      "fog_enabled": false,
+      "fog_distance": 10.0,
+      "fog_thickness": 10.0,
+      "fog_color": [
+        0.74,
+        0.76,
+        0.78
+      ],
+      "fog_use_background": false,
+      "profile_width": 3
+    },
+    "scene_animation": {
+      "transition": 0.375
+    }
+  }
+}

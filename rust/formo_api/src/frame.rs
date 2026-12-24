@@ -17,7 +17,7 @@ pub struct WorkPlane {
     pub x_hint: Option<[f64; 3]>,
 }
 
-/// Orthonormal direction rows. A negative determinant includes a reflection.
+/// Orthogonal basis, stored by rows. Placement columns may include scale. A negative determinant includes a reflection.
 /// Translation is separate and is always expressed in metres.
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema)]
 #[serde(transparent)]
@@ -47,6 +47,30 @@ impl Frame {
 
     pub fn transposed(self) -> Self {
         Self(std::array::from_fn(|j| self.0.map(|r| r[j])))
+    }
+
+    /// World direction and travel for one metre along a local unit axis.
+    pub fn axis_travel(self, local: [f64; 3]) -> ([f64; 3], f64) {
+        let world = self.apply(local);
+        let length = world[0].hypot(world[1]).hypot(world[2]);
+        if (length - 1.).abs() <= 128. * f64::EPSILON || length == 0. {
+            (world, 1.)
+        } else {
+            (world.map(|v| v / length), length)
+        }
+    }
+
+    /// Invert an orthogonal basis, including non-uniform placement scale.
+    /// Keep historical rigid transforms bit-for-bit within unit roundoff.
+    pub fn inverse_axes(self) -> Self {
+        let mut inverse = self.transposed();
+        for axis in &mut inverse.0 {
+            let norm = axis.iter().map(|v| v * v).sum::<f64>();
+            if (norm - 1.).abs() > 128. * f64::EPSILON {
+                *axis = axis.map(|v| v / norm);
+            }
+        }
+        inverse
     }
 
     // A cache key must distinguish nearby directions and agree on ±0.

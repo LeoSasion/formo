@@ -51,6 +51,8 @@ pub(crate) struct LengthFormat {
     symbol: String,
     decimal: String,
     denominator: Option<u8>,
+    #[serde(skip)]
+    angle: Option<AngleFormat>,
 }
 
 impl Default for LengthFormat {
@@ -62,11 +64,47 @@ impl Default for LengthFormat {
             symbol: "m".into(),
             decimal: ".".into(),
             denominator: None,
+            angle: None,
         }
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct AngleFormat {
+    per_degree: f64,
+    suffix: &'static str,
+    digits: u8,
+}
+
 impl LengthFormat {
+    pub(crate) fn angle(&self, degrees: f64) -> String {
+        if !degrees.is_finite() {
+            return "—".into();
+        }
+        let fmt = self.angle.unwrap_or(AngleFormat {
+            per_degree: 1.,
+            suffix: "°",
+            digits: 1,
+        });
+        let number = decimal_length(degrees * fmt.per_degree, usize::from(fmt.digits))
+            .replace('.', &self.decimal);
+        format!("{number}{}", fmt.suffix)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn for_cut_list(&self) -> Self {
+        let mut fmt = self.clone();
+        let digits = match self.code.as_str() {
+            "mm" => 0,
+            "cm" => 1,
+            "in" | "ft-in" => 2,
+            _ => 3,
+        };
+        fmt.precision = fmt.precision.max(digits);
+        fmt.denominator = fmt.denominator.map(|d| d.max(32));
+        fmt
+    }
+
     pub(crate) fn format(&self, metres: f64) -> String {
         let value = metres / self.factor;
         if !value.is_finite() {
@@ -174,6 +212,97 @@ pub(crate) struct UnitsSnapshot {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+impl Settings {
+    fn from_native(units: Option<&formo_api::DocumentUnits>) -> Self {
+        let Some(u) = units else {
+            return Self::default();
+        };
+        Self {
+            length: u.length.clone(),
+            precision: u.precision.min(6),
+            area: u.area.as_deref().unwrap_or("auto").into(),
+            area_precision: u.area_precision,
+            volume: u.volume.as_deref().unwrap_or("auto").into(),
+            volume_precision: u.volume_precision.unwrap_or(3).min(6),
+            angle: u.angle.as_deref().unwrap_or("deg").into(),
+            angle_precision: u.angle_precision.unwrap_or(1).min(6),
+            decimal: u.decimal.as_deref().unwrap_or(".").into(),
+        }
+    }
+
+    fn native(&self) -> formo_api::DocumentUnits {
+        formo_api::DocumentUnits {
+            length: self.length.clone(),
+            precision: self.precision,
+            area: (self.area != "auto").then(|| self.area.clone()),
+            area_precision: self.area_precision,
+            volume: (self.volume != "auto").then(|| self.volume.clone()),
+            volume_precision: (self.volume_precision != 3).then_some(self.volume_precision),
+            angle: (self.angle != "deg").then(|| self.angle.clone()),
+            angle_precision: (self.angle_precision != 1).then_some(self.angle_precision),
+            decimal: (self.decimal != ".").then(|| self.decimal.clone()),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Catalog {
+    fn native() -> Self {
+        use formo_api::DocumentUnits as U;
+        let list = |codes: &[&str]| codes.iter().map(|c| c.to_string()).collect();
+        Self {
+            length: list(U::LENGTHS),
+            area: list(U::AREAS),
+            volume: list(U::VOLUMES),
+            angle: list(U::ANGLES),
+            fractions: list(&FRACTIONS),
+            symbols: [
+                ("m", "m"),
+                ("cm", "cm"),
+                ("mm", "mm"),
+                ("ft", "′"),
+                ("in", "″"),
+                ("deg", "°"),
+                ("rad", "rad"),
+                ("grad", "grad"),
+            ]
+            .into_iter()
+            .chain(U::AREAS.iter().map(|&code| (code, area_unit(code).1)))
+            .chain(U::VOLUMES.iter().map(|&code| (code, volume_unit(code).1)))
+            .map(|(k, v)| (k.into(), v.into()))
+            .collect(),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn volume_unit(code: &str) -> (f64, &'static str) {
+    match code {
+        "cm3" => (1e-6, "cm³"),
+        "l" => (1e-3, "L"),
+        "in3" => (formo_api::Unit::In.metres().powi(3), "in³"),
+        "ft3" => (formo_api::Unit::Ft.metres().powi(3), "ft³"),
+        "yd3" => (0.9144_f64.powi(3), "yd³"),
+        "gal" => (3.785411784e-3, "gal"),
+        _ => (1., "m³"),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn area_unit(code: &str) -> (f64, &'static str) {
+    match code {
+        "mm2" => (1e-6, "mm²"),
+        "cm2" => (1e-4, "cm²"),
+        "ha" => (1e4, "ha"),
+        "ft2" => (formo_api::Unit::Ft.metres().powi(2), "ft²"),
+        "in2" => (formo_api::Unit::In.metres().powi(2), "in²"),
+        "yd2" => (0.9144_f64.powi(2), "yd²"),
+        "acre" => (4046.8564224, "acre"),
+        _ => (1., "m²"),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl LengthFormat {
     fn native(code: &str, precision: u8, decimal: &str, show_unit: bool) -> Result<Self, String> {
         use formo_api::Unit;
@@ -191,44 +320,100 @@ impl LengthFormat {
             code: code.into(),
             precision: precision.min(6),
             factor: unit.metres(),
-            symbol: if show_unit { symbol.into() } else { String::new() },
+            symbol: if show_unit {
+                symbol.into()
+            } else {
+                String::new()
+            },
             decimal: decimal.into(),
-            denominator: code.ends_with("-frac").then(|| [1, 4, 16, 32, 64][usize::from(precision.min(4))]),
+            angle: None,
+            denominator: code
+                .ends_with("-frac")
+                .then(|| [1, 4, 16, 32, 64][usize::from(precision.min(4))]),
         })
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl UnitsSnapshot {
-    pub(crate) fn from_native(units: Option<&formo_core::model::display::Units>) -> Result<Self, String> {
-        let mut settings = Settings::default();
-        if let Some(u) = units {
-            settings.length.clone_from(&u.length);
-            settings.precision = u.precision.min(6);
-            settings.decimal = u.decimal.as_deref().unwrap_or(".").into();
-            settings.angle = u.angle.as_deref().unwrap_or("deg").into();
-            settings.angle_precision = u.angle_precision.unwrap_or(1).min(6);
-        }
-        let length = LengthFormat::native(&settings.length, settings.precision, &settings.decimal, true)?;
-        let (angle, suffix) = match settings.angle.as_str() {
-            "deg" => (45., "°"),
-            "grad" => (50., " grad"),
-            "rad" => (std::f64::consts::FRAC_PI_4, " rad"),
+    pub(crate) fn from_native(
+        units: Option<&formo_core::model::display::Units>,
+    ) -> Result<Self, String> {
+        let settings = Settings::from_native(units);
+        let mut length = LengthFormat::native(
+            &settings.length,
+            settings.precision,
+            &settings.decimal,
+            true,
+        )?;
+        let (per_degree, suffix) = match settings.angle.as_str() {
+            "deg" => (1., "°"),
+            "grad" => (10. / 9., " grad"),
+            "rad" => (std::f64::consts::PI / 180., " rad"),
             _ => return Err("独立版尚不支持此文件的角度单位。".into()),
         };
         if !matches!(settings.decimal.as_str(), "." | ",") {
             return Err("独立版尚不支持此文件的小数分隔符。".into());
         }
-        let angle_hint = format!("{:.*}{suffix}", usize::from(settings.angle_precision), angle)
-            .replace('.', &settings.decimal);
-        Ok(Self { settings, length, angle_hint })
+        length.angle = Some(AngleFormat {
+            per_degree,
+            suffix,
+            digits: settings.angle_precision,
+        });
+        let angle_hint = length.angle(45.);
+        Ok(Self {
+            settings,
+            length,
+            angle_hint,
+        })
     }
 
-    pub(crate) fn dimension_format(&self, style: Option<&formo_core::model::display::DimensionStyle>) -> Result<LengthFormat, String> {
+    pub(super) fn label_area(&self, metres2: f64) -> String {
+        let settings = &self.settings;
+        let code = match settings.area.as_str() {
+            "auto" => match settings.length.as_str() {
+                "mm" => "mm2",
+                "cm" => "cm2",
+                "m" => "m2",
+                s if s.starts_with("ft") => "ft2",
+                _ => "in2",
+            },
+            code => code,
+        };
+        let (unit, symbol) = area_unit(code);
+        let precision = settings.area_precision.unwrap_or(settings.precision).min(6);
+        let value =
+            decimal_length(metres2 / unit, precision as usize).replace('.', &settings.decimal);
+        format!("{value} {symbol}")
+    }
+
+    pub(crate) fn dimension_format(
+        &self,
+        style: Option<&formo_core::model::display::DimensionStyle>,
+    ) -> Result<LengthFormat, String> {
         match style {
             None => Ok(self.length.clone()),
-            Some(s) => LengthFormat::native(&s.units, s.decimals, &self.settings.decimal, s.show_unit),
+            Some(s) => {
+                LengthFormat::native(&s.units, s.decimals, &self.settings.decimal, s.show_unit)
+            }
         }
+    }
+
+    fn label_volume(&self, metres3: f64) -> String {
+        let settings = &self.settings;
+        let code = match settings.volume.as_str() {
+            "auto" => match settings.length.as_str() {
+                "mm" | "cm" => "cm3",
+                s if s.starts_with("ft") => "ft3",
+                s if s.starts_with("in") => "in3",
+                _ => "m3",
+            },
+            code => code,
+        };
+        let (unit, symbol) = volume_unit(code);
+        let value = decimal_length(metres3 / unit, settings.volume_precision as usize)
+            .replace('.', &settings.decimal);
+        format!("{value} {symbol}")
     }
 
     /// A tool hint is also an instruction the user can type back. A
@@ -263,20 +448,108 @@ impl UnitsSnapshot {
         None
     }
 
+    // Preserve the exact digits and spelling. Only bare numbers need
+    // the document unit, including when annotation suffixes are hidden.
+    pub(super) fn typed_text(&self, kind: &str, text: &str) -> String {
+        let text = text.trim();
+        if text.starts_with('=')
+            && let Some(result) = self.calculated_text(kind, &[self.parse_native(kind, text)])
+        {
+            return result;
+        }
+        if text
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_whitespace() || ".+-,;，；".contains(c))
+        {
+            if kind == "angle"
+                && let Some(angle) = self.length.angle
+            {
+                return format!("{text}{}", angle.suffix);
+            }
+            if kind == "length" {
+                let suffix = &self.length.symbol;
+                let gap = if matches!(suffix.as_str(), "'" | "\"") {
+                    ""
+                } else {
+                    " "
+                };
+                return format!("{text}{gap}{suffix}");
+            }
+        }
+        text.to_owned()
+    }
+
+    pub(crate) fn decimal_comma(&self) -> bool {
+        self.settings.decimal == ","
+    }
+
+    fn calculated_text(&self, kind: &str, values: &[Option<f64>]) -> Option<String> {
+        values
+            .iter()
+            .map(|v| {
+                let n = (*v)?;
+                Some(if kind == "angle" {
+                    self.length.angle(n.to_degrees())
+                } else {
+                    self.length.format(n)
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|parts| parts.join(";"))
+    }
+
     pub(crate) fn parse_native(&self, kind: &str, text: &str) -> Option<f64> {
+        self.checked_measurement(kind, text).ok()
+    }
+
+    pub(super) fn scale_entry(&self, text: &str) -> Option<crate::native::calculation::Value> {
+        crate::native::calculation::scale(text, self.length.factor, self.decimal_comma()).ok()
+    }
+
+    pub(crate) fn scale_readout(&self, text: &str) -> Option<String> {
+        text.split([';', '；', 'x', 'X', '×'])
+            .map(|field| {
+                let v = self.scale_entry(&calculation_field(text, field))?;
+                Some(if v.measured {
+                    self.length.format(v.number)
+                } else {
+                    v.number.to_string().replace('.', &self.settings.decimal)
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|values| values.join(";"))
+    }
+
+    fn checked_measurement(
+        &self,
+        kind: &str,
+        text: &str,
+    ) -> Result<f64, crate::native::calculation::Issue> {
+        let invalid = ("Check the measurement unit.", "请检查测量单位。");
         let bare = match kind {
             "length" => self.length.factor,
             "angle" => match self.settings.angle.as_str() {
                 "rad" => 1.,
                 "deg" => std::f64::consts::PI / 180.,
                 "grad" => std::f64::consts::PI / 200.,
-                _ => return None,
+                _ => return Err(invalid),
             },
-            _ => return None,
+            _ => return Err(invalid),
         };
-        crate::native::measurement(kind, text, bare, self.settings.decimal == ",")
+        crate::native::calculation::parse(kind, text, bare, self.decimal_comma()).map(|v| v.number)
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn calculation_field<'a>(original: &str, field: &'a str) -> std::borrow::Cow<'a, str> {
+    if original.trim_start().starts_with('=') && !field.trim_start().starts_with('=') {
+        format!("={field}").into()
+    } else {
+        field.into()
+    }
+}
+
+pub(super) const FRACTIONS: [&str; 5] = ["1\"", "1/4\"", "1/16\"", "1/32\"", "1/64\""];
 
 #[derive(Deserialize)]
 struct Catalog {
@@ -323,6 +596,7 @@ enum Reply {
         String,
         Vec<String>,
         super::Tool,
+        Option<String>,
         Result<Values, String>,
     ),
 }
@@ -406,9 +680,9 @@ impl Workbench {
         if self.busy || self.units_modal() {
             return;
         }
-        let Some(url) = self.session_url("unit-defaults") else {
+        if self.session.is_none() {
             return;
-        };
+        }
         let focus = self
             .selected
             .last()
@@ -430,6 +704,18 @@ impl Workbench {
             area,
             error: None,
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(host) = self.native.as_ref() {
+            dialog.defaults = Settings::from_native(host.new_document_units().as_ref());
+            dialog.original_defaults = dialog.defaults.clone();
+            dialog.catalog = Some(Catalog::native());
+            self.refresh_unit_preview(ctx, &mut dialog);
+            self.units.dialog = Some(dialog);
+            return;
+        }
+        let Some(url) = self.session_url("unit-defaults") else {
+            return;
+        };
         self.refresh_unit_preview(ctx, &mut dialog);
         self.units.dialog = Some(dialog);
         self.units
@@ -439,13 +725,28 @@ impl Workbench {
     }
 
     fn refresh_unit_preview(&self, ctx: &Context, dialog: &mut Dialog) {
-        let Some(url) = self.session_url("unit-preview") else {
-            return;
-        };
         let settings = if dialog.new_documents {
             &dialog.defaults
         } else {
             &dialog.current
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            let wire = settings.native();
+            dialog.preview = match UnitsSnapshot::from_native(Some(&wire)) {
+                Ok(units) => format!(
+                    "{}  ·  {}\n1 m³ = {}  ·  45° = {}",
+                    units.length.format(dialog.length.unwrap_or(1.)),
+                    units.label_area(dialog.area.unwrap_or(1.)),
+                    units.label_volume(1.),
+                    units.angle_hint
+                ),
+                Err(message) => message,
+            };
+            return;
+        }
+        let Some(url) = self.session_url("unit-preview") else {
+            return;
         };
         let options = json!({"settings":settings, "length":dialog.length, "area":dialog.area});
         let number = dialog.number;
@@ -469,7 +770,14 @@ impl Workbench {
         if self.is_native() {
             if !self.busy && self.session.is_some() {
                 let parsed = values.iter().map(|text| {
-                    let v = self.units.document.parse_native(kind, text);
+                    let field = calculation_field(&original, text);
+                    let v = match self.units.document.checked_measurement(kind, &field) {
+                        Ok(value) => Some(value),
+                        Err((en, zh)) if field.trim_start().starts_with('=') => {
+                            return Err(self.t(en, zh).to_owned());
+                        }
+                        Err(_) => None,
+                    };
                     if kind == "length" && matches!(target, ValueTarget::Tool | ValueTarget::MoveFields)
                         && v.is_some_and(|x| !formo_core::model::display::placement_fits(0., x))
                     {
@@ -479,8 +787,20 @@ impl Workbench {
                     Ok(v.filter(|&x| (x as f32).is_finite()))
                 }).collect::<Result<_, _>>().map(|values| Values { values });
                 self.begin();
+                let shown = if !matches!(target, ValueTarget::Tool) {
+                    None
+                } else if original.trim_start().starts_with('=') {
+                    parsed.as_ref().ok().and_then(|v| self.units.document.calculated_text(kind, &v.values))
+                } else {
+                    Some(self.units.document.typed_text(kind, &original))
+                };
                 let _ = self.units.replies.0.send(Reply::Values(
-                    target, original, self.selected.clone(), self.tool, parsed,
+                    target,
+                    original,
+                    self.selected.clone(),
+                    self.tool,
+                    shown,
+                    parsed,
                 ));
                 ctx.request_repaint();
             }
@@ -495,7 +815,7 @@ impl Workbench {
         self.begin();
         self.units
             .request(ctx, api::json_request(url, options), move |result| {
-                Reply::Values(target, original, selected, tool, result)
+                Reply::Values(target, original, selected, tool, None, result)
             });
     }
 
@@ -540,7 +860,7 @@ impl Workbench {
                         }
                     }
                 }
-                Reply::Values(target, original, selected, tool, result) => {
+                Reply::Values(target, original, selected, tool, shown, result) => {
                     self.busy = false;
                     #[cfg(not(target_arch = "wasm32"))]
                     if let ValueTarget::WalkHeight(slot) = target {
@@ -562,7 +882,31 @@ impl Workbench {
                         result.map(|values| values.values.into_iter().collect::<Option<Vec<_>>>());
                     let applied = match (&target, result.as_ref()) {
                         (ValueTarget::Tool, Ok(Some(values))) => {
-                            self.finish_tool_value(ctx, &original, values)
+                            let request = self.modeling.current_request();
+                            let field = self.arc_value_label(&original)
+                                .or_else(|| self.value_label().map(|(label, _)| label));
+                            let ok = self.finish_tool_value(ctx, &original, values);
+                            if ok
+                                && let Some(label) = field
+                                && let Some(text) = shown
+                            {
+                                self.remember_value(request, label, text);
+                            }
+                            ok
+                        }
+                        (ValueTarget::MoveFields, _) if !self.can_apply_move_fields() => {
+                            self.error = Some(self.hidden_motion_hint().unwrap_or_else(|| self.t(
+                                "Select editable geometry to move.",
+                                "请选择可编辑的几何进行移动。",
+                            )).into());
+                            continue;
+                        }
+                        (ValueTarget::MoveFields, Ok(Some(values))) if self.local_selection() => {
+                            matches!(
+                                self.gesture,
+                                Gesture::MoveLinked { .. } | Gesture::MoveGuide { .. }
+                            ) && values.len() == 3
+                                && self.finish_tool_value(ctx, &original, values)
                         }
                         (ValueTarget::MoveFields, Ok(Some(values))) => {
                             if let [x, y, z] = values.as_slice() {
@@ -650,12 +994,15 @@ impl Workbench {
             chrome::dialog_footer(ui, |ui| {
                 let changed = dialog.current != self.units.document.settings
                     || dialog.defaults != dialog.original_defaults;
-                apply |= ui
-                    .add_enabled(
-                        !self.busy && changed && dialog.catalog.is_some(),
-                        chrome::dialog_primary(self.t("Apply", "应用")),
-                    )
-                    .clicked();
+                let button = ui.add_enabled(
+                    !self.busy && changed && dialog.catalog.is_some(),
+                    chrome::dialog_primary(self.t("Apply", "应用")),
+                );
+                #[cfg(feature = "qa-benchmark")]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::new("qa-units-apply"), button.rect.center())
+                });
+                apply |= button.clicked();
                 cancel |= ui
                     .add_enabled(
                         !self.busy,
@@ -670,6 +1017,25 @@ impl Workbench {
         if apply {
             let document =
                 (dialog.current != self.units.document.settings).then(|| dialog.current.clone());
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.is_native() {
+                if dialog.defaults != dialog.original_defaults {
+                    let defaults =
+                        (dialog.defaults != Settings::default()).then(|| dialog.defaults.native());
+                    if let Err(error) = self.save_unit_defaults(defaults) {
+                        dialog.error = Some(format!(
+                            "{} {error}",
+                            self.t("Could not save unit defaults.", "无法保存新文档默认单位。")
+                        ));
+                        self.units.dialog = Some(dialog);
+                        return;
+                    }
+                }
+                if let Some(settings) = document {
+                    self.edit(ctx, json!({"op":"units_set","settings":settings.native()}));
+                }
+                return;
+            }
             if dialog.defaults != dialog.original_defaults {
                 if let Some(url) = self.session_url("unit-defaults") {
                     self.begin();
@@ -827,7 +1193,7 @@ impl Workbench {
                         });
                     ui.end_row();
                 });
-            if dialog.length.is_some() || dialog.area.is_some() {
+            if self.is_native() || dialog.length.is_some() || dialog.area.is_some() {
                 ui.add_space(9.0);
                 ui.separator();
                 ui.add_space(4.0);
@@ -885,7 +1251,7 @@ impl Workbench {
                 .get(code)
                 .map_or_else(|| title.to_owned(), |symbol| format!("{title} ({symbol})"))
         };
-        chrome::combo_box(("unit", id))
+        let _combo = chrome::combo_box(("unit", id))
             .width(width)
             .truncate()
             .selected_text(name(value))
@@ -894,9 +1260,27 @@ impl Workbench {
                     chrome::combo_option(ui, value, "auto".into(), name("auto"));
                 }
                 for code in choices {
-                    chrome::combo_option(ui, value, code.clone(), name(code));
+                    let _option = chrome::combo_option(ui, value, code.clone(), name(code));
+                    #[cfg(feature = "qa-benchmark")]
+                    if id == "length" {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::new(format!("qa-units-{code}")),
+                                _option.rect.center(),
+                            )
+                        });
+                    }
                 }
             });
+        #[cfg(feature = "qa-benchmark")]
+        if id == "length" {
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::new("qa-units-length"),
+                    _combo.response.rect.center(),
+                )
+            });
+        }
     }
 }
 
@@ -925,7 +1309,11 @@ fn unit_tabs(ui: &mut Ui, labels: [&str; 2], defaults: &mut bool, width: f32) {
             egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, name)
         });
         if ui.layout().main_dir.is_horizontal() {
-            ui.painter().add(chrome::horizontal_control_background(&response, response.rect, selected));
+            ui.painter().add(chrome::horizontal_control_background(
+                &response,
+                response.rect,
+                selected,
+            ));
         } else {
             chrome::paint_control(ui, &response, response.rect, selected);
         }
@@ -934,6 +1322,12 @@ fn unit_tabs(ui: &mut Ui, labels: [&str; 2], defaults: &mut bool, width: f32) {
             text,
             INK,
         );
+        #[cfg(feature = "qa-benchmark")]
+        if is_default {
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(egui::Id::new("qa-units-defaults"), response.rect.center())
+            });
+        }
         if response.clicked() {
             *defaults = is_default;
         }
@@ -974,6 +1368,90 @@ fn precision_choice(
 mod tests {
     use super::*;
 
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn native_document_units_catalog_conversions_and_input() {
+        let catalog = Catalog::native();
+        for length in catalog.length {
+            let settings = Settings {
+                length,
+                decimal: ",".into(),
+                ..Settings::default()
+            };
+            let wire = settings.native();
+            assert!(wire.supported());
+            assert!(Settings::from_native(Some(&wire)) == settings);
+            let units = UnitsSnapshot::from_native(Some(&wire)).unwrap();
+            assert_eq!(units.parse_native("length", "125 mm"), Some(0.125));
+            assert_eq!(
+                units.parse_native("length", "2,5"),
+                Some(2.5 * units.length.factor)
+            );
+        }
+        for (volume, m3, want) in [
+            ("auto", 0.001, "1000,000 cm³"),
+            ("cm3", 0.000001, "1,000 cm³"),
+            ("m3", 1., "1,000 m³"),
+            ("l", 1., "1000,000 L"),
+            ("ft3", 0.028316846592, "1,000 ft³"),
+            ("in3", 0.000016387064, "1,000 in³"),
+            ("yd3", 0.764554857984, "1,000 yd³"),
+            ("gal", 0.003785411784, "1,000 gal"),
+        ] {
+            let wire = Settings {
+                volume: volume.into(),
+                length: "mm".into(),
+                decimal: ",".into(),
+                ..Settings::default()
+            }
+            .native();
+            assert!(wire.supported());
+            assert_eq!(
+                UnitsSnapshot::from_native(Some(&wire))
+                    .unwrap()
+                    .label_volume(m3),
+                want
+            );
+        }
+        for (angle, want) in [
+            ("deg", "90,000°"),
+            ("grad", "100,000 grad"),
+            ("rad", "1,571 rad"),
+        ] {
+            let wire = Settings {
+                angle: angle.into(),
+                decimal: ",".into(),
+                angle_precision: 3,
+                ..Settings::default()
+            }
+            .native();
+            let units = UnitsSnapshot::from_native(Some(&wire)).unwrap();
+            assert_eq!(units.length.angle(90.), want);
+            assert!(
+                (units.parse_native("angle", want).unwrap() - std::f64::consts::FRAC_PI_2).abs()
+                    < 0.0005
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn native_leader_area_uses_document_settings() {
+        for (length, area, m2, want) in [
+            ("mm", "auto", 0.000012, "12,0 mm²"),
+            ("ft-in-frac", "auto", 0.09290304, "1,0 ft²"),
+            ("cm", "ha", 15000., "1,5 ha"),
+            ("m", "acre", 4046.8564224, "1,0 acre"),
+        ] {
+            let wire=serde_json::from_value(serde_json::json!({"length":length,"precision":2,"area":area,"area_precision":1,"decimal":","})).unwrap();
+            assert_eq!(
+                UnitsSnapshot::from_native(Some(&wire))
+                    .unwrap()
+                    .label_area(m2),
+                want
+            );
+        }
+    }
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
     fn opening_through_hint_round_trips_at_coarse_display_precision() {
@@ -1080,6 +1558,7 @@ mod tests {
             precision: 1,
             decimal: ",".into(),
             denominator: None,
+            angle: None,
         };
         assert_eq!(format.format(1.2345), "123,5 cm");
         assert_eq!(format.format(-0.00001), "0,0 cm");
@@ -1091,6 +1570,7 @@ mod tests {
             precision: 2,
             decimal: ".".into(),
             denominator: Some(16),
+            angle: None,
         };
         assert_eq!(fraction.format(1.5 * 0.0254), "0'1 1/2\"");
         assert_eq!(fraction.format(11.99 * 0.0254), "1'0\"");

@@ -58,6 +58,8 @@ impl Pose {
 
 #[derive(Clone, Debug)]
 pub(super) struct Container {
+    pub text: Option<super::text3d::Record>,
+    pub terrain: Option<super::terrain::Display>,
     // Unlike a leaf's public prototype_id, this reference describes only
     // the mesh held directly by this container. It may be an empty mesh.
     pub source: Option<String>,
@@ -83,6 +85,9 @@ pub(super) fn uniform_series(rows: &[Creation]) -> Option<&formo_api::Object> {
                 && item.layer == first.layer
                 && item.rotation_z == first.rotation_z
                 && item.mirrored == first.mirrored
+                && item.instance_scale.is_none()
+                && item.scale_factors.is_none()
+                && item.drawing_axes.is_none()
                 && item.frame == first.frame
         })
         .then_some(first)
@@ -178,11 +183,41 @@ pub(super) fn walk(roots: &[Creation]) -> impl Iterator<Item = &Creation> + Clon
     })
 }
 
+/// Same pre-order as walk. Only visit trusted placement trees which
+/// already passed the depth and row limits at capture or construction.
+pub(super) fn visit_mut(
+    rows: &mut [Creation],
+    root: bool,
+    f: &mut impl FnMut(&mut Creation, bool) -> Result<()>,
+) -> Result<()> {
+    for row in rows {
+        f(row, root)?;
+        if let Some(tree) = &mut row.container {
+            visit_mut(&mut tree.children, false, f)?;
+        }
+    }
+    Ok(())
+}
+
+/// Local axes affect the drawing plane and inference only. Never replace
+/// a placement used for mesh queries, child transforms or dimensions.
+pub(super) fn drawing_frame(
+    world: &formo_api::Placement,
+    axes: &formo_api::Placement,
+) -> formo_api::Placement {
+    let basis = Orientation::from_rows(world.frame);
+    let local = Orientation::from_rows(axes.frame);
+    formo_api::Placement {
+        origin: world.transform_point(axes.origin),
+        frame: basis.after(local).rows(),
+    }
+}
+
 impl From<Pose> for formo_api::Placement {
     fn from(pose: Pose) -> Self {
         Self {
             origin: pose.origin,
-            frame: pose.orientation.rows(),
+            frame: pose.orientation.linear(),
         }
     }
 }
@@ -230,6 +265,9 @@ impl Node for &Creation {
             material: item.material.clone(),
             hidden: item.hidden,
             locked: item.locked,
+            scale_factors: item.scale_factors.clone(),
+            instance_scale: item.instance_scale.clone(),
+            drawing_axes: item.drawing_axes.clone(),
             local: local.into(),
             world: world.into(),
         })
@@ -346,11 +384,29 @@ pub(super) struct Embedded {
 
 pub(super) type Shared = std::collections::HashMap<String, Embedded>;
 
+/// A clip names a stable placement even if insertion changed the first
+/// embedded occurrence. Keep the verified alias only during planning.
+#[derive(Clone, Debug)]
+pub(super) struct CopyLink {
+    pub anchor: Embedded,
+    pub visible: Option<String>,
+    pub source: formo_api::Object,
+    pub mesh: super::Mesh,
+}
+
 /// New shared definitions keep a second immutable handle in the first
 /// embedded use so a later split never requires rewriting the subtree.
 #[derive(Clone, Debug)]
+pub(super) enum MountKind {
+    // Add a root handle for a definition which already exists in a group.
+    Expose(String),
+    // The first nested occurrence can have a root peer or live entirely in groups.
+    Create(Option<String>),
+}
+
+#[derive(Clone, Debug)]
 pub(super) struct Mount {
-    pub owner: String,
+    pub kind: MountKind,
     pub embedded: Embedded,
     pub mesh: super::Mesh,
 }

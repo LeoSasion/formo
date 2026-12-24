@@ -6,6 +6,36 @@ use crate::app::units::LengthFormat;
 use formo_core::model::display::Drawing;
 use std::collections::HashMap;
 
+// Match the stable name palette in core/layers.py. Layer order and visibility
+// may change without repainting unrelated geometry.
+pub(crate) fn layer_color(layer: &formo_api::Layer) -> [u8; 4] {
+    if let Some(color) = layer.color {
+        return color.rgba().map(|c| (c * 255.).round_ties_even() as u8);
+    }
+    let name = layer.name.as_str();
+    const PALETTE: [[f64; 3]; 12] = [
+        [0.86, 0.42, 0.36],
+        [0.36, 0.60, 0.84],
+        [0.52, 0.74, 0.40],
+        [0.92, 0.70, 0.30],
+        [0.62, 0.48, 0.80],
+        [0.34, 0.74, 0.72],
+        [0.88, 0.52, 0.70],
+        [0.66, 0.58, 0.44],
+        [0.56, 0.66, 0.30],
+        [0.46, 0.50, 0.70],
+        [0.84, 0.60, 0.48],
+        [0.40, 0.66, 0.56],
+    ];
+    let rgb = if name == formo_api::DEFAULT_LAYER {
+        [0.96, 0.95, 0.925]
+    } else {
+        PALETTE[crc32fast::hash(name.as_bytes()) as usize % PALETTE.len()]
+    };
+    let [r, g, b] = rgb.map(|v| (v * 255.).round_ties_even() as u8);
+    [r, g, b, 255]
+}
+
 const DEFAULT_FACE: [u8; 4] = [235, 235, 235, 255];
 
 #[derive(Clone, Default)]
@@ -26,7 +56,7 @@ struct Binding {
 struct Motion {
     line: super::SlidingLine,
     kind: super::BoundaryKind,
-    outward: super::Vec3,
+    direction: [f64; 3],
 }
 
 impl EdgeControls {
@@ -73,6 +103,7 @@ pub(crate) enum PartitionTarget {
 /// membership is resolved from the two snapped elements at commit time.
 #[derive(Debug)]
 pub(crate) struct CutPick {
+    pub owner: String,
     pub kind: formo_api::SnapFeature,
     pub visible: std::collections::BTreeSet<usize>,
     pub path: Vec<usize>,
@@ -92,6 +123,17 @@ fn touches(point: super::Vec3, t: &Triangle) -> bool {
 }
 
 impl super::Geometry {
+    // An in-place paste can share its support with the faded source.
+    // Compare the original planes, not rounded display depths.
+    pub(super) fn same_support(&self, a: &Triangle, b: &Triangle) -> bool {
+        let (Some([p, n]), Some([q, m])) = (self.pick_plane(a), self.pick_plane(b)) else {
+            return false;
+        };
+        let delta = glam::DVec3::from(p) - glam::DVec3::from(q);
+        let (n, m) = (glam::DVec3::from(n), glam::DVec3::from(m));
+        n.cross(m).length() <= 1e-12 && delta.dot(n).abs() <= 1e-12 && delta.dot(m).abs() <= 1e-12
+    }
+
     /// Ignore tessellation diagonals within the same face, never an entire
     /// object. Coincident faces on the same object can also be ambiguous.
     pub(super) fn covers(
@@ -113,6 +155,7 @@ impl super::Geometry {
                     }
                 },
                 |_| false,
+                |_, _| None,
             )
             .is_some_and(|(t, _)| t <= depth + 0.0001)
     }
@@ -135,6 +178,46 @@ impl super::Geometry {
         let controls = self.edge_controls.get(edge.object.as_ref()?)?;
         let binding = *controls.by_edge.get(&index)?;
         Some((index, &controls.moves[binding.motion], binding))
+    }
+
+    /// With no preselection a loose edge wins over a guide. A guide wins
+    /// over the face or group behind it. Use the press for drag gestures.
+    pub(super) fn move_pick(&self, cursor: super::CursorProjection) -> Option<super::BoundaryPick> {
+        use super::InferenceOptions;
+        if self.editable_sources.is_empty() && self.guides.is_empty() {
+            return None;
+        }
+        let hit = self.linked_hit(cursor, InferenceOptions::default());
+        let loose_edge = hit.as_ref().is_some_and(|h| {
+            h.edge.is_some()
+                && h.object
+                    .is_some_and(|id| self.editable_sources.contains_key(id))
+        });
+        if !loose_edge && let Some(guide) = self.guide_pick(cursor) {
+            return Some(guide);
+        }
+        self.editable_pick(cursor, hit?, false)
+    }
+
+    pub(super) fn guide_pick(
+        &self,
+        cursor: super::CursorProjection,
+    ) -> Option<super::BoundaryPick> {
+        use super::{BoundaryPick, ConstructionPoint, LinkedGrip, Vec3};
+        let pick = self.guide_at(cursor, None, false)?;
+        let index = pick.guide.native_index?;
+        let Some(id) = &pick.guide.id else {
+            return Some(BoundaryPick::Blocked);
+        };
+        let anchor = ConstructionPoint {
+            position: pick.point.to_array(),
+            normal: Vec3::Z.to_array(),
+        }
+        .into();
+        Some(BoundaryPick::Linked(
+            id.clone(),
+            LinkedGrip::guide(index, anchor),
+        ))
     }
 
     /// Select editable geometry, without promoting a guide or an inferred
@@ -192,10 +275,22 @@ impl super::Geometry {
         selected: &[String],
         hit: super::ConstructionHit<'_>,
     ) -> Option<super::BoundaryPick> {
+        self.pick_element(cursor, selected, hit, false)
+    }
+
+    pub(super) fn pick_element(
+        &self,
+        cursor: super::CursorProjection,
+        selected: &[String],
+        hit: super::ConstructionHit<'_>,
+        selecting: bool,
+    ) -> Option<super::BoundaryPick> {
         use super::{BoundaryPick, EdgePick, Inference, LinkedGrip, Vec3};
         use formo_api::{Element, ElementKind};
         let id = hit.object?;
-        if !selected.is_empty() && (selected.len() != 1 || selected[0] != id) {
+        // A previous single pick highlights its owner but does not lock the
+        // next Shift+M gesture to that mesh. Never reinterpret a multi-select.
+        if selected.len() > 1 {
             return None;
         }
         let source = self.pick_sources.get(*self.editable_sources.get(id)?)?;
@@ -259,8 +354,38 @@ impl super::Geometry {
                 None,
             )
         };
-        let outline = source.linked_outline(element, endpoint)?;
+        let outline = if selecting {
+            source.selection_outline(element, endpoint)?
+        } else {
+            source.linked_outline(element, endpoint)?
+        };
+        // A coincident exterior sheet cannot own an edge of the open
+        // group. Resolve both endpoints in the original frame. A nearer
+        // sheet, or an ambiguous edge within the scope, still blocks it.
+        let segment = hit.source.edge.map(|edge| self.pick_edge(edge));
         if self.covers(ray, depth, |t| {
+            // Healing a flat hole leaves loose lines on the restored face.
+            // They can be picked, without granting a deformation through it.
+            if selecting
+                && t.outside
+                && hit
+                    .source
+                    .face
+                    .is_some_and(|face| self.same_support(face, t))
+            {
+                return true;
+            }
+            let loose = selecting && outline.faces.is_empty() && t.object.as_deref() == Some(id);
+            if (t.outside || loose)
+                && let Some(ends) = segment
+                && let Some([origin, normal]) = self.pick_plane(t)
+            {
+                let n = glam::DVec3::from(normal);
+                let origin = glam::DVec3::from(origin);
+                if ends.iter().all(|p| (*p - origin).dot(n).abs() <= 1e-12) {
+                    return true;
+                }
+            }
             t.object.as_deref() == Some(id)
                 && t.source_face
                     .is_some_and(|f| outline.faces.binary_search(&usize::from(f)).is_ok())
@@ -275,7 +400,10 @@ impl super::Geometry {
         Some(BoundaryPick::Linked(
             id.to_owned(),
             LinkedGrip {
+                folds: outline.folds,
+                elements: outline.elements,
                 index: outline.element.index,
+                connected: false,
                 kind,
                 anchor,
                 segments: outline
@@ -329,13 +457,31 @@ impl super::Geometry {
             if let Some(line) = line {
                 line
             } else {
-                let ambiguous = hits.iter().any(|h| {
-                    h.endpoint
-                        && h.point == first.point
-                        && (blocked(h.edge)
-                            || (in_scope(h.edge) && self.movement(h.edge).is_some()))
-                });
-                return ambiguous.then_some(BoundaryPick::Blocked);
+                let mut divider = None;
+                for h in hits.iter().filter(|h| h.endpoint && h.point == first.point && in_scope(h.edge)) {
+                    if blocked(h.edge) {
+                        return Some(BoundaryPick::Blocked);
+                    }
+                    if let Some((_, motion, binding)) = self.movement(h.edge) {
+                        let key = (h.edge.object.as_ref()?, binding.motion);
+                        if !matches!(motion.kind, super::BoundaryKind::Divider)
+                            || divider.replace(key).is_some_and(|prior| prior != key)
+                        {
+                            return Some(BoundaryPick::Blocked);
+                        }
+                    }
+                }
+                // A single exposed divider end can be an unambiguous vertex.
+                // Keep opening controls and intersections of dividers blocked.
+                let (owner, _) = divider?;
+                if selected.is_empty()
+                    && let Some(BoundaryPick::Linked(id, grip)) = self.move_pick(cursor)
+                    && id == *owner && grip.kind == "vertex"
+                    && grip.anchor.display().position == first.point.to_array()
+                {
+                    return Some(BoundaryPick::Linked(id, grip));
+                }
+                return Some(BoundaryPick::Blocked);
             }
         } else {
             first
@@ -365,16 +511,18 @@ impl super::Geometry {
         }) {
             return Some(BoundaryPick::Blocked);
         }
+        let outward = super::Vec3::from_array(motion.direction.map(|x| x as f32)).normalize();
         Some(BoundaryPick::Edge(
             id.clone(),
             BoundaryGrip {
                 edge,
                 line: motion.line,
                 kind: motion.kind,
-                outward: motion.outward,
+                direction: motion.direction,
+                outward,
                 anchor: ConstructionPoint {
                     position: hit.point.to_array(),
-                    normal: motion.outward.to_array(),
+                    normal: outward.to_array(),
                 },
             },
         ))
@@ -597,6 +745,17 @@ impl super::Geometry {
         first: bool,
     ) -> PartitionTarget {
         use super::{Inference, Vec3};
+        if first && matches!(hit.inference, Some(Inference::Endpoint | Inference::Midpoint | Inference::Edge))
+            && let Some(edge) = hit.source.edge
+            && !edge.outside && !edge.decorative
+            && let Some((source, _)) = edge.pick_key.source(self)
+            && source.is_wire()
+            && hit.object.and_then(|id| self.editable_sources.get(id))
+                .and_then(|&i| self.pick_sources.get(i))
+                .is_some_and(|editable| std::ptr::eq(source, editable))
+        {
+            return PartitionTarget::Free;
+        }
         if first
             && (!matches!(hit.inference, Some(Inference::Face | Inference::FaceCenter))
                 || hit.object.is_none())
@@ -657,12 +816,23 @@ impl super::Geometry {
     /// Only run at the final click. The local face index screens visible
     /// candidates. Coverage of the same face can span many render triangles.
     /// Check all interior and seam contacts in the same camera frame.
-    fn stroke_faces(
+    pub(super) fn stroke_faces(
         &self,
         cursor: super::CursorProjection,
         id: &str,
         start: super::Vec3,
         end: super::Vec3,
+    ) -> Option<Vec<usize>> {
+        self.stroke_on_support(cursor, id, start, end, None)
+    }
+
+    pub(super) fn stroke_on_support(
+        &self,
+        cursor: super::CursorProjection,
+        id: &str,
+        start: super::Vec3,
+        end: super::Vec3,
+        original_faces: Option<&[usize]>,
     ) -> Option<Vec<usize>> {
         use super::Vec3;
         let distance = f64::from(start.distance(end));
@@ -684,47 +854,54 @@ impl super::Geometry {
             frame.near,
             frame.perspective,
         )?;
-        let mut spans = HashMap::new();
         let index = self
             .face_pick_index
             .get_or_init(|| super::face_pick::FacePickIndex::new(&self.triangles));
-        index.visit(
-            &self.triangles,
-            |b| b.min.cmple(high).all() && b.max.cmpge(low).all(),
-            |t| {
-                if !t.native_face || t.object.as_deref() != Some(id) || spans.len() > 64 {
-                    return;
-                }
-                let Some(face) = t.source_face.map(usize::from) else {
-                    return;
-                };
-                if let Some([a, b]) = sight.interval(t.points) {
-                    let row = spans.entry(face).or_insert([a, b]);
-                    row[0] = row[0].min(a);
-                    row[1] = row[1].max(b);
-                }
-            },
-        );
-        if spans.len() > 64 {
-            return None;
-        }
-        let mut rows = spans
-            .into_iter()
-            .filter(|(_, [a, b])| b - a > tol)
-            .collect::<Vec<_>>();
-        rows.sort_unstable_by(|a, b| a.1[0].total_cmp(&b.1[0]));
-        let mut path = Vec::with_capacity(rows.len());
-        let mut covered = 0.;
-        for (face, [a, b]) in rows {
-            if (a - covered).abs() > tol {
+        // A resampled fillet can extend past the current faceted rim.
+        // The transaction rechecks containment on the original face.
+        let path = if let Some(faces) = original_faces {
+            faces.to_vec()
+        } else {
+            let mut spans = HashMap::new();
+            index.visit(
+                &self.triangles,
+                |b| b.min.cmple(high).all() && b.max.cmpge(low).all(),
+                |t| {
+                    if !t.native_face || t.object.as_deref() != Some(id) || spans.len() > 64 {
+                        return;
+                    }
+                    let Some(face) = t.source_face.map(usize::from) else {
+                        return;
+                    };
+                    if let Some([a, b]) = sight.interval(t.points) {
+                        let row = spans.entry(face).or_insert([a, b]);
+                        row[0] = row[0].min(a);
+                        row[1] = row[1].max(b);
+                    }
+                },
+            );
+            if spans.len() > 64 {
                 return None;
             }
-            path.push(face);
-            covered = b;
-        }
-        if covered < 1. - tol {
-            return None;
-        }
+            let mut rows = spans
+                .into_iter()
+                .filter(|(_, [a, b])| b - a > tol)
+                .collect::<Vec<_>>();
+            rows.sort_unstable_by(|a, b| a.1[0].total_cmp(&b.1[0]));
+            let mut path = Vec::with_capacity(rows.len());
+            let mut covered = 0.;
+            for (face, [a, b]) in rows {
+                if (a - covered).abs() > tol {
+                    return None;
+                }
+                path.push(face);
+                covered = b;
+            }
+            if covered < 1. - tol {
+                return None;
+            }
+            path
+        };
 
         // Test the whole finite fan of viewing rays. A narrow cover can
         // hide a seam or part of one face while leaving every midpoint clear.
@@ -768,10 +945,9 @@ impl super::Geometry {
         locked: bool,
         from: Option<[f32; 3]>,
     ) -> Option<CutPick> {
-        use super::{CursorProjection, EdgePick, Inference, Vec3, loop_segments};
+        use super::Inference;
         use formo_api::SnapFeature;
         let [id] = selection else { return None };
-        let outer = self.face_outlines.get(id).and_then(|rings| rings.first());
         if hit.object != Some(id.as_str()) && !(locked && hit.object.is_none()) {
             return None;
         }
@@ -783,11 +959,31 @@ impl super::Geometry {
             _ => return None,
         };
 
-        let point = Vec3::from_array(hit.point.position);
-        let pointer = cursor.frame.screen(cursor.rect, point)?;
+        self.cut_boundary_pick(cursor, id, hit.point.position, Some(feature), from)
+    }
+
+    fn cut_boundary_pick(
+        &self,
+        cursor: super::CursorProjection,
+        id: &String,
+        position: [f32; 3],
+        kind: Option<formo_api::SnapFeature>,
+        from: Option<[f32; 3]>,
+    ) -> Option<CutPick> {
+        use super::{CursorProjection, EdgePick, Vec3, loop_segments};
+        use formo_api::SnapFeature;
+        let outer = self.face_outlines.get(id).and_then(|rings| rings.first());
+        let point = Vec3::from_array(position);
+        let pointer = cursor
+            .frame
+            .screen(cursor.rect, point)
+            // The pointer already passed the viewport's hit test. Only
+            // measured endpoints require a separate on-screen check.
+            .filter(|p| kind.is_some() || cursor.rect.contains(*p))?;
         let cursor = CursorProjection { pointer, ..cursor };
         let ray = cursor.ray();
         let depth = (point - ray.origin).dot(ray.direction);
+        let mut inferred = kind;
         // Only actual displayed edges can supply a pick. An incident
         // edge at a vertex may belong to a different face of this object.
         let mut nearby = None;
@@ -799,6 +995,14 @@ impl super::Geometry {
                 continue;
             }
             let ordinal = edge.source_edge?;
+            // A measured endpoint must independently meet the displayed edge.
+            let feature = *inferred.get_or_insert_with(|| {
+                if point == a || point == b {
+                    SnapFeature::Vertex
+                } else {
+                    SnapFeature::Edge
+                }
+            });
             if edge.object.as_deref() != Some(id.as_str()) {
                 return None;
             }
@@ -809,7 +1013,7 @@ impl super::Geometry {
             } else if nearby.replace(ordinal).is_some_and(|e| e != ordinal) {
                 return None;
             }
-            if distance < 0.00005
+            if distance < if kind.is_some() { 0.00005 } else { 0.000001 }
                 && outer.is_none_or(|ring| loop_segments(ring).any(|e| e == [a, b] || e == [b, a]))
             {
                 found = true;
@@ -853,14 +1057,169 @@ impl super::Geometry {
             Vec::new()
         };
         (!visible.is_empty()).then_some(CutPick {
-            kind: feature,
+            owner: id.clone(),
+            kind: inferred?,
             visible,
             path,
         })
     }
 }
 
+// Share the original pick index only while the latest line is revisable.
+// The newly created seam and its endpoints must never become snap candidates.
+#[derive(Clone)]
+pub(crate) struct DivisionSource {
+    geometry: std::sync::Arc<super::Geometry>,
+    owner: String,
+    kind: formo_api::SnapFeature,
+}
+
 impl super::Viewport {
+    /// Only complete seams in the current editable occurrence qualify.
+    /// Restore picks also include explicitly hidden edges, which must never
+    /// be revealed by drawing. Check the actual visible model edges again.
+    pub(crate) fn traced_soft_edges(&self, ends: [[f32; 3]; 2]) -> Option<(String, Vec<usize>)> {
+        use super::{CursorProjection, EdgePick, Vec3};
+        if !self.modeling_aids().show_hidden_geometry || self.geometry.restore_edges.is_empty() {
+            return None;
+        }
+        let rect = self.last_rect;
+        if !rect.is_positive() || !rect.is_finite() {
+            return None;
+        }
+        let frame = self.camera.frame(rect, self.geometry.bounds);
+        let [a, b] = ends.map(Vec3::from_array);
+        let pointer = frame.screen(rect, a)?;
+        if !rect.contains(pointer) || !rect.contains(frame.screen(rect, b)?) {
+            return None;
+        }
+        let cursor = CursorProjection {
+            frame,
+            rect,
+            pointer,
+        };
+        let g = &self.geometry;
+        let owners = g
+            .pick_edges(cursor, EdgePick::Snap(None))
+            .chain(g.pick_edges(cursor, EdgePick::Restore))
+            .filter(|edge| edge.points.contains(&ends[0]) && edge.caps.is_none())
+            .filter_map(|edge| edge.object.as_deref())
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut found = None;
+        for id in owners {
+            let Some(source) = self.copy_source(id) else {
+                continue;
+            };
+            let Some(chain) = source.straight_edge_chain(ends) else {
+                continue;
+            };
+            let soft: Vec<_> = chain
+                .iter()
+                .copied()
+                .filter(|&i| source.visible_edge_softness(i) == Some(true))
+                .collect();
+            if soft.is_empty() {
+                continue;
+            }
+            if found.is_some() {
+                return None;
+            }
+            let mut needed: std::collections::HashSet<_> = chain.iter().copied().collect();
+            for edge in &g.line_segments {
+                if !edge.outside
+                    && !edge.decorative
+                    && edge.caps.is_none()
+                    && edge.object.as_deref() == Some(id)
+                    && let Some(index) = edge.source_edge
+                {
+                    needed.remove(&usize::from(index));
+                }
+            }
+            if !needed.is_empty() {
+                return None;
+            }
+            let faces = source.faces_at_edges(&chain, true);
+            g.stroke_on_support(cursor, id, a, b, Some(&faces))?;
+            found = Some((id.to_owned(), soft));
+        }
+        found
+    }
+
+    pub(crate) fn division_source(&self, pick: &CutPick) -> DivisionSource {
+        DivisionSource {
+            geometry: self.geometry.clone(),
+            owner: pick.owner.clone(),
+            kind: pick.kind,
+        }
+    }
+
+    pub(crate) fn revised_division(
+        &self,
+        source: &DivisionSource,
+        start: [f32; 3],
+        end: [f64; 3],
+    ) -> Option<formo_core::model::ProfileValue> {
+        let rect = self.last_rect;
+        if !rect.is_positive() || !rect.is_finite() {
+            return None;
+        }
+        let frame = self.camera.frame(rect, self.geometry.bounds);
+        let pointer = frame.screen(rect, super::Vec3::from_array(start))?;
+        if !rect.contains(pointer) {
+            return None;
+        }
+        let cursor = super::CursorProjection {
+            frame,
+            rect,
+            pointer,
+        };
+        let first = source.geometry.cut_boundary_pick(
+            cursor,
+            &source.owner,
+            start,
+            Some(source.kind),
+            None,
+        )?;
+        let last = source.geometry.cut_boundary_pick(
+            cursor,
+            &source.owner,
+            end.map(|v| v as f32),
+            None,
+            Some(start),
+        )?;
+        if !first.visible.contains(last.path.first()?) {
+            return None;
+        }
+        Some(formo_core::model::ProfileValue::Division {
+            faces: last.path,
+            ends: [(start.map(f64::from), source.kind), (end, last.kind)],
+        })
+    }
+
+    pub(crate) fn measured_boundary(
+        &self,
+        id: &String,
+        start: Option<[f32; 3]>,
+        end: [f32; 3],
+    ) -> Option<CutPick> {
+        let rect = self.last_rect;
+        if !rect.is_positive() || !rect.is_finite() {
+            return None;
+        }
+        let frame = self.camera.frame(rect, self.geometry.bounds);
+        self.geometry.cut_boundary_pick(
+            super::CursorProjection {
+                frame,
+                rect,
+                pointer: rect.center(),
+            },
+            id,
+            end,
+            None,
+            start,
+        )
+    }
+
     // Confirm a typed endpoint in the same active view as a pointer pick.
     // A measured length does not authorize a hidden or off-sheet target.
     pub(crate) fn visible_stroke_point(&self, id: &str, face: usize, point: [f32; 3]) -> bool {
@@ -881,7 +1240,81 @@ impl super::Viewport {
 }
 
 impl RenderScene {
-    pub(crate) fn from_native(drawing: &Drawing<'_>, length: &LengthFormat) -> Self {
+    pub(crate) fn bind_dimensions(
+        &mut self,
+        doc: &formo_core::model::Document,
+        drawing: &Drawing<'_>,
+        length: &LengthFormat,
+        snapshot: &mut crate::app::annotations::AnnotationSnapshot,
+    ) {
+        let format = std::sync::Arc::new(length.clone());
+        self.dimension_format = Some(format.clone());
+        for row in &mut self.dimensions {
+            let Some(index) = row.index() else { continue };
+            let dim = &drawing.dimensions[index];
+            let Some(targets) = doc.dimension_targets(index) else {
+                continue;
+            };
+            row.source = Some(Box::new(super::leaders::DimensionSource {
+                original: [dim.anchors[0], dim.anchors[1], dim.offset],
+                axis: dim.axis.clone(),
+                targets: targets.map(|end| end.map(|(id, vertex)| (id.to_owned(), vertex))),
+                format: format.clone(),
+                text: dim.text.clone(),
+            }));
+            snapshot.push_dimension(
+                &row.id,
+                &row.label,
+                length.format(dim.layout().1),
+                dim.text.as_deref().unwrap_or_default(),
+                row.editable,
+            );
+        }
+    }
+
+    pub(crate) fn push_leader(
+        &mut self,
+        index: usize,
+        row: &formo_core::model::leaders::Leader,
+        editable: bool,
+    ) {
+        self.text_labels.push(super::LeaderText {
+            id: format!("label:{index}"),
+            editable,
+            anchor: row.anchor.map(|v| v as f32),
+            position: row.position().map(|v| v as f32),
+            text: row.text.clone(),
+        });
+    }
+
+    pub(crate) fn show_sections(&mut self, rows: &[formo_core::model::cuts::Section]) {
+        use formo_core::model::cuts::Shape;
+        for row in rows.iter().filter(|s| s.frame) {
+            match &row.shape {
+                Shape::Plane { plane, symbol } => self.section_frames.push(super::SectionFrame {
+                    uid: row.id,
+                    point: plane.origin.map(|v| v as f32),
+                    normal: plane.normal.map(|v| v as f32),
+                    symbol: symbol.clone(),
+                    active: row.active && self.modeling_aids.show_section_cuts,
+                }),
+                // An inactive box is only painted and picked by its explicit editing tool.
+                Shape::Box { .. } if !row.active || !self.modeling_aids.show_section_cuts => {}
+                Shape::Box { lo, hi } => self.section_boxes.push(super::SectionBoxFrame {
+                    uid: row.id,
+                    lo: lo.map(|v| v as f32),
+                    hi: hi.map(|v| v as f32),
+                }),
+            }
+        }
+    }
+
+    pub(crate) fn from_native(
+        drawing: &Drawing<'_>,
+        length: &LengthFormat,
+        focus: &crate::native::scope::Focus,
+        prefs: crate::app::GroupPreferences,
+    ) -> Self {
         let colors: HashMap<_, _> = drawing.materials.iter().map(|m| (m.name, m)).collect();
         let layers: HashMap<_, _> = drawing
             .layers
@@ -899,14 +1332,121 @@ impl RenderScene {
                 .map_or((DEFAULT_FACE, None), |m| (m.color, m.material_rgba))
         };
         let mut scene = Self::default();
-        let mut selectable = false;
-        for item in drawing.items.iter().filter(|i| i.visible) {
-            if item.parent.is_none() {
-                selectable = item.editable;
-                if selectable {
+        scene.modeling_aids = drawing.aids;
+        scene
+            .textures
+            .extend(drawing.textures.iter().map(|(_, tile)| {
+                (
+                    tile.id.clone(),
+                    super::SurfaceAsset::from_tile(tile.clone()),
+                )
+            }));
+        scene.drawing_frame = focus.frame;
+        // Use the resolved occurrence, never a matching name or bounding box.
+        // Hide only from this projection. The kernel still sees every peer.
+        let edited_definition = focus
+            .family
+            .and_then(|_| drawing.items[focus.rows.start].definition);
+        scene.outside_fade = prefs.fade();
+        if focus.family.is_none() {
+            scene.scale_boxes = drawing.closed_boxes(focus.rows.clone(), focus.depth);
+        }
+        let show_context = focus.frame.is_none() || !prefs.hides(false);
+        scene.guides = drawing
+            .guides
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| {
+                show_context && drawing.aids.show_guides && visible(g.layer.as_deref())
+            })
+            .map(|(i, g)| super::Guide {
+                native_index: Some(i),
+                id: layers
+                    .get(g.layer.as_deref().unwrap_or(formo_api::DEFAULT_LAYER))
+                    .filter(|l| !l.locked && focus.frame.is_none())
+                    .map(|_| format!("guide:{i}")),
+                kind: if g.radius.is_some() {
+                    super::GuideKind::Circle
+                } else if g.direction.is_some() {
+                    super::GuideKind::Line
+                } else {
+                    super::GuideKind::Point
+                },
+                position: g.point.map(|v| v as f32),
+                origin: g.origin.map(|p| p.map(|v| v as f32)),
+                direction: g.direction.map(|p| p.map(|v| v as f32)),
+                radius: g.radius.map(|v| v as f32),
+            })
+            .collect();
+        scene.terrain_brush.cuts = drawing.cuts.clone();
+        let mut contour_budget = 65536usize;
+        // References remain stable across placement-only patches. A changed
+        // library rebuilds the scene. Only one row per project definition.
+        let mut custom = HashMap::new();
+        for (key, definition) in drawing
+            .line_types
+            .custom
+            .iter()
+            .filter(|_| drawing.aids.model_linetypes)
+        {
+            let mut row = [0.; 32];
+            let mut end = 0.;
+            for (i, mm) in formo_core::model::lin::drawn_dashes(&definition.pattern)
+                .into_iter()
+                .enumerate()
+            {
+                end += 4. * mm;
+                row[i] = end;
+            }
+            let slot = scene.line_patterns.len() as u32;
+            scene.line_patterns.push(row);
+            let id = 0x8000_0000 | slot;
+            if definition.text.is_some() {
+                scene.line_words.insert(id, definition.clone());
+            }
+            custom.insert(key.as_str(), [end.to_bits(), id]);
+        }
+        let palette = drawing.aids.color_by_layer.then(|| {
+            drawing
+                .layers
+                .iter()
+                .map(|l| (l.name.as_str(), layer_color(l)))
+                .collect::<HashMap<_, _>>()
+        });
+        let mut selected_owner = None;
+        for (at, item) in drawing.items.iter().enumerate().filter(|(_, i)| i.visible) {
+            let outside = !focus.rows.contains(&at);
+            if outside
+                && prefs.hides(edited_definition.is_some() && item.definition == edited_definition)
+            {
+                // Source slots also identify active tool previews. Keep their
+                // positions stable without adding selectable or snap geometry.
+                if let Some(i) = item.definition {
+                    scene
+                        .pick_sources
+                        .push(drawing.definitions[i].pick_source(&item.world));
+                }
+                continue;
+            }
+            let by_layer = |layer: Option<&str>| {
+                let key = layer.unwrap_or(item.display_layer);
+                palette.as_ref()?.get(key).copied()
+            };
+            let direct = !outside && item.depth == focus.depth;
+            if direct {
+                selected_owner = item.editable.then_some(item.object.id.as_str());
+                if item.editable {
                     scene.groups.push(item.object.id.clone());
+                    // A mesh with no writable rows is not a closed group.
+                    // Only direct placements in this focus may join a pick.
+                    if focus.family.is_none() && (item.component || item.object.child_count > 0) {
+                        scene.closed_owners.insert(item.object.id.clone());
+                    }
                 }
             }
+            let owner = if outside { None } else { selected_owner };
+            let selectable = owner.is_some();
+            let owner = owner.unwrap_or(item.root);
             let Some(index) = item.definition else {
                 continue;
             };
@@ -921,11 +1461,29 @@ impl RenderScene {
                 .collect();
             let faces = mesh.attributes.map_or(&[][..], |a| a.faces.as_slice());
             let edges = mesh.attributes.map_or(&[][..], |a| a.edges.as_slice());
+            for (cap, center) in mesh.radial_centers().enumerate() {
+                // A wire has no cap to carry visibility. Don't offer a
+                // center through a hidden part of its circumference.
+                if mesh.face_count() == 0 && edges.iter().any(|a| !visible(a.layer.as_deref())) {
+                    continue;
+                }
+                let attr = faces
+                    .binary_search_by_key(&cap, |f| f.face)
+                    .ok()
+                    .map(|i| &faces[i]);
+                if !attr.is_some_and(|a| a.hidden) && visible(attr.and_then(|a| a.layer.as_deref()))
+                {
+                    let center = place.transform_point(center).map(|v| v as f32);
+                    if drawing.cuts.contains(center) {
+                        scene.circle_centers.push(center);
+                    }
+                }
+            }
             let first_triangle = scene.triangles.len();
             let independent = selectable
-                && item.parent.is_none()
+                && direct
                 && item.object.child_count == 0
-                && !item.component;
+                && (!item.component || focus.family.is_some());
             // Mirror the transaction's definition-wide layer check for
             // partitions as well as opening handles, including edge layers.
             let writable = independent
@@ -961,9 +1519,9 @@ impl RenderScene {
                 let world = |values: [f64; 3]| {
                     Vec3::from_array(place.frame.apply(values).map(|v| v as f32))
                 };
-                let line = |ends: [usize; 2], travel: [[f64; 3]; 2]| SlidingLine {
+                let line = |ends: [usize; 2], travel: [[f64; 3]; 2], span:f64| SlidingLine {
                     points: ends.map(|i| Vec3::from_array(points[i])),
-                    travel: travel.map(world),
+                    travel: travel.map(|v|world(v.map(|x|x/span))),
                 };
                 if let Some(info) = opening {
                     if let Some(p) = info.panel.filter(|p| {
@@ -984,24 +1542,26 @@ impl RenderScene {
                         if rim.flip_back {
                             b.reverse();
                         }
+                        let (direction,span)=place.frame.axis_travel(rim.outward);
                         controls.insert(
                             rim.edges.into_iter().zip(rim.supports),
                             Motion {
-                                line: line(a, rim.travel[0]),
-                                kind: BoundaryKind::Opening(line(b, rim.travel[1])),
-                                outward: world(rim.outward).normalize(),
+                                line: line(a, rim.travel[0],span),
+                                kind: BoundaryKind::Opening(line(b, rim.travel[1],span)),
+                                direction,
                             },
                         );
                     }
                 }
                 controls.blocked_edges.extend(dividers.blocked);
                 for seam in dividers.available {
+                    let (direction,span)=place.frame.axis_travel(seam.direction);
                     controls.insert(
                         seam.edges,
                         Motion {
-                            line: line(seam.ends, seam.travel),
+                            line: line(seam.ends, seam.travel,span),
                             kind: BoundaryKind::Divider,
-                            outward: world(seam.direction).normalize(),
+                            direction,
                         },
                     );
                 }
@@ -1010,16 +1570,24 @@ impl RenderScene {
                         .blocked_edges
                         .extend(controls.by_edge.keys().copied());
                 }
-                scene.edge_controls.insert(item.root.into(), controls);
+                scene.edge_controls.insert(owner.into(), controls);
             }
-            if !writable {
+            if !writable || (mesh.segmented_curves() && item.component) {
                 pullable.clear();
             }
             if !pullable.is_empty() {
                 let partitions = pullable.iter().map(|&i| (i, loops(i))).collect();
-                scene.partitions.insert(item.root.into(), partitions);
+                scene.partitions.insert(owner.into(), partitions);
             }
-            for (index, tri) in mesh.triangles.iter().enumerate() {
+            let mut texture_normals = HashMap::new();
+            let cut = drawing.clipped.get(&at);
+            let count = cut.map_or(mesh.triangles.len(), |c| c.faces.len());
+            for shown in 0..count {
+                let (index, mut corners) = cut.map_or_else(
+                    || (shown, mesh.triangles[shown].vertices.map(|i| points[i])),
+                    |c| c.faces[shown],
+                );
+                let tri = &mesh.triangles[index];
                 let attr = faces
                     .binary_search_by_key(&tri.face, |f| f.face)
                     .ok()
@@ -1029,47 +1597,346 @@ impl RenderScene {
                     continue;
                 }
                 let front = attr.and_then(|a| a.material.as_deref());
-                let material = front.or(item.material);
-                let (color, material_rgba) = material.map_or((DEFAULT_FACE, None), paint);
-                let back = if attr.is_some_and(|a| a.double_sided) {
-                    Some(BackMaterial::Shared(true))
-                } else if let Some(name) = attr.and_then(|a| a.back_material.as_deref()) {
-                    let (color, material_rgba) = paint(name);
+                let layer = by_layer(attr.and_then(|a| a.layer.as_deref()));
+                let material = front.or(item.material).filter(|_| layer.is_none());
+                let (color, material_rgba) =
+                    material.map_or((layer.unwrap_or(DEFAULT_FACE), None), paint);
+                let mut project = |name: Option<&str>, mapping: Option<&formo_api::TextureMap>| {
+                    let Some(tile) = name.and_then(|n| drawing.textures.get(n)) else {
+                        return (None, [[0.; 2]; 3]);
+                    };
+                    let Some(normal) = *texture_normals
+                        .entry(tri.face)
+                        .or_insert_with(|| mesh.texture_normal(tri.face))
+                    else {
+                        return (None, [[0.; 2]; 3]);
+                    };
+                    let [a, b, c, s, d, e, f, t] = tile.mapping(normal, mapping);
+                    let local = if cut.is_some() {
+                        corners.map(|p| place.local_point(p.map(f64::from)))
+                    } else {
+                        tri.vertices.map(|i| mesh.points()[i])
+                    };
+                    let mut uv = local.map(|p| {
+                        let dot = |a: [f64; 3]| a[0] * p[0] + a[1] * p[1] + a[2] * p[2];
+                        [
+                            (dot([a, b, c]) + s) as f32,
+                            (1. - (dot([d, e, f]) + t)) as f32,
+                        ]
+                    });
+                    if item.mirrored {
+                        uv.swap(1, 2);
+                    }
+                    (Some(tile.id.clone()), uv)
+                };
+                let (texture, uv) = project(material, attr.and_then(|a| a.texture.as_ref()));
+                let shared = layer.is_some()
+                    || attr.is_some_and(|a| a.double_sided)
+                    || (front.is_none()
+                        && attr.is_none_or(|a| a.back_material.is_none())
+                        && item.material.is_some());
+                let back = if shared && texture.is_some() {
                     Some(BackMaterial::Paint {
                         color,
                         material_rgba,
-                        texture: None,
-                        uv: Default::default(),
+                        texture: texture.clone(),
+                        uv,
+                    })
+                } else if shared {
+                    Some(BackMaterial::Shared(true))
+                } else if let Some(name) = attr.and_then(|a| a.back_material.as_deref()) {
+                    let (color, material_rgba) = paint(name);
+                    let (texture, uv) =
+                        project(Some(name), attr.and_then(|a| a.back_texture.as_ref()));
+                    Some(BackMaterial::Paint {
+                        color,
+                        material_rgba,
+                        texture,
+                        uv,
                     })
                 } else {
-                    (front.is_none() && item.material.is_some())
-                        .then_some(BackMaterial::Shared(true))
+                    None
                 };
-                let mut corners = tri.vertices.map(|i| points[i]);
                 if item.mirrored {
                     corners.swap(1, 2);
                 }
                 let source_face = u16::try_from(tri.face).ok().filter(|_| independent);
                 scene.triangles.push(Triangle {
                     native_face: true,
+                    outside,
                     pick_key: super::rotation::PickKey::new(slot, index),
                     source_face,
                     region: source_face.filter(|_| {
-                        (isolated && !mesh.profile && writable)
+                        (isolated && (!mesh.profile || focus.frame.is_some()) && writable)
                             || pullable.binary_search(&tri.face).is_ok()
                     }),
                     points: corners,
-                    object: selectable.then(|| item.root.into()),
+                    object: selectable.then(|| owner.into()),
                     color,
                     material_rgba,
+                    texture,
+                    uv,
                     back,
                     ..Default::default()
                 });
             }
+            if let Some(display) = item.terrain {
+                if selectable
+                    && item.editable
+                    && item.depth == 1
+                    && item.parent == Some(owner)
+                    && !item.component
+                    && mesh.editable_layers(|name| layers.get(name).is_some_and(|l| l.writable()))
+                {
+                    scene.terrain_brush.slots.insert(owner.to_owned(), slot - 1);
+                }
+                display.contours(
+                    scene.triangles[first_triangle..].iter().map(|t| t.points),
+                    drawing.site,
+                    &mut contour_budget,
+                    |points, major| {
+                        scene.edges.push(Edge {
+                            points,
+                            ink: Some(if major {
+                                [156, 147, 133]
+                            } else {
+                                [187, 178, 165]
+                            }),
+                            decorative: true,
+                            ..Default::default()
+                        });
+                    },
+                );
+            }
             let outline_only = scene.triangles.len() == first_triangle;
+            if let Some(c) = cut {
+                scene.cut_ink.extend_from_slice(&c.ink);
+                let section_color = |color: Option<[u8; 3]>| color.map_or_else(
+                    || drawing.aids.section_fill_color.map(f64::from),
+                    |rgb| rgb.map(|v| f64::from(v) / 255.),
+                );
+                let colors = |index: usize, section| {
+                    let owner = &drawing.layers[index];
+                    let [r, g, b, _] = layer_color(owner);
+                    let hatch = owner.hatch.expect("resolved cap layer");
+                    let (ink, ground) = formo_core::model::cuts::hatch_colors(
+                        hatch,
+                        [r, g, b].map(|v| f64::from(v) / 255.),
+                        section,
+                    );
+                    (hatch, ink, ground)
+                };
+                for (index, color, lines) in &c.pat_ink {
+                    let (_, ink, _) = colors(*index, section_color(*color));
+                    let rgb = ink.map(|v| v as f32);
+                    scene.pat_ink.extend(lines.iter().map(|&p| (p, rgb)));
+                }
+                for cap in c.section_caps() {
+                    let formo_core::model::display::SectionCap {
+                        pattern,
+                        points,
+                        color,
+                        uv: hatch_uv,
+                        cell_origin,
+                        joint_widths,
+                        bond,
+                        wythes,
+                        key,
+                        layer,
+                    } = cap;
+                    use formo_api::HatchPattern;
+                    use formo_api::SectionFill::*;
+                    let section_fill = match pattern {
+                        Solid => 1,
+                        Hatch => 2,
+                        Cross => 3,
+                        Layers => 4,
+                        None => continue,
+                    };
+                    let section = section_color(color);
+                    let mut mortar = false;
+                    let mut no_joints = false;
+                    let ([r, g, b], paper) = if let Some(index) = layer {
+                        let (hatch, ink, ground) = colors(index, section);
+                        if key.is_some_and(HatchPattern::coursed) {
+                            mortar = hatch.mortar;
+                            no_joints = hatch.joints == Some(formo_api::JointStyle::None);
+                        }
+                        let [pr, pg, pb] = ground.map(|v| (v * 255.).round_ties_even() as u8);
+                        let plain = no_joints || key == Some(HatchPattern::Pat);
+                        (if plain { ground } else { ink }, [pr, pg, pb, 255])
+                    } else {
+                        (section, [0; 4])
+                    };
+                    let bond = bond.filter(|_| !no_joints);
+                    // The flat side varying holds an exact 24-bit integer.
+                    // Five low bits select the motif (including the +4 in
+                    // viewport.rs), three select a depth or mixed layout,
+                    // and sixteen preserve the second horizontal phase.
+                    let mut count = if no_joints { 0 } else { wythes };
+                    let mut ratio = bond.map_or(0., |b| {
+                        b.block_mm.map_or(b.ratio as f32, |[pitch, _]| pitch)
+                    });
+                    let cell_fill = if let Some(hatch) = layer
+                        .and_then(|i| drawing.layers[i].hatch)
+                        .filter(|h| count > 0 && h.pattern.cellular_brick())
+                    {
+                        let upright = pattern == Cross;
+                        let base = 14 + 2 * u32::from(upright)
+                            + u32::from(mortar && joint_widths.is_some());
+                        // Six bits for wall rows (<=50), five each for columns
+                        // (<=19) and rows (<=14) inside one piece.
+                        let layout = formo_core::model::cuts::brick_cells(hatch, upright);
+                        Some(base + layout.map_or(0, |cells| {
+                            let kind = match hatch.pattern {
+                                HatchPattern::HollowBrick => 3,
+                                HatchPattern::PerforatedBlock => 4,
+                                _ => 5,
+                            };
+                            ratio = 1. + cells.joint_fraction;
+                            (kind << 21) | (u32::from(cells.columns) << 11)
+                                | (u32::from(cells.rows) << 16)
+                        }))
+                    } else {
+                        Option::None
+                    };
+                    let bond_fill = bond.map(|b| {
+                        use formo_core::model::display::BondView;
+                        if let Some([_, depth]) = b.block_mm {
+                            // Codes 18..21 normally carry at most 50 wythes.
+                            // Use the upper three bits to tag a fitted block
+                            // and 16 bits for 0..1500 mm in 0.025 mm steps.
+                            let kind = if key == Some(HatchPattern::AacBlock) { 2 } else { 1 };
+                            let depth = (depth * 40.).round().max(1.) as u32;
+                            return 14 + 2 * u32::from(b.view == BondView::Upright)
+                                + u32::from(mortar && joint_widths.is_some())
+                                + (depth << 5) + (kind << 21);
+                        }
+                        let (style, detail) = match (key, b.view) {
+                            (Some(HatchPattern::BrickFlemish), BondView::Face) => (26, 0),
+                            (Some(HatchPattern::BrickDutch), BondView::Face) => (26, 1),
+                            (
+                                Some(HatchPattern::BrickFlemish | HatchPattern::BrickDutch),
+                                BondView::Plan,
+                            ) => (26, 2),
+                            (Some(HatchPattern::BrickFlemish), BondView::Upright) => (26, 3),
+                            (Some(HatchPattern::BrickDutch), BondView::Upright) => (26, 4),
+                            (Some(HatchPattern::BrickHoneycomb), BondView::Face) => (26, 5),
+                            (Some(HatchPattern::BrickHoneycomb), BondView::Plan) => (26, 6),
+                            (Some(HatchPattern::BrickHoneycomb), BondView::Upright) => (26, 7),
+                            (Some(HatchPattern::BrickCross), BondView::Face) => {
+                                (20, b.half_bricks - 1)
+                            }
+                            (_, BondView::Face) => (18, b.half_bricks - 1),
+                            (_, BondView::Plan) => (22, b.half_bricks - 1),
+                            (_, BondView::Upright) => (24, b.half_bricks - 1),
+                        };
+                        count = detail;
+                        let phase = (b.header_phase * 65536.).round() as u32 & 65535;
+                        style + u32::from(mortar && joint_widths.is_some()) + (phase << 8)
+                    });
+                    if let Some(batt) = layer.and_then(|i| drawing.layers[i].hatch)
+                        .filter(|h| h.pattern == HatchPattern::Insulation)
+                    {
+                        ratio = 1. + batt.batt_radius() as f32;
+                    }
+                    // A seeded cap has neither mortar nor a bond. Store its
+                    // signed block address in those same two 24-bit slots.
+                    // The +1 keeps the opacity slot opaque for a zero block.
+                    let joints = if cell_origin != [0; 2] {
+                        let [x, y] = cell_origin.map(|v| ((v / 180) as u32) & 0xffffff);
+                        ratio = (y + 1) as f32;
+                        x
+                    } else {
+                        (u32::from(count) << 24) | joint_widths.map_or(0, |gaps| {
+                            let [a, b] = gaps.map(|v| (v * 4095.).round() as u32);
+                            a | (b << 12)
+                        })
+                    };
+                    scene.triangles.push(Triangle {
+                        points,
+                        section_bond_ratio: ratio,
+                        section_joints: joints,
+                        // Codes 5..8 use the section frame. Codes 9..27 add
+                        // repeating layer patterns (viewport.wgsl).
+                        section_fill: cell_fill.or(bond_fill).unwrap_or_else(|| match key {
+                            Some(HatchPattern::DoubleDiagonal) => 9,
+                            Some(HatchPattern::DashedDiagonal) => 10,
+                            Some(HatchPattern::Dots) => 11,
+                            Some(HatchPattern::Plus) => 12,
+                            // A zero low field after the +4 selects a paper motif.
+                            // Upper bits index paper_ink in viewport.wgsl.
+                            Some(HatchPattern::Steel) => 1 * 32 - 4,
+                            Some(HatchPattern::Aluminium) => 2 * 32 - 4,
+                            Some(HatchPattern::Bronze) => 3 * 32 - 4,
+                            Some(HatchPattern::Lead) => 4 * 32 - 4,
+                            Some(HatchPattern::Glass) => 5 * 32 - 4,
+                            Some(HatchPattern::Plastic) => 6 * 32 - 4,
+                            Some(HatchPattern::Mesh) => 7 * 32 - 4,
+                            Some(HatchPattern::FireBrick) => 8 * 32 - 4,
+                            Some(HatchPattern::Tile) => 9 * 32 - 4,
+                            Some(HatchPattern::RigidInsulation) => 10 * 32 - 4,
+                            Some(HatchPattern::Parquet) => 11 * 32 - 4,
+                            Some(HatchPattern::Hexagon) => 12 * 32 - 4,
+                            Some(HatchPattern::Crops) => 13 * 32 - 4,
+                            Some(HatchPattern::Water) => 14 * 32 - 4,
+                            Some(HatchPattern::Earth) => 15 * 32 - 4,
+                            Some(HatchPattern::Clay) => 16 * 32 - 4,
+                            Some(HatchPattern::Waterproofing) => 17 * 32 - 4,
+                            Some(HatchPattern::Plywood) => 18 * 32 - 4,
+                            Some(HatchPattern::Clt) => 19 * 32 - 4,
+                            Some(HatchPattern::Concrete) => 20 * 32 - 4,
+                            Some(HatchPattern::Reinforced) => 21 * 32 - 4,
+                            Some(HatchPattern::LeanConcrete) => 22 * 32 - 4,
+                            Some(HatchPattern::Sand) => 23 * 32 - 4,
+                            Some(HatchPattern::Fill) => 24 * 32 - 4,
+                            Some(HatchPattern::Gravel) => 25 * 32 - 4,
+                            Some(HatchPattern::RammedEarth) => 26 * 32 - 4,
+                            Some(HatchPattern::Plaster) => 27 * 32 - 4,
+                            Some(HatchPattern::Asphalt) => 28 * 32 - 4,
+                            Some(HatchPattern::Stone) => 29 * 32 - 4,
+                            Some(HatchPattern::Rock) => 30 * 32 - 4,
+                            Some(HatchPattern::Rubble) => 31 * 32 - 4,
+                            Some(HatchPattern::Cobblestone) => 32 * 32 - 4,
+                            Some(HatchPattern::Osb) => 33 * 32 - 4,
+                            Some(HatchPattern::Shrubs) => 34 * 32 - 4,
+                            Some(HatchPattern::Grass) => 35 * 32 - 4,
+                            Some(HatchPattern::Wetland) => 36 * 32 - 4,
+                            Some(HatchPattern::WoodBoards) => 37 * 32 - 4,
+                            Some(HatchPattern::WoodGrain) => 38 * 32 - 4,
+                            Some(HatchPattern::WoodOpen) => 39 * 32 - 4,
+                            Some(HatchPattern::WoodFlame) => 40 * 32 - 4,
+                            Some(HatchPattern::Acoustic) => 41 * 32 - 4,
+                            Some(HatchPattern::Tactile) => 42 * 32 - 4,
+                            Some(HatchPattern::Canopy) => 43 * 32 - 4,
+                            Some(HatchPattern::WoodEnd) => 44 * 32 - 4,
+                            Some(HatchPattern::ChequerPlate) => 45 * 32 - 4,
+                            Some(HatchPattern::RoofTile) => 46 * 32 - 4,
+                            Some(HatchPattern::Wood) => 47 * 32 - 4,
+                            Some(HatchPattern::WoodDiagonal) => 48 * 32 - 4,
+                            Some(HatchPattern::Herringbone) => 49 * 32 - 4,
+                            Some(HatchPattern::WoodHerringbone) => 50 * 32 - 4,
+                            Some(HatchPattern::Insulation) => 51 * 32 - 4,
+                            Some(HatchPattern::InsulationZigzag) => 52 * 32 - 4,
+                            Some(HatchPattern::WoodCross) => 53 * 32 - 4,
+                            Some(k) if k.coursed() && no_joints => 1,
+                            Some(k) if k.coursed() && joint_widths.is_some() => {
+                                14 + 2 * u32::from(pattern == Cross) + u32::from(mortar)
+                            }
+                            Some(k) if k.coursed() && pattern != Cross => 13,
+                            _ => section_fill + if hatch_uv.is_some() { 4 } else { 0 },
+                        }),
+                        uv: hatch_uv.unwrap_or_default(),
+                        outside,
+                        color: paper,
+                        material_rgba: Some([r, g, b, 1.]),
+                        ..Default::default()
+                    });
+                }
+            }
             if isolated && !outline_only {
                 scene.face_outlines.push(super::FaceOutline {
-                    object: item.root.into(),
+                    object: owner.into(),
                     loops: mesh
                         .face_loops(0)
                         .map(|ring| ring.iter().map(|&i| points[i]).collect())
@@ -1081,21 +1948,68 @@ impl RenderScene {
                     .binary_search_by_key(&edge, |e| e.edge)
                     .ok()
                     .map(|i| &edges[i]);
-                if mesh.hidden(edge) || !visible(attr.and_then(|a| a.layer.as_deref())) {
+                if !visible(attr.and_then(|a| a.layer.as_deref())) {
                     continue;
                 }
-                let material_color = attr.and_then(|a| a.material.as_deref()).map(|name| {
-                    let [r, g, b, _] = paint(name).0;
-                    [r, g, b]
-                });
+                let full = vertices.map(|i| points[i]);
+                let Some(segment) = drawing.cuts.segment(full) else {
+                    continue;
+                };
+                let caps =
+                    (segment != full).then(|| std::array::from_fn(|i| segment[i] == full[i]));
+                if writable && (mesh.hidden(edge) || mesh.soft(edge)) {
+                    scene.restore_edges.push(Edge {
+                        source_edge: u16::try_from(edge).ok(),
+                        points: segment,
+                        caps,
+                        object: Some(owner.into()),
+                        pick_key: super::rotation::PickKey::new(slot, edge),
+                        ..Default::default()
+                    });
+                }
+                if drawing.aids.show_hidden_geometry
+                    && !outside
+                    && (mesh.hidden(edge) || mesh.soft(edge))
+                {
+                    scene.edges.push(Edge {
+                        points: segment,
+                        ink: Some([144; 3]),
+                        decorative: true,
+                        ..Default::default()
+                    });
+                }
+                if mesh.hidden(edge) {
+                    continue;
+                }
+                let edge_layer = layers
+                    .get(attr.and_then(|a| a.layer.as_deref()).unwrap_or(item.display_layer))
+                    .filter(|_| drawing.aids.model_linetypes);
+                let fixed_ink = edge_layer
+                    .and_then(|layer| drawing.line_types.color(layer))
+                    .map(|rgb| rgb.map(|x| (255. * x).round_ties_even() as u8));
+                let material_color = by_layer(attr.and_then(|a| a.layer.as_deref()))
+                    .or_else(|| {
+                        attr.and_then(|a| a.material.as_deref())
+                            .map(|name| paint(name).0)
+                    })
+                    .map(|[r, g, b, _]| [r, g, b]);
                 scene.edges.push(Edge {
                     pick_key: super::rotation::PickKey::new(slot, edge),
                     source_edge: u16::try_from(edge).ok().filter(|_| independent),
-                    points: vertices.map(|i| points[i]),
-                    object: selectable.then(|| item.root.into()),
+                    points: segment,
+                    caps,
+                    object: selectable.then(|| owner.into()),
                     select_owner: outline_only,
-                    locked_owner: (!selectable).then(|| item.root.into()),
-                    material_color,
+                    outside,
+                    outside_fade: outside.then_some(scene.outside_fade),
+                    locked_owner: (!selectable && !outside).then(|| owner.into()),
+                    material_color: fixed_ink.or(material_color),
+                    linetype: edge_layer.map(|layer| layer.linetype).unwrap_or_default(),
+                    custom_dash: edge_layer
+                        .and_then(|l| l.lin.as_deref())
+                        .and_then(|key| custom.get(key))
+                        .copied()
+                        .unwrap_or_default(),
                     soft: mesh.soft(edge),
                     ..Default::default()
                 });
@@ -1116,16 +2030,28 @@ impl RenderScene {
                 _ => DimensionEnds::Arrow,
             };
         }
-        for dim in drawing
+        for (index, dim) in drawing
             .dimensions
             .iter()
-            .filter(|d| visible(d.layer.as_deref()))
+            .enumerate()
+            .filter(|(_, d)| show_context && visible(d.layer.as_deref()))
         {
+            if !dim
+                .anchors
+                .iter()
+                .all(|p| drawing.cuts.contains(p.map(|v| v as f32)))
+            {
+                continue;
+            }
             let (line, metres) = dim.layout();
             let value = length.format(metres);
             scene.dimensions.push(Dimension {
-                id: String::new(),
-                editable: false,
+                id: format!("dimension:{index}"),
+                editable: focus.frame.is_none()
+                    && layers
+                        .get(dim.layer.as_deref().unwrap_or(formo_api::DEFAULT_LAYER))
+                        .is_some_and(|l| l.writable()),
+                source: None,
                 anchors: dim.anchors.map(|a| a.map(|x| x as f32)),
                 line: line.map(|a| a.map(|x| x as f32)),
                 label: dim
@@ -1145,6 +2071,10 @@ mod tests {
     use super::*;
     use crate::native::{Job, Projects};
     use serde_json::json;
+
+    mod part_tests {
+        include!("viewport_part_tests.rs");
+    }
 
     // Exercise the actual egui event path, including more than one pointer
     // transition in a redraw. Only the matching up can submit a drag.
@@ -1672,6 +2602,195 @@ mod tests {
     }
 
     #[test]
+    fn segment_crossing_checks_both_clipped_intervals() {
+        use super::super::Geometry;
+        let scene = view(json!([{"op":"build_mesh","mesh":{
+            "points":[[-1000,1000,0],[4000,1000,0],[1000,-1000,0],[1000,5000,0]],
+            "edges":[[0,1],[2,3]],"faces":[]
+        }}]));
+        let edges = scene.edges.clone();
+        let geometry = Geometry::new(scene);
+        for i in 0..2 {
+            let start = edges[i].points[0];
+            let end = edges[i].points[1];
+            let mut clipped = edges[i].clone();
+            clipped.caps = Some([false, true]);
+            // First leave the crossing in view, then clip just beyond it.
+            for (t, visible) in [(0.25, true), (0.55, false)] {
+                clipped.points[0] = std::array::from_fn(|j| start[j] + (end[j] - start[j]) * t);
+                let other = &edges[1 - i];
+                for (a, b) in [(&clipped, other), (other, &clipped)] {
+                    assert_eq!(
+                        geometry.edge_crossing(a, b),
+                        visible.then_some([1., 1., 0.])
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn line_types_resolve_an_edge_override_before_the_object_layer() {
+        let scene = view(json!([
+            {"op":"define_layer","name":"Hidden lines"},
+            {"op":"set_layer_linetype","name":"Hidden lines","linetype":"dashed_short"},
+            {"op":"set_layer_linetype","name":"Layer 0","linetype":"center"},
+            {"op":"build_mesh","mesh":{"points":[[0,0,0],[1200,0,0],[1200,1200,0]],
+                "edges":[[0,1],[1,2],[2,0]],"faces":[[[0,1,2]]]},
+                "attributes":{"edges":[{"edge":0,"layer":"Hidden lines"}]}}
+        ]));
+        assert_eq!(scene.edges.len(), 3);
+        assert_eq!(scene.edges[0].linetype, formo_api::LineType::DashedShort);
+        assert_eq!(scene.edges[1].linetype, formo_api::LineType::Center);
+        assert_eq!(scene.edges[2].linetype, formo_api::LineType::Center);
+
+        let scene = view(json!([
+            {"op":"define_layer","name":"Plot"},
+            {"op":"define_lin","name":"Ticks","pieces":[12.1234,-0.375,0.,-1.,2.,-1.,3.,-1.5]},
+            {"op":"set_layer_lin","name":"Plot","lin":"Ticks"},
+            {"op":"set_layer_linetype","name":"Layer 0","linetype":"center"},
+            {"op":"build_mesh","mesh":{"points":[[0,0,0],[1200,0,0],[1200,1200,0]],
+                "edges":[[0,1],[1,2],[2,0]],"faces":[[[0,1,2]]]},
+                "attributes":{"edges":[{"edge":0,"layer":"Plot"},{"edge":2,"layer":"Plot"}]}}
+        ]));
+        assert_eq!(scene.line_patterns.len(), 1);
+        let row = scene.line_patterns[0];
+        assert_eq!(row[0], 12.1234f32 * 4.);
+        assert_eq!(row[1], row[0] + 1.5);
+        assert_eq!(row[2], row[1] + 1.);
+        assert_eq!(scene.edges[0].custom_dash, [row[7].to_bits(), 0x8000_0000]);
+        assert_eq!(scene.edges[2].custom_dash, scene.edges[0].custom_dash);
+        assert_eq!(scene.edges[1].custom_dash, [0; 2]);
+        assert_eq!(scene.edges[1].linetype, formo_api::LineType::Center);
+        assert_eq!(super::super::Geometry::new(scene).line_patterns, vec![row]);
+    }
+
+    #[test]
+    fn line_words_use_edge_visibility_for_ortho_and_perspective() {
+        use super::super::{DisplayOptions, Geometry, Uniform, line_words};
+        use bytemuck::Zeroable;
+        let geometry = Geometry::new(view(json!([
+            {"op":"define_layer","name":"Plot"},
+            {"op":"define_lin","name":"Pipe","pieces":[6.,-8.,2.,-4.],"lettering":{"text":"GAS","size":2.5,"at":1}},
+            {"op":"set_layer_lin","name":"Plot","lin":"Pipe"},
+            {"op":"build_mesh","as":"route","mesh":{"points":[[0,0,0],[1000,0,0]],"edges":[[0,1]],"faces":[]}},
+            {"op":"assign_layer","target":{"ref":"route"},"layer":"Plot"},
+            {"op":"box","origin":[100,-300,500],"size":[800,600,500]}
+        ])));
+        assert_eq!(geometry.words.len(), 1);
+        let display=DisplayOptions{edges:true,..Default::default()};
+        let mut uniform=Uniform::zeroed();
+        let mut ranges=Vec::new();
+        for projection in [0.,1.] {
+            uniform.edge_view[3]=projection;
+            uniform.eye_and_fog_start=[0.5,0.,2.,0.];
+            uniform.forward_and_fog_end=[0.,0.,-1.,0.];
+            line_words::visible_ranges(&geometry,&uniform,display,&mut ranges);
+            assert!(ranges.is_empty());
+            uniform.eye_and_fog_start=[0.5,0.,-2.,0.];
+            uniform.forward_and_fog_end=[0.,0.,1.,0.];
+            line_words::visible_ranges(&geometry,&uniform,display,&mut ranges);
+            assert_eq!(ranges.len(),1);
+            uniform.eye_and_fog_start=[0.5,2.,0.,0.];
+            uniform.forward_and_fog_end=[0.,-1.,0.,0.];
+            line_words::visible_ranges(&geometry,&uniform,display,&mut ranges);
+            assert!(ranges.is_empty());
+        }
+    }
+
+    #[test]
+    fn line_words_are_display_only_and_centered_on_the_real_gap() {
+        for (end, length) in [
+            ([2000, 0, 0], 2.0),
+            ([-2000, 0, 0], 2.0),
+            ([0, 0, 2000], 2.0),
+            ([0, 2000, 0], 2.0),
+            ([200, 0, 0], 0.2),
+        ] {
+            let scene = view(json!([
+                {"op":"define_lin","name":"Pipe","pieces":[6.,-8.,2.,-4.],"lettering":{"text":"A水","size":2.5,"at":1}},
+                {"op":"set_layer_lin","name":"Layer 0","lin":"Pipe"},
+                {"op":"set_line_type_color","name":"Layer 0","rgb":[1.,0.,0.]},
+                {"op":"build_mesh","mesh":{"points":[[0,0,0],end],"edges":[[0,1]],"faces":[]}}
+            ]));
+            assert_eq!(scene.edges.len(), 1);
+            let g = super::super::Geometry::new(scene);
+            assert_eq!(g.line_segments.len(), 1);
+            assert_eq!(g.edges.len(), 1);
+            assert_eq!(g.technical_lines.len(), g.word_vertices as usize);
+            assert!(((g.bounds.max - g.bounds.min).length() - length).abs() < 1e-5);
+            if length < 0.5 {
+                assert_eq!(g.word_vertices, 0);
+                continue;
+            }
+            assert!(g.word_vertices > 100);
+            let axis = super::super::Vec3::from_array(end.map(|v| v as f32)).normalize();
+            let mut spans = [(f32::INFINITY, f32::NEG_INFINITY); 2];
+            for v in &g.technical_lines {
+                let d = super::super::Vec3::from_array(v.point).dot(axis);
+                let span = &mut spans[(d > 1.) as usize];
+                span.0 = span.0.min(d);
+                span.1 = span.1.max(d);
+                assert_eq!(v.color_and_shade, [1., 0., 0., 1.]);
+            }
+            for (i, (min, max)) in spans.into_iter().enumerate() {
+                assert!((0.5 * (min + max) - i as f32 - 0.5).abs() < 1e-4);
+                assert!(max - min < 0.4);
+            }
+        }
+    }
+
+    #[test]
+    fn model_line_switch_keeps_all_edges_and_layer_overrides() {
+        let steps = json!([
+            {"op":"define_layer","name":"Plot"},
+            {"op":"define_lin","name":"Ticks","pieces":[3.,-1.,0.,-1.]},
+            {"op":"set_layer_lin","name":"Plot","lin":"Ticks"},
+            {"op":"set_layer_linetype","name":"Layer 0","linetype":"center"},
+            {"op":"set_line_type_color","name":"Layer 0","rgb":[1.,0.,0.]},
+            {"op":"set_line_type_color","name":"Plot","rgb":[0.5,0.25,1.]},
+            {"op":"define_material","name":"Green","rgb":[0,255,0]},
+            {"op":"build_mesh","mesh":{"points":[[0,0,0],[1200,0,0],[1200,1200,0]],
+                "edges":[[0,1],[1,2],[2,0]],"faces":[[[0,1,2]]]},
+                "attributes":{"edges":[{"edge":0,"layer":"Plot","material":"Green"}]}}
+        ]);
+        let host = Projects::default();
+        let mut doc = host.run(Job::New).unwrap();
+        let mut apply = |steps: serde_json::Value| {
+            let request = serde_json::from_value(json!({
+                "version":1,"action":"apply","unit":"mm","base":doc.revision,"steps":steps
+            }))
+            .unwrap();
+            doc = host
+                .run(Job::Command {
+                    session: doc.session.clone(),
+                    request,
+                })
+                .unwrap();
+            doc.mesh.take().unwrap()
+        };
+        let on = apply(steps);
+        let off = apply(
+            json!([{"op":"edit_scene","edit":{"kind":"modeling_aids","aids":{"model_linetypes":false}}}]),
+        );
+        assert_eq!(on.edges[0].material_color, Some([128, 64, 255]));
+        assert_eq!(on.edges[1].material_color, Some([255, 0, 0]));
+        assert_eq!(off.edges[0].material_color, Some([0, 255, 0]));
+        assert_eq!(off.edges[1].material_color, None);
+        assert_eq!(on.line_patterns.len(), 1);
+        assert!(off.line_patterns.is_empty());
+        assert_ne!(on.edges[0].custom_dash, [0; 2]);
+        assert_eq!(on.edges[1].linetype, formo_api::LineType::Center);
+        assert_eq!(on.edges.len(), off.edges.len());
+        for (a, b) in on.edges.iter().zip(&off.edges) {
+            assert_eq!(a.points, b.points);
+            assert_eq!(a.source_edge, b.source_edge);
+            assert_eq!(b.custom_dash, [0; 2]);
+            assert!(b.linetype.continuous());
+        }
+    }
+
+    #[test]
     fn painted_soft_seam_stays_a_model_edge_and_hidden_edges_stay_out() {
         let scene = view(json!([
             {"op":"define_material","name":"Red","rgb":[255,0,0]},
@@ -2139,6 +3258,9 @@ mod tests {
                     panic!("no opening rim on {side:?}")
                 };
                 assert!(grip.outward.distance(Vec3::new(0., -2., -1.).normalize()) < 1e-6);
+                let delta = grip.world_delta(1000.);
+                assert!((delta[1] + 2000. / 5_f64.sqrt()).abs() < 1e-10);
+                assert!((delta[2] + 1000. / 5_f64.sqrt()).abs() < 1e-10);
                 let super::super::BoundaryKind::Opening(back) = grip.kind else {
                     panic!("expected an opening")
                 };
@@ -2260,6 +3382,66 @@ mod tests {
             if count < 2 {
                 steps.push(json!({"op":"edit_topology","target":{"ref":"sheet"},
                     "edit":{"kind":"pull_face","face":count+1,"distance":250}}));
+            }
+        }
+    }
+
+    #[test]
+    fn box_tools_follow_the_visible_element_under_the_cursor_across_objects() {
+        use super::super::{
+            Camera, CubeFace, CursorProjection, Geometry, Pos2, Rect, Vec2, Vec3, ViewportTool,
+        };
+        let block = json!({"op":"box","size":[2000,2000,1500]});
+        let other = json!({"op":"box","origin":[3000,0,0],"size":[2000,2000,1500]});
+        let shared = json!({"op":"box","as":"part","origin":[6000,0,0],"size":[2000,2000,1500]});
+        let component = json!({"op":"make_component","target":{"ref":"part"}});
+        for extra in [false, true] {
+            let mut steps = vec![
+                block.clone(),
+                other.clone(),
+                shared.clone(),
+                component.clone(),
+            ];
+            if extra {
+                steps.push(block.clone());
+            }
+            let scene = view(json!(steps));
+            let ids = scene.groups.clone();
+            let g = Geometry::new(scene);
+            let mut camera = Camera {
+                target: g.bounds.center(),
+                ..Default::default()
+            };
+            camera.look_at(CubeFace::Top);
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200., 800.));
+            let frame = camera.frame(rect, g.bounds);
+            let at = |x, y| CursorProjection {
+                frame,
+                rect,
+                pointer: frame.screen(rect, Vec3::new(x, y, 1.5)).unwrap(),
+            };
+            let pick = |x| {
+                let cursor = at(x, 1.);
+                let hit = g.construction(cursor, ViewportTool::Extrude { face: None })?;
+                let loops = g.pull_boundaries(hit)?;
+                assert_eq!(hit.source.face?.source_face, Some(hit.region?));
+                assert_eq!(loops.len(), 1);
+                assert!(loops[0].iter().all(|p| p.z == 1.5));
+                hit.object
+            };
+            assert_eq!(pick(1.), (!extra).then_some(ids[0].as_str()));
+            assert_eq!(pick(4.), Some(ids[1].as_str()));
+            assert_eq!(pick(7.), None);
+            assert_eq!(pick(3.00005), None);
+            for (cursor, kind) in [
+                (at(4., 1.), "face"),
+                (at(4., 0.), "edge"),
+                (at(3., 0.), "vertex"),
+            ] {
+                let hit = g.linked_hit(cursor, Default::default()).unwrap();
+                assert!(matches!(g.linked_pick(cursor, &ids[..1], hit),
+                    Some(BoundaryPick::Linked(id, grip)) if id == ids[1] && grip.kind == kind));
+                assert!(g.linked_pick(cursor, &ids[..2], hit).is_none());
             }
         }
     }
@@ -3003,7 +4185,7 @@ mod tests {
                     start,
                     close: None,
                     outline: &[],
-                    divide: start.is_some(),
+                    divide: start.map(|_| crate::viewport::LineDivision::Explicit(&id)),
                 },
             )?;
             let bound = g.cut_feature(
@@ -3241,7 +4423,7 @@ mod tests {
                         cursor,
                         ViewportTool::Line {
                             outline: &[],
-                            divide: false,
+                            divide: None,
                             start: None,
                             close: None,
                         },
@@ -3282,7 +4464,7 @@ mod tests {
         };
         let line = ViewportTool::Line {
             outline: &[],
-            divide: false,
+            divide: None,
             start: None,
             close: None,
         };
@@ -3353,7 +4535,7 @@ mod tests {
                     cursor,
                     ViewportTool::Line {
                         outline: &[],
-                        divide: false,
+                        divide: None,
                         start: None,
                         close: None,
                     },

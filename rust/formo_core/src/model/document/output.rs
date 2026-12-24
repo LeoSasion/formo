@@ -43,7 +43,7 @@ impl Patch {
     // A dry run exposes readable preview:N identities. Only their persisted
     // locations grow to a 32-byte simple UUID. Never inspect user payloads,
     // names or labels for lookalikes. Proofs and topology stamps are fixed width.
-    pub(super) fn preview_id_growth(&self) -> usize {
+    pub(super) fn preview_id_growth(&self, curve_table: bool) -> usize {
         fn growth(id: &str) -> usize {
             if id.starts_with("preview:") {
                 32usize.saturating_sub(id.len())
@@ -52,7 +52,10 @@ impl Patch {
             }
         }
         let groups = hierarchy::walk(&self.created)
-            .map(|row| growth(&row.object.id))
+            .map(|row| {
+                let extra = curve_table && row.mesh.as_ref().is_some_and(|m| m.has_rims());
+                growth(&row.object.id) * (1 + usize::from(extra))
+            })
             .sum::<usize>();
         let anchors = self
             .dimensions
@@ -108,7 +111,7 @@ impl Document {
     pub(super) fn reserve_stamps(&self, bytes: usize) -> usize {
         let mut stamps = self.materials.len();
         if stamps != 0 {
-            for row in hierarchy::walk(&self.objects) {
+            for row in hierarchy::walk(&self.objects).chain(&self.kept) {
                 stamps += usize::from(row.object.material.is_some());
                 if let Some(attrs) = row.mesh.as_ref().and_then(Mesh::attributes) {
                     stamps += attrs.edges.len() + 2 * attrs.faces.len();
@@ -126,14 +129,27 @@ impl Document {
     /// only trigger a count, never reject a transaction. Reordering the file
     /// definition table or reparenting a member can resize unrelated rows.
     pub(super) fn next_fm_bound(&self, patch: &Patch) -> usize {
-        // An explicit removal cannot mix with another edit, reparent a
+        // A longer name may occur on every edge of every definition.
+        // Appending a live definition can also widen every stored proto index.
+        if self.curve_changes(patch) || patch.layer_rename.is_some()
+            || !self.kept.is_empty() && !patch.created.is_empty()
+        {
+            return usize::MAX;
+        }
+        // A whole removal may also discard guides but cannot reparent a
         // survivor or transfer a shared definition. Remaining proto numbers
         // can only decrease, proofs are fixed width, and planning protects
         // surviving curve IDs. The previous bound still covers the file.
-        if patch.removal.is_some() {
+        if patch.lines.is_some()
+            || patch.patterns.is_some()
+            || patch.removal.as_ref().is_some_and(|r| r.transfers_links())
+        {
+            return usize::MAX;
+        }
+        if patch.removal.is_some() && !patch.erased_elements {
             return self.fm_bound;
         }
-        if patch.regroup.is_some()
+        if patch.member_property.is_some() || !patch.scene_visibility.roots.is_empty() || patch.scenes.is_some() || patch.texture.is_some() || patch.site.is_some() || patch.replaced_group.is_some() || patch.member_edit.is_some() || patch.regroup.is_some() || patch.relocation.is_some() || patch.replacement.is_some() || patch.placed_template.is_some() || patch.piece_swap.is_some()
             || !patch.forks.is_empty()
             // A new extension or topology reference on a shared mesh
             // can also change the records of every untouched placement.
@@ -157,6 +173,7 @@ impl Document {
             patch.materials.len()
                 + patch.layers.len()
                 + patch.layer_changes.len()
+                + usize::from(patch.north_deg.is_some())
                 + usize::from(patch.active_layer.is_some()),
             2048,
         );
@@ -166,6 +183,16 @@ impl Document {
         );
         // Includes escaped label text, both anchor paths and future room
         // for moving the endpoints. Opaque imported labels are never rebuilt.
+        if let Some(change) = &patch.leader {
+            add(1, change.growth_bound());
+        }
+        if let Some(rows) = &patch.sections {
+            add(rows.len() + 1, 4096);
+        }
+        add(patch.guides.len() + patch.guide_moves.len(), 2048);
+        if let Some(edit) = &patch.dimension_edit {
+            add(1, edit.growth_bound());
+        }
         add(patch.dimensions.len(), 64 * 1024);
         for mesh in patch
             .created

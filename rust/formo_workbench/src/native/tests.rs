@@ -6,6 +6,8 @@ use std::{sync::mpsc, time::Duration};
 
 #[path = "tests/rotation.rs"]
 mod rotation;
+#[path = "tests/loose.rs"]
+mod loose;
 
 fn job(snapshot: &Snapshot, mut request: Request) -> Job {
     request.base = snapshot.revision.clone();
@@ -23,8 +25,92 @@ fn save(projects: &Projects, snapshot: &Snapshot) -> Result<Vec<u8>, String> {
     )
 }
 
+fn revise_pull(
+    host: &Projects,
+    snapshot: &Snapshot,
+    path: &[String],
+    distance: f64,
+) -> Result<Snapshot, String> {
+    host.run(Job::ReviseProfile {
+        session: snapshot.session.clone(),
+        base: snapshot.revision.clone().unwrap(),
+        path: path.to_vec(),
+        value: formo_core::model::ProfileValue::Pull(distance),
+    })
+}
+
 fn id(snapshot: &Snapshot) -> String {
     snapshot.objects.as_ref().unwrap()[0].id.clone()
+}
+
+#[test]
+fn native_document_units_defaults_are_initial_state_and_do_not_override_open_files() {
+    let projects = Projects::default();
+    let old = projects.run(Job::New).unwrap();
+    let original = save(&projects, &old).unwrap();
+    projects.set_new_document_units(Some(
+        serde_json::from_value(serde_json::json!({"length":"mm","precision":1})).unwrap(),
+    ));
+    let new = projects.run(Job::New).unwrap();
+    assert_eq!(new.history_state, 0);
+    assert!(!new.can_undo && !new.can_redo);
+    assert_eq!(new.units.length.format(1.), "1000.0 mm");
+    let opened = projects
+        .run(Job::Open {
+            name: "metres.fm".into(),
+            bytes: original.clone(),
+        })
+        .unwrap();
+    assert_eq!(opened.units.length.format(1.), "1.00 m");
+    assert_eq!(save(&projects, &old).unwrap(), original);
+    projects.set_new_document_units(None);
+    let restored = projects
+        .run(Job::Open {
+            name: "mm.fm".into(),
+            bytes: save(&projects, &new).unwrap(),
+        })
+        .unwrap();
+    assert_eq!(restored.units.length.format(1.), "1000.0 mm");
+}
+
+#[test]
+fn undo_depth_is_shared_by_open_and_future_projects_without_sharing_history() {
+    let projects = Projects::default();
+    let edit = |snapshot: &Snapshot, x: usize| {
+        let request = serde_json::from_value(serde_json::json!({
+            "version":1,"action":"apply","unit":"m",
+            "steps":[{"op":"add_guide","point":[x,0,0]}]
+        }))
+        .unwrap();
+        projects.run(job(snapshot, request)).unwrap()
+    };
+    let make = |job| {
+        let blank = projects.run(job).unwrap();
+        let a = edit(&blank, 1);
+        let b = edit(&a, 2);
+        (a, b)
+    };
+    let (a, b) = make(Job::New);
+    let (c, d) = make(Job::New);
+    let bytes = save(&projects, &b).unwrap();
+    projects.set_undo_steps(1).unwrap();
+    assert_eq!(save(&projects, &b).unwrap(), bytes);
+    let (e, f) = make(Job::Open {
+        name: "copy.fm".into(),
+        bytes,
+    });
+    let (g, h) = make(Job::New);
+    for (start, end) in [(c, d), (e, f), (a, b), (g, h)] {
+        let saved = save(&projects, &end).unwrap();
+        let undo = projects.run(job(&end, Request::new(Action::Undo))).unwrap();
+        assert!(!undo.can_undo && undo.can_redo);
+        assert_eq!(undo.history_state, start.history_state);
+        let redo = projects
+            .run(job(&undo, Request::new(Action::Redo)))
+            .unwrap();
+        assert_eq!(redo.history_state, end.history_state);
+        assert_eq!(save(&projects, &redo).unwrap(), saved);
+    }
 }
 
 #[test]
@@ -141,6 +227,8 @@ fn native_completion_uses_the_workbench_sequence_and_source() {
     api.native_snapshot(
         projects.clone(),
         Job::New,
+        None,
+        crate::app::PRIMARY_PANE,
         Update::Replaced,
         tx.clone(),
         ui.clone(),
@@ -158,6 +246,8 @@ fn native_completion_uses_the_workbench_sequence_and_source() {
     api.native_snapshot(
         projects.clone(),
         job(&blank, recipe),
+        None,
+        crate::app::PRIMARY_PANE,
         Update::OutlinerHistory,
         tx,
         ui,
@@ -253,6 +343,137 @@ fn rectangles_extrude_in_both_directions_on_each_principal_plane() {
                 assert_eq!(save(&host, &kept).unwrap(), bytes);
             }
         }
+    }
+}
+
+#[test]
+fn pull_a_box_by_its_visible_faces_then_reopen_and_continue() {
+    use serde_json::json;
+    let host = Projects::default();
+    let blank = host.run(Job::New).unwrap();
+    let sheet = ui_command(
+        &host,
+        &blank,
+        json!({"op":"rectangle","start":[0.,0.,0.],"end":[4.,3.,0.],"normal":[0.,0.,1.]}),
+    )
+    .unwrap();
+    let uid = id(&sheet);
+    let block = ui_command(
+        &host,
+        &sheet,
+        json!({"op":"push_pull","id":uid,"height":2.}),
+    )
+    .unwrap();
+    let pull = |s: &Snapshot, axis: usize, coordinate: f32, height: f64| {
+        let doc = Document::from_fm(&save(&host, s).unwrap()).unwrap();
+        let drawing = doc.drawing(&mut Default::default()).unwrap();
+        let mesh = &drawing.definitions[0];
+        let controls = mesh.edit_controls();
+        assert_eq!(controls.pulls.len(), 6);
+        let face = controls
+            .pulls
+            .into_iter()
+            .find(|&i| {
+                mesh.face_loops(i)
+                    .flatten()
+                    .all(|&v| mesh.points()[v][axis] == f64::from(coordinate))
+            })
+            .unwrap();
+        let probe = host
+            .pull_probe(&s.session, s.revision.as_deref().unwrap(), &uid, face)
+            .unwrap();
+        assert_eq!(probe.normal[axis], if coordinate == 0. { -1. } else { 1. });
+        assert!(probe.stop.is_none() && probe.levels.is_empty());
+        json!({"op":"push_pull","id":uid,"height":height,"region":face,"keep_base":false})
+    };
+    let initial = save(&host, &block).unwrap();
+    let top = pull(&block, 2, 2., 0.5);
+    let taller = ui_command(&host, &block, top.clone()).unwrap();
+    assert_eq!(
+        taller.objects.as_ref().unwrap()[0].bounds,
+        Some([[0.; 3], [4., 3., 2.5]])
+    );
+    assert!(ui_command(&host, &block, top).is_err());
+    let raised = save(&host, &taller).unwrap();
+    let undo = ui_command(&host, &taller, json!({"op":"undo"})).unwrap();
+    assert_eq!(save(&host, &undo).unwrap(), initial);
+    let redo = ui_command(&host, &undo, json!({"op":"redo"})).unwrap();
+    assert_eq!(save(&host, &redo).unwrap(), raised);
+    host.close(&redo.session);
+    let loaded = host
+        .run(Job::Open {
+            name: "box.fm".into(),
+            bytes: raised.clone(),
+        })
+        .unwrap();
+    for distance in [-3., -4.] {
+        let collapse = pull(&loaded, 1, 0., distance);
+        assert!(ui_command(&host, &loaded, collapse).is_err());
+        assert_eq!(save(&host, &loaded).unwrap(), raised);
+    }
+    let side = ui_command(&host, &loaded, pull(&loaded, 1, 0., -0.25)).unwrap();
+    let wider = ui_command(&host, &side, pull(&side, 0, 4., 1.)).unwrap();
+    assert_eq!(id(&wider), uid);
+    assert_eq!(
+        wider.objects.as_ref().unwrap()[0].bounds,
+        Some([[0., 0.25, 0.], [5., 3., 2.5]])
+    );
+    let scene = wider.mesh.as_ref().unwrap();
+    assert_eq!((scene.edges.len(), scene.triangles.len()), (12, 12));
+    let deeper = ui_command(&host, &wider, pull(&wider, 2, 0., 0.1)).unwrap();
+    assert_eq!(
+        deeper.objects.as_ref().unwrap()[0].bounds,
+        Some([[0., 0.25, -0.1], [5., 3., 2.5]])
+    );
+}
+
+#[test]
+fn native_layer_color_alpha_history_and_locked_resources() {
+    use serde_json::json;
+    let host = Projects::default();
+    let blank = host.run(Job::New).unwrap();
+    let original = ui_command(
+        &host,
+        &blank,
+        json!({"op":"rectangle","start":[0,0,0],"end":[1,1,0],"normal":[0,0,1]}),
+    )
+    .unwrap();
+    let palette = |visible| json!({"op":"modeling_aids","aids":{"color_by_layer":visible}});
+    let change = json!({"op":"layer_color","layer":"Layer 0","rgba":[17,103,254,102]});
+    let reset = json!({"op":"layer_color","layer":"Layer 0","rgba":null});
+    let face = |s: &Snapshot| s.mesh.as_ref().unwrap().triangles[0].color;
+    let base = ui_command(&host, &original, change.clone()).unwrap();
+    assert_eq!(face(&base), face(&original));
+    let on = ui_command(&host, &base, palette(true)).unwrap();
+    assert_eq!(face(&on), [17, 103, 254, 102]);
+    let bytes = save(&host, &on).unwrap();
+    let reopened = host
+        .run(Job::Open {
+            name: "color.fm".into(),
+            bytes: bytes.clone(),
+        })
+        .unwrap();
+    assert_eq!(face(&reopened), face(&on));
+    assert!(reopened.layers[0].custom_color);
+    let auto = ui_command(&host, &reopened, reset.clone()).unwrap();
+    assert!(!auto.layers[0].custom_color);
+    assert_eq!(face(&auto), original.layers[0].rgba.unwrap());
+    let back = ui_command(&host, &auto, json!({"op":"undo"})).unwrap();
+    assert_eq!(save(&host, &back).unwrap(), bytes);
+    let locked = ui_command(
+        &host,
+        &back,
+        json!({"op":"layer_lock","layer":"Layer 0","locked":true}),
+    )
+    .unwrap();
+    let protected = save(&host, &locked).unwrap();
+    for cmd in [
+        reset,
+        change,
+        json!({"op":"layer_hatch","layer":"Layer 0","hatch":{"pattern":"dots"}}),
+    ] {
+        assert!(ui_command(&host, &locked, cmd).is_err());
+        assert_eq!(save(&host, &locked).unwrap(), protected);
     }
 }
 
@@ -602,7 +823,11 @@ fn a_distant_face_rejects_unrepresentable_push_pull_and_move_distances() {
         json!({"op":"push_pull","id":uid,"height":0.25}),
     )
     .unwrap();
-    let back = ui_command(&host, &wall, json!({"op":"undo"})).unwrap();
+    let saved = save(&host, &wall).unwrap();
+    assert!(revise_pull(&host, &wall, &[], 0.2).is_err());
+    assert_eq!(save(&host, &wall).unwrap(), saved);
+    let revised = revise_pull(&host, &wall, &[], 0.5).unwrap();
+    let back = ui_command(&host, &revised, json!({"op":"undo"})).unwrap();
     assert_eq!(save(&host, &back).unwrap(), before);
 }
 
@@ -632,14 +857,25 @@ fn copied_move_and_rotation_return_only_the_new_selection_and_share_history() {
     assert_eq!(moved.selection, [pair[1].id.clone()]);
     let ids = [&pair[0].id, &pair[1].id];
     let before = save(&host, &moved).unwrap();
-    let turn =
-        json!({"op":"rotate","ids":ids,"copy":true,"angle_deg":90,"axis":[0,0,1],"center":[0,0,0]});
-    let rotated = ui_command(&host, &moved, turn.clone()).unwrap();
+    // At the origin the first rotated copy shares a full interval with
+    // its source. The other one remains an independent new selection.
+    let mut turn=json!({"op":"rotate","ids":ids,"copy":true,"angle_deg":90,"axis":[0,0,1],"center":[0,0,0]});
+    let joined=ui_command(&host,&moved,turn.clone()).unwrap();
+    let three=joined.objects.as_ref().unwrap();
+    assert_eq!(three.len(),3);
+    assert_eq!(three[0].id,original);
+    assert_eq!(three[0].bounds,Some([[-1.,0.,0.],[2.,2.,0.]]));
+    assert_eq!(joined.selection,[three[2].id.clone()]);
+    let restored=ui_command(&host,&joined,json!({"op":"undo"})).unwrap();
+    assert_eq!(save(&host,&restored).unwrap(),before);
+    // A pivot below the source leaves a gap. Both new IDs must be selected.
+    turn["center"]=json!([0,-1,0]);
+    let rotated = ui_command(&host, &restored, turn.clone()).unwrap();
     let four = rotated.objects.as_ref().unwrap();
     assert_eq!(four.len(), 4);
     assert_eq!(rotated.selection, [four[2].id.clone(), four[3].id.clone()]);
-    assert_eq!(four[2].bounds, Some([[-1., 0., 0.], [0., 2., 0.]]));
-    assert_eq!(four[3].bounds, Some([[-1., 3., 0.], [0., 5., 0.]]));
+    assert_eq!(four[2].bounds, Some([[-2., -1., 0.], [-1., 1., 0.]]));
+    assert_eq!(four[3].bounds, Some([[-2., 2., 0.], [-1., 4., 0.]]));
     let after = save(&host, &rotated).unwrap();
     let undo = ui_command(&host, &rotated, json!({"op":"undo"})).unwrap();
     assert_eq!(before, save(&host, &undo).unwrap());
@@ -906,6 +1142,7 @@ fn removal_requires_a_current_confirmation_and_retains_the_projects_other_edits(
     let objects = initial.objects.as_ref().unwrap();
     let ids = vec![objects[3].id.clone(), objects[7].id.clone()];
     let confirmed = |s: &Snapshot, ids: Vec<String>| Job::ConfirmedRemoval {
+        instances: vec![],
         session: s.session.clone(),
         base: s.revision.clone().unwrap(),
         ids,
@@ -971,14 +1208,10 @@ fn regroup_selects_the_new_root_then_the_lifted_walls_and_restores_history_selec
     let b = &rows[2].id;
     let make = |ids| json!({"op":"make_group","ids":ids,"name":"南北墙"});
     let original = save(&host, &before).unwrap();
-    assert!(
-        ui_command(&host, &before, make(json!([a, rows[6].id])))
-            .err()
-            .unwrap()
-            .contains("独立")
-    );
-    assert_eq!(save(&host, &before).unwrap(), original);
-    let joined = ui_command(&host, &before, make(json!([b, a]))).unwrap();
+    let partial = ui_command(&host, &before, make(json!([a, rows[6].id]))).unwrap();
+    let restored = ui_command(&host, &partial, json!({"op":"undo"})).unwrap();
+    assert_eq!(save(&host, &restored).unwrap(), original);
+    let joined = ui_command(&host, &restored, make(json!([b, a]))).unwrap();
     let root = &joined.selection[0];
     let group = joined
         .objects
@@ -1027,6 +1260,152 @@ fn regroup_selects_the_new_root_then_the_lifted_walls_and_restores_history_selec
 }
 
 #[test]
+fn scope_input_preserves_measured_and_painted_profile_inside_group() {
+    use serde_json::json;
+    let host = Projects::default();
+    let profile = host
+        .run(Job::Open {
+            name: "profile.fm".into(),
+            bytes: include_bytes!("../../../../tests/data/standalone/painted-profile.fm").to_vec(),
+        })
+        .unwrap();
+    let member = id(&profile);
+    let group = ui_command(
+        &host,
+        &profile,
+        json!({"op":"make_group","name":"Courtyard","ids":[member]}),
+    )
+    .unwrap();
+    let path = vec![id(&group).to_owned()];
+    let entered = host
+        .run(Job::ChangeScope {
+            session: group.session.clone(),
+            base: group.revision.clone().unwrap(),
+            from: vec![],
+            to: path.clone(),
+        })
+        .unwrap();
+    let before = save(&host, &entered).unwrap();
+    let scoped = |scene: &Snapshot, payload: serde_json::Value| {
+        let mut request = command(&payload, scene.objects.as_deref().unwrap()).unwrap();
+        request.base = scene.revision.clone();
+        host.run(Job::ScopedCommand {
+            session: scene.session.clone(),
+            path: path.clone(),
+            request,
+        })
+    };
+    let mut all = vec![json!({"kind":"face","index":0})];
+    all.extend((0..14).map(|i| json!({"kind":"edge","index":i})));
+    let nested = scoped(
+        &entered,
+        json!({"op":"make_group","id":member,"name":"Nested","elements":all}),
+    )
+    .unwrap();
+    let bytes = save(&host, &nested).unwrap();
+    let nested_scene =
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["scene"].clone();
+    let parent = &nested_scene["groups"][0]["children"][0];
+    assert_eq!(
+        nested_scene["dimensions"][0]["anchors"]["a"]["path"],
+        json!([path[0], parent["uid"], member])
+    );
+    let original = serde_json::from_slice::<serde_json::Value>(&before).unwrap()["scene"].clone();
+    for key in ["materials", "layers"] {
+        assert_eq!(nested_scene[key], original[key]);
+    }
+    assert_eq!(
+        original["protos"][1]["faces"],
+        nested_scene["protos"][2]["faces"]
+    );
+    let unwrapped = scoped(&nested, json!({"op":"undo"})).unwrap();
+    assert_eq!(save(&host, &unwrapped).unwrap(), before);
+    let copied = scoped(
+        &unwrapped,
+        json!({"op":"move","ids":[member],"copy":true,"delta":[12,0,0],
+        "elements":[{"kind":"face","index":0}]}),
+    )
+    .unwrap();
+    let copy_bytes = save(&host, &copied).unwrap();
+    let scene =
+        |bytes: &[u8]| serde_json::from_slice::<serde_json::Value>(bytes).unwrap()["scene"].clone();
+    let a = scene(&before);
+    let mut b = scene(&copy_bytes);
+    let ext = b["groups"][0]["children"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("ext")
+        .unwrap();
+    assert_eq!(ext["formo.topology.v1"].as_array().unwrap().len(), 1);
+    for key in ["dimensions", "materials", "layers", "groups"] {
+        assert_eq!(a[key], b[key], "{key}");
+    }
+    let faces = b["protos"][1]["faces"].as_array().unwrap();
+    assert_eq!(faces.len(), 2);
+    for key in ["color", "mat", "back", "layer"] {
+        assert!(!faces[0][key].is_null());
+        assert_eq!(faces[0][key], a["protos"][1]["faces"][0][key]);
+        assert_eq!(faces[0][key], faces[1][key]);
+    }
+    let copy_opened = host
+        .run(Job::Open {
+            name: "copy.fm".into(),
+            bytes: copy_bytes.clone(),
+        })
+        .unwrap();
+    assert_eq!(save(&host, &copy_opened).unwrap(), copy_bytes);
+    let restored = scoped(&copied, json!({"op":"undo"})).unwrap();
+    assert_eq!(save(&host, &restored).unwrap(), before);
+    let raised = scoped(
+        &restored,
+        json!({"op":"push_pull","id":member,"region":0,"height":0.25,"keep_base":false}),
+    )
+    .unwrap();
+    let after = save(&host, &raised).unwrap();
+    assert!(revise_pull(&host, &raised, &[], 0.375).is_err());
+    let revised = revise_pull(&host, &raised, &path, 0.375).unwrap();
+    assert_ne!(save(&host, &revised).unwrap(), after);
+    let raised = revise_pull(&host, &revised, &path, 0.25).unwrap();
+    assert_eq!(save(&host, &raised).unwrap(), after);
+    let undo = scoped(&raised, json!({"op":"undo"})).unwrap();
+    assert_eq!(save(&host, &undo).unwrap(), before);
+    let redo = scoped(&undo, json!({"op":"redo"})).unwrap();
+    assert_eq!(save(&host, &redo).unwrap(), after);
+    let reopened = host
+        .run(Job::Open {
+            name: "courtyard.fm".into(),
+            bytes: after.clone(),
+        })
+        .unwrap();
+    let scene =
+        |bytes: &[u8]| serde_json::from_slice::<serde_json::Value>(bytes).unwrap()["scene"].clone();
+    let old = scene(&before);
+    let new = scene(&after);
+    for key in ["dimensions", "materials", "layers"] {
+        assert_eq!(new[key], old[key], "{key}");
+    }
+    assert_eq!(
+        new["dimensions"][0]["anchors"]["a"]["path"],
+        json!([path[0], member])
+    );
+    for snapshot in [&raised, &reopened] {
+        let mesh = snapshot.mesh.as_ref().unwrap();
+        assert_eq!(mesh.edges.len(), 42);
+        for tri in &mesh.triangles {
+            let base = tri.points.iter().all(|p| p[2] == 3.);
+            assert_eq!(
+                tri.color,
+                if base {
+                    [51, 102, 32, 255]
+                } else {
+                    [76, 128, 178, 255]
+                }
+            );
+        }
+    }
+}
+
+#[test]
 fn pulling_a_two_sided_measured_profile_in_either_direction_is_one_edit() {
     use serde_json::json;
     for height in [-0.25, 0.25] {
@@ -1048,7 +1427,12 @@ fn pulling_a_two_sided_measured_profile_in_either_direction_is_one_edit() {
         )
         .unwrap();
         assert_eq!(id(&raised), object.id);
+        let direct = save(&host, &raised).unwrap();
+        let reverse = revise_pull(&host, &raised, &[], -0.5).unwrap();
+        assert!(revise_pull(&host, &raised, &[], 0.75).is_err());
+        let raised = revise_pull(&host, &reverse, &[], f64::from(height)).unwrap();
         let model = save(&host, &raised).unwrap();
+        assert_eq!(model, direct);
         let reopened = host
             .run(Job::Open {
                 name: "实体.fm".into(),
@@ -1149,6 +1533,10 @@ fn offset_and_pull_use_the_picked_face_and_the_observed_revision() {
             assert_eq!(raised.mesh.as_ref().unwrap().edges.len(), edges);
             assert!(ui_command(&host, &start, pull).is_err());
             let result = save(&host, &raised).unwrap();
+            let changed = revise_pull(&host, &raised, &[], 1.5).unwrap();
+            assert_ne!(save(&host, &changed).unwrap(), result);
+            let raised = revise_pull(&host, &changed, &[], 3.).unwrap();
+            assert_eq!(save(&host, &raised).unwrap(), result);
             let undo = ui_command(&host, &raised, json!({"op":"undo"})).unwrap();
             assert_eq!(save(&host, &undo).unwrap(), file);
             let redo = ui_command(&host, &undo, json!({"op":"redo"})).unwrap();
@@ -1502,6 +1890,7 @@ fn cut_uses_original_directed_edges_from_one_observed_drawing() {
         let uid = id(&panel);
         let old = save(&host, &panel).unwrap();
         let cut = || Job::CutFace {
+            path:vec![],
             session: panel.session.clone(),
             base: panel.revision.clone().unwrap(),
             id: uid.clone(),
@@ -1553,6 +1942,7 @@ fn cut_prepared_before_an_intervening_edit_cannot_commit() {
     let request = commands::cut_request(
         &host,
         &panel.session,
+        &[],
         panel.revision.clone().unwrap(),
         id(&panel),
         &[0],
@@ -1684,6 +2074,7 @@ fn cut_nonzero_face_with_shared_edges_and_off_face_vertex_snaps() {
         let original = save(&projects, &before).unwrap();
         let uid = id(&before);
         let cut = |faces| Job::CutFace {
+            path:vec![],
             session: before.session.clone(),
             base: before.revision.clone().unwrap(),
             id: uid.clone(),
@@ -1738,6 +2129,7 @@ fn cut_joins_loose_wires_in_one_scope_using_the_same_issued_request() {
     let uid = id(&before);
     let after = projects
         .run(Job::CutFace {
+            path:vec![],
             session: before.session.clone(),
             base: before.revision.clone().unwrap(),
             id: uid.clone(),

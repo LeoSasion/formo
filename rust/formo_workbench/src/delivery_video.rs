@@ -25,8 +25,10 @@ impl Workbench {
 
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
+    use super::super::ExportDialog;
     use super::super::{Delivery, DeliveryEvent, ExportKind, decode};
     use super::{Context, Workbench};
+    use crate::viewport::CaptureFrame;
     use crate::{
         api::{self, AnimationFrame, AnimationPlan, Request, SavedRender},
         chrome,
@@ -34,7 +36,8 @@ mod desktop {
     };
     use eframe::egui;
     use serde_json::json;
-    use std::collections::HashMap;
+    use std::sync::mpsc::{SyncSender, sync_channel};
+    use std::{collections::HashMap, path::PathBuf};
 
     pub(in crate::app::delivery) enum VideoEvent {
         Capability(Option<bool>),
@@ -42,6 +45,8 @@ mod desktop {
     }
 
     pub(in crate::app::delivery) enum VideoStep {
+        Folder(Option<PathBuf>),
+        Prepared(tempfile::NamedTempFile),
         Plan(AnimationPlan),
         Started,
         Source(String, SavedRender),
@@ -49,7 +54,17 @@ mod desktop {
         Finished(Vec<u8>),
     }
 
+    struct Sequence {
+        session: String,
+        revision: String,
+        transparent: bool,
+        movie: bool,
+        folder: PathBuf,
+        writer: Option<SyncSender<CaptureFrame>>,
+    }
+
     pub(in crate::app::delivery) struct VideoExport {
+        sequence: Option<Sequence>,
         id: u64,
         base: String,
         name: String,
@@ -78,13 +93,199 @@ mod desktop {
             &self,
             ctx: &Context,
             id: u64,
-        ) -> impl FnOnce(Result<VideoStep, String>) + Send + 'static {
+        ) -> impl Fn(Result<VideoStep, String>) + Send + 'static {
             let send = self.send(ctx);
             move |result| send(DeliveryEvent::Video(VideoEvent::Step(id, result)))
         }
     }
 
+    fn prepare_frame(folder: &std::path::Path, frame: CaptureFrame) -> Result<VideoStep, String> {
+        use std::io::Write;
+        let bytes = frame.png()?;
+        let mut file = tempfile::NamedTempFile::new_in(folder).map_err(|e| e.to_string())?;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        file.flush().map_err(|e| e.to_string())?;
+        Ok(VideoStep::Prepared(file))
+    }
+
+    fn frame_name(stem: &str, frame: usize, count: usize) -> String {
+        let width = count.to_string().len().max(4);
+        format!("{stem}_{:0width$}.png", frame + 1)
+    }
+
+    fn valid_stem(stem: &str) -> bool {
+        !stem.is_empty()
+            && stem.len() <= 180
+            && !stem.ends_with('.')
+            && !stem
+                .chars()
+                .any(|c| c.is_control() || r#"\/:*?"<>|"#.contains(c))
+            && std::path::Path::new(stem)
+                .file_name()
+                .is_some_and(|s| s == stem)
+    }
+
+    #[test]
+    fn scene_sequence_preserves_a_conflicting_frame_and_cancelled_output() {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = parent.path().join("Plan");
+        std::fs::create_dir(&folder).unwrap();
+        let first = folder.join(frame_name("Plan", 0, 2));
+        std::fs::write(&first, b"prior").unwrap();
+        assert_eq!(
+            std::fs::create_dir(&folder).unwrap_err().kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        let frame = || CaptureFrame {
+            size: [1, 1],
+            rgba: vec![12, 13, 15, 255],
+        };
+        let VideoStep::Prepared(file) = prepare_frame(&folder, frame()).unwrap() else {
+            unreachable!()
+        };
+        assert!(file.persist_noclobber(&first).is_err());
+        assert_eq!(std::fs::read(&first).unwrap(), b"prior");
+        drop(prepare_frame(&folder, frame()).unwrap());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn scene_sequence_stays_in_a_new_directory_with_padded_names() {
+        for name in [
+            "",
+            ".",
+            "..",
+            "../images",
+            "c:\\work",
+            "a/b",
+            "test.",
+            "f:x",
+        ] {
+            assert!(!valid_stem(name));
+        }
+        assert!(valid_stem("外观 1"));
+        assert_eq!(frame_name("外观 1", 0, 24), "外观 1_0001.png");
+        assert_eq!(frame_name("Front", 23, 36000), "Front_00024.png");
+    }
+
     impl Workbench {
+        fn sequence_source(
+            &self,
+            session: &str,
+            revision: &str,
+            id: String,
+            send: impl FnOnce(Result<SavedRender, String>) + Send + 'static,
+        ) {
+            let Some(host) = self.native.clone() else {
+                send(Err(self.t("Document closed.", "文档已关闭。").into()));
+                return;
+            };
+            let (session, revision) = (session.to_owned(), revision.to_owned());
+            let style = self.native_style();
+            let site = self.site.latlon();
+            let year = crate::app::appearance::shadow_year();
+            std::thread::spawn(move || {
+                send(host.saved_render(&session, &revision, &id, style, site, year));
+            });
+        }
+
+        pub(in crate::app::delivery) fn sequence_preview(&mut self, ctx: &Context) {
+            let ticket = self.delivery.ticket();
+            let send = self.delivery.send(ctx);
+            let Some(dialog) = self.delivery.dialog.as_mut() else {
+                return;
+            };
+            let Some((session, revision)) = dialog.binding.clone() else {
+                return;
+            };
+            let Some(view) = self.views.first() else {
+                return;
+            };
+            dialog.saved_id = Some(view.id.clone());
+            dialog.source_ticket = ticket;
+            let display = self.viewport.display;
+            self.sequence_source(&session, &revision, view.id.clone(), move |r| {
+                send(super::super::DeliveryEvent::Scene(
+                    ticket,
+                    r.map(|r| CaptureSource::saved(r.mesh, r.camera, display)),
+                ));
+            });
+        }
+
+        pub(in crate::app::delivery) fn start_sequence(
+            &mut self,
+            ctx: &Context,
+            dialog: &ExportDialog,
+        ) {
+            self.delivery.busy = false;
+            let name = dialog.name.trim();
+            let name = if dialog.movie {
+                name.strip_suffix(".mkv").unwrap_or(name)
+            } else {
+                name
+            };
+            if !valid_stem(name) {
+                self.error = Some(
+                    self.t("Choose a name without a path.", "请输入不含路径的名称。")
+                        .into(),
+                );
+                return;
+            }
+            let Some((session, revision)) = dialog.binding.clone() else {
+                return;
+            };
+            let plan = match self.native_export_plan(dialog.fps) {
+                Ok(plan) => plan,
+                Err(e) => {
+                    self.error = Some(e);
+                    return;
+                }
+            };
+            let id = self.delivery.ticket();
+            let send = self.delivery.video_send(ctx, id);
+            let mut sources = HashMap::new();
+            if let (Some(view), Some(source)) = (&dialog.saved_id, &dialog.saved_source) {
+                sources.insert(view.clone(), source.clone());
+            }
+            self.delivery.busy = true;
+            self.delivery.video = Some(VideoExport {
+                id,
+                base: String::new(),
+                name: name.to_owned(),
+                size: dialog.options.size,
+                fps: dialog.fps,
+                display: self.viewport.display,
+                frames: plan.frames,
+                sources,
+                next: 0,
+                started: false,
+                finishing: false,
+                sequence: Some(Sequence {
+                    session,
+                    revision,
+                    transparent: dialog.options.transparent && !dialog.movie,
+                    movie: dialog.movie,
+                    folder: PathBuf::new(),
+                    writer: None,
+                }),
+            });
+            #[cfg(feature = "qa-benchmark")]
+            if let Some(parent) =
+                ctx.data_mut(|d| d.remove_temp::<PathBuf>(egui::Id::new("qa-sequence-parent")))
+            {
+                send(Ok(VideoStep::Folder(Some(parent))));
+                return;
+            }
+            let title = self
+                .t("Choose the export folder", "选择导出位置")
+                .to_string();
+            std::thread::spawn(move || {
+                let folder =
+                    pollster::block_on(rfd::AsyncFileDialog::new().set_title(title).pick_folder());
+                send(Ok(VideoStep::Folder(folder.map(|f| f.path().to_owned()))));
+            });
+        }
+
         pub(in crate::app) fn check_video(&mut self, ctx: &Context) {
             if self.delivery.video_probe_sent {
                 return;
@@ -119,6 +320,7 @@ mod desktop {
             };
             let id = self.delivery.ticket();
             let video = VideoExport {
+                sequence: None,
                 id,
                 base,
                 name,
@@ -163,6 +365,13 @@ mod desktop {
                 return;
             }
             let mut video = self.delivery.video.take().expect("Current video job");
+            if let Some(seq) = &video.sequence
+                && (self.session.as_ref() != Some(&seq.session)
+                    || self.modeling.revision() != Some(seq.revision.as_str()))
+            {
+                self.cancel_video(video);
+                return;
+            }
             let step = match result {
                 Ok(step) => step,
                 Err(error) => {
@@ -172,6 +381,108 @@ mod desktop {
                 }
             };
             match step {
+                VideoStep::Folder(parent) => {
+                    let Some(parent) = parent else {
+                        self.cancel_video(video);
+                        return;
+                    };
+                    let seq = video.sequence.as_mut().expect("native frame folder");
+                    seq.folder = if seq.movie {
+                        parent
+                    } else {
+                        parent.join(&video.name)
+                    };
+                    if seq.movie && seq.folder.join(format!("{}.mkv", video.name)).exists() {
+                        self.cancel_video(video);
+                        self.error = Some(
+                            self.t(
+                                "File exists. Choose another name.",
+                                "文件已存在，请换一个名称。",
+                            )
+                            .into(),
+                        );
+                        return;
+                    }
+                    if !seq.movie
+                        && let Err(error) = std::fs::create_dir(&seq.folder)
+                    {
+                        self.cancel_video(video);
+                        self.error = Some(format!(
+                            "{} {error}",
+                            self.t(
+                                "Cannot create a new frame folder. Choose a different name.",
+                                "无法创建新的序列文件夹，请换一个名称。"
+                            )
+                        ));
+                        return;
+                    }
+                    // At most one frame is outstanding. Only the UI thread
+                    // commits a completed file after rechecking the binding.
+                    let (writer, input) = sync_channel(1);
+                    seq.writer = Some(writer);
+                    let folder = seq.folder.clone();
+                    let send = self.delivery.video_send(ctx, id);
+                    let (movie, size, fps, count) =
+                        (seq.movie, video.size, video.fps, video.frames.len());
+                    std::thread::spawn(move || {
+                        if movie {
+                            let encode = || -> std::io::Result<_> {
+                                let file = tempfile::NamedTempFile::new_in(&folder)?;
+                                let mut encoder =
+                                    super::super::mkv::Movie::new(file, size, fps, count)?;
+                                for i in 0..count {
+                                    let Ok(frame) = input.recv() else {
+                                        return Ok(None);
+                                    };
+                                    encoder.push(frame)?;
+                                    if i + 1 < count {
+                                        send(Ok(VideoStep::Frame));
+                                    }
+                                }
+                                encoder.finish().map(Some)
+                            };
+                            match encode() {
+                                Ok(Some(file)) => send(Ok(VideoStep::Prepared(file))),
+                                Err(e) => send(Err(e.to_string())),
+                                Ok(None) => {}
+                            }
+                            return;
+                        }
+                        while let Ok(frame) = input.recv() {
+                            send(prepare_frame(&folder, frame));
+                        }
+                    });
+                    video.started = true;
+                    self.render_video_step(ctx, &mut video);
+                }
+                VideoStep::Prepared(temp) => {
+                    let seq = video.sequence.as_ref().expect("native frame");
+                    let dest = if seq.movie {
+                        seq.folder.join(format!("{}.mkv", video.name))
+                    } else {
+                        seq.folder
+                            .join(frame_name(&video.name, video.next, video.frames.len()))
+                    };
+                    if let Err(error) = temp.persist_noclobber(dest) {
+                        self.cancel_video(video);
+                        self.error = Some(error.error.to_string());
+                        return;
+                    }
+                    video.next += 1;
+                    if video.next == video.frames.len() {
+                        self.viewport.clear_capture_scene();
+                        self.delivery.busy = false;
+                        self.delivery.notice = Some(format!(
+                            "{} {} · {} {}",
+                            self.t("Exported", "已导出"),
+                            video.name,
+                            video.next,
+                            if seq.movie { "MKV" } else { "PNG" }
+                        ));
+                        return;
+                    }
+                    self.render_video_step(ctx, &mut video);
+                }
                 VideoStep::Plan(plan) => {
                     if plan.frames.is_empty() || plan.fps != video.fps {
                         self.cancel_video(video);
@@ -197,6 +508,9 @@ mod desktop {
                     self.render_video_step(ctx, &mut video);
                 }
                 VideoStep::Source(view, source) => {
+                    if video.sequence.is_some() {
+                        video.sources.clear();
+                    }
                     video.sources.insert(
                         view,
                         CaptureSource::saved(source.mesh, source.camera, video.display),
@@ -230,6 +544,12 @@ mod desktop {
             };
             let Some(mut source) = video.sources.get(&frame.view).cloned() else {
                 let view = frame.view.clone();
+                if let Some(seq) = &video.sequence {
+                    self.sequence_source(&seq.session, &seq.revision, view.clone(), move |r| {
+                        send(r.map(|source| VideoStep::Source(view, source)));
+                    });
+                    return;
+                }
                 let url = video.url(&format!("render-scene?view={}", urlencoding::encode(&view)));
                 api::fetch(Request::get(url), move |reply| {
                     send(
@@ -242,6 +562,26 @@ mod desktop {
             };
             source.pose = frame.camera;
             let size = video.size;
+            if let Some(seq) = &video.sequence {
+                if seq.transparent {
+                    source.hide_construction_grid();
+                }
+                let writer = seq.writer.clone().expect("frame folder ready");
+                self.viewport.capture_target().render(
+                    &source,
+                    size,
+                    size,
+                    seq.transparent,
+                    move |result| {
+                        if let Err(error) = result
+                            .and_then(|frame| writer.try_send(frame).map_err(|e| e.to_string()))
+                        {
+                            send(Err(error));
+                        }
+                    },
+                );
+                return;
+            }
             let url = video.url("video-frame");
             self.viewport
                 .capture_target()
@@ -260,7 +600,7 @@ mod desktop {
         fn cancel_video(&mut self, video: VideoExport) {
             self.delivery.busy = false;
             self.viewport.clear_capture_scene();
-            if video.started {
+            if video.started && video.sequence.is_none() {
                 api::fetch(
                     api::json_request(video.url("video-cancel"), json!({})),
                     |_| {},
@@ -275,7 +615,14 @@ mod desktop {
             let mut cancel = false;
             chrome::modal(ctx, "video progress", |ui| {
                 ui.set_width(chrome::dialog_width(ctx, 376.0));
-                chrome::dialog_title(ui, self.t("Exporting Scene Video", "正在导出场景视频"));
+                chrome::dialog_title(
+                    ui,
+                    if video.sequence.as_ref().is_some_and(|s| !s.movie) {
+                        self.t("Exporting PNG Sequence", "正在导出 PNG 序列")
+                    } else {
+                        self.t("Exporting Scene Video", "正在导出场景视频")
+                    },
+                );
                 if video.frames.is_empty() || video.finishing {
                     ui.horizontal(|ui| {
                         ui.spinner();
@@ -300,6 +647,7 @@ mod desktop {
                         .clicked();
                 });
             });
+            cancel |= video.sequence.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape));
             if cancel && let Some(video) = self.delivery.video.take() {
                 self.cancel_video(video);
             }

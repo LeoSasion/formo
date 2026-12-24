@@ -14,7 +14,13 @@ use std::{borrow::Cow, collections::HashMap};
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub(super) struct Graph {
+    #[serde(skip)]
+    pub crossing: Option<Box<crate::model::topology::join::crossing::Crossing>>,
+    #[serde(skip)]
+    pub wire_circle: Option<Box<super::geometry::Radial>>,
     pub flags: Vec<u8>,
+    #[serde(skip)]
+    pub has_hidden: bool,
     #[serde(skip)]
     pub incidence: Vec<usize>,
     #[serde(skip)]
@@ -53,14 +59,20 @@ fn flags(indices: Vec<usize>, bit: u8, bytes: &mut [u8]) -> Result<()> {
     Ok(())
 }
 
+/// Twice the signed area vector, evaluated relative to the first corner.
+pub(super) fn area_vector(points: &[Point], outer: &[usize]) -> Vec3 {
+    let anchor = Vec3::from_array(points[outer[0]]);
+    let p = |i| Vec3::from_array(points[i]) - anchor;
+    outer[1..]
+        .windows(2)
+        .fold(Vec3::ZERO, |sum, e| sum + p(e[0]).cross(p(e[1])))
+}
+
 /// The dominant-axis projection is one-to-one on the plane. Work relative
 /// to the first stored point to keep the plane check stable far from zero.
 pub(super) fn plane(points: &[Point], outer: &[usize]) -> Result<(Vec3, Vec3, usize)> {
     let anchor = Vec3::from_array(points[outer[0]]);
-    let p = |i| Vec3::from_array(points[i]) - anchor;
-    let normal = outer[1..]
-        .windows(2)
-        .fold(Vec3::ZERO, |sum, e| sum + p(e[0]).cross(p(e[1])));
+    let normal = area_vector(points, outer);
     let norm = normal.dot(normal).sqrt();
     if norm <= 1e-12 {
         return fail("polygon", "A ring has no usable area.");
@@ -209,6 +221,7 @@ pub(super) fn build(input: MeshTopology, scale: f64, ids: &mut Vec<u16>) -> Resu
     }
     graph.flags.resize(edges.len(), 0);
     flags(soft, 1, &mut graph.flags)?;
+    graph.has_hidden = !hidden.is_empty();
     flags(hidden, 2, &mut graph.flags)?;
     graph.loose = graph.incidence.iter().filter(|&&n| n == 0).count();
     let mut wire = linework::ordered(points, Some(edges), scale, ids)?;

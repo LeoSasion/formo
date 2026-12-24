@@ -49,6 +49,10 @@ impl ProjectStore {
         })
     }
 
+    pub(super) fn style_library_path(&self) -> PathBuf {
+        self.folder.join("styles-v1.json")
+    }
+
     pub(crate) fn recent(&self) -> &[PathBuf] {
         &self.recent
     }

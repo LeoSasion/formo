@@ -4,6 +4,9 @@ use eframe::egui::{self, Context, Pos2, Rect, RichText, Stroke, Ui, Vec2};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "native_bevel.rs"]
+mod native;
 use super::{Tool, Workbench, inspector::field_row};
 use crate::{
     api,
@@ -62,6 +65,8 @@ pub(super) struct Bevel {
     reply: (mpsc::Sender<PreviewResult>, mpsc::Receiver<PreviewResult>),
     pending: bool,
     submitted: bool,
+    sizing: Option<Pos2>,
+    dragging_size: bool,
 }
 
 impl Default for Bevel {
@@ -92,6 +97,8 @@ impl Default for Bevel {
             reply: mpsc::channel(),
             pending: false,
             submitted: false,
+            sizing: None,
+            dragging_size: false,
         }
     }
 }
@@ -102,12 +109,19 @@ impl Bevel {
     }
     pub(super) fn reset_targets(&mut self) {
         self.targets.clear();
+        self.sizing = None;
+        self.dragging_size = false;
         self.hover = None;
         self.wanted = None;
         self.preview = Preview::default();
     }
 
     pub(super) fn invalidate(&mut self, exists: impl Fn(&str) -> bool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.targets.iter().any(|t| t.original.is_some()) {
+            self.reset_targets();
+            return;
+        }
         self.targets.retain(|target| exists(&target.id));
         self.hover = None;
         self.wanted = None;
@@ -371,6 +385,11 @@ impl Bevel {
 
 impl Workbench {
     pub(super) fn start_bevel(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            self.bevel.targets = self.native_bevel_selection();
+            return;
+        }
         self.bevel.targets = bevel_selection(
             &self.selected,
             &self.editable_edges,
@@ -380,6 +399,11 @@ impl Workbench {
     }
 
     pub(super) fn accept_bevel(&mut self, ctx: &Context, response: ViewportResponse) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            self.accept_native_bevel(ctx, response);
+            return;
+        }
         self.bevel.hover = response.bevel_target.clone();
         if !response.clicked {
             return;
@@ -403,12 +427,24 @@ impl Workbench {
         if self.busy || self.bevel.targets.is_empty() {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            self.commit_native_bevel(ctx);
+            return;
+        }
         let mut command = self.bevel.settings(&self.bevel.targets);
         command["op"] = json!("bevel");
         self.edit(ctx, command);
     }
 
     pub(super) fn poll_bevel(&mut self, ctx: &Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            if self.tool == Tool::Bevel && !self.busy {
+                self.preview_native_bevel(ctx);
+            }
+            return;
+        }
         let Some(url) = self.session_url("bevel-preview") else {
             return;
         };
@@ -466,6 +502,9 @@ impl Workbench {
         let title = t("Bevel & Fillet", "倒角与圆角");
         let mut cancel = false;
         let mut apply = false;
+        let native = self.is_native();
+        #[cfg(not(target_arch = "wasm32"))]
+        let old_affect = self.bevel.affect;
         super::inspector::settings_header(
             ui,
             title,
@@ -530,7 +569,7 @@ impl Workbench {
                         ui.add_space(12.0);
                         let previous_affect = b.affect;
                         option_row(ui, t("Affect", "作用于"), &mut b.affect, &AFFECT, chinese);
-                        if b.affect != previous_affect {
+                        if !native && b.affect != previous_affect {
                             b.hover = None;
                             let mut seen = std::collections::HashSet::new();
                             for target in &mut b.targets {
@@ -625,6 +664,10 @@ impl Workbench {
                         }
                     });
             });
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && old_affect != self.bevel.affect {
+            self.changed_native_bevel_mode();
+        }
         if cancel {
             self.set_tool(Tool::Select);
         } else if apply {
@@ -653,6 +696,8 @@ fn bevel_selection(
         })
         .map(|id| BevelTarget {
             id: id.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            original: None,
             end: None,
         })
         .collect()

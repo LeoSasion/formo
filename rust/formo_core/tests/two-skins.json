@@ -1,0 +1,14 @@
+[
+  {"op":"define_material","name":"Oak","rgb":[132,87,44]},
+  {"op":"define_material","name":"Birch","rgb":[218,175,118]},
+  {"op":"build_mesh","name":"Part 1","as":"a","mesh":{
+    "points":[[0,0,0],[1,0,0],[0,1,0],[1,1,0],[0,0,1],[1,0,1],[0,1,1],[1,1,1]],
+    "faces":[[[0,2,3,1]],[[4,5,7,6]],[[0,1,5,4]]]
+  }},
+  {"op":"build_mesh","name":"Part 2","as":"b","mesh":{
+    "points":[[0,0,0],[1,0,0],[0,1,0],[1,1,0],[0,0,1],[1,0,1],[0,1,1],[1,1,1]],
+    "faces":[[[2,6,7,3]],[[0,4,6,2]],[[1,3,7,5]]]
+  }},
+  {"op":"paint","target":{"ref":"a"},"material":"Oak"},
+  {"op":"paint","target":{"ref":"b"},"material":"Birch"}
+]

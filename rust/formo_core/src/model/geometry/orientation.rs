@@ -20,6 +20,8 @@ pub(in crate::model) struct Orientation {
     pub degrees: u16,
     pub mirrored: bool,
     pub frame: Option<Frame>,
+    // Positive finite IEEE values, kept separate from the rigid frame.
+    pub stretch: Option<[u64; 3]>,
 }
 
 impl From<&Object> for Orientation {
@@ -28,6 +30,7 @@ impl From<&Object> for Orientation {
             degrees: item.rotation_z,
             mirrored: item.mirrored,
             frame: item.frame,
+            stretch: item.instance_scale.as_deref().map(|v| v.map(f64::to_bits)),
         }
     }
 }
@@ -63,13 +66,33 @@ fn unit_axes(mut frame: Frame) -> Frame {
 }
 
 impl Orientation {
+    pub(in crate::model) fn proper_frame(frame: Frame) -> bool {
+        unit_axes(frame) == frame
+            && rigid(frame.0.map(Vec3::from_array), 128. * f64::EPSILON)
+            && !Self::from_rows(frame).mirrored
+    }
+
     pub fn write(self, item: &mut Object) {
         item.rotation_z = self.degrees;
         item.mirrored = self.mirrored;
         item.frame = self.frame;
     }
 
+    pub fn linear(self) -> Frame {
+        let mut frame = self.rows();
+        if let Some(scale) = self.stretch {
+            let scale = scale.map(f64::from_bits);
+            for row in &mut frame.0 {
+                *row = std::array::from_fn(|i| row[i] * scale[i]);
+            }
+        }
+        frame
+    }
+
     pub fn apply(self, [x, y, z]: Point) -> Point {
+        if self.stretch.is_some() {
+            return self.linear().apply([x, y, z]);
+        }
         if let Some(frame) = self.frame {
             frame.apply([x, y, z])
         } else {
@@ -101,7 +124,7 @@ impl Orientation {
             })
     }
 
-    fn from_rows(rows: Frame) -> Self {
+    pub(in crate::model) fn from_rows(rows: Frame) -> Self {
         let [x, y, z] = rows.0.map(Vec3::from_array);
         let mirrored = x.cross(y).dot(z) < 0.;
         if let Some([a, b, [0, 0, 1]]) = rows.signed() {
@@ -115,12 +138,14 @@ impl Orientation {
                 degrees,
                 mirrored,
                 frame: None,
+                stretch: None,
             };
         }
         Self {
             degrees: 0,
             mirrored,
             frame: Some(rows),
+            stretch: None,
         }
     }
 
@@ -257,7 +282,7 @@ impl Orientation {
             };
             result = Frame([x, y, z].map(|v| v.to_array()));
         }
-        Self::from_rows(unit_axes(result))
+        Self { stretch: previous.stretch, ..Self::from_rows(unit_axes(result)) }
     }
 
     pub fn relative_to(self, from: Self) -> Self {

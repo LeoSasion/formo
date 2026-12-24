@@ -20,7 +20,7 @@ pub(super) enum Operation {
 }
 
 impl Operation {
-    const ALL: [Self; 6] = [
+    pub(super) const ALL: [Self; 6] = [
         Self::OuterShell,
         Self::Union,
         Self::Subtract,
@@ -92,6 +92,7 @@ struct Check {
 
 type Reply = (u64, Pick, Result<Check, String>);
 
+#[derive(Clone, Copy)]
 enum Completion {
     Close,
     Repeat,
@@ -103,6 +104,7 @@ pub(super) struct SolidTools {
     mode: Option<Operation>,
     first: Option<Pick>,
     checking: bool,
+    next_pick: Option<String>,
     ticket: u64,
     result_pending: Option<Completion>,
     replies: (mpsc::Sender<Reply>, mpsc::Receiver<Reply>),
@@ -115,6 +117,7 @@ impl Default for SolidTools {
             mode: None,
             first: None,
             checking: false,
+            next_pick: None,
             ticket: 0,
             result_pending: None,
             replies: mpsc::channel(),
@@ -135,12 +138,21 @@ impl SolidTools {
 
     fn clear_pick(&mut self) {
         self.first = None;
+        self.next_pick = None;
         self.checking = false;
         self.ticket += 1;
     }
 }
 
 impl Workbench {
+    pub(super) fn solid_preselection(&self) -> bool {
+        self.selected.len() >= 2
+            && self.hidden_selection.is_empty()
+            && self.selected_guides.is_empty()
+            && !self.local_selection()
+            && self.selected.iter().all(|id| self.can_enter_native(id))
+    }
+
     pub(super) fn open_solid_tools(&mut self, ctx: &Context, mode: Operation, preselect: bool) {
         let groups = || {
             self.selected.iter().all(|id| {
@@ -152,7 +164,8 @@ impl Workbench {
         let start = preselect
             && !self.solid_tools.is_open()
             && mode.accepts_preselection(self.selected.len())
-            && groups();
+            && groups()
+            && (!self.is_native() || self.solid_preselection());
         self.set_tool(Tool::Select);
         self.camera_open = false;
         self.inspector_open = Some(true);
@@ -160,9 +173,7 @@ impl Workbench {
         if start {
             self.apply_solid_operation(ctx, mode, self.selected.clone(), Completion::Close);
         } else {
-            self.selected.clear();
-            self.hidden_selection.clear();
-            self.focused_object = None;
+            self.select(None, egui::Modifiers::NONE);
         }
     }
 
@@ -180,8 +191,12 @@ impl Workbench {
         true
     }
 
-    pub(super) fn invalidate_solid_pick(&mut self) {
-        if self.solid_tools.first.as_ref().is_some_and(|pick| {
+    pub(super) fn invalidate_solid_pick(&mut self, changed: bool) {
+        if self.is_native() && !self.edit_path.is_empty() {
+            self.solid_tools.close();
+            return;
+        }
+        if changed || self.solid_tools.first.as_ref().is_some_and(|pick| {
             !self
                 .objects
                 .iter()
@@ -207,7 +222,7 @@ impl Workbench {
         let Some(mode) = self.solid_tools.mode else {
             return false;
         };
-        if !response.clicked || self.solid_tools.checking {
+        if !response.clicked || self.solid_tools.checking && !self.is_native() {
             return true;
         }
         let Some(id) = response.object.as_ref() else {
@@ -228,19 +243,58 @@ impl Workbench {
             return true;
         };
         self.error = None;
-        if let Some(first) = &self.solid_tools.first {
-            if first.id != *id {
-                self.apply_solid_operation(
-                    ctx,
-                    mode,
-                    vec![first.id.clone(), id.clone()],
-                    if mode.chains() {
-                        Completion::Chain
-                    } else {
-                        Completion::Repeat
-                    },
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(host) = self.native.clone() {
+            if !self.can_enter_native(id) || !self.edit_path.is_empty() {
+                self.error = Some(
+                    self.t(
+                        "Choose a closed group or component.",
+                        "请选择封闭的组或组件。",
+                    )
+                    .into(),
                 );
+                return true;
             }
+            if self.solid_tools.checking {
+                // The async geometry check may still own the previous click.
+                // Keep at most one following target on this same ticket.
+                self.solid_tools.next_pick.get_or_insert_with(|| id.clone());
+                return true;
+            }
+            if self.solid_tools.first.is_none() {
+                let (Some(session), Some(base), Some(point)) = (
+                    self.session.clone(),
+                    self.modeling.revision().map(str::to_owned),
+                    response
+                        .point
+                        .map(|p| p.position)
+                        .or_else(|| center(object.bounds)),
+                ) else {
+                    return true;
+                };
+                let pick = Pick {
+                    id: id.clone(),
+                    point,
+                };
+                let tx = self.solid_tools.replies.0.clone();
+                let ticket = self.solid_tools.ticket;
+                self.solid_tools.checking = true;
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let result = host
+                        .solid_candidate(&session, &base, &pick.id)
+                        .map(|valid| Check {
+                            valid,
+                            revision: base,
+                        });
+                    let _ = tx.send((ticket, pick, result));
+                    ctx.request_repaint();
+                });
+                return true;
+            }
+        }
+        if self.solid_tools.first.is_some() {
+            self.pick_solid_target(ctx, mode, id);
         } else if let Some(url) = self.session_url("solid-check")
             && let Some(point) = response
                 .point
@@ -266,11 +320,29 @@ impl Workbench {
         true
     }
 
-    pub(super) fn poll_solid_check(&mut self) {
+    fn pick_solid_target(&mut self, ctx: &Context, mode: Operation, id: &str) {
+        if let Some(first) = &self.solid_tools.first
+            && first.id != id
+        {
+            self.apply_solid_operation(
+                ctx,
+                mode,
+                vec![first.id.clone(), id.to_owned()],
+                if mode.chains() {
+                    Completion::Chain
+                } else {
+                    Completion::Repeat
+                },
+            );
+        }
+    }
+
+    pub(super) fn poll_solid_check(&mut self, ctx: &Context) {
         while let Ok((ticket, pick, result)) = self.solid_tools.replies.1.try_recv() {
             if ticket != self.solid_tools.ticket || !self.solid_tools.is_open() {
                 continue;
             }
+            let next = self.solid_tools.next_pick.take();
             self.solid_tools.checking = false;
             if self.busy {
                 continue;
@@ -280,6 +352,9 @@ impl Workbench {
                 Ok(check) if check.valid => {
                     self.selected = vec![pick.id.clone()];
                     self.solid_tools.first = Some(pick);
+                    if let (Some(id), Some(mode)) = (next, self.solid_tools.mode) {
+                        self.pick_solid_target(ctx, mode, &id);
+                    }
                 }
                 Ok(_) => {
                     self.error = Some(
@@ -302,6 +377,35 @@ impl Workbench {
         ids: Vec<String>,
         completion: Completion,
     ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            let (Some(session), Some(base)) = (
+                self.session.clone(),
+                self.modeling.revision().map(str::to_owned),
+            ) else {
+                return;
+            };
+            if self.busy
+                || self.dialog.is_some()
+                || self.confirm.is_some()
+                || !self.edit_path.is_empty()
+            {
+                return;
+            }
+            self.select(ids.clone(), egui::Modifiers::NONE);
+            if self.solid_preselection() {
+                self.dialog = Some(super::actions::Dialog::ReplaceSolids(Box::new(
+                    Confirmation {
+                        session,
+                        base,
+                        mode,
+                        ids,
+                        completion,
+                    },
+                )));
+            }
+            return;
+        }
         self.solid_tools.result_pending = Some(completion);
         self.edit(
             ctx,
@@ -328,6 +432,24 @@ impl Workbench {
             self.selected.clear();
             if self.chinese {
                 let localized = match self.error.as_deref() {
+                    Some(error) if error.starts_with("solid_empty ") => {
+                        Some("运算后没有剩余实体。")
+                    }
+                    Some(error) if error.starts_with("no_overlap ") => {
+                        Some("请选择体积有重叠的实体。")
+                    }
+                    Some(error) if error.starts_with("solid ") => {
+                        Some("请选没有嵌套组、孤边或开口的封闭实体。")
+                    }
+                    Some(error) if error.starts_with("precision ") => {
+                        Some("无法按文件精度保留交界，请检查微小缝隙或薄面。")
+                    }
+                    Some(error) if error.starts_with("protected_mesh ") => {
+                        Some("实体含受保护的曲线、贴图或隐藏面，无法保留这些数据。")
+                    }
+                    Some(error) if error.starts_with("object_in_use ") => {
+                        Some("原件已绑定标注，无法替换。")
+                    }
                     Some("The two solids do not overlap.") => Some("两个实体没有相交。"),
                     Some("The operation leaves nothing.") => Some("布尔操作没有剩余实体。"),
                     Some("Choose closed solid groups or components.") => {
@@ -504,6 +626,105 @@ impl Workbench {
                         }
                     });
             });
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct Confirmation {
+    session: String,
+    base: String,
+    mode: Operation,
+    ids: Vec<String>,
+    completion: Completion,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl Workbench {
+    fn solid_current(&self, state: &Confirmation) -> bool {
+        !self.busy
+            && self.session.as_ref() == Some(&state.session)
+            && self.modeling.revision() == Some(state.base.as_str())
+            && self.edit_path.is_empty()
+            && self.solid_tools.mode == Some(state.mode)
+            && self.selected == state.ids
+            && self.solid_preselection()
+    }
+    pub(super) fn submit_solid(&mut self, ctx: &Context, state: &Confirmation) {
+        if !self.solid_current(state) {
+            return;
+        }
+        use formo_api::SolidOperation as Op;
+        let operation = match state.mode {
+            Operation::Union => Op::Union,
+            Operation::OuterShell => Op::OuterShell,
+            Operation::Subtract => Op::Subtract,
+            Operation::Trim => Op::Trim,
+            Operation::Intersect => Op::Intersect,
+            Operation::Split => Op::Split,
+        };
+        self.solid_tools.result_pending = Some(state.completion);
+        self.native_snapshot(
+            ctx,
+            crate::native::Job::ConfirmedSolid {
+                session: state.session.clone(),
+                base: state.base.clone(),
+                ids: state.ids.clone(),
+                operation,
+            },
+            super::Update::Edited {
+                select_result: true,
+                line: false,
+            },
+        );
+    }
+    pub(super) fn solid_confirmation_form(&mut self, ui: &mut Ui, state: &Confirmation) -> bool {
+        if !self.solid_current(state) || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            return true;
+        }
+        ui.set_width(chrome::dialog_width(ui.ctx(), 448.));
+        let (en, zh) = state.mode.label();
+        chrome::dialog_title(ui, self.t(en, zh));
+        ui.label(&self.document_name);
+        ui.label(match state.mode{
+            Operation::Trim=>self.t("Keep the cutter and replace only the target with a trimmed group.","保留切割体，仅用修剪后的组替换目标。"),
+            Operation::Subtract=>self.t("Remove the cutter and replace the target with the remaining solid.","移除切割体，用相减后的组替换目标。"),
+            Operation::Split=>self.t("Replace both originals with separate groups for the two remainders and their overlap.","移除两个原件，将两侧剩余部分和重叠部分分别成组。"),
+            _=>self.t("Remove the originals below and create a new result group.","移除下列原件，生成一个新的结果组。")
+        });
+        egui::ScrollArea::vertical()
+            .max_height(180.)
+            .show(ui, |ui| {
+                for (i, id) in state.ids.iter().enumerate() {
+                    let role = match (state.mode.ordered(), i) {
+                        (true, 0) => self.t("Cutter", "切割体"),
+                        (true, _) => self.t("Target", "目标"),
+                        _ => self.t("Solid", "实体"),
+                    };
+                    if let Some(obj) = self.objects.iter().find(|o| o.id == *id) {
+                        ui.label(format!("{}  {role} · {}", i + 1, obj.name));
+                        ui.weak(id);
+                    }
+                }
+            });
+        ui.weak(self.t(
+            "Undo restores the originals in one step.",
+            "可一次撤销并恢复原件。",
+        ));
+        let mut done = false;
+        chrome::dialog_actions(ui, |ui| {
+            if ui
+                .add(chrome::dialog_primary(
+                    self.t("Confirm replacement", "确认替换"),
+                ))
+                .clicked()
+            {
+                self.submit_solid(ui.ctx(), state);
+                done = true;
+            }
+            done |= ui
+                .add(chrome::dialog_secondary(self.t("Cancel", "取消")))
+                .clicked();
+        });
+        done
     }
 }
 

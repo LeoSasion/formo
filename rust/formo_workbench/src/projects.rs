@@ -97,7 +97,15 @@ impl Default for Projects {
 }
 
 impl Projects {
-    fn with_store(store: std::io::Result<ProjectStore>) -> Self {
+    pub(super) fn inactive_session(&self, session: &str) -> bool {
+        self.inactive.iter().any(|p| p.session == session)
+    }
+
+    pub(super) fn style_library_path(&self) -> Option<PathBuf> {
+        self.store.as_ref().ok().map(ProjectStore::style_library_path)
+    }
+
+    pub(super) fn with_store(store: std::io::Result<ProjectStore>) -> Self {
         Self {
             store,
             inactive: Vec::new(),
@@ -125,8 +133,21 @@ impl Projects {
         }
     }
 
-    pub(super) fn rearm_backup(&mut self, preferences: super::document_preferences::SavePreferences, dirty: bool) {
+    pub(super) fn rearm_backup(
+        &mut self,
+        preferences: super::document_preferences::SavePreferences,
+        dirty: bool,
+    ) {
         self.backup_at = None;
+        if !preferences.auto_recovery {
+            // The user may enable recovery again before an older write returns.
+            // Invalidate queued work without touching files or releasing leases.
+            self.backup_epoch += 1;
+            for project in &mut self.inactive {
+                project.backup_epoch += 1;
+            }
+            self.waiting.clear();
+        }
         if dirty {
             self.schedule_backup(preferences);
         }
@@ -240,6 +261,77 @@ mod recovery_tests {
         assert_eq!(binding_end(false, false, true, true), Some(Phase::Replaced));
         assert_eq!(binding_end(true, false, true, false), Some(Phase::Switched));
         assert_eq!(binding_end(true, true, true, false), Some(Phase::Closed));
+    }
+
+    #[test]
+    fn recovery_pause_invalidates_late_results_without_releasing_the_live_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut owner = ProjectStore::open_at(temp.path().into()).unwrap();
+        owner
+            .backup("active", "active.fm", None, b"last good")
+            .unwrap();
+        let other = ProjectStore::open_at(temp.path().into()).unwrap();
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        app.projects = Projects::with_store(Ok(owner));
+        app.session = Some("active".into());
+        app.set_dirty(true);
+        let request = BackupRequest {
+            epoch: app.projects.backup_epoch,
+            key: "active".into(),
+            name: "active.fm".into(),
+            path: None,
+            url: String::new(),
+            native: None,
+        };
+        app.projects.backups.insert("active".into());
+        app.projects.inactive.push(Project {
+            session: "other".into(),
+            name: "other.fm".into(),
+            path: None,
+            recovery_key: None,
+            backup_epoch: 7,
+            dirty: true,
+            edits: DocumentEdits::loaded(0),
+            views: app.project_views(),
+            selection: vec![],
+        });
+        app.projects.waiting.insert(
+            "active".into(),
+            BackupRequest {
+                epoch: app.projects.backup_epoch,
+                key: "active".into(),
+                name: "active.fm".into(),
+                path: None,
+                url: String::new(),
+                native: None,
+            },
+        );
+        let mut prefs = SavePreferences {
+            auto_recovery: false,
+            ..Default::default()
+        };
+        app.apply_save_preferences(prefs);
+        assert!(app.projects.backup_at.is_none());
+        assert!(app.projects.waiting.is_empty());
+        assert_eq!(app.projects.inactive[0].backup_epoch, 8);
+        assert!(other.recoveries().unwrap().is_empty());
+        prefs.auto_recovery = true;
+        prefs.recovery_minutes = 1;
+        app.apply_save_preferences(prefs);
+        assert!(app.projects.backup_at.is_some());
+        let late = Backup {
+            request,
+            data: Ok(b"late".to_vec()),
+        };
+        app.projects.backup.0.send(("active".into(), late)).unwrap();
+        app.poll_project_recovery(&ctx);
+        assert!(app.projects.backups.is_empty());
+        assert!(other.recoveries().unwrap().is_empty());
+        drop(app);
+        let copy = other.recoveries().unwrap().pop().unwrap();
+        assert_eq!(std::fs::read(copy.path).unwrap(), b"last good");
     }
 
     #[test]
@@ -537,6 +629,9 @@ impl Workbench {
             self.layers.clear();
             self.selected.clear();
             self.edit_path.clear();
+            self.edit_instances = None;
+            #[cfg(not(target_arch = "wasm32"))]
+            self.plugin_snapshot(vec![], true);
             self.reset_view_grid(None);
             self.viewport.set_scene(Default::default());
             self.current_view = None;

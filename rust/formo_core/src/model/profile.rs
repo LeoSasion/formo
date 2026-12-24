@@ -345,6 +345,7 @@ pub(super) fn build(
         },
         pieces,
         cylinder: None,
+        radial: None,
         edge_roles: Vec::new(),
         explicit: None,
         projections: Default::default(),

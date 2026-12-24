@@ -747,22 +747,47 @@ pub struct EditControls {
     pub dividers: super::Dividers,
 }
 
-/// Compute the native drawing hints using one incidence index.
+/// Resolve drawing hints on stored edges, keeping curve runs separate from divider hints.
 pub(in crate::model) fn edit_controls(
     wire: &WireMesh,
     attrs: Option<&formo_api::MeshAttributes>,
 ) -> EditControls {
-    if wire.explicit.is_none() || wire.faces.is_empty() {
+    if wire.faces.is_empty() || wire.cylinder.is_some() {
         return EditControls::default();
     }
-    let Ok(mesh) = super::local_wire(wire) else {
+    let Ok(mut mesh) = super::local_wire(wire) else {
         return EditControls::default();
     };
+    if wire.explicit.is_none() && !super::compact_pull_source(&mesh) {
+        return EditControls::default();
+    }
+    let protected = protected_vertices(&mesh, attrs);
+    let vertical =
+        (wire.explicit.is_some() && wire.radial.is_some()).then(|| std::mem::take(&mut mesh.soft));
+    let arc_pulls = (wire.explicit.is_some() && !wire.edge_roles.is_empty()).then(|| {
+        super::pull::arc_faces(
+            &mut mesh,
+            &wire.edge_roles,
+            attrs.unwrap_or(&Default::default()),
+            &protected,
+        )
+        .unwrap_or_default()
+    });
+    if let Some(s) = vertical {
+        mesh.soft = s;
+    }
     let Ok(graph) = SurfaceGraph::read(&mesh) else {
         return EditControls::default();
     };
+    let pulls = arc_pulls
+        .unwrap_or_else(|| graph.pullable_faces(attrs.unwrap_or(&Default::default()), &protected));
+    if wire.explicit.is_none() {
+        return EditControls {
+            pulls,
+            ..Default::default()
+        };
+    }
     let mut controls = opening_hints(&graph);
-    let protected = protected_vertices(&mesh, attrs);
     if let Some(opening) = controls.as_mut() {
         opening.rims.retain(|rim| {
             if rim.blocked(&mesh, &protected) {
@@ -774,7 +799,7 @@ pub(in crate::model) fn edit_controls(
         });
     }
     EditControls {
-        pulls: graph.pullable_faces(attrs.unwrap_or(&Default::default()), &protected),
+        pulls,
         opening: controls,
         dividers: super::seam::hints(&graph, &protected),
     }
@@ -798,10 +823,10 @@ pub(super) fn graph_controls(mesh: &MeshTopology) -> Result<Retained> {
 }
 
 pub(super) fn stored_controls(graph: &SurfaceGraph<'_>) -> Retained {
-    // Caps can be supported by ordinary partition edges, without holes
-    // or rectangular openings. Keep their controls through later edits.
+    // Preserve attached panels. An undivided prism face can intentionally
+    // become a divided surface, e.g. when drawing the first window on it.
     let caps = (0..graph.mesh.faces.len())
-        .filter(|&i| graph.can_continue(i))
+        .filter(|&i| graph.attached_cap(i))
         .collect();
     Retained {
         opening: opening_hints(graph),
@@ -863,7 +888,7 @@ impl Retained {
             return Ok(());
         }
         let graph = SurfaceGraph::read(mesh)?;
-        self.check_on(&graph, attrs, false)
+        self.check_on(&graph, attrs, false, None)
     }
 
     pub(super) fn check_on(
@@ -871,11 +896,12 @@ impl Retained {
         graph: &SurfaceGraph<'_>,
         attrs: &formo_api::MeshAttributes,
         scaled: bool,
+        arc_cap: Option<usize>,
     ) -> Result<()> {
         if let Some((edge, direction)) = self.divider {
             super::seam::verify(graph, edge, direction, attrs)?;
         }
-        if self.caps.iter().any(|&i| !graph.can_continue(i)) {
+        if self.caps.iter().any(|&i| !graph.can_continue(i, arc_cap)) {
             return fail(
                 "opening_controls",
                 "The edit would prevent further adjustment of a local pull.",

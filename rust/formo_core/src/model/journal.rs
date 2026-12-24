@@ -44,6 +44,22 @@ impl super::Patch {
             flags.membership |= membership;
             flags.placement |= placement;
         };
+        if let Some(rename) = &self.layer_rename {
+            for id in &rename.definitions {
+                mark(id, true, false, false);
+            }
+            for id in &rename.placements {
+                mark(id, false, false, true);
+            }
+        }
+        if let Some(property) = &self.member_property {
+            for id in &property.definitions {
+                mark(id, false, false, true);
+            }
+        }
+        for id in &self.scene_visibility.definitions {
+            mark(id, false, false, true);
+        }
         for c in &self.created {
             if let Some(id) = &c.object.prototype_id {
                 mark(id, c.mesh.is_some(), true, false);
@@ -54,6 +70,31 @@ impl super::Patch {
                 mark(owner, *geometry, true, false);
             }
         }
+        if let Some(members) = &self.member_edit {
+            for owner in &members.affected_definitions {
+                mark(
+                    owner,
+                    false,
+                    members.reviewed_children > 0,
+                    !members.poses.is_empty(),
+                );
+            }
+        }
+        if let Some(plan) = &self.replacement {
+            for owner in plan.affected_definitions() {
+                mark(owner, false, true, false);
+            }
+        }
+        if let Some(plan) = &self.relocation {
+            for owner in plan.affected_definitions() {
+                mark(owner, false, true, false);
+            }
+        }
+        if let Some(plan) = &self.regroup {
+            for owner in plan.affected_definitions() {
+                mark(owner, false, true, false);
+            }
+        }
         for owner in nested {
             mark(owner, false, true, false);
         }
@@ -62,8 +103,14 @@ impl super::Patch {
                 mark(owner, false, true, false);
             }
         }
-        for owner in self.definitions.keys() {
-            mark(owner, true, false, false);
+        if self
+            .family
+            .as_ref()
+            .is_none_or(|link| link.visible.is_some())
+        {
+            for owner in self.definitions.keys() {
+                mark(owner, true, false, false);
+            }
         }
         for (before, after) in self.forks.links.values() {
             mark(before, false, true, false);
@@ -96,24 +143,52 @@ impl super::Patch {
     /// occurrences still contributes just one hint per topic.
     pub(super) fn topics(&self, changes: &Changes, topology: bool) -> Vec<EventTopic> {
         use EventTopic::*;
-        let new_geometry = self.created.iter().any(|c| c.mesh.is_some())
+        let new_geometry = self.member_edit.is_some() || self.piece_swap.is_some()
+            || self
+                .created
+                .iter()
+                .any(|c| c.mesh.is_some() || c.children().iter().any(|child| child.mesh.is_some()))
             || self.removal.as_ref().is_some_and(|r| r.geometry);
-        let geometry = new_geometry || !self.geometry.is_empty() || !self.definitions.is_empty();
+        let geometry = new_geometry
+            || self.replacement.is_some()
+            || self.replaced_group.is_some()
+            || !self.geometry.is_empty()
+            || !self.definitions.is_empty()
+            || changes
+                .reparented
+                .as_ref()
+                .is_some_and(|p| !p.joined.is_empty());
         let definitions = changes
             .definitions
             .iter()
             .any(|d| d.geometry || d.membership);
-        let mut placements = !self.created.is_empty()
+        use super::document::MemberValue;
+        let property = self.member_property.as_ref().and_then(|p| p.values.values().next());
+        let mut placements = matches!(property, Some(MemberValue::Locked(_)))
+            || !self.scene_visibility.roots.is_empty()
+            || self.member_frame.is_some()
+            || !self.created.is_empty()
+            || self.joined.is_some()
             || self.removal.is_some()
+            || self.member_edit.is_some()
+            || self.piece_swap.is_some()
             || self.regroup.is_some()
+            || self.relocation.is_some()
+            || self.replacement.is_some()
             || !self.forks.links.is_empty();
-        let mut materials = self.attribute_topics.materials
+        let mut materials = matches!(property, Some(MemberValue::Paint(_)))
+            || self.replacement.is_some()
+            || self.attribute_topics.materials
             || !self.materials.is_empty()
+            || self.texture.is_some()
             || !self.colors.is_empty()
             || self.created.iter().any(|c| c.object.material.is_some());
-        let mut layers = self.attribute_topics.layers
+        let mut layers = matches!(property, Some(MemberValue::Layer(_)))
+            || self.replacement.is_some()
+            || self.attribute_topics.layers
             || !self.layers.is_empty()
             || !self.layer_changes.is_empty()
+            || self.layer_rename.is_some()
             || self.active_layer.is_some()
             || self.created.iter().any(|c| c.object.layer.is_some());
         for e in &self.edited {
@@ -121,6 +196,9 @@ impl super::Patch {
             let role = a.prototype_id != b.prototype_id;
             placements |= role
                 || a.translation != b.translation
+                || a.instance_scale != b.instance_scale
+                || a.scale_factors != b.scale_factors
+                || a.drawing_axes != b.drawing_axes
                 || a.frame != b.frame
                 || a.rotation_z != b.rotation_z
                 || a.mirrored != b.mirrored
@@ -141,12 +219,27 @@ impl super::Patch {
             (Definitions, definitions),
             (Placements, placements),
             (Materials, materials),
-            (Layers, layers),
-            (DocumentData, !changes.document_data.is_empty()),
+            (
+                Layers,
+                layers || changes.patterns_changed || changes.line_types_changed,
+            ),
+            (
+                DocumentData,
+                changes.guides_changed
+                    || changes.sections_changed
+                    || changes.patterns_changed
+                    || changes.line_types_changed
+                    || changes.scenes_changed
+                    || changes.site_changed
+                    || changes.labels_changed
+                    || changes.north_deg.is_some()
+                    || !changes.document_data.is_empty(),
+            ),
             (Resources, !changes.resource_libraries.is_empty()),
             (
                 Dimensions,
                 !self.dimensions.is_empty()
+                    || self.dimension_edit.is_some()
                     || self.has_dimension_rows && layers
                     || self.has_anchors && (geometry || placements || layers),
             ),

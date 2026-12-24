@@ -14,13 +14,14 @@ use Kind::*;
 
 pub(super) struct Sculpt {
     kind: Option<Kind>,
-    hit: Option<[f32; 3]>,
+    hit: Option<[f64; 3]>,
+    edge: Option<usize>,
     target: Option<String>,
     shape: Option<String>,
-    cell: f32,
-    relief: f32,
-    radius: f32,
-    slope: f32,
+    cell: f64,
+    relief: f64,
+    radius: f64,
+    slope: f64,
 }
 
 impl Default for Sculpt {
@@ -28,6 +29,7 @@ impl Default for Sculpt {
         Self {
             kind: None,
             hit: None,
+            edge: None,
             target: None,
             shape: None,
             cell: 1.,
@@ -41,6 +43,7 @@ impl Default for Sculpt {
 impl Sculpt {
     pub(super) fn cancel(&mut self) -> bool {
         self.hit = None;
+        self.edge = None;
         self.target = None;
         self.shape = None;
         self.kind.take().is_some()
@@ -50,11 +53,11 @@ impl Sculpt {
     }
     pub(super) fn tool(&self) -> Option<ViewportTool<'static>> {
         Some(match (self.kind?, self.hit) {
-            (Grid, Some(position)) => ViewportTool::TerrainGrid(position),
+            (Grid, Some(position)) => ViewportTool::TerrainGrid(position.map(|v| v as f32)),
             (Grid, None) => ViewportTool::GuidePoint,
             (Height, None) => ViewportTool::TerrainHeight,
-            (_, Some(p)) => ViewportTool::TerrainLift(p),
-            _ => ViewportTool::Paint,
+            (_, Some(p)) => ViewportTool::TerrainLift(p.map(|v| v as f32)),
+            _ => ViewportTool::TerrainSurface,
         })
     }
     pub(super) fn hint(&self, zh: bool) -> Option<&'static str> {
@@ -136,12 +139,35 @@ impl Workbench {
                 ] {
                     if chrome::menu_row(ui, self.t(en, zh), "", false, true).clicked() {
                         self.set_tool(crate::app::Tool::Select);
-                        self.edit(ui.ctx(), json!({"op":op,"ids":self.selected,"size":0}));
+                        if self.is_native(){
+                            let sources=self.terrain_sources();
+                            let guides=self.selected_guides.keys().copied().collect::<Vec<_>>();
+                            self.edit(ui.ctx(),json!({"op":op,"sources":sources,"guides":guides,"size":self.terrain.sculpt.cell}));
+                        }else{
+                            self.edit(ui.ctx(), json!({"op":op,"ids":self.selected,"size":0}));
+                        }
                         ui.close();
                     }
                 }
             });
         ui.add_space(8.);
+    }
+
+    fn terrain_sources(&self) -> Vec<formo_api::ElementSelection> {
+        self.selected
+            .iter()
+            .map(|id| {
+                let part = self
+                    .part_selection
+                    .as_ref()
+                    .and_then(|s| s.parts().find(|p| &p.id == id && !p.whole));
+                formo_api::ElementSelection {
+                    id: id.clone(),
+                    expected: None,
+                    elements: part.map(|p| p.elements()).unwrap_or_default(),
+                }
+            })
+            .collect()
     }
 
     pub(in crate::app) fn sculpt_value(&self) -> Option<(&'static str, String)> {
@@ -157,10 +183,10 @@ impl Workbench {
             (Height, None) | (Drape, _) => return None,
             _ => ("Height", "高度", 0.),
         };
-        Some((self.t(en, zh), self.units.length(value)))
+        Some((self.t(en, zh), self.units.length(value as f32)))
     }
 
-    pub(in crate::app) fn finish_sculpt_value(&mut self, ctx: &Context, values: &[f32]) -> bool {
+    pub(in crate::app) fn finish_sculpt_value(&mut self, ctx: &Context, values: &[f64]) -> bool {
         let s = &mut self.terrain.sculpt;
         if !values.iter().all(|n| n.is_finite()) {
             return false;
@@ -191,21 +217,51 @@ impl Workbench {
         let Some(point) = response.point.filter(|_| response.clicked) else {
             return;
         };
+        let native = self.is_native();
+        let position = response
+            .anchor
+            .map(|p| p.position)
+            .unwrap_or_else(|| point.position.map(f64::from));
         let s = &mut self.terrain.sculpt;
         if s.hit.is_some() {
-            self.finish_sculpt(ctx, point.position);
+            self.finish_sculpt(ctx, position);
             return;
         }
         let Some(kind) = s.kind else { return };
         if kind == Grid {
-            s.hit = Some(point.position);
+            s.hit = Some(position);
             return;
         }
-        let Some(id) = response.object.clone() else {
+        let id = if native
+            && kind == Height
+            && !response
+                .object
+                .as_deref()
+                .is_some_and(|id| id.starts_with("guide:"))
+        {
+            let Some((id, edge)) = &response.terrain_edge else {
+                self.error = Some(
+                    self.t(
+                        "Click a loose contour away from corners.",
+                        "请单击远离转角的独立等高线。",
+                    )
+                    .into(),
+                );
+                return;
+            };
+            s.edge = Some(*edge);
+            id.clone()
+        } else if let Some(id) = response.object.clone() {
+            id
+        } else {
             return;
         };
         if kind == Stamp && s.shape.is_none() {
-            if self.objects.iter().any(|o| o.id == id && o.kind == "face") {
+            if self
+                .objects
+                .iter()
+                .any(|o| o.id == id && (o.kind == "face" || native && o.placement.is_some()))
+            {
                 s.shape = Some(id);
             } else {
                 self.error = Some(self.t("Choose a loose face.", "请选择一个独立面。").into());
@@ -213,20 +269,20 @@ impl Workbench {
             return;
         }
         s.target = Some(id);
-        s.hit = Some(point.position);
+        s.hit = Some(position);
         if kind == Drape {
-            self.finish_sculpt(ctx, point.position);
+            self.finish_sculpt(ctx, position);
         }
     }
 
-    fn finish_sculpt(&mut self, ctx: &Context, end: [f32; 3]) {
+    fn finish_sculpt(&mut self, ctx: &Context, end: [f64; 3]) {
         let s = &self.terrain.sculpt;
         let (Some(kind), Some(start)) = (s.kind, s.hit) else {
             return;
         };
         let op = match kind {
             Grid => {
-                json!({"op":"terrain_grid","start":start,"end":end,"cell":s.cell,"relief":s.relief})
+                json!({"op":"terrain_grid","start":start,"end":end,"cell":s.cell,"relief":s.relief,"seed":ctx.cumulative_frame_nr() as u32})
             }
             Deform => {
                 json!({"op":"terrain_deform","target":s.target,"start":start,"height":end[2]-start[2],"radius":s.radius})
@@ -234,8 +290,11 @@ impl Workbench {
             Stamp => {
                 json!({"op":"terrain_stamp","target":s.target,"footprint":s.shape,"height":end[2],"slope":s.slope})
             }
+            Drape if self.is_native() => {
+                json!({"op":"terrain_drape","target":s.target,"sources":self.terrain_sources()})
+            }
             Drape => json!({"op":"terrain_drape","target":s.target,"ids":self.selected}),
-            Height => json!({"op":"terrain_height","id":s.target,"height":end[2]}),
+            Height => json!({"op":"terrain_height","id":s.target,"height":end[2],"edge":s.edge}),
         };
         self.cancel_terrain_placement();
         self.edit(ctx, op);
@@ -250,13 +309,19 @@ impl Workbench {
             ui.painter(),
             self.terrain_cursor(),
             s.hit,
-            position,
+            response
+                .anchor
+                .map_or_else(|| position.map(f64::from), |p| p.position),
             if s.kind == Some(Grid) {
                 s.cell
             } else {
                 s.radius
             },
-            s.shape.as_deref(),
+            if s.kind == Some(Deform) {
+                s.target.as_deref()
+            } else {
+                s.shape.as_deref()
+            },
         );
     }
 }

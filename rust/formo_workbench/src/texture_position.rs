@@ -106,7 +106,13 @@ struct Drag {
     moved: bool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "native_texture_position.rs"]
+mod native;
+
 struct Draft {
+    #[cfg(not(target_arch = "wasm32"))]
+    native: Option<native::Binding>,
     id: String,
     back: bool,
     entry: Working,
@@ -123,6 +129,8 @@ impl Draft {
     fn new(loaded: Loaded) -> Self {
         let entry = Working::start(loaded.map);
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            native: None,
             id: loaded.id,
             back: loaded.side == "back",
             entry,
@@ -231,6 +239,8 @@ impl Draft {
 
 #[derive(Clone, Copy)]
 pub(crate) struct TexturePreview<'a> {
+    pub face: Option<usize>,
+    pub loops: Option<&'a [Vec<Vec3>]>,
     pub id: &'a str,
     pub back: bool,
     pub normal: Vec3,
@@ -261,6 +271,8 @@ pub(crate) struct TexturePointer {
 }
 
 pub(crate) struct TextureContext {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub face: Option<usize>,
     pub id: String,
     pub back: bool,
     pub point: [f32; 3],
@@ -313,7 +325,17 @@ impl TexturePosition {
         if let Some((pin, position)) = draft.lifted {
             pins[pin] = position;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let (face, loops) = draft
+            .native
+            .as_ref()
+            .map(|b| (Some(b.face), Some(b.loops.as_slice())))
+            .unwrap_or_default();
+        #[cfg(target_arch = "wasm32")]
+        let (face, loops) = (None, None);
         Some(TexturePreview {
+            face,
+            loops,
             id: &draft.id,
             back: draft.back,
             normal: draft.normal,
@@ -404,6 +426,10 @@ impl Workbench {
     }
 
     pub(super) fn texture_target_at_context(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            return self.native_texture_side().is_some();
+        }
         self.texture_target().is_some_and(|object| {
             self.texture_position
                 .context
@@ -415,6 +441,21 @@ impl Workbench {
     }
 
     pub(super) fn open_texture_position(&mut self, ctx: &Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            if let Some(draft) = self.native_texture_draft() {
+                self.set_tool(Tool::Select);
+                self.camera_open = false;
+                self.inspector_open = Some(true);
+                self.texture_position.draft = Some(draft);
+            } else {
+                self.error = Some(
+                    self.t("Pick a visible textured face.", "请重新拾取可见贴图面。")
+                        .into(),
+                );
+            }
+            return;
+        }
         let Some(object) = self.texture_target() else {
             return;
         };
@@ -543,6 +584,11 @@ impl Workbench {
             return false;
         }
         if let Some(draft) = self.texture_position.draft.take().filter(Draft::changed) {
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.is_native() {
+                self.apply_native_position(ctx, draft, false);
+                return true;
+            }
             let side = if draft.back { "back" } else { "front" };
             self.edit(
                 ctx,
@@ -552,6 +598,20 @@ impl Workbench {
         }
         self.texture_position.close();
         true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn restore_texture_tiling(&mut self, ctx: &Context) {
+        if !self.busy
+            && self
+                .texture_position
+                .draft
+                .as_ref()
+                .is_some_and(|d| d.native.as_ref().is_some_and(|b| b.custom))
+            && let Some(draft) = self.texture_position.draft.take()
+        {
+            self.apply_native_position(ctx, draft, true);
+        }
     }
 
     pub(super) fn undo_texture_position(&mut self) -> bool {
@@ -584,6 +644,8 @@ impl Workbench {
     pub(super) fn texture_position_panel(&mut self, ui: &mut Ui) {
         let mut undo = false;
         let mut done = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut restore = false;
         egui::TopBottomPanel::bottom("texture_position_footer")
             .frame(
                 egui::Frame::new()
@@ -676,6 +738,12 @@ impl Workbench {
                             }
                             ui.separator();
                             ui.label(RichText::new(t("Transform", "变换")).size(17.0));
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if draft.native.as_ref().is_some_and(|b| b.custom) {
+                                restore = ui
+                                    .button(t("Restore default tiling", "恢复默认铺贴"))
+                                    .clicked();
+                            }
                             let mut transform = None;
                             ui.horizontal_wrapped(|ui| {
                                 ui.menu_button(t("Flip…", "翻转…"), |ui| {
@@ -734,6 +802,10 @@ impl Workbench {
         }
         if undo {
             self.undo_texture_position();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if restore {
+            self.restore_texture_tiling(ui.ctx());
         }
         if done {
             self.finish_texture_position(ui.ctx());

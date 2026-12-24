@@ -27,6 +27,17 @@ struct DragRegions {
 
 impl Caption {
     pub(crate) fn install(cc: &eframe::CreationContext<'_>) -> io::Result<Self> {
+        #[cfg(test)]
+        if cc.window_handle().is_err() {
+            // eframe's headless test context has no system caption.
+            return Ok(Self {
+                regions: Rc::new(Cell::new(DragRegions {
+                    rects: [Rect::NOTHING; 2],
+                    pixels_per_point: 1.,
+                })),
+                hwnd: 0,
+            });
+        }
         let handle = cc.window_handle().map_err(io::Error::other)?;
         let RawWindowHandle::Win32(window) = handle.as_raw() else {
             return Err(io::Error::other("Expected a Win32 window"));
@@ -72,6 +83,15 @@ unsafe extern "system" fn window_proc(
     subclass: usize,
     data: usize,
 ) -> LRESULT {
+    match message {
+        WM_KEYDOWN | WM_SYSKEYDOWN if wparam == 0x12 => {
+            if lparam & (1 << 30) == 0 {
+                crate::ALT_PRESS.set(true);
+            }
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_KILLFOCUS => crate::ALT_PRESS.set(false),
+        _ => {}
+    }
     match message {
         WM_KEYDOWN if wparam == 0x11 => { // VK_CONTROL, first press only
             if lparam & (1 << 30) == 0 {

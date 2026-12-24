@@ -5,25 +5,38 @@ use super::{fail, Creation, Document, Result};
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct Slots(pub Vec<usize>);
+pub(in crate::model) struct Slots(pub Vec<usize>);
 
 impl Slots {
-    /// Compare only surviving cylinders and the ordinals used by the FM
-    /// writer. A native file counts every definition (even an empty group).
-    /// Workbench files count only cylinders without assigned rim IDs.
+    /// Compare only surviving curves and the ordinals used by the FM
+    /// writer. Legacy native cylinders count every definition. New native
+    /// curves have their own sequence. Workbench files allocate missing IDs.
     /// No instance acquires a different owner in an admitted root move.
-    pub fn check_rims(
+    pub fn rims_stable(
         &self,
         doc: &Document,
         selected: &HashSet<&str>,
         wrapping: bool,
-    ) -> Result<()> {
+        extracted: usize,
+    ) -> bool {
+        // Explicit bindings are checked by owner during admission.
+        if !doc.curves.is_empty() {
+            return true;
+        }
         let tree = hierarchy::FileTree::new(&doc.objects, &doc.index, &doc.shared);
-        let cylinder = |row: &Creation| row.mesh.as_ref().and_then(Mesh::source).is_some();
+        let curved = |row: &Creation| {
+            row.mesh
+                .as_ref()
+                .is_some_and(|m| m.has_rims() && (doc.workbench.is_some() || !m.authored_curve()))
+        };
         let counted = |row: &&Creation| {
             tree.defines(row)
                 && doc.workbench.as_ref().is_none_or(|meta| {
-                    cylinder(row) && !meta.rims.contains_key(tree.curve_source(&row.object.id))
+                    curved(row)
+                        && meta
+                            .rims
+                            .get(tree.curve_source(&row.object.id))
+                            .is_none_or(|r| r.ids[..2].contains(&0))
                 })
         };
         let changed = |row: &Creation| selected.contains(row.object.id.as_str());
@@ -32,7 +45,7 @@ impl Slots {
             .clone()
             .filter(counted)
             .enumerate()
-            .filter(|(_, row)| cylinder(row) && (wrapping || !changed(row)))
+            .filter(|(_, row)| curved(row) && (wrapping || !changed(row)))
             .map(|(i, row)| (i, &row.object.id));
         // Wrapping inserts one empty definition, then the selected leaves.
         // Lifting removes just the wrapper, leaving its children in order.
@@ -42,16 +55,55 @@ impl Slots {
             .iter()
             .take(if wrapping { self.0.len() } else { 0 })
             .map(|&i| &doc.objects[i]);
+        if doc.workbench.is_none() {
+            let authored = |row: &&Creation| {
+                tree.defines(row) && row.mesh.as_ref().is_some_and(Mesh::authored_curve)
+            };
+            let old = original
+                .clone()
+                .filter(authored)
+                .enumerate()
+                .filter(|(_, row)| wrapping || !changed(row))
+                .map(|(i, row)| (i, &row.object.id));
+            let new = members
+                .clone()
+                .chain(original.clone().filter(|row| !changed(row)))
+                .filter(authored)
+                .enumerate()
+                .map(|(i, row)| (i, &row.object.id));
+            if !old.eq(new) {
+                return false;
+            }
+        }
         let after = members
             .chain(original.filter(|row| !changed(row)))
             .filter(counted)
             .enumerate()
-            .filter(|(_, row)| cylinder(row))
-            .map(|(i, row)| (i + inserted, &row.object.id));
-        if !before.eq(after) {
+            .filter(|(_, row)| curved(row))
+            .map(|(i, row)| {
+                // Extracted meshes follow the wrapped members. They have no
+                // analytic rims but count as definitions in a native FM.
+                let extra = if doc.workbench.is_none() && !changed(row) {
+                    extracted
+                } else {
+                    0
+                };
+                (i + inserted + extra, &row.object.id)
+            });
+        before.eq(after)
+    }
+
+    pub fn check_rims(
+        &self,
+        doc: &Document,
+        selected: &HashSet<&str>,
+        wrapping: bool,
+        extracted: usize,
+    ) -> Result<()> {
+        if !self.rims_stable(doc, selected, wrapping, extracted) {
             return fail(
                 "protected_curve",
-                "A surviving cylinder would lose its rim IDs.",
+                "A surviving curve would lose its ID.",
             );
         }
         Ok(())
@@ -69,12 +121,23 @@ impl Slots {
         })
     }
 
-    pub fn take(&self, doc: &mut Document) -> Vec<Creation> {
-        let n = doc.objects.len();
+    pub fn take_rows<T>(&self, items: &mut Vec<T>) -> Vec<T> {
+        let n = items.len();
         for (selected, rows) in self.runs(n) {
-            doc.objects[rows].rotate_left(selected);
+            items[rows].rotate_left(selected);
         }
-        let lifted = doc.objects.split_off(n - self.0.len());
+        items.split_off(n - self.0.len())
+    }
+
+    pub fn restore_rows<T>(&self, items: &mut Vec<T>, rows: &mut Vec<T>) {
+        items.append(rows);
+        for (selected, range) in self.runs(items.len()).rev() {
+            items[range].rotate_right(selected);
+        }
+    }
+
+    pub fn take(&self, doc: &mut Document) -> Vec<Creation> {
+        let lifted = self.take_rows(&mut doc.objects);
         for row in &lifted {
             doc.index.remove(&row.object.id);
         }
@@ -82,10 +145,7 @@ impl Slots {
     }
 
     pub fn restore(&self, doc: &mut Document, mut rows: Vec<Creation>) {
-        doc.objects.append(&mut rows);
-        for (selected, rows) in self.runs(doc.objects.len()).rev() {
-            doc.objects[rows].rotate_right(selected);
-        }
+        self.restore_rows(&mut doc.objects, &mut rows);
     }
 
     pub fn reindex(&self, doc: &mut Document) {

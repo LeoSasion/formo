@@ -16,7 +16,11 @@ impl<H: Host> Batch<'_, H> {
         Ok(())
     }
 
-    fn writable_family(&mut self, target: Target, expected: usize) -> Result<Vec<Object>> {
+    pub(super) fn writable_family(
+        &mut self,
+        target: Target,
+        expected: usize,
+    ) -> Result<Vec<Object>> {
         self.reserve_edits(expected)?;
         let targets = EditTargets::Matching {
             filter: ObjectFilter {
@@ -42,6 +46,112 @@ impl<H: Host> Batch<'_, H> {
 
         self.check_embedded_source(&owner)?;
         Ok(members)
+    }
+
+    pub(super) fn change_axes(
+        &mut self,
+        target: Target,
+        origin: [f64; 3],
+        red: [f64; 3],
+        green: [f64; 3],
+        instances: Option<usize>,
+    ) -> Result<Outcome> {
+        use super::super::{
+            geometry::{Orientation, precise_point},
+            hierarchy::drawing_frame,
+        };
+        use sculta_core::math::Vec3;
+        if !H::RIGID_PLACEMENTS {
+            return fail("unsupported_host", "Change axes in a native document.");
+        }
+        let selected = self.writable(target.clone())?;
+        let members = match (selected.prototype_id.as_ref(), instances) {
+            (Some(owner), Some(count))
+                if selected.child_count == 0 && !self.host.has_nested_instances(owner) =>
+            {
+                self.writable_family(target, count)?
+            }
+            (None, None)
+                if selected.child_count > 0
+                    && self.host.can_draw_in(&self.host.root_group(&selected.id)?) =>
+            {
+                self.reserve_edits(1)?;
+                vec![selected.clone()]
+            }
+            _ => {
+                return fail(
+                    "definition_conflict",
+                    "Select an independent group or confirm the full component family.",
+                );
+            }
+        };
+        let [o, x, y] = [origin, red, green].map(|p| Vec3::from_array(p.map(|v| v * self.scale)));
+        for p in [o, x, y] {
+            precise_point(p.to_array(), "Move the drawing axes closer to the model.")?;
+        }
+        let red = x - o;
+        let green = y - o;
+        if red.len() < 0.0001 || green.len() < 0.0001 || red.cross(green).len() < 0.0001 * red.len()
+        {
+            return fail(
+                "plane",
+                "Pick a distinct red point and a green point off the red axis.",
+            );
+        }
+        let desired = Orientation::on_plane(formo_api::WorkPlane {
+            normal: red.cross(green).to_array(),
+            x_hint: Some(red.to_array()),
+        })?;
+        let world = Orientation::from(&selected);
+        let pose = formo_api::Placement {
+            origin: selected
+                .translation
+                .ok_or_else(super::super::hierarchy::missing)?,
+            frame: world.linear(),
+        };
+        let axes = formo_api::Placement {
+            origin: pose.local_point(o.to_array()),
+            frame: Orientation::default()
+                .relative_to(world)
+                .after(desired)
+                .rows(),
+        };
+        precise_point(
+            axes.origin,
+            "The local drawing origin cannot be stored precisely.",
+        )?;
+        let mut picked = None;
+        for before in members {
+            self.control.check()?;
+            let pose = formo_api::Placement {
+                origin: before
+                    .translation
+                    .ok_or_else(super::super::hierarchy::missing)?,
+                frame: Orientation::from(&before).rows(),
+            };
+            let mut display = drawing_frame(&pose, &axes);
+            if before.instance_scale.is_some() {
+                display.origin = formo_api::Placement {
+                    origin: pose.origin,
+                    frame: Orientation::from(&before).linear(),
+                }
+                .transform_point(axes.origin);
+            }
+            precise_point(display.origin, "A drawing origin would lose precision.")?;
+            if before.id == selected.id && (Vec3::from_array(display.origin) - o).len() >= 0.00005 {
+                return fail("precision", "The drawing origin would move after storage.");
+            }
+            let mut after = before.clone();
+            super::scaling::reframe(&mut after, axes.frame)?;
+            after.drawing_axes = Some(Box::new(axes.clone()));
+            if after.id == selected.id {
+                picked = Some(after.clone());
+            }
+            self.update(before, after, false);
+        }
+        Ok(Outcome::Object {
+            object: picked.ok_or_else(super::super::hierarchy::missing)?,
+        })
     }
 
     pub(super) fn set_component_height(
@@ -84,6 +194,186 @@ impl<H: Host> Batch<'_, H> {
         })
     }
 
+    pub(super) fn edit_embedded_family(
+        &mut self,
+        target: Target,
+        count: usize,
+        expected: MeshHandle,
+        edit: TopologyEdit,
+    ) -> Result<Outcome> {
+        self.reserve_edits(count)?;
+        let family = self.host.family(&target, count)?;
+        if expected.path != family.path {
+            return fail("conflict", "Read the selected occurrence again.");
+        }
+        let mut mesh = family.mesh.clone();
+        self.check_mesh_labels(&mesh)?;
+        // An embedded occurrence may have no top-level prototype ID.
+        // It still edits all members of the shared family.
+        if (mesh.wire_roles().is_some() || mesh.is_explicit() && mesh.radial().is_some())
+            && matches!(
+                edit,
+                TopologyEdit::CopyWithin { .. }
+                    | TopologyEdit::RotateWithin { .. }
+                    | TopologyEdit::PullFace { .. }
+                    | TopologyEdit::EraseElements { .. }
+            )
+        {
+            return fail("scope", "Select an independent group member.");
+        }
+        let vertices = mesh.local().vertices;
+        if vertices > self.segments_left as usize {
+            return fail("limit", GEOMETRY_LIMIT);
+        }
+        self.segments_left -= vertices as u32;
+        let object = family.picked.clone();
+        let (handle, change, topics) = super::super::topology::apply(
+            &mut mesh,
+            (
+                &self.host.context().namespace,
+                &object,
+                Some(family.path.clone()),
+            ),
+            None,
+            Some(expected),
+            edit,
+            self.scale,
+            (&mut self.topology_left, &mut self.attribute_bytes),
+        )?;
+        self.patch.attribute_topics.include(topics);
+        self.replace_embedded_family(family, mesh)?;
+        Ok(Outcome::TopologyChanged {
+            object,
+            handle,
+            change: Box::new(change),
+        })
+    }
+
+    fn replace_embedded_family(
+        &mut self,
+        family: super::super::document::Family,
+        mesh: Mesh,
+    ) -> Result<()> {
+        let extent = mesh.extent();
+        let vertices = mesh.local().vertices;
+        for pose in family.poses {
+            // Oblique placements require an additional per-vertex projection.
+            if !pose.orientation.aligned() || pose.exact_origin.is_some() {
+                self.topology_left = self
+                    .topology_left
+                    .checked_sub(vertices)
+                    .ok_or_else(|| Failure::new("limit", GEOMETRY_LIMIT))?;
+            }
+            self.control.check()?;
+            pose.placed(extent.clone())?;
+        }
+        for root in family.roots {
+            let before = self.raw_object(&root)?;
+            self.update(before.clone(), before, false);
+        }
+        self.patch
+            .definitions
+            .insert(family.link.key().to_owned(), mesh);
+        self.patch.family = Some(Box::new(family.link));
+        Ok(())
+    }
+
+    pub(in crate::model) fn paste_family(
+        &mut self,
+        rows: &[super::Creation],
+        path: &[String],
+        count: usize,
+        deltas: &[[f64; 3]],
+    ) -> Result<()> {
+        use super::super::hierarchy;
+        let (root, tail) = path.split_first().ok_or_else(hierarchy::missing)?;
+        let target = if tail.is_empty() {
+            Target::Id { id: root.clone() }
+        } else {
+            Target::Member {
+                root_id: root.clone(),
+                path: tail.to_vec(),
+            }
+        };
+        if tail.is_empty() {
+            let object = self.placement_source(target.clone())?;
+            let owner = object
+                .prototype_id
+                .as_deref()
+                .ok_or_else(hierarchy::missing)?;
+            if !self.host.has_nested_instances(owner) {
+                let members = self.writable_family(target, count)?;
+                let node = self.host.scale_group(owner)?;
+                if node.container.is_some() {
+                    return Err(hierarchy::missing());
+                }
+                let mesh = node.mesh.as_ref().ok_or_else(hierarchy::missing)?.clone();
+                let next = self.paste_parts(object, mesh, rows, deltas)?;
+                return self.replace_definition(members, next);
+            }
+        }
+        self.reserve_edits(count)?;
+        let family = self.host.family(&target, count)?;
+        if family.path != path {
+            return Err(hierarchy::missing());
+        }
+        let next = self.paste_parts(family.picked.clone(), family.mesh.clone(), rows, deltas)?;
+        self.replace_embedded_family(family, next)
+    }
+
+    fn paste_parts(
+        &mut self,
+        mut frame: Object,
+        base: Mesh,
+        rows: &[super::Creation],
+        deltas: &[[f64; 3]],
+    ) -> Result<Mesh> {
+        use super::super::{geometry, hierarchy, topology};
+        self.check_mesh_labels(&base)?;
+        // The current instance's color must not be baked into all peers.
+        frame.material = None;
+        let mut parts = Vec::with_capacity(rows.len() * deltas.len());
+        for &delta in deltas {
+            for row in rows {
+                self.control.check()?;
+                let mut object = row.object.clone();
+                let mesh = row.mesh.as_ref().ok_or_else(hierarchy::missing)?;
+                if object.layer != frame.layer
+                    || object.drawing_axes.is_some()
+                    || object.scale_factors.is_some()
+                    || mesh.has_rims()
+                {
+                    return fail("placement", "Use loose geometry on the component layer without custom axes or curve sources.");
+                }
+                self.writable_layer(object.layer.as_deref().unwrap_or(formo_api::DEFAULT_LAYER))?;
+                self.charge_mesh_copy(mesh)?;
+                let old = row.pose().origin;
+                let point = geometry::translate(old, delta)?;
+                let exact = std::array::from_fn(|i| old[i] + delta[i]);
+                hierarchy::Pose {
+                    origin: point,
+                    exact_origin: Some(exact),
+                    ..row.pose()
+                }
+                .placed(mesh.extent())?;
+                // Project the requested world position into the component
+                // before rounding. The transient placement is never stored.
+                object.translation = Some(exact);
+                parts.push((object, mesh.clone()));
+            }
+        }
+        let library = self.host.textures().ok_or_else(hierarchy::missing)?;
+        topology::join::component(
+            &frame,
+            Some(base),
+            parts,
+            library,
+            &self.host.context().namespace,
+            (&mut self.topology_left, &mut self.attribute_bytes),
+            self.control,
+        )
+    }
+
     pub(super) fn edit_component_topology(
         &mut self,
         target: Target,
@@ -91,6 +381,13 @@ impl<H: Host> Batch<'_, H> {
         expected: Option<MeshHandle>,
         edit: TopologyEdit,
     ) -> Result<Outcome> {
+        if matches!(
+            edit,
+            TopologyEdit::CopyWithin { .. } | TopologyEdit::RotateWithin { .. }
+        ) && !matches!(scope, ComponentScope::Definition { .. })
+        {
+            return fail("scope", "Confirm all occurrences of the shared definition.");
+        }
         let original = Self::ensure_writable(self.component(target.clone())?)?;
         if original.child_count != 0 {
             return fail("placement", "Choose a leaf placement without children.");
@@ -163,7 +460,7 @@ impl<H: Host> Batch<'_, H> {
         })
     }
 
-    fn replace_definition(&mut self, members: Vec<Object>, mesh: Mesh) -> Result<()> {
+    pub(super) fn replace_definition(&mut self, members: Vec<Object>, mesh: Mesh) -> Result<()> {
         let owner = members[0].id.clone();
         let local = mesh.extent();
         for (i, item) in members.into_iter().enumerate() {

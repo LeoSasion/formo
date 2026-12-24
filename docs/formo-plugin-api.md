@@ -163,6 +163,8 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 ### 基于相邻关系的局部修复
 
+公开的 `MeshTopology::orient_faces(seed, reject_branches)` 返回连通面数和待反转的原始面序号。原生右键“统一面方向”传入 `false`，不越过多面共边。插件传入 `true`，保留更严格的拒绝规则。两者均通过 `reverse_faces` 写入，参数墙保护同样生效。
+
 [方向修复插件](../rust/plugins/solids/src/align.rs)只依赖公开 SDK、Serde 和 Schemars。它与内核诊断使用同一个有向边遍历接口，分别读取所需信息。选择一个基准面后，沿两面共用的边传播方向，要求两侧相反使用该边。遇到边界就停止，选区内出现非流形分叉或矛盾约束就拒绝。不相连的分量保持原状。基准面不会翻转，闭合实体的朝外和体积另用 `inspect` 校验。
 
 1. 需要检查报告时，调用 `formo.solid.inspect` 并传 `{"targets":[{"id":"组ID"}],"with_handles":true}`。保留 `plugin.source_revision` 与每个 `plugin.data.instances[i].handle`。已知基准面时可以[直接提交给方向修复插件](../benchmarks/results/reuse/sdk-skin-handles-1/README.md)。需要查看面环时，用同一修订的 [`read_meshes`](formo-api.md#读取原始网格) 选择基准面。问题边序号不能当作基准面。

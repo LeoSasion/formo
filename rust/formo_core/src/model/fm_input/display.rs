@@ -48,31 +48,31 @@ impl Camera {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Lens {
+pub(in crate::model) struct Lens {
     #[serde(skip_serializing_if = "Option::is_none")]
-    shift_x: Option<f64>,
+    pub(in crate::model) shift_x: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    shift_y: Option<f64>,
+    pub(in crate::model) shift_y: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pan_shift_x: Option<f64>,
+    pub(in crate::model) pan_shift_x: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pan_shift_y: Option<f64>,
+    pub(in crate::model) pan_shift_y: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    roll_deg: Option<f64>,
+    pub(in crate::model) roll_deg: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    clip_near: Option<f64>,
+    pub(in crate::model) clip_near: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    clip_far: Option<f64>,
+    pub(in crate::model) clip_far: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    frame_aspect: Option<f64>,
+    pub(in crate::model) frame_aspect: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    sensor: Option<[f64; 2]>,
+    pub(in crate::model) sensor: Option<[f64; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    composition_guide: Option<String>,
+    pub(in crate::model) composition_guide: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    composition_turn: Option<u8>,
+    pub(in crate::model) composition_turn: Option<u8>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -88,15 +88,25 @@ pub(in crate::model) struct Views {
 }
 
 impl Views {
+    pub(in crate::model) fn styles(&self) -> impl Iterator<Item = &formo_api::SceneStyle> {
+        self.panes
+            .iter()
+            .flatten()
+            .flatten()
+            .filter_map(|p| p.style.as_ref())
+    }
+
     pub(super) fn supported(&self) -> bool {
         self.rows
             .iter()
             .chain([&self.columns])
             .all(|&n| n > 0. && n < 1.)
-            && self
-                .panes
-                .as_ref()
-                .is_none_or(|panes| panes.iter().flatten().all(|p| p.camera.supported()))
+            && self.panes.as_ref().is_none_or(|panes| {
+                panes
+                    .iter()
+                    .flatten()
+                    .all(|p| p.camera.supported() && p.style.is_none_or(|s| s.supported()))
+            })
     }
 }
 
@@ -117,6 +127,8 @@ enum Layout {
 struct Pane {
     camera: Camera,
     locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    style: Option<formo_api::SceneStyle>,
 }
 
 // Style overrides may reference resources. Only the ordinary empty object

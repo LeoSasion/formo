@@ -154,6 +154,7 @@ impl Workbench {
         self.set_tool(Tool::Select);
         self.camera_open = false;
         self.inspector_open = Some(true);
+        self.walkthrough.close();
         self.walkthrough.mode = Some(mode);
         self.walkthrough.focus_requested = true;
         if mode != Mode::Position && self.viewport.has_rect() && !self.viewport.locked {
@@ -256,7 +257,7 @@ impl Workbench {
         if interactive
             && owns_pointer
             && let Some((start, button)) = start
-            && !self.viewport.walkthrough_cube_hit(start)
+            && !self.viewport.cube_at(start)
         {
             response.request_focus();
             self.walkthrough.focus = Some(response.id);
@@ -403,6 +404,14 @@ impl Workbench {
         };
         self.error = None;
         ctx.data_mut(|data| data.remove::<String>(Id::new("walkthrough_eye_draft")));
+        if self.is_native() {
+            let delta = value - self.walkthrough.prefs.eye_height;
+            self.walkthrough.prefs.eye_height = value;
+            if !self.walkthrough.active(Mode::Position) && !self.viewport.locked {
+                self.viewport.walkthrough_height(delta);
+            }
+            return;
+        }
         let url = format!("{}/api/walkthrough-preferences", self.endpoint);
         self.walkthrough.request(
             ctx,

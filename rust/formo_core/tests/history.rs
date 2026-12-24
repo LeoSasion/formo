@@ -17,6 +17,132 @@ fn apply(doc: &mut Document, steps: Value) -> Reply {
 }
 
 #[test]
+fn layer_rename_notifies_instance_dependencies_even_without_mesh_attributes() {
+    let mut doc = Document::default();
+    let seed = apply(
+        &mut doc,
+        json!([
+            {"op":"define_layer","name":"Walls"},
+            {"op":"rectangle","as":"panel","size":[2000,1000]},
+            {"op":"make_component","target":{"ref":"panel"}},
+            {"op":"instance","as":"copy","target":{"ref":"panel"},"origin":[3000,0,0]},
+            {"op":"assign_layer","target":{"ref":"copy"},"layer":"Walls"}
+        ]),
+    );
+    let ids = &seed.events[0].changes.created;
+    let old = doc.export_fm();
+    for action in ["apply", "undo", "redo"] {
+        let steps = if action == "apply" {
+            json!([{"op":"rename_layer","name":"Walls","new_name":"Partition"}])
+        } else {
+            json!([])
+        };
+        let r = send(&mut doc, action, steps);
+        assert!(r.ok, "{:?}", r.error);
+        assert_eq!(r.events.len(), 1);
+        let changes = &r.events[0].changes;
+        assert_eq!(changes.updated, [ids[1].clone()]);
+        assert_eq!(changes.definitions.len(), 1, "{action}");
+        let def = &changes.definitions[0];
+        assert_eq!(def.prototype_id, ids[0]);
+        assert!(def.placement && !def.membership && !def.geometry);
+        if action == "undo" {
+            assert_eq!(doc.export_fm(), old);
+        }
+    }
+    let new = doc.export_fm();
+    assert_eq!(Document::from_fm(&new).unwrap().export_fm(), new);
+}
+
+#[test]
+fn layer_rename_tracks_nested_shared_paint_dimensions_and_history() {
+    let mut doc = Document::default();
+    let created = apply(
+        &mut doc,
+        json!([
+            {"op":"define_material","name":"Stone","rgb":[160,70,30]},
+            {"op":"define_material","name":"Plaster","rgb":[210,200,190]},
+            {"op":"define_layer","name":"Stone"},
+            {"op":"define_layer","name":"Locked"},
+            {"op":"set_layer_state","name":"Locked","visible":true,"locked":true},
+            {"op":"build_mesh","as":"panel","attributes":{
+                "faces":[{"face":0,"layer":"Stone","material":"Stone","back_material":"Plaster"}],
+                "edges":[{"edge":0,"layer":"Stone"}]},
+                "mesh":{"points":[[0,0,0],[2000,0,0],[2000,2000,0],[0,2000,0]],"faces":[[[0,1,2,3]]]}},
+            {"op":"make_component","target":{"ref":"panel"}},
+            {"op":"assign_layer","target":{"ref":"panel"},"layer":"Stone"},
+            {"op":"place_assembly","name":"Room","children":[
+                {"op":"instance","target":{"ref":"panel"},"origin":[3000,0,0]},
+                {"op":"instance","target":{"ref":"panel"},"origin":[6000,0,0]}]},
+            {"op":"activate_layer","name":"Stone"},
+            {"op":"add_guide","point":[250,500,0]},
+            {"op":"box","size":[300,300,3200],"as":"post","origin":[0,5000,0]},
+            {"op":"add_dimension","target":{"ref":"post"},"binding":{"kind":"span","axis":"z"},"offset":[450,0,0]}
+        ]),
+    );
+    let ids = &created.events[0].changes.created;
+    let rename = |a: &str, b: &str| json!({"op":"rename_layer","name":a,"new_name":b});
+    let step = rename("Stone", "饰面 02");
+    let old = doc.export_fm();
+    let revision = doc.status().revision;
+    for bad in [
+        json!([rename("Stone", "Locked")]),
+        json!([rename("Locked", "Wall")]),
+        json!([rename("Layer 0", "Wall")]),
+        json!([rename("Stone", " ")]),
+        json!([rename("Unknown", "Wall")]),
+        json!([step,{"op":"define_layer","name":"Extra"}]),
+    ] {
+        let reply = send(&mut doc, "apply", bad);
+        assert!(!reply.ok && reply.events.is_empty(), "{reply:?}");
+        assert_eq!(doc.status().revision, revision);
+        assert_eq!(doc.export_fm(), old);
+    }
+    let request = json!({"version":1,"action":"apply","base":revision,"steps":[step]});
+    let denied = doc.execute_json(
+        Access { resources: false, ..Access::OWNER },
+        &serde_json::to_vec(&request).unwrap(),
+    );
+    assert_eq!(denied.error.unwrap().code, "permission");
+    assert!(denied.events.is_empty());
+    let preview = send(&mut doc, "preview", json!([step]));
+    assert!(preview.ok && preview.events.is_empty(), "{preview:?}");
+    assert_eq!(doc.status().revision, revision);
+    assert_eq!(doc.export_fm(), old);
+    let r = apply(&mut doc, json!([step]));
+    assert_eq!(r.events.len(), 1);
+    let changes = &r.events[0].changes;
+    assert!(changes.guides_changed && changes.topics.contains(&formo_api::EventTopic::Dimensions));
+    assert_eq!(changes.layers_removed, ["Stone"]);
+    assert_eq!(changes.layers_added, ["饰面 02"]);
+    // The shared root and the nested mesh each have a definition key.
+    assert_eq!(changes.definitions.len(), 2);
+    assert!(changes.definitions.iter().all(|d| d.geometry && !d.membership));
+    let placements: Vec<_> = changes.definitions.iter().filter(|d| d.placement).collect();
+    assert_eq!(placements.len(), 1);
+    assert_eq!(placements[0].prototype_id, ids[0]);
+    for id in &ids[..2] {
+        assert!(changes.updated.contains(id), "{changes:?}");
+    }
+    let new = doc.export_fm();
+    let expected = String::from_utf8(old.clone())
+        .unwrap()
+        .replace("\"layer\":\"Stone\"", "\"layer\":\"饰面 02\"")
+        .replace("\"active_layer\":\"Stone\"", "\"active_layer\":\"饰面 02\"");
+    let mut file: Value = serde_json::from_str(&expected).unwrap();
+    file["scene"]["layers"][1]["name"] = json!("饰面 02");
+    let saved: Value = serde_json::from_slice(&new).unwrap();
+    assert_eq!(file["scene"], saved["scene"]);
+    assert_eq!(Document::from_fm(&new).unwrap().export_fm(), new);
+    let undo = send(&mut doc, "undo", json!([]));
+    assert_eq!(undo.events.len(), 1);
+    assert_eq!(undo.events[0].changes.layers_added, ["Stone"]);
+    assert_eq!(doc.export_fm(), old);
+    assert_eq!(send(&mut doc, "redo", json!([])).events.len(), 1);
+    assert_eq!(doc.export_fm(), new);
+}
+
+#[test]
 fn branch_and_replay_keep_exact_files_through_splits_and_mixed_creations() {
     let mut doc = Document::default();
     let mut snapshots = vec![doc.export_fm()];

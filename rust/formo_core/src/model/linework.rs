@@ -78,6 +78,7 @@ pub(super) fn ordered(
         edges: Cow::Owned(edges),
         faces: Cow::Borrowed(&[]),
         cylinder: None,
+        radial: None,
         holes: Vec::new(),
         pieces: Vec::new(),
         edge_roles: Vec::new(),

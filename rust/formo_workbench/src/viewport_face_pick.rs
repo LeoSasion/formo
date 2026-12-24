@@ -40,6 +40,7 @@ impl FacePickIndex {
             ray,
             |t, points| ray.face_distance(t, points, 0.),
             |_| false,
+            |_, _| None,
         )
     }
 
@@ -49,6 +50,7 @@ impl FacePickIndex {
         ray: Ray,
         intersect: impl Fn(&Triangle, [Vec3; 3]) -> Option<f32>,
         editable: impl Fn(&str) -> bool,
+        scope_tie: impl Fn(&Triangle, &Triangle) -> Option<bool>,
     ) -> Option<(f32, &'a Triangle)> {
         let inverse = ray.direction.recip();
         let reaches = |bounds: &Bounds| bounds.intersects_ray(ray, inverse);
@@ -61,6 +63,11 @@ impl FacePickIndex {
                 // Intersections with differently triangulated copies of a plane
                 // can differ by a few ulps. Break only coplanar ties, keeping
                 // the true ray distance for snapping and all nearer occluders.
+                if (distance - prior).abs() <= 1e-5
+                    && let Some(prefer) = scope_tie(triangle, other)
+                {
+                    return prefer;
+                }
                 if (distance - prior).abs() <= 1e-5
                     && let (Some(a), Some(b)) = (triangle.object.as_deref(), other.object.as_deref())
                     && a != b

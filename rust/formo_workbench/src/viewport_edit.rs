@@ -22,6 +22,24 @@ pub(super) fn screen_bounds(frame: Frame, viewport: Rect, bounds: Bounds) -> Opt
     }))
 }
 
+// The dashed outline matches the hit region for click-outside-to-exit.
+// Clip before dashing so a close zoom can't generate offscreen segments.
+pub(super) fn draw_scope(painter: &egui::Painter, viewport: Rect, area: Rect) {
+    let corners = [
+        area.left_top(),
+        area.right_top(),
+        area.right_bottom(),
+        area.left_bottom(),
+        area.left_top(),
+    ];
+    let stroke = Stroke::new(1.0_f32, crate::chrome::MUTED.gamma_multiply(0.8));
+    for pair in corners.windows(2) {
+        if let Some(segment) = clip_segment(viewport, pair[0], pair[1]) {
+            painter.extend(egui::Shape::dashed_line(&segment, stroke, 4.0, 4.0));
+        }
+    }
+}
+
 pub(super) fn draw_box(painter: &egui::Painter, area: Rect, crossing: bool) {
     painter.rect_filled(area, 0, Color32::from_rgba_unmultiplied(213, 95, 40, 22));
     let stroke = Stroke::new(1.0_f32, MARKER);
@@ -105,12 +123,34 @@ impl Geometry {
         false
     }
 
+    pub(super) fn scale_handles(&self, cage: Bounds, axes: Mat3, frame: Frame) -> Vec<ScaleGrip> {
+        let mut handles = grips(cage, axes);
+        if self.native_scale() && !frame.perspective {
+            // In a principal view the near and far grips overlap another control.
+            let visible = [axes.x_axis, axes.y_axis, axes.z_axis]
+                .map(|axis| axis.cross(frame.eye).length_squared() > 1e-10);
+            handles.retain(|g| (0..3).all(|i| visible[i] || g.direction[i] == 0));
+        }
+        handles
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn native_scale_box(&self, id: &str) -> Option<(&formo_api::Placement, [[f64; 3]; 2])> {
+        if let Some(b) = self.scale_boxes.get(id).filter(|b| b.scale_grips) {
+            return Some((&b.frame, b.limits));
+        }
+        Some(
+            self.pick_sources
+                .get(*self.editable_sources.get(id)?)?
+                .local_box(),
+        )
+    }
+
     pub(super) fn scale_bounds(&self, selection: &[String]) -> Option<(Bounds, Mat3)> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.native_scale() {
             let [id] = selection else { return None };
-            let source = self.pick_sources.get(*self.editable_sources.get(id)?)?;
-            let (pose, limits) = source.local_box();
+            let (pose, limits) = self.native_scale_box(id)?;
             let axes = pose.frame.transposed();
             let offset = axes.apply(pose.origin);
             let [min, max] = limits.map(|p| Vec3::from_array(
@@ -127,7 +167,7 @@ impl Geometry {
         } else {
             None
         }
-        .or_else(|| self.drawing_frame.map(|[_, x, y, z]| [x, y, z]))
+        .or_else(|| self.display_frame().map(|[_, x, y, z]| [x, y, z]))
         .map_or(Mat3::IDENTITY, |axes| {
             let [x, y, z] = axes.map(Vec3::from_array);
             Mat3::from_cols(x, y, z)
@@ -142,8 +182,7 @@ impl Geometry {
         #[cfg(not(target_arch = "wasm32"))]
         if self.native_scale() {
             let [id] = selection else { return None };
-            let source = self.pick_sources.get(*self.editable_sources.get(id)?)?;
-            let (pose, [lo, hi]) = source.local_box();
+            let (pose, [lo, hi]) = self.native_scale_box(id)?;
             let anchor = grip.fractions(about_center);
             let extent: [f64; 3] = std::array::from_fn(|i| hi[i] - lo[i]);
             let fixed = pose.transform_point(std::array::from_fn(|i| lo[i] + anchor[i] * extent[i]));
@@ -235,6 +274,16 @@ pub(super) fn flip_planes(
         }
     }
     hovered
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl super::Viewport {
+    /// Use the stored local frame, never the projected f32 cage.
+    pub(crate) fn native_scale_spans(&self, selection: &[String]) -> Option<[f64; 3]> {
+        let [id] = selection else { return None };
+        let (_, [lo, hi]) = self.geometry.native_scale_box(id)?;
+        Some(std::array::from_fn(|i| hi[i] - lo[i]))
+    }
 }
 
 pub(super) fn grips(bounds: Bounds, axes: Mat3) -> Vec<ScaleGrip> {

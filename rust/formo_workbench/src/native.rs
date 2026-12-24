@@ -14,12 +14,69 @@ use std::{
 };
 
 #[derive(Clone, Default)]
-pub(crate) struct Projects(Arc<Mutex<HashMap<String, Project>>>);
+pub(crate) struct Projects {
+    documents: Arc<Mutex<HashMap<String, Project>>>,
+    settings: Arc<Mutex<HostSettings>>,
+}
+
+#[derive(Default)]
+struct HostSettings {
+    group_display: crate::app::GroupPreferences,
+    undo_steps: Option<u16>,
+    new_document_units: Option<formo_api::DocumentUnits>,
+}
+
+impl Projects {
+    pub(crate) fn set_new_document_units(&self, units: Option<formo_api::DocumentUnits>) {
+        self.settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .new_document_units = units;
+    }
+
+    pub(crate) fn new_document_units(&self) -> Option<formo_api::DocumentUnits> {
+        self.settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .new_document_units
+            .clone()
+    }
+
+    pub(crate) fn set_group_display(&self, prefs: crate::app::GroupPreferences) {
+        self.settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .group_display = prefs;
+    }
+
+    pub(crate) fn set_undo_steps(&self, steps: u16) -> Result<(), String> {
+        // Use the same lock order as installation and refresh. A project being
+        // opened concurrently must observe the change before its first edit.
+        let mut documents = self.lock()?;
+        self.settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .undo_steps = Some(steps);
+        for project in documents.values_mut() {
+            project.document.set_undo_limit(steps);
+        }
+        Ok(())
+    }
+}
 
 pub(crate) struct PullProbe {
     pub normal: [f32; 3],
     pub stop: Option<formo_api::PullStop>,
     pub levels: Vec<formo_api::PullLevel>,
+}
+
+pub(crate) enum ClipMotion {
+    Translate(Vec<[f64; 3]>),
+    Rotate {
+        axis: [f64; 3],
+        pivot: [f64; 3],
+        degrees: Vec<f64>,
+    },
 }
 
 pub(crate) enum Job {
@@ -29,11 +86,83 @@ pub(crate) enum Job {
         bytes: Vec<u8>,
     },
     Refresh(String),
+    PlaceDefinition {
+        session: String,
+        base: String,
+        id: String,
+        origin: [f64; 3],
+    },
+    SplitParts {
+        reviewed: Vec<String>,
+        session: String,
+        base: String,
+        id: String,
+        chinese: bool,
+    },
+    ReplaceComponents {
+        session: String,
+        base: String,
+        ids: Vec<String>,
+        source: String,
+        chinese: bool,
+    },
+    PasteGeometry {
+        session: String,
+        base: String,
+        path: Vec<String>,
+        clip: Arc<formo_core::model::GeometryClip>,
+        motion: ClipMotion,
+        replacement: Option<(String, usize)>,
+    },
+    PartAction {
+        session: String,
+        base: String,
+        from: Vec<String>,
+        parent: String,
+        part: Option<String>,
+        visible: Option<bool>,
+        chinese: bool,
+    },
+    SelectInstances {
+        session: String,
+        base: String,
+        from: Vec<String>,
+        to: Vec<String>,
+        ids: Vec<String>,
+        elsewhere: usize,
+        chinese: bool,
+    },
+    ChangeScope {
+        session: String,
+        base: String,
+        from: Vec<String>,
+        to: Vec<String>,
+    },
+    ReviseProfile {
+        session: String,
+        path: Vec<String>,
+        base: String,
+        value: formo_core::model::ProfileValue,
+    },
+    ScopedCommand {
+        session: String,
+        path: Vec<String>,
+        request: Request,
+    },
     Command {
         session: String,
         request: Request,
     },
+    Dimension {
+        session: String,
+        base: String,
+        ids: [String; 2],
+        vertices: [usize; 2],
+        axis: Option<formo_api::Axis>,
+        offset: [f64; 3],
+    },
     CutFace {
+        path: Vec<String>,
         session: String,
         base: String,
         id: String,
@@ -41,7 +170,96 @@ pub(crate) enum Job {
         faces: Vec<usize>,
         ends: [([f32; 3], formo_api::SnapFeature); 2],
     },
+    ConfirmedLineRemoval {
+        session: String,
+        base: String,
+        name: String,
+        layers: Vec<String>,
+    },
+    ConfirmedTextureRemoval {
+        session: String,
+        base: String,
+        name: String,
+    },
+    ConfirmedArray {
+        session: String,
+        path: Vec<String>,
+        first: String,
+        count: usize,
+        request: Request,
+    },
+    ConfirmedGuides {
+        session: String,
+        base: String,
+        indices: Vec<usize>,
+    },
+    ConfirmedEmptyGroup {
+        whole: Vec<String>,
+        instances: Vec<String>,
+        session: String,
+        base: String,
+        path: Vec<String>,
+        parts: std::collections::BTreeMap<String, Vec<formo_api::Element>>,
+    },
+    ConfirmedErase {
+        reviewed: Option<Vec<String>>,
+        path: Vec<String>,
+        session: String,
+        base: String,
+        whole: Vec<String>,
+        guides: Vec<usize>,
+        labels: Vec<usize>,
+        dimensions: Vec<usize>,
+        parts: std::collections::BTreeMap<String, Vec<formo_api::Element>>,
+    },
+    ReplaceLetters {
+        session: String,
+        base: String,
+        id: String,
+        settings: formo_api::TextSettings,
+        glyphs: Vec<formo_api::TextGlyph>,
+    },
+    ConfirmedDimensions {
+        session: String,
+        base: String,
+        indices: Vec<usize>,
+    },
+    ConfirmedLabel {
+        session: String,
+        base: String,
+        indices: Vec<usize>,
+    },
+    ConfirmedRoute {
+        session: String,
+        base: String,
+        id: String,
+        profile: bool,
+    },
+    ConfirmedWatermark {
+        session: String,
+        base: String,
+        path: Vec<String>,
+        pane: usize,
+        id: String,
+    },
+    ConfirmedScene {
+        session: String,
+        base: String,
+        edit: formo_api::SceneEdit,
+    },
+    ConfirmedSection {
+        session: String,
+        base: String,
+        id: u64,
+    },
+    ConfirmedSolid {
+        session: String,
+        base: String,
+        operation: formo_api::SolidOperation,
+        ids: Vec<String>,
+    },
     ConfirmedRemoval {
+        instances: Vec<String>,
         session: String,
         base: String,
         ids: Vec<String>,
@@ -49,12 +267,14 @@ pub(crate) enum Job {
 }
 
 struct Project {
+    settings: Arc<Mutex<HostSettings>>,
     name: String,
     source: Option<crate::api::FileStamp>,
     document: Document,
     home: views::Home,
     // One observed editor result, never a grant or a copy of the mesh.
     last_edit: Option<(String, formo_api::MeshHandle)>,
+    scope: scope::Scope,
 }
 
 // The current workbench uses flat pick and draw buffers. Count occurrences,
@@ -66,26 +286,86 @@ const DISPLAY_LIMITS: DrawingLimits = DrawingLimits {
 };
 
 pub(crate) mod building;
+pub(crate) mod calculation;
 mod commands;
+pub(crate) mod scope;
 mod views;
-pub(crate) use commands::{command, measurement};
+pub(crate) use commands::{array_factors, command, measurement, rectangle};
 pub(crate) use views::Capture;
+impl Snapshot {
+    fn track_added_guides(&mut self, results: &[formo_api::Outcome]) {
+        // Copies append after any confirmed array withdrawal. Use document
+        // indices, which also count hidden rows omitted from the viewport.
+        let count = results
+            .iter()
+            .filter(|r| matches!(r, formo_api::Outcome::GuideAdded { .. }))
+            .count();
+        if let Some(start) = self.added_guides.end.checked_sub(count) {
+            self.added_guides.start = start;
+        }
+    }
+}
+
+fn removal_failure(error: Failure) -> String {
+    match error.code.as_str() {
+        "definition_conflict" => "其他实例仍使用所选定义。请选取副本或先将实例独立。".into(),
+        "placement" => "请选择顶层单件或仅含独立可编辑网格的普通组。".into(),
+        "locked" | "layer" => "选区含隐藏、锁定或受保护的构件或图层，未删除任何对象。".into(),
+        "conflict" => "文档已更改，请重新核对选区。".into(),
+        _ => failure(error),
+    }
+}
+
+fn split_failure(error: Failure, chinese: bool) -> String {
+    if !chinese {
+        return error.message;
+    }
+    match error.code.as_str() {
+        "one_piece" => "此对象没有可独立拆出的零件。".into(),
+        "scope" => "请选中独立的顶层网格或仅含独立网格的普通组。".into(),
+        "dimension_in_use" => "选区有绑定尺寸，无法安全拆分。".into(),
+        "locked" => "请检查隐藏面、受保护的几何和锁定图层。".into(),
+        "protected" => "请保留原成员的场景可见性、图层和编辑控制。".into(),
+        "curve" => "请保留完整曲线，不能跨零件拆分。".into(),
+        "seam" => "无法确认这些表面能原位组成一个闭合零件。".into(),
+        "permission" | "conflict" => "请重新选择组并确认要替换的成员。".into(),
+        _ => failure(error),
+    }
+}
+
 fn failure(error: Failure) -> String {
     match error.code.as_str() {
+        "dimension_style" => return "请检查尺寸样式的单位、精度、端点、字号和基线行距。".into(),
+        "document_units" => return "请按 Ctrl+U 选择支持的文档单位和精度。".into(),
+        "material_conflict" => return "两个项目中的材质、贴图和实际尺寸需要一致，请核对后再粘贴。".into(),
+        "rotation_connected" => return "无法安全转动相邻面。请先分割受影响的面，沿共边转动，或三击选整个连通片。".into(),
+        "move_contact" => return "移动或旋转范围内有其他几何，请调整选区、基点或距离。".into(),
         "offset" | "offset_corner" => return "偏移后轮廓坍缩、分裂或出现不支持的尖角，请调整距离。".into(),
+        "shear" => return "这组倍率会使旋转过的成员发生剪切。请沿相关方向使用相同倍率。".into(),
         "offset_scope" => return "请选择单独的平面轮廓。".into(),
-        "pull_scope" => return "请选择独立面、共面分区或可继续推拉的顶面、凹底。".into(),
+        "pull_scope" => return "请选择可推拉的高亮面。继续推拉已有面时请关闭保留底面。".into(),
+        "empty_group" => return "请保留至少一个成员。如需删除整个组，请退出编辑后单独选择并确认。".into(),
+        "member_contact" => return "副本可能接触组内其他网格。请调整位置或间距，原几何保持不变。".into(),
+        "join_conflict" => return "相接处有重叠、穿面或属性冲突，未合并。需要独立建模时请先选中物体按 Ctrl+G 编组。".into(),
         "pull_contact" => return "推拉路径遇到其他边面。请减小距离，或恰好推至同一物体的平行背面。".into(),
         "hidden" => return "所选操作需要的面已隐藏，请先显示后再试。".into(),
+        "parametric_detach" => return "局部拆分或删除会破坏参数实体的尺寸编辑能力。请选中整件后再操作。".into(),
+        "parametric_wall" => return "反转面会使参数墙失去尺寸编辑能力。请取消选择参数墙上的面后再试。".into(),
         "opening_scope" => return "请选择能对应到平行背面的矩形内面或洞边。参数墙请在编辑面板修改洞口。".into(),
         "opening_size" => return "请让矩形位于面内或仅沿一条外边接合，宽高和其他边距都须大于 0.1 毫米。".into(),
         "boundary_depth" => return "贴边分区须一次推到背面，请输入提示的贯通距离。".into(),
         "opening_exists" => return "请先推穿已有的内面，再画下一个矩形。".into(),
         "opening_gap" => return "窗洞之间须留出大于 0.1 毫米的净距，请调整尺寸或位置。".into(),
-        "pull_depth" => return "请推至背面，或让凹进深度和剩余厚度都大于 0.1 毫米。".into(),
+        "pull_depth" => return "请减小推拉距离，保留大于 0.1 毫米的厚度。只有支持贯通的分区可推至背面。".into(),
         "object_in_use" => return "尺寸或插件记录仍引用所选构件，原文档未变。".into(),
         "protected_record" => return "工程含未声明对象引用的插件数据，无法安全改变对象或路径。".into(),
-        "protected_curve" => return "此次操作可能改变圆柱的曲线编号，原文档未变。".into(),
+        "protected_curve" => return "此次操作可能改变已有曲线编号，原文档未变。".into(),
+        "curve_selection" => return "请选中完整曲线。单击任一弧段即可选中整条弧。".into(),
+        "arc_pull" => return "请点选完整弧边围成的平面或它的顶面，保留原弧和整排侧面。".into(),
+        "arc_partition" => return "请从可见面的外边画到外边。只穿过相连的共面分区各一次，并避开洞口。".into(),
+        "wire_capacity" => return "此网格已达到 255 条独立曲线的上限。".into(),
+        "wire_endpoint" => return "请保留完整连续的曲线，避免重叠或折回。".into(),
+        "wire_motion" => return "请选中完整曲线再移动，避免拉弯弧段。若已选全，请缩短移动距离。".into(),
         "dimension_span" => return "此方向没有贯穿构件的完整边。请换一个世界轴。".into(),
         "profile_planes" => return "请保留洞口类型和边界顺序。窗洞底高须大于零，门洞底部与地面齐平。".into(),
         "dimension" => return "请检查标注端点和偏距，避免与测量边重合。".into(),
@@ -113,9 +393,427 @@ impl Projects {
     }
 
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, Project>>, String> {
-        self.0
+        self.documents
             .lock()
             .map_err(|_| "原生文档不可用，请从最近的保存恢复。".to_owned())
+    }
+
+    pub(crate) fn brick_preview(
+        &self,
+        session: &str,
+        revision: &str,
+        layer: &str,
+        draft: formo_api::LayerHatch,
+        denominator: u16,
+    ) -> Result<Option<(RenderScene, formo_api::LayerHatch)>, String> {
+        let projects = self.lock()?;
+        let project = projects.get(session).ok_or("Closed document")?;
+        let doc = &project.document;
+        if doc.status().revision != revision || !project.scope.ids.is_empty() {
+            return Err("Reopen the layer from the root of the current model.".into());
+        }
+        doc.with_brick_drawing(layer, draft, denominator, |drawing, sections| {
+            let index = drawing
+                .layers
+                .iter()
+                .position(|l| l.name == layer)
+                .ok_or("Missing layer")?;
+            if !drawing
+                .clipped
+                .values()
+                .any(|mesh| mesh.section_caps().any(|cap| cap.layer == Some(index)))
+            {
+                return Ok(None);
+            }
+            let hatch = drawing.layers[index].hatch.ok_or("Missing brick pattern")?;
+            let focus = scope::Focus::locate(drawing, &[])?;
+            let units = crate::app::units::UnitsSnapshot::from_native(drawing.units)?;
+            let dimensions = units.dimension_format(drawing.dimension_style)?;
+            Ok(Some((
+                project
+                    .render_drawing(drawing, sections, &dimensions, &focus)
+                    .0,
+                hatch,
+            )))
+        })
+        .map_err(failure)?
+    }
+
+    pub(crate) fn section_preview(
+        &self,
+        session: &str,
+        revision: &str,
+        edit: formo_api::SectionEdit,
+    ) -> Result<RenderScene, String> {
+        let projects = self.lock()?;
+        let project = projects.get(session).ok_or("文档已关闭")?;
+        let doc = &project.document;
+        if doc.status().revision != revision || !project.scope.ids.is_empty() {
+            return Err("模型已更改，请重新选择剖面。".into());
+        }
+        doc.with_section_drawing(edit, |drawing, sections| {
+            let focus = scope::Focus::locate(drawing, &[])?;
+            let units = crate::app::units::UnitsSnapshot::from_native(drawing.units)?;
+            let dimensions = units.dimension_format(drawing.dimension_style)?;
+            Ok(project
+                .render_drawing(drawing, sections, &dimensions, &focus)
+                .0)
+        })
+        .map_err(failure)?
+    }
+
+    /// Use root display visibility even while the user is editing an occurrence.
+    /// Never recall the scene or touch the in-flight selection and scope.
+    pub(crate) fn saved_render(
+        &self,
+        session: &str,
+        revision: &str,
+        id: &str,
+        fallback: formo_api::SceneStyle,
+        site: Option<[f64; 2]>,
+        year: u16,
+    ) -> Result<crate::api::SavedRender, String> {
+        let projects = self.lock()?;
+        let project = projects.get(session).ok_or("文档已关闭")?;
+        let doc = &project.document;
+        if doc.status().revision != revision {
+            return Err("场景已更改。".into());
+        }
+        doc.with_scene_drawing(id, |drawing, sections, view| {
+            let focus = scope::Focus::locate(drawing, &[])?;
+            let units = crate::app::units::UnitsSnapshot::from_native(drawing.units)?;
+            let dimensions = units.dimension_format(drawing.dimension_style)?;
+            let (mut mesh, _) = project.render_drawing(drawing, sections, &dimensions, &focus);
+            let style = view.style.unwrap_or(fallback);
+            let appearance = crate::app::appearance::PaneAppearance::from_style(
+                style,
+                site,
+                drawing.north_deg,
+                year,
+            );
+            mesh.set_saved_appearance(
+                appearance.render,
+                &view.watermarks,
+                &doc.scenes().watermarks.images,
+                style.background,
+            );
+            let camera = serde_json::from_value(serde_json::json!(view.camera))
+                .map_err(|_| "无法读取场景相机。")?;
+            Ok(crate::api::SavedRender { mesh, camera })
+        })
+        .map_err(failure)?
+    }
+
+    /// A card shows one occurrence in the current editing context. The
+    /// engine's bounded read query does not change the model or its history.
+    pub(crate) fn kept_components(
+        &self,
+        session: &str,
+        revision: &str,
+    ) -> Option<Vec<(String, String, bool)>> {
+        let projects = self.lock().ok()?;
+        let project = projects.get(session)?;
+        (project.document.status().revision == revision).then(|| {
+            project
+                .document
+                .kept_components()
+                .map(|(id, name, editable)| (id.to_owned(), name.to_owned(), editable))
+                .collect()
+        })
+    }
+
+    pub(crate) fn split_review(
+        &self,
+        session: &str,
+        revision: &str,
+        id: &str,
+        chinese: bool,
+    ) -> Result<Vec<String>, String> {
+        let projects = self.lock()?;
+        let project = projects.get(session).ok_or("Closed document")?;
+        if !project.scope.ids.is_empty() || project.scope.family.is_some() {
+            return Err(if chinese {
+                "请先退出组或组件编辑。"
+            } else {
+                "Exit group editing first."
+            }
+            .into());
+        }
+        project
+            .document
+            .split_parts_review(revision, id, chinese)
+            .map_err(|e| split_failure(e, chinese))
+    }
+
+    pub(crate) fn part_list(
+        &self, session: &str, revision: &str, path: &[String], id: &str,
+    ) -> Result<formo_core::model::display::PartList, String> {
+        let projects = self.lock()?;
+        let project = projects.get(session).ok_or("Closed document")?;
+        if project.scope.ids != path || project.document.status().revision != revision {
+            return Err("Select the group again.".into());
+        }
+        let drawing = project.document.window_drawing().map_err(failure)?;
+        if path.last().is_none_or(|k| k != id) {
+            let focus = scope::Focus::locate(&drawing, path)?;
+            if !drawing.items[focus.rows].iter().any(|r| r.depth == focus.depth && r.object.id == id) {
+                return Err("Select a direct member of the current group.".into());
+            }
+        }
+        drawing.parts(id).map_err(|e| e.message)
+    }
+
+    pub(crate) fn library_preview(
+        &self,
+        session: &str,
+        revision: &str,
+        id: &str,
+    ) -> Option<([f64; 3], Vec<[[f32; 3]; 2]>)> {
+        let projects = self.lock().ok()?;
+        let project = projects.get(session)?;
+        if !project.scope.ids.is_empty()
+            || project.scope.family.is_some()
+            || project.document.status().revision != revision
+        {
+            return None;
+        }
+        project.document.library_preview(id).ok()
+    }
+
+    pub(crate) fn component_thumbnail(
+        &self,
+        session: &str,
+        revision: &str,
+        path: &[String],
+        id: &str,
+    ) -> Result<Vec<u8>, String> {
+        use base64::Engine;
+        use formo_api::{Action, Outcome, PreviewTargets, PreviewView, Step};
+        let reply = {
+            let mut projects = self.lock()?;
+            let project = projects.get_mut(session).ok_or("Closed document")?;
+            if project.scope.ids != path
+                || project.scope.family.is_some()
+                || project.document.status().revision != revision
+            {
+                return Err("Outdated component".into());
+            }
+            if path.is_empty() && project.document.is_library_source(id) {
+                let png = project.document.library_thumbnail(id).map_err(failure)?;
+                return base64::engine::general_purpose::STANDARD
+                    .decode(png)
+                    .map_err(|e| e.to_string());
+            }
+            let mut query = Request::new(Action::Query);
+            query.base = Some(revision.into());
+            query.steps.push(Step::RenderSelection {
+                targets: PreviewTargets::Items(vec![project.scope.target(id)?]),
+                view: PreviewView::Iso,
+                size: 160,
+            });
+            project.document.execute(Access::READ, query)
+        };
+        if let Some(error) = reply.error {
+            return Err(failure(error));
+        }
+        let [Outcome::RenderSelection { png_base64, .. }] = reply.results.as_slice() else {
+            return Err("Unavailable component".into());
+        };
+        base64::engine::general_purpose::STANDARD
+            .decode(png_base64)
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn material_image(
+        &self,
+        session: &str,
+        id: &str,
+    ) -> Option<Arc<formo_core::model::textures::Tile>> {
+        let projects = self.lock().ok()?;
+        let project = projects.get(session)?;
+        project
+            .document
+            .textures()
+            .iter()
+            .find(|(_, t)| t.id == id)
+            .map(|(_, t)| t.clone())
+    }
+
+    pub(crate) fn copied_selection(
+        &self,
+        session: &str,
+        base: &str,
+        first: &str,
+        count: usize,
+    ) -> Option<formo_core::model::CopiedSelection> {
+        let projects = self.lock().ok()?;
+        let project = projects.get(session)?;
+        project
+            .document
+            .copied_selection(base, first, count, &project.scope.ids)
+    }
+
+    pub(crate) fn group_removal_review(
+        &self,
+        session: &str,
+        base: &str,
+        path: &[String],
+        parts: &std::collections::BTreeMap<String, Vec<formo_api::Element>>,
+        whole: &[String],
+        instances: &[String],
+    ) -> formo_core::model::GroupRemovalReview {
+        if let Ok(projects) = self.lock()
+            && let Some(project) = projects.get(session)
+            && project.scope.ids == path
+            && project.scope.family.is_none()
+        {
+            return project
+                .document
+                .group_contents_review(base, path, parts, whole, instances);
+        }
+        formo_core::model::GroupRemovalReview::ElementsOnly
+    }
+
+    pub(crate) fn capture_geometry(
+        &self,
+        session: &str,
+        base: &str,
+        path: &[String],
+        selection: Vec<(String, Vec<formo_api::Element>)>,
+    ) -> Option<Arc<formo_core::model::GeometryClip>> {
+        let projects = self.lock().ok()?;
+        let project = projects.get(session)?;
+        if project.scope.ids != path {
+            return None;
+        }
+        let captured = if let Some(expected) = project.scope.family {
+            let (Some(occurrence), [(id, elements)]) = (path.last(), selection.as_slice()) else {
+                return None;
+            };
+            if occurrence != id {
+                return None;
+            }
+            project
+                .document
+                .capture_family_geometry(base, path, expected, elements)
+        } else {
+            project.document.capture_geometry(base, path, selection)
+        };
+        captured.ok().map(Arc::new)
+    }
+
+    pub(crate) fn transfer_clip(
+        &self,
+        source: &str,
+        destination: &str,
+        clip: &Arc<formo_core::model::GeometryClip>,
+    ) -> Result<Arc<formo_core::model::GeometryClip>, String> {
+        let projects = self.lock()?;
+        let from = projects.get(source).ok_or("源项目已关闭。")?;
+        let to = projects.get(destination).ok_or("目标项目已关闭。")?;
+        if source == destination && !from.scope.ids.is_empty() {
+            return from
+                .document
+                .prepare_member_cut(&from.scope.ids, clip)
+                .map(|staged| staged.map(Arc::new).unwrap_or_else(|| Arc::clone(clip)))
+                .map_err(failure);
+        }
+        if source == destination {
+            from.document.prepare_root_cut(clip)
+        } else if clip.component_selection() {
+            to.document.import_component_clip(&from.document, clip)
+        } else {
+            to.document.import_geometry_clip(&from.document, clip)
+        }
+        .map(Arc::new)
+        .map_err(failure)
+    }
+
+    pub(crate) fn terrain_profile(
+        &self,
+        session: &str,
+        revision: &str,
+        id: &str,
+    ) -> Result<formo_core::model::survey::Profile, String> {
+        let projects = self.lock()?;
+        let p = projects.get(session).ok_or("文档已关闭")?;
+        if p.document.status().revision != revision {
+            return Err("地形已更改，请重新选择剖面。".into());
+        }
+        p.document.terrain_profile(id).map_err(failure)
+    }
+
+    /// Read one original occurrence. The subsequent edit is bound to this
+    /// same base and path again when the workbench submits ReverseFaces.
+    pub(crate) fn faces_to_orient(
+        &self,
+        session: &str,
+        revision: &str,
+        path: &[String],
+        id: &str,
+        seed: usize,
+        layers: &[crate::api::Layer],
+    ) -> Result<Vec<usize>, String> {
+        use formo_api::{Action, Outcome, PreviewTargets, Step};
+        let mut projects = self.lock()?;
+        let project = projects.get_mut(session).ok_or("文档已关闭")?;
+        if project.scope.ids != path || project.document.status().revision != revision {
+            return Err("编辑范围或模型已改变，请重新选择参考面。".into());
+        }
+        let mut query = Request::new(Action::Query);
+        query.base = Some(revision.into());
+        query.steps.push(Step::ReadMeshes {
+            targets: PreviewTargets::Items(vec![project.scope.target(id)?]),
+            with_attributes: true,
+        });
+        let reply = project.document.execute(Access::READ, query);
+        if let Some(error) = reply.error {
+            return Err(failure(error));
+        }
+        let [
+            Outcome::Meshes {
+                instances,
+                definitions,
+                attributes,
+            },
+        ] = reply.results.as_slice()
+        else {
+            return Err("无法核对当前几何。".into());
+        };
+        let ([one], [mesh], [attrs]) = (
+            instances.as_slice(),
+            definitions.as_slice(),
+            attributes.as_slice(),
+        ) else {
+            return Err("请在单个网格上选择一个参考面。".into());
+        };
+        let (_, faces) = mesh.orient_faces(seed, false).map_err(failure)?;
+        if attrs.faces.iter().any(|a| {
+            (a.face == seed || faces.binary_search(&a.face).is_ok())
+                && (a.hidden
+                    || a.layer.as_ref().is_some_and(|name| {
+                        !layers
+                            .iter()
+                            .any(|l| &l.name == name && l.visible && !l.locked)
+                    }))
+        }) {
+            return Err("待调整的面已隐藏或图层已锁定。请先显示并解锁。".into());
+        }
+        project.last_edit = Some((reply.revision, one.handle.clone()));
+        Ok(faces)
+    }
+
+    pub(crate) fn solid_candidate(
+        &self,
+        session: &str,
+        base: &str,
+        id: &str,
+    ) -> Result<bool, String> {
+        let projects = self.lock()?;
+        let p = projects.get(session).ok_or("文档已关闭")?;
+        Ok(p.scope.ids.is_empty()
+            && p.document.status().revision == base
+            && p.document.solid_candidate(id))
     }
 
     /// One optional hint on the first pick. Never wait behind a save or
@@ -127,13 +825,13 @@ impl Projects {
         id: &str,
         face: usize,
     ) -> Option<PullProbe> {
-        use formo_api::{Action, Outcome, Step, Target};
-        let mut projects = self.0.try_lock().ok()?;
+        use formo_api::{Action, Outcome, Step};
+        let mut projects = self.documents.try_lock().ok()?;
         let project = projects.get_mut(session)?;
         let mut request = Request::new(Action::Query);
         request.base = Some(revision.into());
         request.steps.push(Step::PullTarget {
-            target: Target::Id { id: id.into() },
+            target: project.scope.target(id).ok()?,
             face,
             axis_only: false,
             expected: None,
@@ -150,7 +848,13 @@ impl Projects {
 
     pub(crate) fn run(&self, job: Job) -> Result<Snapshot, String> {
         let (name, mut document, source) = match job {
-            Job::New => (String::from("未命名.fm"), Document::default(), None),
+            Job::New => {
+                let document = match self.new_document_units() {
+                    Some(settings) => Document::with_units(settings).map_err(failure)?,
+                    None => Document::default(),
+                };
+                (String::from("未命名.fm"), document, None)
+            }
             Job::Open { name, bytes } => (
                 name,
                 Document::from_fm(&bytes).map_err(failure)?,
@@ -159,17 +863,344 @@ impl Projects {
             Job::Refresh(id) => {
                 return self
                     .lock()?
-                    .get(&id)
+                    .get_mut(&id)
                     .ok_or("文档已关闭")?
                     .snapshot(Vec::new());
+            }
+            Job::PlaceDefinition {
+                session,
+                base,
+                id,
+                origin,
+            } => {
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                if !project.scope.ids.is_empty() || project.scope.family.is_some() {
+                    return Err("编辑范围已改变，请重新选择。".into());
+                }
+                let reply = project.document.place_library_component(&base, &id, origin);
+                if let Some(error) = reply.error {
+                    return Err(failure(error));
+                }
+                let selection = reply
+                    .events
+                    .first()
+                    .ok_or("组件没有放置。")?
+                    .changes
+                    .created
+                    .clone();
+                project.last_edit = None;
+                return project.snapshot(selection);
+            }
+            Job::SplitParts { session, base, id, chinese, reviewed } => {
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("Closed document")?;
+                if !project.scope.ids.is_empty() || project.scope.family.is_some() {
+                    return Err(if chinese { "请先退出组或组件编辑。" } else { "Exit group editing first." }.into());
+                }
+                let grant = Access { remove: !reviewed.is_empty(), ..Access::OWNER };
+                let reply = project.document.split_parts_reviewed(grant, &base, &id, chinese, &reviewed);
+                if let Some(error) = reply.error {
+                    return Err(split_failure(error, chinese));
+                }
+                project.last_edit = None;
+                return project.snapshot(vec![id]);
+            }
+            Job::ReplaceComponents {
+                session,
+                base,
+                ids,
+                source,
+                chinese,
+            } => {
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                if !project.scope.ids.is_empty() || project.scope.family.is_some() {
+                    return Err("编辑范围已改变，请重新选择。".into());
+                }
+                let reply = project.document.replace_components(&base, &ids, &source);
+                if let Some(error) = reply.error {
+                    return Err(if chinese {
+                        match error.code.as_str() {
+                            "last_component" => {
+                                "组件包含受保护的数据，请保留一个原组件实例。".into()
+                            }
+                            "dimension_in_use" => "所选实例绑定了尺寸，无法安全替换。".into(),
+                            "same_component" => "请选择另一种组件。".into(),
+                            _ => failure(error),
+                        }
+                    } else {
+                        error.message
+                    });
+                }
+                project.last_edit = None;
+                return project.snapshot(ids);
+            }
+            Job::PasteGeometry {
+                session,
+                base,
+                path,
+                clip,
+                motion,
+                replacement,
+            } => {
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                if project.scope.ids != path {
+                    return Err("编辑范围已更改，请重新粘贴。".into());
+                }
+                let reviewed = replacement.as_ref().map(|(first, count)| {
+                    (
+                        Access {
+                            remove: true,
+                            ..Access::OWNER
+                        },
+                        first.as_str(),
+                        *count,
+                    )
+                });
+                let reply = match (motion, project.scope.family) {
+                    (
+                        ClipMotion::Rotate {
+                            axis,
+                            pivot,
+                            degrees,
+                        },
+                        None,
+                    ) => project
+                        .document
+                        .paste_rotation_array(&base, &path, &clip, axis, pivot, &degrees, reviewed),
+                    (ClipMotion::Rotate { .. }, Some(_)) => {
+                        return Err("不能将子组旋转复制到共享组件内。".into());
+                    }
+                    (ClipMotion::Translate(deltas), Some(expected)) => project
+                        .document
+                        .paste_family_array(&base, &path, expected, &clip, &deltas, reviewed),
+                    (ClipMotion::Translate(deltas), None) => {
+                        if let Some((access, first, count)) = reviewed {
+                            project.document.replace_paste_array(
+                                access, first, count, &base, &path, &clip, &deltas,
+                            )
+                        } else {
+                            project
+                                .document
+                                .paste_geometry_array(&base, &path, &clip, &deltas)
+                        }
+                    }
+                };
+                if let Some(error) = reply.error {
+                    return Err(failure(error));
+                }
+                let changes = &reply.events.first().ok_or("粘贴没有提交。")?.changes;
+                // Restored neighbors in a replacement event are never new selections.
+                let selection = if replacement.is_some() {
+                    Vec::new()
+                } else {
+                    changes
+                        .members
+                        .as_ref()
+                        .map_or(&changes.created, |m| &m.created)
+                        .clone()
+                };
+                project.last_edit = None;
+                return project.snapshot(selection);
+            }
+            Job::PartAction { session, base, from, parent, part, visible, chinese } => {
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("Closed document")?;
+                let invalid = if chinese { "请重新选择当前组内的零件。" } else { "Select a part in the current group." };
+                let locked = if chinese { "请先显示并解锁所属组和图层，解锁所选零件。" }
+                    else { "Show and unlock the parent and layers, then unlock the parts." };
+                if project.scope.ids != from || project.document.status().revision != base
+                    || project.scope.family.is_some() {
+                    return Err(invalid.into());
+                }
+                let mut path = from;
+                if path.last() != Some(&parent) {
+                    path.push(parent.clone());
+                }
+                let drawing = project.document.window_drawing().map_err(failure)?;
+                let focus = scope::Focus::locate(&drawing, &path).map_err(|_| locked)?;
+                if focus.family.is_some() {
+                    return Err(invalid.into());
+                }
+                let mut ids = Vec::new();
+                for row in &drawing.items[focus.rows] {
+                    let o = row.object;
+                    if row.depth != focus.depth || part.as_ref().is_some_and(|k| *k != o.id)
+                        || visible.is_some_and(|show| show != o.hidden) {
+                        continue;
+                    }
+                    if o.locked || !o.editable || (visible != Some(true) && !row.editable)
+                        || !drawing.layers.iter().any(|l| l.name == row.display_layer && l.visible && !l.locked) {
+                        return Err(locked.into());
+                    }
+                    ids.push(o.id.clone());
+                }
+                if ids.is_empty() || (part.is_some() && ids.len() != 1) {
+                    return Err(invalid.into());
+                }
+                if let Some(show) = visible {
+                    let mut request = Request::new(formo_api::Action::Apply);
+                    request.base = Some(base);
+                    request.steps.push(formo_api::Step::SetMemberVisibility {
+                        path, ids, hidden: !show,
+                    });
+                    let reply = project.execute(request, Access::OWNER, None, &RequestControl::default());
+                    if let Some(error) = reply.error {
+                        return Err(if chinese { failure(error) } else { error.message });
+                    }
+                    return project.snapshot(Vec::new());
+                }
+                if part.is_none() {
+                    return Err(invalid.into());
+                }
+                return project.snapshot_in(ids, Some(path), None);
+            }
+            Job::SelectInstances { session, base, from, to, ids, elsewhere, chinese } => {
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                if project.document.status().revision != base || project.scope.ids != from
+                    || project.scope.family.is_some() || ids.is_empty()
+                {
+                    return Err(if chinese { "编辑范围已改变，请重新选择实例。" }
+                        else { "The editing context changed. Select the instances again." }.into());
+                }
+                return project.snapshot_in(ids, Some(to), Some((elsewhere, chinese)));
+            }
+            Job::ChangeScope {
+                session,
+                base,
+                from,
+                to,
+            } => {
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                if project.document.status().revision != base
+                    || project.scope.ids != from
+                    || !(from.starts_with(&to)
+                        || to.starts_with(&from) && to.len() == from.len() + 1)
+                {
+                    return Err("编辑范围已改变，请重新选择组。".into());
+                }
+                return project.snapshot_in(Vec::new(), Some(to), None);
+            }
+            Job::ReviseProfile {
+                session,
+                path,
+                base,
+                value,
+            } => {
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                if project.scope.ids != path {
+                    return Err("编辑范围已改变，请重新选择。".into());
+                }
+                let pull = matches!(value, formo_core::model::ProfileValue::Pull(_));
+                let reply = if let Some(count) = project.scope.family {
+                    project.document.revise_family_profile(&base, &path, count, value)
+                } else {
+                    project.document.revise_profile(&base, &path, value)
+                };
+                if let Some(error) = reply.error {
+                    return Err(failure(error));
+                }
+                project.last_edit = None;
+                if pull && let [formo_api::Outcome::Object { .. }] = reply.results.as_slice() {
+                    return project.snapshot(Vec::new());
+                }
+                if let [formo_api::Outcome::TopologyChanged { handle, object, .. }] =
+                    reply.results.as_slice()
+                {
+                    project.last_edit = Some((reply.revision, handle.clone()));
+                    let selected = if pull && !path.is_empty() {
+                        vec![]
+                    } else {
+                        vec![object.id.clone()]
+                    };
+                    return project.snapshot(selected);
+                }
+                let changes = &reply.events.first().ok_or("未更新轮廓。")?.changes;
+                let selected = changes
+                    .members
+                    .as_ref()
+                    .map_or(&changes.updated, |m| &m.updated);
+                return project.snapshot(selected.clone());
+            }
+            Job::ScopedCommand {
+                session,
+                path,
+                request,
+            } => {
+                let remove = request.action == formo_api::Action::Redo;
+                return self.run_editor_request(session, request, remove, &path);
+            }
+            Job::ConfirmedLineRemoval { session, base, name, layers } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.steps.push(formo_api::Step::RemoveLin { name, layers });
+                return self.run_editor_request(session, request, true, &[]);
+            }
+            Job::ConfirmedTextureRemoval {
+                session,
+                base,
+                name,
+            } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request
+                    .steps
+                    .push(formo_api::Step::SetMaterialTexture { name, image: None });
+                return self.run_editor_request(session, request, true, &[]);
             }
             Job::Command { session, request } => {
                 // Only a user history action can reapply a previously
                 // confirmed removal. Recipes and guest grants remain separate.
                 let remove = request.action == formo_api::Action::Redo;
-                return self.run_editor_request(session, request, remove);
+                return self.run_editor_request(session, request, remove, &[]);
+            }
+            Job::Dimension {
+                session,
+                base,
+                ids: [id, second],
+                vertices,
+                axis,
+                offset,
+            } => {
+                let same = id == second;
+                let target = formo_api::Target::Id { id };
+                let binding = {
+                    let mut projects = self.lock()?;
+                    let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                    let expected = commands::observed_handle(project, Some(&base), &target)?;
+                    if same {
+                        formo_api::DimensionBinding::Vertices {
+                            expected,
+                            vertices,
+                            axis,
+                        }
+                    } else {
+                        let other = formo_api::Target::Id { id: second };
+                        let end = commands::observed_handle(project, Some(&base), &other)?;
+                        formo_api::DimensionBinding::BetweenVertices {
+                            expected: [expected, end],
+                            vertices,
+                            axis,
+                        }
+                    }
+                };
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.unit = formo_api::Unit::M;
+                request.steps.push(formo_api::Step::AddDimension {
+                    target,
+                    binding,
+                    offset,
+                });
+                return self.run_editor_request(session, request, false, &[]);
             }
             Job::CutFace {
+                path,
                 session,
                 base,
                 id,
@@ -178,28 +1209,402 @@ impl Projects {
             } => {
                 // Read and write are bound to the same revision even if a
                 // recipe commits between the two calls.
-                let request = commands::cut_request(self, &session, base, id, &faces, ends)?;
-                return self.run_editor_request(session, request, false);
+                let request = commands::cut_request(self, &session, &path, base, id, &faces, ends)?;
+                return self.run_editor_request(session, request, false, &path);
             }
-            Job::ConfirmedRemoval { session, base, ids } => {
+            Job::ConfirmedArray {
+                session,
+                path,
+                first,
+                count,
+                mut request,
+            } => {
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                if project.scope.ids != path {
+                    return Err("编辑范围已改变，请重新选择。".into());
+                }
+                if !path.is_empty() {
+                    project.bind_copies(&mut request, true)?;
+                }
+                // Handles come from the first verified copy, before any weld.
+                let reply = project.document.replace_copy_array(
+                    Access {
+                        remove: true,
+                        ..Access::OWNER
+                    },
+                    &first,
+                    count,
+                    request,
+                );
+                if let Some(error) = reply.error {
+                    return Err(failure(error));
+                }
+                let changes = &reply.events.first().ok_or("阵列没有提交。")?.changes;
+                project.last_edit = None;
+                // The event also lists neighbors restored by shortening the
+                // array. Select only objects produced by this copy operation.
+                if !path.is_empty() {
+                    return project.snapshot(Vec::new());
+                }
+                let mut copies = Vec::new();
+                let mut welded = std::collections::HashSet::new();
+                for result in &reply.results {
+                    match result {
+                        formo_api::Outcome::Object { object } => copies.push(object.id.clone()),
+                        formo_api::Outcome::TopologyChanged { object, .. } => {
+                            welded.insert(&object.id);
+                        }
+                        _ => {}
+                    }
+                }
+                if copies.is_empty() {
+                    copies.extend(
+                        changes
+                            .updated
+                            .iter()
+                            .filter(|id| welded.contains(id))
+                            .cloned(),
+                    );
+                }
+                let mut snapshot = project.snapshot(copies)?;
+                snapshot.track_added_guides(&reply.results);
+                return Ok(snapshot);
+            }
+            Job::ConfirmedGuides {
+                session,
+                base,
+                indices,
+            } => {
                 let mut request = Request::new(formo_api::Action::Apply);
                 request.base = Some(base);
-                request.steps.push(formo_api::Step::RemoveObjects { ids });
-                return self.run_editor_request(session, request, true);
+                request
+                    .steps
+                    .push(formo_api::Step::RemoveGuides { indices });
+                return self.run_editor_request(session, request, true, &[]);
+            }
+            Job::ConfirmedEmptyGroup {
+                whole,
+                instances,
+                session,
+                base,
+                path,
+                parts,
+            } => {
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                let (group, parent) = path.split_last().ok_or("请重新核对组。")?;
+                if project.scope.ids != path
+                    || project.scope.family.is_some()
+                    || project
+                        .document
+                        .group_contents_review(&base, &path, &parts, &whole, &instances)
+                        != formo_core::model::GroupRemovalReview::EntireGroup
+                {
+                    return Err("组或选区已更改，请重新核对整个组。".into());
+                }
+                let access = Access {
+                    remove: true,
+                    ..Access::OWNER
+                };
+                let ids = vec![group.clone()];
+                let reply = if parent.is_empty() {
+                    project
+                        .document
+                        .remove_reviewed_groups(access, base, ids, &instances)
+                } else {
+                    project
+                        .document
+                        .remove_reviewed_children(access, base, parent, ids, &instances)
+                };
+                if let Some(error) = reply.error {
+                    return Err(removal_failure(error));
+                }
+                project.last_edit = None;
+                return project.snapshot_in(Vec::new(), Some(parent.to_vec()), None);
+            }
+            Job::ConfirmedErase {
+                reviewed,
+                path,
+                whole,
+                guides,
+                labels,
+                dimensions,
+                session,
+                base,
+                parts,
+            } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                if !dimensions.is_empty() {
+                    request.steps.push(formo_api::Step::EditDimension {
+                        edit: formo_api::DimensionEdit::Remove {
+                            indices: dimensions,
+                        },
+                    });
+                }
+                let scoped_groups = if whole.is_empty() {
+                    None
+                } else if !path.is_empty() {
+                    Some(whole)
+                } else {
+                    request.steps.push(if parts.is_empty() {
+                        formo_api::Step::RemoveObjects { ids: whole }
+                    } else {
+                        formo_api::Step::RemoveSelectedRoots { ids: whole }
+                    });
+                    None
+                };
+                for (id, elements) in parts {
+                    request.steps.push(formo_api::Step::EditTopology {
+                        target: formo_api::Target::Id { id },
+                        expected: None,
+                        scope: None,
+                        edit: formo_api::TopologyEdit::EraseElements {
+                            elements,
+                            keep_shared: false,
+                        },
+                    });
+                }
+                if !guides.is_empty() {
+                    request
+                        .steps
+                        .push(formo_api::Step::RemoveGuides { indices: guides });
+                }
+                if !labels.is_empty() {
+                    request.steps.push(formo_api::Step::EditLeader {
+                        edit: formo_api::LeaderEdit::RemoveMany { indices: labels },
+                    });
+                }
+                if let Some(whole) = scoped_groups {
+                    let mut projects = self.lock()?;
+                    let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                    if reviewed.is_none()
+                        || project.scope.ids != path
+                        || project.scope.family.is_some()
+                        || !request.steps.is_empty() && !project.bind_scoped(&mut request, true)?
+                    {
+                        return Err("编辑范围已改变，请重新核对子组。".into());
+                    }
+                    let access = Access {
+                        remove: true,
+                        ..Access::OWNER
+                    };
+                    let instances = reviewed.as_deref().unwrap_or_default();
+                    let reply = if request.steps.is_empty() {
+                        project.document.remove_reviewed_children(
+                            access,
+                            request.base.ok_or("请重新核对文档版本。")?,
+                            &path,
+                            whole,
+                            instances,
+                        )
+                    } else {
+                        project
+                            .document
+                            .remove_reviewed_member_selection(access, request, whole, instances)
+                    };
+                    if let Some(error) = reply.error {
+                        return Err(removal_failure(error));
+                    }
+                    project.last_edit = None;
+                    return project.snapshot(Vec::new());
+                }
+                if let Some(instances) = reviewed {
+                    let mut projects = self.lock()?;
+                    let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                    if !path.is_empty()
+                        || !project.scope.ids.is_empty()
+                        || !commands::bind_local(project, &mut request)?
+                    {
+                        return Err("编辑范围已改变，请重新核对选区。".into());
+                    }
+                    let reply = project.document.remove_reviewed_selection(
+                        Access {
+                            remove: true,
+                            ..Access::OWNER
+                        },
+                        request,
+                        &instances,
+                    );
+                    if let Some(error) = reply.error {
+                        return Err(removal_failure(error));
+                    }
+                    project.last_edit = None;
+                    return project.snapshot(Vec::new());
+                }
+                return self.run_editor_request(session, request, true, &path);
+            }
+            Job::ReplaceLetters {
+                session,
+                base,
+                id,
+                settings,
+                glyphs,
+            } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.steps.push(formo_api::Step::SolidText {
+                    settings,
+                    glyphs,
+                    origin: [0.; 3],
+                    normal: None,
+                    replace: Some(id),
+                });
+                return self.run_editor_request(session, request, true, &[]);
+            }
+            Job::ConfirmedDimensions {
+                session,
+                base,
+                indices,
+            } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.steps.push(formo_api::Step::EditDimension {
+                    edit: formo_api::DimensionEdit::Remove { indices },
+                });
+                return self.run_editor_request(session, request, true, &[]);
+            }
+            Job::ConfirmedLabel {
+                session,
+                base,
+                indices,
+            } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.steps.push(formo_api::Step::EditLeader {
+                    edit: formo_api::LeaderEdit::RemoveMany { indices },
+                });
+                return self.run_editor_request(session, request, true, &[]);
+            }
+            Job::ConfirmedRoute {
+                session,
+                base,
+                id,
+                profile,
+            } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.steps.push(formo_api::Step::Terrain {
+                    edit: if profile {
+                        formo_api::TerrainEdit::RemoveProfile { id }
+                    } else {
+                        formo_api::TerrainEdit::RemovePath { id }
+                    },
+                });
+                return self.run_editor_request(session, request, true, &[]);
+            }
+            Job::ConfirmedWatermark {
+                session,
+                base,
+                path,
+                pane,
+                id,
+            } => {
+                let mut request = formo_api::Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.steps.push(formo_api::Step::EditScene {
+                    edit: formo_api::SceneEdit::Watermarks {
+                        pane,
+                        edit: formo_api::WatermarkEdit::Remove { id },
+                    },
+                });
+                return self.run_editor_request(session, request, true, &path);
+            }
+            Job::ConfirmedScene {
+                session,
+                base,
+                edit,
+            } => {
+                if !matches!(
+                    edit,
+                    formo_api::SceneEdit::Remove { .. } | formo_api::SceneEdit::RemoveFolder { .. }
+                ) {
+                    return Err("请重新确认要删除的场景。".into());
+                }
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.steps.push(formo_api::Step::EditScene { edit });
+                return self.run_editor_request(session, request, true, &[]);
+            }
+            Job::ConfirmedSection { session, base, id } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.steps.push(formo_api::Step::EditSection {
+                    edit: formo_api::SectionEdit::Remove { id },
+                });
+                return self.run_editor_request(session, request, true, &[]);
+            }
+            Job::ConfirmedSolid {
+                session,
+                base,
+                operation,
+                ids,
+            } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request
+                    .steps
+                    .push(formo_api::Step::SolidTools { operation, ids });
+                return self.run_editor_request(session, request, true, &[]);
+            }
+            Job::ConfirmedRemoval {
+                session,
+                base,
+                ids,
+                instances,
+            } => {
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                if !project.scope.ids.is_empty() {
+                    return Err("编辑范围已改变，请重新核对选区。".into());
+                }
+                let reply = project.document.remove_reviewed_groups(
+                    Access {
+                        remove: true,
+                        ..Access::OWNER
+                    },
+                    base,
+                    ids,
+                    &instances,
+                );
+                if let Some(error) = reply.error {
+                    return Err(removal_failure(error));
+                }
+                project.last_edit = None;
+                return project.snapshot(Vec::new());
             }
         };
         // Do not install a partial project on a rejected file or failed projection.
         document.bind_drawing(DISPLAY_LIMITS).map_err(failure)?;
         let home = views::Home::read(document.file_view())?;
-        let project = Project {
+        let mut project = Project {
+            settings: self.settings.clone(),
+            scope: Default::default(),
             name,
             source,
             document,
             home,
             last_edit: None,
         };
-        let snapshot = project.snapshot(Vec::new())?;
-        self.lock()?.insert(snapshot.session.clone(), project);
+        let mut snapshot = project.snapshot(Vec::new())?;
+        if snapshot.views_home["panes"][crate::app::PRIMARY_PANE].is_null() {
+            snapshot.pane_style = project
+                .document
+                .scenes()
+                .imported_style()
+                .map(|style| (crate::app::PRIMARY_PANE, style));
+        }
+        let mut documents = self.lock()?;
+        if let Some(steps) = self
+            .settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .undo_steps
+        {
+            project.document.set_undo_limit(steps);
+        }
+        documents.insert(snapshot.session.clone(), project);
         Ok(snapshot)
     }
 
@@ -208,10 +1613,70 @@ impl Projects {
         session: String,
         mut request: Request,
         remove: bool,
+        path: &[String],
     ) -> Result<Snapshot, String> {
         let mut projects = self.lock()?;
         let project = projects.get_mut(&session).ok_or("文档已关闭")?;
-        let local = commands::bind_local(project, &mut request)?;
+        if project.scope.ids != path {
+            return Err("编辑范围已改变，请重新选择。".into());
+        }
+        commands::prepare_visibility(project, &mut request)?;
+        let hid_elements = request.steps.iter().any(|s| {
+            matches!(
+                s,
+                formo_api::Step::EditTopology {
+                    edit: formo_api::TopologyEdit::SetHidden { hidden: true, .. },
+                    ..
+                }
+            )
+        });
+        // Display changes belong to the project, even inside a shared definition.
+        let layer_labels_only = path.is_empty()
+            && request.action == formo_api::Action::Apply
+            && matches!(
+                request.steps.as_slice(),
+                [formo_api::Step::ActivateLayer { .. } | formo_api::Step::RenameLayer { .. }]
+            );
+        let aids_edit = request.action == formo_api::Action::Apply
+            && matches!(
+                request.steps.as_slice(),
+                [formo_api::Step::EditScene {
+                    edit: formo_api::SceneEdit::ModelingAids { .. }
+                        | formo_api::SceneEdit::DocumentUnits { .. }
+                        | formo_api::SceneEdit::ApplyStyle { .. }
+                        | formo_api::SceneEdit::Watermarks { .. }
+                }]
+            );
+        let relocating = matches!(request.steps.as_slice(), [formo_api::Step::ReparentObjects { .. }]);
+        let local = if let [formo_api::Step::ReparentObjects { path: source, .. }] = request.steps.as_slice() {
+            if project.scope.family.is_some() || (!path.is_empty() && source != path) {
+                return Err("请从当前编辑组内选择要移动的对象。".into());
+            }
+            false
+        } else if path.is_empty() || aids_edit {
+            commands::bind_local(project, &mut request)?
+        } else {
+            project.bind_scoped(&mut request, remove)?
+        };
+        let scaling = matches!(request.steps.as_slice(), [formo_api::Step::ScaleExact { .. }]);
+        let selected_target = match request.steps.as_slice() {
+            [
+                formo_api::Step::SolidText {
+                    replace: Some(id), ..
+                },
+            ] => Some(id.clone()),
+            [
+                formo_api::Step::ChangeAxes {
+                    target: formo_api::Target::Id { id },
+                    ..
+                }
+                | formo_api::Step::ScaleExact {
+                    target: formo_api::Target::Id { id },
+                    ..
+                },
+            ] => Some(id.clone()),
+            _ => None,
+        };
         let extending = matches!(
             request.steps.as_slice(),
             [formo_api::Step::EditTopology {
@@ -221,21 +1686,86 @@ impl Projects {
         );
         let regroup = matches!(
             request.steps.as_slice(),
-            [formo_api::Step::GroupObjects { .. } | formo_api::Step::Ungroup { .. }]
+            [formo_api::Step::GroupObjects { .. }
+                | formo_api::Step::Ungroup { .. }
+                | formo_api::Step::GroupMembers { .. }
+                | formo_api::Step::UngroupMember { .. }]
         );
         let history = matches!(
             request.action,
             formo_api::Action::Undo | formo_api::Action::Redo
         );
-        let reply = project.execute(
-            request,
-            Access {
-                remove,
-                ..Access::OWNER
-            },
-            None,
-            &RequestControl::default(),
+        let scoped_copy = matches!(
+            request.steps.first(),
+            Some(formo_api::Step::EditTopology {
+                edit: formo_api::TopologyEdit::CopyWithin { .. }
+                    | formo_api::TopologyEdit::RotateWithin { .. },
+                ..
+            })
         );
+        let member_regroup = matches!(
+            request.steps.as_slice(),
+            [formo_api::Step::GroupMembers { .. } | formo_api::Step::UngroupMember { .. }]
+        );
+        let member_drawing = matches!(
+            request.steps.last(),
+            Some(formo_api::Step::PlaceMember { .. })
+        );
+        let member_edit = matches!(
+            request.steps.first(),
+            Some(
+                formo_api::Step::Extrude {
+                    target: formo_api::Target::Member { .. },
+                    ..
+                } | formo_api::Step::EditTopology {
+                    target: formo_api::Target::Member { .. },
+                    scope: None,
+                    ..
+                }
+            )
+        ) || matches!(request.steps.as_slice(), [formo_api::Step::DefineLayer { .. }, formo_api::Step::EditObjects {
+            targets: formo_api::EditTargets::Items(items), edit: formo_api::ObjectEdit::AssignLayer { .. }
+        }] | [formo_api::Step::EditObjects {
+            targets: formo_api::EditTargets::Items(items), ..
+        }] if matches!(items.first(), Some(formo_api::Target::Member { .. })));
+        let reply = if project.scope.family.is_some() && !history && !aids_edit {
+            let reply = project.document.execute_family_gesture(
+                Access {
+                    remove,
+                    ..Access::OWNER
+                },
+                path,
+                request,
+            );
+            if !reply.events.is_empty() {
+                project.last_edit = None;
+            }
+            reply
+        } else if remove
+            || !path.is_empty()
+                && !aids_edit
+                && !scoped_copy
+                && !relocating
+                && !member_regroup
+                && !member_drawing
+                && !member_edit
+        {
+            project.execute(
+                request,
+                Access {
+                    remove,
+                    ..Access::OWNER
+                },
+                None,
+                &RequestControl::default(),
+            )
+        } else {
+            let reply = project.document.execute_gesture(request);
+            if !reply.events.is_empty() {
+                project.last_edit = None;
+            }
+            reply
+        };
         if let Some(error) = reply.error {
             if local {
                 match error.code.as_str() {
@@ -246,6 +1776,7 @@ impl Projects {
                         return Err("折线端点与已有顶点过近，请换个位置或点击起点闭合。".into());
                     }
                     "size" => return Err("请给出大于 0.1 毫米的有效距离。".into()),
+                    "bevel" => return Err("无法完成倒角，请减小尺寸或检查所选棱边及顶点。".into()),
                     "layer" => return Err("请先检查面和边使用的图层是否可见且未锁定。".into()),
                     "path" => return Err("请选择按绘制顺序相连的开放折线。".into()),
                     "crossing" => {
@@ -265,13 +1796,31 @@ impl Projects {
                     _ => {}
                 }
             }
+            if scaling && error.code == "shared_geometry" {
+                return Err("此几何不支持单独调整实例倍率。请检查曲线、嵌套和共享范围。".into());
+            }
+            if selected_target.is_some() && error.code == "plane" {
+                return Err("请在红轴以外另选一点确定绿轴。".into());
+            }
+            if relocating {
+                match error.code.as_str() {
+                    "precision" => return Err("移动到该组会改变世界坐标，请先移近原点。".into()),
+                    "material" => return Err("目标组的材质会改变外观，请先为对象指定材质。".into()),
+                    "placement" => return Err("请拖到已有普通组或文档标题。".into()),
+                    "locked" | "layer" => return Err("请检查对象、父组、组件实例和图层是否可见且未锁定。".into()),
+                    _ => {}
+                }
+            }
             if regroup && error.code == "precision" {
                 return Err("解组会使构件位置超出精度限制，请先移近原点。".into());
             }
             if regroup {
                 match error.code.as_str() {
                     "placement" => {
-                        return Err("只能编组独立单件，或解开不含自有几何和组件的单层组。".into());
+                        return Err("请选择可编辑的散几何、普通组或完整的组件实例集合。".into());
+                    }
+                    "definition_conflict" => {
+                        return Err("无法保留全部组件关联。请检查其他实例和父组是否可编辑。".into());
                     }
                     "locked" | "layer" => {
                         return Err("请检查组、子件和图层是否可见且未锁定。".into());
@@ -279,22 +1828,11 @@ impl Projects {
                     _ => {}
                 }
             }
-            if remove {
-                match error.code.as_str() {
-                    "definition_conflict" => {
-                        return Err("其他实例仍使用所选定义。请选取副本或先将实例独立。".into());
-                    }
-                    "placement" => {
-                        return Err("只支持删除顶层单件，不能直接删除装配或子件。".into());
-                    }
-                    "locked" | "layer" => {
-                        return Err("选区含隐藏、锁定或受保护的构件或图层，未删除任何对象。".into());
-                    }
-                    "conflict" => return Err("文档已更改，请重新核对选区。".into()),
-                    _ => {}
-                }
-            }
-            return Err(failure(error));
+            return Err(if remove {
+                removal_failure(error)
+            } else {
+                failure(error)
+            });
         }
         let changes = reply.events.first().map(|event| event.changes.as_ref());
         if local
@@ -302,11 +1840,68 @@ impl Projects {
         {
             project.last_edit = Some((reply.revision.clone(), handle.clone()));
         }
+        // A successful hierarchy drag finishes the open group. Keep the
+        // original focus on rejection, so an unsafe drop is a no-op.
+        if relocating && changes.is_some() {
+            project.scope = Default::default();
+        }
+        let path = if relocating { &[][..] } else { path };
         let selection = changes.map_or_else(Vec::new, |c| {
+            if let Some(id) = selected_target.filter(|id| c.updated.contains(id)) {
+                return vec![id];
+            }
+            if let Some(members) = &c.members
+                && members.path == path
+            {
+                return members
+                    .created
+                    .iter()
+                    .chain(&members.updated)
+                    .cloned()
+                    .collect();
+            }
+            if extending
+                && !path.is_empty()
+                && let [formo_api::Outcome::TopologyChanged { object, .. }] =
+                    reply.results.as_slice()
+            {
+                return vec![object.id.clone()];
+            }
+            if let Some(parent) = &c.reparented {
+                if parent.path != path {
+                    return vec![];
+                }
+                if parent.after.as_ref() != path.last() {
+                    return parent.after.iter().cloned().collect();
+                }
+                // Exploding into an open group can also retire a lifted
+                // member. Select only its live owner in this same parent.
+                let mut seen = std::collections::HashSet::new();
+                return parent
+                    .moved(&c.updated)
+                    .iter()
+                    .map(|id| {
+                        parent
+                            .joined
+                            .iter()
+                            .find(|[old, _]| old == id)
+                            .map_or(id, |[_, owner]| owner)
+                    })
+                    .filter(|id| !c.removed.contains(id) && seen.insert(*id))
+                    .cloned()
+                    .collect();
+            }
+            if !path.is_empty() {
+                return vec![];
+            }
+            if !c.created.is_empty() {
+                return c.created.clone();
+            }
             if local
-                || c.reparented
-                    .as_ref()
-                    .is_some_and(|parent| parent.after.is_none())
+                || matches!(
+                    reply.results.first(),
+                    Some(formo_api::Outcome::TopologyChanged { .. })
+                )
             {
                 c.updated.clone()
             } else {
@@ -314,7 +1909,28 @@ impl Projects {
             }
         });
         let mut snapshot = project.snapshot(selection)?;
-        if history && changes.is_some_and(|c| c.reparented.is_some()) {
+        if relocating {
+            snapshot.reveal_moved = changes.and_then(|c| c.reparented.as_ref())
+                .and_then(|p| p.members.first()).cloned();
+        }
+        snapshot.hid_elements = hid_elements;
+        if changes.is_some_and(|c| c.guides_changed) {
+            snapshot.track_added_guides(&reply.results);
+        }
+        if let [formo_api::Outcome::LinImported { names, skipped }] = reply.results.as_slice() {
+            snapshot.drafting_import = Some(crate::app::drafting::ImportSummary {
+                kind: "lin".into(), count: names.len(), skipped: skipped.clone(),
+            });
+        }
+        snapshot.pane_style = reply
+            .events
+            .last()
+            .and_then(|event| project.document.committed_pane_style(event));
+        snapshot.preserves_parts = layer_labels_only || aids_edit || snapshot.pane_style.is_some();
+        if let [formo_api::Outcome::SceneEdited { id }] = reply.results.as_slice() {
+            snapshot.current_view = id.clone();
+        }
+        if (history || relocating) && changes.is_some_and(|c| c.reparented.is_some()) {
             snapshot.outliner_selection = Some(snapshot.selection.clone());
         }
         Ok(snapshot)
@@ -338,8 +1954,32 @@ impl Projects {
         // Waiting for a save must not keep an old plugin grant alive. No
         // guest code runs under this lock. The permit covers publication.
         control.check()?;
+        if !project.scope.ids.is_empty() {
+            return Err(Failure::new(
+                "scope",
+                "Exit the group or component before running a document command.",
+            ));
+        }
         let (access, _permit) = authorize()?;
         Ok(project.execute(request, access, command, control))
+    }
+
+    pub(crate) fn export_patterns(
+        &self,
+        session: &str,
+        revision: &str,
+        kind: &str,
+    ) -> Result<String, String> {
+        let projects = self.lock()?;
+        let project = projects.get(session).ok_or("Document closed.")?;
+        if project.document.status().revision != revision {
+            return Err("Project changed. Export the patterns again.".into());
+        }
+        match kind {
+            "lin" => project.document.export_lin(),
+            "pat" => project.document.export_pat(),
+            _ => return Err("Unknown pattern format.".into()),
+        }.map_err(|e| e.message)
     }
 
     pub(crate) fn save(
@@ -413,14 +2053,142 @@ impl Project {
         reply
     }
 
-    fn snapshot(&self, selection: Vec<String>) -> Result<Snapshot, String> {
+    fn render_drawing(
+        &self,
+        drawing: &formo_core::model::display::Drawing<'_>,
+        sections: &[formo_core::model::cuts::Section],
+        dimensions: &crate::app::units::LengthFormat,
+        focus: &scope::Focus,
+    ) -> (RenderScene, crate::app::annotations::AnnotationSnapshot) {
+        let prefs = self
+            .settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .group_display;
+        let mut scene = RenderScene::from_native(drawing, dimensions, focus, prefs);
+        let mut annotations =
+            crate::app::annotations::AnnotationSnapshot::native(sections, drawing);
+        scene.bind_dimensions(&self.document, drawing, dimensions, &mut annotations);
+        if drawing.aids.show_section_planes {
+            scene.show_sections(sections);
+        }
+        if !self.document.labels().is_empty() && (focus.frame.is_none() || !prefs.hides(false)) {
+            let layers: HashMap<_, _> = drawing
+                .layers
+                .iter()
+                .filter(|l| l.visible)
+                .map(|l| (l.name.as_str(), l.locked))
+                .collect();
+            for (index, row) in self.document.labels().iter().enumerate() {
+                let layer = row.layer.as_deref().unwrap_or(formo_api::DEFAULT_LAYER);
+                let Some(&locked) = layers.get(layer) else {
+                    continue;
+                };
+                if !drawing.cuts.contains(row.anchor.map(|v| v as f32)) {
+                    continue;
+                }
+                let editable = focus.frame.is_none() && !locked;
+                annotations.push_leader(index, &row.text, editable);
+                scene.push_leader(index, row, editable);
+            }
+        }
+        (scene, annotations)
+    }
+
+    fn snapshot(&mut self, selection: Vec<String>) -> Result<Snapshot, String> {
+        self.snapshot_in(selection, None, None)
+    }
+
+    fn snapshot_in(
+        &mut self,
+        mut selection: Vec<String>,
+        mut enter: Option<Vec<String>>,
+        instances: Option<(usize, bool)>,
+    ) -> Result<Snapshot, String> {
         let status = self.document.status();
         let drawing = self.document.window_drawing().map_err(failure)?;
+        let focus = if let Some(ids) = &enter {
+            scope::Focus::locate(&drawing, ids).map_err(|error| match instances {
+                Some((_, true)) => "请先显示或解锁包含这些实例的父组。".to_owned(),
+                Some((_, false)) => "Show or unlock the group containing the instances first.".to_owned(),
+                None => error,
+            })?
+        } else {
+            match scope::Focus::locate(&drawing, &self.scope.ids) {
+                Ok(value) if value.family == self.scope.family => value,
+                _ => {
+                    // Undo can remove the open container or change its family.
+                    enter = Some(vec![]);
+                    scope::Focus::locate(&drawing, &[])?
+                }
+            }
+        };
+        // Only publish the new scope after validating every direct occurrence.
+        let mut instance_counts = None;
+        if let Some((elsewhere, chinese)) = instances {
+            let mut requested: std::collections::HashSet<_> = selection.iter().collect();
+            let mut visible = Vec::new();
+            for row in &drawing.items[focus.rows.clone()] {
+                if row.depth == focus.depth && row.component && row.definition.is_some()
+                    && requested.remove(&row.object.id) && row.editable && row.visible && !row.object.locked
+                {
+                    visible.push(row.object.id.clone());
+                }
+            }
+            if focus.family.is_some() || !requested.is_empty() {
+                return Err(if chinese { "实例路径已改变，请重新选择。" }
+                    else { "The instance path changed. Select the instances again." }.into());
+            }
+            instance_counts = Some((elsewhere, selection.len() - visible.len()));
+            selection = visible;
+        }
         let units = crate::app::units::UnitsSnapshot::from_native(drawing.units)?;
         let dimensions = units.dimension_format(drawing.dimension_style)?;
         let mut snapshot = Snapshot {
+            can_revise_motion: self.document.can_revise_motion(),
+            added_guides: drawing.guides.len()..drawing.guides.len(),
+            animation: self.document.scenes().animation,
+            native_watermarks: (!self.document.scenes().watermarks.empty()).then(|| {
+                Box::new(std::array::from_fn(|i| {
+                    self.document.scenes().watermarks.bundle(i)
+                }))
+            }),
+            edit_ids: enter.as_ref().unwrap_or(&self.scope.ids).clone(),
+            edit_path: focus.names.clone(),
+            edit_instances: focus.family,
+            solid_tools_available: focus.depth == 0,
             units,
             views_home: self.home.layout.clone(),
+            views: self
+                .document
+                .scenes()
+                .views
+                .iter()
+                .map(|v| {
+                    Ok(crate::api::SavedView {
+                        id: v.id.clone(),
+                        name: v.name.clone(),
+                        folder: v.folder.clone(),
+                        style: v.style,
+                        camera: Some(
+                            serde_json::from_value(serde_json::json!(v.camera))
+                                .map_err(|_| "无法读取场景相机。")?,
+                        ),
+                        #[cfg(windows)]
+                        photo: None,
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?,
+            scene_folders: self
+                .document
+                .scenes()
+                .folders
+                .iter()
+                .map(|f| crate::api::SceneFolder {
+                    name: f.name.clone(),
+                    parent: f.parent.clone(),
+                })
+                .collect(),
             session: status.document_id.clone(),
             document_id: Some(status.document_id),
             revision: Some(status.revision),
@@ -430,6 +2198,7 @@ impl Project {
             can_redo: drawing.history.can_redo,
             selected: selection.first().cloned(),
             selection,
+            instance_counts,
             layers: drawing
                 .layers
                 .iter()
@@ -437,11 +2206,22 @@ impl Project {
                     name: l.name.clone(),
                     visible: l.visible,
                     locked: l.locked,
-                    rgba: None,
-                    custom_color: false,
-                    drafting: Default::default(),
+                    rgba: Some(crate::viewport::layer_color(l)),
+                    custom_color: l.color.is_some(),
+                    drafting: crate::app::drafting::LayerDrafting::native(
+                        l.hatch,
+                        l.pat.as_deref(),
+                        l.linetype,
+                        l.lin.as_deref(),
+                        drawing.line_types.color(l),
+                    ),
                 })
                 .collect(),
+            north_deg: drawing.north_deg,
+            drafting: crate::app::drafting::Library::native(
+                drawing.hatch_patterns,
+                &drawing.line_types.custom,
+            ),
             active_layer: drawing.active_layer.into(),
             materials: drawing
                 .materials
@@ -449,17 +2229,74 @@ impl Project {
                 .map(|m| Material {
                     name: m.name.to_owned(),
                     color: m.color,
-                    texture: None,
+                    texture: drawing.textures.get(m.name).map(|t| t.id.clone()),
                 })
                 .collect(),
             ..Default::default()
         };
         let mut objects = Vec::new();
+        snapshot.terrain.load_site(drawing.site);
+        snapshot.site =
+            crate::app::site::Snapshot::native(drawing.site, &snapshot.revision, drawing.north_deg);
         let mut groups = Vec::with_capacity(drawing.items.len());
-        for item in &drawing.items {
+        let hidden_layers: std::collections::HashSet<_> = drawing.layers.iter()
+            .filter(|l| !l.visible).map(|l| l.name.as_str()).collect();
+        let mut previewable = HashMap::new();
+        for (at, item) in drawing.items.iter().enumerate() {
             let obj = item.object;
             let layer = obj.layer.as_deref().unwrap_or(DEFAULT_LAYER);
+            if item.depth == 0
+                && let Some(display) = item.terrain
+            {
+                snapshot.terrain.add_surface(
+                    &obj.id,
+                    &obj.name,
+                    item.visible,
+                    display,
+                    drawing.site,
+                );
+                if item.visible {
+                    snapshot.site.surface(
+                        &obj.id,
+                        drawing.site.altitude(display.survey).unwrap_or_default(),
+                    );
+                }
+            }
+            let text_settings =
+                if item.depth == 0 && obj.child_count > 0 && item.editable && item.visible {
+                    self.document.text_settings(&obj.id).cloned()
+                } else {
+                    None
+                };
             groups.push(OutlinerGroup {
+                definition: item.definition.filter(|_| item.component),
+                // RenderSelection renders the complete definition. Never
+                // reveal hidden subelements in a thumbnail. Test each
+                // definition once, irrespective of its occurrence count.
+                component_preview: item.component
+                    && item.visible
+                    && item.editable
+                    && focus.family.is_none()
+                    && item.depth == focus.depth
+                    && focus.rows.contains(&at)
+                    && item.definition.is_some_and(|i| {
+                        *previewable.entry(i).or_insert_with(|| {
+                            let d = &drawing.definitions[i];
+                            !d.has_hidden_elements() && d.attributes.is_none_or(|attrs| {
+                                !attrs.edges.iter().any(|e| e.layer.as_ref().is_some_and(|l| hidden_layers.contains(l.as_str())))
+                                    && !attrs.faces.iter().any(|f| f.layer.as_ref().is_some_and(|l| hidden_layers.contains(l.as_str())))
+                            })
+                        })
+                    }),
+                nested_source: focus.depth == 0 && item.depth > 0 && item.component
+                    && obj.child_count == 0 && item.visible && item.editable,
+                component_pin: (item.depth == 0 && item.component && obj.child_count == 0
+                    && item.visible && item.editable).then(|| {
+                    let offset = obj.drawing_axes.as_deref().map_or([0.; 3], |axes| {
+                        item.world.frame.apply(axes.origin)
+                    });
+                    Box::new((item.drawing_frame().origin, offset))
+                }),
                 id: obj.id.clone(),
                 name: obj.name.clone(),
                 parent: item.parent.map(String::from),
@@ -469,18 +2306,20 @@ impl Project {
                 component: item.component,
                 painted: obj.material.is_some(),
                 billboard: false,
-                solid_text: false,
+                solid_text: text_settings.is_some(),
+                text_settings,
                 layer: layer.into(),
                 material: obj.material.clone(),
             });
-            if item.parent.is_none() {
+            if focus.rows.contains(&at) && item.depth == focus.depth {
+                let loose = !item.component || focus.family.is_some();
                 let leaf = item
                     .definition
                     .filter(|_| obj.child_count == 0)
                     .map(|i| &drawing.definitions[i]);
                 objects.push(Object {
                     placement: leaf
-                        .filter(|_| !item.component && item.editable && item.visible)
+                        .filter(|_| loose && item.editable && item.visible)
                         .map(|_| item.world.clone()),
                     local_height_mm: leaf
                         .and_then(|d| d.local_height)
@@ -493,7 +2332,9 @@ impl Project {
                         .definition
                         .filter(|&i| {
                             obj.child_count == 0
-                                && !item.component
+                                && (focus.frame.is_none()
+                                    || !item.component && !drawing.definitions[i].can_offset())
+                                && loose
                                 && drawing.definitions[i].profile
                         })
                         .map(|_| item.world.frame.apply([0., 0., 1.])),
@@ -502,8 +2343,10 @@ impl Project {
                     kind: "group".into(),
                     material: obj.material.clone(),
                     bounds: item.bounds.map(|bb| bb.map(|p| p.map(|c| c as f32))),
-                    scale: None,
-                    texture_sides: [false; 2],
+                    scale: item.absolute_scale(),
+                    texture_sides: leaf.map_or([false; 2], |d| {
+                        d.texture_sides(item.material, drawing.textures)
+                    }),
                     depth: 0,
                     layer: layer.into(),
                     hidden: !item.visible,
@@ -512,11 +2355,29 @@ impl Project {
                 });
             }
         }
-        let mut scene = RenderScene::from_native(&drawing, &dimensions);
+        let (mut scene, annotations) =
+            self.render_drawing(&drawing, self.document.sections(), &dimensions, &focus);
+        snapshot.annotations = annotations;
         scene.camera_home = self.home.camera;
         snapshot.mesh = Some(scene);
         snapshot.objects = Some(objects);
+        let has_hidden = groups.iter().any(|g| g.hidden)
+            || drawing.definitions.iter().any(|d| d.has_hidden_elements());
+        snapshot.can_unhide_all = has_hidden
+            && self
+                .document
+                .hidden_selection(&snapshot.edit_ids, false)
+                .is_ok_and(|s| !s.is_empty());
+        snapshot.can_unhide_last = snapshot.can_unhide_all
+            && self
+                .document
+                .hidden_selection(&snapshot.edit_ids, true)
+                .is_ok_and(|s| !s.is_empty());
         snapshot.outliner_groups = Some(groups);
+        if let Some(ids) = enter {
+            self.scope = focus.scope(ids);
+            self.last_edit = None;
+        }
         Ok(snapshot)
     }
 }

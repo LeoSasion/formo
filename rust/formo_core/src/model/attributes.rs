@@ -79,7 +79,16 @@ impl Topics {
         }
         fn face_paint(
             a: &MeshAttributes,
-        ) -> impl Iterator<Item = (usize, Option<&str>, Option<&str>, bool)> {
+        ) -> impl Iterator<
+            Item = (
+                usize,
+                Option<&str>,
+                Option<&str>,
+                bool,
+                Option<&formo_api::TextureMap>,
+                Option<&formo_api::TextureMap>,
+            ),
+        > {
             a.faces
                 .iter()
                 .filter(|v| v.material.is_some() || v.back_material.is_some() || v.double_sided)
@@ -89,6 +98,8 @@ impl Topics {
                         v.material.as_deref(),
                         v.back_material.as_deref(),
                         v.double_sided,
+                        v.texture.as_ref(),
+                        v.back_texture.as_ref(),
                     )
                 })
         }
@@ -147,7 +158,7 @@ fn empty_edge(e: &EdgeAttributes) -> bool {
     e.layer.is_none() && e.material.is_none() && !e.protected
 }
 
-fn empty_face(f: &FaceAttributes) -> bool {
+pub(super) fn empty_face(f: &FaceAttributes) -> bool {
     f.layer.is_none()
         && f.material.is_none()
         && f.back_material.is_none()
@@ -213,11 +224,30 @@ pub(super) fn charge(left: &mut usize, amount: usize) -> Result<()> {
 }
 
 pub(super) fn check(attrs: &MeshAttributes, edges: usize, faces: usize) -> Result<usize> {
+    if positioned(attrs) {
+        return Err(protected());
+    }
+    check_mapped(attrs, edges, faces)
+}
+pub(super) fn positioned(attrs: &MeshAttributes) -> bool {
+    attrs
+        .faces
+        .iter()
+        .any(|f| f.texture.is_some() || f.back_texture.is_some())
+}
+pub(super) fn check_mapped(attrs: &MeshAttributes, edges: usize, faces: usize) -> Result<usize> {
+    let canonical =
+        |t: &formo_api::TextureMap| t.sw == 1. && t.sh == 1. && t.rot == 0. && t.uvw.is_some();
     if attrs.edges.iter().any(|e| e.protected)
-        || attrs
-            .faces
-            .iter()
-            .any(|f| f.protected || f.texture.is_some() || f.back_texture.is_some())
+        || attrs.faces.iter().any(|f| {
+            f.protected
+                || f.texture
+                    .as_ref()
+                    .is_some_and(|m| !canonical(m) || f.material.is_none() || f.double_sided)
+                || f.back_texture
+                    .as_ref()
+                    .is_some_and(|m| !canonical(m) || f.back_material.is_none() || f.double_sided)
+        })
     {
         return Err(protected());
     }
@@ -248,6 +278,22 @@ pub(super) fn replace(
         return Err(invalid());
     }
     cost(&update, edges, faces)?;
+    // A generic patch cannot import a map or silently drop it on an unchanged side.
+    for f in &update.faces {
+        let previous = old
+            .faces
+            .binary_search_by_key(&f.face, |v| v.face)
+            .ok()
+            .map(|i| &old.faces[i]);
+        let same = previous.filter(|p| p.material == f.material);
+        let rear = previous.filter(|p| p.back_material == f.back_material);
+        if f.texture.as_ref() != same.and_then(|p| p.texture.as_ref())
+            || f.back_texture.as_ref() != rear.and_then(|p| p.back_texture.as_ref())
+            || f.double_sided && f.texture.is_some()
+        {
+            return Err(protected());
+        }
+    }
     let mut next = old.clone();
     next.edges.retain(|e| {
         update
@@ -280,6 +326,17 @@ pub(super) fn merge(
     first: usize,
     other: usize,
 ) -> Result<()> {
+    check_merge(attrs, edge, first, other)?;
+    remove_face(attrs, other);
+    Ok(())
+}
+
+pub(super) fn check_merge(
+    attrs: &MeshAttributes,
+    edge: usize,
+    first: usize,
+    other: usize,
+) -> Result<()> {
     let row = |i| {
         attrs
             .faces
@@ -291,13 +348,12 @@ pub(super) fn merge(
                 f
             })
     };
-    if row(first) != row(other) || attrs.edges.iter().any(|e| e.edge == edge) {
+    if row(first) != row(other) || attrs.edges.binary_search_by_key(&edge, |e| e.edge).is_ok() {
         return fail(
             "attribute_conflict",
             "Match the two faces and clear any seam properties before merging.",
         );
     }
-    remove_face(attrs, other);
     Ok(())
 }
 

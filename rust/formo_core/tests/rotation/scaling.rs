@@ -6,6 +6,44 @@ fn edit(target: &Value, factors: [f64; 3], anchor: [f64; 3]) -> Value {
 }
 
 #[test]
+fn scale_about_an_external_world_point_keeps_rotated_local_axes() {
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","size":[2000,1000],"origin":[1000,2000,0],"as":"r"},
+            {"op":"rotate","target":{"ref":"r"},"axis":"z","degrees":90}
+        ]),
+    );
+    let target = json!({"id":made["events"][0]["changes"]["created"][0]});
+    let steps = json!([
+        {"op":"scale_about","target":target,"pivot":[3000,1000,0],"factors":[2,3,1]},
+        {"op":"measure","target":target}
+    ]);
+    let before = d.export_fm();
+    let mut invalid = steps.clone();
+    invalid[0]["pivot"] = json!([4096010, 0, 0]);
+    let failed = send(&mut d, "apply", invalid);
+    assert_eq!(failed["error"]["code"], "precision");
+    assert_eq!(failed["events"], json!([]));
+    assert_eq!(before, d.export_fm());
+    let preview = ok(&mut d, "preview", steps.clone());
+    assert_eq!(before, d.export_fm());
+    let changed = ok(&mut d, "apply", steps);
+    assert_eq!(changed["events"].as_array().unwrap().len(), 1);
+    for reply in [&preview, &changed] {
+        bounds(&reply["results"][1], [[-6., 3., 0.], [-3., 7., 0.]]);
+    }
+    let after = d.export_fm();
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(before, d.export_fm());
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(after, d.export_fm());
+    assert_eq!(Document::from_fm(&after).unwrap().export_fm(), after);
+}
+
+#[test]
 fn a_sloped_plate_scales_about_the_fixed_local_corner_and_mid_depth() {
     let recipe: Value = serde_json::from_str(include_str!(
         "../../../../examples/model/scaled-profile.json"

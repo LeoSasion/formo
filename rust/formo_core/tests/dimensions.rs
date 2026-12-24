@@ -19,6 +19,270 @@ fn read(doc: &Document) -> Value {
 }
 
 #[test]
+fn mixed_dimensions_ride_only_the_measured_occurrence_and_guard_deletion() {
+    let mut doc = Document::from_fm(MEASURED).unwrap();
+    let fixed =
+        json!({"op":"add_fixed_dimension","points":[[0,0,0],[3000,0,0]],"offset":[0,750,0]});
+    assert_eq!(run(&mut doc, "apply", json!([fixed]))["ok"], true);
+    let before = read(&doc);
+    let scene = &before["scene"];
+    let n = scene["dimensions"].as_array().unwrap().len() - 1;
+    let measured = &scene["groups"][1]["uid"];
+    let other = &scene["groups"][0]["uid"];
+    let shift = |id: &Value| json!({"op":"edit_objects","targets":[{"id":id}],"edit":{"op":"translate","delta":[125,0,0]}});
+    let dims =
+        json!({"op":"edit_dimension","edit":{"kind":"move","indices":[0,n],"delta":[125,0,0]}});
+    let send = |doc: &mut Document, action: &str, steps: Value, remove: bool, ok: bool| {
+        let original = doc.export_fm();
+        let status = doc.status();
+        let req = serde_json::from_value(
+            json!({"version":1,"action":action,"unit":"mm","base":status.revision,"steps":steps}),
+        )
+        .unwrap();
+        let reply = doc.execute_from(
+            Access {
+                remove,
+                ..Access::OWNER
+            },
+            req,
+            &Default::default(),
+            &formo_api::EventSource {
+                entry: formo_api::EventEntry::Workbench,
+                ..Default::default()
+            },
+        );
+        assert_eq!(reply.ok, ok, "{reply:?}");
+        if !ok || action == "preview" {
+            assert_eq!(doc.status(), status);
+            assert_eq!(doc.export_fm(), original);
+            assert!(reply.events.is_empty());
+        } else {
+            assert_eq!(reply.events.len(), 1);
+            assert!(json!(reply.events[0].changes)["topics"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("dimensions")));
+        }
+    };
+    let invalid =
+        json!({"op":"edit_dimension","edit":{"kind":"move","indices":[0],"delta":[0,125,0]}});
+    send(
+        &mut doc,
+        "apply",
+        json!([shift(measured), invalid]),
+        false,
+        false,
+    );
+    send(
+        &mut doc,
+        "apply",
+        json!([shift(measured), dims, dims]),
+        false,
+        false,
+    );
+    // Moving the unmeasured occurrence cannot carry either endpoint. The
+    // final line would collapse onto its measured edge after geometry staging.
+    let mut collapse = json!([shift(other), dims]);
+    for step in collapse.as_array_mut().unwrap() {
+        step["edit"]["delta"] = json!([0, 500, 0]);
+    }
+    for action in ["preview", "apply"] {
+        send(&mut doc, action, collapse.clone(), false, false);
+    }
+    send(&mut doc, "apply", json!([shift(other), dims]), false, true);
+    let stationary = read(&doc);
+    let source = &scene["dimensions"][0];
+    let stationary = &stationary["scene"]["dimensions"][0];
+    assert_eq!(stationary["a"], source["a"]);
+    assert_ne!(stationary["offset"], source["offset"]);
+    send(&mut doc, "undo", json!([]), false, true);
+    for action in ["preview", "apply"] {
+        send(
+            &mut doc,
+            action,
+            json!([shift(measured), dims]),
+            false,
+            true,
+        );
+    }
+    let moved = read(&doc);
+    let rows = &moved["scene"]["dimensions"];
+    assert_eq!(rows[0]["offset"], source["offset"]);
+    assert_eq!(rows[0]["a"], json!([0.125, 0., 0.]));
+    assert_eq!(rows[n]["a"], json!([0.125, 0., 0.]));
+    send(&mut doc, "undo", json!([]), false, true);
+    assert_eq!(read(&doc), before);
+    send(&mut doc, "redo", json!([]), false, true);
+    assert_eq!(read(&doc), moved);
+    let remove = json!({"op":"remove_objects","ids":[measured]});
+    let erase = |index| json!({"op":"edit_dimension","edit":{"kind":"remove","indices":[index]}});
+    send(&mut doc, "apply", json!([erase(n), remove]), true, false);
+    send(&mut doc, "apply", json!([erase(0), remove]), false, false);
+    send(
+        &mut doc,
+        "apply",
+        json!([erase(0), shift(measured)]),
+        true,
+        false,
+    );
+    send(&mut doc, "apply", json!([erase(0), remove]), true, true);
+    let reduced = read(&doc);
+    assert_eq!(reduced["scene"]["dimensions"][n - 1], rows[n]);
+    send(&mut doc, "undo", json!([]), false, true);
+    assert_eq!(read(&doc), moved);
+    send(&mut doc, "redo", json!([]), false, false);
+    send(&mut doc, "redo", json!([]), true, true);
+    assert_eq!(read(&doc), reduced);
+}
+
+#[test]
+fn workbench_dimension_edits_keep_bindings_and_restore_removed_rows() {
+    let mut doc = Document::from_fm(MEASURED).unwrap();
+    let fixed =
+        json!({"op":"add_fixed_dimension","points":[[0,0,0],[3000,0,0]],"offset":[0,750,0]});
+    assert_eq!(run(&mut doc, "apply", json!([fixed, fixed]))["ok"], true);
+    let before = read(&doc);
+    let first = &before["scene"]["dimensions"][0];
+    let n = before["scene"]["dimensions"].as_array().unwrap().len() - 1;
+    let text = json!({"kind":"text","index":0,"text":"墙高 <> / <>"});
+    let slide = json!({"kind":"move","indices":[0,n],"delta":[125,0,250]});
+    let erase = json!({"kind":"remove","indices":[n,0]});
+    let unauthorized = run(
+        &mut doc,
+        "apply",
+        json!([{"op":"edit_dimension","edit":text}]),
+    );
+    assert_eq!(unauthorized["ok"], false);
+    let send = |doc: &mut Document, action: &str, edit: Value, remove: bool, ok: bool| {
+        let original = doc.export_fm();
+        let status = doc.status();
+        let steps = if edit.is_null() {
+            json!([])
+        } else {
+            json!([{"op":"edit_dimension","edit":edit}])
+        };
+        let req = serde_json::from_value(
+            json!({"version":1,"action":action,"unit":"mm","base":status.revision,"steps":steps}),
+        )
+        .unwrap();
+        let reply = doc.execute_from(
+            Access {
+                remove,
+                ..Access::OWNER
+            },
+            req,
+            &Default::default(),
+            &formo_api::EventSource {
+                entry: formo_api::EventEntry::Workbench,
+                ..Default::default()
+            },
+        );
+        assert_eq!(reply.ok, ok, "{reply:?}");
+        if !ok || action == "preview" {
+            assert_eq!(doc.status(), status);
+            assert_eq!(doc.export_fm(), original);
+            assert!(reply.events.is_empty());
+        } else {
+            assert_eq!(reply.events.len(), 1);
+            assert_eq!(
+                json!(reply.events[0].changes)["topics"],
+                json!(["dimensions"])
+            );
+        }
+    };
+    send(&mut doc, "preview", text.clone(), false, true);
+    send(
+        &mut doc,
+        "apply",
+        json!({"kind":"text","index":0,"text":"<>".repeat(33)}),
+        false,
+        false,
+    );
+    send(&mut doc, "apply", text, false, true);
+    send(&mut doc, "apply", slide, false, true);
+    let after = read(&doc);
+    let rows = &after["scene"]["dimensions"];
+    for k in ["anchors", "a", "b", "layer", "axis"] {
+        assert_eq!(rows[0][k], first[k]);
+    }
+    assert_eq!(rows[0]["text"], "墙高 <> / <>");
+    assert_eq!(rows[0]["offset"][2], first["offset"][2]);
+    assert!(
+        (rows[0]["offset"][0].as_f64().unwrap() - first["offset"][0].as_f64().unwrap() - 0.125)
+            .abs()
+            < 1e-6
+    );
+    assert_eq!(rows[n]["a"], json!([0.125, 0., 0.25]));
+    assert_eq!(rows[n]["offset"], json!([0., 0.75, 0.]));
+    send(
+        &mut doc,
+        "apply",
+        json!({"kind":"move","indices":[n,n],"delta":[1,0,0]}),
+        false,
+        false,
+    );
+    send(&mut doc, "apply", erase.clone(), false, false);
+    send(&mut doc, "apply", erase, true, true);
+    let removed = read(&doc);
+    let mut kept = rows.as_array().unwrap().clone();
+    kept.remove(n);
+    kept.remove(0);
+    assert_eq!(removed["scene"]["dimensions"], json!(kept));
+    send(&mut doc, "undo", Value::Null, false, true);
+    assert_eq!(read(&doc), after);
+    send(&mut doc, "redo", Value::Null, false, false);
+    send(&mut doc, "redo", Value::Null, true, true);
+    assert_eq!(read(&doc), removed);
+    for _ in 0..3 {
+        send(&mut doc, "undo", Value::Null, false, true);
+    }
+    assert_eq!(read(&doc), before);
+    assert_eq!(
+        run(
+            &mut doc,
+            "apply",
+            json!([
+                {"op":"define_layer","name":"Dimensions"},
+                {"op":"activate_layer","name":"Dimensions"},fixed
+            ])
+        )["ok"],
+        true
+    );
+    let original = before["scene"]["dimensions"][n]["layer"]
+        .as_str()
+        .unwrap_or(formo_api::DEFAULT_LAYER);
+    assert_eq!(
+        run(
+            &mut doc,
+            "apply",
+            json!([{"op":"activate_layer","name":original},{"op":"set_layer_state","name":"Dimensions","locked":true}])
+        )["ok"],
+        true
+    );
+    send(
+        &mut doc,
+        "apply",
+        json!({"kind":"move","indices":[0,n+1],"delta":[100,250,0]}),
+        false,
+        false,
+    );
+    send(
+        &mut doc,
+        "apply",
+        json!({"kind":"remove","indices":[0,n+1]}),
+        true,
+        false,
+    );
+    send(
+        &mut doc,
+        "apply",
+        json!({"kind":"text","index":n+1,"text":"Locked"}),
+        false,
+        false,
+    );
+}
+
+#[test]
 fn branching_preserves_a_measured_occurrence_and_rejects_stale_handles() {
     let mut doc = Document::from_fm(MEASURED).unwrap();
     let original = read(&doc);
@@ -214,6 +478,56 @@ fn a_dimension_created_with_its_instance_survives_detach_resize_and_reopening() 
 }
 
 #[test]
+fn attached_and_fixed_dimensions_validate_both_sources_and_round_trip_together() {
+    let mut doc = Document::default();
+    let result = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"rectangle","as":"a","size":[1000,1000]},
+            {"op":"rectangle","as":"b","origin":[3000,0,0],"size":[1000,1000]},
+            {"op":"read_meshes","targets":[{"ref":"a"},{"ref":"b"}]}
+        ]),
+    );
+    assert_eq!(result["ok"], true, "{result}");
+    let instances = &result["results"][2]["instances"];
+    let a = &instances[0]["handle"];
+    let b = &instances[1]["handle"];
+    let attached = json!({"op":"add_dimension","target":{"id":a["path"][0]},
+        "binding":{"kind":"between_vertices","expected":[a,b],"vertices":[0,0]},
+        "offset":[0,500,0]});
+    let fixed =
+        json!({"op":"add_fixed_dimension","points":[[0,0,0],[3000,0,0]],"offset":[0,750,0]});
+    let base = read(&doc);
+    for i in 0..2 {
+        let mut stale = attached.clone();
+        stale["binding"]["expected"][i]["stamp"] = json!("stale");
+        let failed = run(&mut doc, "apply", json!([fixed, stale]));
+        assert_eq!(failed["error"]["code"], "stale", "{failed}");
+        assert_eq!(failed["events"], json!([]));
+        assert_eq!(read(&doc), base);
+    }
+    for mode in ["preview", "validate"] {
+        let dry = run(&mut doc, mode, json!([fixed, attached]));
+        assert_eq!(dry["ok"], true, "{dry}");
+        assert_eq!(read(&doc), base);
+    }
+    let written = run(&mut doc, "apply", json!([fixed, attached]));
+    assert_eq!(written["ok"], true, "{written}");
+    assert_eq!(written["events"].as_array().unwrap().len(), 1);
+    assert_eq!(written["results"][1]["second_handle"], *b);
+    let saved = read(&doc);
+    let dims = listed(&mut doc);
+    assert_eq!(dims["items"][0]["paths"], json!([null, null]));
+    assert_eq!(dims["items"][1]["paths"], json!([a["path"], b["path"]]));
+    assert_eq!(dims["items"][0]["length_m"], 3.);
+    assert_eq!(run(&mut doc, "undo", json!([]))["ok"], true);
+    assert_eq!(read(&doc), base);
+    assert_eq!(run(&mut doc, "redo", json!([]))["ok"], true);
+    assert_eq!(read(&doc), saved);
+}
+
+#[test]
 fn two_explicit_vertices_require_the_observed_graph_and_do_not_retarget() {
     let mut doc = Document::default();
     let created = run(
@@ -337,6 +651,121 @@ fn attach_to_a_mirrored_nested_occurrence_and_keep_its_path_after_moving_the_roo
     }
     assert_eq!(updated["paths"], json!([path, path]));
     let _ = read(&doc);
+}
+
+#[test]
+fn dimension_pull_slide_respects_the_displayed_extension_and_free_ends() {
+    use formo_core::model::display::DimensionLine;
+    let ends = [[0.; 3], [4., 3., 3.], [0., 6., 6.]];
+    let step = [1., 0., 1.];
+    let projected = |bound| DimensionLine::moved_on_axis(ends, bound, step, Some("x")).unwrap();
+    assert_eq!(projected([true, true]), [ends[0], ends[1], [0., 6.5, 6.5]]);
+    assert_eq!(projected([true, false]), [ends[0], [5., 3., 4.], ends[2]]);
+    assert_eq!(projected([false, false]), [step, [5., 3., 4.], ends[2]]);
+    let parallel =
+        DimensionLine::moved_on_axis(ends, [true, true], [1., 0., 0.], Some("x")).unwrap();
+    assert_eq!(parallel, ends);
+}
+
+#[test]
+fn dimension_pull_uses_the_same_projection_for_preview_and_stored_layout() {
+    use formo_api::Axis;
+    use formo_core::model::display::DimensionPull;
+    let pull = DimensionPull::Free;
+    let ends = [[0., 0., 0.], [4., 3., 0.]];
+    for (cursor, axis, length) in [
+        ([2., 6., 0.], Some(0), 4.),
+        ([-2., 1.5, 0.], Some(1), 3.),
+        ([1.4, 2.3, 0.], None, 5.),
+        ([-0.4, 4.7, 0.], None, 5.),
+        ([-1., 6., 0.], None, 5.),
+    ] {
+        for pair in [ends, [ends[1], ends[0]]] {
+            let p = pull.placement(pair, cursor).unwrap();
+            assert_eq!(p.axis.map(Axis::index), axis);
+            assert_eq!(p.length_m, length);
+            let mut doc = Document::default();
+            let step = json!({"op":"add_fixed_dimension","points":pair.map(|q|q.map(|x|x*1000.)),
+                "axis":p.axis,"offset":p.offset.map(|x|x*1000.)});
+            let original = doc.export_fm();
+            for action in ["preview", "validate", "apply"] {
+                let r = run(&mut doc, action, json!([step]));
+                assert_eq!(r["ok"], true, "{r}");
+                if action != "apply" {
+                    assert_eq!(doc.export_fm(), original);
+                    assert_eq!(r["events"], json!([]));
+                } else {
+                    assert_eq!(r["events"].as_array().unwrap().len(), 1);
+                }
+            }
+            let saved = read(&doc);
+            let d = doc.drawing(&mut Default::default()).unwrap();
+            assert_eq!(d.dimensions[0].layout(), (p.line, p.length_m));
+            assert_eq!(run(&mut doc, "undo", json!([]))["ok"], true);
+            assert_eq!(doc.export_fm(), original);
+            assert_eq!(run(&mut doc, "redo", json!([]))["ok"], true);
+            assert_eq!(read(&doc), saved);
+        }
+    }
+    let x = pull.placement(ends, [2., 6., 0.]).unwrap();
+    let held = x.hold().placement(ends, [-2., 1.5, 0.]).unwrap();
+    assert_eq!(held.line, [[0., 1.5, 0.], [4., 1.5, 0.]]);
+    assert_eq!(
+        DimensionPull::Along(Axis::X)
+            .placement(ends, [2., 6., 0.])
+            .unwrap()
+            .length_m,
+        3.
+    );
+    let raised = DimensionPull::Along(Axis::Z)
+        .placement(ends, [2., 6., 3.])
+        .unwrap();
+    assert_eq!(raised.line, [[0., 0., 3.], [4., 3., 3.]]);
+    assert_eq!(raised.length_m, 5.);
+    let tilt = [[0.; 3], [4., 0., 3.]];
+    assert_eq!(pull.placement(tilt, [2., 0., 6.]).unwrap().length_m, 4.);
+    assert_eq!(
+        pull.placement(tilt, [-2., 0., 1.5])
+            .unwrap()
+            .axis
+            .unwrap()
+            .index(),
+        2
+    );
+    // At (2,6,6) all three projected spans are overshot. At (2,5,5) only X is.
+    assert!(pull
+        .placement([[0.; 3], [4., 3., 3.]], [2., 6., 6.])
+        .unwrap()
+        .axis
+        .is_none());
+    let oblique = pull
+        .placement([[0.; 3], [4., 3., 3.]], [2., 5., 5.])
+        .unwrap();
+    assert_eq!(oblique.length_m, 4.);
+    assert!(oblique
+        .line
+        .iter()
+        .all(|p| (p[1] - 5.).abs() < 1e-5 && (p[2] - 5.).abs() < 1e-5));
+    assert!(pull
+        .placement([[0.; 3], [4., 0.5, 0.]], [2., 3., 0.])
+        .unwrap()
+        .axis
+        .is_none());
+    assert!(pull.placement(ends, [2., 1.5, 0.]).is_none());
+    assert!(pull.placement(ends, [f32::NAN, 0., 0.]).is_none());
+    let mut doc = Document::default();
+    let original = doc.export_fm();
+    let invalid = json!({"op":"add_fixed_dimension","points":[[0,0,0],[4000,3000,0]],"axis":"z","offset":[0,500,0]});
+    for action in ["preview", "validate", "apply"] {
+        let r = run(
+            &mut doc,
+            action,
+            json!([{"op":"define_layer","name":"rollback"},invalid]),
+        );
+        assert_eq!(r["error"]["code"], "dimension");
+        assert_eq!(r["events"], json!([]));
+        assert_eq!(doc.export_fm(), original);
+    }
 }
 
 #[test]

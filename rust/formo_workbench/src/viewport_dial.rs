@@ -196,6 +196,13 @@ pub(super) fn rectangle_degrees(
     }
 }
 
+pub(super) fn near_ticks(cursor: CursorProjection, origin: Vec3) -> bool {
+    cursor
+        .frame
+        .screen(cursor.rect, origin)
+        .is_some_and(|pixel| pixel.distance(cursor.pointer) <= RADIUS * 1.25)
+}
+
 pub(super) fn snap(
     tool: ViewportTool<'_>,
     cursor: CursorProjection,
@@ -205,10 +212,7 @@ pub(super) fn snap(
     // Never quantize an inferred point. Missing an endpoint by even a
     // fraction of a degree opens up a seam in the transformed geometry.
     if !exact && let Some(dial) = Dial::new(tool, None) {
-        let near = cursor
-            .frame
-            .screen(cursor.rect, dial.origin)
-            .is_some_and(|pixel| pixel.distance(cursor.pointer) <= RADIUS * 1.25);
+        let near = near_ticks(cursor, dial.origin);
         let (position, sweep) = dial.constrain(point.position.into(), near);
         point.position = position.to_array();
         return (point, sweep);

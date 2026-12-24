@@ -2,7 +2,10 @@
 //! FORMO modeling kernel. The host-independent engine runs without CPython.
 //! The workbench extension exposes this same code alongside its existing kernels.
 
+mod bevel_grid;
+pub mod camera_timeline;
 mod contours;
+mod datum;
 mod dimension_layout;
 mod drawing_vector;
 mod earcut;
@@ -13,9 +16,13 @@ mod jsondoc;
 pub mod model;
 mod paint;
 mod planar;
+mod profile_stations;
 mod ray_triangle;
 mod segment;
+mod section_clip;
 mod skin;
+mod terrain_triangulation;
+mod texture_axes;
 mod triangulation;
 mod weld_cell;
 

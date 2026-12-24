@@ -1,144 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Construction of a terrain surface from ordered plan points.
 
-use std::collections::HashMap;
+use crate::model::terrain::cosine_weight;
+use crate::profile_stations::{along, interpolate};
+use crate::terrain_triangulation::{triangulate, Operation};
 
 use numpy::{PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 type Point = [f64; 2];
-
-#[derive(Clone, Copy)]
-struct Circle {
-    corners: [usize; 3],
-    center: Point,
-    limit: f64,
-}
-
-// The reference uses NumPy scalar products, quotients and powers,
-// but an array ufunc for the squared distances to a new point.
-#[derive(Clone, Copy)]
-enum Operation {
-    Product,
-    Quotient,
-    Power,
-    Square,
-}
-
-impl Operation {
-    #[inline]
-    fn compute(self, x: f64, y: f64) -> f64 {
-        match self {
-            Self::Product => x * y,
-            Self::Quotient => x / y,
-            Self::Power => crate::scalar_pow(x, y),
-            Self::Square => x * x,
-        }
-    }
-}
-
-fn circle(
-    points: &[Point],
-    [a, mut b, mut c]: [usize; 3],
-    op: &mut impl FnMut(Operation, f64, f64) -> f64,
-) -> Circle {
-    let mut mul = |x, y| op(Operation::Product, x, y);
-    let [ax, ay] = points[a];
-    let [bx, by] = points[b];
-    let [qx, qy] = points[c];
-    if mul(bx - ax, qy - ay) - mul(by - ay, qx - ax) < 0.0 {
-        std::mem::swap(&mut b, &mut c);
-    }
-    let [bx, by] = points[b];
-    let [qx, qy] = points[c];
-    let d = 2.0 * (mul(ax, by - qy) + mul(bx, qy - ay) + mul(qx, ay - by));
-    let (ux, uy, rr) = if d.abs() < 1e-30 {
-        (ax, ay, f64::INFINITY)
-    } else {
-        let a2 = mul(ax, ax) + mul(ay, ay);
-        let b2 = mul(bx, bx) + mul(by, by);
-        let c2 = mul(qx, qx) + mul(qy, qy);
-        let top_x = mul(a2, by - qy) + mul(b2, qy - ay) + mul(c2, ay - by);
-        let ux = op(Operation::Quotient, top_x, d);
-        let mut mul = |x, y| op(Operation::Product, x, y);
-        let top_y = mul(a2, qx - bx) + mul(b2, ax - qx) + mul(c2, bx - ax);
-        let uy = op(Operation::Quotient, top_y, d);
-        let rr = op(Operation::Power, ax - ux, 2.0) + op(Operation::Power, ay - uy, 2.0);
-        (ux, uy, rr)
-    };
-    Circle {
-        corners: [a, b, c],
-        center: [ux, uy],
-        limit: rr * (1.0 + 1e-12),
-    }
-}
-
-/// Bowyer–Watson in insertion order. Both the surviving triangles and
-/// the cavity rim must be emitted in their original encounter order. A
-/// third incidence of an edge gets a fresh position after cancellation.
-fn triangulate(
-    points: &[Point],
-    order: &[usize],
-    retire: bool,
-    mut op: impl FnMut(Operation, f64, f64) -> f64,
-) -> Vec<[usize; 3]> {
-    let n = order.len();
-    // Sorting rounds x to a column and orders by y within it. The next
-    // point in that column can be to the left of the current point.
-    let mut left = f64::INFINITY;
-    let mut remaining = vec![left; n];
-    for (j, &i) in order.iter().enumerate().rev() {
-        remaining[j] = left;
-        left = left.min(points[i][0]);
-    }
-    let mut active = vec![(0usize, circle(points, [n, n + 1, n + 2], &mut op))];
-    let mut next = 1usize;
-    let mut finished = Vec::with_capacity(2 * n);
-    let mut rim = Vec::new();
-    let mut edges = HashMap::new();
-    for (&i, left) in order.iter().zip(remaining) {
-        let [px, py] = points[i];
-        edges.clear();
-        rim.clear();
-        active.retain(|&(serial, t)| {
-            let [x, y] = t.center;
-            if op(Operation::Square, x - px, 2.0) + op(Operation::Square, y - py, 2.0) < t.limit {
-                let [a, b, c] = t.corners;
-                for (u, v) in [(a, b), (b, c), (c, a)] {
-                    let key = (u.min(v), u.max(v));
-                    if let Some(idx) = edges.remove(&key) {
-                        rim[idx] = None;
-                    } else {
-                        edges.insert(key, rim.len());
-                        rim.push(Some([u, v, i]));
-                    }
-                }
-                false
-            } else if retire && x <= left && (x - left).powi(2) >= t.limit {
-                // Even the x contribution alone is now outside. Compare
-                // squared distances with the same strict boundary as above.
-                if t.corners.iter().all(|&v| v < n) {
-                    finished.push((serial, t.corners));
-                }
-                false
-            } else {
-                true
-            }
-        });
-        for &corners in rim.iter().flatten() {
-            active.push((next, circle(points, corners, &mut op)));
-            next += 1;
-        }
-    }
-    for (serial, t) in active {
-        if t.corners.iter().all(|&v| v < n) {
-            finished.push((serial, t.corners));
-        }
-    }
-    finished.sort_unstable_by_key(|&(serial, _)| serial);
-    finished.into_iter().map(|(_, corners)| corners).collect()
-}
 
 #[pyfunction]
 #[pyo3(signature = (points, order, *, check_underflow=None))]
@@ -323,9 +194,6 @@ pub(crate) fn terrain_projections(
     }))
 }
 
-fn cosine_weight(angle: f64) -> f64 {
-    0.5 * (1. + crate::cos(angle))
-}
 
 #[pyfunction]
 pub(crate) fn terrain_weight(py: Python<'_>, angle: f64) -> PyResult<f64> {
@@ -374,58 +242,6 @@ pub(crate) fn terrain_lifts(
     })
 }
 
-fn along((x, y): (f64, f64), (u, v): (f64, f64), seg: f64, offset: f64) -> (f64, f64) {
-    let t = if seg > 1e-12 { offset / seg } else { 0. };
-    (x + (u - x) * t, y + (v - y) * t)
-}
-
-fn interpolate(
-    nodes: &[(f64, f64)],
-    lengths: &[f64],
-    stations: &[f64],
-) -> Result<Vec<(f64, f64)>, &'static str> {
-    if lengths.len() != nodes.len().saturating_sub(1) {
-        return Err("expected two coordinates per node and one length per segment");
-    }
-    if lengths.iter().any(|&d| d < 0.0) {
-        return Err("invalid negative segment length");
-    }
-    let (Some(&first), Some(&last)) = (nodes.first(), nodes.last()) else {
-        return Ok(vec![(0., 0.); stations.len()]);
-    };
-    let mut result = Vec::with_capacity(stations.len());
-    let (mut index, mut acc) = (0, 0.);
-    for &s in stations {
-        if s <= 0. {
-            result.push(first);
-            continue;
-        }
-        if s.is_nan() {
-            result.push(last);
-            continue;
-        }
-        // When queries go back to a prior segment, include the shared endpoint
-        // on its left, exactly as a fresh scan from the first node would do.
-        if s <= acc || f64::is_nan(acc) {
-            index = 0;
-            acc = 0.;
-        }
-        let mut point = last;
-        while index < lengths.len() {
-            let seg = lengths[index];
-            let end = acc + seg;
-            if end >= s {
-                point = along(nodes[index], nodes[index + 1], seg, s - acc);
-                break;
-            }
-            index += 1;
-            acc = end;
-        }
-        result.push(point);
-    }
-    Ok(result)
-}
-
 /// A single interactive query has already selected a segment in the host,
 /// keeping Python's exact comparison to integer stations and lazy access.
 #[pyfunction]
@@ -460,35 +276,6 @@ pub(crate) fn profile_stations(
     stations: Vec<f64>,
 ) -> PyResult<Vec<(f64, f64)>> {
     interpolate(&nodes, &lengths, &stations).map_err(PyValueError::new_err)
-}
-
-#[cfg(test)]
-mod station_tests {
-    use super::interpolate;
-    const POINTS: [(f64, f64); 3] = [(0., 0.), (1., 0.), (3., 0.)];
-    #[test]
-    fn nonfinite_and_unordered_queries_preserve_first_hit() {
-        let got = interpolate(&POINTS, &[1., f64::NAN], &[2., f64::NAN, 0.5, 2., 0.25]).unwrap();
-        assert_eq!(got, [(3., 0.), (3., 0.), (0.5, 0.), (3., 0.), (0.25, 0.)]);
-        let got = interpolate(
-            &POINTS,
-            &[1., f64::INFINITY],
-            &[2., f64::INFINITY, 1., f64::NEG_INFINITY],
-        )
-        .unwrap();
-        assert_eq!(got[0], (1., 0.));
-        assert!(got[1].0.is_nan() && got[1].1.is_nan());
-        assert_eq!(got[2..], [(1., 0.), (0., 0.)]);
-    }
-    #[test]
-    fn backtracking_to_a_tiny_segment_uses_its_start() {
-        let got = interpolate(&POINTS, &[1e-12, 1.], &[0.5, 1e-12, 3., 1e-12]).unwrap();
-        assert_eq!(got[1], POINTS[0]);
-        assert_eq!(got[2], POINTS[2]);
-        assert_eq!(got[3], POINTS[0]);
-        assert!(interpolate(&[], &[-1.], &[]).is_err());
-        assert!(interpolate(&POINTS, &[0., -1.], &[]).is_err());
-    }
 }
 
 type Candidates = (usize, Vec<i64>, Vec<i64>);
@@ -598,36 +385,5 @@ mod cell_tests {
             profile_candidates(&[7, -1], &[0, 1, 2], &[0, 1], 0, 1).unwrap(),
             (1, vec![0], vec![7])
         );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn equal_radius_keeps_the_original_diagonal_and_order() {
-        let p = [
-            [-0.5, -0.5],
-            [-0.5, 0.5],
-            [0.5, -0.5],
-            [0.5, 0.5],
-            [-1e4, -1e4],
-            [1e4, -1e4],
-            [0., 1e4],
-        ];
-        for retire in [false, true] {
-            assert_eq!(
-                triangulate(&p, &[0, 1, 2, 3], retire, Operation::compute),
-                [[1, 0, 3], [0, 2, 3]]
-            );
-        }
-        assert!(circle(
-            &[[0., 0.], [0., 1.], [0., 2.]],
-            [0, 1, 2],
-            &mut Operation::compute
-        )
-        .limit
-        .is_infinite());
     }
 }

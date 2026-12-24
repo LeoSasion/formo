@@ -24,7 +24,7 @@ pub(super) fn projected_side(line: Span, p: Point, axis: usize) -> f64 {
     linear::side(line, p, axis)
 }
 
-pub(super) fn collinear(segment: Span, point: Point) -> bool {
+pub(in crate::model) fn collinear(segment: Span, point: Point) -> bool {
     (0..3).all(|axis| linear::side(segment, point, axis) == 0.)
 }
 
@@ -44,6 +44,88 @@ pub(super) fn finite_segments(a: Span, b: Span) -> Result<Hit> {
             "Cannot resolve a segment intersection at this scale.",
         )
     })
+}
+
+/// A finite source edge or an infinite straight guide in world metres.
+/// The guide direction need not have unit length.
+#[derive(Clone, Copy)]
+pub enum SnapLine {
+    Edge(Span),
+    Guide { point: Point, direction: Point },
+}
+
+impl SnapLine {
+    fn carrier(self) -> Option<Line> {
+        let mut p = match self {
+            Self::Edge(ends) => ends,
+            Self::Guide { point, direction } => {
+                [point, std::array::from_fn(|i| point[i] + direction[i])]
+            }
+        };
+        if p.iter().flatten().any(|&x| !(x as f32).is_finite()) {
+            return None;
+        }
+        if p[1] < p[0] {
+            p.swap(0, 1);
+        }
+        Some(Line {
+            p,
+            finite: matches!(self, Self::Edge(_)),
+        })
+    }
+
+    /// A unique world-space point on a support plane. The caller must
+    /// still check the visible face boundary. Coplanar lines have no
+    /// distinguished crossing.
+    pub fn plane_crossing(self, origin: Point, normal: Point) -> Option<Point> {
+        use sculta_core::math::Vec3;
+        let line = self.carrier()?;
+        if !origin
+            .iter()
+            .chain(&normal)
+            .all(|&v| (v as f32).is_finite())
+        {
+            return None;
+        }
+        let n = crate::model::geometry::direction(normal)?;
+        if line.direction().ok()?.dot(n).abs() <= linear::EPS {
+            return None;
+        }
+        let origin = Vec3::from_array(origin);
+        let heights = line.p.map(|p| (Vec3::from_array(p) - origin).dot(n));
+        if line.outside(heights) {
+            return None;
+        }
+        let point = line.at(heights).ok()?;
+        point
+            .iter()
+            .all(|&v| (v as f32).is_finite())
+            .then_some(point)
+    }
+
+    /// A unique crossing supplies a location only. A shared vertex belongs
+    /// to endpoint inference. Reject overlaps, skew and unresolved precision.
+    pub fn crossing(self, other: Self) -> Option<Point> {
+        let (mut a, mut b) = (self.carrier()?, other.carrier()?);
+        // Interpolate from the same carrier in both drawing and pick orders.
+        if (b.finite, b.p) < (a.finite, a.p) {
+            std::mem::swap(&mut a, &mut b);
+        }
+        let hit = if a.finite && b.finite {
+            if a.p.iter().any(|p| b.p.contains(p)) {
+                return None;
+            }
+            finite_segments(a.p, b.p).ok()?
+        } else {
+            a.intersect(b).ok()?
+        };
+        match hit {
+            Hit::Linear { points, segments } if points.len() == 1 && segments.is_empty() => {
+                Some(points[0])
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Intersect an original directed edge with a chord in their validated
@@ -80,6 +162,172 @@ pub(super) fn projected_join(edge: Span, stroke: Span, axis: usize) -> Result<Op
             "Cannot locate a unique joint on the partition.",
         )
     })
+}
+
+/// Resolve every interval on the unchanged sheet before splitting a
+/// single face. Touching a boundary is not permission to jump a gap.
+pub(super) fn divide_sheet(
+    mesh: &mut MeshTopology,
+    path: &[usize],
+    requested: &[Point],
+    exact_joints: &HashMap<[u64; 3], Point>,
+    attrs: &mut formo_api::MeshAttributes,
+    changes: &mut Vec<formo_api::Relation>,
+    budget: &mut usize,
+) -> Result<()> {
+    let conflict = || Failure::new("arc_partition", "Cross each visible coplanar panel once.");
+    if requested.len() != path.len() {
+        return Err(conflict());
+    }
+    let boundary: std::collections::HashSet<_> =
+        mesh.faces.iter().flat_map(|f| &f[0]).copied().collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut sections = Vec::new();
+    let mut first = 0;
+    for (end, &v) in path.iter().enumerate().skip(1) {
+        if !boundary.contains(&v) {
+            continue;
+        }
+        let face = curve_support(
+            mesh,
+            &path[first..=end],
+            &requested[first..=end],
+            exact_joints,
+            budget,
+        )?;
+        if !seen.insert(face) {
+            return Err(conflict());
+        }
+        sections.push((face, first..=end));
+        first = end;
+    }
+    if first + 1 != path.len() {
+        return Err(conflict());
+    }
+    if sections.len() > 1 {
+        let g = super::connectivity::SurfaceGraph::read(mesh)?;
+        for pair in sections.windows(2) {
+            let v = path[*pair[1].1.start()];
+            super::edit::arc_disk(&g, v, [pair[0].0, pair[1].0])?;
+        }
+    }
+    for (face, span) in sections {
+        super::edit::visible_face(attrs, face)?;
+        super::edit::partition_curve(mesh, face, &path[span], attrs, changes)?;
+    }
+    Ok(())
+}
+
+/// Check every finite span of one section, including
+/// the unsnapped local projection, against the actual outer loop and holes.
+fn curve_support(
+    mesh: &MeshTopology,
+    path: &[usize],
+    requested: &[Point],
+    exact_joints: &HashMap<[u64; 3], Point>,
+    budget: &mut usize,
+) -> Result<usize> {
+    let conflict = || {
+        Failure::new(
+            "arc_partition",
+            "Keep each section of the arc on one visible face.",
+        )
+    };
+    let mut found = None;
+    for (i, rings) in mesh.faces.iter().enumerate() {
+        charge(budget, rings[0].len())?;
+        if !rings[0].contains(&path[0]) || !rings[0].contains(path.last().unwrap()) {
+            continue;
+        }
+        let face = Face::mapped(mesh, rings, |p| p).map_err(|_| conflict())?;
+        charge(budget, 2 * path.len() * face.points.len())?;
+        // An unrounded crossing is a vertex of the original support too.
+        // Keep it explicit so clipping never has to reconstruct its last bit.
+        let source = if exact_joints.is_empty() {
+            None
+        } else {
+            Some(
+                Face::mapped(mesh, rings, |p| {
+                    exact_joints
+                        .get(&crate::model::linework::key(p))
+                        .copied()
+                        .unwrap_or(p)
+                })
+                .map_err(|_| conflict())?,
+            )
+        };
+        let covered = |face: &Face, p: Span| -> Result<bool> {
+            Ok(
+                matches!(face.line(Line{p, finite:true}).map_err(|_| conflict())?,
+                Hit::Linear { points,segments } if points.is_empty() && segments.len()==1
+                    && (segments[0]==p || segments[0]==[p[1],p[0]])),
+            )
+        };
+        let mut fits = true;
+        for (ids, pair) in path.windows(2).zip(requested.windows(2)) {
+            let p = [mesh.points[ids[0]], mesh.points[ids[1]]];
+            if !covered(&face, p)?
+                || !covered(source.as_ref().unwrap_or(&face), [pair[0], pair[1]])?
+            {
+                fits = false;
+                break;
+            }
+        }
+        if fits && found.replace(i).is_some() {
+            return Err(conflict());
+        }
+    }
+    found.ok_or_else(conflict)
+}
+
+/// After boundary splitting, every contact of a new edge with a face
+/// must be accounted for by an incident vertex or a shared boundary.
+pub(super) fn check_seams(
+    mesh: &MeshTopology,
+    faces: std::ops::Range<usize>,
+    edges: &[usize],
+    budget: &mut usize,
+) -> Result<()> {
+    use crate::model::explicit::{boundary, pair};
+    let conflict = || Failure::new("join_conflict", "The new geometry crosses a face interior.");
+    for i in faces {
+        let rings = &mesh.faces[i];
+        let face = Face::mapped(mesh, rings, |p| p).map_err(|issue| match issue {
+            Issue::NonPlanar => Failure::new(
+                "precision",
+                "The stored corners no longer share an exact plane.",
+            ),
+            _ => conflict(),
+        })?;
+        charge(budget, edges.len().saturating_mul(face.points.len()))?;
+        let rim: std::collections::HashSet<_> =
+            rings.iter().flat_map(|r| boundary(r).map(pair)).collect();
+        for &edge in edges {
+            let ids = mesh.edges[edge];
+            if rim.contains(&pair(ids)) {
+                continue;
+            }
+            let p = ids.map(|v| mesh.points[v]);
+            match face
+                .line(Line { p, finite: true })
+                .map_err(|_| conflict())?
+            {
+                Hit::Disjoint => (),
+                Hit::Linear { points, segments }
+                    if segments.is_empty()
+                        && points.iter().all(|v| {
+                            ids.iter().any(|&id| {
+                                mesh.points[id] == *v && rings.iter().any(|r| r.contains(&id))
+                            })
+                        }) =>
+                {
+                    ()
+                }
+                _ => return Err(conflict()),
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(in crate::model) struct IntersectionBudget {

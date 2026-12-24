@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A local pull on original loops, independent of the rest of the sheet.
 //! The shared seam stays welded, including legitimate three-face edges.
+mod curves;
+pub(in crate::model) use curves::verify_arc_walls;
+pub(super) use curves::{arc_faces, ArcPull};
 mod extension;
 mod partition;
 mod sweep;
@@ -42,6 +45,12 @@ struct Region {
 }
 
 impl Region {
+    fn multi_contact(&self) -> bool {
+        self.patch
+            .as_ref()
+            .is_some_and(|p| p.joins.iter().any(|j| j.seam.len() > 2))
+    }
+
     // Validate immutable supports as well as the old vertices we actually
     // move. New side faces take fresh top vertices, so an unrelated hidden
     // edge on a stationary part of the sheet cannot veto a local edit.
@@ -69,7 +78,9 @@ impl Region {
                 visible_face(attrs, wall)?;
             }
             for seat in &old.islands {
-                visible_face(attrs, seat.face)?;
+                if let Some(id) = seat.face {
+                    visible_face(attrs, id)?;
+                }
             }
             if self.patch.is_some() {
                 let mesh = graph.mesh;
@@ -111,13 +122,20 @@ pub(super) fn coplanar(points: &[Point], origin: Vec3, normal: Vec3, ring: &[usi
 }
 
 impl SurfaceGraph<'_> {
-    fn region(&self, face: usize) -> Option<Region> {
+    fn region(&self, face: usize, arc: bool) -> Option<Region> {
         self.flush_region(face)
-            .or_else(|| self.partition_region(face))
-            .or_else(|| self.extension(face))
-            .or_else(|| self.terrace(face, true))
+            .or_else(|| self.partition_region(face, arc))
+            .or_else(|| self.extension(face, arc))
+            .or_else(|| {
+                self.terrace(face, true)
+                    .filter(|r| arc || !r.multi_contact())
+            })
     }
     fn flush_region(&self, face: usize) -> Option<Region> {
+        self.flush_rings(face, false)
+    }
+
+    fn flush_rings(&self, face: usize, skip_outer: bool) -> Option<Region> {
         let mesh = self.mesh;
         let rings = mesh.faces.get(face)?;
         let mut uses = self.corners.face(face);
@@ -133,7 +151,7 @@ impl SurfaceGraph<'_> {
         for (i, ring) in rings.iter().enumerate() {
             let (row, tail) = uses.split_at(ring.len());
             uses = tail;
-            if row.iter().all(|u| self.uses[u.edge].len() == 1) {
+            if (skip_outer && i == 0) || row.iter().all(|u| self.uses[u.edge].len() == 1) {
                 continue;
             }
             let other = self.twin(row[0])?;
@@ -168,8 +186,24 @@ impl SurfaceGraph<'_> {
         Some(region)
     }
 
-    pub(super) fn can_continue(&self, face: usize) -> bool {
-        self.extension(face).is_some() || self.terrace(face, false).is_some()
+    pub(super) fn can_continue(&self, face: usize, arc_cap: Option<usize>) -> bool {
+        self.extension(face, arc_cap == Some(face)).is_some()
+            || self.terrace(face, false).is_some_and(|r| {
+                !r.multi_contact()
+                    || arc_cap.is_some_and(|cap| {
+                        cap == face
+                            || r.patch
+                                .is_some_and(|p| p.joins.iter().any(|j| j.peer == cap))
+                    })
+            })
+    }
+
+    pub(super) fn attached_cap(&self, face: usize) -> bool {
+        self.extension(face, false)
+            .is_some_and(|r| r.patch.is_none_or(|p| !p.neighbors.is_empty()))
+            || self
+                .terrace(face, false)
+                .is_some_and(|r| !r.multi_contact())
     }
 
     pub(super) fn pullable_faces(
@@ -179,7 +213,7 @@ impl SurfaceGraph<'_> {
     ) -> Vec<usize> {
         (0..self.mesh.faces.len())
             .filter(|&i| {
-                self.region(i)
+                self.region(i, false)
                     .is_some_and(|r| r.accessible(self, i, attrs, protected).is_ok())
             })
             .collect()
@@ -201,7 +235,7 @@ pub(in crate::model) fn pull_target(
     axis_only: bool,
 ) -> Result<Probe> {
     let graph = SurfaceGraph::read(mesh)?;
-    let region = graph.region(face);
+    let region = graph.region(face, false);
     let axis = if let Some(local) = &region {
         local.normal
     } else {
@@ -273,11 +307,12 @@ pub(super) fn prepare(
     distance: f64,
     keep: bool,
     attrs: &MeshAttributes,
+    arc: Option<&ArcPull>,
 ) -> Result<LocalPull> {
-    let region = graph.region(face).ok_or_else(|| {
+    let region = graph.region(face, arc.is_some()).ok_or_else(|| {
         Failure::new(
             "pull_scope",
-            "Choose an independent face, a coplanar panel or its existing cap.",
+            "Choose a profile, an undivided prism face, a coplanar panel or its existing cap.",
         )
     })?;
     let protected = if region.extension.is_some() && region.patch.is_some() {
@@ -319,7 +354,7 @@ pub(super) fn prepare(
     if let Some(patch) = &region.patch {
         verify.extend(patch.joins.iter().map(|link| link.peer));
         verify.push(if region.free || keep {
-            graph.mesh.faces.len() + joins.iter().filter(|link| link.splits_wall()).count()
+            graph.mesh.faces.len() + joins.iter().map(|link| link.split_count()).sum::<usize>()
         } else {
             face
         });
@@ -330,7 +365,7 @@ pub(super) fn prepare(
                 .adjacent
                 .iter()
                 .copied()
-                .filter(|&i| graph.can_continue(i)),
+                .filter(|&i| graph.can_continue(i, None)),
         );
     }
     Ok(LocalPull {

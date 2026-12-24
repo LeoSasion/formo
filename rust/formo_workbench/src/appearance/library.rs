@@ -37,9 +37,29 @@ impl Workbench {
             RichText::new(self.t("Styles", "样式"))
                 .font(FontId::new(22.0, chrome::heading_family())),
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && self.appearance.catalog.is_none() {
+            self.request_appearance_catalog(ui.ctx());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let current = if self.is_native() {
+            self.native_style_name()
+        } else {
+            Some(self.appearance.document.name.clone())
+        };
+        #[cfg(target_arch = "wasm32")]
+        let current = Some(self.appearance.document.name.clone());
         ui.horizontal(|ui| {
             ui.colored_label(chrome::MUTED, self.t("Current style", "当前样式"));
-            let name = Self::style_name(&self.appearance.document.name, self.chinese);
+            let name = match current.as_deref() {
+                Some(name) => Self::style_name(name, self.chinese),
+                None if self.appearance.document.style == Style::default()
+                    && self.viewport.modeling_aids().is_default() =>
+                {
+                    self.t("Project defaults", "工程初始外观")
+                }
+                None => self.t("Custom", "自定义"),
+            };
             ui.add(egui::Label::new(name).truncate())
                 .on_hover_text(name);
         });
@@ -87,7 +107,7 @@ impl Workbench {
                 ui.add_enabled_ui(
                     self.session.is_some() && !self.busy && self.appearance.pending.is_none(),
                     |ui| match page {
-                        StylePage::Browse => self.browse_styles(ui),
+                        StylePage::Browse => self.browse_styles(ui, current.as_deref()),
                         StylePage::Edit => self.style_editor(ui),
                         StylePage::Mix => self.style_mix(ui),
                     },
@@ -95,7 +115,7 @@ impl Workbench {
             });
     }
 
-    fn browse_styles(&mut self, ui: &mut Ui) {
+    fn browse_styles(&mut self, ui: &mut Ui, current: Option<&str>) {
         let builtin = self.t("Built-in styles", "内置样式");
         let user = self.t("My styles", "我的样式");
         chrome::combo_box("style library collection")
@@ -118,7 +138,13 @@ impl Workbench {
         let watermark_endpoint = self
             .appearance
             .my_styles
-            .then(|| self.session_url("watermark-image"))
+            .then(|| {
+                if self.is_native() {
+                    Some(String::new())
+                } else {
+                    self.session_url("watermark-image")
+                }
+            })
             .flatten();
         let Some(catalog) = &self.appearance.catalog else {
             return;
@@ -128,7 +154,6 @@ impl Workbench {
             .iter()
             .filter(|p| p.collection == collection)
             .collect();
-        let current = &self.appearance.document.name;
         let chinese = self.chinese;
         let delete_label = self.t("Delete style…", "删除样式…");
         let mut apply = None;
@@ -157,7 +182,7 @@ impl Workbench {
                             ui,
                             preset,
                             label,
-                            preset.name == *current,
+                            Some(preset.name.as_str()) == current,
                             width,
                             Sense::click(),
                             watermark_endpoint
@@ -180,7 +205,8 @@ impl Workbench {
             }
         }
         ui.add_space(8.0);
-        let can_delete = self.appearance.my_styles && presets.iter().any(|p| &p.name == current);
+        let can_delete = current
+            .filter(|name| self.appearance.my_styles && presets.iter().any(|p| p.name == *name));
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button(self.t("Save current style…", "保存当前样式…"))
@@ -188,8 +214,10 @@ impl Workbench {
             {
                 save = true;
             }
-            if can_delete && ui.button(self.t("Delete…", "删除…")).clicked() {
-                delete = Some(current.clone());
+            if let Some(name) = can_delete
+                && ui.button(self.t("Delete…", "删除…")).clicked()
+            {
+                delete = Some(name.to_owned());
             }
         });
         if save {
@@ -205,6 +233,10 @@ impl Workbench {
     }
 
     pub(in crate::app) fn styles_dialog(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.watermark_removal_dialog(ctx) {
+            return;
+        }
         let Some(mut prompt) = self.appearance.prompt.take() else {
             return;
         };
@@ -283,6 +315,15 @@ impl Workbench {
             return;
         }
         self.appearance.prompt = Some(prompt);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            if let Some(request) = send
+                && let Err(error) = self.edit_native_library(&request)
+            {
+                self.appearance.catalog_error = Some(error);
+            }
+            return;
+        }
         if let Some(mut request) = send
             && let Some(url) = self.session_url("appearance")
         {

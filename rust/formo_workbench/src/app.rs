@@ -25,6 +25,9 @@ mod actions;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "native_removal.rs"]
 mod native_removal;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "native_clipboard.rs"]
+mod native_clipboard;
 #[path = "batch_rename.rs"]
 mod batch_rename;
 #[path = "annotations.rs"]
@@ -62,6 +65,8 @@ mod vector_export;
 pub(crate) mod drafting;
 #[path = "document_preferences.rs"]
 mod document_preferences;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) use document_preferences::GroupPreferences;
 #[path = "entity_properties.rs"]
 mod entity_properties;
 #[cfg(not(target_arch = "wasm32"))]
@@ -71,12 +76,26 @@ mod extensions;
 mod imports;
 #[path = "inspector.rs"]
 mod inspector;
+#[path = "outliner_filter.rs"]
+mod outliner_filter;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "outliner_instances.rs"]
+mod outliner_instances;
+#[path = "outliner_order.rs"]
+mod outliner_order;
+#[path = "object_isolation.rs"]
+mod object_isolation;
+#[path = "layer_order.rs"]
+mod layer_order;
 #[path = "join_segments.rs"]
 pub(crate) mod join_segments;
 #[path = "materials.rs"]
 mod materials;
 #[path = "modeling_tools.rs"]
 mod modeling_tools;
+#[cfg(all(test, not(target_arch = "wasm32"), feature = "standalone", feature = "qa-benchmark"))]
+#[path = "selection_input_tests.rs"]
+mod selection_input_tests;
 #[path = "model_info.rs"]
 mod model_info;
 #[cfg(not(target_arch = "wasm32"))]
@@ -110,10 +129,15 @@ mod scene_browser;
 pub(crate) mod sheets;
 #[path = "shortcuts.rs"]
 mod shortcuts;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "tool_rail.rs"]
+mod tool_rail;
 #[path = "solid_tools.rs"]
 mod solid_tools;
 #[path = "solid_text.rs"]
 mod solid_text;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use solid_text::line_glyphs;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "solid_inspector.rs"]
 mod solid_inspector;
@@ -145,7 +169,7 @@ mod walkthrough;
 mod workspaces;
 use actions::{Action, Dialog, Panel};
 use delivery::{Delivery, ExportKind};
-use modeling_tools::{Gesture, TapeMode, Tool};
+use modeling_tools::{DrawnProfile, Gesture, TapeMode, Tool};
 
 #[derive(Clone, Copy)]
 enum DocumentAction {
@@ -181,6 +205,42 @@ impl DocumentEdits {
     fn dirty(&self) -> bool {
         self.current != self.saved
     }
+}
+
+// Signed corrections always refer to the original gesture, even after
+// reversing a copy or changing the count several times.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+enum CopyDirection {
+    Linear(glam::DVec3),
+    Angular(f64),
+}
+
+struct ArraySeed {
+    command: Value,
+    // Only newly created independent placements can survive an append as
+    // whole selections. Never use a welded owner or the live selection.
+    #[cfg(not(target_arch = "wasm32"))]
+    copies: Vec<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    guide_copies: std::ops::Range<usize>,
+    #[cfg(not(target_arch = "wasm32"))]
+    direction: Option<CopyDirection>,
+    // The original M base survives welding, count changes and replacements.
+    #[cfg(not(target_arch = "wasm32"))]
+    move_base: Option<[f64; 3]>,
+    // Changed rows may only be used through confirmed history replay.
+    #[cfg(not(target_arch = "wasm32"))]
+    rebuild: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pasted: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    frozen: Option<std::sync::Arc<formo_core::model::GeometryClip>>,
+    // Keep immutable pick data only for the original sources, even when a
+    // replacement shrinks a weld. A prior array is never itself a source.
+    #[cfg(not(target_arch = "wasm32"))]
+    originals:
+        std::sync::Arc<std::collections::HashMap<String, formo_core::model::display::PickSource>>,
 }
 
 pub struct Workbench {
@@ -225,12 +285,25 @@ pub struct Workbench {
     materials: Vec<Material>,
     material_library: materials::Materials,
     selected: Vec<String>,
+    // Owner IDs remain available to object tools. This is the precise
+    // selection within one native drawing, discarded on any revision change.
+    part_selection: Option<std::sync::Arc<crate::viewport::PartSelection>>,
+    selected_guides: crate::viewport::GuideSelection,
     hidden_selection: Vec<String>,
     focused_object: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    outliner_row: Option<(egui::Id, String)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    outliner_anchor: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    outliner_step: Option<(Key, bool)>,
     editable_edges: Vec<String>,
     edit_path: Vec<String>,
+    edit_instances: Option<usize>,
     group_click: Option<(String, egui::Pos2, f64)>,
     can_undo: bool,
+    can_unhide_last: bool,
+    can_unhide_all: bool,
     can_redo: bool,
     can_group: bool,
     can_paste: bool,
@@ -277,9 +350,14 @@ pub struct Workbench {
     units: units::State,
     imports: imports::Imports,
     paste_pending: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    clip: Option<native_clipboard::Clip>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pending_cut: Option<(u64, Box<native_clipboard::Clip>)>,
     dirty: bool,
     busy: bool,
     error: Option<String>,
+    command_notice: Option<(f64, String)>,
     chinese: bool,
     inspector_open: Option<bool>,
     other_inspector_open: Option<bool>,
@@ -287,13 +365,19 @@ pub struct Workbench {
     panel: Panel,
     focus_outliner: bool,
     search: String,
+    outliner_filter: outliner_filter::Filter,
+    tree_order: outliner_order::TreeOrder,
+    object_isolation: object_isolation::Isolation,
     layer_search: String,
-    layer_focus: Option<String>,
+    layer_rows: inspector::LayerRows,
+    layer_order: layer_order::LayerOrder,
+    layer_isolation: inspector::LayerIsolation,
     layers: Vec<Layer>,
     active_layer: String,
     views: Vec<SavedView>,
     scene_browser: scene_browser::SceneBrowser,
     tool: Tool,
+    rail_tools: Vec<Tool>,
     gesture: Gesture,
     bevel: bevel::Bevel,
     follow_me: Option<follow_me::FollowMe>,
@@ -305,6 +389,7 @@ pub struct Workbench {
     camera_open: bool,
     shortcuts: shortcuts::Shortcuts,
     pending_gesture: Option<Gesture>,
+    array_seed: Option<ArraySeed>,
     tools_open: bool,
     command_search: String,
     focus_commands: bool,
@@ -314,21 +399,36 @@ pub struct Workbench {
     value_invalid: bool,
     dialog: Option<Dialog>,
     paint_material: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    paint_sample: Option<(String, formo_core::model::textures::Sample)>,
+    paint_default: bool,
+    paint_edges: bool,
     tape_mode: TapeMode,
-    control_tap: tool_cursor::ControlTap,
+    tape_hover_requested: bool,
+    control_tap: tool_cursor::ModifierTap,
+    line_inference: crate::viewport::LineInference,
+    line_locks: crate::viewport::LineLocks,
+    alt_tap: tool_cursor::ModifierTap,
+    #[cfg(not(target_arch = "wasm32"))]
+    rotating_from_move: bool,
     alternate_mode: bool,
     plane: modeling_tools::DrawingPlane,
     scale_uniform: bool,
     shift_down: bool,
+    pending_segment: Option<modeling_tools::SegmentInput>,
+    last_drawing: Option<(String, DrawnProfile)>,
     circle_sides: usize,
     polygon_sides: usize,
     arc_segments: usize,
     value_text: String,
     value_focus: bool,
+    pending_value: Option<(u64, &'static str, String)>,
+    confirmed_value: Option<(&'static str, String)>,
     value_point: Option<crate::viewport::PlaneAnchor>,
     value_eye: [f32; 3],
     value_offset: f32,
     value_extrusion: f64,
+    last_pull: Option<f64>,
     current_view: Option<String>,
     confirm: Option<DocumentAction>,
 }
@@ -341,11 +441,14 @@ impl Workbench {
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let mut app = Self::build(cc, "native:".into())?;
         app.native = Some(Default::default());
+        app.load_tool_rail();
+        app.layer_order.load();
         if let Some(render) = &cc.wgpu_render_state {
             let info = render.adapter.get_info();
             eprintln!("FORMO standalone · {:?} · {:?} · {}", info.backend, info.device_type, info.name);
         }
         app.switch_language();
+        app.load_native_preferences(&cc.egui_ctx);
         if let Some(path) = open {
             app.begin();
             api::pick_project(path, true, app.client.0.clone(), cc.egui_ctx.clone());
@@ -363,12 +466,24 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn native_snapshot(&mut self, ctx: &Context, job: crate::native::Job, update: Update) {
+    fn native_snapshot(&mut self, ctx: &Context, job: crate::native::Job, update: Update) -> u64 {
         self.begin();
+        let copies = match &self.pending_gesture {
+            Some(Gesture::CopyCommitted(seed)) => Some((
+                seed.command["first_copy_revision"].as_str().map(str::to_owned),
+                seed.command["array"].as_i64().unwrap_or(1).unsigned_abs() as usize,
+            )),
+            _ => None,
+        };
         self.modeling.native_snapshot(
             self.native.as_ref().expect("native owner").clone(),
-            job, update, self.client.0.clone(), ctx.clone(),
-        );
+            job,
+            copies,
+            self.viewport.slot(),
+            update,
+            self.client.0.clone(),
+            ctx.clone(),
+        )
     }
 
     pub fn new(
@@ -453,10 +568,21 @@ impl Workbench {
             selected: Vec::new(),
             hidden_selection: Vec::new(),
             focused_object: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            outliner_row: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            outliner_anchor: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            outliner_step: None,
             editable_edges: Vec::new(),
             edit_path: Vec::new(),
+            edit_instances: None,
             group_click: None,
+            part_selection: None,
+            selected_guides: Default::default(),
             can_undo: false,
+            can_unhide_last: false,
+            can_unhide_all: false,
             can_redo: false,
             can_group: true,
             can_paste: false,
@@ -503,9 +629,14 @@ impl Workbench {
             units: units::State::default(),
             imports: imports::Imports::default(),
             paste_pending: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            clip: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_cut: None,
             dirty: false,
             busy: false,
             error: None,
+            command_notice: None,
             chinese: false,
             inspector_open: None,
             other_inspector_open: None,
@@ -513,13 +644,19 @@ impl Workbench {
             panel: Panel::Structure,
             focus_outliner: false,
             search: String::new(),
+            outliner_filter: Default::default(),
+            tree_order: Default::default(),
+            object_isolation: Default::default(),
             layer_search: String::new(),
-            layer_focus: None,
+            layer_rows: Default::default(),
+            layer_order: Default::default(),
+            layer_isolation: Default::default(),
             layers: Vec::new(),
             active_layer: String::new(),
             views: Vec::new(),
             scene_browser: scene_browser::SceneBrowser::default(),
             tool: Tool::Select,
+            rail_tools: Tool::RAIL.to_vec(),
             gesture: Gesture::default(),
             bevel: bevel::Bevel::default(),
             follow_me: None,
@@ -531,6 +668,7 @@ impl Workbench {
             camera_open: false,
             shortcuts: shortcuts::Shortcuts::load(ctx.os()),
             pending_gesture: None,
+            array_seed: None,
             tools_open: false,
             command_search: String::new(),
             focus_commands: false,
@@ -540,21 +678,36 @@ impl Workbench {
             value_invalid: false,
             dialog: None,
             paint_material: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            paint_sample: None,
+            paint_default: false,
+            paint_edges: false,
             tape_mode: TapeMode::default(),
+            tape_hover_requested: false,
             control_tap: Default::default(),
+            line_inference: Default::default(),
+            line_locks: Default::default(),
+            alt_tap: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            rotating_from_move: false,
             alternate_mode: false,
             plane: Default::default(),
             scale_uniform: false,
             shift_down: false,
+            pending_segment: None,
+            last_drawing: None,
             circle_sides: 24,
             polygon_sides: 6,
             arc_segments: 16,
             value_text: String::new(),
             value_focus: false,
+            pending_value: None,
+            confirmed_value: None,
             value_point: None,
             value_eye: [0.0; 3],
             value_offset: 0.0,
             value_extrusion: 0.0,
+            last_pull: None,
             current_view: None,
             confirm: None,
         })
@@ -565,6 +718,7 @@ impl Workbench {
     }
 
     fn begin(&mut self) {
+        self.command_notice = None;
         // A newer operation owns the busy state and any follow-up action.
         if self.saving_document.take().is_some() {
             self.after_save = None;
@@ -649,8 +803,54 @@ impl Workbench {
         if let Some(session) = self.session.as_ref().filter(|_| !self.busy) {
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() {
+                match command["op"].as_str() {
+                    Some("style_apply" | "style_mix") => {
+                        match self.native_style_request(&command) {
+                            Ok(Some(request)) => self.submit_native(ctx, request, update),
+                            Ok(None) => {}
+                            Err(error) => self.error = Some(error),
+                        }
+                        return;
+                    }
+                    Some("watermark_delete") => {
+                        self.confirm_watermark_removal(&command);
+                        return;
+                    }
+                    Some("watermark_move" | "watermark_update" | "watermark_display") => {
+                        self.edit_native_watermark(ctx, &command, update);
+                        return;
+                    }
+                    Some("appearance_set") => {
+                        self.edit_native_style(ctx, &command);
+                        return;
+                    }
+                    Some("modeling_aids") => {
+                        if let Some(changes) = command["aids"].as_object() {
+                            let mut aids = json!(self.viewport.modeling_aids());
+                            if changes.contains_key("selected") {
+                                aids["selected_explicit"] = json!(true);
+                            }
+                            for (key, value) in changes {
+                                aids[key] = value.clone();
+                            }
+                            command["aids"] = aids;
+                        }
+                    }
+                    Some("scene_add" | "scene_update" | "scene_show") => {
+                        command["pane"] = json!(self.viewport.slot());
+                        if command["op"] != "scene_show" {
+                            command["style"] = json!(self.native_style());
+                        }
+                    }
+                    _ => {}
+                }
                 match crate::native::command(&command, &self.objects) {
-                    Ok(request) => self.submit_native(ctx, request, update),
+                    Ok(mut request) => {
+                        if command["op"] == "component_unique" {
+                            self.name_unique_components(&mut request);
+                        }
+                        self.submit_native(ctx, request, update);
+                    }
                     Err(error) => {
                         self.error = Some(error);
                         self.pending_repeatable = None;
@@ -679,7 +879,71 @@ impl Workbench {
             if request.base.is_none() {
                 request.base = Some(revision.to_owned());
             }
-            self.native_snapshot(ctx, crate::native::Job::Command { session, request }, update);
+            let job = if self.edit_path.is_empty() {
+                crate::native::Job::Command { session, request }
+            } else {
+                crate::native::Job::ScopedCommand {
+                    session,
+                    path: self.python_console.edit_ids.clone(),
+                    request,
+                }
+            };
+            self.native_snapshot(ctx, job, update);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn copy_direction(&self, command: &Value) -> Option<CopyDirection> {
+        if let Some(seed) = &self.array_seed {
+            return seed.direction;
+        }
+        if let Some(angle) = command["angle_deg"].as_f64() {
+            return (angle != 0.).then_some(CopyDirection::Angular(angle.signum()));
+        }
+        let delta = serde_json::from_value::<[f64; 3]>(command["delta"].clone()).ok()?;
+        glam::DVec3::from(delta)
+            .try_normalize()
+            .map(CopyDirection::Linear)
+    }
+
+    fn copy_seed(&self, command: Value) -> ArraySeed {
+        #[cfg(not(target_arch = "wasm32"))]
+        let originals = self
+            .array_seed
+            .as_ref()
+            .map(|s| s.originals.clone())
+            .unwrap_or_else(|| {
+                let ids = command["ids"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_else(|| std::slice::from_ref(&command["id"]));
+                std::sync::Arc::new(
+                    ids.iter()
+                        .filter_map(|v| {
+                            let id = v.as_str()?;
+                            Some((id.to_owned(), self.viewport.copy_source(id)?))
+                        })
+                        .collect(),
+                )
+            });
+        ArraySeed {
+            #[cfg(not(target_arch = "wasm32"))]
+            direction: self.copy_direction(&command),
+            #[cfg(not(target_arch = "wasm32"))]
+            move_base: self.move_origin(),
+            #[cfg(not(target_arch = "wasm32"))]
+            copies: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            guide_copies: 0..0,
+            command,
+            #[cfg(not(target_arch = "wasm32"))]
+            rebuild: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            pasted: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            frozen: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            originals,
         }
     }
 
@@ -694,6 +958,7 @@ impl Workbench {
             Some(
                 "line"
                     | "rectangle"
+                    | "rotated_rectangle"
                     | "inset_rectangle"
                     | "inset_loop"
                     | "move_opening_edge"
@@ -716,7 +981,7 @@ impl Workbench {
                     | "texture_position"
             )
         ) || (self.is_native() && op == Some("explode"))
-            || (op == Some("move") || self.is_native() && op == Some("rotate"))
+            || (op == Some("move") || self.is_native() && matches!(op,Some("rotate"|"flip")))
             && command["copy"] == true;
         let line = op == Some("line");
         self.command(
@@ -803,7 +1068,9 @@ impl Workbench {
     fn save(&mut self, ctx: &Context, mode: api::SaveMode) {
         #[cfg(not(target_arch = "wasm32"))]
         api::use_document_directory(self.document_path.as_deref());
-        if !self.edit_path.is_empty() {
+        // Native FM writes the entire document at the checked revision.
+        // Scope is session-only and saving must not interrupt the active tool.
+        if !self.is_native() && !self.edit_path.is_empty() {
             self.command(
                 ctx,
                 json!({"op":"leave_all_groups"}),
@@ -919,7 +1186,7 @@ impl Workbench {
         }
         self.viewport
             .apply_group_translation(&ack.translation, &mut self.objects)?;
-        self.sync_view_geometry();
+        self.sync_view_geometry(false);
         self.modeling
             .applied(Some(ack.revision), Some(ack.document_id));
         self.can_undo = ack.can_undo;
@@ -944,10 +1211,23 @@ impl Workbench {
                         continue;
                     }
                     self.busy = false;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let cut = self.pending_cut.take().filter(|(id, _)| *id == sequence);
+                    let submitted=self.pending_value.take().filter(|(seq,_,_)|*seq==sequence);
                     let repeat = self.pending_repeatable.take();
                     let history = self.document_edits.current.history;
                     if result.is_err() {
-                        self.cancel_transform();
+                        self.layer_isolation.pending = None;
+                        self.object_isolation.pending = None;
+                        let retry = matches!(self.pending_gesture, Some(Gesture::CopyCommitted(_)));
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let retry = retry
+                            || (matches!(self.pending_gesture, Some(Gesture::ProfileCommitted(
+                                DrawnProfile::Motion { .. }, _
+                            ))) && self.last_motion().is_some());
+                        if !retry {
+                            self.cancel_transform();
+                        }
                     }
                     match result {
                         Ok(api::ModelReply::Translation(ack)) => {
@@ -964,7 +1244,36 @@ impl Workbench {
                             self.before_project_snapshot(&snapshot, &update);
                             #[cfg(target_arch = "wasm32")]
                             self.heading_fonts.request(ctx, &snapshot);
+                            let changed=matches!(update,Update::Edited{..})
+                                && !self.selected_while_busy
+                                && self.modeling.revision()!=snapshot.revision.as_deref()
+                                && self.session.as_ref()==Some(&snapshot.session);
+                            let input_tool=self.tool;
+                            if changed && repeat == Some(Action::MakeGroup) && self.geometry_and_guides() {
+                                self.command_notice = Some((
+                                    ctx.input(|i| i.time) + 3.0,
+                                    self.t("Geometry grouped. Guides stayed in place.", "几何体已建组，辅助对象留在原位。").into(),
+                                ));
+                                ctx.request_repaint_after(std::time::Duration::from_secs(3));
+                            }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let counts = snapshot.instance_counts.filter(|_| !self.selected_while_busy);
                             self.apply_snapshot(snapshot, update, render);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some((elsewhere, skipped)) = counts {
+                                self.show_instance_counts(ctx, elsewhere, skipped);
+                            }
+                            if changed && self.tool==input_tool && let Some((_,label,text))=submitted {
+                                self.confirmed_value=Some((label,text));
+                            }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some((_, clip)) = cut
+                                && matches!(update, Update::Edited { .. })
+                                && self.session.as_ref() == Some(&clip.session)
+                                && self.modeling.revision().is_some_and(|r| r != clip.revision)
+                            {
+                                self.clip = Some(*clip);
+                            }
                             if matches!(update, Update::Edited { .. })
                                 && history != self.document_edits.current.history
                                 && repeat.is_some()
@@ -982,6 +1291,7 @@ impl Workbench {
                             }
                         }
                         Err(error) => {
+                            self.pending_segment = None;
                             self.pending_gesture = None;
                             self.pending_open_path = None;
                             self.after_save = None;
@@ -1120,6 +1430,7 @@ impl Workbench {
         let accept_selection = !self.selected_while_busy;
         self.transform_preview = None;
         let native_edit = self.is_native() && self.modeling.revision() != snapshot.revision.as_deref();
+        if native_edit {self.solid_text.close();}
         let new_document = self
             .modeling
             .applied(snapshot.revision, snapshot.document_id);
@@ -1134,7 +1445,155 @@ impl Workbench {
         }
         let replaced = matches!(update, Update::Demo | Update::Replaced | Update::Opened)
             || (new_document && matches!(update, Update::Resynced));
+        if self.is_native() && (replaced || self.session.as_ref() != Some(&snapshot.session)) {
+            self.last_repeatable = None;
+            self.pending_repeatable = None;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let prior_array = if native_edit { self.array_seed.take() } else { None };
+        if replaced
+            || native_edit
+            || matches!(
+                update,
+                Update::Selection | Update::Resynced | Update::OutlinerHistory
+            )
+        {
+            self.array_seed = None;
+            self.last_drawing = None;
+            self.confirmed_value = None;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut independent_paste = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut welded_copy = false;
+        if let Some(Gesture::CopyCommitted(array)) = &mut self.pending_gesture {
+            let seed = &mut array.command;
+            if seed.get("first_copy_revision").is_none() {
+                seed["first_copy_revision"] = json!(self.modeling.revision());
+            }
+            let added = seed["array"].as_i64().map_or(1, |n| {
+                let previous = if seed["include_first"] == true {
+                    0
+                } else {
+                    seed["array_from"].as_i64().unwrap_or(1).unsigned_abs()
+                };
+                n.unsigned_abs().saturating_sub(previous) as usize
+            });
+            let count = added
+                * seed
+                    .get("ids")
+                    .and_then(Value::as_array)
+                    .map_or(1, Vec::len);
+            let independent = matches!(seed["op"].as_str(), Some("move_guide" | "rotate_guide"))
+                || snapshot.selection.len() == count
+                    && snapshot
+                        .selection
+                        .iter()
+                        .all(|id| self.objects.iter().all(|o| o.id != *id));
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if native_edit && accept_selection && !replaced {
+                    let previous = prior_array.filter(|_| {
+                        seed["array"].is_number() && seed["include_first"] != true
+                    });
+                    array.guide_copies = snapshot.added_guides;
+                    if let Some(prev) = &previous
+                        && !array.guide_copies.is_empty()
+                        && prev.guide_copies.end == array.guide_copies.start
+                    {
+                        array.guide_copies.start = prev.guide_copies.start;
+                    }
+                    if independent && !snapshot.selection.is_empty() {
+                        if let Some(prev) = previous {
+                            array.copies = prev.copies;
+                        }
+                        array.copies.extend_from_slice(&snapshot.selection);
+                    }
+                }
+                // Subsequent array extensions no longer have the original
+                // local selection. Do not select a stationary weld owner.
+                welded_copy = !independent;
+                independent_paste = array.pasted
+                    && independent
+                    && accept_selection
+                    && matches!(update, Update::Edited { .. });
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            let preserved = array.frozen.is_some() || !independent
+                && (|| {
+                    let ids = seed.get("ids").and_then(Value::as_array).map_or_else(
+                        || Some(vec![seed["id"].as_str()?]),
+                        |ids| ids.iter().map(Value::as_str).collect::<Option<Vec<_>>>(),
+                    )?;
+                    // Never append using changed rows. A confirmed rebuild
+                    // rebinds all owners to the first copy's history entry.
+                    let whole = seed.get("elements").is_none() && seed.get("parts").is_none();
+                    let mut sources = std::collections::BTreeMap::new();
+                    let mut placements = Vec::new();
+                    for id in ids {
+                        let before = self.objects.iter().find(|o| o.id == id);
+                        let after = snapshot.objects.as_ref()?.iter().find(|o| o.id == id);
+                        // A bridge can retire its own source, including at
+                        // the root. Only the reviewed history can bind that
+                        // occurrence. Never append via the surviving owner.
+                        if array.originals.contains_key(id)
+                            && (before.is_none() || after.is_none())
+                            && (!whole && !self.edit_path.is_empty()
+                                || snapshot.copied_selection.is_some())
+                        {
+                            array.rebuild = true;
+                            continue;
+                        }
+                        let (before, after) = (before?, after?);
+                        if before.layer != after.layer || before.material != after.material {
+                            if snapshot.copied_selection.is_some() && array.originals.contains_key(id) {
+                                array.rebuild = true;
+                                continue;
+                            }
+                            return None;
+                        }
+                        // A closed placement has no topology rows. A weld
+                        // elsewhere in this same copy must not lose its ID.
+                        if before.placement.is_none()
+                            && after.placement.is_none()
+                            && before.bounds == after.bounds
+                            && after.editable && !after.hidden && !after.locked
+                            && (whole || seed["placements"].as_array()
+                                .is_some_and(|p| p.iter().any(|v| v == id)))
+                        {
+                            placements.push(id.to_owned());
+                            continue;
+                        }
+                        let original = array.originals.get(id)?;
+                        let scene = snapshot.mesh.as_ref()?;
+                        if let Some(rows) = Viewport::preserved_copy_rows(original, scene, id) {
+                            if whole {
+                                sources.insert(id.to_owned(), rows);
+                            }
+                        } else if after.editable && !after.hidden && !after.locked {
+                            array.rebuild = true;
+                        } else {
+                            return None;
+                        }
+                    }
+                    if whole && !array.rebuild && !sources.is_empty() {
+                        if !placements.is_empty() {
+                            seed["placements"] = json!(placements);
+                        }
+                        seed["whole_before_weld"] = json!(true);
+                        seed["parts"] = json!(sources);
+                    }
+                    Some(())
+                })()
+                .is_some();
+            #[cfg(target_arch = "wasm32")]
+            let preserved = false;
+            if !native_edit || replaced || !accept_selection || !(independent || preserved) {
+                self.pending_gesture = Some(Gesture::Idle);
+            }
+        }
         if replaced {
+            self.last_pull = None;
             // Keep the prewarmed renderer when the first document arrives.
             if self.saving_document.take().is_some() {
                 self.after_save = None;
@@ -1149,11 +1608,16 @@ impl Workbench {
         }
         self.session = Some(snapshot.session);
         self.can_undo = snapshot.can_undo;
+        self.can_unhide_last = snapshot.can_unhide_last;
+        self.can_unhide_all = snapshot.can_unhide_all;
         self.can_redo = snapshot.can_redo;
         self.can_group = snapshot.can_group;
         self.solid_tools.available = snapshot.solid_tools_available;
         self.can_paste = snapshot.can_paste;
+        #[cfg(not(target_arch = "wasm32"))]
+        let old_sun_site = (self.site.latlon(), self.north.degrees);
         self.north.degrees = snapshot.north_deg;
+        let previous_history = self.document_edits.current.history;
         self.apply_history_state(snapshot.history_state, replaced);
         if matches!(update, Update::Clipboard) {
             return;
@@ -1162,12 +1626,23 @@ impl Workbench {
         if snapshot.mesh.is_some() {
             self.invalidate_components(replaced);
         }
-        let cuts_changed = self.annotations.apply(snapshot.annotations);
+        let cuts_changed = self
+            .annotations
+            .apply(snapshot.annotations, self.is_native(), !replaced && matches!(update, Update::Edited {select_result:false,..}));
         self.load_sheets(snapshot.sheets, replaced);
         #[cfg(not(target_arch = "wasm32"))]
         {
+            if native_edit || replaced {
+                self.cancel_terrain_placement();
+            }
             self.terrain.apply(snapshot.terrain, replaced);
             self.site.apply(snapshot.site, replaced);
+            if self.is_native()
+                && !replaced
+                && old_sun_site != (self.site.latlon(), self.north.degrees)
+            {
+                self.refresh_shadow_site();
+            }
             self.invalidate_bim();
             self.blender.refresh_lights(replaced);
         }
@@ -1180,21 +1655,64 @@ impl Workbench {
                 .iter()
                 .any(|old| old.name == layer.name && old.visible != layer.visible)
         });
+        // Native rename keeps the layer's slot. Track it through undo and redo
+        // without rebinding rows during project switches or layer additions.
+        if native_edit && !replaced && self.layers.len() == snapshot.layers.len() {
+            let mut changed = self.layers.iter_mut().zip(&snapshot.layers)
+                .filter(|(old, new)| old.name != new.name);
+            if let Some((old, new)) = changed.next() && changed.next().is_none() {
+                self.layer_rows.rename(&old.name, &new.name);
+                old.name.clone_from(&new.name);
+            }
+        }
+        self.layer_isolation.refresh(
+            &self.layers,
+            &snapshot.layers,
+            previous_history,
+            snapshot.history_state,
+            update,
+            replaced,
+        );
         self.layers = snapshot.layers;
+        self.layer_order.invalidate();
+        self.tree_order.invalidate();
         self.drafting.apply(snapshot.drafting, snapshot.drafting_import, replaced);
-        self.layer_focus = self
-            .layer_focus
-            .take()
-            .filter(|name| self.layers.iter().any(|layer| layer.name == *name));
+        self.layer_rows.retain(&self.layers);
         self.active_layer = snapshot.active_layer;
         self.views = snapshot.views;
         self.scene_browser.update(snapshot.scene_folders, replaced);
-        self.load_view_scenes(snapshot.current_view, snapshot.pane_views);
+        if self.is_native() && !replaced {
+            self.refresh_scene_focus(snapshot.pane_views, matches!(update, Update::SceneShown));
+        } else {
+            self.load_view_scenes(snapshot.current_view, snapshot.pane_views);
+        }
+        if replaced {
+            self.tree_order = Default::default();
+        }
         if let Some(groups) = snapshot.outliner_groups {
+            if self.is_native() {
+                self.tree_order.sync_branches(&groups);
+                if let Some(mut id) = snapshot.reveal_moved.as_deref() {
+                    for row in groups.iter().rev() {
+                        if row.id == id {
+                            if let Some(parent) = &row.parent {
+                                self.tree_order.collapsed.remove(parent);
+                                id = parent;
+                            } else {
+                                self.tree_order.folded.remove(&row.layer);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
             self.outliner_groups = groups;
         } else if replaced {
             self.outliner_groups.clear();
         }
+        self.object_isolation.refresh(
+            &self.outliner_groups, previous_history, snapshot.history_state, update, replaced,
+        );
         if let Some(objects) = snapshot.objects {
             if snapshot.group_splices.is_some() || snapshot.placement_only {
                 let mut updates: std::collections::HashMap<_, _> = objects
@@ -1224,30 +1742,52 @@ impl Workbench {
                     .any(|object| object.id == id && object.editable && !object.hidden)
         });
         self.materials = snapshot.materials;
+        self.retain_material_images();
         if native_edit && self.paint_material.as_ref().is_some_and(|brush| {
             !self.materials.iter().any(|m| m.name == *brush)
         }) {
             self.paint_material = None;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.paint_sample.as_ref().is_some_and(|(asset, _)| {
+            !self.materials.iter().any(|m| {
+                Some(&m.name) == self.paint_material.as_ref() && m.texture.as_ref() == Some(asset)
+            })
+        }) {
+            self.paint_sample = None;
+        }
         let previous_display = self.viewport.display;
+        let old_aids = self.viewport.modeling_aids();
         let line = matches!(update, Update::Edited { line: true, .. });
         let refresh_appearance =
             snapshot.mesh.is_some() && snapshot.group_splices.is_none() && !snapshot.placement_only;
         if let Some(mesh) = snapshot.mesh {
-            // The first segment, continuation, closure and in-chain undo all
-            // use the same canvas. Do not refit it under the next pointer.
-            let drawing = native_edit && !replaced
-                && (line || matches!(self.pending_gesture, Some(Gesture::Line { .. })));
-            self.viewport.set_scene_update(mesh, snapshot.group_splices.as_deref(), drawing);
-            self.sync_view_geometry();
+            // A confirmed cut or deletion can change the bounds without
+            // leaving a pending tool gesture. Keep each pane where it was.
+            let keep_frame = self.is_native()
+                && matches!(
+                    update,
+                    Update::Context { .. } | Update::SceneShown | Update::GroupDisplay
+                )
+                || native_edit && !replaced;
+            self.viewport
+                .set_scene_update(mesh, snapshot.group_splices.as_deref(), keep_frame);
+            self.sync_view_geometry(keep_frame);
         }
-        if refresh_appearance {
+        if refresh_appearance && (!self.is_native() || replaced) {
             self.load_view_appearance(snapshot.appearance, snapshot.pane_appearance, replaced);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            self.load_native_watermarks(snapshot.native_watermarks);
+        }
+        if let Some((slot, style)) = snapshot.pane_style {
+            self.set_native_style(slot, style);
         }
         let appearance_changed = previous_display != self.viewport.display;
         let line_closed = !self.is_native() && line && snapshot.selected.is_some();
         if self.is_native()
-            && let Some(Gesture::Line { points, owner }) = &mut self.pending_gesture
+            && let Some(Gesture::Line { points, owner, .. }) = &mut self.pending_gesture
         {
             // An undo can shorten the chain, but it cannot assign a new owner.
             // Never infer identity from whatever happened to be selected before.
@@ -1264,12 +1804,92 @@ impl Workbench {
                 self.pending_gesture = Some(Gesture::Idle);
             }
         }
-        let changed_context = self.edit_path != snapshot.edit_path
+        let changed_context = snapshot.instance_counts.is_some() || self.edit_path != snapshot.edit_path
             || matches!(update, Update::Context { .. } | Update::OutlinerPicked);
         #[cfg(not(target_arch = "wasm32"))]
         self.plugin_snapshot(snapshot.edit_ids, replaced);
+        if self.is_native()
+            && (replaced
+                || changed_context
+                || native_edit && !matches!(self.pending_gesture, Some(Gesture::ScaleCommitted)))
+        {
+            // An inferred world pivot belongs to the revision that supplied it.
+            self.precise_scale = None;
+        }
+        if changed_context || native_edit {
+            self.group_click = None;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if replaced || changed_context || native_edit {
+            // Only a successful independent stamp leaves all sources intact.
+            if independent_paste
+                && matches!(&self.pending_gesture, Some(Gesture::CopyCommitted(a)) if a.frozen.is_none())
+                && !changed_context
+                && !replaced
+                && let Some(clip) = self.clip.as_mut()
+                && let Some(revision) = self.modeling.revision()
+            {
+                clip.revision = revision.to_owned();
+            } else if self.clip.as_ref().is_some_and(|c| {
+                c.frozen.as_ref().is_none_or(|g| {
+                    replaced
+                        && (!(g.independent() || g.component_selection())
+                            || !self.projects.inactive_session(&c.session))
+                })
+            }) {
+                self.clip = None;
+            }
+            if self.is_native() {
+                self.paste_pending = false;
+            }
+        }
         self.edit_path = snapshot.edit_path;
+        self.edit_instances = snapshot.edit_instances;
+        // A local edit invalidates its indices. Do not promote a selected
+        // vertex, edge or face to an object selection in the new revision.
+        // Display, layer activation and layer rename preserve occurrence indices.
+        // A changed clipping volume may remove the exact face under the cursor.
+        let aids = self.viewport.modeling_aids();
+        let retain_parts = snapshot.preserves_parts
+            && !replaced
+            && !changed_context
+            && old_aids.show_section_cuts == aids.show_section_cuts;
+        let moved_part = native_edit
+            && !retain_parts
+            && (self.local_selection() || snapshot.hid_elements)
+            && !(matches!(
+                update,
+                Update::Edited {
+                    select_result: true,
+                    ..
+                }
+            ) && snapshot
+                .selection
+                .iter()
+                .any(|id| !self.selected.contains(id)));
+        if native_edit && !retain_parts
+            || replaced
+            || changed_context
+            || matches!(
+                update,
+                Update::Selection | Update::OutlinerHistory | Update::Resynced
+            )
+        {
+            self.part_selection = None;
+            self.selected_guides.clear();
+        } else if snapshot.preserves_parts && !aids.show_guides {
+            self.selected_guides.clear();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if replaced || changed_context {
+            self.outliner_row = None;
+            self.outliner_anchor = None;
+        }
         if changed_context {
+            if !self.edit_path.is_empty() {
+                self.tree_order.reveal_scope(&self.outliner_groups, &self.objects);
+            }
+            self.array_seed = None;
             self.selected.clear();
             self.hidden_selection.clear();
             self.focused_object = None;
@@ -1278,7 +1898,13 @@ impl Workbench {
             let select_result = accept_selection
                 && matches!(update, Update::Edited { select_result: true, .. });
             let retained = self.selected.len() + self.hidden_selection.len();
-            let checks = retained + if select_result { snapshot.selection.len() } else { 0 };
+            let result_ids = &snapshot.selection;
+            #[cfg(not(target_arch = "wasm32"))]
+            let result_ids = match &self.pending_gesture {
+                Some(Gesture::CopyCommitted(seed)) if !seed.copies.is_empty() => &seed.copies,
+                _ => result_ids,
+            };
+            let checks = retained + if select_result { result_ids.len() } else { 0 };
             let exists = id_membership(
                 self.objects.iter().filter(|obj| obj.editable).map(|obj| &obj.id)
                     .chain(&self.editable_edges),
@@ -1304,9 +1930,17 @@ impl Workbench {
                 .focused_object
                 .take()
                 .filter(|id| self.objects.iter().any(|object| object.id == *id));
-            if select_result {
-                let selection: Vec<_> = snapshot
-                    .selection
+            #[cfg(not(target_arch = "wasm32"))]
+            let moved_part = moved_part || welded_copy
+                || matches!(&self.pending_gesture,
+                Some(Gesture::CopyCommitted(seed)) if seed.rebuild || seed.pasted && !independent_paste);
+            if moved_part {
+                self.selected.clear();
+                // Hidden IDs can become whole-object selections on reveal.
+                // Never carry an expired subelement through that route.
+                self.hidden_selection.clear();
+            } else if select_result {
+                let selection: Vec<_> = result_ids
                     .iter()
                     .filter(|id| exists(id))
                     .cloned()
@@ -1320,7 +1954,8 @@ impl Workbench {
         }
         match update {
             Update::SceneShown => {
-                if !self.viewport.locked
+                if !self.is_native()
+                    && !self.viewport.locked
                     && let Some(pose) = self
                         .views
                         .iter()
@@ -1329,10 +1964,11 @@ impl Workbench {
                 {
                     self.viewport.apply_pose(&pose);
                 }
-                if visibility_changed
-                    || cuts_changed
-                    || appearance_changed
-                    || snapshot.hidden_objects_changed
+                if !self.is_native()
+                    && (visibility_changed
+                        || cuts_changed
+                        || appearance_changed
+                        || snapshot.hidden_objects_changed)
                 {
                     self.mark_document_changed();
                 }
@@ -1345,6 +1981,9 @@ impl Workbench {
                 }
             }
             Update::Selection => {
+                if accept_selection && snapshot.instance_counts.is_some() {
+                    self.begin_selection_change();
+                }
                 self.set_tool(Tool::Select);
                 if accept_selection {
                     self.selected = snapshot.selection;
@@ -1373,6 +2012,7 @@ impl Workbench {
             | Update::Opened
             | Update::Edited { .. }
             | Update::Context { .. }
+            | Update::GroupDisplay
             | Update::Clipboard => {}
         }
         // Only an edit submitted by the gesture can advance its anchors.
@@ -1382,16 +2022,71 @@ impl Workbench {
         {
             self.set_tool(if self.gesture.linked() { Tool::Select } else { self.tool });
         }
+        let changed_axes = native_edit
+            && matches!(self.gesture, Gesture::ChangeAxes { .. })
+            && self.pending_gesture.is_some();
+        let segment = self.pending_segment.take();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(Gesture::ProfileCommitted(DrawnProfile::Motion { linked, .. }, _)) =
+            &self.pending_gesture
+            && (!snapshot.can_revise_motion || !accept_selection || !native_edit || changed_context)
+        {
+            self.pending_gesture = Some(if *linked {
+                Gesture::PickLinked
+            } else {
+                Gesture::Idle
+            });
+        }
         self.finish_gesture(line_closed);
-        self.invalidate_solid_pick();
+        #[cfg(not(target_arch = "wasm32"))]
+        if native_edit && !changed_context && !replaced && accept_selection
+            && let Some(seed) = &self.array_seed
+        {
+            if let Some(rows) = snapshot.copied_selection
+                && let Some(parts) = self.viewport.copied_parts(rows)
+            {
+                self.selected = parts.ids();
+                self.hidden_selection.clear();
+                self.focused_object = None;
+                self.part_selection = Some(parts);
+            }
+            if !seed.guide_copies.is_empty() {
+                self.selected_guides = self.viewport.select_guide_rows(|i| seed.guide_copies.contains(&i));
+            }
+        }
+        if line
+            && native_edit
+            && !changed_context
+            && !replaced
+            && self.tool == Tool::Line
+            && accept_selection
+            && let Some(segment) = segment
+            && (segment.closed || matches!(self.gesture, Gesture::Line { owner: Some(_), .. }))
+        {
+            self.last_drawing = self
+                .modeling
+                .revision()
+                .map(|r| (r.to_owned(), DrawnProfile::Segment(segment)));
+        }
+        if changed_axes {
+            self.set_tool(Tool::Select);
+        }
+        self.invalidate_solid_pick(native_edit || changed_context);
         if replaced {
             self.selected.clear();
             self.hidden_selection.clear();
             self.focused_object = None;
             self.search.clear();
+            self.outliner_filter = Default::default();
             self.layer_search.clear();
-            self.layer_focus = None;
+            self.layer_rows = Default::default();
             self.paint_material = None;
+            self.paint_default = false;
+            self.paint_edges = false;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.paint_sample = None;
+            }
             self.camera_open = false;
             self.set_tool(Tool::Select);
             self.viewport.set_view(View::Perspective);
@@ -1414,6 +2109,8 @@ impl Workbench {
     }
 
     fn apply_outliner_selection(&mut self, ids: Vec<String>) {
+        self.selected_guides.clear();
+        self.part_selection = None;
         self.set_tool(Tool::Select);
         self.selected.clear();
         self.hidden_selection.clear();
@@ -1440,16 +2137,82 @@ impl Workbench {
             self.clear_single_use_mode();
             self.plane = Default::default();
             self.viewport.axis_lock = None;
+            self.line_locks.release_held();
             self.value_point = None;
             // A revision change invalidates the local grip. Never silently
             // turn the next vertex or edge click into a placement drag.
-            self.gesture = if self.gesture.linked() && matches!(gesture, Gesture::Idle) {
+            self.gesture = if let Gesture::CopyCommitted(seed) = gesture {
+                self.array_seed = Some(seed);
+                Gesture::Idle
+            } else if let Gesture::ProfileCommitted(profile, sides) = gesture {
+                let (tool, setting) = match &profile {
+                    DrawnProfile::Pull(distance) => {
+                        self.last_pull = Some(*distance);
+                        (Tool::Extrude, None)
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    DrawnProfile::Scale(_) => (Tool::Scale, None),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    DrawnProfile::Motion { tool, .. } => (*tool, None),
+                    DrawnProfile::Segment(_) => (Tool::Line, None),
+                    DrawnProfile::Circle(_) => (Tool::Circle, Some(&mut self.circle_sides)),
+                    DrawnProfile::Polygon(_) => (Tool::Polygon, Some(&mut self.polygon_sides)),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    DrawnProfile::Fillet { .. } => (Tool::TwoPointArc, Some(&mut self.arc_segments)),
+                    DrawnProfile::TwoPointArc { .. } => {
+                        (Tool::TwoPointArc, Some(&mut self.arc_segments))
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    DrawnProfile::Rectangle(_) => (Tool::Rectangle, None),
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let linked = matches!(profile, DrawnProfile::Motion { linked: true, .. });
+                if self.tool == tool && (tool != Tool::Extrude || self.edit_instances.is_none()) {
+                    if let (Some(setting), Some(n)) = (setting, sides) {
+                        *setting = n;
+                    }
+                    self.last_drawing = self.modeling.revision().map(|r| (r.to_owned(), profile));
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if linked {
+                    self.gesture = Gesture::PickLinked;
+                    return;
+                }
+                Gesture::Idle
+            } else if matches!(gesture, Gesture::ScaleCommitted) {
+                Gesture::Idle
+            } else if self.gesture.linked() && matches!(gesture, Gesture::Idle) {
                 Gesture::PickLinked
             } else if line_closed { Gesture::Idle } else { gesture };
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.is_native() && self.tool == Tool::Line {
+                self.bind_continued_division();
+            }
         }
     }
 
     fn set_tool(&mut self, tool: Tool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        { self.rotating_from_move = false; }
+        // Keep the picked parts as tool input, but a tool activation ends
+        // the prior sequence of single, double and triple selection clicks.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(parts) = self.part_selection.as_mut().filter(|p| p.clicks != 0) {
+            std::sync::Arc::make_mut(parts).clicks = 0;
+        }
+        self.confirmed_value = None;
+        self.pending_value = None;
+        self.last_drawing = None;
+        self.pending_segment = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        if !matches!(
+            tool,
+            Tool::Move | Tool::Select | Tool::Orbit | Tool::Pan | Tool::Zoom | Tool::ZoomWindow
+        ) {
+            self.annotations.selected_labels.clear();
+            self.annotations.selected_dimensions.clear();
+        }
+        self.array_seed = None;
         #[cfg(not(target_arch = "wasm32"))]
         self.end_plugin_tool();
         #[cfg(not(target_arch = "wasm32"))]
@@ -1466,11 +2229,25 @@ impl Workbench {
         self.transform_preview = None;
         self.viewport.cancel_navigation();
         self.viewport.axis_lock = None;
+        self.line_inference = Default::default();
+        self.line_locks = Default::default();
         self.cancel_component_placement();
         self.cancel_solid_text_placement();
         self.cancel_annotation();
         #[cfg(not(target_arch = "wasm32"))]
         self.cancel_terrain_placement();
+        if !matches!(
+            tool,
+            Tool::Select
+                | Tool::Move
+                | Tool::Rotate
+                | Tool::Orbit
+                | Tool::Pan
+                | Tool::Zoom
+                | Tool::ZoomWindow
+        ) {
+            self.selected_guides.clear();
+        }
         self.tool = tool;
         self.plane = Default::default();
         self.bevel.reset_targets();
@@ -1483,7 +2260,7 @@ impl Workbench {
         self.gesture = Gesture::default();
         self.error = None;
         self.control_tap = Default::default();
-        self.alternate_mode = false;
+        self.alternate_mode = self.is_native() && tool == Tool::Protractor;
         self.scale_uniform = false;
         self.shift_down = false;
         self.value_text.clear();
@@ -1491,8 +2268,15 @@ impl Workbench {
         self.value_focus = false;
         self.value_point = None;
         self.paste_pending = false;
+        if tool == Tool::Move {
+            self.start_selected_move();
+        }
         if tool == Tool::Tape {
-            self.tape_mode = TapeMode::default();
+            self.tape_mode = if self.is_native() {
+                TapeMode::Distance
+            } else {
+                TapeMode::default()
+            };
         }
         if tool == Tool::Paint {
             self.inspector_open = Some(true);
@@ -1500,7 +2284,88 @@ impl Workbench {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn native_scope(&mut self, ctx: &Context, to: Vec<String>) {
+        if self.busy {
+            return;
+        }
+        let (Some(session), Some(base)) = (self.session.clone(), self.modeling.revision()) else {
+            return;
+        };
+        let from = self.python_console.edit_ids.clone();
+        self.native_snapshot(
+            ctx,
+            crate::native::Job::ChangeScope {
+                session,
+                base: base.to_owned(),
+                from,
+                to,
+            },
+            Update::Context { save: None },
+        );
+    }
+
+    fn axes_target(&self) -> Option<(&str, Option<usize>)> {
+        let [id] = self.selected.as_slice() else {
+            return None;
+        };
+        if !self.edit_path.is_empty()
+            || self.local_selection()
+            || !self.hidden_selection.is_empty()
+            || !self.selected_guides.is_empty()
+            || !self.can_enter_native(id)
+        {
+            return None;
+        }
+        let target = self.outliner_groups.iter().find(|g| &g.id == id)?;
+        if !target.component {
+            return Some((id, None));
+        }
+        let definition = target.definition?;
+        let mut count = 0;
+        for peer in self
+            .outliner_groups
+            .iter()
+            .filter(|g| g.definition == Some(definition))
+        {
+            if peer.parent.is_some() || peer.hidden || peer.locked {
+                return None;
+            }
+            count += 1;
+        }
+        Some((id, Some(count)))
+    }
+
+    fn can_enter_native(&self, id: &str) -> bool {
+        self.objects
+            .iter()
+            .any(|o| o.id == id && o.editable && !o.hidden && !o.locked)
+            && (self
+                .outliner_groups
+                .iter()
+                .any(|g| g.parent.as_deref() == Some(id))
+                || self.edit_instances.is_none()
+                    && self
+                        .outliner_groups
+                        .iter()
+                        .any(|g| g.id == id && g.component))
+    }
+
     fn edit_group(&mut self, ctx: &Context, entering: Option<String>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            let mut path = self.python_console.edit_ids.clone();
+            if let Some(id) = entering {
+                if !self.can_enter_native(&id) {
+                    return;
+                }
+                path.push(id);
+            } else if path.pop().is_none() {
+                return;
+            }
+            self.native_scope(ctx, path);
+            return;
+        }
         let command = if let Some(id) = entering {
             json!({"op":"enter_group", "id":id})
         } else {
@@ -1510,10 +2375,10 @@ impl Workbench {
     }
 
     fn double_click_group(&mut self, ctx: &Context, id: Option<&str>) -> bool {
-        if self.is_native() {
+        let previous = self.group_click.take();
+        if self.is_native() && !id.is_some_and(|id| self.can_enter_native(id)) {
             return false;
         }
-        let previous = self.group_click.take();
         let Some(id) = id.filter(|id| {
             self.objects
                 .iter()
@@ -1542,7 +2407,33 @@ impl Workbench {
         }
     }
 
+    fn local_selection(&self) -> bool {
+        self.part_selection.as_ref().is_some_and(|p| p.partial())
+            || matches!(
+                self.gesture,
+                Gesture::MoveLinked { .. }
+                    | Gesture::MoveBoundary { .. }
+                    | Gesture::MoveGuide { .. }
+            )
+    }
+
     fn begin_selection_change(&mut self) {
+        if matches!(self.tool, Tool::Scale | Tool::Move | Tool::Rotate) {
+            self.last_drawing = None;
+        }
+        self.annotations.selected_plane = None;
+        self.annotations.plane_row = None;
+        self.command_notice = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.annotations.selected_labels.clear();
+            self.annotations.selected_dimensions.clear();
+            self.outliner_row = None;
+            self.outliner_anchor = None;
+        }
+        self.selected_guides.clear();
+        self.array_seed = None;
+        self.part_selection = None;
         self.cancel_native_line();
         if self.busy {
             self.selected_while_busy = true;
@@ -1550,6 +2441,37 @@ impl Workbench {
             self.cancel_transform();
         }
         self.focused_object = None;
+    }
+
+    fn hidden_part_hint(&self) -> &'static str {
+        self.t(
+            "Select hidden objects separately from loose geometry.",
+            "请将隐藏对象与局部几何分开选择。",
+        )
+    }
+
+    // The viewport has already applied the modifier to the visible hits.
+    // Hidden rows only exist in the tree and must survive an additive pick.
+    fn replace_visible_parts(
+        &mut self,
+        parts: Option<std::sync::Arc<crate::viewport::PartSelection>>,
+        modifying: bool,
+    ) -> bool {
+        if modifying
+            && !self.hidden_selection.is_empty()
+            && parts.as_ref().is_some_and(|p| p.partial())
+        {
+            self.error = Some(self.hidden_part_hint().into());
+            return false;
+        }
+        self.begin_selection_change();
+        if !modifying {
+            self.hidden_selection.clear();
+        }
+        self.selected = parts.as_ref().map(|p| p.ids()).unwrap_or_default();
+        self.part_selection = parts.filter(|p| p.partial() || !p.parts().any(|row| row.closed()));
+        self.error = None;
+        true
     }
 
     fn select(&mut self, ids: impl IntoIterator<Item = String>, modifiers: egui::Modifiers) {
@@ -2025,13 +2947,33 @@ impl Workbench {
             .frame(chrome::strip().inner_margin(egui::Margin::symmetric(18, 0)))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    let value = self.value_label();
+                    let field = self.value_label();
+                    let active = field.is_some();
+                    let value = if self.value_text.is_empty() && !self.busy {
+                        self.confirmed_value.clone().or(field)
+                    } else {
+                        field
+                    };
+                    #[cfg(feature = "qa-benchmark")]
+                    ctx.data_mut(|d| {
+                        let shown = if self.confirmed_value.is_some()
+                            && self.value_text.is_empty()
+                            && !self.busy
+                        {
+                            value.as_ref().map(|v| v.1.clone()).unwrap_or_default()
+                        } else {
+                            String::new()
+                        };
+                        d.insert_temp(egui::Id::new("qa-confirmed-value"), shown);
+                    });
+                    let tape_control = self.tool == Tool::Tape && !active;
                     let controls_width = if let Some((label, _)) = &value {
                         ui.painter()
                             .layout_no_wrap((*label).to_owned(), FontId::proportional(16.0), MUTED)
                             .size()
                             .x
                             + 199.0
+                            + if tape_control { 152. } else { 0. }
                             + 3.0 * ui.spacing().item_spacing.x
                     } else if self.tool == Tool::Tape {
                         152.0
@@ -2044,6 +2986,10 @@ impl Workbench {
                         status.to_owned()
                     } else if self.busy {
                         self.t("Working…", "正在处理…").to_owned()
+                    } else if let Some((until, message)) = &self.command_notice
+                        && ctx.input(|i| i.time) < *until
+                    {
+                        message.clone()
                     } else if self.session.is_none() {
                         #[cfg(not(target_arch = "wasm32"))]
                         let started = self.projects.started();
@@ -2062,8 +3008,38 @@ impl Workbench {
                         if self.north.active {
                             self.north_hint()
                         } else {
-                            self.tool_hint(chrome::narrow_workspace(ctx.content_rect().width()))
+                            let mut hint = self
+                                .tool_hint(chrome::narrow_workspace(ctx.content_rect().width()));
+                            if self.is_native()
+                                && self.tool == Tool::Select
+                                && matches!(self.gesture, Gesture::Idle)
+                                && !self.paste_pending
+                                && self.enabled(Action::RepeatLast, ctx)
+                                && let Some(title) = self.repeat_label()
+                            {
+                                let keys = self.shortcuts.label(Action::RepeatLast, ctx);
+                                hint.push_str(&format!("  |  {title}"));
+                                if !keys.is_empty() {
+                                    hint.push_str(&format!("  {keys}"));
+                                }
+                            }
+                            hint
                         }
+                    };
+                    let hint = if let Some(n) = self.edit_instances {
+                        if self.chinese {
+                            format!("编辑组件 · {n} 个实例  |  {hint}")
+                        } else {
+                            format!("Editing component · {n} instances  |  {hint}")
+                        }
+                    } else if self.is_native() && !self.edit_path.is_empty() {
+                        format!(
+                            "{} · {}  |  {hint}",
+                            self.t("Editing group", "组内编辑"),
+                            self.edit_path.last().unwrap()
+                        )
+                    } else {
+                        hint
                     };
                     let (text, color) = self
                         .error
@@ -2083,10 +3059,17 @@ impl Workbench {
                             .on_hover_text(text)
                         },
                     );
-                    if self.tool == Tool::Tape {
+                    if let Some((label, placeholder)) = value {
+                        if active {
+                            self.value_control(ui, label, &placeholder);
+                        } else {
+                            ui.label(RichText::new(label).size(16.).color(MUTED));
+                            ui.add_sized([185., 34.], egui::Label::new(&placeholder).truncate())
+                                .on_hover_text(placeholder);
+                        }
+                    }
+                    if tape_control {
                         self.tape_mode_control(ui);
-                    } else if let Some((label, placeholder)) = value {
-                        self.value_control(ui, label, &placeholder);
                     }
                 });
             });
@@ -2107,10 +3090,11 @@ impl Workbench {
                 chrome::tool_rail(
                     ui,
                     "workbench-tools",
-                    Tool::RAIL.len(),
+                    self.rail_tools.len(),
                     self.chinese,
                     |ui| {
-                        for tool in Tool::RAIL {
+                        for slot in 0..self.rail_tools.len() {
+                            let tool = self.rail_tools[slot];
                             let label = tool.label(self.chinese);
                             let response = ui.add_enabled(
                                 self.enabled(Action::Tool(tool), ctx),
@@ -2150,7 +3134,7 @@ impl Workbench {
         self.imports.navigation.chinese = self.chinese;
         self.sheets.invalidate_preview();
         self.viewport.set_chinese(self.chinese);
-        self.sync_view_geometry();
+        self.sync_view_geometry(false);
     }
 
     fn icon_button(&self, ui: &mut Ui, icon: &str, label: &str, enabled: bool) -> egui::Response {
@@ -2206,8 +3190,36 @@ impl Workbench {
                     }
                     self.tools_menu(ui, cell);
                     self.view_layout_button(ui, cell);
+                    self.section_box_switch(ui, ctx, cell);
                 });
             });
+    }
+
+    fn section_box_switch(&mut self, ui: &mut Ui, ctx: &Context, cell: f32) {
+        let action = Action::ToggleSectionBox;
+        if !action.visible(self) || ui.available_width() < cell {
+            return;
+        }
+        let on = self.active_section_box().is_some();
+        let enabled = self.enabled(action, ctx);
+        let label = action.label(self);
+        let button = self
+            .icons
+            .image("section_box_cut", 36.)
+            .map_or_else(|| egui::Button::new(label), egui::Button::image);
+        let response = ui
+            .add_enabled_ui(enabled, |ui| {
+                ui.add_sized([cell, 46.], button.frame_when_inactive(on).selected(on))
+            })
+            .inner;
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, on, label)
+        });
+        #[cfg(feature = "qa-benchmark")]
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-box-switch"), response.rect.center()));
+        if response.on_hover_text(label).clicked() {
+            self.run(ctx, action);
+        }
     }
 
     fn common_commands(&mut self, ui: &mut Ui, ctx: &Context) -> f32 {
@@ -2466,16 +3478,46 @@ impl Workbench {
     }
 
     fn keyboard(&mut self, ctx: &Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.begin_outliner_input(ctx);
+        self.tape_hover_requested = false;
         let control_press = crate::CONTROL_PRESS.replace(false);
+        let alt_press = crate::ALT_PRESS.replace(false);
+        let mut alt_tap = std::mem::take(&mut self.alt_tap);
+        self.alt_tap.consume_hold(ctx.input(|i| i.modifiers.alt));
+        let drawing_line = self.is_native()
+            && self.tool == Tool::Line
+            && matches!(self.gesture, Gesture::Line { .. } | Gesture::Inset { .. });
+        let starting_line =
+            self.is_native() && self.tool == Tool::Line && matches!(self.gesture, Gesture::Idle);
+        let moving = self.is_native() && self.tool == Tool::Move && self.gesture.moving_freely();
+        if !drawing_line && !moving {
+            self.line_inference = Default::default();
+            if !starting_line || !self.line_locks.has_start_reference() {
+                self.line_locks.release();
+            }
+        }
+        // A modal, text editor or lost focus consumes the held key. Restore
+        // the previous inference only when this frame still accepts line input.
+        let mut locks = self.line_locks;
+        let shift = ctx.input(|i| i.modifiers.shift);
+        self.line_locks.begin_frame(shift, false);
         if ctx.input(|i| i.viewport().close_requested()) && !self.closing {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if self.confirm.is_none() {
                 self.request_document_action(ctx, DocumentAction::Close);
             }
         }
-        let editing_text = ctx
-            .memory(|memory| memory.focused())
-            .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
+        if self.annotation_modal()
+            || self.solid_text_modal()
+            || (self.is_native() && self.preview_active())
+        {
+            return;
+        }
+        let editing_text = drafting::cancelling_field(ctx)
+            || ctx
+                .memory(|memory| memory.focused())
+                .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some());
         #[cfg(not(target_arch = "wasm32"))]
         if self.plugin_keyboard(ctx, editing_text) {
             return;
@@ -2518,14 +3560,67 @@ impl Workbench {
                 return;
             }
         }
+        if self.tool == Tool::Zoom && !self.value_text.is_empty() && self.confirm.is_none()
+            && !self.busy && !egui::Popup::is_any_open(ctx)
+            && (!editing_text || ctx.memory(|m| m.has_focus(Self::value_field_id())))
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+        {
+            self.cancel_lens_input();
+            ctx.memory_mut(|m| m.surrender_focus(Self::value_field_id()));
+            return;
+        }
         if editing_text || self.confirm.is_some() || self.busy {
-            self.control_tap.consume_hold(ctx.input(|i| i.modifiers.ctrl));
+            // The status length field is part of this same gesture. It may
+            // keep an existing Shift constraint, never acquire one while typing.
+            if (drawing_line || moving)
+                && shift
+                && editing_text
+                && !self.busy
+                && self.confirm.is_none()
+                && locks.direction().is_some()
+                && ctx.input(|i| i.focused)
+                && ctx.memory(|m| m.has_focus(Self::value_field_id()))
+            {
+                locks.begin_frame(true, true);
+                self.line_locks = locks;
+            }
+            self.control_tap
+                .consume_hold(ctx.input(|i| i.modifiers.ctrl));
             return;
         }
         let popup_open = egui::Popup::is_any_open(ctx);
         #[cfg(not(target_arch = "wasm32"))]
+        if !popup_open
+            && (self.plane_row_key(ctx) || self.layer_row_key(ctx) || self.outliner_row_key(ctx))
+        {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if !popup_open && self.tracing_path() && self.trace_keyboard(ctx) {
             return;
+        }
+        if !popup_open && (drawing_line || starting_line || moving) && ctx.input(|i| i.focused) {
+            if (drawing_line || moving)
+                && ctx.input(|i| alt_tap.single_release(alt_press, i.modifiers, &i.events, true))
+            {
+                self.line_inference =
+                    if moving && self.line_inference == crate::viewport::LineInference::Off {
+                        crate::viewport::LineInference::All
+                    } else {
+                        self.line_inference.next()
+                    };
+            }
+            self.alt_tap = alt_tap;
+            locks.begin_frame(
+                shift,
+                self.viewport.axis_lock.is_none()
+                    // Ctrl requests a face cut at the constrained first point.
+                    && ctx.input(|i| !i.modifiers.alt && (starting_line || moving || !i.modifiers.ctrl) && !i.modifiers.mac_cmd),
+            );
+            self.line_locks = locks;
+        }
+        if !popup_open {
+            self.annotation_axis_keys(ctx);
         }
         let os = ctx.os();
         let action = ctx.input_mut(|input| {
@@ -2545,13 +3640,40 @@ impl Workbench {
                 } else {
                     self.control_tap.press_changed(control_press, input.modifiers, &input.events)
                 };
-                if toggled && !self.gesture.linked() {
+                let can_copy = self.is_native()
+                    && match &self.gesture {
+                        Gesture::MoveLinked { grip, .. } => self
+                            .part_selection
+                            .as_ref()
+                            .map_or(grip.kind != "vertex", |p| {
+                                p.parts().all(|p| p.closed() || p.has_geometry() && p.vertices.is_empty())
+                            }),
+                        Gesture::MoveBoundary { .. } => self.part_selection.is_some(),
+                        _ => false,
+                    };
+                if toggled && self.gesture.section_motion().is_none()
+                    && (can_copy
+                        || !self.gesture.linked()
+                            && !matches!(self.gesture, Gesture::MoveBoundary { .. }))
+                {
                     if self.tool == Tool::Tape {
                         self.change_tape_mode();
+                        self.tape_hover_requested =
+                            self.is_native() && self.tape_mode == TapeMode::Lines;
                     } else if self.tool == Tool::Bevel {
                         self.bevel.step_measure();
                     } else {
                         self.alternate_mode = !self.alternate_mode;
+                        self.confirmed_value = None;
+                        if matches!(
+                            self.tool,
+                            Tool::Circle | Tool::Rectangle | Tool::Line | Tool::Extrude | Tool::Move | Tool::Rotate
+                        ) {
+                            self.last_drawing = None;
+                        }
+                        if can_copy && self.part_selection.is_some() {
+                            self.start_selected_move();
+                        }
                     }
                 }
             } else {
@@ -2583,6 +3705,16 @@ impl Workbench {
                     else {
                         return true;
                     };
+                    if *key == Key::ArrowDown && drawing_line && self.viewport.axis_lock.is_none() {
+                        if !repeat
+                            && let Gesture::Line { points, .. } | Gesture::Inset { points, .. } =
+                                &self.gesture
+                            && let Some(start) = points.last()
+                        {
+                            self.line_locks.down(start.normal);
+                        }
+                        return false;
+                    }
                     let axis = match key {
                         Key::ArrowRight => ModelAxis::X,
                         Key::ArrowLeft => ModelAxis::Y,
@@ -2590,6 +3722,7 @@ impl Workbench {
                         _ => return true,
                     };
                     if !repeat {
+                        self.line_locks.release();
                         self.viewport.axis_lock =
                             (self.viewport.axis_lock != Some(axis)).then_some(axis);
                     }
@@ -2606,13 +3739,16 @@ impl Workbench {
                 }
                 self.shift_down = input.modifiers.shift;
             }
+            // Leave Escape for egui to close its popup. Consuming it here
+            // leaves an invisible click target over the next viewport pick.
+            if popup_open && input.key_pressed(Key::Escape) {
+                return None;
+            }
             if input.consume_key(egui::Modifiers::NONE, Key::Escape) {
                 if self.cancel_divider_drag() {
                     return None;
                 }
-                if popup_open {
-                    return None;
-                }
+                self.confirmed_value = None;
                 if self.cancel_precise_scale() {
                     return None;
                 }
@@ -2661,7 +3797,7 @@ impl Workbench {
                 {
                     return None;
                 }
-                if self.cancel_component_placement() {
+                if self.cancel_component_placement() || self.is_native() && self.cancel_component_replacement() {
                     return None;
                 }
                 if self.cancel_solid_text_placement() {
@@ -2669,6 +3805,15 @@ impl Workbench {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.close_blender_preview() {
+                    return None;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if (!self.annotations.selected_labels.is_empty()
+                    || !self.annotations.selected_dimensions.is_empty())
+                    && self.tool == Tool::Move
+                {
+                    self.viewport.cancel_model_press();
+                    self.set_tool(Tool::Select);
                     return None;
                 }
                 if self.cancel_annotation() {
@@ -2692,6 +3837,17 @@ impl Workbench {
                     && !self.viewport.has_model_press() && !self.plane.locked()
                     && self.viewport.axis_lock.is_none()
                 {
+                    return None;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.rotating_from_move && self.tool == Tool::Rotate {
+                    self.viewport.cancel_model_press();
+                    self.set_tool(Tool::Move);
+                    return None;
+                }
+                if self.last_drawing.take().is_some() && matches!(self.gesture, Gesture::Idle | Gesture::PickLinked) {
+                    self.value_text.clear();
+                    self.error = None;
                     return None;
                 }
                 if self.tool.has_plane() {
@@ -2720,7 +3876,7 @@ impl Workbench {
                     self.value_text.clear();
                     return None;
                 }
-                if self.viewport.axis_lock.take().is_some() {
+                if self.line_locks.release() || self.viewport.axis_lock.take().is_some() {
                     return None;
                 }
                 if self.paste_pending {
@@ -2740,8 +3896,19 @@ impl Workbench {
                     if let egui::Event::Text(text) = event
                         && text.starts_with(|ch: char| {
                             ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.')
+                                || self.is_native() && ch == '='
+                                || self.tool == Tool::Zoom && ch == ','
+                                || self.is_native() && self.tool == Tool::Move
+                                    && matches!(ch, '[' | '<' | '［' | '＜')
+                                || self.array_seed.is_some() && matches!(ch, 'x'|'X'|'*'|'/'|'×')
                         })
                     {
+                        // A correction can arrive before the field has regained focus.
+                        if self.value_invalid {
+                            self.value_text.clear();
+                            self.value_invalid = false;
+                            self.error = None;
+                        }
                         self.value_text.push_str(text);
                         self.value_focus = true;
                         return false;
@@ -2749,10 +3916,29 @@ impl Workbench {
                     true
                 });
             }
-            let action = self.shortcuts.consume(input, os, |action| action != Action::Search)?;
+            let action = self.shortcuts.consume(input, os, |action| {
+                action != Action::Search && action.visible(self)
+            })?;
             // Keyboard handling precedes both the object tree and viewport
             // selection in this frame. Don't edit last frame's objects.
-            let effective = if action == Action::RepeatLast { self.last_repeatable } else { Some(action) };
+            let effective = if action == Action::RepeatLast {
+                self.last_repeatable
+            } else {
+                Some(action)
+            };
+            if self.is_native()
+                && (action == Action::RepeatLast
+                    || matches!(
+                        effective,
+                        Some(Action::Cut | Action::Copy | Action::Paste | Action::PasteInPlace)
+                    ))
+                && input
+                    .events
+                    .iter()
+                    .any(|e| matches!(e, egui::Event::PointerButton { .. }))
+            {
+                return None;
+            }
             if self.is_native()
                 && matches!(effective, Some(Action::MakeGroup | Action::Explode))
                 && input.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. }))
@@ -2787,7 +3973,15 @@ impl Workbench {
             return;
         }
         if let Some(action) = action {
+            let restart_guide = self.is_native()
+                && action == Action::Tool(Tool::Tape)
+                && self.tool == Tool::Tape
+                && self.tape_mode == TapeMode::Lines;
             self.run(ctx, action);
+            if restart_guide && self.tool == Tool::Tape {
+                self.tape_mode = TapeMode::Lines;
+                self.tape_hover_requested = true;
+            }
         }
     }
 
@@ -2801,7 +3995,8 @@ impl Workbench {
             || self.local_mcp_modal() || self.python_console_modal() || self.bim_delivery_modal() {
             return true;
         }
-        self.units_modal()
+        self.drafting.modal()
+            || self.units_modal()
             || self.materials_modal()
             || self.sheets_modal()
             || self.styles_modal()
@@ -2960,7 +4155,7 @@ impl eframe::App for Workbench {
         #[cfg(windows)]
         self.poll_ndof(ctx);
         self.poll_shortcuts(ctx);
-        self.poll_solid_check();
+        self.poll_solid_check(ctx);
         self.poll_texture_position();
         self.poll_reference_image();
         self.poll_join_segments();

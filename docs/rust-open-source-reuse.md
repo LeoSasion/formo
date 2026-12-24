@@ -2,7 +2,216 @@
 
 [迁移路线图](workbench-rust-migration.md) · [项目规则](../AGENTS.md) · [行为契约](../rust/RULES.md) · [已有计算入口](../benchmarks/results/workbench-rust-migration/kernel-map.md) · [关键调用与失败边界](rust-source-audit.md) · [实测证据](../benchmarks/results/reuse/README.md)
 
+## 场景序列与视频
+
+M217–218。复用 `camera_timeline::frames`、`saved_render`、`CaptureTarget`、`png`、`image` 的 JPEG 编码以及 `tempfile` 的无覆盖提交。已有 MKV 客户端依赖文档服务，旧 Qt 编码器依赖 Qt Multimedia。现有依赖没有 Matroska 写入器。开发版只实现单路、逐帧可独立解码的 [Motion JPEG](https://www.matroska.org/technical/codec_specs.html#v_mjpeg)，按 [RFC 9559](https://www.rfc-editor.org/rfc/rfc9559.html) 写已知长度段、时间戳、关键帧和索引。文件通常比帧间压缩视频大。无音轨，透明背景用 PNG 序列。独立解码工具仅在验证目录使用，不增加运行时依赖。
+
+## 局部旋转时联动相邻面
+
+M215–216。沿用 `geometry::Orientation`、`edit::fold`、`linked::sweep`、`sculta_core::Bvh4` 和原有控制边检查。整圈包围盒不能分辨共点邻面，直线插值可能漏掉圆弧中段的碰撞。对局部旋转保留半径向量、切向量和有向转角。以二阶导数模长上界乘区间时长平方的八分之一界定圆弧偏离端点弦的距离，包围盒和区间分离检查均计入。三角形每个角都要在整个运动中与对边保持净距。无法证明时拒绝，保留原算法的递归和总量限制。未引入依赖。
+
+## 移动顶点时折开相邻面
+
+M213。复用 `explicit::plane`、`explicit::validate`、`edit::divide`、`linked::sweep` 和原有引用记录。显示三角形没有原面后继关系，也不一定沿移动点和固定边展开。按旧版 `_strip_triangles` 的顺序先连接连续的移动段和固定段，不能形成有效覆盖时使用原面三角剖分。只在请求和文件精度下都需要折线时切分，再用实际子面验证连续位移、舍入、开口控制和闭壳朝向。未引入依赖。
+
+## 组编辑显示和坐标推断
+
+M80 复用 formo_core 的 Drawing、Focus 已解析的实例范围、原有边索引与可见性检查。组外可见边只在坐标输入中参与参考点推断。隐藏时保留原始拾取源槽位，避免正在移动的选中元素指向其他实例，不生成对应绘图和吸附候选。面淡化复用已有顶点标志的高 8 位，避开原始面编号，边沿用已有淡化通道。沿用工作台偏好控件、serde 和本机原子写入，无新增依赖。
+
+## 按图层着色
+
+[原生视口](../rust/formo_workbench/src/viewport_native.rs)沿用 core/layers.py 的 12 色表，按图层名 UTF-8 字节的 CRC32 取色。内核现有 Layer 没有自定义色字段。工作台直接复用依赖树已有的 crc32fast 1.5（MIT 或 Apache-2.0），仅在启用时每层计算一次，不更改材质或拓扑。
+
+## 独立连通片旋转
+
+[局部旋转](../rust/formo_core/src/model/topology/linked.rs)复用 Orientation、sculta_core 的 Aabb 与 Vec3、原始选区展开、面环和存储精度校验。平移的线性扫掠不能证明旋转弧的净距，按每个顶点整圈轨迹在三个坐标轴上的振幅包围运动区间。与静止几何的包围盒相交时保守拒绝，可能挡住实际可行的小角度。未新增依赖。
+
+## 贴图图片与投影
+
+[柔化边展开](../rust/formo_core/src/model/textures.rs)复用显式边界、邻面法向、sculta_core 向量和原生贴图校验。按切线、面内垂线与法向变换局部梯度，保持公共边两端的映射。已有投影只处理独立平面，不保留转角接缝。无需新增依赖。
+
+[原生定位](../rust/formo_workbench/src/native_texture_position.rs)复用既有图钉交互、glam 向量与 formo_api 的正交放置。局部 UV 梯度在原始面平面内求逆，面环和法向来自原生拾取源。既有仿射映射足以描述移动、旋转、缩放和错切。黄钉的透视变形需要投影分母，暂不写入仿射格式。本轮没有新增依赖。
+
+[旧版场景读取](../rust/formo_core/src/model/scenes/qt.rs)复用 serde 的严格字段校验、FM 镜头结构与 [JSON 等价校验](../rust/formo_core/src/jsondoc/proof.rs)。旧版场景没有稳定 ID，使用已有的 uuid v5 结合文档命名空间和原场景名生成。原始精度存于导入显示记录，渲染使用经核对的视口数值。无需第二份几何树或额外文件库。
+
+[场景时间线](../rust/formo_core/src/camera_timeline.rs)复用原 [Python 适配层](../rust/formo_core/src/camera.rs)的帧归属、余数取整、最短转向和对数距离插值。原生工作台与 Python 适配层共用采样逻辑。保留适配层对异常和非标准输入的处理。播放复用场景缩略图的只读绘制与现有视口，未引入动画库或视频编解码器。
+
+[水印导入](../rust/formo_workbench/src/appearance/watermark_native.rs)复用 image 0.25.10 的方向校正、解码限制和缩略图，启用 BMP、WebP（image-webp 0.2.5，MIT 或 Apache-2.0）。[内核](../rust/formo_core/src/model/watermarks.rs)复用 png 0.18.1 校验静态 RGBA8 数据和尺寸，复用 uuid v5 标记内容，相同键仍需比较实际数据。材质保存原始像素，水印沿用已有 GPU 合成器的 PNG 输入，保留独立透明通道。见[基础许可](../rust/THIRD_PARTY.txt)与[桌面补充](../rust/formo_workbench/THIRD_PARTY.txt)。
+
+[材质库](../rust/formo_workbench/src/materials.rs)直接调用桌面锁文件已有的 image 0.25.10，启用 PNG 与 JPEG 解码，限制输入字节、解码尺寸和分配量。image 使用 MIT 或 Apache-2.0，JPEG 路径的 zune-core 0.5.4 和 zune-jpeg 0.5.15 使用 MIT、Apache-2.0 或 Zlib，许可文本见[桌面声明](../rust/formo_workbench/THIRD_PARTY.txt)。保留原生 GPU 纹理管线和 Qt 扩展原有的[平面投影轴](../rust/formo_core/src/texture_axes.rs)。[内核](../rust/formo_core/src/model/textures.rs)只接收有尺寸约束的 RGBA8 像素，不访问图片路径。文件体积大于压缩源图，换取离线重开与解码结果一致。
+
+组内副本复用 [刚性放置](../rust/formo_core/src/model/geometry/orientation.rs)和[共边构建](../rust/formo_core/src/model/topology/join.rs)。按已有旋转和实际位移携带贴图梯度与偏移，逐个外环与孔环端点复验。跨平面涂装复用相同投影轴，从图块基向量恢复宽高和转角。无需引入图像重采样库。
+
+## 测量与纵断面
+
+项目定位复用 [datum.rs](../rust/formo_core/src/datum.rs) 的 WGS 84 椭球、固定分区投影及逆变换系数。原 Python 扩展和原生地形共用 [profile_stations.rs](../rust/formo_core/src/profile_stations.rs) 的里程插值。三角网使用既有地形构建和投影检查。当前支持有限范围的本地工程坐标和单行 UTF-8 点表，沿用 serde 共享不可变测量记录。未引入外部坐标库、地图服务或新的运行时依赖。
+
+## 三角网地形
+
+[地形内核](../rust/formo_core/src/model/terrain.rs)与旧 Python 接口共用 [Bowyer–Watson 三角剖分](../rust/formo_core/src/terrain_triangulation.rs)、余弦权重和水平剖切。现有剖切只生成显示线，无法在网格中留下分割和引用。[平台与投影](../rust/formo_core/src/model/topology/edit/imprint.rs)复用拓扑边拆分、面属性继承、点在多边形内判定和有序历史，在三角面内插入端点并切分相交边。直接重剖整个点集可能改变无关分割。这里保留原始边、逐段核对投影连通性，并在存储前后检查平面覆盖。
+
+网格起伏沿用三层余弦插值，使用有种子的本地数列，未追求 NumPy 逐样本一致。等高线建面沿用固定节点与红黑超松弛迭代，在原生网格上限内直接求解并检查收敛。没有新增依赖。
+
+## 立体文字
+
+Qt 的 QTextLayout 与 QPainterPath 依赖旧运行时。现有 ab_glyph 路径面向界面字形，不能直接提供整行字形簇和系统字体匹配。原生工作台用 [fontdb 0.23.0](https://github.com/RazrFalcon/fontdb)（MIT，启用 fs，关闭内存映射）读取系统和内置字体，用 [rustybuzz 0.20.1](https://github.com/harfbuzz/rustybuzz)（MIT）排版并通过其 ttf-parser 读取轮廓。沿用已锁定的 [kurbo 0.11.3](https://github.com/linebender/kurbo)（MIT 或 Apache-2.0）以 em 的 1/640 为容差折线化。字体查询与预览在后台运行。字体回退会分段，复杂混排、连字和可变字体不能保证逐字等同 Qt。
+
+[内核成形](../rust/formo_core/src/model/text3d.rs)复用 i_overlay 的非零填充、原始面环检查、拓扑校验值、刚性放置和文档事务。每字字腔与分离笔画共用一个网格，保留旧版侧壁相邻法线点积大于 0.85 时柔化的规则。字体依赖仅用于原生工作台。版本及许可证见[桌面锁文件](../rust/formo_workbench/Cargo.lock)与[许可清单](../rust/formo_workbench/THIRD_PARTY.txt)。
+
+## 引线文字
+
+原生 X 沿用 formo_core 拾取源、原始有向环的面积向量和放置精度检查。扣洞使用原面内环，避免渲染三角形或裁剪片段改变读数。文字命中和显示共用 egui 字形布局，拖动复用视口射线和平面求交。FM 保留旧版 text_labels。没有新增字体库或几何依赖。立体字排版与轮廓见上节。
+
+## 视口截面和剖切盒
+
+M149 沿用 trace_plan、i_overlay 和 earcut 的闭环、洞与显示三角形。参照旧版 core/hlr.py closing_tags，以简化前的截线长度累计归属，等长时取字典序首层。原 hatch.rs 是 PyO3 纸面线裁剪接口。视口继续在既有切面三角形内按整周期投影图案，避免按放大倍数生成大量线段。未新增依赖。
+M152 复用上述截面三角形、工作平面、按周期平移的纹理坐标和工作台长度解析。旧版 core/hatches.py 的标准规格、尺寸界限与水平和竖向灰缝可直接用于顺砖立面周期，无需新的几何或图案库。
+M153 复用 model/terrain.rs 的二维凸包和现有截面三角形，按 6974d902 的 core/hatches.py fit_band 在凸包边方向比较包围矩形面积。每个截面输入已限制在 512 条截线。竖向切面只需投影范围。着色继续复用已有交叉线和错缝图案，无新增库。
+M154 和 M155 复用已裁剪的截面、已有层样式与 GPU 顶点布局。双线间距由内核给出相对节距，视口在截面专用的空闲位量化两种间距。双线与砂浆采用单元内距离，沿用遮挡和选择规则。丁砖与侧砌复用同一墙厚算法，方向映射供核心与编辑器共用。未新增依赖。
+
+M156 和 M157 沿用截面区域定向与图层事务。原来的单一砖长周期不能表示非模数砖的丁缝，改用独立的丁缝起点。复用截面顶点现有字段传排法、厚度、相位和节距比，不增加顶点步长。着色器按当前像素所在的砖皮求缝距，无需生成砖块或逐砖遍历。图案交替规则来自旧版 core/hatches.py，未新增依赖。
+
+M140 复用 [SectionVolume](../rust/formo_core/src/model/document/section_view.rs) 的截面轮廓、已有裁剪及工作平面正交基。旧版 core/section.py 逐段求交会重复处理洞边界。原生版沿用已验证的填充三角形，通过现有顶点 UV 插值到 [viewport.wgsl](../rust/formo_workbench/src/viewport.wgsl)。按间距投影到两个正交方向，先减整数周期再转单精度。沿用已有模型裁剪和容量上限，无额外线段或依赖。
+
+
+M138 复用 [剖切盒框](../rust/formo_workbench/src/viewport_boxes.rs)、Frame 的视线、Ray 的 axis_distance 和原始端点吸附。Bounds 的布尔射线查询无法给出命中的盒面。沿用 core/section.py 中 box_face_hit 的六面求交，限制在相机射线范围内。双向箭头拾取与绘制共用屏幕投影。临时裁剪复用 with_section_drawing、SectionEdit::Face 和已有显示容量约束，鼠标与预览在 10 毫米限位处使用同一存储坐标。未新增依赖。
+
+M137 在 [cuts](../rust/formo_core/src/model/cuts.rs) 中复用 Orientation、pivoted 和 precise_point。原有 Offset 只改变法向位置。平移和旋转沿用原剖面记录、场景引用和显示容量校验。临时显示复用 checked_view，复用 frame.project_segment 的近远裁剪和透视拾取插值。侧视退化成线时，逐段绘制避免闭合线的接头越界。未新增依赖。
+
+[截取显示三角形与线段](../rust/formo_core/src/section_clip.rs)从 hlr_section.rs 提取，Qt 的数组桥与原生工作台共用。原拓扑 section 查询提供有向截线和引用，不提供截后显示三角形。新[显示投影](../rust/formo_core/src/model/document/section_view.rs)按实例保留原面和边序号，取每个平面与未裁剪表面的交线，复用 contours::trace_plan、i_overlay 的奇偶填充和既有 earcut，最后用其余平面裁剪填充。开放、分叉或超出 512 交段的单面只显示截线。未增加依赖。
+
+## 棱边与顶点倒角
+
+[原有补片接口](../rust/formo_core/src/fillet.rs)依赖 PyO3 与 Qt 数值回调。已把不依赖坐标类型的[三角网格连接](../rust/formo_core/src/bevel_grid.rs)提取出来供两端共享。独立版[倒角](../rust/formo_core/src/model/topology/edit/bevel.rs)根据原始 SurfaceGraph 计算切点、截面和相邻边，复用有限线段和面环接触、显式网格、拓扑历史、linked 的 BVH4 与精度检查。预设数据和曲线分段依据 core/bevel_profiles.py。三角布尔不能直接保留原面、缩短边与尺寸关系，没有新增依赖。
+
+## 路径跟随
+
+旧 [sweep.rs](../rust/formo_core/src/sweep.rs) 依赖 PyO3 和 Qt 单精度回调，输出预览多边形，不能直接保存原始边、双面涂装和尺寸引用。独立版[路径解析](../rust/formo_core/src/model/document/follow_path.rs)用 PickSource 的原始边序和摆放，[跟随编辑](../rust/formo_core/src/model/topology/edit/follow.rs)沿用转角平分面，复用原始环、精度校验、SurfaceGraph、linked 的 BVH4 接触检查和拓扑历史。按同一组角点核对投影和落盘位置。没有新增依赖。
+
+M135。沿用原路径斜接、环朝向和柔化规则构造分区壳体。单壳验证不能证明与未动面的间隙，所以在按原顶点接回的网格上用 linked::validate_shell 再检查一次。原始控制点或存储坐标不匹配就拒绝。未添加依赖。
+M134。对共面分区的垂直单段扫掠，先检查路径起点、法向和所有邻面。约束通过后直接复用 SurfaceGraph、pull::prepare、pull::apply 与原控制点复核。斜接、折面或轴向不明时不套用这个等价关系。无新增依赖。
+M133。路径弦与截面在非顶点相交需要在扫掠前保留真实切分。沿用 SnapLine::plane_crossing、Projection、split_at、精度检查和 TurnCircle，按原始有向弦接回两条临时尾边。新增部分只处理已知同心等半径垂直截面的交点归属、角度选择和引用关系，不引入通用布尔库。
+M132。带编辑历史的圆面不能直接换成紧凑棱柱，原弧链也不允许首尾相同。复用 ArcPull 与共享扫掠校验，按原始有向圆周绑定底面和新面，复用 regular_profile 的棱柱核对所有存储顶点、端环、侧壁方向和柔化范围。只在已验证的圆柱上暂时取出工作副本的竖边标记，读回与提交均检查，开放弧规则保持。未新增依赖。
+M131。原区域解组能复用开放弧，缺少完整闭合圆的身份映射。沿用 reunite、径向生成、显式历史和属性校验，只有同坐标系、同径向参数、原始有向边序、属性兼容的圆面和圆线才复用静止端。未引入依赖。
+M130。径向轮廓只有带面的版本，普通有序弧不支持完整圆。沿用 subset、regular_profile、显式曲线身份与赤道的双向邻接校验，独立圆线的解析记录要求每条弦、端点、方向和标记与原定义一致。无需新增依赖。
+M129。开放曲线的有序链不能表示闭合圆，原径向定义不能直接携带四个分区。复用 regular_profile、Frame、精确端点键、显式网格、TurnCircle 和 M128 赤道邻接校验。只新增完整直径的分区与按原始边序重用两个圆周的映射。读回时重建两个圆周并重新核对截面、分区与球壳邻接。无新依赖。
+
+M128。原有平面合并不能证明圆面和旋转壳的完整共边。复用 SurfaceGraph、局部坐标变换、Radial、属性继承及既有尺寸迁移历史。补充圆面与闭合球壳的逐点和逐边检查，按同一规则复核文件读回，不增加依赖。
+
+M127。沿用 M126 的轴线和角度、Radial 的起始缝、Orientation 旋转、显式壳体校验及拓扑后继。对球体单独证明对称的两条半圆链，在旋转半周时复用已有顶点，不生成第二层壳。保存时将原圆来源与现有显式网格及历史放在同一扩展中，无需重建第二套曲面或引入依赖。
+
+M126。旧 Python 的 _revolution_rings 以轮廓近似识别圆，并直接裁去一侧。复用原生 Radial 的圆与多边形标记、Orientation 的刚性旋转、consume_edges 的后继映射和跟随工具的共边、精度、壳体及材质检查。[圆路径旋转](../rust/formo_core/src/model/topology/edit/follow/revolution.rs)逐段核对等角顺序、镜像和轴上顶点。无需新增依赖。
+
 ## 独立桌面保存与恢复
+
+M124 至 M125。平行推拉的侧壁验证无法证明路径折点或闭路上每段弧的对应关系。沿用原 follow 扫掠、SurfaceGraph 的有向环和对边查询、linked 壳体校验以及 FM 曲线表，补充逐弧段的对应、方向和相邻接缝检查。不增加依赖。
+M122 至 M123。原 filtered_roles 只能完整保留或去除整条弧，heal_curve 一次只能处理一对面。复用已有 SurfaceGraph、弧分区的有向环检查、双面属性检查与元素后继表，按实际使用关系验证连续区间并逐对合面。沿用原曲线编号分配及精确解组机制，不增加几何库、格式或脚本依赖。
+M120 至 M121。复用 StrokeSight、有限线段求交、SurfaceGraph、原有面分割和扫掠检查。原单面支承无法表示跨界弧，补充按交点拆分路径、核对完整共面邻接与复用高精度交点。普通 L 和数值输入复用已有边界拾取和分割请求。未增加依赖。
+M118 至 M119。继续使用 terrace 的原始邻接、分段立柱、扫掠和变高重排。单条直边的接触记录不能表达同一邻面共用多段弧。按闭环次序收集连续边段，复用整片支承证明，逐条安装侧壁，按现有 Relation 映射弧段，复用文档原曲线编号绑定。没有引入曲线拟合库或第二份网格实现。
+M116 至 M117。复用 connectivity/strip 的有向四边形侧壁、translation、pull/sweep 和原有角点与面环验证。对圆角仅靠包围盒会误拒仍有净距的方洞。沿原角平分线取角点和全部离散弧点在精确和存储坐标下的最远投影，只有整段或整面所有点都越过支承平面并留足 0.1 毫米间距时才排除该候选。保留通用倒角的原有规则和最终网格验证，无新依赖。
+M114 至 M115。复用 topology/join 的相交判定、edit::split_at 的有向拆边和面环更新、linked::validate_shell 的连续间距验证。普通拆边追加的新边无法直接表示连续弧段，在现有拆分映射上按源边重排，记录一对多后继及移位的原边，不新增几何依赖。
+M111 至 M112 复用 topology/join 的接触及切分检查、lineage 的有序边映射、层级遍历和原有 FM 编号器。原有编号随定义顺序变化，外部几何库不能确定文件身份。用标准库有序映射和共享切片记录曲线归属，只交换变化的行，无新依赖。
+M110 复用 topology/lineage 的独立成员句柄验证、现有圆角取样和裁切。普通组内没有新的圆角算法。原生保存复用 Projects::save 的完整文档写入和原有文件冲突检查。
+M108 至 M109 沿用已有接触检测、拓扑历史、弧线编号、单位解析和 placement_fits。按绑定支承或静止弧安排候选顺序，在同一层分两次线性遍历，保留层内顺序。原先按对象建立顺序选取保留对象可能造成弧编号丢失。无需新依赖。
+M107 在普通组内复用同一套显式弧链过滤、接触检查、精确解组、推拉和属性映射。原先仅从初始网格读取编号，无法表达已追加的阵列副本。现在逐份传入当前边表和压缩后的原始选区，不复制几何算法，不引入新依赖。
+M105 至 M106 复用 subset::filter、显式网格构建、拓扑指纹、边表压缩及 join 中的接触检查。原来的逐边合面无法处理同一对面共用多段弧时的中间自接触环，改为按两个有向外环的连续区间一次消除完整分界。新副本按实际边映射生成独立编号，解组按同向端点、完整段数和属性核对既有分界。保留现有图层、引用及撤销事务，不引入几何库或新的本地格式。
+
+M104 复用 SurfaceGraph 的 extension、side_walls 和既有局部推拉。普通有序弧链只校验单侧外圈或两个反向环，无法说明推拉后每个弧段的侧壁对应关系。新增检查沿四边形对边逐段匹配顶底弧编号、相对位置及边方向。沿用原扫掠、接触和存储精度检查，未引入新依赖。
+
+M103 复用 Mesh 的 u8 边标记和原有环邻接验证。旧版只保存两个曲线编号，无法连续裁四角。沿用 Rust 标准库 HashMap 和 Arc 保存稀疏输入编号和共享定义映射，按已占用区间避让，避免按最大输入编号分配内存。未增加依赖或曲线计算内核。
+
+M102 从已存弧链两端的真实邻接直边恢复旧角点。复用 formo_core 的 SnapLine::crossing、circular_end、tangent_path、整段可见性及有向分面，不新建推断求交器。局部坐标较大时，三点拟合可能无法识别 FM 中的小圆角。此时以存储端点的退距重建等角分段，按各坐标单精度舍入误差逐点比对，总误差限制为 0.05 毫米。只用于推断，不改变提交时的间距、材质、引用或相交验证。未新增依赖。
+
+M101 复用 SurfaceGraph、倒角 Plan 与 rebuild::finish、check_clearance、StrokeSight 和末次绘制修订。通用倒角的插值与顶点处理不足以保证任意夹角下两条直边同时相切，也不分配独立曲线编号。tangent_path 在同一局部平面按两边等距取点，以半角平分线确定圆心，并显式保留切点。预览采样、半径换算、保留短边和裁切共享这一实现。已有内核承担精度、拓扑、归属和历史检查，未新增依赖。
+
+M100 沿用现有 StrokeSight、有限线段与面求交、split_at、split_face 和 FM 拓扑变更链。直线分面按直弦划分洞的归属，不适用于跨越直弦两侧的弧。改用包含全部弧段的子环核对洞边，检查两个环的方向和有向共边。沿用原来的材质、UV 和尺寸更新，无新依赖。
+
+M99 复用 formo_core 的 linework、explicit、topology/join、linked/sweep、两槽曲线编号、FM 读回和拓扑变更记录。原 tag_stroke 只适用于独立有序路径。混合线框补充有向区间和各中间顶点度数检查，保留直线、弧段顺序和端点身份。超过两个独立路径或会改动其他曲线编号时拒绝。没有引入新依赖。
+
+M98 对照 formo_core 的 PickSource、WireMesh::stroke_segments、curve_tag.rs 和 sculta_core::math::Vec3。曲线标记可以来自自由线，不能直接当成圆。新增只读 arc_hint，在原始有序开曲线上用首、中、末点确定候选圆，复核每个采样点的平面、半径和转向。共顶点按同一实例内的原始边匹配。视口复用拾取索引、裁切、深度和 ArcChord。无新依赖，不放宽合并条件。
+
+M97 对照 formo_core 的 geometry/stroke.rs、DrawCurve 和 document/redraw.rs。已有操作接受有序点，能核对文件精度与原曲线端点。输入半径和弦长需要保留方向与半圆边界，工作台复用原三点采样算法，改用双精度，按半弦长与半径的平方差有理化计算小弧弓高。半圆提示复用视口投影和遮挡检查。未新增内核曲线类型或依赖。
+
+M166 的显式取景由活动窗格读取一次原选区，复用每个可见窗格的 fit_bounds 与 fit。M167 复用 M156–M157 的切面方向、整周期重定位和层填充着色。旧版透空花砌每个顺砖模数带半模数开孔，现有丁顺砖函数只能画砖缝。复用三种剩余排法编号传入平面、竖剖和宽面，按孔内相对坐标补交叉线。无需增加模型实体、顶点属性或依赖。
+M168 复用墙带识别、现实尺寸、错缝立面、灰缝覆盖及旧版 core/hatches.py 的孔位规则。普通顺砖会按标称宽度排多列，不能表达横跨墙厚的单块。仅在拟合墙带时借用剖面已有的列数高位和长宽比通道传入类型、墙厚及模数，墙厚显示精度 0.025 mm。加气孔采用墙带起点为原点的连续坐标和 28 mm 点阵。每个像素最多检查最近四个格，缩远后省略小孔。沿用原顶点布局，不引入依赖或可拾取几何。
+M169 沿用顺砖排法和原有墙厚、砖缝、拾取隔离。旧版三种砖的孔数取决于规格和切向。cuts.rs 复用砖尺寸校验，按原规则取整。剖面顶点复用既有通道传递孔数与灰缝比例，着色器对单格求轮廓，不按模型大小生成线段。双线砂浆裁掉超出砖体的孔线。无新依赖。
+M170 复用 SurfaceGraph 的有向入射、Orientation 的精确坐标轴、validate_shell 的面线净距、Guard 的存储检查和 carry_positions 的正反面贴图验证。完整圆周包围盒无法验证与静止侧共边的转动。对共面或垂直的两个半平面，轴向距离 z、到轴距离 r 和 s 的两点间距平方为 z²+r²+s²−2rs cos θ。在 90° 或 180° 起始的至多四分之一转内，最小值在端点。两侧自身刚性不变，故对同一网格验证原图、请求终态及舍入至存储点的扫掠。仅在共边入射及坐标运算可验证时适用，不增加依赖。
+M171 延续上述间距公式。以每一侧距离轴最远的点确定参考方向，计算所有点的最大角偏差，覆盖存储误差及凸包内的边、面和洞环。保留转角符号且终点不取模。排除同向后，点对距离在途中只能出现极大值，最小值在两端。仍需验证原图、精确终态及舍入扫掠。保持原有轴向和入射限制，无新增依赖。
+M190–191。复用已有 FM 图层键、共享定义、稀疏边面属性、场景、文件大小检查与单文档历史。重命名在目标键为空的前提下做可逆替换。活动图层使用现有 ActivateLayer 和 glyphs.json 的两种铅笔。未新增依赖。
+
+M187 核对 Rust 现有排序入口与 Qt 的 natural_key。未发现同时支持状态分组、固定首行、连续数字和原序同值的现成图层排序入口。使用标准库稳定排序和缓存键，ASCII 连续数字先比去前导零后的长度再比较数字，避免转整数溢出。非数字按 Unicode 小写比较，未完整复现 Python casefold 及非 ASCII 数字。只排序面板索引，沿用本地设置写入器。无新增依赖。
+
+M186 用既有 SetLayerState 和文档事务提交图层隔离。工作台在当前项目记住开始时的显隐与最近 512 个相关历史状态编号，不复制几何或另建撤销栈。沿用图层列表的眼睛、锁和右键菜单。
+
+M185 沿用图层状态、资源权限与批量命令。选择范围来自面板显示顺序，沿用现有行控件和工作台事件。色块只提供修改通道的字节值，内核从原图层取未改通道，避免界面取整影响文件。无新增依赖。
+
+M184 复用模型资源变更、图层差异和删除授权。引用名称按文档顺序核对，撤销时同一事务恢复定义和图层，不新增文件接口或依赖。
+
+M183 将原生立体文字的字形轮廓提取为共享入口，沿用 rustybuzz、kurbo、内置西文与中文字体。视口按原边相位重复轮廓，利用现有可见性查询处理遮挡，避免添加可拾取几何、扫描系统字体或新增依赖。LIN 继续沿用项目解析器，支持单个文字间隙，无法保留的旋转和外部形状显式跳过。
+
+M182 复用现有颜色编辑器、图层可写性检查与 ModelEdge 的边线颜色通道。沿用 Qt 的内置线色表与自定义定义内颜色。FM 保留原始浮点分量，显示时才取整到 8 位。渲染复用选区、雾和编辑范围处理，无新增依赖。
+
+M181 复用 formo_api 的线型序列校验、formo_core 的 PAT 文件解码、图层资源事务与工作台 gpu_records 的存储缓冲及纹理兼容路径。Qt 的 parse_lin 和 drawn_dashes 提供单位及合并规则。内置线型的四分之一毫米间隔编码无法表达任意小数及 32 段线型，因此每个自定义定义增加一行 32 个累计距离，边只引用该行。若间隙会在累计时消失则拒绝。未新增依赖。
+
+M180 复用原生 ModelEdge 的屏幕线宽、遮挡和选区通道。core/layers.py 的十个内置线型都能以四分之一毫米精确表达，每条边携带三个区间及周期，间隙由片元着色器按透视校正后的边上位置判定。这样拾取、预览和跨面编辑仍使用一条原始边。每条边的绘制记录增加 8 字节。自定义 LIN 的长度精度和段数另计。无新增依赖。
+
+M179 在 builtin.pat 中保留 400d6bda^ 的 line_families 和 to_pat 写出的 42 个内置线图案，109 组线。formo_core 只在导出时读入静态资源，追加项目线族，复用 PAT 解析器逐项核对后交给原子文件写入。避免在桌面运行时依赖 Qt 或 Python，保留项目中文名称和十进制精度。无新增依赖。
+
+M178 复用 work_plane、剖切盒裁剪后的封口三角形、DrawingLimits 和视口 technical_lines。旧版 core/hatches.py 的 _family 生成包围盒内整段排线。原生剖面允许带孔并同时受平面和盒面裁剪，故沿各线族在最终三角形中求交，用同一原点和行号计算虚线相位。以每次绘图 200 万次的三角形、行和虚线段累计预算及剩余边数限制工作量。无需新依赖。
+
+M176 沿用截面带拟合、已有填充三角形和 ray_triangle::intersect。对于中间有孔的构件，旧版 core/hlr.py 取外轮廓均值可能落在孔内。改用面积最大的填充三角形重心，在同一可见实例裁剪前的三角形上取法线正反向最近命中。仅在选用木材自动横切时计算，沿用 512 条截面弦的上限。深度只用于显示。无新增依赖。
+
+M175 沿用 terrain::hull、截面带拟合、已有散点采样与原生着色器。按 400d6bda^ 的 core/hatches.py 分解每种图案。随机图案在三角形局部坐标之外还需要有符号的原始格号。复用顶点的空闲分量，避免沿整个模型生成矢量笔画。木节限定邻域，缩小时淡出细线。未增加依赖。
+
+M174 沿用 M149 的工作平面、各剖面三角形的相位校正和现有着色器。旧版 core/hatches.py 的规则线族按整周期换算。胶合板、玻璃和防水层需要保留多行错位后的完整周期，不能在每行从头排线。无需新增纸面线段或依赖。
+
+M173 复用既有 Frame、Pose、SurfaceGraph、缩放 Guard 和局部壳体校验。共享叶组件的倍率随实例保存，用正交列长度求逆并换算操作距离。仅靠旧的刚性转置会在非单位倍率下改变落点。沿用不可变网格的投影缓存，倍率参与键值，未新增依赖。
+
+M172 复用 document/redraw.rs 的原始操作重算、document/array.rs 的 transition 及现有对象与成员接合。历史保留从原图到最终位置的变化，观察者只接收前次结果到本次结果的差异。接合后重输仅允许保留原主体及恢复先前并入的对象。沿用引用数量限制，无新依赖。
+
+M163–M165 复用原始标注位移、Geometry::selection_bounds、PartSelection::bounds 和 edit::bounds_of。辅助圆采用视口绘制的相同平面基，按两个半径向量在每个坐标轴上的投影计算半宽。直辅助线只取定义点，尺寸计入线段和锚点，避免使用随相机变化的显示长度。取景和方块环绕只读视口快照，不修改几何。无新增依赖。
+
+M162 沿用 M161 的步序，复用辅助对象、尺寸和引线的原始命令。混选位移从同一世界向量回算网格局部位移。洞边和分界保留有符号的轴向输入。由现有尺寸验证检查最终偏距，无需第二套端点跟随算法。无新增依赖。
+
+M161 复用原有 Step、MeshHandle、hierarchy::resolve 和工作台的交互事务。多选移动的局部向量和整组的世界向量按各自原坐标系保存。与整件混选时从同一世界位移换算各网格的局部位移。重输与首次提交走同一个父组、接合和精度检查，避免把局部选区升为整件或重复实现移动。保留单一历史记录及逐次事件。无新增依赖。
+
+M160 沿用 member_motion.rs 的父组权限、坐标转换、实例放置与精度校验。单个子件的整件放置只报告成员变化，所以从原命令和成员变更共同确认目标。重输提交前再核对完整影响范围，未改动共享定义的几何和通用命令权限。无新增依赖。
+
+M159 复用 document/redraw.rs 的原图恢复、交互接合和历史更新，以及组件定义编辑的路径与实例检查。保存原命令里的方向、轴、中心与元素句柄，避免从已移动的坐标反推角度或重复计算一套拓扑。当前只在能证明同一编辑范围时允许重输，涉及多个操作的混选还需核对完整变更。无新增依赖。
+
+M96 复用 formo_core 的 document/redraw.rs、Extrude、PullFace 和交互合并校验。推拉重输依赖原始面、保留底面模式和原接缝，不能对结果顶面简单追加差量。把独立平面拉伸的 placement_fits 调用收进 document/display.rs，首提和重输共用同一精度检查。无新依赖。
+
+M177。检查 formo_core/src/units.rs、原生 measurement、UnitsSnapshot 和旧 core/units.py。格式化无法判断相除后是长度还是纯数。新增仅处理四则运算、符号和括号的数值框解析，复用单位系数、原精度校验和建模事务。单项上限 150 字节，递归深度上限 32，不执行脚本。不引入求值库。
+
+M95 对照 formo_core/src/units.rs 的分数英寸显示和工作台 LengthFormat、UnitsSnapshot 与 measurement。显示函数只做舍入后的格式化，不能用于读取用户原始精度。原生数值入口补单项分数和带英尺英寸标记的长度，沿用 formo_api::Unit 系数、原有精度和事务校验。回显不再解析或舍入已提交值。没有新增依赖。
+
+M94 复用 work_plane、sketch_rectangle_on_plane、rectangle_edit、Linework、ExtendPath、ClosePath 和绘图合并检查。历史仅补原平面、起点或带路径的原始面和折线句柄，重输时仍由同一事务引擎重新检查原图。保留共点、邻面与原对象编号。单一对象约束防止修改越界。没有新增依赖。
+
+M93 重输半径和段数复用 RadialProfile、SketchMode::TwoPointArc、DrawCurve、PlaceMember 与文档 dispatch_with。与复制阵列的重新排布一样，在原图上验证接触、引用与存储。独立轮廓仍是同一对象，对外报告更新，撤销重做沿用整次绘制。工作台保留两点弧拾取参数，历史只记开曲线的两个端点或规则轮廓参数，不复制整张图。未新增依赖。
+
+M92 圆、弧与旋转矩形共用 viewport_axis 的 projected_magnet、当前绘图轴和 visible_at。先排除平面外方向，再按屏幕偏差排序。第三点吸附会让弧退化或换向时保留原点选位置。复用 viewport_dial 刻度范围与 formo_core 原有的轮廓构造、辅助圆及事务，未新增依赖。
+
+M91 卷尺复用 viewport_axis 的投影吸附、CursorProjection::nearest_on_segment 的透视插值和 Geometry::visible_at 的可见性检查。直接拾取 world_axes 提交给视口的线段，不另造无限长坐标轴。辅助线沿用 Step::AddGuide 和 formo_core 的 guides::make 处理单位、距离、精度和存储。未增加依赖。
+
+M90 移动和直线共用 viewport_axis 的投影候选与视线到轴的距离。吸附角按各工具分别设置。只在未吸到精确点时用经过抓取点的平面，联动移动从原始精度的抓取点重建位移。继续使用 formo_core 原有的联动、复制、阵列和放置事务。未新增依赖。
+
+M89 复用 SnapLine::crossing 求参考轴线与原直边交点。跨墙对齐沿墙面内垂直于等高线的方向调用 SnapLine::plane_crossing，与原面同一实例复核。方向锁复用 direction_point_with。新计算仅用于视口候选与引导线，分面、开洞和联动仍由原生文档事务处理。未增加依赖。
+
+M88 复用 formo_core 的 SnapLine、原始边和面、已有的可见性与轴向投影。原有 crossing 只处理两条直线，缺少有界直线与支承面的交点。增加 plane_crossing，继续由同一个参数范围检查有限边，交点是否落在可见面上由工作台核对。悬停时间和临时标记留在 egui。未增加依赖。
+
+M87 保留工作台原有 direction_point_with 与 typed_endpoint，复用 formo_core 的原边、方向与历史。按向下键只取得当前可见原边的世界方向，按住 Shift 复用上一帧吸附结果。两者均不保存指向模型的可编辑引用。复用 egui 0.33.3 的稳定控件标识，避免多窗格按指针重排导致首击丢失。未增加依赖。
+
+M86 复用 formo_core 提供的原边坐标、绘图坐标系与现有 line 事务。屏幕容差依赖当前视口投影，固定尺寸、引线和画线共享 magnet_error。平行参考取可见边，垂直方向由工作面法向与参考边方向叉乘。保留平面内约束和原边界校验。未增加依赖。
+
+M85 将鼠标附近的直边和直辅助线传给 formo_core 的 SnapLine。复用 topology/intersections.rs 的有限段检查和 linear.rs 的稳健方向判定。原先用于方向锁的 crossing 需要单位向量，无法直接使用普通边的首尾差。吸附只求一个世界坐标，不切分或合并。原生视口复用既有边候选、剖切区间、可见性和辅助对象排除列表。每帧候选按鼠标距离分别限 12 条边和 12 条直辅助线。引线与固定尺寸共用轴吸附。未增加依赖。
+
+M84 复用 dimension_layout::frame 与 project_row、drawing_vector、DimensionLine 和现有鼠标射线。旧 dimension_offset 只算垂直偏距，不能区分投影与实际长度。内核 DimensionPull 只负责从拉动方向和跨度选择测量方式，预览与写入共用已有布局。M 沿显示的延长线滑动。固定点才使用视平面和轴吸附，绑定保持原始引用。未增加依赖。
+
+M83 复用 fm_input::DimensionStyle、显示设置快照、DimensionLine::layout、LengthFormat 和原生渲染标注的文字与端点逻辑。独立标注样式由同一个显示事务保存，沿用 Arc 共享未改动的样式。文档单位同步标注时参与同一次撤销，不另建历史或更改几何。面板继续使用已有的下拉、数值输入和颜色控件。未增加依赖。
+
+M82 沿用 formo_api::Unit::metres、工作台 UnitsSnapshot、LengthFormat、decimal_length 和 native::measurement。旧 Qt 的面积与体积选项在原生界面复用现有面积逻辑，立方英寸、立方英尺由同一长度因子换算，美制加仑沿用 core/units.py 常量。统一在 formo_api::DocumentUnits 检查支持的选项和精度。单位是输入与显示设置，不做几何转换。未增加依赖。
+
+M81 的本机偏好沿用 serde、api::write_model、Projects 恢复调度与 ProjectStore 的会话占用。formo_core::model::Document 按原 VecDeque 中的整笔事务限制撤销深度，调用方不另存几何或重建历史。零上限允许历史随会话增长，阵列重排仅检查所请求数量范围内的最近事务。未引入新依赖。
 
 Alpha 直接使用 [RustCrypto sha2 0.10.9](https://github.com/RustCrypto/hashes)（MIT 或 Apache-2.0）和 [BurntSushi same-file 1.0.6](https://github.com/BurntSushi/same-file)（Unlicense 或 MIT），见[实际锁文件](../rust/formo_workbench/Cargo.lock)和[许可补充](../rust/formo_workbench/THIRD_PARTY.txt)。[原生保存](../rust/formo_workbench/src/api/save_guard.rs)只保留打开字节的长度与 SHA-256，后台流式核对磁盘内容，用系统文件身份识别路径别名，复用临时文件和操作系统锁。无需第二套文档、原生 CAD 库或 Python。摘要用于检测内容变化，不证明发行者身份。
 
@@ -12,11 +221,19 @@ Alpha 直接使用 [RustCrypto sha2 0.10.9](https://github.com/RustCrypto/hashes
 
 先查 [formo_core](../rust/formo_core/src) 和本目录。找到合适实现后，固定提交和依赖，检查许可证、第三方来源及分发文件。用真实输入与边界反例核对结果、完整耗时和内存。选用时记录依赖、薄适配或局部复用的理由。只有现有方案存在具体差距才开发专用算法。每次采用或淘汰都更新条目和证据。
 
+[阵列重排](../rust/formo_core/src/model/document/array.rs)复用原生文档的可逆事务、局部复制和自动共边检查。单纯按位置移动副本无法处理已焊接的轮廓。只暂存所确认区间的有效补丁和原始拾取，在同一文档中校验新排法。重排成功发布净变更，失败按原序恢复。无需新库。
+
+[跨组复制组件](../rust/formo_core/src/model/document/assembly.rs)沿用装配命令的嵌入定义索引、FM 的深度优先顺序和既有的可逆补丁。原装配只在末尾新增顶层组，粘贴到较早的组可能改变首个嵌套引用。此时记录前后两个实例身份，转移不可变网格句柄并更新引用。复制和重排沿用同一条检查路径，不引入新库。
+
+[施工辅助对象](../rust/formo_core/src/model/guides.rs)复用 geometry 的 direction 和 precise_point，以及 sculta_core 的三维向量。参考线沿当前视口投影绘制，虚线和推断复用 viewport 的 Guide。按原序撤销移除复用 document/slots 的可逆区间旋转。定北沿用工作台的方位角和 FM 六位小数约定。这些操作无需新增依赖。
+
 纯色通道复用 [formo_core 的颜色换算](../rust/formo_core/src/paint.rs)，原生和过渡宿主共用半整数取偶规则。保留工程原始通道，只在色板和命令边界派生字节。文件内引用按名称展开，[回归](../rust/formo_core/tests/fm_attributes.rs)覆盖几何、共享与撤销，不引入第二个颜色库。
 
 每个会话只有一个权威文档。工作台、插件、CLI 和 MCP 共享 [Rust 命令与事务](../rust/formo_core/src/model/mod.rs)。正式建模只走 `formo_core`，每个操作保留一条实现。临时探针、上游应用和性能对照不进入产品。优先传递受影响的对象、索引与数据切片，避免全量转换。
 
 复杂角点沿用[共面分区](../rust/formo_core/src/model/topology/pull/partition.rs)、[有向邻接](../rust/formo_core/src/model/topology/connectivity.rs)、[边面拆分与来源](../rust/formo_core/src/model/topology/edit.rs)和[侧壁扫掠](../rust/formo_core/src/model/topology/pull/sweep.rs)。原相邻推拉只处理端点分离的接缝。通用布尔库依赖闭合外壳，不能推断开放分区里哪些原边、内墙和多面共边必须保留。先在同一张图中按底点恢复各高度的邻接，不把整件转换为实体。
+
+独立组的绝对倍率复用[局部缩放](../rust/formo_core/src/model/geometry/scaling.rs)、刚性坐标变换和文档事务。原有叶对象缩放不处理子件间相对位置和跨成员的共点关系。[组缩放](../rust/formo_core/src/model/batch/scaling.rs)在原层级逐项检查变换和存储精度，仅保留受影响组的历史。无法沿成员局部轴表达的非等比变化会产生剪切，保留明确拒绝。未新增依赖。
 
 局部缩放先复用 [摆放坐标系](../rust/formo_core/src/model/geometry/orientation.rs)、[原轮廓重建](../rust/formo_core/src/model/geometry/prism.rs)和[顶点编辑](../rust/formo_core/src/model/topology/edit.rs)。旧的 `resize_prism` 需要给出所有正交分割面的位置，覆盖不了斜放轮廓、折线和已开洞自由网格的固定点缩放。新增命令只描述局部倍率和固定点，仍由原图验证、来源链和历史处理。禁止用非刚性摆放隐去几何变化，不引入第二个网格库。沿用[有向体积累加](../rust/formo_core/src/skin/volume.rs)，按[共享边连通分量](../rust/formo_core/src/model/topology/connectivity.rs)独立检查闭壳方向。复用原生开洞、推拉及分界识别检查[落盘后的可编辑性](../rust/formo_core/src/model/topology/scaling.rs)。
 
@@ -39,6 +256,8 @@ Alpha 直接使用 [RustCrypto sha2 0.10.9](https://github.com/RustCrypto/hashes
 [带漆边的大文件](../benchmarks/results/reuse/sdk-painted-fm-1/README.md)复用 [formo_core 原生 FM 解析器](../rust/formo_core/src/jsondoc.rs)的网格块和材质识别。原生宿主读取值的字节范围，过渡工作台按块取回稀疏原始行。沿用现有通用 JSON 读取器处理不支持的输入，避免另建文件解析器。原生可编辑子集及交付指纹保持原约束。
 
 [边面属性](formo-api.md#原始边和面属性)复用 `formo_core` 的[有序拓扑与来源链](../rust/formo_core/src/model/topology/lineage.rs)、[原生 FM 解析](../rust/formo_core/src/model/fm_input/attributes.rs)、工作台延迟网格和原有材质事务。复用 [FMG1](../rust/formo_plugin_api/src/mesh_packet.rs) 的几何传输，稀疏属性进入消息头。只需要[定义属性表](../benchmarks/results/reuse/sdk-property-reads-1/README.md)时，同一投影过程释放点和面环，复用原有的边标记、稀疏行和句柄校验。通用网格库没有本项目的双面材质引用、图层权限和实例编辑范围，保留这些校验在内核中。未增加第三方依赖。测量覆盖 64 个摆放共享 513 条属性，暂不另设属性二进制格式。见[原始记录](../benchmarks/results/reuse/sdk-attributes-1/README.md)。
+
+[原生尺寸编辑](../rust/formo_core/src/model/dimensions.rs)沿用 DimensionLine 的投影、geometry::precise_point 和 sculta_core 的 Vec3 运算。预览和提交共用位移计算，双端绑定时从位移中扣除沿测量线的分量。删除借用 document/slots 的区间还原，保留原行顺序和绑定。旋转文字的拾取使用绘制时的 egui 字形和中心。没有新增依赖。
 
 [工作台尺寸端点](formo-api.md#保留尺寸端点)复用内核[拓扑来源](../rust/formo_core/src/model/topology/lineage.rs)、原有棱柱顺序验证、[顶点持有关系](../core/dimension.py)和文档命名空间。文件地址由适配层按现有有向边保存。第三方几何库无法判断两个重合摆放中哪一个持有标注，保留文档自己的身份与历史。未引入新依赖。见[回归与实测](../benchmarks/results/reuse/sdk-anchors-1/README.md)。
 
@@ -82,6 +301,16 @@ Alpha 直接使用 [RustCrypto sha2 0.10.9](https://github.com/RustCrypto/hashes
 
 同一对象有多个面时，孤边或相邻面可能先命中同一顶点。原先直接沿用捕捉返回的边，无法证明该边在哪个外环上。工作台沿用已有的面拾取索引筛选可见原面。桌面和插件共用 [BoundaryPair](../rust/formo_api/src/topology/division.rs)，用同一版本两处命中的[有向邻接](../rust/formo_core/src/model/topology/connectivity.rs)确定共同外环及端点方向。沿用 `cut_face` 的原图校验和一次提交，避免读回整件网格或以剖分三角形的序号代替原面。没有新增依赖。
 
+[三击选择与联动移动](rust-standalone.md#共用点和边)共用 [`connected_vertices`](../rust/formo_core/src/model/topology/linked.rs)。沿用 [`Components`](../rust/formo_core/src/skin/incidence.rs) 处理原始边的两端，并连接同一面的外环和孔环。显示三角形可能含有内部对角线，位置重合也不足以证明两点相连，因此拾取和提交都按各自快照的原始拓扑求连通部分。无新增依赖。
+
+圆和正多边形沿用 `Orientation::on_plane`、`profile::build`、`WireMesh::prism` 和原有圆柱的曲线编号规则。Qt 宿主的 `curve_tag.rs` 依赖已有网格，不能记录独立平面轮廓的半径、首点和柔化模式。原生 `Radial` 补齐这部分来源信息，重开仍核对完整几何。未新增依赖。
+
+自由线和弧线沿用工作台的 `FreehandStroke`、`arc_points` 和 `SketchMode`。半圈直接使用带符号的输入角度，避免从单精度终点反算出相反方向。分段曲线沿用 `explicit::plane`、`linework::build`、`profile::build` 和 `WireMesh::edge_roles`。新增校验限制连续原边、闭合或扇形两条直边，避免重开时仅按位置猜测曲线。
+
+[局部复制、封组和删除](formo-api.md#选中边面的提取封组与移除)沿用 `formo_core` 的有向面环、`consume_edges`、`compact`、`merge_faces`、属性表和来源跟踪。按原始拓扑提取所有孔边，封组时保留邻面需要的支承边。首副本贴边后沿用 `local_wire` 的首次使用顺序核对原件，避免把新增面一起阵列。旋转矩形和精确缩放分别沿用 `WorkPlane` 和 `Scale`。未引入新依赖。
+
+[交互接边](rust-standalone.md#共用点和边)复用内核的有限线段求交、面环相交检查、`split_at` 拆边、属性传递和拓扑来源记录。[接边操作](../rust/formo_core/src/model/topology/join.rs)保留原有分割线和开放面，按摆放变换核对接触，随原操作一次提交。封闭体布尔无法保留这些独立边界和原始引用。对无法确认的重叠或属性冲突拒绝提交。无新增依赖。
+
 分界线与同一份拓扑内的孤边可能在面内相交或共线。仅检查目标面环无法发现重边和未连接的交点。优先复用原边[有限段求交](../rust/formo_core/src/model/topology/intersections/linear.rs)、[拆边与属性转移](../rust/formo_core/src/model/topology/edit.rs)、有向面环与来源追踪。显式建图保留输入连接，交互画线只在本次分界线上请求融合。避开把已有自由边和开放面全部转换为封闭实体，也不从显示三角形重建邻接。
 
 跨分割线的直笔沿用原有[邻接索引](../rust/formo_core/src/model/topology/connectivity.rs)、[有向面积与交点插值](../rust/formo_core/src/model/topology/intersections/linear.rs)、[逐面分割](../rust/formo_core/src/model/topology/edit.rs)和[孤边接合](../rust/formo_core/src/model/topology/edit/crossings.rs)。单面操作不能独自确定下一面的边界，也无法保证重复拆边后仍引用原来的面。只补相邻面的次序、共同支承平面和共享交点核验。视口复用面拾取树和[有限线段裁剪](../rust/formo_core/src/model/topology/intersections/stroke.rs)检查整笔可见性。只测各段中点会漏掉接缝上的窄遮挡。实际接合仍在原始面环上进行。避免重新三角化后丢掉旧边和涂装，无新依赖。
@@ -124,6 +353,7 @@ Alpha 直接使用 [RustCrypto sha2 0.10.9](https://github.com/RustCrypto/hashes
 | 平面轮廓叠加 | [iShape-Rust/iOverlay](https://github.com/iShape-Rust/iOverlay) `i_overlay 9.1.0` | MIT 或 Apache-2.0，见锁定包 | [visible.rs](../rust/formo_core/src/visible.rs) · [锁文件](../rust/formo_core/Cargo.lock) | 已接入。保留可见面原有填充规则。[共面求交](../rust/formo_core/src/model/topology/intersections/area.rs)在两个宿主使用 i64 局部网格和奇偶填充，升级复验精度与洞环 |
 | 空间、特征、检查和预览 | [wrong-nebula/sculta](https://github.com/wrong-nebula/sculta/tree/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b) 0.4.8-dev `bdf85539` | GPL-3.0-or-later | [spatial.rs](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/spatial.rs) · [计算内核](../rust/formo_core/src/model) | 已接入。纯 Rust 的 sculta-core 用于检查、特征、间距、截面、选面和 CPU 预览。单对查询与[批量净距检查](formo-api.md#批量净距检查)共用同一 `spatial::clearance`，保留薄重叠限制。[PolyMesh::scale](https://github.com/wrong-nebula/sculta/blob/bdf85539a2b458ba50e2acd92ec8a15d3bbc048b/crates/sculta-core/src/mesh.rs#L1562) 用于[镜像摆放](formo-api.md#镜像摆放)的临时分析投影，连同角点属性恢复向外绕向。保留 FORMO 文档、布尔及原始分段。开发版锁提交，升级复核近似和来源 |
 | 拓扑、推拉、捕捉、布尔重建 | [sawhorse3d/sawhorse](https://github.com/sawhorse3d/sawhorse) 0.1.0-alpha.7 [`33e84f58`](https://github.com/sawhorse3d/sawhorse/tree/33e84f58dfd69d9b4b906111655eebeba2a13e3e) | MIT 或 Apache-2.0 | [上游](https://github.com/sawhorse3d/sawhorse/blob/33e84f58dfd69d9b4b906111655eebeba2a13e3e/crates/kernel/src/boolean.rs) · [FORMO](../core/mesh.py) | 已实测。纯 Rust 内核依赖 Manifold 0.16.0。借鉴用户分割线与重建策略。保留 FORMO 自由几何，复用既有角点键和面来源。[有序轮廓恢复](../rust/formo_core/src/contours.rs)已按当前模型的首点、孔环、重合点和不规则面专门适配，[实测](../benchmarks/results/reuse/README.md#布尔后的有序轮廓恢复)未引入第二套拓扑与推断数据 |
+| 实体工具的平面截取 | 复用上文 i_overlay、FORMO 原始面环与 SurfaceGraph | 同既有依赖 | [实体运算](../rust/formo_core/src/model/topology/solids.rs) | 独立版不依赖 Python。已有平面交集只能给出交线或重合面，无法判断实体内部。按有向壳在支承面两侧的截面保留原始面来源，沿用有孔环叠加和整壳检查。限封闭平面壳，拒绝无法保留的曲线和贴图。下行候选尚未通过全部来源检查，不引入新依赖。 |
 | 实体布尔与来源 | [larsbrubaker/manifold-rust](https://github.com/larsbrubaker/manifold-rust) 0.19.8 [`0ea2b7f5`](https://github.com/larsbrubaker/manifold-rust/tree/0ea2b7f52391e499447c3e26a41c5d830b50eed2) | Apache-2.0 | [上游](https://github.com/larsbrubaker/manifold-rust/blob/0ea2b7f52391e499447c3e26a41c5d830b50eed2/src/types_meshgl.rs) · [FORMO](../core/solids.py) | 已实测。纯 Rust，源码需同级 clipper2-rust。对照 0.16.0 和 0.19.8。完整操作及来源尚未同时达标，保留现用 C++ Manifold。manifold-csg 另属 C++ 绑定 |
 | SKP | [iamahsanmehmood/openskp](https://github.com/iamahsanmehmood/openskp) 1.9.0 [`2ab050e6`](https://github.com/iamahsanmehmood/openskp/tree/2ab050e6bd2f4c4f47e34554c716ea161d722f57) | MIT | [上游](https://github.com/iamahsanmehmood/openskp/blob/2ab050e6bd2f4c4f47e34554c716ea161d722f57/packages/rust/src/lib.rs) · [FORMO](../formats/openskp_compat.py) | 已实测。Rust 包无运行依赖。已验证读取，已有文档重写丢失孤边和场景，标签有差异。保留固定的 [Python 1.4.0](../requirements.txt) 及修复用例 |
 | 命令与插件 | [tangency-labs/solidcraft](https://github.com/tangency-labs/solidcraft) 0.65.0 [`e6ac67a3`](https://github.com/tangency-labs/solidcraft/tree/e6ac67a307d64e61ff51151fa52d86aae4bb387c) | MIT 或 Apache-2.0，品牌另计 | [上游](https://github.com/tangency-labs/solidcraft/blob/e6ac67a307d64e61ff51151fa52d86aae4bb387c/crates/craft-plugin/wit/plugin.wit) · [FORMO](../rust/formo_plugin_api/src/lib.rs) | 已实测。参考批次、权限和 WIT。Rust 工作区含 SolidCore、Wasmtime 与 vendor，不引入其宿主、字体和美术。沿用轻量 WASM 宿主 |

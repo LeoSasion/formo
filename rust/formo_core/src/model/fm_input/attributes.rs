@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Decode only the named, solid paints and layers that the native writer
+//! Decode named paints, position records and layers that the native writer
 //! can reproduce. A front paint is flat in FM, edge and back paints nested.
 use super::{unsupported, Block, Point, Reader, Result, DEFAULT_LAYER};
 use formo_api::{EdgeAttributes, FaceAttributes, MeshAttributes};
@@ -26,6 +26,8 @@ struct Face {
     mat: Option<String>,
     color: Option<Point>,
     back: Option<Back>,
+    front_uv: Option<[f64; 8]>,
+    back_uv: Option<[f64; 8]>,
     #[serde(default)]
     hidden: bool,
 }
@@ -58,7 +60,18 @@ impl Reader<'_> {
             Some(Back::Mirror(false)) => return Err(unsupported()),
             Some(Back::Paint(paint)) => (Some(self.paint_name(paint)?), false),
         };
+        let mapping = |uv: Option<[f64; 8]>, name: Option<&str>| {
+            uv.map(|uv| {
+                if double_sided || name.and_then(|n| self.texture_source?.get(n)).is_none() {
+                    return Err(unsupported());
+                }
+                Ok(super::super::textures::map(uv))
+            })
+            .transpose()
+        };
         Ok(FaceAttributes {
+            texture: mapping(face.front_uv, material.as_deref())?,
+            back_texture: mapping(face.back_uv, back_material.as_deref())?,
             layer: face.layer.map(|name| self.layer_name(name)).transpose()?,
             material,
             back_material,
@@ -110,7 +123,7 @@ impl Reader<'_> {
                 });
             }
         }
-        super::super::attributes::check(&attrs, block.flags.len(), block.counts.len())
+        super::super::attributes::check_mapped(&attrs, block.flags.len(), block.counts.len())
             .map_err(|_| unsupported())?;
         Ok(attrs)
     }

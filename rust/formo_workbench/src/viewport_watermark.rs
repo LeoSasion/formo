@@ -4,22 +4,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 
 use super::*;
 
-#[derive(Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum WatermarkLayer {
-    #[default]
-    Foreground,
-    Background,
-}
-
-#[derive(Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum WatermarkPlacement {
-    #[default]
-    Positioned,
-    Stretched,
-    Tiled,
-}
+pub(crate) use formo_api::{WatermarkLayer, WatermarkPlacement};
 
 #[derive(Clone, Deserialize, PartialEq)]
 #[serde(default)]
@@ -57,13 +42,38 @@ impl Default for Watermark {
 }
 
 impl Watermark {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn native(m: &formo_api::Watermark, image: Arc<String>) -> Self {
+        Self {
+            image,
+            visible: m.visible,
+            layer: m.layer,
+            placement: m.placement,
+            anchor: m.anchor,
+            scale: m.scale,
+            opacity: m.opacity,
+            keep_aspect: m.keep_aspect,
+            create_mask: m.create_mask,
+        }
+    }
+
     fn visible(&self) -> bool {
         self.visible && self.opacity != 0 && !self.image.is_empty()
     }
 }
 
-impl WatermarkPlacement {
-    pub(crate) fn layout(
+pub(crate) trait WatermarkLayout {
+    fn layout(
+        self,
+        scale: u8,
+        anchor: u8,
+        keep_aspect: bool,
+        canvas: [f32; 2],
+        image: [f32; 2],
+    ) -> ([f32; 4], [f32; 2]);
+}
+impl WatermarkLayout for WatermarkPlacement {
+    fn layout(
         self,
         scale: u8,
         anchor: u8,
@@ -581,10 +591,12 @@ mod tests {
     #[test]
     #[ignore = "requires a WGPU adapter"]
     fn watermark_capture_composites_layers_masks_and_transparent_pixels() {
-        let instance = wgpu::Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let (adapter, device, queue) = crate::viewport::capture::test_device(false);
+        let info = adapter.get_info();
+        eprintln!(
+            "watermark offscreen {:?} {:?} {}",
+            info.backend, info.device_type, info.name
+        );
         let mut capture = CaptureTarget::new(device, queue);
         let size = [80, 60];
         let pose = HomeCamera {
@@ -675,19 +687,43 @@ mod tests {
             "{foreground:?}"
         );
 
-        let transparent = render(
-            RenderScene {
-                watermarks: vec![Watermark {
-                    image: image([255, 0, 0, 128]),
+        // Send the same alpha sample through the native pane conversion. A
+        // hidden stack must clear the prior frame even if its pixels survive.
+        let mut bundle = formo_api::WatermarkBundle {
+            images: [("pixel".into(), image([255, 0, 0, 128]))].into(),
+            stack: formo_api::WatermarkStack {
+                visible: true,
+                marks: vec![formo_api::Watermark {
+                    id: "layer".into(),
+                    name: "Logo".into(),
+                    image_key: "pixel".into(),
+                    visible: true,
                     opacity: 50,
-                    ..Default::default()
+                    layer: WatermarkLayer::Foreground,
+                    placement: WatermarkPlacement::Positioned,
+                    anchor: 8,
+                    scale: 25,
+                    keep_aspect: true,
+                    create_mask: false,
                 }],
+            }
+            .into(),
+        };
+        let native = |bundle: &formo_api::WatermarkBundle| {
+            let pane = PaneWatermarks::native(bundle, [0.; 3]);
+            RenderScene {
+                watermarks: pane.watermarks,
+                watermark_background: pane.watermark_background,
                 ..Default::default()
-            },
-            true,
-        );
+            }
+        };
+        let transparent = render(native(&bundle), true);
         assert_eq!(pixel(&transparent, 4, 4), [0, 0, 0, 0]);
         assert_eq!(pixel(&transparent, 72, 52), [255, 0, 0, 64]);
+
+        Arc::make_mut(&mut bundle.stack).visible = false;
+        let hidden = render(native(&bundle), true);
+        assert_eq!(pixel(&hidden, 72, 52), [0; 4]);
 
         let striped = CaptureFrame {
             size: [2, 1],

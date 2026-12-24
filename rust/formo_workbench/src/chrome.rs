@@ -251,6 +251,7 @@ impl Icons {
             "undo",
             "redo",
             "zoom_extents",
+            "section_box_cut",
             "zoom",
             "zoom_window",
             "select",
@@ -298,6 +299,8 @@ impl Icons {
             "chevron_down",
             "plus",
             "layers_panel",
+            "layer_active",
+            "layer_inactive",
             "layers_order",
             "layers_to_active",
             "layers_rename",
@@ -320,6 +323,7 @@ impl Icons {
             "text",
             "zoom",
             "tree-eye",
+            "tree-isolate",
             "tree-inherited_eye_off",
             "tree-lock",
             "tree-lock_open",
@@ -339,8 +343,10 @@ impl Icons {
                 continue;
             };
             let paths: String = parts.iter().filter_map(serde_json::Value::as_str).collect();
+            let ink = if key == "layer_active" { MARKER } else { INK };
+            let ink = format!("#{:02x}{:02x}{:02x}", ink.r(), ink.g(), ink.b());
             let svg = format!(
-                r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g color="#26231f" stroke="#26231f" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round">{paths}</g></svg>"##
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g color="{ink}" stroke="#26231f" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round">{paths}</g></svg>"##
             );
             let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).unwrap();
             let mut pixels = resvg::tiny_skia::Pixmap::new(48, 48).unwrap();
@@ -517,6 +523,31 @@ pub(crate) fn modal_inset<T>(
     inset: i8,
     contents: impl FnOnce(&mut egui::Ui) -> T,
 ) -> egui::containers::modal::ModalResponse<T> {
+    let modal = egui::Modal::new(egui::Id::new(id))
+        .backdrop_color(Color32::from_black_alpha(24));
+    show_modal(ctx, modal, inset, contents)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn preview_bar<T>(
+    ctx: &Context,
+    id: &'static str,
+    contents: impl FnOnce(&mut egui::Ui) -> T,
+) -> egui::containers::modal::ModalResponse<T> {
+    let id = egui::Id::new(id);
+    let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, Vec2::new(0., 12.));
+    let modal = egui::Modal::new(id)
+        .area(area)
+        .backdrop_color(Color32::TRANSPARENT);
+    show_modal(ctx, modal, 10, contents)
+}
+
+fn show_modal<T>(
+    ctx: &Context,
+    modal: egui::Modal,
+    inset: i8,
+    contents: impl FnOnce(&mut egui::Ui) -> T,
+) -> egui::containers::modal::ModalResponse<T> {
     let frame = egui::Frame::new()
         .fill(PAPER)
         .stroke(Stroke::new(1.0_f32, LINE))
@@ -528,25 +559,22 @@ pub(crate) fn modal_inset<T>(
             spread: 0,
             color: Color32::from_black_alpha(38),
         });
-    egui::Modal::new(egui::Id::new(id))
-        .frame(frame)
-        .backdrop_color(Color32::from_black_alpha(24))
-        .show(ctx, |ui| {
-            let style = ui.style_mut();
-            for role in [egui::TextStyle::Body, egui::TextStyle::Button] {
-                style
-                    .text_styles
-                    .insert(role, egui::FontId::proportional(16.0));
-            }
+    modal.frame(frame).show(ctx, |ui| {
+        let style = ui.style_mut();
+        for role in [egui::TextStyle::Body, egui::TextStyle::Button] {
             style
                 .text_styles
-                .insert(egui::TextStyle::Heading, medium(24.0));
-            style.spacing.item_spacing = Vec2::new(12.0, 9.0);
-            style.spacing.interact_size.y = 34.0;
-            style.spacing.button_padding = Vec2::new(10.0, 4.0);
-            paper_controls(style);
-            contents(ui)
-        })
+                .insert(role, egui::FontId::proportional(16.0));
+        }
+        style
+            .text_styles
+            .insert(egui::TextStyle::Heading, medium(24.0));
+        style.spacing.item_spacing = Vec2::new(12.0, 9.0);
+        style.spacing.interact_size.y = 34.0;
+        style.spacing.button_padding = Vec2::new(10.0, 4.0);
+        paper_controls(style);
+        contents(ui)
+    })
 }
 
 pub(crate) fn paper_controls(style: &mut egui::Style) {

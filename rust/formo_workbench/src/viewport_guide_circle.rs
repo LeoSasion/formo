@@ -95,27 +95,33 @@ impl Geometry {
         &self,
         origin: Vec3,
         dir: Vec3,
+        excluded: MovingGuides<'_>,
     ) -> impl Iterator<Item = Vec3> {
         self.guides
             .iter()
+            .filter(move |g| !excluded.contains(g))
             .filter_map(Circle::from_guide)
             .filter_map(move |circle| circle.line(origin, dir))
             .flatten()
     }
 
-    pub(super) fn circle_snap(
+    // Consider intersections with straight guides and guide circles in
+    // the same distance/priority order, using the cursor's existing edge set.
+    pub(super) fn guide_snap(
         &self,
         cursor: CursorProjection,
         plane: Option<ConstructionPoint>,
         tool: ViewportTool<'_>,
         options: InferenceOptions,
         edge: Option<&EdgeHit<'_>>,
+        excluded: MovingGuides<'_>,
+        segments: &[&Edge],
     ) -> Option<(Vec3, Inference)> {
         // Named points precede the sliding rim. Crossings beat midpoints,
         // and only a line drawn from a fixed point offers a tangent.
         let rank = |kind| match kind {
             Inference::Quadrant => 0,
-            Inference::Intersection => 1,
+            Inference::Intersection | Inference::LinearCrossing(_) => 1,
             Inference::Midpoint => 2,
             Inference::Tangent => 3,
             _ => 4,
@@ -130,7 +136,7 @@ impl Geometry {
                 return;
             };
             let d = pixel.distance(cursor.pointer);
-            let radius = if matches!(kind, Inference::Intersection) {
+            let radius = if matches!(kind, Inference::Intersection | Inference::LinearCrossing(_)) {
                 EDGE_PICK_RADIUS
             } else {
                 ENDPOINT_PICK_RADIUS
@@ -140,13 +146,30 @@ impl Geometry {
                 limit = (rank(kind), d);
             }
         };
+        #[cfg(target_arch = "wasm32")]
+        let _ = segments;
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut lines = Vec::new();
         let mut near = Vec::new();
-        for g in &self.guides {
+        for g in self.guides.iter().filter(|g| !excluded.contains(g)) {
+            #[cfg(not(target_arch = "wasm32"))]
+            if options.intersection
+                && matches!(g.kind, GuideKind::Line)
+                && let Some(direction) = g.direction
+                && let Some(hit) = g.hit(cursor, self.bounds)
+            {
+                let line = formo_core::model::display::SnapLine::Guide {
+                    point: g.position.map(f64::from),
+                    direction: direction.map(f64::from),
+                };
+                lines.push((hit.distance, line));
+                continue;
+            }
             let Some(circle) = Circle::from_guide(g) else {
                 continue;
             };
             if options.circle_center {
-                for p in circle.quadrants(self.drawing_frame) {
+                for p in circle.quadrants(self.display_frame()) {
                     offer(p, Inference::Quadrant);
                 }
                 if let ViewportTool::Line { start: Some(a), .. } = tool
@@ -159,6 +182,32 @@ impl Geometry {
             }
             if options.intersection && g.hit(cursor, self.bounds).is_some() {
                 near.push(circle);
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if options.intersection {
+            // Test original edges, then clip before offering a location.
+            lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+            lines.truncate(super::MAX_CROSSING_CANDIDATES);
+            let mut submit = |hit: [f64; 3]| {
+                offer(
+                    glam::DVec3::from(hit).as_vec3(),
+                    Inference::LinearCrossing(hit),
+                )
+            };
+            for (i, &(_, line)) in lines.iter().enumerate() {
+                for &(_, other) in &lines[..i] {
+                    if let Some(hit) = line.crossing(other) {
+                        submit(hit);
+                    }
+                }
+                for &edge in segments {
+                    if let Some(hit) = line.crossing(self.snap_edge(edge))
+                        && Self::within_clip(edge, hit)
+                    {
+                        submit(hit);
+                    }
+                }
             }
         }
         if near.is_empty() {
@@ -184,7 +233,7 @@ impl Geometry {
                 }
             }
         };
-        for g in &self.guides {
+        for g in self.guides.iter().filter(|g| !excluded.contains(g)) {
             if matches!(g.kind, GuideKind::Line)
                 && let Some(dir) = g.direction()
             {
@@ -235,6 +284,73 @@ mod tests {
     }
 
     #[test]
+    fn straight_guide_crossing_beats_sliding_and_excludes_a_moving_guide() {
+        let p = Vec3::new(1., 1., 0.);
+        let tool = ViewportTool::Circle(None);
+        let a = r#",{"kind":"line","position":[1,8,0],"direction":[0,1,0]}"#;
+        let b = r#",{"kind":"line","position":[20,1,0],"direction":[1,0,0]}"#;
+        for (guides, edges, expected) in [
+            (format!("{a}{b}"), "", true),
+            (format!("{b}{a}"), "", true),
+            (a.to_string(), r#"{"points":[[-2,1,0],[3,1,0]]}"#, true),
+            (a.to_string(), r#"{"points":[[2,1,0],[3,1,0]]}"#, false),
+            (
+                a.to_string(),
+                r#"{"points":[[-2,1,0.00001],[3,1,0.00001]]}"#,
+                false,
+            ),
+            (
+                format!(r#"{a},{{"kind":"line","position":[2,1,0.001],"direction":[1,0,0]}}"#),
+                "",
+                false,
+            ),
+        ] {
+            let mut scene = geometry(&guides, edges);
+            let query = |scene: &Geometry, options, excluded| {
+                scene
+                    .construction_excluding(cursor(p), tool, options, excluded, None)
+                    .and_then(|h| h.inference)
+                    .and_then(|kind| {
+                        if let Inference::LinearCrossing(world) = kind {
+                            Some(world)
+                        } else {
+                            None
+                        }
+                    })
+            };
+            let position = query(&scene, Default::default(), Default::default());
+            assert_eq!(
+                position,
+                expected.then_some([1., 1., 0.]),
+                "{guides} {edges}"
+            );
+            assert_eq!(
+                query(
+                    &scene,
+                    InferenceOptions {
+                        intersection: false,
+                        ..Default::default()
+                    },
+                    Default::default()
+                ),
+                None
+            );
+            scene.guides[1].native_index = Some(7);
+            assert_eq!(
+                query(
+                    &scene,
+                    Default::default(),
+                    MovingGuides {
+                        direct: Some(7),
+                        selected: None
+                    }
+                ),
+                None
+            );
+        }
+    }
+
+    #[test]
     fn an_edge_endpoint_on_a_rim_beats_the_sliding_rim() {
         let scene = geometry("", r#"{"points":[[2,0,0],[3,0,0]]}"#);
         let hit = scene
@@ -250,7 +366,7 @@ mod tests {
         let q = Vec3::X * 2.;
         let tool = ViewportTool::Line {
             outline: &[],
-            divide: false,
+            divide: None,
             start: Some(start(Vec3::X * 5.)),
             close: None,
         };
@@ -284,7 +400,7 @@ mod tests {
         let b = Vec3::new(1., -3_f32.sqrt(), 0.);
         let tool = ViewportTool::Line {
             outline: &[],
-            divide: false,
+            divide: None,
             start: Some(start(a)),
             close: None,
         };

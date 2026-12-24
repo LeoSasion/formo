@@ -24,6 +24,44 @@ pub(crate) struct TerrainSnapshot {
     datum: Option<Datum>,
 }
 
+impl TerrainSnapshot {
+    pub(crate) fn load_site(&mut self, book: &formo_core::model::survey::Book) {
+        self.datum = book.datum.map(|d| Datum {
+            zone: d.zone,
+            northern: d.northern,
+        });
+        self.profiles = book
+            .routes
+            .iter()
+            .filter_map(|r| {
+                Some(ProfileEntry {
+                    id: r.id.clone(),
+                    name: r.name.clone(),
+                    terrain_id: r.terrain_id.clone()?,
+                })
+            })
+            .collect();
+    }
+    pub(crate) fn add_surface(
+        &mut self,
+        id: &str,
+        name: &str,
+        visible: bool,
+        display: formo_core::model::terrain::Display,
+        book: &formo_core::model::survey::Book,
+    ) {
+        let source = display.survey.and_then(|i| book.surveys.get(i));
+        self.surfaces.push(Surface {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            visible,
+            show_contours: display.show_contours,
+            spacing: display.spacing,
+            source: source.map_or_else(String::new, |s| s.source.clone()),
+            points: source.map_or(0, |s| s.points.len()),
+        });
+    }
+}
 #[derive(Clone, Deserialize)]
 struct Surface {
     id: String,
@@ -57,6 +95,38 @@ struct Profile {
     #[serde(default)]
     survey: bool,
     samples: Vec<Sample>,
+    #[serde(skip)]
+    csv: Option<Vec<u8>>,
+}
+
+impl Profile {
+    fn from_native(p: formo_core::model::survey::Profile) -> Self {
+        let csv = Some(p.csv().into_bytes());
+        let samples = p
+            .samples
+            .into_iter()
+            .map(|s| Sample {
+                station: s.station,
+                elevation: s.elevation,
+                point: s.elevation.map(|z| {
+                    [
+                        s.xy[0] as f32,
+                        s.xy[1] as f32,
+                        (z - p.altitude.unwrap_or_default()) as f32,
+                    ]
+                }),
+            })
+            .collect::<Vec<_>>();
+        Self {
+            id: p.id,
+            name: p.name,
+            length: p.length,
+            complete: samples.iter().all(|s| s.elevation.is_some()),
+            survey: p.altitude.is_some(),
+            samples,
+            csv,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -99,6 +169,7 @@ pub(super) struct Terrain {
     snapshot: TerrainSnapshot,
     selected: Option<String>,
     selected_profile: Option<String>,
+    interval_drag: Option<(String, f64)>,
     profile: Option<Profile>,
     pending_profile: bool,
     revision: u64,
@@ -107,7 +178,7 @@ pub(super) struct Terrain {
     saving: bool,
     fit_import: bool,
     placing: bool,
-    start: Option<[f32; 3]>,
+    start: Option<[f64; 3]>,
     graph_hover: Option<usize>,
     message: Option<String>,
     sender: Sender<Event>,
@@ -122,6 +193,7 @@ impl Default for Terrain {
             sculpt: Default::default(),
             selected: None,
             selected_profile: None,
+            interval_drag: None,
             profile: None,
             pending_profile: false,
             revision: 0,
@@ -141,6 +213,7 @@ impl Default for Terrain {
 
 impl Terrain {
     pub(super) fn apply(&mut self, snapshot: TerrainSnapshot, replaced: bool) {
+        self.interval_drag = None;
         if replaced {
             self.selected = None;
             self.selected_profile = None;
@@ -248,12 +321,19 @@ impl Workbench {
     }
 
     pub(super) fn terrain_viewport_tool(&self) -> Option<ViewportTool<'static>> {
-        if self.panel != Panel::Terrain {return None}
-        self.terrain.sculpt.tool().or_else(|| self.terrain.placing.then_some(ViewportTool::GuidePoint))
+        if self.panel != Panel::Terrain {
+            return None;
+        }
+        self.terrain
+            .sculpt
+            .tool()
+            .or_else(|| self.terrain.placing.then_some(ViewportTool::GuidePoint))
     }
 
     pub(super) fn terrain_hint(&self) -> Option<&'static str> {
-        if self.panel == Panel::Terrain && let Some(message) = self.terrain.sculpt.hint(self.chinese) {
+        if self.panel == Panel::Terrain
+            && let Some(message) = self.terrain.sculpt.hint(self.chinese)
+        {
             return Some(message);
         }
         (self.terrain.placing && self.panel == Panel::Terrain).then(|| {
@@ -277,22 +357,26 @@ impl Workbench {
         response: &ViewportResponse,
     ) -> bool {
         if self.panel == Panel::Terrain && self.terrain.sculpt.active() {
-            self.sculpt_click(ctx,response);
+            self.sculpt_click(ctx, response);
             return true;
         }
         if !self.terrain.placing || self.panel != Panel::Terrain {
             return false;
         }
         if let Some(point) = response.point.filter(|_| response.clicked) {
+            let position = response
+                .anchor
+                .map(|a| a.position)
+                .unwrap_or_else(|| point.position.map(f64::from));
             if let Some(start) = self.terrain.start {
-                if (start[0] - point.position[0]).hypot(start[1] - point.position[1]) > 1e-4
+                if (start[0] - position[0]).hypot(start[1] - position[1]) > 1e-4
                     && let Some(id) = self.terrain.selected.clone()
                 {
                     self.cancel_terrain_placement();
-                    self.edit(ctx, json!({"op":"terrain_profile_add", "terrain_id":id, "points":[start, point.position]}));
+                    self.edit(ctx, json!({"op":"terrain_profile_add", "terrain_id":id, "points":[start, position]}));
                 }
             } else {
-                self.terrain.start = Some(point.position);
+                self.terrain.start = Some(position);
             }
         }
         true
@@ -309,8 +393,12 @@ impl Workbench {
         if self.terrain.placing {
             if let Some(start) = self.terrain.start {
                 let end = response.point.map(|point| point.position);
-                self.viewport
-                    .draw_terrain_overlay(ui.painter(), &[Some(start), end], None, None);
+                self.viewport.draw_terrain_overlay(
+                    ui.painter(),
+                    &[Some(start.map(|x| x as f32)), end],
+                    None,
+                    None,
+                );
             }
             return;
         }
@@ -399,6 +487,26 @@ impl Workbench {
         let Some(id) = &self.terrain.selected_profile else {
             return;
         };
+        if let Some(projects) = self.native.clone() {
+            let (Some(session), Some(base)) = (
+                self.session.clone(),
+                self.modeling.revision().map(str::to_owned),
+            ) else {
+                return;
+            };
+            let revision = self.terrain.revision;
+            let id = id.clone();
+            let ctx = ctx.clone();
+            let tx = self.terrain.sender.clone();
+            self.terrain.pending_profile = true;
+            std::thread::spawn(move || {
+                let result = projects
+                    .terrain_profile(&session, &base, &id)
+                    .map(Profile::from_native);
+                deliver(&tx, &ctx, Event::Profile(revision, result));
+            });
+            return;
+        }
         let Some(url) =
             self.session_url(&format!("terrain-profile?id={}", urlencoding::encode(id)))
         else {
@@ -475,6 +583,55 @@ impl Workbench {
     }
 
     fn upload_terrain(&mut self, ctx: &Context, options: Import, file: PickedFile) {
+        if self.is_native() {
+            if self.busy || !self.edit_path.is_empty() {
+                self.error = Some(
+                    self.t(
+                        "Return to the root to import a survey.",
+                        "请先回到外层再导入测量点。",
+                    )
+                    .into(),
+                );
+                return;
+            }
+            if file.bytes.len() > 1_048_576 {
+                self.error = Some(
+                    self.t("Use a survey file up to 1 MiB.", "测量文件不能超过 1 MiB。")
+                        .into(),
+                );
+                return;
+            }
+            let Ok(csv) = String::from_utf8(file.bytes) else {
+                self.error = Some(
+                    self.t(
+                        "Choose a UTF-8 survey CSV.",
+                        "请选择 UTF-8 编码的测量文件。",
+                    )
+                    .into(),
+                );
+                return;
+            };
+            let mut request = formo_api::Request::new(formo_api::Action::Apply);
+            request.steps.push(formo_api::Step::Terrain {
+                edit: formo_api::TerrainEdit::ImportSurvey {
+                    name: file.name,
+                    csv,
+                    zone: options.utm.then_some(options.zone),
+                    northern: options.utm.then_some(options.northern),
+                },
+            });
+            self.cancel_terrain_placement();
+            self.set_tool(super::Tool::Select);
+            self.submit_native(
+                ctx,
+                request,
+                Update::Edited {
+                    select_result: true,
+                    line: false,
+                },
+            );
+            return;
+        }
         let reference = if options.utm { "utm" } else { "local" };
         let operation = format!(
             "terrain-import?name={}&coordinates={reference}&zone={}&northern={}",
@@ -496,14 +653,60 @@ impl Workbench {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn test_survey_file(&mut self, ctx: &Context, csv: &str, utm: bool) {
+        self.panel = Panel::Terrain;
+        let session = self.session.clone().unwrap();
+        let input = PickedFile {
+            name: "survey.csv".into(),
+            bytes: csv.as_bytes().to_vec(),
+            path: None,
+        };
+        deliver(
+            &self.terrain.sender,
+            ctx,
+            Event::Picked(
+                session,
+                Import {
+                    utm,
+                    ..Default::default()
+                },
+                Ok(Some(input)),
+            ),
+        );
+        self.poll_terrain(ctx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_profile(&self) -> Option<(&str, &[u8])> {
+        let p = self.terrain.profile.as_ref()?;
+        Some((&p.id, p.csv.as_deref()?))
+    }
+
     pub(super) fn terrain_panel(&mut self, ui: &mut Ui) {
         ui.add_space(12.0);
-        self.site_panel(ui);
-        ui.label(RichText::new(self.t("Terrain", "地形")).strong().size(17.0));
-        ui.add_space(10.0);
+        if self.is_native() {
+            ui.label(RichText::new(self.t("Terrain", "地形")).strong().size(17.0));
+            ui.add_space(10.);
+            if !self.edit_path.is_empty() {
+                ui.label(self.t(
+                    "Leave the group to use terrain tools.",
+                    "请先退出组编辑，再使用地形工具。",
+                ));
+                return;
+            }
+            self.site_panel(ui);
+        } else {
+            self.site_panel(ui);
+            ui.label(RichText::new(self.t("Terrain", "地形")).strong().size(17.0));
+            ui.add_space(10.0);
+        }
         ui.add_enabled_ui(self.session.is_some() && !self.busy && !self.terrain.picking, |ui| {
             self.sculpt_palette(ui);
             let surface = self.terrain.surface().cloned();
+            if self.is_native(){
+                ui.label(self.terrain_hint().unwrap_or_else(||self.t("Draw a grid or build from selected edges and guide points.","绘制网格，或从所选边线和辅助点生成地形。")));
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 9.0;
                 ui.label(self.t("Source", "来源"));
@@ -515,7 +718,7 @@ impl Workbench {
                     ui.ctx().request_repaint();
                 }
             });
-            if let Some(id) = self.selected.first().filter(|id| self.selected.len() == 1 && self.objects.iter().any(|object| &object.id == *id && object.kind == "group"))
+            if !self.is_native() && let Some(id) = self.selected.first().filter(|id| self.selected.len() == 1 && self.objects.iter().any(|object| &object.id == *id && object.kind == "group"))
                 && self.terrain.snapshot.surfaces.iter().all(|surface| surface.id != *id)
                 && ui.button(self.t("Use selected surface", "使用选中曲面")).clicked()
             { self.edit(ui.ctx(), json!({"op":"terrain_use_selection", "id":id})); }
@@ -543,12 +746,16 @@ impl Workbench {
             if ui.checkbox(&mut shown, self.t("Show", "显示")).changed() {
                 self.edit(ui.ctx(), json!({"op":"terrain_settings", "terrain_id":surface.id, "show_contours":shown}));
             }
-            let mut spacing = surface.spacing;
+            let mut spacing=self.terrain.interval_drag.as_ref().filter(|(id,_)|id==&surface.id).map_or(surface.spacing,|(_,d)|*d);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 9.0;
                 ui.label(self.t("Contour interval", "等高距"));
                 let response = ui.add(egui::DragValue::new(&mut spacing).speed(0.05).range(0.001..=1e6).suffix(" m"));
-                if response.changed() {
+                if response.dragged() {
+                    self.terrain.interval_drag=Some((surface.id.clone(),spacing));
+                }else if response.changed()||response.drag_stopped() {
+                    self.terrain.interval_drag=None;
+                    if spacing==surface.spacing{return}
                     self.edit(ui.ctx(), json!({"op":"terrain_settings", "terrain_id":surface.id, "spacing":spacing}));
                 }
             });
@@ -626,7 +833,13 @@ impl Workbench {
                 .small_button(self.t("Delete profile", "删除剖面"))
                 .clicked()
             {
-                self.edit(ui.ctx(), json!({"op":"terrain_profile_remove", "id":id}));
+                if self.is_native() {
+                    if let Some(r) = self.terrain.snapshot.profiles.iter().find(|r| r.id == id) {
+                        self.request_profile_removal(id, r.name.clone());
+                    }
+                } else {
+                    self.edit(ui.ctx(), json!({"op":"terrain_profile_remove", "id":id}));
+                }
             }
         }
     }
@@ -635,6 +848,19 @@ impl Workbench {
         let Some(session) = self.session.clone() else {
             return;
         };
+        if self.is_native() {
+            if let Some(profile) = self.terrain.profile.as_ref().filter(|p| p.id == id)
+                && let Some(bytes) = &profile.csv
+            {
+                self.terrain.saving = true;
+                deliver(
+                    &self.terrain.sender,
+                    ctx,
+                    Event::Csv(session, format!("{}.csv", profile.name), Ok(bytes.clone())),
+                );
+            }
+            return;
+        }
         let Some(url) = self.session_url(&format!(
             "terrain-profile-csv?id={}",
             urlencoding::encode(id)

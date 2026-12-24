@@ -1,6 +1,12 @@
 @group(0) @binding(1) var<storage, read> preview_members: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> placements: array<PlacedObject>;
 
+@group(0) @binding(3) var<storage, read> line_intervals: array<vec4<f32>>;
+
+fn line_record(index: u32) -> vec4<f32> {
+    return line_intervals[index];
+}
+
 fn preview_record(index: u32) -> vec4<u32> {
     return preview_members[index];
 }

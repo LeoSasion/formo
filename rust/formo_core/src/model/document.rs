@@ -1,27 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A headless document owns its resources, stable identities and history.
 //! A batch only retains the records it changed, not a clone of the document.
+pub(super) mod array;
+pub use array::CopiedSelection;
 mod assembly;
+mod clipboard;
+pub(super) mod curve_ids;
+mod family;
+pub use clipboard::GeometryClip;
+pub(super) use family::{Family, FamilyLink};
 pub mod display;
+mod layer_rename;
+pub(super) use layer_rename::LayerRename;
+mod loose;
+mod member_join;
+mod member_motion;
+mod member_property;
+pub(super) use member_join::MemberEdit;
+pub(super) use member_property::{MemberProperty, MemberValue};
 pub(super) mod members;
 mod output;
+pub(super) mod redraw;
+pub use redraw::ProfileValue;
 mod regroup;
+mod replacement;
+mod split_parts;
+pub(super) use replacement::{Replacement, valid_template};
+mod relocation;
+pub(super) use relocation::Relocation;
 mod removal;
+pub use removal::GroupRemovalReview;
 mod slots;
+mod visibility;
 use super::{batch::layer_label, fail, Context, Creation, Host, Patch, Result};
 use formo_api::{Action, Changes, Failure, Layer, Material, Measurement, Object, DEFAULT_LAYER};
 use output::Encoding;
 pub(super) use regroup::Regroup;
-pub(super) use removal::Removal;
+pub(super) use removal::{Removal, SolidPlan};
+pub(super) use slots::Slots;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use uuid::Uuid;
-
-const HISTORY_LIMIT: usize = 200;
+pub use visibility::HiddenSelection;
 
 /// The document owns all present placements. Only the matching history entry
 /// holds removed objects. The same immutable change list serves readers.
 struct HistoryEntry {
+    drawing: Option<Box<redraw::Drawing>>,
+    copies: Option<Box<array::Copies>>,
     patch: Patch,
     receipt: super::Receipt,
     alternate_state: u64,
@@ -34,10 +60,20 @@ pub struct Document {
     projections: super::analysis::Reuse<std::sync::Weak<super::geometry::WireMesh>>,
     skins: super::topology::SkinCache,
     workbench: Option<super::fm_input::Workbench>,
+    curves: super::fm::CurveTable,
     view: display::FileView,
     window: Option<Box<display::Window>>,
+    guides: Vec<formo_api::ConstructionGuide>,
+    sections: Vec<super::cuts::Section>,
+    patterns: super::pat::Library,
+    lines: super::lin::Styles,
+    scenes: super::scenes::Book,
+    textures: super::textures::Library,
+    site: super::survey::Book,
+    labels: Vec<super::leaders::Leader>,
     dimensions: Vec<super::dimensions::Dimension>,
     objects: Vec<Creation>,
+    kept: Vec<Creation>,
     shared: super::hierarchy::Shared,
     nested: super::hierarchy::NestedMeshes,
     index: HashMap<String, usize>,
@@ -48,6 +84,7 @@ pub struct Document {
     history_state: u64,
     // Conservative on-disk size, exchanged with the matching history state.
     fm_bound: usize,
+    undo_limit: u16,
     undo: VecDeque<HistoryEntry>,
     redo: Vec<HistoryEntry>,
 }
@@ -57,10 +94,19 @@ impl Default for Document {
         let id = Uuid::new_v4().simple().to_string();
         Self {
             workbench: None,
+            curves: Default::default(),
             view: display::FileView::default(),
             window: None,
             history_state: 0,
             fm_bound: 1024,
+            guides: Vec::new(),
+            sections: Vec::new(),
+            patterns: Default::default(),
+            lines: Default::default(),
+            scenes: Default::default(),
+            textures: Default::default(),
+            site: Default::default(),
+            labels: Vec::new(),
             dimensions: Vec::new(),
             journal: super::Journal::default(),
             projections: Default::default(),
@@ -70,17 +116,20 @@ impl Default for Document {
                 document_id: id,
                 generation: 0,
                 active_layer: None,
+                north_deg: Some(0.),
                 blocked_layers: Default::default(),
                 editing_group: false,
                 has_dimensions: false,
             },
             objects: Vec::new(),
+            kept: Vec::new(),
             shared: Default::default(),
             nested: Default::default(),
             index: HashMap::new(),
             materials: super::Palette::new(),
             layers: vec![Layer::new(DEFAULT_LAYER.into())],
             plugin_data: Default::default(),
+            undo_limit: Self::DEFAULT_UNDO_LIMIT,
             undo: VecDeque::new(),
             redo: Vec::new(),
         }
@@ -88,6 +137,147 @@ impl Default for Document {
 }
 
 impl Document {
+    /// New project defaults are initial state, never a synthetic first edit.
+    pub fn with_units(settings: formo_api::DocumentUnits) -> Result<Self> {
+        if !settings.supported() {
+            return fail("document_units", "Invalid document unit or precision.");
+        }
+        let mut doc = Self::default();
+        doc.scenes.document_units = Some(settings);
+        let size = doc
+            .write_fm_limited(std::io::sink(), super::MAX_NATIVE_FILE_BYTES)
+            .map_err(|_| output::too_large())?;
+        doc.fm_bound = doc.reserve_stamps(size);
+        Ok(doc)
+    }
+
+    pub const DEFAULT_UNDO_LIMIT: u16 = 200;
+
+    /// Session preference, never serialized. Zero retains all steps. Keep
+    /// redo available and reapply the limit as each whole batch returns.
+    pub fn set_undo_limit(&mut self, steps: u16) {
+        self.undo_limit = steps;
+        self.trim_undo();
+    }
+
+    fn trim_undo(&mut self) {
+        let limit = usize::from(self.undo_limit);
+        if limit > 0 && self.undo.len() > limit {
+            self.undo.drain(..self.undo.len() - limit);
+        }
+    }
+
+    /// Endpoint bindings at the same row index as the current drawing.
+    pub fn dimension_bindings(&self, index: usize) -> Option<[bool; 2]> {
+        self.dimensions
+            .get(index)
+            .map(super::dimensions::Dimension::bound)
+    }
+
+    /// Root occurrence and first-use vertex ordinal of each attached end.
+    /// Like the drawing, these are valid only at the observed revision.
+    pub fn dimension_targets(&self,index:usize)->Option<[Option<(&str,usize)>;2]> {
+        self.dimensions.get(index).map(super::dimensions::Dimension::targets)
+    }
+
+    pub fn labels(&self) -> &[super::leaders::Leader] {
+        &self.labels
+    }
+
+    pub fn textures(&self) -> &super::textures::Library {
+        &self.textures
+    }
+    pub fn survey_book(&self) -> &super::survey::Book {
+        &self.site
+    }
+    fn check_site_links(&self) -> Result<()> {
+        for route in &self.site.routes {
+            if let Some(id)=&route.terrain_id{
+                if self.index.get(id).and_then(|&i|self.objects[i].container.as_ref()).and_then(|c|c.terrain).is_none(){
+                    return fail("object_in_use","Keep the profiled terrain at the root or remove its profiles first.");
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Only explicit object hides in the current undo stack count. Ignore
+    /// retired IDs and already visible members, including partial restores.
+    fn last_hidden_objects(&self) -> std::collections::HashSet<&String> {
+        let hidden: std::collections::HashSet<_> = super::hierarchy::walk(&self.objects)
+            .filter(|row| row.object.hidden)
+            .map(|row| &row.object.id)
+            .collect();
+        if hidden.is_empty() {
+            return hidden;
+        }
+        for entry in self.undo.iter().rev() {
+            let batch: std::collections::HashSet<_> = entry
+                .patch
+                .edited
+                .iter()
+                .filter(|edit| {
+                    !edit.before.hidden && edit.after.hidden && hidden.contains(&edit.after.id)
+                })
+                .map(|edit| &edit.after.id)
+                .collect();
+            if !batch.is_empty() {
+                return batch;
+            }
+        }
+        Default::default()
+    }
+
+    pub fn can_unhide_last(&self) -> bool {
+        !self.last_hidden_objects().is_empty()
+    }
+
+    /// Resolve the pane side of a just-committed workbench event while the
+    /// session still owns the document. Preview, no-op and stale replies have
+    /// no transition. A pane remains live in the host, including while hidden.
+    pub fn committed_pane_style(
+        &self,
+        event: &formo_api::Event,
+    ) -> Option<(usize, formo_api::SceneStyle)> {
+        let action = event.action;
+        if !event.changes.scenes_changed
+            || event.revision != self.ctx.revision_at(self.ctx.generation)
+        {
+            return None;
+        }
+        let entry = match action {
+            Action::Undo => self.redo.last()?,
+            Action::Apply | Action::Redo => self.undo.back()?,
+            _ => return None,
+        };
+        let change = entry.patch.pane_style.as_ref()?;
+        Some((
+            change.pane,
+            if action == Action::Undo {
+                change.before
+            } else {
+                change.after
+            },
+        ))
+    }
+
+    pub fn scenes(&self) -> &super::scenes::Book {
+        &self.scenes
+    }
+
+    pub fn sections(&self) -> &[super::cuts::Section] {
+        &self.sections
+    }
+
+    /// Export project line types in paper millimetres without changing history.
+    pub fn export_lin(&self) -> Result<String> {
+        super::lin::export(&self.lines.custom)
+    }
+
+    /// Export line-based defaults and project patterns without editing the document.
+    pub fn export_pat(&self) -> Result<String> {
+        super::pat::export(&self.patterns)
+    }
+
     pub fn status(&self) -> formo_api::Reply {
         self.ctx.reply()
     }
@@ -128,6 +318,9 @@ impl Document {
     }
 
     fn publish_layers(&mut self, patch: &Patch, forward: bool) {
+        if let Some(rename) = &patch.layer_rename {
+            rename.apply(self, forward);
+        }
         if patch.layer_changes.is_empty() {
             return;
         }
@@ -140,6 +333,11 @@ impl Document {
                 };
                 layer.visible = state.visible;
                 layer.locked = state.locked;
+                layer.hatch = state.hatch;
+                layer.linetype = state.linetype;
+                layer.lin.clone_from(&state.lin);
+                layer.pat.clone_from(&state.pat);
+                layer.color = state.color;
                 if layer.writable() {
                     self.ctx.blocked_layers.remove(&layer.name);
                 } else {
@@ -162,6 +360,10 @@ impl Document {
     }
 
     fn swap_definitions(&mut self, patch: &mut Patch) {
+        if patch.family.is_some() {
+            self.swap_family(patch);
+            return;
+        }
         for (owner, mesh) in &mut patch.definitions {
             let current = self.objects[self.index[owner]]
                 .mesh
@@ -191,6 +393,9 @@ impl Document {
             } else {
                 &mut self.objects[self.index[id]]
             };
+            if let Some(frames) = &patch.member_frame {
+                frames[usize::from(forward)].write(&mut entry.object);
+            }
             if let Some(fork) = patch.member_forks.get(id) {
                 entry.object.prototype_id = Some(if forward {
                     id.clone()
@@ -210,15 +415,38 @@ impl Document {
         }
     }
 
+    // Exact group scaling is an isolated edit. All descendants keep their
+    // IDs and their original definition order through undo and redo.
+    fn swap_replaced_group(&mut self,patch:&mut Patch) {
+        if let Some(next) = &mut patch.piece_swap {
+            let index = self.index[&next.object.id];
+            std::mem::swap(&mut self.objects[index], next);
+        }
+        if patch.replaced_group.is_some(){
+            let index=self.index[&patch.edited[0].before.id];
+            std::mem::swap(&mut self.objects[index].container,&mut patch.replaced_group);
+        }
+    }
+
     fn forward(&mut self, patch: &mut Patch) {
-        if let Some(plan) = &mut patch.regroup {
+        if let Some(delta) = &mut patch.curve_delta {
+            delta.swap(&mut self.curves);
+        }
+        self.swap_replaced_group(patch);
+        if let Some((at, _)) = patch.placed_template.as_deref() {
+            self.kept.remove(*at);
+        }
+        if let Some(plan) = &mut patch.replacement {
             plan.apply(self, true);
-            super::dimensions::swap(&mut self.dimensions, patch);
-            return;
+        }
+        if let Some(plan) = &mut patch.relocation {
+            plan.apply(self, true);
+        }
+        if let Some(plan) = patch.regroup.as_mut().filter(|p| p.path.is_empty()) {
+            plan.apply(self, true);
         }
         if let Some(removal) = &mut patch.removal {
             removal.take(self);
-            return;
         }
         super::data::swap(&mut self.plugin_data, &mut patch.plugin_data);
         self.materials.extend(patch.materials.iter().map(|m| {
@@ -228,6 +456,43 @@ impl Document {
         self.layers.extend_from_slice(&patch.layers);
         self.publish_layers(patch, true);
         self.swap_colors(patch);
+        if let Some(edit) = &mut patch.dimension_edit {
+            edit.toggle(&mut self.dimensions);
+            if matches!(edit, super::dimensions::Change::Remove { .. }) {
+                self.ctx.has_dimensions = self
+                    .dimensions
+                    .iter()
+                    .any(|row| row.path_ids().next().is_some());
+            }
+        }
+        if let Some(change) = &mut patch.leader {
+            change.toggle(&mut self.labels);
+        }
+        if let Some(c) = &mut patch.texture {
+            self.textures.swap(c);
+        }
+        if let Some(rows) = &mut patch.site {
+            std::mem::swap(&mut self.site, rows);
+        }
+        if let Some(property) = &mut patch.member_property {
+            property.swap(self);
+        }
+        patch.scene_visibility.toggle(&mut self.objects);
+        if let Some(book) = &mut patch.scenes {
+            std::mem::swap(&mut self.scenes, book);
+        }
+        if let Some(lines) = &mut patch.lines {
+            std::mem::swap(&mut self.lines, lines);
+        }
+        if let Some(patterns) = &mut patch.patterns {
+            std::mem::swap(&mut self.patterns, patterns);
+        }
+        if let Some(rows) = &mut patch.sections {
+            std::mem::swap(&mut self.sections, rows);
+        }
+        if let Some(change) = &patch.north_deg {
+            self.ctx.north_deg = Some(change.after);
+        }
         if let Some(change) = &patch.active_layer {
             self.ctx.active_layer = layer_label(&change.after);
         }
@@ -235,6 +500,15 @@ impl Document {
             self.objects[self.index[&edit.before.id]].object = edit.after.clone();
         }
         self.publish_geometry(patch, true);
+        if let Some(plan) = &mut patch.member_edit {
+            plan.apply(self, true);
+        }
+        if let Some(plan) = patch.regroup.as_mut().filter(|p| !p.path.is_empty()) {
+            plan.apply(self, true);
+        }
+        if let Some(joined) = &mut patch.joined {
+            joined.take(self);
+        }
         for (id, (old, new)) in &patch.forks.links {
             // The original first placement remains an owner. Mesh clones
             // share immutable tessellation until a real geometry edit.
@@ -261,9 +535,19 @@ impl Document {
         for mount in &patch.mounts {
             self.publish_mount(mount);
         }
+        self.relink_earlier_instances(&patch.earlier_instances, true);
         self.publish_members(patch, true);
         self.swap_definitions(patch);
         super::dimensions::swap(&mut self.dimensions, patch);
+        for (&index, row) in &mut patch.guide_moves {
+            std::mem::swap(&mut self.guides[index], row);
+        }
+        if let Some(slots) = &patch.guide_removal {
+            patch.guides = slots.take_rows(&mut self.guides);
+        } else if !patch.guides.is_empty() {
+            patch.guide_start = Some(self.guides.len());
+            self.guides.append(&mut patch.guides);
+        }
         if !patch.dimensions.is_empty() {
             patch.dimension_start = Some(self.dimensions.len());
             self.dimensions.append(&mut patch.dimensions);
@@ -272,23 +556,33 @@ impl Document {
     }
 
     fn backward(&mut self, patch: &mut Patch, count: usize) {
-        if let Some(plan) = &mut patch.regroup {
-            plan.apply(self, false);
-            super::dimensions::swap(&mut self.dimensions, patch);
-            return;
+        if let Some(delta) = &mut patch.curve_delta {
+            delta.swap(&mut self.curves);
         }
+        self.swap_replaced_group(patch);
         if let Some(removal) = &mut patch.removal {
             removal.restore(self);
-            return;
+        }
+        if let Some(joined) = &mut patch.joined {
+            joined.restore(self);
         }
         // Inserts always append, and only the top transaction can be undone.
+        if let Some(slots) = &patch.guide_removal {
+            slots.restore_rows(&mut self.guides, &mut patch.guides);
+        } else if let Some(start) = patch.guide_start.take() {
+            patch.guides = self.guides.split_off(start);
+        }
         if let Some(start) = patch.dimension_start.take() {
             patch.dimensions = self.dimensions.split_off(start);
             self.ctx.has_dimensions = patch.has_anchors;
         }
         super::dimensions::swap(&mut self.dimensions, patch);
+        for (&index, row) in &mut patch.guide_moves {
+            std::mem::swap(&mut self.guides[index], row);
+        }
         self.swap_definitions(patch);
         self.publish_members(patch, false);
+        self.relink_earlier_instances(&patch.earlier_instances, false);
         for mount in &patch.mounts {
             self.retract_mount(mount);
         }
@@ -296,7 +590,7 @@ impl Document {
             handoff.undo(&mut self.shared, &mut self.nested);
         }
         super::data::swap(&mut self.plugin_data, &mut patch.plugin_data);
-        if count != 0 {
+        if count != 0 && patch.regroup.is_none() {
             patch.created = self.objects.split_off(self.objects.len() - count);
             for c in &patch.created {
                 self.index.remove(&c.object.id);
@@ -304,6 +598,9 @@ impl Document {
         }
         for edit in &patch.edited {
             self.objects[self.index[&edit.before.id]].object = edit.before.clone();
+        }
+        if let Some(plan) = &mut patch.member_edit {
+            plan.apply(self, false);
         }
         self.publish_geometry(patch, false);
         for (id, (old, _)) in &patch.forks.links {
@@ -313,12 +610,57 @@ impl Document {
         }
         self.materials
             .truncate(self.materials.len() - patch.materials.len());
+        if let Some(edit) = &mut patch.dimension_edit {
+            edit.toggle(&mut self.dimensions);
+            self.ctx.has_dimensions = patch.has_anchors;
+        }
+        if let Some(change) = &mut patch.leader {
+            change.toggle(&mut self.labels);
+        }
+        if let Some(c) = &mut patch.texture {
+            self.textures.swap(c);
+        }
+        if let Some(rows) = &mut patch.site {
+            std::mem::swap(&mut self.site, rows);
+        }
+        if let Some(property) = &mut patch.member_property {
+            property.swap(self);
+        }
+        patch.scene_visibility.toggle(&mut self.objects);
+        if let Some(book) = &mut patch.scenes {
+            std::mem::swap(&mut self.scenes, book);
+        }
+        if let Some(lines) = &mut patch.lines {
+            std::mem::swap(&mut self.lines, lines);
+        }
+        if let Some(patterns) = &mut patch.patterns {
+            std::mem::swap(&mut self.patterns, patterns);
+        }
+        if let Some(rows) = &mut patch.sections {
+            std::mem::swap(&mut self.sections, rows);
+        }
+        if let Some(change) = &patch.north_deg {
+            self.ctx.north_deg = Some(change.before);
+        }
         if let Some(change) = &patch.active_layer {
             self.ctx.active_layer = layer_label(&change.before);
         }
         self.swap_colors(patch);
         self.publish_layers(patch, false);
         self.layers.truncate(self.layers.len() - patch.layers.len());
+        if let Some((at, row)) = patch.placed_template.as_deref() {
+            self.kept.insert(*at, row.clone());
+        }
+        if let Some(plan) = &mut patch.replacement {
+            plan.apply(self, false);
+        }
+        if let Some(plan) = &mut patch.relocation {
+            plan.apply(self, false);
+        }
+        // Recreate every lifted member before putting it back into the group.
+        if let Some(plan) = &mut patch.regroup {
+            plan.apply(self, false);
+        }
     }
 
     /// Native snapshots must round-trip byte for byte. A supported workbench
@@ -327,17 +669,28 @@ impl Document {
         let scene = super::fm_input::read(bytes)?;
         let mut doc = Self {
             workbench: scene.workbench,
+            curves: scene.curves,
             view: scene.view,
+            guides: scene.guides,
+            sections: scene.sections,
+            patterns: scene.hatch_patterns,
+            lines: scene.line_types,
+            scenes: scene.named_scenes,
+            textures: scene.textures,
+            site: scene.site,
+            labels: scene.text_labels,
             dimensions: scene.dimensions,
             materials: scene.materials,
             layers: scene.layers,
             plugin_data: scene.plugin_data,
             objects: scene.objects,
+            kept: scene.kept,
             shared: scene.shared,
             nested: scene.nested,
             ..Self::default()
         };
         doc.ctx.namespace = scene.namespace;
+        doc.ctx.north_deg = Some(scene.north_deg);
         doc.ctx.active_layer = scene.active_layer;
         doc.ctx.blocked_layers.extend(
             doc.layers
@@ -358,14 +711,16 @@ impl Document {
                 return fail("duplicate_id", "The document has duplicate object IDs.");
             }
         }
-        if doc.objects.iter().any(|c| c.container.is_some()) {
+        doc.check_site_links()?;
+        if !doc.kept.is_empty() || doc.objects.iter().any(|c| c.container.is_some()) {
             let mut ids = std::collections::HashSet::new();
-            if super::hierarchy::walk(&doc.objects)
+            if super::hierarchy::walk(&doc.objects).chain(&doc.kept)
                 .any(|entry| !ids.insert(entry.object.id.as_str()))
             {
                 return fail("duplicate_id", "The document has duplicate object IDs.");
             }
         }
+        doc.validate_curve_table()?;
         if !doc.dimensions.is_empty() {
             let tree = super::hierarchy::FileTree::new(&doc.objects, &doc.index, &doc.shared);
             doc.ctx.has_dimensions =
@@ -403,7 +758,29 @@ impl Document {
         {
             return Err(super::fm_input::unsupported());
         }
-        doc.fm_bound = doc.reserve_stamps(encoded.len());
+        // Prove every field against the Qt encoding before switching to the
+        // native scene table. Its IDs and derived render fields can grow the file.
+        let upgrade_hatches = doc.workbench.as_mut().is_some_and(|w| std::mem::take(&mut w.legacy_hatch_options));
+        let legacy = doc.workbench.as_mut().and_then(|w| w.legacy_scenes.take());
+        let upgrade_scenes = legacy.is_some();
+        if let Some(legacy) = legacy {
+            let mut book = legacy.convert(&doc.ctx.namespace)?;
+            book.dimension_style = doc.scenes.dimension_style.take();
+            book.validate(&doc.sections, &doc.layers)
+                .map_err(|_| super::fm_input::unsupported())?;
+            if book.without_retired(&doc.objects).is_some() {
+                return Err(super::fm_input::unsupported());
+            }
+            doc.scenes = book;
+        }
+        let size = if upgrade_hatches || upgrade_scenes {
+            drop(encoded);
+            doc.write_fm_limited(std::io::sink(), super::MAX_NATIVE_FILE_BYTES)
+                .map_err(|_| output::too_large())?
+        } else {
+            encoded.len()
+        };
+        doc.fm_bound = doc.reserve_stamps(size);
         Ok(doc)
     }
 
@@ -480,7 +857,17 @@ impl Document {
             &dimensions,
             &self.plugin_data,
             super::fm::Presentation {
+                kept: &self.kept,
+                guides: &self.guides,
+                sections: &self.sections,
+                hatch_patterns: &self.patterns,
+                line_types: &self.lines,
+                named_scenes: &self.scenes,
+                textures: &self.textures,
+                site: &self.site,
+                text_labels: &self.labels,
                 workbench: self.workbench.as_ref(),
+                curves: &self.curves,
                 view,
             },
         );
@@ -530,21 +917,152 @@ impl Document {
                 }
             }
         }
+        if let Some(plan) = &mut patch.member_edit {
+            plan.prepare_removal(self)?;
+        }
         self.prepare_assemblies(&mut patch)?;
         self.prepare_members(&mut patch);
         super::dimensions::prepare(&self.dimensions, &mut patch)?;
         let check_dimensions = patch.moves_dimensions();
         let check_drawing = self.window.is_some() && patch.affects_drawing();
+        // Legacy metadata can be preserved verbatim before a style edit.
+        // FM 22 reads document units strictly. Reject a lossy promotion
+        // before preview or commit until the user replaces those units.
+        if patch
+            .scenes
+            .as_ref()
+            .is_some_and(|book| book.edited_dimension_style && book.document_units.is_none())
+            && self
+                .workbench
+                .as_ref()
+                .and_then(|m| m.units.as_ref())
+                .is_some_and(|units| !units.supported())
+        {
+            return fail(
+                "document_units",
+                "Choose supported document units before editing dimension style.",
+            );
+        }
         let bound = self.next_fm_bound(&patch);
         let count = patch.created.len();
         let budget = self.fm_budget();
         let growth = if !apply && count != 0 && bound > budget {
-            patch.preview_id_growth()
+            patch.preview_id_growth(!self.curves.is_empty() || self.curve_changes(&patch))
         } else {
             0
         };
+        // Appending the first curve to an older straight wire can shift
+        // IDs of later authored definitions even without moving any rows.
+        let acquired_curve = |edit: &super::GeometryChange| {
+            !edit.before.has_rims() && edit.after.wire_roles().is_some()
+        };
+        let lost_curve = |edit: &super::GeometryChange| {
+            edit.before.wire_roles().is_some() && !edit.after.has_rims()
+        };
+        // Extracted children are inserted beside wrapped members rather
+        // than necessarily at the end. Count their slots before checking
+        // the ordinal of each survivor, but don't compare them to old IDs.
+        let extracted = patch
+            .regroup
+            .as_ref()
+            .map_or(&[][..], |p| p.extracted.as_slice());
+        let frozen = self.freeze_curves(&patch);
+        let rim_order = (frozen.is_none()
+            && self.curves.is_empty()
+            && (patch
+                .geometry
+                .values()
+                .any(|edit| acquired_curve(edit) || lost_curve(edit))
+                || extracted
+                    .iter()
+                    .any(|row| row.mesh.as_ref().is_some_and(super::Mesh::has_rims))
+                || patch.removal.as_ref().is_some_and(|r| r.transfers_links())
+                || patch.group_change.is_some()
+                || patch.member_edit.is_some()
+                || patch
+                    .regroup
+                    .as_ref()
+                    .is_some_and(|p| p.nested || !p.path.is_empty())))
+        .then(|| {
+            let added = super::hierarchy::walk(&patch.created)
+                .chain(extracted)
+                .filter(|row| row.mesh.as_ref().is_some_and(super::Mesh::has_rims))
+                .map(|row| row.object.id.clone())
+                .collect::<std::collections::HashSet<_>>();
+            (regroup::rim_order(self), added)
+        });
         self.forward(&mut patch);
+        if patch.removal.is_some()
+            || patch.joined.is_some()
+            || patch.regroup.is_some()
+            || patch.member_edit.is_some()
+            || patch.replaced_group.is_some()
+        {
+            if let Some(next) = self.scenes.without_retired(&self.objects) {
+                let old = std::mem::replace(&mut self.scenes, next);
+                patch.scenes.get_or_insert(old);
+            }
+        }
         let admission = (|| {
+            if let Some(frozen) = frozen {
+                self.bind_curves(&mut patch, frozen)?;
+            }
+            self.check_site_links()?;
+            if patch.dimension_edit.is_some() && !check_drawing {
+                super::dimensions::check_labels(&self.dimensions)?;
+            }
+            if let Some(change) = patch.texture.as_ref().filter(|c| c.removing) {
+                if super::hierarchy::walk(&self.objects).chain(&self.kept)
+                    .filter_map(|o| o.mesh.as_ref()?.attributes())
+                    .any(|a| {
+                        a.faces.iter().any(|f| {
+                            f.texture.is_some() && f.material.as_ref() == Some(&change.name)
+                                || f.back_texture.is_some()
+                                    && f.back_material.as_ref() == Some(&change.name)
+                        })
+                    })
+                {
+                    return fail(
+                        "texture",
+                        "Restore default positions before removing a placed texture.",
+                    );
+                }
+            }
+            if rim_order.is_some_and(|(before, mut added)| {
+                if let Some(edit) = &patch.member_edit {
+                    added.extend(edit.weld.previously_straight().cloned());
+                }
+                let new = patch
+                    .member_edit
+                    .as_ref()
+                    .map_or(&[][..], |d| d.ids.as_slice());
+                // Count the new curve when computing following ordinals,
+                // then compare only definitions present before this stroke.
+                let removed = patch
+                    .member_edit
+                    .as_ref()
+                    .map(|p| p.removed.as_slice())
+                    .unwrap_or_default();
+                before
+                    .into_iter()
+                    .filter(|(id, _)| {
+                        !removed.contains(id)
+                            && !patch.regroup.as_ref().is_some_and(|group| {
+                                group.weld.pairs.iter().any(|[old, _]| old == id)
+                            })
+                            && !patch.geometry.get(id).is_some_and(lost_curve)
+                    })
+                    .ne(regroup::rim_order(self).into_iter().filter(|(id, _)| {
+                        !new.contains(id)
+                            && !added.contains(id)
+                            && !patch.geometry.get(id).is_some_and(acquired_curve)
+                    }))
+            }) {
+                return fail(
+                    "protected_curve",
+                    "The edit would renumber a surviving curve.",
+                );
+            }
             if check_dimensions {
                 let tree =
                     super::hierarchy::FileTree::new(&self.objects, &self.index, &self.shared);
@@ -568,29 +1086,179 @@ impl Document {
 
 impl Host for Document {
     const RIGID_PLACEMENTS: bool = true;
+    const CURVE_BINDINGS: bool = true;
+    fn lettering(&self, id: &str) -> Result<&Creation> {
+        let c = self.root_group(id)?;
+        if !c.pristine_text() {
+            return fail(
+                "text",
+                "Choose original lettering without individual edits.",
+            );
+        }
+        let ids = super::hierarchy::walk(std::slice::from_ref(c))
+            .map(|row| row.object.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        if self.dimensions.iter().flat_map(|d| d.path_ids()).any(|key| ids.contains(key.as_str())) {
+            return fail("object_in_use", "A dimension is attached to the lettering.");
+        }
+        super::data::check_relocation(self, &self.plugin_data, &ids)?;
+        Ok(c)
+    }
+    fn scale_group(&self, id: &str) -> Result<&Creation> {
+        self.root_group(id)
+    }
+    fn family(&self, target: &formo_api::Target, expected: usize) -> Result<Family> {
+        self.resolve_family(target, expected)
+    }
+    fn copy_link(
+        &self,
+        id: &str,
+        left: &std::cell::Cell<usize>,
+    ) -> Result<Option<super::hierarchy::CopyLink>> {
+        self.embedded_copy_link(id, left)
+    }
+    fn visible_definition<'a>(&'a self, embedded: &'a str) -> Result<&'a str> {
+        let stored = self
+            .nested
+            .get(embedded)
+            .ok_or_else(super::hierarchy::missing)?;
+        Ok(stored.visible.as_deref().unwrap_or(embedded))
+    }
+    fn has_nested_instances(&self, owner: &str) -> bool {
+        self.shared.contains_key(owner)
+    }
+    fn can_draw_in(&self, group: &&Creation) -> bool {
+        group.mesh.is_none() && group.source_id().is_none() && !group.children().is_empty()
+    }
     fn context(&self) -> &Context {
         &self.ctx
     }
 
+    fn plan_relocation(
+        &self,
+        path: Vec<String>,
+        ids: Vec<String>,
+        destination: Vec<String>,
+        check: impl FnMut(&Object, &super::Mesh) -> Result<()>,
+    ) -> Result<Relocation> {
+        Relocation::plan(self, path, ids, destination, check)
+    }
+
     fn plan_regroup(
         &self,
+        path: Vec<String>,
         root: Object,
         ids: Option<Vec<String>>,
+        allow_groups: bool,
         check: impl FnMut(&Object, &super::Mesh) -> Result<()>,
     ) -> Result<Regroup> {
-        Regroup::plan(self, root, ids, check)
+        Regroup::plan(self, path, root, ids, allow_groups, check)
+    }
+
+    fn solid_plan(
+        &self,
+        ids: Vec<String>,
+        op: formo_api::SolidOperation,
+        check: impl FnMut(&Object, &super::Mesh) -> Result<()>,
+        left: &mut usize,
+    ) -> Result<SolidPlan> {
+        SolidPlan::new(self, ids, op, check, left)
     }
 
     fn plan_removal(
         &self,
         ids: Vec<String>,
+        groups: Option<&[String]>,
+        dimensions: Option<&super::dimensions::Change>,
         check: impl FnMut(&super::Mesh) -> Result<()>,
     ) -> Result<Removal> {
-        Removal::plan(self, ids, check)
+        Removal::plan(self, ids, groups, dimensions, check)
     }
 
     fn redo_removes(&self) -> bool {
-        self.redo.last().is_some_and(|e| e.patch.removal.is_some())
+        self.redo.last().is_some_and(|e| {
+            e.patch.removal.is_some()
+                || e.patch.guide_removal.is_some()
+                || e.patch
+                    .group_change
+                    .as_ref()
+                    .is_some_and(|c| !c.removed.is_empty())
+                || matches!(
+                    e.patch.dimension_edit,
+                    Some(super::dimensions::Change::Remove { .. })
+                )
+                || e.patch.removes_section
+                || e.patch.removes_scene
+                || e.patch.texture.as_ref().is_some_and(|c| c.removing)
+                || e.patch.lines.as_ref().is_some_and(|next| {
+                    next.custom.len() < self.lines.custom.len()
+                })
+                || e.patch.removes_route
+                || e.patch
+                    .leader
+                    .as_ref()
+                    .is_some_and(super::leaders::Change::removing)
+                || e.patch.erased_elements
+                || e.receipt.array_output.is_some()
+        })
+    }
+
+    fn dimension_rows(&self) -> Option<&[super::dimensions::Dimension]> {
+        Some(&self.dimensions)
+    }
+
+    fn leaders(&self) -> Option<&[super::leaders::Leader]> {
+        Some(&self.labels)
+    }
+
+    fn textures(&self) -> Option<&super::textures::Library> {
+        Some(&self.textures)
+    }
+    fn site(&self) -> Option<&super::survey::Book> {
+        Some(&self.site)
+    }
+    fn set_member_visibility(
+        &self,
+        path: &[String],
+        ids: &[String],
+        hidden: bool,
+    ) -> Result<super::scenes::Visibility> {
+        self.member_visibility(path, ids, hidden)
+    }
+    fn unhide_objects(&self, last: bool) -> Result<super::scenes::Visibility> {
+        use super::scenes::Visibility;
+        let batch = last.then(|| self.last_hidden_objects());
+        if batch.as_ref().is_some_and(|ids| ids.is_empty()) {
+            return Ok(Visibility::default());
+        }
+        Visibility::plan(
+            &self.objects,
+            |o| o.hidden && batch.as_ref().is_some_and(|ids| !ids.contains(&o.id)),
+            &[],
+            &[],
+        )
+    }
+    fn plan_layer_rename(&self, old: &str, new: &str) -> Result<LayerRename> {
+        LayerRename::plan(self, old, new)
+    }
+    fn scene_roots(&self) -> Option<&[Creation]> {
+        Some(&self.objects)
+    }
+    fn scenes(&self) -> Option<&super::scenes::Book> {
+        Some(&self.scenes)
+    }
+    fn line_types(&self) -> Option<(&super::lin::Styles, &[Layer])> {
+        Some((&self.lines, &self.layers))
+    }
+    fn patterns(&self) -> Option<(&super::pat::Library, &[Layer])> {
+        Some((&self.patterns, &self.layers))
+    }
+    fn cuts(&self) -> Option<&[super::cuts::Section]> {
+        Some(&self.sections)
+    }
+
+    fn guides(&self) -> Option<&[formo_api::ConstructionGuide]> {
+        Some(&self.guides)
     }
 
     fn dimension_count(&self) -> Option<usize> {
@@ -905,10 +1573,16 @@ impl Host for Document {
     }
 
     fn check_preview(&mut self, patch: Patch) -> Result<()> {
-        if !patch.affects_drawing() && patch.plugin_data.is_empty() {
+        if !patch.affects_drawing()
+            && patch.plugin_data.is_empty()
+            && patch.north_deg.is_none()
+            && patch.scenes.is_none()
+        {
             return Ok(());
         }
-        if !(patch.moves_dimensions() || self.window.is_some() && patch.affects_drawing())
+        if self.site.routes.is_empty()
+            && patch.dimension_edit.is_none()
+            && !(patch.moves_dimensions() || self.window.is_some() && patch.affects_drawing())
             && self.next_fm_bound(&patch) <= self.fm_budget()
         {
             return Ok(());
@@ -916,10 +1590,31 @@ impl Host for Document {
         self.stage(patch, false).map(drop)
     }
 
-    fn commit(&mut self, patch: Patch, receipt: super::Receipt) -> Result<()> {
+    fn commit(&mut self, patch: Patch, mut receipt: super::Receipt) -> Result<Arc<Changes>> {
         let alternate_bound = self.fm_bound;
         let patch = self.stage(patch, true)?;
+        // Only the staged tree can distinguish retired IDs from reparented
+        // descendants. Publish the final delta to both observers and history.
+        if patch.scenes.is_some() {
+            for event in
+                std::iter::once(&mut receipt.forward).chain(receipt.array_output.iter_mut())
+            {
+                if !event.scenes_changed {
+                    let changes = Arc::make_mut(event);
+                    changes.scenes_changed = true;
+                    if !changes
+                        .topics
+                        .contains(&formo_api::EventTopic::DocumentData)
+                    {
+                        changes.topics.push(formo_api::EventTopic::DocumentData);
+                    }
+                }
+            }
+        }
+        let changes = Arc::clone(&receipt.forward);
         let entry = HistoryEntry {
+            drawing: None,
+            copies: None,
             patch,
             receipt,
             alternate_state: self.history_state,
@@ -928,11 +1623,9 @@ impl Host for Document {
         self.ctx.generation += 1;
         self.history_state = self.ctx.generation;
         self.undo.push_back(entry);
-        if self.undo.len() > HISTORY_LIMIT {
-            self.undo.pop_front();
-        }
+        self.trim_undo();
         self.redo.clear();
-        Ok(())
+        Ok(changes)
     }
 
     fn history(&mut self, action: Action) -> Result<(Arc<Changes>, String)> {
@@ -942,7 +1635,11 @@ impl Host for Document {
                     .undo
                     .pop_back()
                     .ok_or_else(|| Failure::new("history", "No model batch to undo."))?;
-                self.backward(&mut entry.patch, entry.receipt.forward.created.len());
+                let count = entry.output().created.len();
+                self.backward(&mut entry.patch, count);
+                if let Some(batch) = &mut entry.copies {
+                    batch.restore_previous(self);
+                }
                 std::mem::swap(&mut self.fm_bound, &mut entry.alternate_bound);
                 self.ctx.generation += 1;
                 std::mem::swap(&mut self.history_state, &mut entry.alternate_state);
@@ -955,12 +1652,16 @@ impl Host for Document {
                     .redo
                     .pop()
                     .ok_or_else(|| Failure::new("history", "No model batch to redo."))?;
+                if let Some(batch) = &mut entry.copies {
+                    batch.withdraw_previous(self);
+                }
                 self.forward(&mut entry.patch);
                 std::mem::swap(&mut self.fm_bound, &mut entry.alternate_bound);
                 self.ctx.generation += 1;
                 std::mem::swap(&mut self.history_state, &mut entry.alternate_state);
                 let changes = entry.receipt.redo();
                 self.undo.push_back(entry);
+                self.trim_undo();
                 Ok(changes)
             }
             _ => fail("invalid_request", "Use undo or redo."),

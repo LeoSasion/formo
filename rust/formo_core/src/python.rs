@@ -11,7 +11,6 @@ mod camera;
 mod boxes;
 mod cap_rebuild;
 mod coverage;
-mod datum;
 mod dimension;
 mod draw_bake;
 mod drawing_input;

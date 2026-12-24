@@ -11,6 +11,14 @@ pub(in crate::app) struct DrawingPlane {
     edge: Option<[f64; 3]>,
     pub(in crate::app) rectangle: RectangleLock,
     pub(super) last_angle: Option<f32>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) live_side: Option<usize>,
+    pub(in crate::app) typed_sides: [Option<f64>; 2],
+    pub(in crate::app) typed_arc_end: Option<glam::DVec3>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) arc_start: Option<crate::viewport::ArcStart>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) arc_corner: Option<crate::viewport::ArcCornerPick>,
 }
 
 impl DrawingPlane {
@@ -18,9 +26,9 @@ impl DrawingPlane {
         self.axis.is_some() || self.reference.is_some()
     }
 
-    pub(in crate::app) fn hint(&self) -> Option<[f64; 3]> {
+    pub(in crate::app) fn hint(&self, viewport: &crate::viewport::Viewport) -> Option<[f64; 3]> {
         self.axis
-            .map(|a| a.direction().as_dvec3().to_array())
+            .map(|a| viewport.drawing_direction(a))
             .or(self.reference)
             .or(self.frozen)
     }
@@ -68,6 +76,7 @@ impl Tool {
                 | Self::Protractor
                 | Self::Rectangle
                 | Self::Circle
+                | Self::GuideCircle
                 | Self::Polygon
                 | Self::Arc
                 | Self::RotatedRectangle
@@ -166,10 +175,11 @@ impl Workbench {
             }
             // A different plane cannot inherit a radial arm off that plane.
             // Keep the first click and take a fresh reference on the new plane.
-            let normal = p.hint().or(p.surface);
+            let normal = p.hint(&self.viewport).or(p.surface);
             match &mut self.gesture {
-                Gesture::Rotate { center, arm, .. } => {
+                Gesture::Rotate { center, arm, preview_angle, .. } => {
                     *arm = None;
+                    *preview_angle = None;
                     self.transform_preview = None;
                     if let Some(n) = normal {
                         center.normal = n;
@@ -178,6 +188,7 @@ impl Workbench {
                 Gesture::Drawing(start, _) => {
                     if let Some(n) = normal {
                         start.normal = n;
+                        self.viewport.orient_rectangle(start);
                     }
                 }
                 Gesture::Arc { start, through }

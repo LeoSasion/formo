@@ -3,8 +3,13 @@
 //! point and edge order seen by the caller. The builder verifies the resulting
 //! graph and translates the point order once at the storage boundary.
 mod crossings;
+pub(in crate::model) mod fold;
+pub(in crate::model) mod follow;
+pub(in crate::model) mod bevel;
+pub(in crate::model) mod imprint;
 mod inset;
 mod span;
+pub(super) use span::{arc_disk, verify_divided_run};
 use super::super::{
     explicit::{boundary, pair, plane, project},
     fail,
@@ -232,6 +237,64 @@ fn split_face(
     Ok(())
 }
 
+/// Insert one ordered path as the common boundary of two child faces.
+/// The caller has already checked every span against this support.
+pub(super) fn partition_curve(
+    mesh: &mut MeshTopology,
+    face: usize,
+    path: &[usize],
+    attrs: &mut formo_api::MeshAttributes,
+    changes: &mut Vec<Relation>,
+) -> Result<()> {
+    let [start, end] = [path[0], *path.last().unwrap()];
+    let rings = &mesh.faces[face];
+    let outer = &rings[0];
+    let (.., normal, axis) = plane(&mesh.points, outer)?;
+    let locate = |v| {
+        outer
+            .iter()
+            .position(|&p| p == v)
+            .ok_or_else(|| Failure::new("arc_partition", "Pick outer boundaries."))
+    };
+    let (i, j) = (locate(start)?, locate(end)?);
+    let (lo, hi) = (i.min(j), i.max(j));
+    let via = &path[1..path.len() - 1];
+    let xy = |v: &usize| project(mesh.points[*v], axis);
+    let mut side = outer[..=lo].iter().map(xy).collect::<Vec<_>>();
+    if i < j {
+        side.extend(via.iter().map(xy));
+    } else {
+        side.extend(via.iter().rev().map(xy));
+    }
+    side.extend(outer[hi..].iter().map(xy));
+    let holes = rings[1..]
+        .iter()
+        .map(|ring| planar::inside::<Failure>(&side, xy(&ring[0]), |_, _| Ok(false)))
+        .collect::<Result<Vec<_>>>()?;
+    let next = mesh.faces.len();
+    split_face(
+        mesh,
+        face,
+        [start, end],
+        attrs,
+        Chord {
+            lo,
+            hi,
+            axis,
+            holes,
+        },
+        via.to_vec(),
+        changes,
+    )?;
+    for f in [face, next] {
+        let loop_ids = &mesh.faces[f][0];
+        if plane(&mesh.points, loop_ids)?.1.dot(normal) <= 0. {
+            return fail("arc_partition", "The arc reverses a child face.");
+        }
+    }
+    Ok(())
+}
+
 /// A stroke is a sequence of ordinary face chords. Validate every chord
 /// before creating any shared wires or changing the original face rows.
 fn divide(
@@ -440,7 +503,7 @@ pub(super) fn consume_edges(
     changes
 }
 
-fn merge_faces(
+pub(super) fn merge_faces(
     mesh: &mut MeshTopology,
     edge: usize,
     attrs: &mut formo_api::MeshAttributes,
@@ -497,7 +560,7 @@ fn merge_faces(
     Ok(changes)
 }
 
-fn move_vertices(
+pub(super) fn move_vertices(
     mesh: &mut MeshTopology,
     positions: Vec<VertexPosition>,
     scale: f64,
@@ -664,10 +727,192 @@ pub(super) fn apply(
     edit: TopologyEdit,
     scale: f64,
     attrs: &mut formo_api::MeshAttributes,
+    owner:Option<&String>,
     retained: &mut super::opening::Retained,
     deformation: &mut Option<super::scaling::Guard>,
+    arc: Option<&super::pull::ArcPull>,
+    roles: Option<&mut Vec<u8>>,
 ) -> Result<Vec<Relation>> {
     match edit {
+        TopologyEdit::RoundCorner {
+            edges,
+            distance,
+            segments,
+        } => {
+            *retained = super::opening::graph_controls(mesh)?;
+            let changes = bevel::round_corner(mesh, attrs, edges, distance * scale, segments)?;
+            retained.remap(&changes)?;
+            Ok(changes)
+        }
+        TopologyEdit::Bevel {
+            elements,
+            mut options,
+        } => {
+            options.size *= scale;
+            *retained = super::opening::graph_controls(mesh)?;
+            let changes = bevel::apply(mesh, attrs, &elements, &options)?;
+            retained.remap(&changes)?;
+            Ok(changes)
+        }
+        TopologyEdit::FollowPath { face, path, closed } => {
+            follow::with_controls(
+                mesh,
+                attrs,
+                face,
+                &path,
+                follow::Sweep::Path(closed),
+                scale,
+                roles,
+                retained,
+            )
+        }
+        TopologyEdit::Revolve { face, path } => {
+            follow::apply(
+                mesh,
+                attrs,
+                face,
+                &path,
+                follow::Sweep::Revolve,
+                scale,
+                roles,
+            )
+        }
+        TopologyEdit::SetHidden { elements, hidden } => {
+            // Preserve softness, curvature, both sides of paint, UVs and layer.
+            // Require every requested flag to change. A stale pick cannot
+            // claim a previously hidden edge as part of the new hide batch.
+            if elements.is_empty() || elements.len() > mesh.edges.len() + mesh.faces.len() {
+                return fail("selection", "Choose edges or faces.");
+            }
+            let mut edges = vec![false; mesh.edges.len()];
+            for &i in &mesh.hidden {
+                edges[i] = true;
+            }
+            let mut faces = std::collections::BTreeSet::new();
+            for e in elements {
+                match e.kind {
+                    ElementKind::Edge if e.index < edges.len() && edges[e.index] != hidden => {
+                        edges[e.index] = hidden
+                    }
+                    ElementKind::Face if e.index < mesh.faces.len() && faces.insert(e.index) => {
+                        if attrs
+                            .faces
+                            .binary_search_by_key(&e.index, |a| a.face)
+                            .is_ok_and(|i| attrs.faces[i].hidden)
+                            == hidden
+                        {
+                            return fail("unchanged", "Choose faces with the opposite visibility.");
+                        }
+                    }
+                    _ => return fail("selection", "Check the original edges and faces."),
+                }
+            }
+            mesh.hidden = edges
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, h)| h.then_some(i))
+                .collect();
+            for row in &mut attrs.faces {
+                if faces.remove(&row.face) {
+                    row.hidden = hidden;
+                }
+            }
+            if hidden {
+                attrs
+                    .faces
+                    .extend(faces.into_iter().map(|face| formo_api::FaceAttributes {
+                        face,
+                        hidden: true,
+                        ..Default::default()
+                    }));
+                attrs.faces.sort_unstable_by_key(|a| a.face);
+            } else {
+                attrs
+                    .faces
+                    .retain(|a| !crate::model::attributes::empty_face(a));
+            }
+            Ok(vec![])
+        }
+        TopologyEdit::StyleEdges { edges, style } => {
+            use formo_api::EdgeStyle;
+            if edges.is_empty() || edges.len() > mesh.edges.len() {
+                return fail("edge", "Select existing edges.");
+            }
+            let mut selected = vec![false; mesh.edges.len()];
+            for i in edges {
+                if i >= selected.len() || selected[i] {
+                    return fail("edge", "Select each original edge once.");
+                }
+                selected[i] = true;
+            }
+            let flags = |current: &[usize], set: bool| {
+                let mut bits = vec![false; mesh.edges.len()];
+                for &i in current {
+                    bits[i] = true
+                }
+                bits.into_iter()
+                    .enumerate()
+                    .filter_map(|(i, flag)| (if selected[i] { set } else { flag }).then_some(i))
+                    .collect::<Vec<_>>()
+            };
+            let soft = flags(&mesh.soft, matches!(style, EdgeStyle::Soften));
+            let hidden = flags(&mesh.hidden, matches!(style, EdgeStyle::Hide));
+            if soft == mesh.soft && hidden == mesh.hidden {
+                return fail("unchanged", "No edges changed.");
+            }
+            mesh.soft = soft;
+            mesh.hidden = hidden;
+            Ok(vec![])
+        }
+        TopologyEdit::EraseElements {
+            elements,
+            keep_shared,
+        } => super::subset::filter(
+            mesh,
+            attrs,
+            &elements,
+            if keep_shared {
+                super::subset::Mode::Detach
+            } else {
+                super::subset::Mode::Erase
+            },
+        ),
+        TopologyEdit::PaintSample {
+            material,
+            back,
+            placements,
+        } => {
+            crate::model::textures::paint_sample(mesh, attrs, owner, &material, back, placements)?;
+            Ok(Vec::new())
+        }
+        TopologyEdit::PositionTexture {
+            face, back, uvw, ..
+        } => {
+            let outer = mesh
+                .faces
+                .get(face)
+                .and_then(|f| f.first())
+                .ok_or_else(|| formo_api::Failure::new("face", "Pick an existing face."))?;
+            let row = attrs
+                .faces
+                .iter_mut()
+                .find(|r| r.face == face)
+                .ok_or_else(|| formo_api::Failure::new("face", "Pick a painted face."))?;
+            let target = if back {
+                &mut row.back_texture
+            } else {
+                &mut row.texture
+            };
+            let next = uvw.map(crate::model::textures::map);
+            if *target == next {
+                return fail("unchanged", "Texture placement did not change.");
+            }
+            if let Some(m) = uvw {
+                crate::model::textures::validate(&mesh.points, outer, m)?;
+            }
+            *target = next;
+            Ok(Vec::new())
+        }
         TopologyEdit::SetAttributes { attributes } => {
             crate::model::attributes::replace(
                 attrs,
@@ -772,7 +1017,7 @@ pub(super) fn apply(
             {
                 super::opening::pull(mesh, band, face, distance, attrs)?
             } else {
-                let plan = super::pull::prepare(&graph, face, distance, keep_base, attrs)?;
+                let plan = super::pull::prepare(&graph, face, distance, keep_base, attrs, arc)?;
                 retained.caps.extend_from_slice(&plan.verify);
                 retained.opening = super::opening::opening_hints(&graph);
                 if plan.back.is_none() && !plan.reveal {
@@ -843,12 +1088,28 @@ pub(super) fn apply(
             }
             Ok(Vec::new())
         }
-        TopologyEdit::MoveElement { element, delta } => {
-            let graph = super::connectivity::SurfaceGraph::read(mesh)?;
-            let positions =
-                super::linked::shifted(&graph, element, delta.map(|x| x * scale), attrs)?;
-            *deformation = Some(super::scaling::Guard::read(&graph, None, Some(attrs))?);
-            move_vertices(mesh, positions, 1.)
+        TopologyEdit::MoveElement { .. }
+        | TopologyEdit::MoveConnected { .. }
+        | TopologyEdit::MoveElements { .. }
+        | TopologyEdit::MoveWithFolds { .. } => {
+            let folds = matches!(edit, TopologyEdit::MoveWithFolds { .. });
+            let (elements, connected, delta) = match edit {
+                TopologyEdit::MoveElement { element, delta } => (vec![element], false, delta),
+                TopologyEdit::MoveConnected { element, delta } => (vec![element], true, delta),
+                TopologyEdit::MoveElements { elements, delta }
+                | TopologyEdit::MoveWithFolds { elements, delta } => (elements, false, delta),
+                _ => unreachable!(),
+            };
+            super::linked::shifted(
+                mesh, &elements, connected, delta.map(|x| x * scale),
+                attrs, folds, retained, deformation,
+            )
+        }
+        TopologyEdit::RotateElements { .. } | TopologyEdit::RotateWithFolds { .. } => {
+            fail("scope", "Rotate in the observed placement frame.")
+        }
+        TopologyEdit::CopyWithin { .. } | TopologyEdit::RotateWithin { .. } => {
+            fail("scope", "Copy inside a verified occurrence.")
         }
         TopologyEdit::MoveVertices { positions } => move_vertices(mesh, positions, scale),
     }

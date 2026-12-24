@@ -119,6 +119,7 @@ impl<H: Host> Batch<'_, H> {
                 }
                 after.layer = layer_label(layer);
             }
+            ObjectEdit::ClearPaint => after.material = None,
             ObjectEdit::Paint { material } => {
                 if index == 0 && self.material(material)?.is_none() {
                     return fail("missing_material", "Use an existing document material.");
@@ -129,7 +130,11 @@ impl<H: Host> Batch<'_, H> {
             ObjectEdit::SetLocked { locked } => after.locked = *locked,
             ObjectEdit::Rename { names } => after.name = name(names[index].clone())?,
         }
-        Ok(self.update(before, after, matches!(edit, ObjectEdit::Paint { .. })))
+        Ok(self.update(
+            before,
+            after,
+            matches!(edit, ObjectEdit::Paint { .. } | ObjectEdit::ClearPaint),
+        ))
     }
 
     /// Resolve one ordered selection against the current recipe, including
@@ -350,7 +355,7 @@ impl<H: Host> Batch<'_, H> {
         Self::ensure_writable(self.effective_object(object))
     }
 
-    fn check_distinct_roots(&self, ids: &[String]) -> Result<()> {
+    pub(super) fn check_distinct_roots(&self, ids: &[String]) -> Result<()> {
         let mut unique = HashSet::with_capacity(ids.len());
         for (i, id) in ids.iter().enumerate() {
             self.control.check()?;
@@ -367,7 +372,16 @@ impl<H: Host> Batch<'_, H> {
     }
 
     pub(super) fn group_objects(&mut self, ids: Vec<String>, name: String) -> Result<Outcome> {
-        if ids.is_empty() || ids.len() > formo_api::MAX_GROUP_MEMBERS {
+        self.group_with_parts(ids, name, Vec::new())
+    }
+
+    pub(super) fn group_with_parts(
+        &mut self,
+        ids: Vec<String>,
+        name: String,
+        parts: Vec<crate::model::Creation>,
+    ) -> Result<Outcome> {
+        if ids.is_empty() || ids.len() + parts.len() > formo_api::MAX_GROUP_MEMBERS {
             return fail("limit", "Group between 1 and 255 independent objects.");
         }
         self.check_distinct_roots(&ids)?;
@@ -377,26 +391,35 @@ impl<H: Host> Batch<'_, H> {
             id = format!("{id:0<32}");
         }
         let mut root = self.placement_record(id, Some(name), [0.; 3], "", None)?;
-        root.child_count = ids.len();
-        self.regroup(root, Some(ids))
+        root.child_count = ids.len() + parts.len();
+        self.regroup(Vec::new(), root, Some(ids), parts)
     }
 
     pub(super) fn ungroup(&mut self, id: String) -> Result<Outcome> {
         let root = self.writable(formo_api::Target::Id { id })?;
-        self.regroup(root, None)
+        self.regroup(Vec::new(), root, None, Vec::new())
     }
 
-    fn regroup(&mut self, root: Object, ids: Option<Vec<String>>) -> Result<Outcome> {
-        let plan = self.host.plan_regroup(root, ids, |item, mesh| {
-            self.control.check()?;
-            if !self.allowed(&item.into()) {
-                return fail(
-                    "locked",
-                    "Keep hidden, locked or protected members in place.",
-                );
-            }
-            self.check_mesh_labels(mesh)
-        })?;
+    pub(super) fn regroup(
+        &mut self,
+        path: Vec<String>,
+        root: Object,
+        ids: Option<Vec<String>>,
+        parts: Vec<crate::model::Creation>,
+    ) -> Result<Outcome> {
+        let mut plan =
+            self.host
+                .plan_regroup(path, root, ids, self.regroup_containers, |item, mesh| {
+                    self.control.check()?;
+                    if !self.allowed(&item.into()) {
+                        return fail(
+                            "locked",
+                            "Keep hidden, locked or protected members in place.",
+                        );
+                    }
+                    self.check_mesh_labels(mesh)
+                })?;
+        plan.extracted = parts;
         let result = Outcome::Reparented {
             parent: plan.parent_change(),
             ids: plan.members.clone(),
@@ -412,9 +435,12 @@ impl<H: Host> Batch<'_, H> {
             return fail("limit", "Confirm between 1 and 255 top-level object IDs.");
         }
         self.check_distinct_roots(&ids)?;
-        let removal = self
-            .host
-            .plan_removal(ids, |mesh| self.check_mesh_labels(mesh))?;
+        let removal = self.host.plan_removal(
+            ids,
+            self.remove_groups.as_deref(),
+            self.patch.dimension_edit.as_ref(),
+            |mesh| self.check_mesh_labels(mesh),
+        )?;
         self.patch.attribute_topics.include(removal.topics);
         let ids = removal.ids.clone();
         self.patch.removal = Some(Box::new(removal));

@@ -17,6 +17,10 @@ use crate::{
     viewport::{CaptureFrame, CaptureSource},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "presentation_native.rs"]
+mod native;
+
 const PREVIEW_FPS: u32 = 30;
 const THUMBNAIL_SIZE: [u32; 2] = [160, 90];
 
@@ -37,9 +41,25 @@ struct Run {
     plan: Option<AnimationPlan>,
     started: Option<f64>,
     paused: Option<f64>,
+    #[cfg(not(target_arch = "wasm32"))]
+    waiting: Option<usize>,
+}
+
+fn frame_index(plan: &AnimationPlan, kind: &Playback, elapsed: f64) -> usize {
+    let progress = (elapsed * f64::from(plan.fps) + 1e-7) as usize;
+    let last = plan.frames.len() - 1;
+    if matches!(kind, Playback::Presentation) && last > 0 {
+        progress % last
+    } else {
+        progress.min(last)
+    }
 }
 
 enum Media {
+    #[cfg(not(target_arch = "wasm32"))]
+    PlaybackSource(String, Result<CaptureSource, String>),
+    #[cfg(not(target_arch = "wasm32"))]
+    ThumbnailSource(String, Result<CaptureSource, String>),
     Scene(String, Result<SavedRender, String>),
     Plan(u64, Result<AnimationPlan, String>),
     Thumbnail(String, Result<CaptureFrame, String>),
@@ -51,10 +71,13 @@ pub(super) struct Presentation {
     frame: Option<CaptureSource>,
     pub(super) preview_view: Option<String>,
     animation_panel: bool,
+    timing_draft: Option<SceneAnimation>,
     sources: HashMap<String, Result<CaptureSource, String>>,
     loading: HashSet<String>,
     thumbnails: HashMap<String, Option<egui::TextureHandle>>,
     rendering_thumbnail: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    fallback_style: Option<formo_api::SceneStyle>,
     generation: u64,
     run_id: u64,
     media: (Sender<(u64, Media)>, Receiver<(u64, Media)>),
@@ -68,10 +91,13 @@ impl Default for Presentation {
             frame: None,
             preview_view: None,
             animation_panel: false,
+            timing_draft: None,
             sources: HashMap::new(),
             loading: HashSet::new(),
             thumbnails: HashMap::new(),
             rendering_thumbnail: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            fallback_style: None,
             generation: 0,
             run_id: 0,
             media: mpsc::channel(),
@@ -80,7 +106,7 @@ impl Default for Presentation {
 }
 
 impl Presentation {
-    fn stop(&mut self) {
+    pub(super) fn stop(&mut self) {
         self.run = None;
         self.frame = None;
         self.preview_view = None;
@@ -109,6 +135,8 @@ impl Workbench {
     pub(super) fn reset_animation_media(&mut self) {
         let state = &mut self.presentation;
         state.generation += 1;
+        state.screen = None;
+        state.timing_draft = None;
         state.stop();
         state.sources.clear();
         state.loading.clear();
@@ -117,6 +145,11 @@ impl Workbench {
     }
 
     fn fetch_render_scene(&mut self, ctx: &Context, id: &str) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            self.request_native_source(ctx, id, false);
+            return;
+        }
         let Some(url) = self.session_url("render-scene") else {
             return;
         };
@@ -131,6 +164,30 @@ impl Workbench {
     }
 
     fn request_run(&mut self, ctx: &Context, kind: Playback, options: Value) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            self.presentation.stop();
+            let plan = match self.native_plan(&kind) {
+                Ok(plan) => plan,
+                Err(e) => {
+                    self.error = Some(e);
+                    return;
+                }
+            };
+            if let Some(screen) = self.presentation.screen.as_mut() {
+                screen.loading = None;
+            }
+            self.presentation.run = Some(Run {
+                kind,
+                plan: Some(plan),
+                started: None,
+                paused: None,
+                waiting: None,
+            });
+            self.advance_scene_playback(ctx);
+            ctx.request_repaint();
+            return;
+        }
         let Some(url) = self.session_url("animation-plan") else {
             return;
         };
@@ -143,6 +200,8 @@ impl Workbench {
             plan: None,
             started: None,
             paused: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            waiting: None,
         });
         state.request(ctx, api::json_request(url, options), move |result| {
             Media::Plan(run_id, result)
@@ -177,7 +236,27 @@ impl Workbench {
         true
     }
 
-    fn start_scene_preview(&mut self, ctx: &Context, in_presentation: bool) {
+    pub(super) fn preview_active(&self) -> bool {
+        self.presentation
+            .run
+            .as_ref()
+            .is_some_and(|run| matches!(run.kind, Playback::Preview))
+    }
+
+    #[cfg(any(test, feature = "qa-benchmark"))]
+    pub(super) fn playback_status(&self) -> (Option<&str>, bool) {
+        let state = &self.presentation;
+        (
+            state
+                .screen
+                .as_ref()
+                .and_then(|s| s.view.as_deref())
+                .or(state.preview_view.as_deref()),
+            state.run.as_ref().is_some_and(|r| r.paused.is_some()),
+        )
+    }
+
+    pub(super) fn start_scene_preview(&mut self, ctx: &Context, in_presentation: bool) {
         let current = if in_presentation {
             self.presentation
                 .screen
@@ -201,7 +280,34 @@ impl Workbench {
         );
     }
 
+    fn toggle_playback_pause(&mut self, ctx: &Context) {
+        if let Some(run) = &mut self.presentation.run {
+            let now = ctx.input(|input| input.time);
+            if let Some(paused) = run.paused.take() {
+                if let Some(start) = &mut run.started {
+                    *start += now - paused;
+                }
+                ctx.request_repaint();
+            } else {
+                run.paused = Some(now);
+            }
+        }
+    }
+
     pub(super) fn poll_presentation(&mut self, ctx: &Context) {
+        if self.is_native() && self.presentation.screen.is_none() && self.presentation.run.is_some()
+        {
+            if self.busy
+                || !self.edit_path.is_empty()
+                || (self.scene_transition_active() && self.viewport.locked)
+            {
+                self.presentation.stop();
+            } else if !self.scene_transition_active()
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Space))
+            {
+                self.toggle_playback_pause(ctx);
+            }
+        }
         if self.presentation.screen.is_none()
             && self.presentation.run.is_some()
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Escape))
@@ -214,6 +320,13 @@ impl Workbench {
                 continue;
             }
             match media {
+                #[cfg(not(target_arch = "wasm32"))]
+                Media::PlaybackSource(id, result) => {
+                    state.loading.remove(&id);
+                    if state.run.is_some() || state.screen.is_some() {
+                        state.sources.insert(id, result);
+                    }
+                }
                 Media::Scene(id, result) => {
                     state.loading.remove(&id);
                     state.sources.insert(
@@ -244,6 +357,22 @@ impl Workbench {
                     }
                 }
                 Media::Plan(..) => {}
+                #[cfg(not(target_arch = "wasm32"))]
+                Media::ThumbnailSource(id, result) => {
+                    if self.delivery.modal()
+                        || self.delivery.busy
+                        || !self.viewport.can_capture()
+                        || self.panel != super::Panel::Scenes
+                        || (!self.scene_browser.thumbnails && !state.animation_panel)
+                    {
+                        state.rendering_thumbnail = false;
+                    } else if let Ok(source) = result {
+                        self.render_thumbnail(ctx, &id, source);
+                    } else {
+                        state.rendering_thumbnail = false;
+                        state.thumbnails.insert(id, None);
+                    }
+                }
                 Media::Thumbnail(id, result) => {
                     state.rendering_thumbnail = false;
                     state.thumbnails.insert(
@@ -266,7 +395,24 @@ impl Workbench {
                 }
             }
         }
+        if self.is_native() && self.presentation.run.is_none() && self.presentation.screen.is_none()
+        {
+            self.presentation.sources.clear();
+            if !self.busy {
+                self.stop_scene_transition();
+            }
+        }
         self.apply_presentation_view();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native()
+            && let Some(id) = self
+                .presentation
+                .screen
+                .as_ref()
+                .and_then(|s| s.loading.clone())
+        {
+            self.request_native_source(ctx, &id, false);
+        }
         self.advance_scene_playback(ctx);
     }
 
@@ -288,6 +434,11 @@ impl Workbench {
     }
 
     fn advance_scene_playback(&mut self, ctx: &Context) {
+        let native = self.is_native();
+        #[cfg(not(target_arch = "wasm32"))]
+        if native && !self.prepare_native_sample(ctx) {
+            return;
+        }
         let state = &mut self.presentation;
         let Some(run) = &mut state.run else {
             return;
@@ -298,7 +449,7 @@ impl Workbench {
         let Some(plan) = &run.plan else {
             return;
         };
-        if !matches!(run.kind, Playback::Scene { .. }) && run.started.is_none() {
+        if !native && !matches!(run.kind, Playback::Scene { .. }) && run.started.is_none() {
             for frame in &plan.frames {
                 match state.sources.get(&frame.view) {
                     Some(Ok(_)) => (),
@@ -316,11 +467,7 @@ impl Workbench {
         let progress = ((now - start) * f64::from(plan.fps)) as usize;
         let last = plan.frames.len() - 1;
         let looping = matches!(run.kind, Playback::Presentation) && last > 0;
-        let sample = &plan.frames[if looping {
-            progress % last
-        } else {
-            progress.min(last)
-        }];
+        let sample = &plan.frames[frame_index(plan, &run.kind, now - start)];
         let mut source = match &run.kind {
             Playback::Scene { source, .. } => source.clone(),
             _ => state.sources[&sample.view].as_ref().unwrap().clone(),
@@ -336,7 +483,10 @@ impl Workbench {
                 state.preview_view = Some(sample.view.clone());
             }
         }
-        if looping || progress < last {
+        if looping
+            || progress < last
+            || (native && matches!(run.kind, Playback::Preview) && progress == last)
+        {
             ctx.request_repaint_after(Duration::from_secs_f64(1.0 / f64::from(plan.fps)));
         } else if let Some(run) = state.run.take() {
             if let Playback::Scene { id, .. } = run.kind {
@@ -399,6 +549,9 @@ impl Workbench {
 
     fn select_presentation_view(&mut self, ctx: &Context, id: &str) {
         self.presentation.stop();
+        if self.is_native() {
+            self.presentation.sources.retain(|key, _| key == id);
+        }
         self.error = None;
         if let Some(screen) = &mut self.presentation.screen {
             screen.loading = Some(id.to_owned());
@@ -444,7 +597,7 @@ impl Workbench {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             exit = true;
         }
-        let active = screen.view.clone();
+        let active = screen.loading.clone().or_else(|| screen.view.clone());
         let mut source = screen.source.clone();
         source.update_display(self.viewport.display);
         self.sync_single_gpu_pane(render, source.shows_model());
@@ -634,16 +787,8 @@ impl Workbench {
                 as usize;
             self.select_presentation_view(ctx, &views[next].0);
         } else if toggle && views.len() > 1 {
-            if let Some(run) = &mut self.presentation.run {
-                let now = ctx.input(|input| input.time);
-                if let Some(paused) = run.paused.take() {
-                    if let Some(start) = &mut run.started {
-                        *start += now - paused;
-                    }
-                    ctx.request_repaint();
-                } else {
-                    run.paused = Some(now);
-                }
+            if self.presentation.run.is_some() {
+                self.toggle_playback_pause(ctx);
             } else {
                 self.error = None;
                 self.start_scene_preview(ctx, true);
@@ -657,6 +802,7 @@ impl Workbench {
     }
 
     pub(super) fn toggle_animation_panel(&mut self) {
+        self.presentation.timing_draft = None;
         self.presentation.animation_panel = !self.presentation.animation_panel;
         if !self.presentation.animation_panel && self.presentation.run.is_some() {
             self.presentation.stop();
@@ -675,7 +821,8 @@ impl Workbench {
         });
         ui.add_space(6.0);
         let before = self.animation;
-        let mut settings = before;
+        let mut settings = self.presentation.timing_draft.take().unwrap_or(before);
+        let mut dragging = false;
         let enabled = !self.busy && self.presentation.run.is_none();
         ui.add_enabled_ui(enabled, |ui| {
             ui.checkbox(
@@ -688,29 +835,35 @@ impl Workbench {
                 .spacing(Vec2::new(16.0, 6.0))
                 .show(ui, |ui| {
                     ui.label(self.t("Transition Time", "转场时长"));
-                    ui.add_enabled(
-                        settings.enabled,
-                        egui::DragValue::new(&mut settings.transition)
-                            .range(0.0..=60.0)
-                            .speed(0.1)
-                            .fixed_decimals(1)
-                            .suffix(seconds)
-                            .update_while_editing(false),
-                    );
+                    dragging |= ui
+                        .add_enabled(
+                            settings.enabled,
+                            egui::DragValue::new(&mut settings.transition)
+                                .range(0.0..=60.0)
+                                .speed(0.1)
+                                .fixed_decimals(1)
+                                .suffix(seconds)
+                                .update_while_editing(false),
+                        )
+                        .dragged();
                     ui.end_row();
                     ui.label(self.t("Scene Hold", "场景停留"));
-                    ui.add(
-                        egui::DragValue::new(&mut settings.pause)
-                            .range(0.0..=60.0)
-                            .speed(0.1)
-                            .fixed_decimals(1)
-                            .suffix(seconds)
-                            .update_while_editing(false),
-                    );
+                    dragging |= ui
+                        .add(
+                            egui::DragValue::new(&mut settings.pause)
+                                .range(0.0..=60.0)
+                                .speed(0.1)
+                                .fixed_decimals(1)
+                                .suffix(seconds)
+                                .update_while_editing(false),
+                        )
+                        .dragged();
                     ui.end_row();
                 });
         });
-        if before != settings {
+        if self.is_native() && dragging {
+            self.presentation.timing_draft = Some(settings);
+        } else if enabled && before != settings {
             self.save_animation(ui.ctx(), settings);
         }
         ui.add_space(9.0);
@@ -774,13 +927,30 @@ impl Workbench {
                     self.start_scene_preview(ui.ctx(), false);
                 }
             }
-            if self.delivery.video_available {
+            if playing && self.is_native() {
+                let paused = self
+                    .presentation
+                    .run
+                    .as_ref()
+                    .is_some_and(|r| r.paused.is_some());
+                if ui
+                    .button(if paused {
+                        self.t("Resume", "继续播放")
+                    } else {
+                        self.t("Pause", "暂停")
+                    })
+                    .clicked()
+                {
+                    self.toggle_playback_pause(ui.ctx());
+                }
+            }
+            if self.delivery.video_available || self.is_native() && Action::ExportVideo.visible(self) {
                 let action = Action::ExportVideo;
                 if ui
                     .add_enabled(
                         self.enabled(action, ui.ctx()),
                         egui::Button::new(
-                            RichText::new(self.t("Export Video…", "导出视频…"))
+                            RichText::new(if self.is_native() { self.t("Export Animation…", "导出动画…") } else { self.t("Export Video…", "导出视频…") })
                                 .color(egui::Color32::WHITE),
                         )
                         .fill(INK)
@@ -807,6 +977,27 @@ impl Workbench {
         );
     }
 
+    // Older views inherit the present pane style. A pane switch or a direct
+    // change to that style need not advance the document revision.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn sync_scene_thumbnails(&mut self) {
+        if self.is_native() && self.views.iter().any(|v| v.style.is_none()) {
+            let current = self.native_style();
+            if self.presentation.fallback_style != Some(current) {
+                self.reset_animation_media();
+                self.presentation.fallback_style = Some(current);
+            }
+        }
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "qa-benchmark")))]
+    pub(super) fn scene_thumbnail_ready(&self, id: &str) -> bool {
+        self.presentation
+            .thumbnails
+            .get(id)
+            .is_some_and(Option::is_some)
+    }
+
     pub(super) fn scene_thumbnail(&mut self, ui: &Ui, area: Rect, id: &str) {
         match self.presentation.thumbnails.get(id) {
             Some(Some(image)) => {
@@ -818,15 +1009,34 @@ impl Workbench {
                 );
             }
             None if ui.is_rect_visible(area) => self.queue_thumbnail(ui.ctx(), id),
+            Some(None) if self.is_native() => {
+                ui.painter().text(
+                    area.center(),
+                    Align2::CENTER_CENTER,
+                    self.t("Unavailable", "无法预览"),
+                    FontId::proportional(11.),
+                    MUTED,
+                );
+            }
             _ => (),
         }
     }
 
     fn queue_thumbnail(&mut self, ctx: &Context, id: &str) {
         let state = &mut self.presentation;
-        if state.rendering_thumbnail || self.delivery.modal() || self.delivery.busy {
+        if state.rendering_thumbnail
+            || !self.viewport.can_capture()
+            || self.delivery.modal()
+            || self.delivery.busy
+        {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            self.request_native_source(ctx, id, true);
+            return;
+        }
+        let state = &mut self.presentation;
         let mut source = match state.sources.get(id) {
             Some(Ok(source)) => source.clone(),
             Some(Err(_)) => {
@@ -840,6 +1050,11 @@ impl Workbench {
         };
         source.update_display(self.viewport.display);
         state.rendering_thumbnail = true;
+        self.render_thumbnail(ctx, id, source);
+    }
+
+    fn render_thumbnail(&mut self, ctx: &Context, id: &str, source: CaptureSource) {
+        let state = &mut self.presentation;
         let sender = state.media.0.clone();
         let generation = state.generation;
         let id = id.to_owned();

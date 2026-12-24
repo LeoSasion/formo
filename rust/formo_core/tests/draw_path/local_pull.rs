@@ -136,6 +136,43 @@ fn add_wire(mut source: Value, a: [i32; 3], b: [i32; 3]) -> Value {
 }
 
 #[test]
+fn continue_a_free_prism_in_place_with_reordered_loops_and_an_unrelated_wire() {
+    let mut seed = json!({"op":"build_mesh","as":"line","mesh":{
+        "points":[[0,0,0],[2000,0,0],[0,1000,0],[0,0,500],[2000,0,500],[0,1000,500]],
+        "faces":[[[1,4,3,0]],[[4,5,3]],[[5,2,0,3]],[[2,1,0]],[[4,1,2,5]]]
+    },"attributes":{"faces":[{"face":1,"material":"Front","back_material":"Back"}]}});
+    let a = json!({"op":"define_material","name":"Front","rgb":[26,79,147]});
+    let b = json!({"op":"define_material","name":"Back","rgb":[175,150,90]});
+    let mut query = read(&json!({"ref":"line"}));
+    query["with_attributes"] = json!(true);
+    for _ in 0..2 {
+        let source = add_wire(seed.clone(), [5000, 0, 750], [5100, 0, 750]);
+        let steps = json!([a, b, source, query, pull(1, 500.), pull(1, -200.), query]);
+        let reply = ok(&mut Document::default(), "apply", steps);
+        let before = &reply["results"][3];
+        let after = &reply["results"][6];
+        assert_eq!(before["attributes"], after["attributes"]);
+        let old = &before["definitions"][0];
+        let new = &after["definitions"][0];
+        for k in ["edges", "faces", "hidden"] {
+            assert_eq!(old[k], new[k]);
+        }
+        for (i, point) in old["points"].as_array().unwrap().iter().enumerate() {
+            let mut expected = point.clone();
+            if point[2] == 0.5 {
+                expected[2] = json!(f64::from(0.8_f32));
+            }
+            assert_eq!(new["points"][i], expected);
+        }
+        let obstacle = add_wire(seed.clone(), [500, 100, 750], [600, 100, 750]);
+        blocked(json!([a, b, obstacle, pull(1, 500.)]));
+        for face in seed["mesh"]["faces"].as_array_mut().unwrap() {
+            face[0].as_array_mut().unwrap().rotate_left(1);
+        }
+    }
+}
+
+#[test]
 fn reject_loose_segments_inside_the_sweep_and_contact_at_either_end() {
     for z in [0, 250, 500] {
         blocked(json!([

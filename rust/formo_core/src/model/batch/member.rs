@@ -11,12 +11,153 @@ enum MemberUse {
     Geometry,
     Independent,
     PrivateComponent,
+    Copy,
+    Parent,
 }
 
 // The first embedded ID can still identify an unedited peer's source.
 // Use a separate cache key for detached geometry. This namespace is
 // reserved by valid_id and is never serialized as an object identifier.
 const PRIVATE: &str = "preview:private-leaf:";
+
+impl Batch<'_, crate::model::Document> {
+    pub(in crate::model) fn capture_component_row(
+        &mut self,
+        id: &str,
+        expected: usize,
+        elements: &[formo_api::Element],
+    ) -> Result<super::Creation> {
+        let family = self.writable_family(Target::Id { id: id.to_owned() }, expected)?;
+        let mut object = family
+            .into_iter()
+            .find(|o| o.id == id)
+            .ok_or_else(hierarchy::missing)?;
+        let owner = object.prototype_id.take().ok_or_else(hierarchy::missing)?;
+        if object.child_count != 0
+            || object.translation.is_none()
+            || self.host.has_nested_instances(&owner)
+        {
+            return fail(
+                "placement",
+                "Copy elements inside an editable top-level leaf component.",
+            );
+        }
+        let source = self
+            .host
+            .root_group(&owner)?
+            .mesh
+            .as_ref()
+            .ok_or_else(hierarchy::missing)?;
+        self.capture_family_parts(object, source.clone(), elements)
+    }
+
+    pub(in crate::model) fn capture_family_parts(
+        &mut self,
+        mut object: Object,
+        source: crate::model::Mesh,
+        elements: &[formo_api::Element],
+    ) -> Result<super::Creation> {
+        if object.instance_scale.is_some() {
+            return fail("shared_geometry", "Copy from an unscaled occurrence or copy the entire instance.");
+        }
+        object.prototype_id = None;
+        object.editable = true;
+        let (mesh, _) = self
+            .filter_selection(source, elements, false, None)?
+            .ok_or_else(hierarchy::missing)?;
+        // Axes and accumulated scaling belong to the original component.
+        // Mesh coordinates already include scaling. Keep only its rigid pose.
+        object.drawing_axes = None;
+        object.scale_factors = None;
+        Ok(super::Creation {
+            object,
+            mesh: Some(mesh),
+            container: None,
+        })
+    }
+
+    pub(in crate::model) fn capture_row(
+        &mut self,
+        path: &[String],
+        id: String,
+        elements: &[formo_api::Element],
+        paint: Option<&String>,
+    ) -> Result<super::Creation> {
+        let (mut object, node) = if let Some((root, tail)) = path.split_first() {
+            let mut route = tail.to_vec();
+            route.push(id);
+            let found = self.resolve_member(root.clone(), &route, MemberUse::Copy)?;
+            (Self::member_object(&found)?, found.node)
+        } else {
+            let object = self.writable(Target::Id { id })?;
+            let row = self.host.root_group(&object.id)?;
+            (object, row)
+        };
+        if object.translation.is_none() {
+            return fail("placement", "Copy independent geometry only.");
+        }
+        object.editable = true;
+        if object.material.is_none() {
+            object.material = paint.cloned();
+        }
+        if let Some(source) = node.source_id() {
+            if !elements.is_empty() || node.container.is_some() {
+                return fail(
+                    "placement",
+                    "Select the whole leaf component or open its definition.",
+                );
+            }
+            let owner = if path.is_empty() {
+                source
+            } else {
+                self.host.visible_definition(source)?
+            };
+            let (owner, mesh) = self.linked_mesh(owner, &object, None)?;
+            object.prototype_id = Some(owner.to_owned());
+            return Ok(super::Creation {
+                object,
+                mesh: Some(mesh),
+                container: None,
+            });
+        }
+        if self.host.has_nested_instances(&object.id) {
+            return fail("placement", "Select the shared definition.");
+        }
+        if node.container.is_some() {
+            if !elements.is_empty() {
+                return fail("placement", "Select a group as a whole.");
+            }
+            let container = self.copy_members(node, 0, super::assembly::CopyMode::Capture)?;
+            return Ok(super::Creation {
+                object,
+                container: Some(container),
+                mesh: None,
+            });
+        }
+        let mesh = node.mesh.as_ref().ok_or_else(hierarchy::missing)?;
+        let mesh = if elements.is_empty() {
+            if mesh.attributes().is_some_and(|table| {
+                table.edges.iter().any(|e| e.protected) || table.faces.iter().any(|f| f.protected)
+            }) {
+                return fail(
+                    "protected_mesh",
+                    "Keep protected geometry in its original definition.",
+                );
+            }
+            self.charge_mesh_copy(mesh)?;
+            mesh.clone()
+        } else {
+            self.filter_selection(mesh.clone(), elements, false, None)?
+                .ok_or_else(hierarchy::missing)?
+                .0
+        };
+        Ok(super::Creation {
+            object,
+            mesh: Some(mesh),
+            container: None,
+        })
+    }
+}
 
 impl<'a, H: Host> Batch<'a, H> {
     pub(super) fn member(
@@ -42,7 +183,7 @@ impl<'a, H: Host> Batch<'a, H> {
         path: &[String],
         usage: MemberUse,
     ) -> Result<hierarchy::Resolved<H::Group<'a>>> {
-        if path.is_empty() || path.len() > hierarchy::MAX_DEPTH {
+        if path.is_empty() && usage != MemberUse::Parent || path.len() > hierarchy::MAX_DEPTH {
             return fail("limit", "Supply 1 to 32 child IDs.");
         }
         if !valid_id(&root_id) || path.iter().any(|id| !valid_id(id)) {
@@ -64,11 +205,20 @@ impl<'a, H: Host> Batch<'a, H> {
                 if usage != MemberUse::Info {
                     host.check_member(node)?;
                 }
-                if matches!(usage, MemberUse::Independent | MemberUse::PrivateComponent) {
+                if matches!(
+                    usage,
+                    MemberUse::Parent
+                        | MemberUse::Independent
+                        | MemberUse::PrivateComponent
+                        | MemberUse::Copy
+                ) {
                     let row =
                         node.describe(hierarchy::Pose::default(), hierarchy::Pose::default())?;
                     let private_leaf = usage == MemberUse::PrivateComponent && depth == path.len();
-                    if row.component && !private_leaf {
+                    if row.component
+                        && !private_leaf
+                        && !(usage == MemberUse::Copy && depth == path.len())
+                    {
                         return fail(
                             "shared_geometry",
                             "Use instance scope for a component leaf under independent ancestors.",
@@ -116,6 +266,9 @@ impl<'a, H: Host> Batch<'a, H> {
             material: item.material,
             prototype_id: None,
             child_count: item.child_count,
+            instance_scale: item.instance_scale,
+            scale_factors: item.scale_factors,
+            drawing_axes: item.drawing_axes,
             translation: Some(found.world.origin),
             rotation_z: orientation.degrees,
             mirrored: orientation.mirrored,
@@ -165,6 +318,542 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(self.member_replacement(node)?.map(super::Mesh::extent))
     }
 
+    // Defer candidate pairs to the native gesture planner. Explicit
+    // recipes and unresolved contacts must still fail before admission.
+    fn check_copy_neighbors(
+        &mut self,
+        root_id: &str,
+        path: &[String],
+        world: hierarchy::Pose,
+        change: &formo_api::TopologyChange,
+    ) -> Result<()> {
+        use super::super::{geometry::WireMesh, topology};
+        let (id, ancestors) = path.split_last().ok_or_else(hierarchy::missing)?;
+        let root = self.by_id(root_id)?;
+        let host = self.host;
+        let parent = hierarchy::resolve(
+            host.root_group(root_id)?,
+            &root,
+            ancestors,
+            &mut self.scan_budget,
+            |_| Ok(()),
+            |node, key, count| host.member_child(node, key, count),
+        )?;
+        let count = super::check_count(parent.node.count()?, self.scan_budget)?;
+        self.scan_budget -= count;
+        if count <= 1 {
+            return Ok(());
+        }
+        let mut peers = Vec::new();
+        for i in 0..count {
+            let node = parent.node.at(i)?;
+            let uid = node.uid()?.as_ref().to_owned();
+            if &uid == id || node.count()? != 0 {
+                continue;
+            }
+            let local = node.transform()?;
+            let pose = parent.world.child(local)?;
+            if node.describe(local, pose)?.component {
+                continue;
+            }
+            let extent =
+                host.assembly_measurement(node, pose, path.len(), &self.tree_budget, |item, _| {
+                    self.member_measurement(item)
+                })?;
+            peers.push((uid, extent.bounds));
+        }
+        if peers.is_empty() {
+            return Ok(());
+        }
+        let graph = topology::local(&self.patch.geometry[id].after)?;
+        let additions =
+            (graph.edges.len() - change.input[1]) + (graph.faces.len() - change.input[2]);
+        self.scan_budget = self
+            .scan_budget
+            .checked_sub(additions.saturating_mul(peers.len()))
+            .ok_or_else(|| {
+                formo_api::Failure::new("limit", "Reduce the number of member contacts.")
+            })?;
+        let project = |v: usize| {
+            let rotated = world.orientation.apply(graph.points[v]);
+            std::array::from_fn(|k| world.origin[k] + rotated[k])
+        };
+        let mut inspect = |points: &[[f64; 3]]| {
+            let [lo, hi] = WireMesh::bounds_of(points);
+            for (peer, [a, b]) in &peers {
+                if (0..3).all(|k| lo[k] <= b[k] + 0.0001 && hi[k] >= a[k] - 0.0001) {
+                    self.patch
+                        .member_contacts
+                        .insert((id.clone(), peer.clone()));
+                }
+            }
+        };
+        for edge in &graph.edges[change.input[1]..] {
+            inspect(&edge.map(project));
+        }
+        for rings in &graph.faces[change.input[2]..] {
+            inspect(&rings[0].iter().copied().map(project).collect::<Vec<_>>());
+        }
+        Ok(())
+    }
+
+    pub(in crate::model) fn stamp_geometry(
+        &mut self,
+        rows: &[super::Creation],
+        definitions: &[Option<usize>],
+        path: &[String],
+        placements: crate::model::ClipPlacements<'_>,
+    ) -> Result<()> {
+        // Build every placement from the immutable source. Rebase and weld
+        // the complete set once, including contacts between new neighbors.
+        use crate::model::{geometry, ClipPlacements};
+        let mut requested = Vec::with_capacity(rows.len() * placements.len());
+        for (index, row) in (0..placements.len()).flat_map(|i| rows.iter().map(move |row| (i, row)))
+        {
+            self.control.check()?;
+            let mut object = row.object.clone();
+            self.writable_layer(object.layer.as_deref().unwrap_or(formo_api::DEFAULT_LAYER))?;
+            object.id = self.new_root_id(None)?;
+            let old = row.pose().origin;
+            let (stored, exact) = match placements {
+                ClipPlacements::Translate(deltas) => {
+                    let delta = deltas[index];
+                    (
+                        geometry::translate(old, delta)?,
+                        std::array::from_fn(|i| old[i] + delta[i]),
+                    )
+                }
+                ClipPlacements::Rotate {
+                    axis,
+                    pivot,
+                    degrees,
+                } => {
+                    let turn = geometry::Orientation::about(
+                        formo_api::RotationAxis::Direction(axis),
+                        degrees[index],
+                    )?;
+                    turn.after(row.pose().orientation).write(&mut object);
+                    turn.pivoted(old, pivot)?
+                }
+            };
+            object.translation = Some(stored);
+            requested.push(exact);
+            if row.container.is_some() {
+                let container =
+                    self.copy_members(row, path.len(), super::assembly::CopyMode::Paste)?;
+                let copy = super::Creation {
+                    object,
+                    mesh: None,
+                    container: Some(container),
+                };
+                Self::verify_placement(&copy, copy.pose(), copy.pose(), exact)?;
+                self.add_root(copy);
+            } else if let Some(owner) = row.source_id() {
+                let (owner, mesh) = self.linked_mesh(
+                    owner,
+                    &object,
+                    Some(row.mesh.as_ref().ok_or_else(hierarchy::missing)?),
+                )?;
+                if !path.is_empty() {
+                    self.nested_sources.insert(owner.clone());
+                }
+                object.prototype_id = Some(owner);
+                let copy = super::Creation {
+                    object,
+                    mesh: Some(mesh),
+                    container: None,
+                };
+                Self::verify_placement(&copy, copy.pose(), copy.pose(), exact)?;
+                self.add_root(copy);
+            } else {
+                let mesh = row.mesh.as_ref().ok_or_else(hierarchy::missing)?;
+                self.charge_mesh_copy(mesh)?;
+                let stored = self.insert_placement(object, Some(mesh.clone()))?;
+                let pose = hierarchy::Pose {
+                    exact_origin: Some(exact),
+                    ..stored.pose()
+                };
+                pose.placed(mesh.extent())?;
+                if mesh.radial().is_some() {
+                    mesh.verify_radial(pose.origin, pose.orientation)?;
+                }
+            }
+        }
+        if !definitions.is_empty() {
+            // Resolve only new destination IDs. An embedded owner is mounted
+            // by prepare_assemblies, with or without a top-level placement.
+            let handles: Vec<_> = hierarchy::walk(&self.patch.created[..rows.len()])
+                .map(|row| row.object.id.clone())
+                .collect();
+            if handles.len() != definitions.len() {
+                return Err(hierarchy::missing());
+            }
+            let mut slots = definitions.iter().cycle();
+            let mut embedded = std::collections::HashMap::new();
+            hierarchy::visit_mut(&mut self.patch.created, true, &mut |copy, _| {
+                if let Some(first) = slots.next().ok_or_else(hierarchy::missing)? {
+                    // At the project root a visible occurrence takes precedence.
+                    // Inside a group all placements are embedded, so a child of
+                    // an earlier subgroup may have to own the mesh instead.
+                    let owner = if path.is_empty() {
+                        &handles[*first]
+                    } else {
+                        &*embedded
+                            .entry(*first)
+                            .or_insert_with(|| copy.object.id.clone())
+                    };
+                    copy.object.prototype_id = Some(owner.clone());
+                    // Retain the temporary mesh through rebasing. The
+                    // assembly planner mounts one handle and drops the rest.
+                    if path.is_empty() && &copy.object.id != owner {
+                        copy.mesh = None;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        if !path.is_empty() {
+            self.place_rows(path.to_vec(), &requested)?;
+        } else {
+            let anchors: std::collections::HashMap<_, _> = self
+                .patch
+                .copy_links
+                .values()
+                .filter(|l| l.visible.is_none())
+                .map(|l| (&l.anchor.id, l))
+                .collect();
+            let mut promoted = std::collections::HashMap::<String, String>::new();
+            for row in &mut self.patch.created {
+                let Some(owner) = &mut row.object.prototype_id else {
+                    continue;
+                };
+                // A mixed cut can also contain freshly mounted definitions.
+                // Their first placement owns the only copy of the new mesh.
+                if *owner == row.object.id {
+                    continue;
+                }
+                if let Some(link) = anchors.get(owner) {
+                    if let Some(first) = promoted.get(owner) {
+                        owner.clone_from(first);
+                    } else {
+                        // The first new root becomes the public handle for
+                        // the existing embedded definition, including on redo.
+                        promoted.insert(owner.clone(), row.object.id.clone());
+                        owner.clone_from(&row.object.id);
+                        self.patch.mounts.push(hierarchy::Mount {
+                            kind: hierarchy::MountKind::Expose(owner.clone()),
+                            embedded: link.anchor.clone(),
+                            mesh: link.mesh.clone(),
+                        });
+                        continue;
+                    }
+                }
+                row.mesh = None;
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::model) fn check_edit_parent(&mut self, path: &[String]) -> Result<()> {
+        let (root, tail) = path.split_first().ok_or_else(hierarchy::missing)?;
+        let found = self.resolve_member(root.clone(), tail, MemberUse::Parent)?;
+        if !self.host.can_draw_in(&found.node) {
+            return fail("placement", "Select an ordinary open group.");
+        }
+        Ok(())
+    }
+
+    pub(super) fn place_member(&mut self, path: Vec<String>) -> Result<Outcome> {
+        if self.patch.created.len() != 1 {
+            return fail("placement", "Draw one new member.");
+        }
+        self.place_rows(path, &[])
+    }
+
+    fn place_rows(&mut self, path: Vec<String>, requested: &[[f64; 3]]) -> Result<Outcome> {
+        use super::super::geometry::{precise_point, Orientation};
+        let (root, tail) = path.split_first().ok_or_else(hierarchy::missing)?;
+        let found = self.resolve_member(root.clone(), tail, MemberUse::Parent)?;
+        if !self.host.can_draw_in(&found.node)
+            || path.len() > hierarchy::MAX_DEPTH
+            || self.patch.created.is_empty()
+        {
+            return fail("placement", "Draw inside an independent open group.");
+        }
+        let mut rows = std::mem::take(&mut self.patch.created);
+        for (index, row) in rows.iter_mut().enumerate() {
+            // The journal can no longer see these labels in patch.created.
+            self.patch.attribute_topics.layers |= row.object.layer.is_some();
+            self.patch.attribute_topics.materials |= row.object.material.is_some();
+            let desired = row.pose();
+            let target = requested.get(index).copied().unwrap_or(desired.origin);
+            let parent = found.world;
+            let inverse = Orientation::default().relative_to(parent.orientation);
+            let delta = std::array::from_fn(|i| desired.origin[i] - parent.origin[i]);
+            let local = precise_point(
+                inverse.apply(delta),
+                "Move the group origin closer to the new geometry.",
+            )?;
+            row.object.translation = Some(local);
+            inverse.after(desired.orientation).write(&mut row.object);
+            let stored = parent.child(row.pose())?;
+            if (0..3).any(|i| {
+                delta[i].abs() > parent.orientation.offset_roundoff(delta)
+                    && stored.origin[i] == parent.origin[i]
+            }) {
+                return fail(
+                    "precision",
+                    "The drawing would shift inside this parent frame.",
+                );
+            }
+            Self::verify_placement(row, desired, stored, target)?;
+            if self.dry_run {
+                row.object.id = format!("{:0<32}", row.object.id);
+            }
+        }
+        let original = self.raw_object(root)?;
+        self.update(original.clone(), original, false);
+        let result = rows[0].outcome();
+        self.patch.member_edit = Some(Box::new(super::super::document::MemberEdit::new(
+            path, rows,
+        )));
+        Ok(result)
+    }
+
+    // Rebase the root only. Check every descendant at the final stored
+    // pose against both its requested and pre-rebase world position.
+    fn verify_placement(
+        row: &super::Creation,
+        desired: hierarchy::Pose,
+        stored: hierarchy::Pose,
+        target: [f64; 3],
+    ) -> Result<()> {
+        if let Some(mesh) = &row.mesh {
+            stored.placed(mesh.extent())?;
+            if mesh.radial().is_some() {
+                mesh.verify_radial(stored.origin, stored.orientation)?;
+            }
+            for &p in &mesh.wire().points {
+                let a = desired.orientation.apply(p);
+                let b = stored.orientation.apply(p);
+                if (0..3).any(|i| {
+                    ((stored.origin[i] - target[i]) + (b[i] - a[i])).abs() >= 0.00005
+                        || ((stored.origin[i] - desired.origin[i]) + (b[i] - a[i])).abs() >= 0.00005
+                }) {
+                    return fail(
+                        "precision",
+                        "The drawing would shift inside this parent frame.",
+                    );
+                }
+            }
+        } else if row.children().is_empty() {
+            return Err(hierarchy::missing());
+        }
+        for child in row.children() {
+            let local = child.pose();
+            let offset = desired.orientation.apply(local.origin);
+            Self::verify_placement(
+                child,
+                desired.child(local)?,
+                stored.child(local)?,
+                std::array::from_fn(|i| target[i] + offset[i]),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn group_members(
+        &mut self,
+        path: Vec<String>,
+        name: String,
+        selections: Vec<formo_api::ElementSelection>,
+    ) -> Result<Outcome> {
+        use formo_api::{Step, TopologyEdit};
+        let Some((root, tail)) = path.split_first() else {
+            return Err(hierarchy::missing());
+        };
+        if path.len() >= hierarchy::MAX_DEPTH
+            || !(1..=formo_api::MAX_GROUP_MEMBERS).contains(&selections.len())
+        {
+            return fail(
+                "limit",
+                "Group 1 to 255 members within the supported nesting depth.",
+            );
+        }
+        self.writable_layer(self.active_layer())?;
+        let mut id = self.child_id()?;
+        if self.dry_run {
+            id = format!("{id:0<32}");
+        }
+        let mut wrapper = self.placement_record(id, Some(name), [0.; 3], "", None)?;
+        wrapper.child_count = selections.len();
+        let mut whole = Vec::new();
+        let mut extracted = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for part in selections {
+            self.control.check()?;
+            if !seen.insert(part.id.clone()) {
+                return Err(hierarchy::ambiguous());
+            }
+            let mut route = tail.to_vec();
+            route.push(part.id.clone());
+            let closed =
+                self.regroup_containers && part.expected.is_none() && part.elements.is_empty();
+            // A closed occurrence has no element handle. Resolve it under
+            // independent ancestors with the same gates as a whole copy.
+            let usage = if closed {
+                MemberUse::Copy
+            } else {
+                MemberUse::Independent
+            };
+            let found = self.resolve_member(root.clone(), &route, usage)?;
+            if closed
+                && (found.node.count()? != 0
+                    || found.node.describe(found.local, found.world)?.component)
+            {
+                whole.push(part.id);
+                continue;
+            }
+            if found.node.count()? != 0 {
+                return fail("placement", "Select an independent leaf inside this group.");
+            }
+            let mut object = Self::member_object(&found)?;
+            let source = self.host.member_source(&found.node)?;
+            if source.embedded != part.id || source.visible.is_some() {
+                return fail("definition_conflict", "Keep shared members in place.");
+            }
+            let mesh = source.mesh.ok_or_else(hierarchy::missing)?;
+            let handle = part.expected.ok_or_else(|| {
+                formo_api::Failure::new("conflict", "Read the original group member.")
+            })?;
+            let mut full = path.clone();
+            full.push(part.id.clone());
+            let Some((mesh, slots)) =
+                self.selection_subset(&object, mesh, Some(full), &handle, &part.elements)?
+            else {
+                whole.push(part.id);
+                continue;
+            };
+            object.id = self.child_id()?;
+            if self.dry_run {
+                object.id = format!("{:0<32}", object.id);
+            }
+            if H::CURVE_BINDINGS && !slots.is_empty() {
+                self.patch
+                    .curve_groups
+                    .push((part.id, object.id.clone(), slots));
+            }
+            object.translation = Some(found.local.origin);
+            found.local.orientation.write(&mut object);
+            object.editable = true;
+            found.world.placed(mesh.extent())?;
+            extracted.push(super::super::Creation {
+                object,
+                mesh: Some(mesh),
+                container: None,
+            });
+            self.step(
+                Step::EditTopology {
+                    target: Target::Member {
+                        root_id: root.clone(),
+                        path: route,
+                    },
+                    scope: None,
+                    expected: Some(handle),
+                    edit: TopologyEdit::EraseElements {
+                        elements: part.elements,
+                        keep_shared: true,
+                    },
+                },
+                None,
+            )?;
+        }
+        let original = self.raw_object(root)?;
+        self.update(original.clone(), original, false);
+        self.regroup(path, wrapper, Some(whole), extracted)
+    }
+
+    pub(super) fn ungroup_member(&mut self, path: Vec<String>, id: String) -> Result<Outcome> {
+        let Some((root, tail)) = path.split_first() else {
+            return Err(hierarchy::missing());
+        };
+        let mut route = tail.to_vec();
+        route.push(id);
+        let found = self.resolve_member(root.clone(), &route, MemberUse::Independent)?;
+        let wrapper = Self::member_object(&found)?;
+        let original = self.raw_object(root)?;
+        self.update(original.clone(), original, false);
+        self.regroup(path, wrapper, None, Vec::new())
+    }
+
+    // Curved profiles must keep their analytic rim and the original
+    // first-use anchors. The generic explicit face pull rejects curves.
+    pub(super) fn extrude_member(
+        &mut self,
+        root_id: String,
+        path: Vec<String>,
+        height: f64,
+        reverse: bool,
+    ) -> Result<Outcome> {
+        use super::super::{geometry::Orientation, profile, GeometryChange};
+        if !H::RIGID_PLACEMENTS {
+            return fail("unsupported_host", "Use a native group.");
+        }
+        self.require_default_layer()?;
+        let found = self.resolve_member(root_id.clone(), &path, MemberUse::Independent)?;
+        let mut object = Self::member_object(&found)?;
+        let source = self.host.member_source(&found.node)?;
+        if object.child_count != 0 || source.visible.is_some() || source.embedded != object.id {
+            return fail("placement", "Select an independent flat profile.");
+        }
+        let before = source
+            .mesh
+            .filter(|m| m.is_profile())
+            .ok_or_else(hierarchy::missing)?;
+        self.check_mesh_labels(&before)?;
+        let count = before.local().vertices;
+        if count > self.segments_left as usize || count > u16::MAX as usize {
+            return fail("limit", super::GEOMETRY_LIMIT);
+        }
+        self.segments_left -= count as u32;
+        let id = &object.id;
+        let map = self.host.context().has_dimensions.then(|| {
+            self.patch
+                .vertex_maps
+                .entry(id.clone())
+                .or_insert_with(|| (0..count as u16).collect::<Vec<_>>().into())
+        });
+        let mut after = before.clone();
+        let topics = profile::extrude(
+            &mut after,
+            height,
+            reverse,
+            true,
+            map,
+            &mut self.attribute_bytes,
+        )?;
+        self.patch.attribute_topics.include(topics);
+        let mut world = found.world;
+        if reverse {
+            let mirror = Orientation::default().reflected(formo_api::Axis::Z);
+            let local = found.local.orientation;
+            self.patch.member_frame = Some(Box::new([local, local.after(mirror)]));
+            world.orientation = world.orientation.after(mirror);
+            world.orientation.write(&mut object);
+        }
+        world.placed(after.extent())?;
+        let root = self.raw_object(&root_id)?;
+        self.update(root.clone(), root, false);
+        self.patch.member_paths.insert(
+            object.id.clone(),
+            std::iter::once(root_id).chain(path).collect(),
+        );
+        self.patch
+            .geometry
+            .insert(object.id.clone(), GeometryChange { before, after });
+        Ok(Outcome::Object { object })
+    }
+
     pub(super) fn edit_member_topology(
         &mut self,
         root_id: String,
@@ -195,6 +884,14 @@ impl<'a, H: Host> Batch<'a, H> {
             return fail("placement", "Edit a leaf without children.");
         }
         let id = &object.id;
+        let copying = matches!(
+            edit,
+            formo_api::TopologyEdit::CopyWithin { .. }
+                | formo_api::TopologyEdit::RotateWithin { .. }
+        );
+        if copying && usage != MemberUse::Independent {
+            return fail("scope", "Select an independent group member.");
+        }
         let route: Vec<_> = std::iter::once(root_id.clone()).chain(path).collect();
         if route != expected.path {
             return fail("conflict", "Read the handle on this exact child path.");
@@ -228,6 +925,56 @@ impl<'a, H: Host> Batch<'a, H> {
                         )
                     })?,
             };
+            if let formo_api::TopologyEdit::EraseElements {
+                elements,
+                keep_shared: false,
+            } = &edit
+            {
+                let local = before.local();
+                if H::RIGID_PLACEMENTS
+                    && usage == MemberUse::Independent
+                    && elements.len() == local.edges + local.faces
+                    && elements
+                        .iter()
+                        .all(|e| e.kind != formo_api::ElementKind::Vertex)
+                {
+                    if self
+                        .selection_subset(
+                            &object,
+                            before.clone(),
+                            Some(route.clone()),
+                            &expected,
+                            elements,
+                        )?
+                        .is_some()
+                    {
+                        return fail(
+                            "conflict",
+                            "Choose every original edge and face of the member.",
+                        );
+                    }
+                    let parent = &route[..route.len() - 1];
+                    let removal = self.patch.member_edit.get_or_insert_with(|| {
+                        Box::new(super::super::document::MemberEdit::removal(parent.to_vec()))
+                    });
+                    if removal.path != parent {
+                        return fail("conflict", "Select members of one group.");
+                    }
+                    removal.removed.push(id.clone());
+                    if let Some(table) = before.attributes() {
+                        self.patch
+                            .attribute_topics
+                            .include(super::super::attributes::Topics::between(None, table));
+                    }
+                    self.patch.attribute_topics.layers |= object.layer.is_some();
+                    self.patch.attribute_topics.materials |= object.material.is_some();
+                    let root = self.raw_object(&root_id)?;
+                    self.update(root.clone(), root, false);
+                    return Ok(Outcome::Removed {
+                        ids: vec![id.clone()],
+                    });
+                }
+            }
             let vertices = before.local().vertices;
             if vertices > self.segments_left as usize {
                 return fail("limit", super::GEOMETRY_LIMIT);
@@ -251,7 +998,17 @@ impl<'a, H: Host> Batch<'a, H> {
             .get_mut(id)
             .expect("registered leaf")
             .after;
-        let (handle, change, topics) = super::super::topology::apply(
+        if usage == MemberUse::PrivateComponent
+            && (mesh.wire_roles().is_some() || mesh.is_explicit() && mesh.radial().is_some())
+            && matches!(
+                edit,
+                formo_api::TopologyEdit::EraseElements { .. }
+                    | formo_api::TopologyEdit::PullFace { .. }
+            )
+        {
+            return fail("scope", "Select an independent group member.");
+        }
+        let (handle, change, topics) = super::super::topology::apply_tracked(
             mesh,
             (&self.host.context().namespace, &object, Some(route)),
             None,
@@ -259,9 +1016,13 @@ impl<'a, H: Host> Batch<'a, H> {
             edit,
             self.scale,
             (&mut self.topology_left, &mut self.attribute_bytes),
+            H::CURVE_BINDINGS.then_some(&mut self.patch.curve_retained),
         )?;
         self.patch.attribute_topics.include(topics);
         found.world.placed(mesh.extent())?;
+        if copying {
+            self.check_copy_neighbors(&root_id, &handle.path[1..], found.world, &change)?;
+        }
         let key = if usage == MemberUse::PrivateComponent {
             format!("{PRIVATE}{id}")
         } else {

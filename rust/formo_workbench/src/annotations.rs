@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::{Gesture, Panel, Tool, Workbench, drafting::committed_field, inspector::field_row};
 use crate::{
     chrome::{self, INK, MUTED},
-    viewport::{SectionBoxFrame, ViewportResponse, ViewportTool},
+    viewport::{BoxDrag, SectionBoxFrame, ViewportResponse, ViewportTool},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,107 @@ pub(crate) struct AnnotationSnapshot {
     style: Style,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl AnnotationSnapshot {
+    pub(crate) fn push_dimension(
+        &mut self,
+        id: &str,
+        label: &str,
+        measured: String,
+        text: &str,
+        editable: bool,
+    ) {
+        self.dimensions.push(Dimension {
+            id: id.into(),
+            label: label.into(),
+            measured,
+            text: text.into(),
+            editable,
+        });
+    }
+    pub(crate) fn push_leader(&mut self, index: usize, text: &str, editable: bool) {
+        self.labels.push(Label {
+            id: format!("label:{index}"),
+            text: text.into(),
+            editable,
+        });
+    }
+
+    pub(crate) fn native(
+        rows: &[formo_core::model::cuts::Section],
+        drawing: &formo_core::model::display::Drawing<'_>,
+    ) -> Self {
+        use formo_core::model::cuts::Shape;
+        let aids = drawing.aids;
+        let default;
+        let style = match drawing.dimension_style {
+            Some(style) => style,
+            None => {
+                default = formo_core::model::display::DimensionStyle::initial(drawing.units);
+                &default
+            }
+        };
+        let mut data = Self {
+            style: Style {
+                length: style.units.clone(),
+                precision: style.decimals,
+                units: formo_api::DocumentUnits::LENGTHS
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
+                font_size: style.font_size,
+                ends: style.ends.clone(),
+                show_unit: style.show_unit,
+                color: style.color,
+                base_step_mm: style.base_step_mm,
+            },
+            ..Self::default()
+        };
+        for s in rows {
+            let uid = s.id;
+            let name = s.name.clone();
+            let active = s.active && aids.show_section_cuts;
+            let frame = s.frame && aids.show_section_planes;
+            let fill_pattern = json!(s.pattern).as_str().unwrap().to_owned();
+            match &s.shape {
+                Shape::Plane { plane, symbol } => data.sections.push(Section {
+                    uid,
+                    name,
+                    active,
+                    frame,
+                    fill_pattern,
+                    style: CutStyle {
+                        color: s.color,
+                        spacing: s.spacing,
+                    },
+                    symbol: symbol.clone(),
+                    point: plane.origin.map(|v| v as f32),
+                    normal: plane.normal.map(|v| v as f32),
+                    editable: true,
+                }),
+                Shape::Box { lo, hi } => data.boxes.push(SectionBox {
+                    precise: Some([*lo, *hi]),
+                    cut_enabled: s.active,
+                    geometry: SectionBoxFrame {
+                        uid,
+                        lo: lo.map(|v| v as f32),
+                        hi: hi.map(|v| v as f32),
+                    },
+                    name,
+                    active,
+                    frame,
+                    fill_pattern,
+                    style: CutStyle {
+                        color: s.color,
+                        spacing: s.spacing,
+                    },
+                }),
+            }
+        }
+        data
+    }
+}
+
 #[derive(Clone, Deserialize)]
 struct Section {
     uid: u64,
@@ -37,16 +138,26 @@ struct Section {
     frame: bool,
     editable: bool,
     fill_pattern: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    style: CutStyle,
 }
 
 #[derive(Clone, Deserialize, PartialEq)]
 struct SectionBox {
     #[serde(flatten)]
     geometry: SectionBoxFrame,
+    #[serde(skip)]
+    precise: Option<[[f64; 3]; 2]>,
+    #[serde(skip)]
+    cut_enabled: bool,
     name: String,
     active: bool,
     frame: bool,
     fill_pattern: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    style: CutStyle,
 }
 
 #[derive(Clone, Deserialize)]
@@ -76,7 +187,7 @@ struct Style {
     units: Vec<String>,
     font_size: u8,
     color: [u8; 3],
-    base_step_mm: f32,
+    base_step_mm: f64,
 }
 
 impl Default for Style {
@@ -94,15 +205,134 @@ impl Default for Style {
     }
 }
 
+struct BoxMotion {
+    drag: BoxDrag,
+    slot: usize,
+    session: String,
+    revision: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    overlay: Option<crate::viewport::SectionOverlay>,
+}
+
+impl BoxMotion {
+    fn matches(&self, app: &Workbench) -> bool {
+        self.slot == app.viewport.slot()
+            && app.session.as_ref() == Some(&self.session)
+            && app.modeling.revision() == Some(self.revision.as_str())
+    }
+}
+
+impl Annotations {
+    pub(super) fn box_overlay(&self) -> Option<&crate::viewport::SectionOverlay> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.grip.as_ref()?.overlay.as_ref()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            None
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Annotations {
     snapshot: AnnotationSnapshot,
     section: Option<u64>,
+    pub(super) selected_plane: Option<u64>,
+    pub(super) plane_row: Option<egui::Id>,
+    #[cfg(not(target_arch = "wasm32"))]
+    plane_click: Option<(usize, egui::Pos2, f64)>,
     section_box: Option<u64>,
     box_edit: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    focus_box_name: Option<u64>,
+    grip: Option<BoxMotion>,
     draft: Option<Draft>,
+    #[cfg(not(target_arch = "wasm32"))]
+    binding: Option<DimensionDraft>,
     dialog: Option<Dialog>,
     focus_leader_text: bool,
+    pub(super) selected_dimensions: Vec<usize>,
+    #[cfg(not(target_arch = "wasm32"))]
+    last_dimension_click: Option<(usize, egui::Pos2, f64)>,
+    pub(super) selected_labels: Vec<usize>,
+    #[cfg(not(target_arch = "wasm32"))]
+    last_label_click: Option<(usize, egui::Pos2, f64)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    leader_start: Option<([f64; 3], String)>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct DimensionDraft {
+    session: String,
+    base: String,
+    ends: DimensionEnds,
+    pull: DimensionConstraint,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct DimensionConstraint {
+    axis: Option<formo_api::Axis>,
+    shift: bool,
+    previous: Option<formo_core::model::display::DimensionPull>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DimensionConstraint {
+    fn current(&self) -> formo_core::model::display::DimensionPull {
+        use formo_core::model::display::DimensionPull;
+        if let Some(axis) = self.axis {
+            DimensionPull::Along(axis)
+        } else if self.shift {
+            self.previous.unwrap_or_default()
+        } else {
+            DimensionPull::Free
+        }
+    }
+
+    fn keys(&mut self, input: &mut egui::InputState) {
+        use formo_api::Axis;
+        self.shift = input.focused && input.modifiers.shift;
+        if !input.focused || input.modifiers.ctrl || input.modifiers.alt || input.modifiers.command
+        {
+            return;
+        }
+        input.events.retain(|event| {
+            let egui::Event::Key {
+                key,
+                pressed: true,
+                repeat,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            let direction = match key {
+                Key::ArrowUp => Some(Axis::Z),
+                Key::ArrowRight => Some(Axis::X),
+                Key::ArrowLeft => Some(Axis::Y),
+                Key::ArrowDown => None,
+                _ => return true,
+            };
+            if !repeat {
+                self.axis =
+                    direction.filter(|axis| Some(axis.index()) != self.axis.map(Axis::index));
+                self.previous = None;
+            }
+            false
+        });
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum DimensionEnds {
+    Attached {
+        ids: [String; 2],
+        vertices: [usize; 2],
+    },
+    Fixed([[f64; 3]; 2]),
 }
 
 #[derive(Clone, Copy)]
@@ -119,8 +349,72 @@ enum Draft {
     },
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+enum Removal {
+    Profile(String),
+    Path(String),
+    Section(u64),
+    Labels(Vec<usize>),
+    Dimensions(Vec<usize>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Default, PartialEq)]
+struct CutStyle {
+    color: Option<[u8; 3]>,
+    spacing: Option<f64>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl CutStyle {
+    fn spacing_text(self) -> String {
+        self.spacing.map(|v| format!("{v} m")).unwrap_or_default()
+    }
+
+    fn parse(self, app: &Workbench, spacing: &str, color: &str) -> Option<Self> {
+        let spacing = if spacing.trim().is_empty() {
+            None
+        } else if spacing == self.spacing_text() {
+            self.spacing
+        } else {
+            Some(
+                app.units
+                    .document
+                    .parse_native("length", spacing)
+                    .filter(|v| formo_core::model::cuts::valid_spacing(*v))?,
+            )
+        };
+        let color = if color.trim().is_empty() {
+            None
+        } else {
+            Some(chrome::parse_color_hex(color)?)
+        };
+        Some(Self { spacing, color })
+    }
+
+    fn command(self, id: u64) -> Value {
+        json!({"op":"section_appearance","id":id,"color":self.color,"spacing":self.spacing})
+    }
+}
+
 enum Dialog {
+    #[cfg(not(target_arch = "wasm32"))]
+    CutStyle {
+        id: u64,
+        original: CutStyle,
+        color: String,
+        spacing: String,
+        focus: bool,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    RemoveAnnotation {
+        session: String,
+        base: String,
+        target: Removal,
+        name: String,
+    },
     RenameSection {
+        focus: bool,
         id: u64,
         name: String,
         symbol: String,
@@ -134,13 +428,24 @@ enum Dialog {
 }
 
 impl Annotations {
-    pub(super) fn apply(&mut self, next: AnnotationSnapshot) -> bool {
+    #[cfg(feature = "qa-benchmark")]
+    pub(super) fn first_dimension_label(&self) -> Option<&str> {
+        self.snapshot.dimensions.first().map(|d| d.label.as_str())
+    }
+
+    pub(super) fn selected_plane_info(&self) -> Option<(&str, &str, bool, bool)> {
+        let id = self.selected_plane?;
+        let plane = self.snapshot.sections.iter().find(|s| s.uid == id)?;
+        Some((&plane.name, &plane.symbol, plane.active, plane.frame))
+    }
+
+    pub(super) fn apply(&mut self, next: AnnotationSnapshot, _native: bool, _keep_row: bool) -> bool {
         let active = |snapshot: &AnnotationSnapshot| {
             snapshot
                 .sections
                 .iter()
                 .filter(|section| section.active)
-                .map(|section| (section.uid, section.normal))
+                .map(|section| (section.uid, section.normal, section.point))
                 .collect::<Vec<_>>()
         };
         let cuts_changed = active(&self.snapshot) != active(&next)
@@ -169,12 +474,866 @@ impl Annotations {
         {
             self.section = next.sections.first().map(|section| section.uid);
         }
+        if self.box_edit
+            && !next
+                .boxes
+                .iter()
+                .any(|s| Some(s.geometry.uid) == self.section_box && s.frame)
+        {
+            self.box_edit = false;
+        }
+        self.grip = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        if _native {
+            if !_keep_row || self.plane_row.is_none()
+                || !next.sections.iter().any(|s|Some(s.uid)==self.selected_plane && s.editable) {
+                self.selected_plane = None;
+                self.plane_row = None;
+            }
+            self.selected_labels.clear();
+            self.selected_dimensions.clear();
+            self.plane_click = None;
+            self.last_dimension_click = None;
+            self.last_label_click = None;
+            self.leader_start = None;
+            if matches!(self.draft, Some(Draft::Text { .. })) {
+                self.draft = None;
+            }
+            if matches!(
+                self.dialog,
+                Some(
+                    Dialog::Text { .. }
+                        | Dialog::RemoveAnnotation { .. }
+                        | Dialog::RenameSection { .. }
+                        | Dialog::CutStyle { .. }
+                )
+            ) {
+                self.dialog = None;
+            }
+        }
         self.snapshot = next;
         cuts_changed
     }
 }
 
 impl Workbench {
+    pub(super) fn annotation_modal(&self) -> bool {
+        self.annotations.dialog.is_some()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn remove_dimensions(&mut self, mut indices: Vec<usize>) {
+        let (Some(session), Some(base)) = (self.session.clone(), self.modeling.revision()) else {
+            return;
+        };
+        if indices.is_empty() || !self.current_annotation(&session, base) {
+            return;
+        }
+        indices.sort_unstable();
+        indices.dedup();
+        let Some(names) = self.dimension_names(&indices) else {
+            return;
+        };
+        self.annotations.dialog = Some(Dialog::RemoveAnnotation {
+            session,
+            base: base.into(),
+            target: Removal::Dimensions(indices),
+            name: names.join("\n"),
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn remove_labels(&mut self, mut indices: Vec<usize>) {
+        let (Some(session), Some(base)) = (self.session.clone(), self.modeling.revision()) else {
+            return;
+        };
+        if !self.current_annotation(&session, base) || indices.is_empty() {
+            return;
+        }
+        indices.sort_unstable();
+        indices.dedup();
+        if let Some(names) = self.label_names(&indices) {
+            self.annotations.dialog = Some(Dialog::RemoveAnnotation {
+                session,
+                base: base.into(),
+                target: Removal::Labels(indices),
+                name: names.join("\n"),
+            });
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn dimension_names(&self, indices: &[usize]) -> Option<Vec<String>> {
+        if indices.is_empty() {
+            return Some(Vec::new());
+        }
+        let names = self
+            .annotations
+            .snapshot
+            .dimensions
+            .iter()
+            .filter_map(|row| {
+                let i = row.id.strip_prefix("dimension:")?.parse::<usize>().ok()?;
+                (row.editable && indices.binary_search(&i).is_ok())
+                    .then(|| format!("#{}  {}  ({})", i + 1, row.label, row.measured))
+            })
+            .collect::<Vec<_>>();
+        (names.len() == indices.len()).then_some(names)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn label_names(&self, indices: &[usize]) -> Option<Vec<String>> {
+        if indices.is_empty() {
+            return Some(Vec::new());
+        }
+        let names = self
+            .annotations
+            .snapshot
+            .labels
+            .iter()
+            .filter_map(|label| {
+                let index = label.id.strip_prefix("label:")?.parse::<usize>().ok()?;
+                (label.editable && indices.binary_search(&index).is_ok())
+                    .then(|| format!("#{}  {}", index + 1, label.text))
+            })
+            .collect::<Vec<_>>();
+        (names.len() == indices.len()).then_some(names)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn labels_only(&self) -> bool {
+        !self.annotations.selected_labels.is_empty()
+            && self.selected.is_empty()
+            && self.hidden_selection.is_empty()
+            && self.selected_guides.is_empty()
+    }
+
+    pub(super) fn combine_dimensions(&self, hits: &[usize], mods: Modifiers) -> Vec<usize> {
+        Self::combine_annotations(&self.annotations.selected_dimensions, hits, mods)
+    }
+    pub(super) fn combine_labels(&self, hits: &[usize], mods: Modifiers) -> Vec<usize> {
+        Self::combine_annotations(&self.annotations.selected_labels, hits, mods)
+    }
+    fn combine_annotations(previous: &[usize], hits: &[usize], mods: Modifiers) -> Vec<usize> {
+        let mut labels = std::collections::BTreeSet::new();
+        if mods.ctrl || mods.shift {
+            labels.extend(previous.iter().copied());
+        }
+        for &index in hits {
+            if mods.shift && (labels.remove(&index) || mods.ctrl) {
+                continue;
+            }
+            labels.insert(index);
+        }
+        labels.into_iter().collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn accept_leader(&mut self, ctx: &Context, response: &ViewportResponse) -> bool {
+        use crate::viewport::LeaderAction;
+        if !self.is_native() || !self.edit_path.is_empty() {
+            return false;
+        }
+        if self.tool == Tool::Erase && response.erase_ids.iter().any(|id| id.starts_with("path:")) {
+            if let [key] = response.erase_ids.as_slice()
+                && response.boundary_pick.is_none()
+                && let Some(id) = key.strip_prefix("path:")
+                && let Some(path) = self
+                    .site
+                    .eraser_paths(self.modeling.revision())
+                    .iter()
+                    .find(|p| p.eraser_id.as_ref() == Some(key))
+                && let (Some(session), Some(base)) =
+                    (self.session.clone(), self.modeling.revision())
+            {
+                self.annotations.dialog = Some(Dialog::RemoveAnnotation {
+                    session,
+                    base: base.into(),
+                    target: Removal::Path(id.into()),
+                    name: path.name.clone(),
+                });
+            } else {
+                self.error = Some(
+                    self.t(
+                        "Erase one geographic path separately.",
+                        "请单独擦除一条地理路径。",
+                    )
+                    .into(),
+                );
+            }
+            return true;
+        }
+        match &response.leader_action {
+            Some(LeaderAction::SelectDimension(i))
+                if matches!(self.tool, Tool::Select | Tool::Move) =>
+            {
+                let mods = if self.tool == Tool::Select {
+                    ctx.input(|i| i.modifiers)
+                } else {
+                    Modifiers::NONE
+                };
+                let previous = self.annotations.last_dimension_click.take();
+                let selected = self.annotations.selected_dimensions == [*i];
+                let rows =
+                    Self::combine_annotations(&self.annotations.selected_dimensions, &[*i], mods);
+                if !mods.ctrl && !mods.shift {
+                    self.select([], Modifiers::NONE);
+                }
+                self.annotations.selected_dimensions = rows;
+                self.group_click = None;
+                self.array_seed = None;
+                self.error = None;
+                if self.tool == Tool::Select
+                    && !mods.any()
+                    && let (Some(p), t) = ctx.input(|i| (i.pointer.interact_pos(), i.time))
+                {
+                    let double = selected
+                        && previous.is_some_and(|(index, point, time)| {
+                            *i == index
+                                && ctx.options(|o| {
+                                    t - time <= o.input_options.max_double_click_delay
+                                        && p.distance(point) <= o.input_options.max_click_dist
+                                })
+                        });
+                    if double {
+                        let id = format!("dimension:{i}");
+                        if let Some(row) = self
+                            .annotations
+                            .snapshot
+                            .dimensions
+                            .iter()
+                            .find(|r| r.editable && r.id == id)
+                        {
+                            self.annotations.focus_leader_text = true;
+                            self.annotations.dialog = Some(Dialog::Text {
+                                update: json!({"op":"dimension_edit","id":id}),
+                                text: row.text.clone(),
+                                measured: Some(row.measured.clone()),
+                                automatic: false,
+                            });
+                        }
+                    } else {
+                        self.annotations.last_dimension_click = Some((*i, p, t));
+                    }
+                }
+                true
+            }
+            Some(LeaderAction::MoveDimension(i, delta)) if self.tool == Tool::Move => {
+                if self.alternate_mode {
+                    self.error = Some(
+                        self.t(
+                            "Turn off Copy to move dimensions.",
+                            "请关闭复制模式再移动尺寸。",
+                        )
+                        .into(),
+                    );
+                } else {
+                    let indices = if self.annotations.selected_dimensions.is_empty() {
+                        std::slice::from_ref(i)
+                    } else {
+                        self.annotations.selected_dimensions.as_slice()
+                    };
+                    let mut command =
+                        json!({"op":"dimension_move","indices":indices,"delta":delta});
+                    if !self.annotations.selected_labels.is_empty() {
+                        command["label_indices"] = json!(self.annotations.selected_labels);
+                    }
+                    self.edit_gesture(ctx, command, Gesture::Idle);
+                }
+                true
+            }
+            Some(LeaderAction::Select(index)) if matches!(self.tool, Tool::Select | Tool::Move) => {
+                let index = *index;
+                let selected = self.annotations.selected_labels == [index];
+                let previous = self.annotations.last_label_click.take();
+                let mods = if self.tool == Tool::Select {
+                    ctx.input(|i| i.modifiers)
+                } else {
+                    Modifiers::NONE
+                };
+                let labels = self.combine_labels(&[index], mods);
+                if !mods.ctrl && !mods.shift {
+                    self.select([], Modifiers::NONE);
+                }
+                self.group_click = None;
+                self.array_seed = None;
+                self.annotations.selected_labels = labels;
+                self.error = None;
+                let (Some(point), time) = ctx.input(|i| (i.pointer.interact_pos(), i.time)) else {
+                    return true;
+                };
+                if self.tool != Tool::Select || ctx.input(|i| i.modifiers.any()) {
+                    return true;
+                }
+                let (delay, dist) = ctx.options(|o| {
+                    (
+                        o.input_options.max_double_click_delay,
+                        o.input_options.max_click_dist,
+                    )
+                });
+                if selected
+                    && previous.is_some_and(|(last, p, t)| {
+                        last == index && time - t <= delay && p.distance(point) <= dist
+                    })
+                {
+                    let id = format!("label:{index}");
+                    if let Some(row) = self
+                        .annotations
+                        .snapshot
+                        .labels
+                        .iter()
+                        .find(|l| l.id == id && l.editable)
+                    {
+                        self.annotations.focus_leader_text = true;
+                        self.annotations.dialog = Some(Dialog::Text {
+                            update: json!({"op":"label_edit","id":id}),
+                            text: row.text.clone(),
+                            measured: None,
+                            automatic: false,
+                        });
+                    }
+                } else {
+                    self.annotations.last_label_click = Some((index, point, time));
+                }
+                true
+            }
+            Some(LeaderAction::Move(index, delta)) if self.tool == Tool::Move => {
+                if self.alternate_mode {
+                    self.error = Some(
+                        self.t(
+                            "Turn off Copy to move label text.",
+                            "请先关闭复制模式，再移动文字。",
+                        )
+                        .into(),
+                    );
+                } else {
+                    let indices = if self.annotations.selected_labels.is_empty() {
+                        std::slice::from_ref(index)
+                    } else {
+                        self.annotations.selected_labels.as_slice()
+                    };
+                    let mut command =
+                        json!({"op":"label_move_many","indices":indices,"delta":delta});
+                    if !self.annotations.selected_dimensions.is_empty() {
+                        command["dimension_indices"] = json!(self.annotations.selected_dimensions);
+                    }
+                    self.edit_gesture(ctx, command, Gesture::Idle);
+                }
+                true
+            }
+            Some(LeaderAction::Blocked) => true,
+            _ => false,
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn select_section_plane(&mut self, id: u64) {
+        if self.busy
+            || !self.edit_path.is_empty()
+            || !self
+                .annotations
+                .snapshot
+                .sections
+                .iter()
+                .any(|s| s.uid == id && s.editable)
+        {
+            return;
+        }
+        self.set_tool(Tool::Select);
+        self.select(None, Modifiers::NONE);
+        // Opening the inspector here would shift the frame between clicks.
+        self.annotations.plane_click = None;
+        self.annotations.section = Some(id);
+        self.annotations.selected_plane = Some(id);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn click_plane_frame(&mut self, ctx: &Context, id: u64) {
+        if self.busy {
+            return;
+        }
+        let (Some(point), time) = ctx.input(|i| (i.pointer.interact_pos(), i.time)) else {
+            return;
+        };
+        let pane = self.viewport.slot();
+        let double = self.annotations.selected_plane == Some(id)
+            && self
+                .annotations
+                .plane_click
+                .is_some_and(|(slot, at, when)| {
+                    pane == slot
+                        && ctx.options(|o| {
+                            time - when <= o.input_options.max_double_click_delay
+                                && at.distance(point) <= o.input_options.max_click_dist
+                        })
+                });
+        self.select_section_plane(id);
+        if self.annotations.selected_plane != Some(id) {
+            return;
+        }
+        if double {
+            if let Some(plane) = self
+                .annotations
+                .snapshot
+                .sections
+                .iter()
+                .find(|s| s.uid == id && s.editable)
+                .cloned()
+            {
+                self.toggle_plane_cut(ctx, &plane);
+            }
+        } else {
+            self.annotations.plane_click = Some((pane, point, time));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn toggle_plane_cut(&mut self, ctx: &Context, section: &Section) {
+        self.edit(
+            ctx,
+            json!({"op":"section_enable","id":section.uid,"enabled":!section.active}),
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn toggle_plane_frame(&mut self, ctx: &Context, section: &Section) {
+        self.edit(
+            ctx,
+            json!({"op":"section_frame","id":section.uid,"shown":!section.frame}),
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn plane_row_key(&mut self, ctx: &Context) -> bool {
+        let Some(row) = self.annotations.plane_row else {
+            return false;
+        };
+        if self.panel != Panel::Structure
+            || !self.inspector_visible(ctx)
+            || self.tool != Tool::Select
+            || !self.edit_path.is_empty()
+            || !self.is_native()
+            || !ctx.input(|i| i.focused)
+            || !ctx.memory(|m| m.has_focus(row))
+        {
+            self.annotations.plane_row = None;
+            return false;
+        }
+        let Some(plane) = self
+            .annotations
+            .snapshot
+            .sections
+            .iter()
+            .find(|s| Some(s.uid) == self.annotations.selected_plane && s.editable)
+        else {
+            return false;
+        };
+        let key = ctx.input_mut(|i| {
+            if !i.modifiers.is_none() {
+                return None;
+            }
+            [Key::Space, Key::Enter, Key::F2]
+                .into_iter()
+                .find(|&k| i.consume_key(Modifiers::NONE, k))
+        });
+        let Some(key) = key else { return false };
+        let plane = plane.clone();
+        match key {
+            Key::Space => self.toggle_plane_frame(ctx, &plane),
+            Key::Enter => self.toggle_plane_cut(ctx, &plane),
+            _ => self.rename_section(&plane),
+        }
+        true
+    }
+
+    fn rename_section(&mut self, section: &Section) {
+        self.annotations.dialog = Some(Dialog::RenameSection {
+            focus: true,
+            id: section.uid,
+            name: section.name.clone(),
+            symbol: section.symbol.clone(),
+        });
+    }
+
+    fn align_to_section(&mut self, section: &Section) {
+        if !self.viewport.locked {
+            self.viewport.align_section(section.point, section.normal);
+            self.current_view = None;
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn edit_cut_style(&mut self, id: u64) {
+        let rows = &self.annotations.snapshot;
+        let style = rows
+            .sections
+            .iter()
+            .find(|s| s.uid == id && s.editable)
+            .map(|s| s.style)
+            .or_else(|| {
+                rows.boxes
+                    .iter()
+                    .find(|b| b.geometry.uid == id)
+                    .map(|b| b.style)
+            });
+        if let Some(original) = style {
+            self.annotations.dialog = Some(Dialog::CutStyle {
+                id,
+                original,
+                focus: true,
+                spacing: original.spacing_text(),
+                color: original.color.map(chrome::color_hex).unwrap_or_default(),
+            });
+        }
+    }
+
+    /// The layer editor previews the active plane, then the active box.
+    /// Each cut still resolves its own section ink when both are visible.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn layer_cut_ink(&self) -> [f64; 3] {
+        let snapshot = &self.annotations.snapshot;
+        snapshot
+            .sections
+            .iter()
+            .find(|s| s.active && s.fill_pattern == "layers")
+            .map(|s| s.style.color)
+            .or_else(|| {
+                snapshot
+                    .boxes
+                    .iter()
+                    .find(|s| s.active && s.fill_pattern == "layers")
+                    .map(|s| s.style.color)
+            })
+            .flatten()
+            .map(|rgb| rgb.map(|v| f64::from(v) / 255.))
+            .unwrap_or_else(|| {
+                self.viewport
+                    .modeling_aids()
+                    .section_fill_color
+                    .map(f64::from)
+            })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn default_cut_color(&self) -> [u8; 3] {
+        self.viewport
+            .modeling_aids()
+            .section_fill_color
+            .map(|c| (c * 255.).round() as u8)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn cut_style_fields(&mut self, ui: &mut Ui, id: u64, style: CutStyle) {
+        if !self.is_native() {
+            return;
+        }
+        ui.horizontal(|ui| {
+            let mut rgb = style.color.unwrap_or_else(|| self.default_cut_color());
+            if chrome::color_edit(
+                ui,
+                &mut rgb,
+                None,
+                self.t("Section fill color", "剖切填充颜色"),
+                self.chinese,
+            )
+            .changed()
+                && Some(rgb) != style.color
+            {
+                self.edit(
+                    ui.ctx(),
+                    CutStyle {
+                        color: Some(rgb),
+                        ..style
+                    }
+                    .command(id),
+                );
+            }
+            if ui
+                .button(self.t("Color and spacing…", "颜色与线距…"))
+                .clicked()
+            {
+                self.edit_cut_style(id);
+            }
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn section_fill_menu(&mut self, ui: &mut Ui, id: u64, current_pattern: &str, op: &str) {
+        ui.menu_button(self.t("Section fill", "剖切填充"), |ui| {
+            for pattern in ["hatch", "cross", "solid", "layers", "none"] {
+                let current = pattern == current_pattern;
+                if chrome::menu_row(ui, self.fill_name(pattern), "", current, true).clicked() {
+                    if !current {
+                        self.edit(ui.ctx(), json!({"op":op,"id":id,"pattern":pattern}));
+                    }
+                    ui.close();
+                }
+            }
+        });
+        let settings = chrome::menu_row(
+            ui,
+            self.t("Color and spacing…", "颜色与线距…"),
+            "",
+            false,
+            true,
+        );
+        #[cfg(feature = "qa-benchmark")]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("qa-cut-style"), settings.rect.center()));
+        if settings.clicked() {
+            self.edit_cut_style(id);
+            ui.close();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn plane_menu_items(&mut self, ui: &mut Ui, section: &Section) {
+        let id = section.uid;
+        ui.set_min_width(204.);
+        let reverse = chrome::menu_row(ui, self.t("Reverse", "反向"), "", false, true);
+        #[cfg(feature = "qa-benchmark")]
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new("qa-section-reverse"), reverse.rect.center())
+        });
+        if reverse.clicked() {
+            self.edit(ui.ctx(), json!({"op":"section_reverse","id":id}));
+            ui.close();
+        }
+        if chrome::menu_row(
+            ui,
+            self.t("Active Cut", "激活剖切"),
+            "",
+            section.active,
+            true,
+        )
+        .clicked()
+        {
+            self.toggle_plane_cut(ui.ctx(), section);
+            ui.close();
+        }
+        if chrome::menu_row(
+            ui,
+            self.t("Align View", "对齐视图"),
+            "",
+            false,
+            !self.viewport.locked,
+        )
+        .clicked()
+        {
+            self.align_to_section(section);
+            ui.close();
+        }
+        if chrome::menu_row(
+            ui,
+            self.t("Show plane", "显示剖面框"),
+            "",
+            section.frame,
+            true,
+        )
+        .clicked()
+        {
+            self.toggle_plane_frame(ui.ctx(), section);
+            ui.close();
+        }
+        self.section_fill_menu(ui, id, &section.fill_pattern, "section_fill");
+        ui.separator();
+        let rename = chrome::menu_row(
+            ui,
+            self.t("Name and symbol…", "名称和符号…"),
+            "",
+            false,
+            true,
+        );
+        #[cfg(feature = "qa-benchmark")]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("qa-section-rename"), rename.rect.center()));
+        if rename.clicked() {
+            self.rename_section(section);
+            ui.close();
+        }
+        if chrome::menu_row(
+            ui,
+            self.t("Delete Section Plane…", "删除剖面…"),
+            "",
+            false,
+            true,
+        )
+        .clicked()
+        {
+            self.remove_section(ui.ctx(), id, &section.name, false);
+            ui.close();
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn select_section_box(&mut self, id: u64) {
+        if self.busy
+            || !self.edit_path.is_empty()
+            || !self
+                .annotations
+                .snapshot
+                .boxes
+                .iter()
+                .any(|b| b.geometry.uid == id)
+        {
+            return;
+        }
+        self.set_tool(Tool::Select);
+        self.select(None, Modifiers::NONE);
+        self.annotations.selected_labels.clear();
+        self.annotations.selected_dimensions.clear();
+        self.panel = Panel::Annotations;
+        self.inspector_open = Some(true);
+        self.annotations.section_box = Some(id);
+        self.annotations.box_edit = true;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn section_menu(&mut self, response: &egui::Response, picked: Option<u64>) -> bool {
+        type Target = (String, String, u64);
+        let key = response.id.with("native_section_target");
+        if response.secondary_clicked() {
+            let target = picked.and_then(|id| {
+                Some((
+                    self.session.clone()?,
+                    self.modeling.revision()?.to_owned(),
+                    id,
+                ))
+            });
+            response.ctx.data_mut(|data| data.insert_temp(key, target));
+        }
+        let Some((session, base, id)) = response
+            .ctx
+            .data(|data| data.get_temp::<Option<Target>>(key))
+            .flatten()
+        else {
+            return false;
+        };
+        let valid = self.current_annotation(&session, &base);
+        chrome::context_menu(response).show(|ui| {
+            if let Some(plane) = self
+                .annotations
+                .snapshot
+                .sections
+                .iter()
+                .find(|s| s.uid == id && s.editable && valid)
+                .cloned()
+            {
+                self.plane_menu_items(ui, &plane);
+                return;
+            }
+            let Some(b) = self
+                .annotations
+                .snapshot
+                .boxes
+                .iter()
+                .find(|b| b.geometry.uid == id)
+                .filter(|_| valid)
+                .cloned()
+            else {
+                ui.close();
+                return;
+            };
+            ui.set_min_width(204.);
+            let toggle = if b.active {
+                self.t("Stop cutting with this box", "停用此剖切盒")
+            } else {
+                self.t("Cut with this box", "使用此盒剖切")
+            };
+            if chrome::menu_row(ui, toggle, "", false, true).clicked() {
+                self.edit(
+                    ui.ctx(),
+                    json!({"op":"section_box_edit","id":id,"active":!b.active}),
+                );
+                ui.close();
+            }
+            if chrome::menu_row(
+                ui,
+                self.t("Edit Section Box", "编辑剖切盒"),
+                "",
+                false,
+                true,
+            )
+            .clicked()
+            {
+                self.select_section_box(id);
+                if !b.frame {
+                    self.edit(
+                        ui.ctx(),
+                        json!({"op":"section_box_edit","id":id,"frame":true}),
+                    );
+                }
+                ui.close();
+            }
+            if chrome::menu_row(ui, self.t("Show box frame", "显示盒框"), "", b.frame, true)
+                .clicked()
+            {
+                self.edit(
+                    ui.ctx(),
+                    json!({"op":"section_box_edit","id":id,"frame":!b.frame}),
+                );
+                ui.close();
+            }
+            self.section_fill_menu(ui, id, &b.fill_pattern, "section_box_edit");
+            ui.separator();
+            if chrome::menu_row(ui, self.t("Rename…", "重命名…"), "", false, true).clicked()
+            {
+                self.select_section_box(id);
+                self.annotations.box_edit = b.frame;
+                self.annotations.focus_box_name = Some(id);
+                ui.close();
+            }
+            if chrome::menu_row(
+                ui,
+                self.t("Delete Section Box…", "删除剖切盒…"),
+                "",
+                false,
+                true,
+            )
+            .clicked()
+            {
+                self.remove_section(ui.ctx(), id, &b.name, true);
+                ui.close();
+            }
+        });
+        true
+    }
+
+    pub(super) fn active_section_box(&self) -> Option<(u64, &str)> {
+        let b = self.annotations.snapshot.boxes.iter().find(|b| b.active)?;
+        Some((b.geometry.uid, &b.name))
+    }
+
+    pub(super) fn can_toggle_section_box(&self) -> bool {
+        !self.annotations.snapshot.boxes.is_empty() || !self.objects.is_empty()
+    }
+
+    pub(super) fn toggle_section_box(&mut self, ctx: &Context) {
+        let rows = &self.annotations.snapshot.boxes;
+        let active = self.active_section_box().map(|(id, _)| id);
+        // The inspector has a default row even when the user never selected a box.
+        // Prefer an explicit pick, then a cut masked by the global switch, then the newest box.
+        let target = active.or_else(|| {
+            rows.iter()
+                .find(|b| {
+                    self.annotations.box_edit
+                        && self.annotations.section_box == Some(b.geometry.uid)
+                })
+                .or_else(|| rows.iter().find(|b| b.cut_enabled))
+                .or_else(|| rows.last())
+                .map(|b| b.geometry.uid)
+        });
+        let Some(id) = target else {
+            self.add_section_box(ctx);
+            return;
+        };
+        self.set_tool(Tool::Select);
+        self.annotations.section_box = Some(id);
+        self.edit(
+            ctx,
+            json!({"op":"section_box_edit","id":id,"active":active.is_none()}),
+        );
+    }
+
     pub(super) fn add_section_box(&mut self, ctx: &Context) {
         self.set_tool(Tool::Select);
         self.panel = Panel::Annotations;
@@ -184,7 +1343,15 @@ impl Workbench {
     }
 
     pub(super) fn start_annotation(&mut self, tool: AnnotationTool, _ctx: &Context) {
+        if self.is_native() {
+            self.set_tool(Tool::Select);
+        }
         self.annotations.box_edit = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.annotations.selected_labels.clear();
+            self.annotations.selected_dimensions.clear();
+        }
         self.cancel_component_placement();
         self.paste_pending = false;
         self.gesture = Gesture::Idle;
@@ -197,28 +1364,230 @@ impl Workbench {
         });
     }
 
+    pub(super) fn cancel_box_grip(&mut self) {
+        if self.annotations.grip.take().is_some() {
+            self.value_text.clear();
+            self.value_invalid = false;
+        }
+    }
+
+    pub(super) fn check_box_grip(&mut self, active: bool) {
+        if let Some(g) = &self.annotations.grip
+            && (!active
+                || self.busy
+                || !self.editing_box_grips()
+                || !g.matches(self)
+                || self.annotations.section_box != Some(g.drag.initial.uid))
+        {
+            self.cancel_box_grip();
+        }
+    }
+
+    fn accept_box_grip(&mut self, ctx: &Context, drag: BoxDrag) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let Some(revision) = self.modeling.revision() else {
+            return;
+        };
+        let id = drag.initial.uid;
+        let face = drag.face;
+        if self.annotations.section_box != Some(id)
+            || self.annotations.grip.as_ref().is_some_and(|g| {
+                !g.matches(self) || g.drag.initial != drag.initial || g.drag.face != face
+            })
+        {
+            self.cancel_box_grip();
+            return;
+        }
+        let changed = drag.displacement().abs() >= 0.0001;
+        // The display uses f32. At the 10 mm stop, anchor the limit to
+        // the opposite stored coordinate so rounding cannot cross it.
+        let mut value = f64::from(drag.value);
+        if let Some(bounds) = self
+            .annotations
+            .snapshot
+            .boxes
+            .iter()
+            .find(|s| s.geometry.uid == id)
+            .and_then(|s| s.precise)
+        {
+            value = if face % 2 == 0 {
+                value.min(bounds[1][face / 2] - 0.01)
+            } else {
+                value.max(bounds[0][face / 2] + 0.01)
+            };
+        }
+        if drag.complete() {
+            self.cancel_box_grip();
+            if changed {
+                self.edit(
+                    ctx,
+                    json!({"op":"section_box_edit","id":id,"face":face,"value":value}),
+                );
+            }
+            ctx.request_repaint();
+            return;
+        }
+        if let Some(g) = self.annotations.grip.as_mut()
+            && g.drag.value == drag.value
+        {
+            // A stationary release changes the phase, not the clipping.
+            g.drag = drag;
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let overlay = if changed && let Some(projects) = &self.native {
+            let edit = formo_api::SectionEdit::Face { id, face, value };
+            projects
+                .section_preview(session, revision, edit)
+                .ok()
+                .map(|scene| self.viewport.section_overlay(scene))
+        } else {
+            None
+        };
+        self.annotations.grip = Some(BoxMotion {
+            drag,
+            slot: self.viewport.slot(),
+            session: session.clone(),
+            revision: revision.into(),
+            #[cfg(not(target_arch = "wasm32"))]
+            overlay,
+        });
+        ctx.request_repaint();
+    }
+
     pub(super) fn cancel_annotation(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.annotations.leader_start = None;
+            self.annotations.binding = None;
+        }
+        self.cancel_box_grip();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.annotations.focus_box_name = None;
+        }
         let placing = self.annotations.draft.take().is_some();
         let editing = self.annotations.dialog.take().is_some();
         let box_editing = std::mem::take(&mut self.annotations.box_edit);
-        placing || editing || box_editing
+        self.annotations.plane_row = None;
+        let plane_selected = self.annotations.selected_plane.take().is_some();
+        placing || editing || box_editing || plane_selected
+    }
+
+    fn editing_box_grips(&self) -> bool {
+        self.annotations.box_edit
+            && self.panel == Panel::Annotations
+            && (!self.is_native()
+                || self.edit_path.is_empty() && self.viewport.modeling_aids().show_section_planes)
     }
 
     pub(super) fn annotation_viewport_tool(&self) -> Option<ViewportTool<'static>> {
-        if self.annotations.box_edit && self.panel == Panel::Annotations {
-            return self.annotations.snapshot.boxes.iter()
+        if self.editing_box_grips() {
+            return self
+                .annotations
+                .snapshot
+                .boxes
+                .iter()
                 .find(|section| Some(section.geometry.uid) == self.annotations.section_box)
-                .map(|section| ViewportTool::SectionBox(section.geometry));
+                .filter(|s| s.frame)
+                .map(|section| ViewportTool::SectionBox(section.geometry, self.annotations.grip.as_ref()
+                    .filter(|g| g.matches(self) && g.drag.initial == section.geometry)
+                    .map(|g| g.drag)));
         }
         self.annotations.draft.map(|draft| match draft {
             Draft::Section { axis } => ViewportTool::Section { axis },
-            Draft::Dimension { a, b } => ViewportTool::Dimension { a, b },
-            Draft::Text { anchor } => ViewportTool::TextLabel { anchor },
+            Draft::Dimension { a, b } => ViewportTool::Dimension {
+                a,
+                b,
+                #[cfg(not(target_arch = "wasm32"))]
+                pull: self.annotations.binding.as_ref().map(|d| d.pull.current()),
+                #[cfg(not(target_arch = "wasm32"))]
+                fixed_start: self
+                    .annotations
+                    .binding
+                    .as_ref()
+                    .and_then(|d| match &d.ends {
+                        DimensionEnds::Fixed(points) => Some(points[0]),
+                        DimensionEnds::Attached { .. } => None,
+                    }),
+                #[cfg(not(target_arch = "wasm32"))]
+                preview: None,
+            },
+            Draft::Text { anchor } => {
+                let anchor = anchor.map(|point| point.map(f64::from));
+                #[cfg(not(target_arch = "wasm32"))]
+                let anchor = anchor.map(|pos| {
+                    self.annotations
+                        .leader_start
+                        .as_ref()
+                        .map_or(pos, |(p, _)| *p)
+                });
+                ViewportTool::TextLabel { anchor }
+            }
         })
     }
 
     pub(super) fn annotation_hint(&self) -> Option<&'static str> {
-        if self.annotations.box_edit && self.panel == Panel::Annotations {
+        if self.annotations.selected_plane.is_some() {
+            return Some(if self.annotations.plane_row.is_some() && self.panel==Panel::Structure {
+                self.t("Space shows or hides the frame. Enter toggles the cut. F2 renames the plane.", "空格显隐剖面框，Enter 切换剖切，F2 修改名称和符号。")
+            } else {
+                self.t("Section plane selected. Right-click to edit. Esc clears the selection.", "已选剖面。右键编辑，Esc 取消选择。")
+            });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.annotations.selected_dimensions.is_empty() && self.tool == Tool::Move {
+            if self.alternate_mode {
+                return Some(self.t(
+                    "Turn off Copy to move dimensions.",
+                    "请关闭复制模式再移动尺寸。",
+                ));
+            }
+            if !self.selected.is_empty()
+                || !self.selected_guides.is_empty()
+                || !self.annotations.selected_labels.is_empty()
+            {
+                return Some(self.t(
+                    "Move the selection. Attached endpoints follow their vertices.",
+                    "移动选区。已绑定的尺寸端点跟随原顶点。",
+                ));
+            }
+            return Some(self.t(
+                "Move the dimension line or free endpoints. Attached endpoints stay fixed.",
+                "移动尺寸线或自由端点，已绑定的端点保持不动。",
+            ));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.annotations.selected_labels.is_empty() && self.tool == Tool::Move {
+            if self.alternate_mode {
+                return Some(self.t(
+                    "Turn off Copy to move the selection with its text.",
+                    "请关闭复制模式，将选区和引线文字一起移动。",
+                ));
+            }
+            if !self.labels_only() {
+                return Some(self.t(
+                    "Move the selection and text ends together. Anchors stay fixed.",
+                    "选区与文字端一起移动，锚点保持原位。",
+                ));
+            }
+            return Some(self.t(
+                "Click to place the text. The anchor stays fixed.",
+                "单击放置文字，锚点保持原位。",
+            ));
+        }
+        if self.editing_box_grips() {
+            if self.is_native() {
+                if let Some(g) = &self.annotations.grip {
+                    if g.drag.displacement().abs() >= 0.0001 && self.annotations.box_overlay().is_none() {
+                        return Some(self.t("Box preview unavailable. Adjust the distance or press Esc.", "无法预览剖切盒，请调整距离或按 Esc 取消。"));
+                    }
+                    return Some(self.t("Click to finish or type a distance. Negative reverses. Esc cancels.", "单击落位或输入距离，负值反向。Esc 取消。"));
+                }
+                return Some(self.t("Drag a grip or face, or click twice. Esc finishes editing.", "拖动手柄或盒面，或单击两次。Esc 结束编辑。"));
+            }
             return Some(self.t("Drag a box face to move it along its axis. Esc finishes editing.",
                                "沿轴拖动剖切盒面。按 Esc 结束编辑。"));
         }
@@ -227,6 +1596,21 @@ impl Workbench {
                 "Click to place a section plane. Arrow keys orient it.",
                 "单击放置剖面。方向键调整剖面方向。",
             ),
+            Draft::Dimension { a: None, .. } if self.is_native() => self.t(
+                "Pick an endpoint or edge. Alt-click for a fixed dimension.",
+                "选端点或边。Alt 单击第一点可放置固定尺寸。",
+            ),
+            #[cfg(not(target_arch = "wasm32"))]
+            Draft::Dimension { b: None, .. }
+                if self
+                    .annotations
+                    .binding
+                    .as_ref()
+                    .is_some_and(|d| matches!(d.ends, DimensionEnds::Fixed(_))) =>
+            {
+                self.t("Pick a second fixed point. Principal views measure in plane. Alt disables axis snapping.",
+                    "单击第二个固定点。正视图按平面测量，按住 Alt 暂停轴吸附。")
+            }
             Draft::Dimension { a: None, .. } => self.t(
                 "Click the first endpoint or an edge.",
                 "单击第一个端点或边线。",
@@ -234,12 +1618,19 @@ impl Workbench {
             Draft::Dimension { b: None, .. } => {
                 self.t("Click the second endpoint.", "单击第二个端点。")
             }
+            Draft::Dimension { .. } if self.is_native()=>self.t(
+                "Pull out the dimension. Shift holds the preview. → X, ← Y, ↑ Z, ↓ free. Click to place.",
+                "拉出尺寸线，Shift 保持预览方向，→ X、← Y、↑ Z、↓ 解除，单击放置。"),
             Draft::Dimension { .. } => {
                 self.t("Click to set the dimension line.", "单击放置尺寸线。")
             }
             Draft::Text { anchor: None } => {
                 self.t("Click the anchor for the leader.", "单击标注的引线锚点。")
             }
+            Draft::Text { .. } if self.is_native() => self.t(
+                "Place the label. Hold Alt to suspend axis snapping.",
+                "单击放置文字。按住 Alt 暂停轴吸附。"
+            ),
             Draft::Text { .. } => self.t("Click where the text should appear.", "单击放置文字。"),
         })
     }
@@ -252,21 +1643,40 @@ impl Workbench {
         if self.annotations.dialog.is_some() {
             return true;
         }
-        if self.annotations.box_edit && self.panel == Panel::Annotations {
-            if let Some((id, face, value)) = response.section_box_face {
-                self.edit(ctx, json!({"op":"section_box_edit","id":id,"face":face,"value":value}));
+        if self.editing_box_grips() {
+            if let Some(grip) = response.section_grip {
+                self.accept_box_grip(ctx, grip);
             }
             return self.annotations.section_box.is_some();
         }
         let Some(draft) = self.annotations.draft else {
             return false;
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(d) = self.annotations.binding.as_mut()
+            && let Some(preview) = response.dimension_placement
+            && d.pull.axis.is_none()
+            && (!d.pull.shift || d.pull.previous.is_none())
+        {
+            d.pull.previous = Some(preview.hold());
+        }
         let Some(point) = response.point.filter(|_| response.clicked) else {
             return true;
         };
         let picked = point.position;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Draft::Dimension { a, b } = draft
+            && self.is_native()
+        {
+            self.place_dimension(ctx, response, a, b, picked);
+            return true;
+        }
         match draft {
             Draft::Section { axis } => {
+                if self.is_native() {
+                    self.panel = Panel::Annotations;
+                    self.inspector_open = Some(true);
+                }
                 let mut normal = Vec3::from_array(axis.unwrap_or(point.normal));
                 if normal.dot(Vec3::from_array(response.eye) - Vec3::from_array(picked)) < 0.0 {
                     normal = -normal;
@@ -312,6 +1722,24 @@ impl Workbench {
                 );
             }
             Draft::Text { anchor: None } => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.is_native() {
+                    let anchor = response
+                        .anchor
+                        .map_or_else(|| picked.map(f64::from), |p| p.position);
+                    let units = &self.units.document;
+                    let text = match response.leader_measure {
+                        Some(crate::viewport::LeaderMeasure::Length(length)) => {
+                            units.length.format(length)
+                        }
+                        Some(crate::viewport::LeaderMeasure::Area(area)) => units.label_area(area),
+                        None => {
+                            let [x, y, z] = anchor;
+                            format!("({x:.2}, {y:.2}, {z:.2})")
+                        }
+                    };
+                    self.annotations.leader_start = Some((anchor, text));
+                }
                 self.annotations.draft = Some(Draft::Text {
                     anchor: Some(picked),
                 });
@@ -321,9 +1749,20 @@ impl Workbench {
             } => {
                 self.annotations.draft = None;
                 self.annotations.focus_leader_text = true;
+                let (anchor, text) = (anchor.map(f64::from), String::new());
+                #[cfg(not(target_arch = "wasm32"))]
+                let (anchor, text) = self
+                    .annotations
+                    .leader_start
+                    .take()
+                    .unwrap_or((anchor, text));
+                #[cfg(not(target_arch = "wasm32"))]
+                let picked = response
+                    .anchor
+                    .map_or_else(|| picked.map(f64::from), |p| p.position);
                 self.annotations.dialog = Some(Dialog::Text {
                     update: json!({"op":"label_add", "anchor":anchor, "at":picked}),
-                    text: String::new(),
+                    text,
                     measured: None,
                     automatic: false,
                 });
@@ -332,7 +1771,174 @@ impl Workbench {
         true
     }
 
-    pub(super) fn annotation_dialog(&mut self, ctx: &Context) {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn place_dimension(
+        &mut self,
+        ctx: &Context,
+        response: &ViewportResponse,
+        a: Option<[f32; 3]>,
+        b: Option<[f32; 3]>,
+        point: [f32; 3],
+    ) {
+        let (Some(session), Some(base)) = (self.session.as_ref(), self.modeling.revision()) else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        self.error = None;
+        if self
+            .annotations
+            .binding
+            .as_ref()
+            .is_some_and(|d| &d.session != session || d.base != base)
+        {
+            self.cancel_annotation();
+            self.error = Some(
+                self.t(
+                    "Model changed. Pick the endpoints again.",
+                    "模型已更改，请重新选择标注端点。",
+                )
+                .into(),
+            );
+            return;
+        }
+        if a.is_some() && b.is_some() {
+            let Some(placement) = response.dimension_placement else {
+                self.error = Some(
+                    self.t(
+                        "Place the dimension away from the edge.",
+                        "请将尺寸线放在边线以外。",
+                    )
+                    .into(),
+                );
+                return;
+            };
+            let Some(d) = self.annotations.binding.take() else {
+                return;
+            };
+            self.annotations.draft = Some(Draft::Dimension { a: None, b: None });
+            self.pending_gesture = Some(Gesture::Idle);
+            let (axis, offset) = (placement.axis, placement.offset);
+            let job = match d.ends {
+                DimensionEnds::Attached { ids, vertices } => crate::native::Job::Dimension {
+                    session: d.session,
+                    base: d.base,
+                    ids,
+                    vertices,
+                    axis,
+                    offset,
+                },
+                DimensionEnds::Fixed(points) => {
+                    let mut request = formo_api::Request::new(formo_api::Action::Apply);
+                    request.base = Some(d.base);
+                    request.unit = formo_api::Unit::M;
+                    request.steps.push(formo_api::Step::AddFixedDimension {
+                        points,
+                        offset,
+                        axis,
+                    });
+                    crate::native::Job::Command {
+                        session: d.session,
+                        request,
+                    }
+                }
+            };
+            self.native_snapshot(
+                ctx,
+                job,
+                crate::api::Update::Edited {
+                    select_result: false,
+                    line: false,
+                },
+            );
+            return;
+        }
+        // Only an explicit first Alt-click creates a static measurement.
+        // A failed binding must never silently lose its attachment.
+        let exact = response
+            .anchor
+            .map_or_else(|| point.map(f64::from), |a| a.position);
+        if a.is_none() && ctx.input(|i| i.modifiers.alt) {
+            self.annotations.binding = Some(DimensionDraft {
+                pull: Default::default(),
+                session: session.clone(),
+                base: base.into(),
+                ends: DimensionEnds::Fixed([exact; 2]),
+            });
+            self.annotations.draft = Some(Draft::Dimension {
+                a: Some(point),
+                b: None,
+            });
+            return;
+        }
+        if let Some(DimensionDraft {
+            ends: DimensionEnds::Fixed(points),
+            ..
+        }) = self.annotations.binding.as_mut()
+        {
+            if glam::DVec3::from(points[0]).distance(exact.into()) > 0.0001 {
+                points[1] = exact;
+                self.annotations.draft = Some(Draft::Dimension { a, b: Some(point) });
+            }
+            return;
+        }
+        let Some(hit) = response.dimension_pick.as_ref() else {
+            self.error = Some(
+                self.t(
+                    "Pick an original endpoint or edge.",
+                    "请选取可编辑网格的原始端点或边。",
+                )
+                .into(),
+            );
+            return;
+        };
+        let points = hit.points.map(|p| p.map(|x| x as f32));
+        let edge = hit.vertices[0] != hit.vertices[1];
+        if let Some(DimensionDraft {
+            ends: DimensionEnds::Attached { ids, vertices },
+            ..
+        }) = self.annotations.binding.as_mut()
+        {
+            if edge || (hit.id == ids[0] && hit.vertices[0] == vertices[0]) {
+                self.error = Some(
+                    self.t("Pick another original endpoint.", "请选择另一个原始端点。")
+                        .into(),
+                );
+                return;
+            }
+            ids[1] = hit.id.clone();
+            vertices[1] = hit.vertices[0];
+            self.annotations.draft = Some(Draft::Dimension {
+                a,
+                b: Some(points[0]),
+            });
+        } else {
+            self.annotations.binding = Some(DimensionDraft {
+                pull: Default::default(),
+                session: session.clone(),
+                base: base.into(),
+                ends: DimensionEnds::Attached {
+                    ids: [hit.id.clone(), hit.id.clone()],
+                    vertices: hit.vertices,
+                },
+            });
+            self.annotations.draft = Some(Draft::Dimension {
+                a: Some(points[0]),
+                b: edge.then_some(points[1]),
+            });
+        }
+    }
+
+    pub(super) fn annotation_axis_keys(&mut self, ctx: &Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(
+            self.annotations.draft,
+            Some(Draft::Dimension { b: Some(_), .. })
+        ) && let Some(d) = self.annotations.binding.as_mut()
+        {
+            ctx.input_mut(|input| d.pull.keys(input));
+        }
         if let Some(Draft::Section { axis }) = &mut self.annotations.draft {
             ctx.input_mut(|input| {
                 for (key, direction) in [
@@ -347,6 +1953,9 @@ impl Workbench {
                 }
             });
         }
+    }
+
+    pub(super) fn annotation_dialog(&mut self, ctx: &Context) {
         let Some(mut dialog) = self.annotations.dialog.take() else {
             return;
         };
@@ -356,12 +1965,129 @@ impl Workbench {
             ui.set_width(chrome::dialog_width(ctx, 396.0));
             let mut shortcut = false;
             match &mut dialog {
-                Dialog::RenameSection { name, symbol, .. } => {
+                #[cfg(not(target_arch = "wasm32"))]
+                Dialog::RemoveAnnotation { name, target, .. } => {
+                    let title = match target {
+                        Removal::Path(_) => {
+                            self.t("Delete this geographic path?", "删除这条地理路径？")
+                        }
+                        Removal::Profile(_) => {
+                            self.t("Delete this terrain profile?", "删除这条地形纵断面？")
+                        }
+                        Removal::Section(_) => self.t("Remove this section?", "删除这个剖切对象？"),
+                        Removal::Dimensions(_) => {
+                            self.t("Delete the selected dimensions?", "删除所列尺寸？")
+                        }
+                        Removal::Labels(indices) if indices.len() > 1 => {
+                            self.t("Delete these labels?", "删除这些文字标注？")
+                        }
+                        Removal::Labels(_) => self.t("Delete this label?", "删除这条文字标注？"),
+                    };
+                    chrome::dialog_title(ui, title);
+                    if let Removal::Labels(indices) | Removal::Dimensions(indices) = target {
+                        ui.label(format!(
+                            "{} {}",
+                            indices.len(),
+                            self.t("selected", "条已选标注")
+                        ));
+                        egui::ScrollArea::vertical()
+                            .max_height(180.)
+                            .show(ui, |ui| {
+                                ui.label(name.as_str());
+                            });
+                    } else {
+                        ui.label(name.as_str());
+                    }
+                    ui.label(self.t(
+                        "The model geometry will stay intact.",
+                        "保留模型中所有几何体。",
+                    ));
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                Dialog::CutStyle {
+                    original,
+                    color,
+                    spacing,
+                    focus,
+                    ..
+                } => {
+                    chrome::dialog_title(ui, self.t("Section fill", "剖切填充"));
+                    if !self.viewport.modeling_aids().show_section_fill {
+                        ui.weak(self.t("Section fills are hidden. Turn on Show section fills to see the result.", "剖切填充已隐藏。勾选“显示剖切填充”后可查看效果。"));
+                    }
+                    ui.label(self.t("Hatch spacing", "填充线距"));
+                    let line = ui.add(chrome::dialog_input(
+                        egui::TextEdit::singleline(spacing)
+                            .hint_text("80 mm")
+                            .char_limit(64),
+                    ));
+                    if std::mem::take(focus) {
+                        line.request_focus();
+                    }
+                    ui.label(self.t("Color (HEX)", "颜色 (HEX)"));
+                    let ink = ui.add(chrome::dialog_input(
+                        egui::TextEdit::singleline(color)
+                            .hint_text(chrome::color_hex(self.default_cut_color()))
+                            .char_limit(16),
+                    ));
+                    ui.horizontal(|ui| {
+                        let rgb = chrome::parse_color_hex(color)
+                            .unwrap_or_else(|| self.default_cut_color());
+                        let swatch = ui.allocate_space(egui::vec2(32., 20.)).1;
+                        egui::color_picker::show_color_at(
+                            ui.painter(),
+                            egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+                            swatch,
+                        );
+                        let reset = ui.button(self.t("Restore defaults", "恢复默认"));
+                        #[cfg(feature = "qa-benchmark")]
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::new("qa-cut-default"), reset.rect.center())
+                        });
+                        if reset.clicked() {
+                            spacing.clear();
+                            color.clear();
+                        }
+                    });
+                    if original.parse(self, spacing, color).is_some() {
+                        ui.weak(self.t(
+                            "Leave color blank to use the style. Spacing applies to line patterns.",
+                            "颜色留空时跟随样式。线距只影响线条图案。",
+                        ));
+                    } else {
+                        ui.colored_label(
+                            chrome::MARKER,
+                            self.t(
+                                "Use a length of at least 0.1 mm and six hex digits for the color.",
+                                "请输入至少 0.1 毫米的长度和六位十六进制颜色。",
+                            ),
+                        );
+                    }
+                    shortcut = (line.lost_focus() || ink.lost_focus())
+                        && ui.input(|i| i.key_pressed(Key::Enter));
+                    cancel = ui.input(|i| i.key_pressed(Key::Escape));
+                }
+                Dialog::RenameSection {
+                    name,
+                    symbol,
+                    focus,
+                    ..
+                } => {
                     chrome::dialog_title(ui, self.t("Rename section", "重命名剖面"));
                     ui.label(self.t("Name", "名称"));
-                    ui.add(chrome::dialog_input(egui::TextEdit::singleline(name)));
+                    let title = ui.add(chrome::dialog_input(
+                        egui::TextEdit::singleline(name).char_limit(120),
+                    ));
+                    if std::mem::take(focus) {
+                        title.request_focus();
+                    }
                     ui.label(self.t("Symbol", "符号"));
-                    ui.add(chrome::dialog_input(egui::TextEdit::singleline(symbol)));
+                    let mark = ui.add(chrome::dialog_input(
+                        egui::TextEdit::singleline(symbol).char_limit(120),
+                    ));
+                    shortcut = (title.lost_focus() || mark.lost_focus())
+                        && ui.input(|i| i.key_pressed(Key::Enter));
+                    cancel = ui.input(|i| i.key_pressed(Key::Escape));
                 }
                 Dialog::Text {
                     text,
@@ -382,9 +2108,7 @@ impl Workbench {
                             automatic,
                             self.t("Automatically display measured value", "自动显示测量值"),
                         );
-                        if *automatic {
-                            ui.label(RichText::new(measured.as_str()).color(MUTED));
-                        }
+                        ui.label(RichText::new(format!("<> = {measured}")).color(MUTED));
                     }
                     if !*automatic {
                         let input =
@@ -405,25 +2129,81 @@ impl Workbench {
             }
             chrome::dialog_actions(ui, |ui| {
                 let valid = match &dialog {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Dialog::RemoveAnnotation { session, base, .. } => {
+                        self.current_annotation(session, base)
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Dialog::CutStyle {
+                        original,
+                        color,
+                        spacing,
+                        ..
+                    } => original
+                        .parse(self, spacing, color)
+                        .is_some_and(|s| s != *original),
                     Dialog::RenameSection { name, symbol, .. } => {
                         !name.trim().is_empty() && !symbol.trim().is_empty()
                     }
                     Dialog::Text {
-                        text, automatic, ..
-                    } => *automatic || !text.trim().is_empty(),
+                        text,
+                        automatic,
+                        measured,
+                        ..
+                    } => {
+                        *automatic
+                            || (measured.is_some() || !text.trim().is_empty())
+                                && text.chars().count() <= 2048
+                    }
                 };
-                submit = (valid && shortcut)
-                    || ui
-                        .add_enabled(valid, chrome::dialog_primary(self.t("Apply", "应用")))
-                        .clicked();
-                cancel = ui
+                let label = self.t("Apply", "应用");
+                #[cfg(not(target_arch = "wasm32"))]
+                let label = if matches!(&dialog, Dialog::RemoveAnnotation { .. }) {
+                    self.t("Delete", "删除")
+                } else {
+                    label
+                };
+                let apply = ui.add_enabled(valid, chrome::dialog_primary(label));
+                #[cfg(all(feature = "qa-benchmark", not(target_arch = "wasm32")))]
+                if matches!(&dialog, Dialog::CutStyle { .. }) {
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::new("qa-cut-apply"), apply.rect.center())
+                    });
+                }
+                submit = (valid && shortcut) || apply.clicked();
+                cancel |= ui
                     .add(chrome::dialog_secondary(self.t("Cancel", "取消")))
                     .clicked();
             });
         });
         if submit {
             let update = match dialog {
-                Dialog::RenameSection { id, name, symbol } => {
+                #[cfg(not(target_arch = "wasm32"))]
+                Dialog::RemoveAnnotation {
+                    session,
+                    base,
+                    target,
+                    ..
+                } => {
+                    self.confirm_annotation(ctx, session, base, target);
+                    return;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                Dialog::CutStyle {
+                    id,
+                    original,
+                    color,
+                    spacing,
+                    ..
+                } => {
+                    let Some(next) = original.parse(self, &spacing, &color) else {
+                        return;
+                    };
+                    next.command(id)
+                }
+                Dialog::RenameSection {
+                    id, name, symbol, ..
+                } => {
                     json!({"op":"section_rename", "id":id, "name":name, "symbol":symbol})
                 }
                 Dialog::Text {
@@ -436,10 +2216,175 @@ impl Workbench {
                     update
                 }
             };
+            if self.is_native()
+                && update["op"] == "dimension_edit"
+                && let Some(row) = self
+                    .annotations
+                    .snapshot
+                    .dimensions
+                    .iter()
+                    .find(|r| update["id"] == r.id)
+                && update["text"]
+                    .as_str()
+                    .is_some_and(|s| s == row.text || s.trim().is_empty() && row.text.is_empty())
+            {
+                return;
+            }
             self.edit(ctx, update);
         } else if !cancel && !response.should_close() {
             self.annotations.dialog = Some(dialog);
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn current_annotation(&self, session: &str, base: &str) -> bool {
+        self.is_native()
+            && !self.busy
+            && self.edit_path.is_empty()
+            && self.session.as_deref() == Some(session)
+            && self.modeling.revision() == Some(base)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn confirm_annotation(
+        &mut self,
+        ctx: &Context,
+        session: String,
+        base: String,
+        target: Removal,
+    ) {
+        if self.current_annotation(&session, &base) {
+            self.native_snapshot(
+                ctx,
+                match target {
+                    Removal::Profile(id) => crate::native::Job::ConfirmedRoute {
+                        session,
+                        base,
+                        id,
+                        profile: true,
+                    },
+                    Removal::Path(id) => crate::native::Job::ConfirmedRoute {
+                        session,
+                        base,
+                        id,
+                        profile: false,
+                    },
+                    Removal::Section(id) => {
+                        crate::native::Job::ConfirmedSection { session, base, id }
+                    }
+                    Removal::Dimensions(indices) => crate::native::Job::ConfirmedDimensions {
+                        session,
+                        base,
+                        indices,
+                    },
+                    Removal::Labels(indices) => crate::native::Job::ConfirmedLabel {
+                        session,
+                        base,
+                        indices,
+                    },
+                },
+                super::Update::Edited {
+                    select_result: false,
+                    line: false,
+                },
+            );
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn request_section_removal(&mut self, ctx: &Context) -> bool {
+        if let Some(id) = self.annotations.selected_plane {
+            if let Some(section) = self.annotations.snapshot.sections.iter().find(|s| s.uid==id && s.editable) {
+                self.remove_section(ctx,id,&section.name.clone(),false);
+            }
+            return true;
+        }
+        let Some(ViewportTool::SectionBox(frame, _)) = self.annotation_viewport_tool() else {
+            return false;
+        };
+        if let Some(s) = self
+            .annotations
+            .snapshot
+            .boxes
+            .iter()
+            .find(|s| s.geometry.uid == frame.uid)
+        {
+            self.remove_section(ctx, frame.uid, &s.name.clone(), true);
+        }
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn request_profile_removal(&mut self, id: String, name: String) {
+        if let (Some(session), Some(base)) = (self.session.clone(), self.modeling.revision()) {
+            self.annotations.dialog = Some(Dialog::RemoveAnnotation {
+                session,
+                base: base.into(),
+                target: Removal::Profile(id),
+                name,
+            });
+        }
+    }
+
+    fn remove_section(&mut self, ctx: &Context, id: u64, _name: &str, is_box: bool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            if let (Some(session), Some(base)) = (self.session.clone(), self.modeling.revision()) {
+                self.annotations.dialog = Some(Dialog::RemoveAnnotation {
+                    session,
+                    base: base.into(),
+                    target: Removal::Section(id),
+                    name: _name.into(),
+                });
+            }
+            return;
+        }
+        let op = if is_box {
+            "section_box_delete"
+        } else {
+            "section_delete"
+        };
+        self.edit(ctx, json!({"op":op,"id":id}));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn box_distance(&self) -> Option<(u64, usize, f64, f64)> {
+        let ViewportTool::SectionBox(geometry, Some(grip)) = self.annotation_viewport_tool()? else {
+            return None;
+        };
+        if !self.is_native() {return None;}
+        let id = geometry.uid;
+        let face = grip.face;
+        let direction = if grip.displacement().abs() < 0.0001 {
+            if face % 2 == 0 { -1. } else { 1. }
+        } else {
+            grip.displacement().signum()
+        };
+        let coordinate = self
+            .annotations
+            .snapshot
+            .boxes
+            .iter()
+            .find(|s| s.geometry.uid == id)?
+            .precise?[face % 2][face / 2];
+        Some((id, face, coordinate, direction.into()))
+    }
+
+    fn box_value(&mut self, ctx: &Context, id: u64, face: usize, text: String) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            if let Some(value) = self.units.document.parse_native("length", &text) {
+                self.edit(
+                    ctx,
+                    json!({"op":"section_box_edit","id":id,"face":face,"value":value}),
+                );
+            } else {
+                self.error = Some(self.t("Enter a length.", "请输入长度。").into());
+            }
+            return;
+        }
+        self.edit(
+            ctx,
+            json!({"op":"section_box_edit","id":id,"face":face,"value":text}),
+        );
     }
 
     pub(super) fn annotations_panel(&mut self, ui: &mut Ui) {
@@ -450,7 +2395,14 @@ impl Workbench {
                 .size(17.0),
         );
         ui.add_space(8.0);
-        ui.add_enabled_ui(self.session.is_some() && !self.busy, |ui| {
+        let scoped = self.is_native() && !self.edit_path.is_empty();
+        if scoped {
+            ui.label(self.t(
+                "Leave the group to edit sections and annotations.",
+                "退出组编辑后可修改剖切和标注。",
+            ));
+        }
+        ui.add_enabled_ui(self.session.is_some() && !self.busy && !scoped, |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (tool, label) in [
                     (AnnotationTool::Section, self.t("Section Plane", "剖面")),
@@ -466,7 +2418,14 @@ impl Workbench {
                 }
             });
             ui.add_space(8.0);
-            for section in &self.annotations.snapshot.sections {
+            if self.is_native() {
+                let mut changes = serde_json::Map::new();
+                self.section_fill_controls(ui, &mut changes);
+                if !changes.is_empty() {
+                    self.edit(ui.ctx(), json!({"op":"modeling_aids","aids":changes}));
+                }
+            }
+            for section in self.annotations.snapshot.sections.clone() {
                 let selected = self.annotations.section == Some(section.uid);
                 let (rect, response) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 29.0), Sense::click());
@@ -493,6 +2452,14 @@ impl Workbench {
                         text,
                     )
                 });
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.is_native() && self.edit_path.is_empty() {
+                    self.section_menu(&response, Some(section.uid));
+                    if response.clicked() {
+                        self.select_section_plane(section.uid);
+                    }
+                    continue;
+                }
                 if response.clicked() {
                     self.annotations.section = Some(section.uid);
                 }
@@ -526,7 +2493,15 @@ impl Workbench {
             let id = section.geometry.uid;
             let selected = self.annotations.section_box == Some(id);
             let name = if section.name.is_empty() { self.t("Section Box", "剖切盒") } else { &section.name };
-            if chrome::menu_row(ui, name, "", selected, true).clicked() {
+            let response=chrome::menu_row(ui,name,"",selected,true);
+            #[cfg(not(target_arch="wasm32"))]
+            if self.is_native(){self.section_menu(&response,Some(id));}
+            if response.clicked() {
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.is_native() {
+                    self.select_section_box(id);
+                    continue;
+                }
                 self.annotations.section_box = Some(id);
                 self.annotations.box_edit = true;
             }
@@ -535,6 +2510,31 @@ impl Workbench {
             return;
         };
         let id = section.geometry.uid;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            field_row(ui, self.t("Name", "名称"), |ui| {
+                let source = (
+                    "box-name",
+                    self.session.as_deref(),
+                    self.modeling.revision(),
+                    id,
+                );
+                if self.annotations.focus_box_name == Some(id) {
+                    self.annotations.focus_box_name = None;
+                    let field = ui.make_persistent_id(source);
+                    ui.memory_mut(|m| m.request_focus(field));
+                    ui.scroll_to_cursor(Some(egui::Align::Center));
+                }
+                if let Some(name) =
+                    super::drafting::committed_name(ui, source, section.name.clone())
+                {
+                    self.edit(
+                        ui.ctx(),
+                        json!({"op":"section_box_edit","id":id,"name":name}),
+                    );
+                }
+            });
+        }
         let mut cut = section.active;
         let mut frame = section.frame;
         if ui.checkbox(&mut cut, self.t("Cut model", "切割模型")).changed() {
@@ -544,8 +2544,17 @@ impl Workbench {
             self.edit(ui.ctx(), json!({"op":"section_box_edit","id":id,"frame":frame}));
         }
         let grips_label = self.t("Edit face grips", "编辑各面手柄");
-        if ui.checkbox(&mut self.annotations.box_edit, grips_label).changed() {
+        if ui
+            .add_enabled(
+                !self.is_native() || self.viewport.modeling_aids().show_section_planes,
+                egui::Checkbox::new(&mut self.annotations.box_edit, grips_label),
+            )
+            .changed()
+        {
             self.annotations.draft = None;
+            if self.annotations.box_edit {
+                self.annotations.selected_plane = None;
+            }
         }
         let mut pattern = section.fill_pattern.as_str();
         chrome::combo_box("section-box-fill").selected_text(self.fill_name(pattern)).show_ui(ui, |ui| {
@@ -556,27 +2565,101 @@ impl Workbench {
         if pattern != section.fill_pattern {
             self.edit(ui.ctx(), json!({"op":"section_box_edit","id":id,"pattern":pattern}));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.cut_style_fields(ui, id, section.style);
         for (face, side) in ["X−", "X+", "Y−", "Y+", "Z−", "Z+"].into_iter().enumerate() {
             field_row(ui, side, |ui| {
-                if let Some(value) = committed_field(ui, (id, face), self.units.length(section.geometry.value(face)), "", "") {
-                    self.edit(ui.ctx(), json!({"op":"section_box_edit","id":id,"face":face,"value":value}));
+                if let Some(g) = self.annotations.grip.as_ref()
+                    && g.drag.initial.uid == id && g.drag.face == face
+                {
+                    // A preview coordinate must never be committed by a
+                    // property field losing focus.
+                    ui.label(RichText::new(self.units.length(g.drag.value)).color(chrome::MARKER));
+                } else if let Some(value) = committed_field(ui, (id, face), self.units.length(section.geometry.value(face)), "", "") {
+                    self.box_value(ui.ctx(),id,face,value);
                 }
             });
         }
         if ui.button(self.t("Delete Section Box", "删除剖切盒")).clicked() {
-            self.edit(ui.ctx(), json!({"op":"section_box_delete","id":id}));
+            self.remove_section(ui.ctx(),id,&section.name,true);
         }
     }
 
-    pub(super) fn outliner_section_boxes(&mut self, ui: &mut Ui, search: &str) -> bool {
+    pub(super) fn outliner_sections(&mut self, ui: &mut Ui, search: &str) -> bool {
         let mut matched = false;
-        for section in &self.annotations.snapshot.boxes {
-            let label = if section.name.is_empty() { self.t("Section Box", "剖切盒") } else { &section.name };
-            if !search.is_empty() && !label.to_lowercase().contains(search) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && self.edit_path.is_empty() {
+            for section in self.annotations.snapshot.sections.clone() {
+                if !self.outliner_filter.section(
+                    search,
+                    &section.name,
+                    &section.symbol,
+                    section.frame,
+                    self.annotations.selected_plane == Some(section.uid),
+                ) {
+                    continue;
+                }
+                matched = true;
+                ui.push_id(("section-plane", section.uid), |ui| {
+                    let selected = self.annotations.selected_plane == Some(section.uid);
+                    // Keep the focused row focusable while its edit is in flight. Disabling
+                    // a button surrenders keyboard focus before the new snapshot arrives.
+                    let response = chrome::menu_row(
+                        ui,
+                        &section.name,
+                        &section.symbol,
+                        selected,
+                        section.editable && (!self.busy || selected),
+                    );
+                    #[cfg(feature = "qa-benchmark")]
+                    if ui.is_rect_visible(response.rect) {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::new("qa-section-outliner"),
+                                response.rect.center(),
+                            )
+                        });
+                    }
+                    self.section_menu(&response, Some(section.uid));
+                    if !self.busy && response.clicked() {
+                        self.select_section_plane(section.uid);
+                        self.annotations.plane_row = Some(response.id);
+                        response.request_focus();
+                        if response.double_clicked() {
+                            self.toggle_plane_cut(ui.ctx(), &section);
+                        }
+                    }
+                });
+            }
+        }
+        for section in self.annotations.snapshot.boxes.clone() {
+            let label = if section.name.is_empty() {
+                self.t("Section Box", "剖切盒")
+            } else {
+                &section.name
+            };
+            let show = if self.is_native() {
+                self.outliner_filter.section(
+                    search, label, "", section.frame,
+                    self.annotations.box_edit && self.annotations.section_box == Some(section.geometry.uid),
+                )
+            } else {
+                search.is_empty() || label.to_lowercase().contains(search)
+            };
+            if !show {
                 continue;
             }
             matched = true;
-            if chrome::menu_row(ui, label, "", false, !self.busy).clicked() {
+            let response = chrome::menu_row(ui, label, "", false, !self.busy);
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.is_native() && self.edit_path.is_empty() {
+                self.section_menu(&response, Some(section.geometry.uid));
+                if response.clicked() {
+                    self.select_section_box(section.geometry.uid);
+                }
+                continue;
+            }
+            if response.clicked() {
                 self.annotations.section_box = Some(section.geometry.uid);
                 self.annotations.box_edit = true;
                 self.panel = Panel::Annotations;
@@ -586,6 +2669,27 @@ impl Workbench {
     }
 
     fn section_properties(&mut self, ui: &mut Ui, section: &Section) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            field_row(ui, self.t("Offset", "沿法线偏移"), |ui| {
+                if let Some(text) = committed_field(
+                    ui,
+                    (section.uid, "normal-offset"),
+                    String::new(),
+                    &self.units.length(0.),
+                    "",
+                ) {
+                    if let Some(distance) = self.units.document.parse_native("length", &text) {
+                        self.edit(
+                            ui.ctx(),
+                            json!({"op":"section_offset","id":section.uid,"distance":distance}),
+                        );
+                    } else {
+                        self.error = Some(self.t("Enter a length.", "请输入长度。").into());
+                    }
+                }
+            });
+        }
         let mut enabled = section.active;
         let mut frame = section.frame;
         ui.add_space(7.0);
@@ -612,9 +2716,14 @@ impl Workbench {
                 if ui.button(self.t("Reverse", "反向")).clicked() {
                     self.edit(ui.ctx(), json!({"op":"section_reverse", "id":section.uid}));
                 }
-                if ui.button(self.t("Align View", "对齐视图")).clicked() {
-                    self.viewport.align_section(section.point, section.normal);
-                    self.current_view = None;
+                if ui
+                    .add_enabled(
+                        !self.viewport.locked,
+                        egui::Button::new(self.t("Align View", "对齐视图")),
+                    )
+                    .clicked()
+                {
+                    self.align_to_section(section);
                 }
             });
             let mut pattern = section.fill_pattern.as_str();
@@ -631,16 +2740,14 @@ impl Workbench {
                     json!({"op":"section_fill", "id":section.uid, "pattern":pattern}),
                 );
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            self.cut_style_fields(ui, section.uid, section.style);
             ui.horizontal(|ui| {
                 if ui.button(self.t("Rename", "重命名")).clicked() {
-                    self.annotations.dialog = Some(Dialog::RenameSection {
-                        id: section.uid,
-                        name: section.name.clone(),
-                        symbol: section.symbol.clone(),
-                    });
+                    self.rename_section(section);
                 }
                 if ui.button(self.t("Delete", "删除")).clicked() {
-                    self.edit(ui.ctx(), json!({"op":"section_delete", "id":section.uid}));
+                    self.remove_section(ui.ctx(), section.uid, &section.name, false);
                 }
             });
         });
@@ -670,25 +2777,47 @@ impl Workbench {
             .spacing([12.0, 5.0])
             .show(ui, |ui| {
                 ui.label(self.t("Unit", "单位"));
-                chrome::combo_box("dimension-length")
+                let _length = chrome::combo_box("dimension-length")
+                    .truncate()
                     .selected_text(self.dimension_unit(length))
                     .show_ui(ui, |ui| {
                         for option in &style.units {
-                            chrome::combo_option(
+                            let _choice = chrome::combo_option(
                                 ui,
                                 &mut length,
                                 option.as_str(),
                                 self.dimension_unit(option),
                             );
+                            #[cfg(feature = "qa-benchmark")]
+                            if option == "mm" {
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(egui::Id::new("qa-dim-mm"), _choice.rect.center())
+                                });
+                            }
                         }
                     });
+                #[cfg(feature = "qa-benchmark")]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::new("qa-dim-length"),
+                        _length.response.rect.center(),
+                    )
+                });
                 ui.end_row();
                 ui.label(self.t("Precision", "精度"));
+                let fractional = length.ends_with("-frac");
+                let label = |digits: u8| {
+                    if fractional {
+                        super::units::FRACTIONS[usize::from(digits.min(4))].to_string()
+                    } else {
+                        digits.to_string()
+                    }
+                };
                 chrome::combo_box("dimension-precision")
-                    .selected_text(precision.to_string())
+                    .selected_text(label(precision))
                     .show_ui(ui, |ui| {
-                        for value in 0..=6 {
-                            chrome::combo_option(ui, &mut precision, value, value.to_string());
+                        for value in 0..=if fractional { 4 } else { 6 } {
+                            chrome::combo_option(ui, &mut precision, value, label(value));
                         }
                     });
                 ui.end_row();
@@ -701,7 +2830,19 @@ impl Workbench {
                         }
                     });
                 ui.end_row();
-                ui.checkbox(&mut show_unit, self.t("Show unit", "显示单位"));
+                let _suffix = ui
+                    .add_enabled(
+                        !length.starts_with("ft-in"),
+                        egui::Checkbox::new(&mut show_unit, self.t("Show unit", "显示单位")),
+                    )
+                    .on_disabled_hover_text(self.t(
+                        "Combined feet and inches always keep both marks.",
+                        "英尺与英寸合用时始终保留两种符号。",
+                    ));
+                #[cfg(feature = "qa-benchmark")]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::new("qa-dim-suffix"), _suffix.rect.center())
+                });
                 ui.end_row();
             });
         let mut update = json!({"op":"annotation_style"});
@@ -752,11 +2893,11 @@ impl Workbench {
                 if let Some(text) = committed_field(
                     ui,
                     "dimension-baseline",
-                    format!("{:.1}", style.base_step_mm),
+                    style.base_step_mm.to_string(),
                     "",
                     "mm",
                 ) {
-                    if let Ok(value) = text.parse::<f32>()
+                    if let Ok(value) = text.parse::<f64>()
                         && (1.0..=60.0).contains(&value)
                     {
                         update["base_step_mm"] = json!(value);
@@ -784,6 +2925,9 @@ impl Workbench {
             "m" => self.t("Metres (m)", "米 (m)"),
             "in" => self.t("Inches (in)", "英寸 (in)"),
             "ft" => self.t("Feet (ft)", "英尺 (ft)"),
+            "in-frac" => self.t("Fractional inches", "分数英寸"),
+            "ft-in" => self.t("Feet and inches", "英尺和英寸"),
+            "ft-in-frac" => self.t("Fractional feet and inches", "分数英尺和英寸"),
             _ => unit,
         }
     }
@@ -797,71 +2941,90 @@ impl Workbench {
     }
 
     fn annotation_rows(&mut self, ui: &mut Ui) {
-        let snapshot = self.annotations.snapshot.clone();
+        let snapshot = &self.annotations.snapshot;
         if snapshot.dimensions.is_empty() && snapshot.labels.is_empty() {
             return;
         }
         ui.add_space(10.0);
         ui.separator();
-        for dim in snapshot.dimensions {
-            self.annotation_row(
-                ui,
+        let mut change = None;
+        let dimensions = snapshot.dimensions.iter().map(|d| {
+            (
                 "dimension",
-                &dim.id,
-                &dim.label,
-                dim.text,
-                Some(dim.measured),
-                dim.editable,
-            );
-        }
-        for label in snapshot.labels {
-            let summary = label.text.lines().next().unwrap_or_default().to_owned();
-            self.annotation_row(
-                ui,
-                "label",
-                &label.id,
-                &summary,
-                label.text,
-                None,
-                label.editable,
-            );
-        }
-    }
-
-    fn annotation_row(
-        &mut self,
-        ui: &mut Ui,
-        kind: &str,
-        id: &str,
-        summary: &str,
-        text: String,
-        measured: Option<String>,
-        editable: bool,
-    ) {
-        ui.push_id(id, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(egui::Label::new(RichText::new(summary).color(INK)).truncate());
-                if ui
-                    .add_enabled(editable, egui::Button::new(self.t("Edit", "编辑")))
-                    .clicked()
-                {
-                    self.annotations.dialog = Some(Dialog::Text {
-                        update: json!({"op":format!("{kind}_edit"), "id":id}),
-                        automatic: measured.is_some() && text.is_empty(),
-                        text,
-                        measured,
-                    });
-                }
-                if ui
-                    .add_enabled(
-                        editable,
-                        egui::Button::new(RichText::new(self.t("Delete", "删除")).color(MUTED)),
-                    )
-                    .clicked()
-                {
-                    self.edit(ui.ctx(), json!({"op":format!("{kind}_delete"), "id":id}));
-                }
-            });
+                &d.id,
+                d.label.as_str(),
+                &d.text,
+                Some(&d.measured),
+                d.editable,
+            )
         });
+        let labels = snapshot.labels.iter().map(|l| {
+            (
+                "label",
+                &l.id,
+                l.text.lines().next().unwrap_or_default(),
+                &l.text,
+                None,
+                l.editable,
+            )
+        });
+        for (kind, id, summary, text, measured, editable) in dimensions.chain(labels) {
+            ui.push_id(id, |ui| {
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - 128.).max(24.);
+                    ui.add_sized(
+                        [width, 22.],
+                        egui::Label::new(RichText::new(summary).color(INK)).truncate(),
+                    );
+                    if ui
+                        .add_enabled(editable, egui::Button::new(self.t("Edit", "编辑")))
+                        .clicked()
+                    {
+                        change = Some((
+                            kind,
+                            id,
+                            Some(Dialog::Text {
+                                update: json!({"op":format!("{kind}_edit"),"id":id}),
+                                automatic: measured.is_some() && text.is_empty(),
+                                text: text.clone(),
+                                measured: measured.cloned(),
+                            }),
+                        ));
+                    }
+                    if ui
+                        .add_enabled(
+                            editable,
+                            egui::Button::new(RichText::new(self.t("Delete", "删除")).color(MUTED)),
+                        )
+                        .clicked()
+                    {
+                        change = Some((kind, id, None));
+                    }
+                });
+            });
+        }
+        let Some((kind, id, edit)) = change else {
+            return;
+        };
+        if let Some(dialog) = edit {
+            self.annotations.focus_leader_text = true;
+            self.annotations.dialog = Some(dialog);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && kind == "dimension" {
+            if let Some(index) = id.strip_prefix("dimension:").and_then(|s| s.parse().ok()) {
+                self.remove_dimensions(vec![index]);
+            }
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && kind == "label" {
+            if let Some(index) = id.strip_prefix("label:").and_then(|s| s.parse().ok()) {
+                self.remove_labels(vec![index]);
+            }
+            return;
+        }
+        self.edit(ui.ctx(), json!({"op":format!("{kind}_delete"),"id":id}));
     }
 }

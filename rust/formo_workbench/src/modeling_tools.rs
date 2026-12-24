@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::Workbench;
 use crate::chrome;
-use crate::sketch::{InferenceOptions, SketchMode};
+use crate::sketch::{ArcChord, InferenceOptions, SketchMode};
 use crate::viewport::{
     ConstructionPoint, OffsetReference, ScaleGrip, TransformPreview, ViewportResponse, ViewportTool,
 };
@@ -12,12 +12,14 @@ use crate::viewport::{
 #[path = "tool_values.rs"]
 mod tool_values;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum Tool {
     Select,
     Line,
     Rectangle,
     Circle,
+    GuideCircle,
     Polygon,
     Arc,
     RotatedRectangle,
@@ -69,6 +71,7 @@ impl Tool {
             Self::Select => ("Select", "选择", "select", Some((Space, "Space"))),
             Self::Line => ("Line", "直线", "line", Some((L, "L"))),
             Self::Rectangle => ("Rectangle", "矩形", "rectangle", Some((R, "R"))),
+            Self::GuideCircle => ("Guide Circle", "辅助圆", "circle", None),
             Self::Circle => ("Circle", "圆", "circle", Some((C, "C"))),
             Self::Polygon => ("Polygon", "多边形", "polygon", None),
             Self::Arc => ("3-Point Arc", "三点圆弧", "arc3", Some((J, "J"))),
@@ -136,6 +139,13 @@ pub(super) struct LocalEdit {
     index: usize,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct RotationSelection {
+    session: String,
+    revision: String,
+    part: std::sync::Arc<crate::viewport::PartSelection>,
+}
+
 /// A border snap can also be used as a reference for a separate rectangle.
 /// Resolve the choice from the final drawing plane and center mode.
 pub(super) struct RectangleBinding {
@@ -163,6 +173,91 @@ impl RectangleBinding {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub(super) struct RectangleInput {
+    start: crate::viewport::PlaneAnchor,
+    cursor: [f64; 3],
+    size: [f64; 2],
+    centered: bool,
+    square: bool,
+    live_side: Option<usize>,
+    inset: Option<(String, usize)>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl RectangleInput {
+    fn dimensions(corners: [[f64; 3]; 4]) -> [f64; 2] {
+        [1, 3].map(|i| glam::DVec3::from(corners[0]).distance(glam::DVec3::from(corners[i])))
+    }
+}
+
+#[derive(Clone)]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(super) struct SegmentInput {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub division: Option<crate::viewport::DivisionSource>,
+    pub origin: [f32; 3],
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+    pub eye: [f32; 3],
+    pub closed: bool,
+    pub pointer: Option<egui::Pos2>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+pub(super) struct ScaleInput {
+    pub id: String,
+    pub grip: ScaleGrip,
+    pub uniform: bool,
+    pub spans: [f64; 3],
+    pub original_scale: [f64; 3],
+}
+
+#[derive(Clone)]
+pub(super) enum DrawnProfile {
+    #[cfg(not(target_arch = "wasm32"))]
+    Scale(Box<ScaleInput>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Motion {
+        ids: Vec<String>,
+        tool: Tool,
+        amount: f64,
+        move_base: Option<[f64; 3]>,
+        linked: bool,
+    },
+    Pull(f64),
+    Segment(SegmentInput),
+    #[cfg(not(target_arch = "wasm32"))]
+    Fillet {
+        corner: Box<crate::viewport::ArcCornerPick>,
+        keep_stubs: bool,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    Rectangle(Box<RectangleInput>),
+    Circle(f64),
+    Polygon(f64),
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    TwoPointArc {
+        chord: ArcChord,
+        bulge: f64,
+        #[cfg(not(target_arch = "wasm32"))]
+        surface: Option<String>,
+    },
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct LineCutStart {
+    session: String,
+    base: String,
+    preselected: bool,
+    pick: crate::viewport::CutPick,
+}
+
+#[path = "section_motion.rs"]
+mod section_motion;
+
 #[derive(Default)]
 pub(super) enum Gesture {
     #[default]
@@ -172,29 +267,41 @@ pub(super) enum Gesture {
         start: ConstructionPoint,
         through: Option<[f32; 3]>,
     },
+    ChangeAxes {
+        source: LocalEdit,
+        instances: Option<usize>,
+        origin: crate::viewport::PlaneAnchor,
+        red: Option<[f64; 3]>,
+    },
     Sketch {
         start: ConstructionPoint,
         second: Option<[f32; 3]>,
     },
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Inset {
+        preselected: bool,
         source: LocalEdit,
         points: Vec<ConstructionPoint>,
     },
     Line {
         points: Vec<ConstructionPoint>,
         owner: Option<String>,
+        #[cfg(not(target_arch = "wasm32"))]
+        candidate: Option<Box<LineCutStart>>,
+        // An endpoint left by a committed seam is already an undo step.
+        traced: Option<String>,
     },
     #[cfg(not(target_arch = "wasm32"))]
     Cut {
         session: String,
         base: String,
-        id: String,
+        preselected: bool,
         start: ConstructionPoint,
         pick: crate::viewport::CutPick,
     },
     Measure {
         start: [f32; 3],
+        from_point: bool,
         end: Option<[f32; 3]>,
     },
     TapeGuide {
@@ -205,9 +312,22 @@ pub(super) enum Gesture {
         ids: Vec<String>,
         anchor: ConstructionPoint,
     },
+    // Pending only. A failed request never advances the repeat distance.
+    ScaleCommitted,
+    ProfileCommitted(DrawnProfile, Option<usize>),
+    CopyCommitted(super::ArraySeed),
     PickLinked,
     MoveLinked {
         source: LocalEdit,
+        grip: crate::viewport::LinkedGrip,
+    },
+    MoveGuide {
+        source: LocalEdit,
+        grip: crate::viewport::LinkedGrip,
+    },
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    MoveSection {
+        motion: Box<section_motion::Motion>,
         grip: crate::viewport::LinkedGrip,
     },
     MoveBoundary {
@@ -215,9 +335,14 @@ pub(super) enum Gesture {
         grip: crate::viewport::BoundaryGrip,
     },
     Rotate {
+        section: Option<Box<section_motion::Motion>>,
         ids: Vec<String>,
         center: crate::viewport::PlaneAnchor,
         arm: Option<[f64; 3]>,
+        preview_angle: Option<f64>,
+        outline: Option<Vec<[Vec3; 2]>>,
+        #[cfg(not(target_arch = "wasm32"))]
+        selection: Option<RotationSelection>,
     },
     Scale { grip: ScaleGrip, source: Option<LocalEdit> },
     Offset {
@@ -263,6 +388,13 @@ impl Gesture {
         matches!(self, Self::PickLinked | Self::MoveLinked { .. })
     }
 
+    pub(super) fn moving_freely(&self) -> bool {
+        matches!(
+            self,
+            Self::Move { .. } | Self::MoveLinked { .. } | Self::MoveGuide { .. } | Self::MoveSection { .. }
+        )
+    }
+
     pub(super) fn drawing_line(&self) -> bool {
         match self {
             Self::Line { .. } | Self::Inset { .. } => true,
@@ -274,15 +406,44 @@ impl Gesture {
 
     fn matches_selection(&self, selected: &[String]) -> bool {
         match self {
-            Self::Drawing(_, Some(RectangleBinding { source: Some(source), .. }))
-            | Self::Scale { source: Some(source), .. }
+            Self::MoveGuide { .. } => selected.is_empty(),
+            Self::Drawing(
+                _,
+                Some(RectangleBinding {
+                    source: Some(source),
+                    ..
+                }),
+            )
+            | Self::ChangeAxes { source, .. }
+            | Self::Scale {
+                source: Some(source),
+                ..
+            }
             | Self::MoveLinked { source, .. }
-            | Self::MoveBoundary { source, .. } | Self::Inset { source, .. } =>
-                selected == std::slice::from_ref(&source.id),
+            | Self::MoveBoundary { source, .. }
+            | Self::Inset {
+                source,
+                preselected: true,
+                ..
+            } => selected == std::slice::from_ref(&source.id),
+            Self::Inset {
+                preselected: false, ..
+            } => selected.is_empty(),
             #[cfg(not(target_arch = "wasm32"))]
-            Self::Cut { id, .. } => selected == std::slice::from_ref(id),
+            Self::Cut {
+                preselected, pick, ..
+            } => {
+                if *preselected {
+                    selected == std::slice::from_ref(&pick.owner)
+                } else {
+                    selected.is_empty()
+                }
+            }
             Self::Move { ids, .. } | Self::Rotate { ids, .. } => ids == selected && !ids.is_empty(),
-            Self::Line { owner: Some(id), .. } | Self::Extrude { id, .. }
+            Self::Line {
+                owner: Some(id), ..
+            }
+            | Self::Extrude { id, .. }
             | Self::Offset { id, .. } => selected == std::slice::from_ref(id),
             _ => true,
         }
@@ -338,32 +499,46 @@ impl Workbench {
         tool: Tool,
         gesture: &Gesture,
         sides: usize,
-        scale_center: bool,
+        alternate: bool,
         scale_uniform: bool,
     ) -> ViewportTool<'_> {
         match (tool, gesture) {
             (Tool::Select | Tool::Bevel, _) => ViewportTool::Select,
             (Tool::Line, gesture) => {
                 let (points, divide): (&[_], _) = match gesture {
-                    Gesture::Line { points, .. } | Gesture::Inset { points, .. } => (points.as_slice(), false),
                     #[cfg(not(target_arch = "wasm32"))]
-                    Gesture::Cut { start, .. } => (std::slice::from_ref(start), true),
-                    _ => (&[], false),
+                    Gesture::Line { points, candidate: Some(c), .. } => (
+                        points.as_slice(), Some(crate::viewport::LineDivision::Automatic(&c.pick.owner)),
+                    ),
+                    Gesture::Line { points, .. } | Gesture::Inset { points, .. } => {
+                        (points.as_slice(), None)
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Gesture::Cut { start, pick, .. } => {
+                        (std::slice::from_ref(start), Some(crate::viewport::LineDivision::Explicit(&pick.owner)))
+                    }
+                    _ => (&[], None),
                 };
                 ViewportTool::Line {
-                    outline: if matches!(gesture, Gesture::Inset { .. }) { points } else { &[] },
+                    outline: if matches!(gesture, Gesture::Inset { .. }) {
+                        points
+                    } else {
+                        &[]
+                    },
                     divide,
                     start: points.last().copied(),
                     close: (points.len() >= 3).then(|| points[0].position),
                 }
             }
-            (Tool::Rectangle | Tool::Circle | Tool::Polygon, gesture) => {
+            (Tool::Rectangle | Tool::Circle | Tool::GuideCircle | Tool::Polygon, gesture) => {
                 let anchor = match gesture {
                     Gesture::Drawing(point, _) => Some(*point),
                     _ => None,
                 };
                 if tool == Tool::Rectangle {
                     ViewportTool::Rectangle(anchor)
+                } else if tool == Tool::GuideCircle || tool == Tool::Circle && alternate {
+                    ViewportTool::GuideCircle(anchor.map(crate::viewport::PlaneAnchor::display))
                 } else if tool == Tool::Circle && sides == 24 {
                     ViewportTool::Circle(anchor.map(crate::viewport::PlaneAnchor::display))
                 } else {
@@ -373,10 +548,11 @@ impl Workbench {
                     }
                 }
             }
-            (Tool::Tape, Gesture::TapeGuide { source, .. }) => {
-                ViewportTool::TapeGuide { source: *source }
-            }
-            (Tool::Tape, Gesture::Measure { start, end }) => ViewportTool::Tape {
+            (Tool::Tape, Gesture::TapeGuide { start, source }) => ViewportTool::TapeGuide {
+                start: *start,
+                source: *source,
+            },
+            (Tool::Tape, Gesture::Measure { start, end, .. }) => ViewportTool::Tape {
                 start: Some(*start),
                 end: *end,
             },
@@ -399,6 +575,9 @@ impl Workbench {
             (Tool::RotatedRectangle | Tool::TwoPointArc | Tool::CenterArc | Tool::Pie
                 | Tool::Protractor | Tool::ChangeAxes, gesture) => {
                 let (start, second) = match gesture {
+                    Gesture::ChangeAxes { origin, red, .. } => {
+                        (Some(origin.display()), red.map(|p| p.map(|v| v as f32)))
+                    }
                     Gesture::Sketch { start, second } => (Some(*start), *second),
                     _ => (None, None),
                 };
@@ -410,7 +589,9 @@ impl Workbench {
                 }
             }
             (Tool::Move, Gesture::PickLinked) => ViewportTool::MoveLinked(None),
-            (Tool::Move, Gesture::MoveLinked { grip, .. }) => ViewportTool::MoveLinked(Some(grip)),
+            (Tool::Move, Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. }) => {
+                ViewportTool::MoveLinked(Some(grip))
+            }
             (Tool::Move, Gesture::Move { anchor, .. }) => ViewportTool::Move(Some(*anchor)),
             (Tool::Move, Gesture::MoveBoundary { grip, .. }) => ViewportTool::MoveBoundary(grip),
             (Tool::Move, _) => ViewportTool::Move(None),
@@ -427,7 +608,7 @@ impl Workbench {
                     Gesture::Scale { grip, .. } => Some(*grip),
                     _ => None,
                 },
-                about_center: scale_center,
+                about_center: alternate,
                 uniform: scale_uniform,
             },
             (Tool::Flip, _) => ViewportTool::Flip(None),
@@ -512,6 +693,12 @@ impl Workbench {
             }
             return;
         }
+        if response.clicked {
+            if matches!(self.tool, Tool::Move | Tool::Rotate) {
+                self.last_drawing = None;
+            }
+            self.confirmed_value = None;
+        }
         if self.precise_scale_viewport(&response) {
             return;
         }
@@ -531,12 +718,51 @@ impl Workbench {
         {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.gesture.section_motion().is_some_and(|motion| !motion.valid(self)) {
+            self.cancel_transform();
+            self.error = Some(self.t("Pick the section again.", "请重新选取剖面。").into());
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.grab_section(ctx, &response) { return; }
+        #[cfg(not(target_arch = "wasm32"))]
+        if response.clicked && let Some(turn) = response.move_turn {
+            if !self.objects.iter().any(|o| o.id == turn.id && o.editable && !o.hidden && !o.locked) {
+                return;
+            }
+            let copy = self.alternate_mode;
+            self.set_tool(Tool::Rotate);
+            self.rotating_from_move = true;
+            self.alternate_mode = copy;
+            self.selected = vec![turn.id];
+            self.gesture = Gesture::Rotate {
+                section: None,
+                ids: self.selected.clone(),
+                center: turn.center,
+                arm: Some(turn.arm),
+                preview_angle: None,
+                outline: None,
+                selection: None,
+            };
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.accept_leader(ctx, &response) {
+            return;
+        }
         if self.tool == Tool::Bevel {
             self.accept_bevel(ctx, response);
             return;
         }
         if self.paste_pending {
-            if response.clicked && self.paste_reference().is_some()
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.is_native() {
+                self.place_native_clip(ctx, &response);
+                return;
+            }
+            if response.clicked
+                && self.paste_reference().is_some()
                 && let Some(point) = response.point
             {
                 self.paste_pending = false;
@@ -544,11 +770,31 @@ impl Workbench {
             }
             return;
         }
+        // A request lasts only for this keyboard frame. Resolve it in the
+        // pointed pane, using the same visible hit as the ordinary first click.
+        if self.tape_hover_requested
+            && self.tool == Tool::Tape
+            && self.tape_mode == TapeMode::Lines
+            && matches!(self.gesture, Gesture::Idle)
+            && !response.clicked
+            && !response.tape_named_point
+            && ctx.input(|i| i.focused && !i.pointer.any_down() && !i.pointer.any_released())
+            && let (Some(point), Some(source)) = (response.point, response.edge)
+        {
+            self.gesture = Gesture::TapeGuide {
+                start: point.position,
+                source,
+            };
+            ctx.request_repaint();
+            return;
+        }
         if self.tool.has_plane() && matches!(self.gesture, Gesture::Idle) {
-            if response.clicked && self.plane.locked()
+            if response.clicked
+                && self.plane.locked()
                 && matches!(self.tool, Tool::Rotate | Tool::Protractor)
                 && let Some(center) = response.point
-                && self.plane.hint().map(|n| n.map(|v| v as f32)) != Some(center.normal)
+                && self.plane.hint(&self.viewport).map(|n| n.map(|v| v as f32))
+                    != Some(center.normal)
             {
                 // A dragged axis supersedes the previous arrow lock.
                 self.plane = Default::default();
@@ -556,39 +802,321 @@ impl Workbench {
             self.plane.observe(response.plane_surface, response.plane_edge, response.clicked);
         }
         if let Some(point) = response.point {
-            self.value_point = Some(response.anchor.unwrap_or_else(|| point.into()));
+            if let Some((_, DrawnProfile::Segment(segment))) = &self.last_drawing
+                && !segment.closed
+                && ctx
+                    .pointer_hover_pos()
+                    .is_some_and(|pos| segment.pointer.is_none_or(|p| pos.distance(p) > 1.))
+            {
+                self.last_drawing = None;
+                self.confirmed_value = None;
+            }
+            let anchor = response.anchor.unwrap_or_else(|| point.into());
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.is_native()
+                && self.tool == Tool::Rectangle
+                && let Gesture::Drawing(start, _) = self.gesture
+                && let Ok(frame) = formo_core::model::work_plane(formo_api::WorkPlane {
+                    normal: start.normal,
+                    x_hint: start.x_hint,
+                })
+            {
+                let prev = self.value_point.unwrap_or(start).position;
+                let d = frame
+                    .transposed()
+                    .apply(std::array::from_fn(|i| anchor.position[i] - prev[i]));
+                for i in 0..2 {
+                    if d[i].abs() > 1e-6 && d[i].abs() > 2. * d[1 - i].abs() {
+                        self.plane.live_side = Some(i);
+                    }
+                }
+            }
+            if let Gesture::Rotate { center, arm: Some(arm), preview_angle, .. } = &mut self.gesture
+                // A stationary click near a grip need not be exactly on its axis.
+                && (preview_angle.is_some() || ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO))
+            {
+                *preview_angle = Some(response.dial_degrees
+                    .unwrap_or_else(|| center.degrees(*arm, anchor.position)));
+            }
+            self.value_point = Some(anchor);
             self.value_eye = response.eye;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.preview_section(ctx, &response);
         if let Some(distance) = response.offset_distance {
             self.value_offset = distance;
         }
         if let Some(height) = response.extrude_height {
             self.value_extrusion = height;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tool == Tool::Erase && self.is_native() {
+            let mut labels = Vec::new();
+            let mut dimensions = Vec::new();
+            let mut others = Vec::new();
+            for id in response.erase_ids {
+                if let Some(i) = id
+                    .strip_prefix("label:")
+                    .and_then(|s| s.parse::<usize>().ok())
+                {
+                    labels.push(i);
+                } else if let Some(i) = id
+                    .strip_prefix("dimension:")
+                    .and_then(|s| s.parse::<usize>().ok())
+                {
+                    dimensions.push(i);
+                } else {
+                    others.push(id);
+                }
+            }
+            labels.sort_unstable();
+            dimensions.sort_unstable();
+            match response.boundary_pick {
+                None if !others.is_empty() && labels.is_empty() && dimensions.is_empty() => {
+                    self.request_guide_removal(&others, false);
+                }
+                None if others.is_empty() && !labels.is_empty() && dimensions.is_empty() => {
+                    self.remove_labels(labels)
+                }
+                None if others.is_empty() && labels.is_empty() && !dimensions.is_empty() => {
+                    self.remove_dimensions(dimensions)
+                }
+                picked @ (Some(crate::viewport::BoundaryPick::Selected(_)) | None)
+                    if picked.is_some() || !labels.is_empty() || !dimensions.is_empty() =>
+                {
+                    let mut guides = crate::viewport::GuideSelection::new();
+                    for id in &others {
+                        let Some((index, position, _, _)) = self.viewport.guide_row(id) else {
+                            return;
+                        };
+                        let anchor = ConstructionPoint {
+                            position,
+                            normal: Vec3::Z.to_array(),
+                        }
+                        .into();
+                        guides.insert(index, (0, anchor));
+                    }
+                    if let Some(crate::viewport::BoundaryPick::Selected(part)) = picked {
+                        self.select(part.ids(), egui::Modifiers::NONE);
+                        self.part_selection = Some(part);
+                    } else {
+                        self.select([], egui::Modifiers::NONE);
+                    }
+                    self.selected_guides = guides;
+                    self.annotations.selected_dimensions = dimensions;
+                    self.annotations.selected_labels = labels;
+                    self.request_removal();
+                }
+                Some(crate::viewport::BoundaryPick::StyleEdges(edges)) => {
+                    self.edit_gesture(
+                        ctx,
+                        json!({"op":"style_edges","edges":edges,"style":response.erase_mode}),
+                        Gesture::Idle,
+                    );
+                }
+                Some(_) => {
+                    self.error = Some(
+                        self.t(
+                            "Choose unambiguous visible edges in editable meshes.",
+                            "请划过可编辑网格上能够明确识别的可见边。",
+                        )
+                        .into(),
+                    )
+                }
+                None => {}
+            }
+            return;
+        }
         if self.tool == Tool::Erase && !response.erase_ids.is_empty() {
             self.edit(ctx, json!({ "op": "erase", "ids": response.erase_ids, "mode": response.erase_mode }));
         }
         if let Some(hits) = response.box_hits {
             self.group_click = None;
-            self.select(hits, ctx.input(|input| input.modifiers));
+            let mods = ctx.input(|i| i.modifiers);
+            let guides = self.combine_guides(&response.box_guides, mods);
+            let dimensions = self.combine_dimensions(&response.box_dimensions, mods);
+            let labels = self.combine_labels(&response.box_leaders, mods);
+            self.select(hits, mods);
+            self.annotations.selected_dimensions = dimensions;
+            self.annotations.selected_labels = labels;
+            self.selected_guides = guides;
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tool == Tool::Select && response.clicked && let Some(pick) = response.plane_pick {
+            match pick {
+                Ok(id) => self.click_plane_frame(ctx, id),
+                Err(()) => self.error = Some(self.t("Pick a single section frame.","请单击一条没有重叠的剖面框线。").into()),
+            }
             return;
         }
         if let Some(pick) = response.boundary_pick {
-            if self.tool != Tool::Move || self.alternate_mode || !self.hidden_selection.is_empty() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let crate::viewport::BoundaryPick::SectionBox(id) = pick
+                && self.is_native()
+                && self.edit_path.is_empty()
+            {
+                self.select_section_box(id);
                 return;
             }
-            if matches!(self.gesture, Gesture::PickLinked) {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let crate::viewport::BoundaryPick::PaintFace(id, face, back) = pick {
+                self.paint_elements(ctx, &id, face, Some(back));
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let crate::viewport::BoundaryPick::PaintEdge(id, index) = pick {
+                self.paint_elements(ctx, &id, index, None);
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.tool == Tool::Rotate && self.is_native() {
+                let crate::viewport::BoundaryPick::Selected(part) = pick else {
+                    self.error = Some(self.t(
+                        "Pick a visible edge or face to rotate.",
+                        "请选择清晰可见的边或面进行旋转。",
+                    ).into());
+                    return;
+                };
+                if !self.selected.is_empty() || !self.hidden_selection.is_empty()
+                    || !matches!(self.gesture, Gesture::Idle)
+                {
+                    return;
+                }
+                if part.grip.kind == "vertex" {
+                    self.error = Some(self.t(
+                        "Select the geometry first to rotate about a vertex.",
+                        "要绕顶点旋转，请先选择要转动的几何。",
+                    ).into());
+                    return;
+                }
+                if let Some(pivot) = response.anchor.or_else(|| response.point.map(Into::into)) {
+                    // Selecting through the normal selection tool would cancel
+                    // the current plane lock and the pending Ctrl copy.
+                    self.selected = part.ids();
+                    self.part_selection = Some(part);
+                    self.transform_click(ctx, None, pivot, None);
+                }
+                return;
+            }
+            if self.tool == Tool::Select {
+                self.group_click = None;
+                let mods = ctx.input(|i| i.modifiers);
+                let dimensions = self.combine_dimensions(&response.box_dimensions, mods);
+                let labels = self.combine_labels(&response.box_leaders, mods);
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.is_native() {
+                    let single;
+                    let guides = match &pick {
+                        crate::viewport::BoundaryPick::Linked(_, grip) if grip.kind == "guide" => {
+                            single = [(grip.index, grip.anchor)];
+                            Some(single.as_slice())
+                        }
+                        crate::viewport::BoundaryPick::Guides(hits) => Some(hits.as_slice()),
+                        _ => None,
+                    };
+                    if let Some(guides) = guides {
+                        let selected = self.combine_guides(guides, mods);
+                        if !mods.ctrl && !mods.shift {
+                            self.select([], egui::Modifiers::NONE);
+                        }
+                        self.selected_guides = selected;
+                        self.annotations.selected_dimensions = dimensions;
+                        self.annotations.selected_labels = labels;
+                        self.error = None;
+                        return;
+                    }
+                }
+                let guides = self.combine_guides(&response.box_guides, mods);
+                use crate::viewport::BoundaryPick;
+                let modifying = mods.ctrl || mods.shift;
+                let parts = match pick {
+                    BoundaryPick::ClearParts => None,
+                    BoundaryPick::Selected(part) => Some(part),
+                    BoundaryPick::IncompatibleParts => {
+                        self.error = Some(
+                            self.t(
+                                "Select loose geometry or whole objects separately.",
+                                "请分别选取未编组几何或完整对象。",
+                            )
+                            .into(),
+                        );
+                        return;
+                    }
+                    _ => {
+                        if !modifying {
+                            self.select(None, egui::Modifiers::NONE);
+                        }
+                        self.error = Some(
+                            self.t(
+                                "Pick one visible vertex, edge or face.",
+                                "此处无法唯一确定选区，请点一个清晰可见的顶点、边或面。",
+                            )
+                            .into(),
+                        );
+                        return;
+                    }
+                };
+                if self.replace_visible_parts(parts, modifying) {
+                    self.selected_guides = guides;
+                    self.annotations.selected_dimensions = dimensions;
+                    self.annotations.selected_labels = labels;
+                }
+                return;
+            }
+            if self.tool != Tool::Move || !self.hidden_selection.is_empty() {
+                return;
+            }
+            if matches!(self.gesture, Gesture::PickLinked)
+                || matches!(pick, crate::viewport::BoundaryPick::Linked(..))
+            {
                 if let crate::viewport::BoundaryPick::Linked(id, grip) = pick {
-                    let Some(source) = self.bind_pick(&id, grip.index) else { return };
+                    if self.alternate_mode && grip.kind == "vertex" {
+                        self.error = Some(
+                            self.t("Select an edge or face to copy.", "请选择边或面进行复制。")
+                                .into(),
+                        );
+                        return;
+                    }
+                    self.array_seed = None;
                     self.transform_preview = None;
                     self.value_point = None;
-                    self.gesture = Gesture::MoveLinked { source, grip };
+                    if grip.kind == "guide" {
+                        if !self.is_native() || !self.selected.is_empty() {
+                            return;
+                        }
+                        let (Some(session), Some(revision)) =
+                            (self.session.clone(), self.modeling.revision())
+                        else {
+                            return;
+                        };
+                        let source = LocalEdit {
+                            session,
+                            revision: revision.to_owned(),
+                            id,
+                            index: grip.index,
+                        };
+                        self.gesture = Gesture::MoveGuide { source, grip };
+                    } else {
+                        let Some(source) = self.bind_pick(&id, grip.index) else {
+                            return;
+                        };
+                        self.gesture = Gesture::MoveLinked { source, grip };
+                    }
+                    if response.transform_released
+                        && let Some(anchor) = response.anchor
+                    {
+                        self.transform_click(ctx, None, anchor, None);
+                    }
                 } else {
                     self.error = Some(self.t(
                         "Pick one visible vertex, edge or face on an editable object.",
                         "请在可编辑的独立对象上选取一个可见的顶点、边或面。",
                     ).into());
                 }
+                return;
+            }
+            if self.alternate_mode {
                 return;
             }
             let crate::viewport::BoundaryPick::Edge(id, grip) = pick else {
@@ -601,12 +1129,22 @@ impl Workbench {
             let Some(source) = self.bind_pick(&id, grip.edge) else { return };
             self.transform_preview = None;
             self.viewport.axis_lock = None;
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.is_native() {
+                self.part_selection = self.viewport.boundary_selection(&id, grip);
+            }
             self.gesture = Gesture::MoveBoundary { source, grip };
             if !response.transform_released {
                 return;
             }
         } else if let Some((object, anchor)) = response.drag_anchor {
-            self.transform_click(ctx, object, anchor, None);
+            match &mut self.gesture {
+                // A drag with preselected geometry changes the reference only.
+                // Its release below is the sole opportunity to commit.
+                Gesture::MoveLinked { grip, .. } => grip.anchor = anchor,
+                Gesture::Move { anchor: start, .. } => *start = anchor.display(),
+                _ => self.transform_click(ctx, object, anchor, None),
+            }
         }
         if !response.clicked {
             return;
@@ -628,17 +1166,47 @@ impl Workbench {
                 if response.outside_group && !modifiers.ctrl && !modifiers.shift {
                     self.edit_group(ctx, None);
                 } else {
+                    let guides = self.combine_guides(&[], modifiers);
+                    let dimensions = self.combine_dimensions(&[], modifiers);
+                    let labels = self.combine_labels(&[], modifiers);
                     self.select_picked_entity(object, modifiers);
+                    self.annotations.selected_dimensions = dimensions;
+                    self.annotations.selected_labels = labels;
+                    self.selected_guides = guides;
                 }
             }
             Tool::Line => {
+                self.last_drawing = None;
                 #[cfg(not(target_arch = "wasm32"))]
-                if self.is_native() && (matches!(self.gesture, Gesture::Cut { .. } | Gesture::Inset { .. })
-                    || matches!(self.gesture, Gesture::Idle) && (self.alternate_mode || response.cut_requested))
+                if point.is_some_and(|p| self.trace_soft_line(ctx, p)) {
+                    return;
+                }
+                if self.line_locks.has_start_reference()
+                    && matches!(self.gesture, Gesture::Idle)
+                    && point.is_some()
+                {
+                    self.line_locks.release();
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.is_native()
+                    && (matches!(self.gesture, Gesture::Cut { .. } | Gesture::Inset { .. })
+                        || matches!(self.gesture, Gesture::Idle)
+                            && (self.alternate_mode
+                                || response.cut_requested
+                                || !self.edit_path.is_empty()
+                                    && (self.edit_instances.is_some()
+                                        || !self.selected.is_empty()
+                                            && !matches!(
+                                                response.partition_target,
+                                                crate::viewport::PartitionTarget::Free
+                                            ))))
                 {
                     if matches!(self.gesture, Gesture::Inset { .. })
                         || matches!(self.gesture, Gesture::Idle)
-                            && matches!(response.partition_target, crate::viewport::PartitionTarget::Face { .. })
+                            && matches!(
+                                response.partition_target,
+                                crate::viewport::PartitionTarget::Face { .. }
+                            )
                     {
                         self.stroke_click(ctx, point, response.partition_target);
                     } else {
@@ -647,15 +1215,19 @@ impl Workbench {
                     return;
                 }
                 if let Some(point) = point {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some(hit) = response.cut_feature && self.try_line_division(ctx, point, hit) {
+                        return;
+                    }
                     self.line_click(ctx, point, response.eye);
                 }
             }
-            Tool::Rectangle | Tool::Circle | Tool::Polygon => {
+            Tool::Rectangle | Tool::Circle | Tool::GuideCircle | Tool::Polygon => {
                 if let Some(point) = point {
                     #[cfg(not(target_arch = "wasm32"))]
                     if self.is_native() && self.tool == Tool::Rectangle {
                         use crate::viewport::PartitionTarget;
-                        let anchor = response.anchor.unwrap_or_else(|| point.into());
+                        let mut anchor = response.anchor.unwrap_or_else(|| point.into());
                         if matches!(self.gesture, Gesture::Drawing(..)) {
                             self.native_rectangle(ctx, anchor.position, None);
                             return;
@@ -663,6 +1235,9 @@ impl Workbench {
                         if !matches!(self.gesture, Gesture::Idle) {
                             return;
                         }
+                        self.last_drawing = None;
+                        self.plane.live_side = None;
+                        self.viewport.orient_rectangle(&mut anchor);
                         match response.partition_target {
                             PartitionTarget::Blocked => {
                                 self.error = Some(self.t(
@@ -706,12 +1281,51 @@ impl Workbench {
             Tool::RotatedRectangle | Tool::TwoPointArc | Tool::CenterArc | Tool::Pie
                 | Tool::Protractor | Tool::ChangeAxes => {
                 if let Some(point) = point {
-                    self.sketch_click(ctx, point);
+                    if self.tool == Tool::ChangeAxes && self.is_native() {
+                        self.axes_click(ctx, response.anchor.unwrap_or_else(|| point.into()));
+                    } else {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if self.tool == Tool::TwoPointArc {
+                            if matches!(self.gesture, Gesture::Idle) {
+                                self.plane.arc_start = response.arc_start;
+                                self.plane.arc_corner =
+                                    response.arc_corner.and_then(|mut corner| {
+                                        let (base, DrawnProfile::Fillet { corner: last, .. }) =
+                                            self.last_drawing.as_ref()?
+                                        else {
+                                            return None;
+                                        };
+                                        if self.modeling.revision() != Some(base.as_str()) {
+                                            return None;
+                                        }
+                                        corner.distance = last.distance;
+                                        Some(corner)
+                                    });
+                            } else if let Some(corner) = self.plane.arc_corner.take()
+                                && self.edit_instances.is_none()
+                                && corner.double(&self.viewport, ctx)
+                            {
+                                self.round_corner(ctx, corner, ctx.input(|i| i.modifiers.alt));
+                                return;
+                            } else if matches!(self.gesture, Gesture::Sketch { second: None, .. }) {
+                                self.plane.arc_corner = response.arc_corner;
+                                if let Some(start) = self.plane.arc_start.as_mut() {
+                                    start.equal = response.arc_equal;
+                                }
+                            }
+                        }
+                        self.sketch_click(ctx, point);
+                    }
                 }
             }
             Tool::Tape => {
                 if let Some(point) = point {
-                    self.tape_click(ctx, point.position, response.edge);
+                    self.tape_click(
+                        ctx,
+                        point.position,
+                        response.edge,
+                        response.tape_named_point,
+                    );
                 }
             }
             Tool::GuidePoint => {
@@ -728,6 +1342,7 @@ impl Workbench {
                 }
             }
             Tool::Scale => {
+                self.last_drawing = None;
                 if let Some(grip) = response.scale_grip {
                     if let Some(factors) = response.scale_factor {
                         self.apply_scale(ctx, grip, factors.map(f64::from));
@@ -740,7 +1355,7 @@ impl Workbench {
                                 self.scale_unavailable();
                                 return;
                             }
-                            let Some(slot) = self.viewport.editable_source(&self.selected) else {
+                            let Some(slot) = self.viewport.scale_source(&self.selected) else {
                                 self.scale_unavailable();
                                 return;
                             };
@@ -778,10 +1393,12 @@ impl Workbench {
                 }
             }
             Tool::Extrude => {
+                self.last_drawing = None;
                 if let Gesture::Extrude { id, .. } = &self.gesture {
                     if let Some(height) = response
                         .extrude_height
                         .filter(|height| height.abs() >= 0.0001)
+                        .or_else(|| self.last_pull.filter(|_| response.repeat_pull))
                     {
                         self.push_pull(ctx, id.clone(), height);
                     }
@@ -796,8 +1413,8 @@ impl Workbench {
                         .iter()
                         .any(|object| object.id == id && (object.can_extrude()
                             || (object.editable && response.region.is_some())));
-                    self.selected = vec![id.clone()];
                     if profile {
+                        self.selected = vec![id.clone()];
                         self.value_extrusion = 0.0;
                         let source = if self.is_native() && let Some(face) = response.region {
                             let Some(binding) = self.bind_pick(&id, usize::from(face)) else { return };
@@ -825,7 +1442,13 @@ impl Workbench {
                             #[cfg(not(target_arch = "wasm32"))]
                             levels,
                         };
+                    } else if self.is_native() {
+                        self.error = Some(self.t(
+                            "Click inside a highlighted face. Avoid edges, overlaps and groups.",
+                            "请点高亮轮廓内的面，避开边线、重叠面和组。",
+                        ).to_owned());
                     } else {
+                        self.selected = vec![id];
                         self.error = Some(
                             self.t(
                                 "Choose a loose face to push or pull.",
@@ -855,18 +1478,32 @@ impl Workbench {
     }
 
     pub(super) fn cancel_transform(&mut self) -> bool {
+        if self.array_seed.take().is_some() {
+            self.value_text.clear();
+            return true;
+        }
         if self.gesture.linked() {
+            if self.part_selection.is_none() && matches!(self.gesture, Gesture::MoveLinked { .. }) {
+                self.selected.clear();
+            }
             self.reset_model_gesture();
             self.tool = Tool::Select;
             return true;
         }
         if self.transform_preview.is_none()
             && !(self.is_native()
-                && matches!(self.gesture, Gesture::Extrude { .. } | Gesture::Offset { .. }
-                    | Gesture::Drawing(_, Some(_))))
+                && matches!(
+                    self.gesture,
+                    Gesture::Extrude { .. } | Gesture::Offset { .. } | Gesture::Drawing(_, Some(_))
+                ))
             && !matches!(
                 self.gesture,
-                Gesture::Move { .. } | Gesture::MoveBoundary { .. } | Gesture::Rotate { .. } | Gesture::Scale { .. }
+                Gesture::Move { .. }
+                    | Gesture::MoveGuide { .. }
+                    | Gesture::MoveSection { .. }
+                    | Gesture::MoveBoundary { .. }
+                    | Gesture::Rotate { .. }
+                    | Gesture::Scale { .. }
             )
             && !(matches!(self.tool, Tool::Move | Tool::Rotate | Tool::Scale | Tool::Erase)
                 && self.viewport.has_model_press())
@@ -884,6 +1521,7 @@ impl Workbench {
         self.plane = Default::default();
         self.viewport.cancel_model_press();
         self.viewport.axis_lock = None;
+        self.line_locks.release();
         self.value_point = None;
         self.value_offset = 0.0;
         self.value_text.clear();
@@ -891,15 +1529,15 @@ impl Workbench {
 
     fn scale_unavailable(&mut self) {
         self.cancel_transform();
-        self.error = Some(self.t("Select one visible, unlocked independent group.",
-            "缩放时请选择一个可见、未锁定的独立对象。").into());
+        self.error = Some(self.t("Select one visible, unlocked object or component instance.",
+            "请选择一个可见、未锁定的对象或组件实例。").into());
     }
 
     pub(super) fn apply_scale(&mut self, ctx: &Context, grip: ScaleGrip, factor: [f64; 3]) {
         let native = self.is_native();
         let preview = factor.map(|v| v as f32);
         if native {
-            let slot = self.viewport.editable_source(&self.selected);
+            let slot = self.viewport.scale_source(&self.selected);
             if slot.is_none() || !self.hidden_selection.is_empty()
                 || matches!(&self.gesture, Gesture::Scale { source: Some(source), .. }
                     if Some(source.index) != slot)
@@ -918,9 +1556,25 @@ impl Workbench {
         {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut original_scale = [1.; 3];
         let command = if native {
-            json!({"op":"scale", "id":self.selected[0], "anchor":grip.fractions(self.alternate_mode),
-                "factors":factor})
+            let id = &self.selected[0];
+            let anchor = grip.fractions(self.alternate_mode);
+            if self.viewport.editable_source(&self.selected).is_some() {
+                json!({"op":"scale","id":id,"anchor":anchor,"factors":factor})
+            } else {
+                let Some(row) = self.objects.iter().find(|o| &o.id == id) else {
+                    return;
+                };
+                let current = row.scale.unwrap_or([1.; 3]);
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    original_scale = current;
+                }
+                let factors: [f64; 3] = std::array::from_fn(|i| factor[i] * current[i]);
+                json!({"op":"scale_exact","id":id,"anchor":anchor,"factors":factors})
+            }
         } else {
             json!({"op":"scale", "ids":self.selected, "center":grip.anchor(self.alternate_mode),
                 "axes":grip.axes, "factor":preview})
@@ -931,6 +1585,22 @@ impl Workbench {
             grip.matrix(self.alternate_mode, preview),
             false,
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        if native
+            && self.edit_path.is_empty()
+            && let Some(spans) = self.viewport.native_scale_spans(&self.selected)
+        {
+            let id = self.selected[0].clone();
+            let profile = DrawnProfile::Scale(Box::new(ScaleInput {
+                id,
+                grip,
+                spans,
+                uniform: self.scale_uniform,
+                original_scale,
+            }));
+            self.edit_gesture(ctx, command, Gesture::ProfileCommitted(profile, None));
+            return;
+        }
         self.edit_gesture(ctx, command, Gesture::Idle);
     }
 
@@ -940,12 +1610,119 @@ impl Workbench {
         if let Gesture::Extrude { region: Some(face), .. } = self.gesture {
             command["region"] = json!(face);
         }
-        self.edit_gesture(ctx, command, Gesture::Idle);
+        let next = if self.is_native() {
+            Gesture::ProfileCommitted(DrawnProfile::Pull(height), None)
+        } else {
+            Gesture::Idle
+        };
+        self.edit_gesture(ctx, command, next);
+    }
+
+    fn combine_guides(
+        &self,
+        hits: &[(usize, crate::viewport::PlaneAnchor)],
+        mods: egui::Modifiers,
+    ) -> crate::viewport::GuideSelection {
+        let mut selected = if mods.shift || mods.ctrl {
+            self.selected_guides.clone()
+        } else {
+            Default::default()
+        };
+        let order = selected.values().map(|&(n, _)| n).max().unwrap_or(0) + 1;
+        for &(index, anchor) in hits {
+            if mods.shift && (mods.ctrl || selected.contains_key(&index)) {
+                selected.remove(&index);
+            } else {
+                selected.insert(index, (order, anchor));
+            }
+        }
+        selected
+    }
+
+    pub(super) fn start_selected_move(&mut self) {
+        if let Some((&index, &(_, anchor))) = self
+            .selected_guides
+            .iter()
+            .max_by_key(|(_, (order, _))| *order)
+            && self.selected.is_empty()
+            && self.hidden_selection.is_empty()
+            && let (Some(session), Some(revision)) =
+                (self.session.clone(), self.modeling.revision())
+        {
+            let source = LocalEdit {
+                session,
+                revision: revision.to_owned(),
+                id: format!("guide:{index}"),
+                index,
+            };
+            let grip = crate::viewport::LinkedGrip::guide(index, anchor);
+            self.gesture = Gesture::MoveGuide { source, grip };
+            return;
+        }
+        let Some(part) = self.part_selection.clone() else {
+            return;
+        };
+        if !part.matches(&self.selected) || !self.hidden_selection.is_empty() {
+            self.part_selection = None;
+            return;
+        }
+        let Some(source) = self.bind_pick(&part.id, part.grip.index) else {
+            return;
+        };
+        self.selected = part.ids();
+        self.gesture = if let Some(grip) = part
+            .opening
+            .filter(|_| part.others.is_empty() && !self.alternate_mode)
+        {
+            Gesture::MoveBoundary { source, grip }
+        } else if !part.partial() {
+            Gesture::Move {
+                ids: self.selected.clone(),
+                anchor: part.grip.anchor.display(),
+            }
+        } else {
+            let grip = part.grip.clone();
+            #[cfg(not(target_arch = "wasm32"))]
+            let grip = if self.alternate_mode {
+                let Some(outline) = self.viewport.copy_grip(&part) else {
+                    self.cancel_transform();
+                    return;
+                };
+                outline
+            } else {
+                grip
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            let grip = {
+                let mut grip = grip;
+                for p in &part.others {
+                    if self.alternate_mode {
+                        let Some(outline) = self.viewport.copy_grip(p) else {
+                            self.cancel_transform();
+                            return;
+                        };
+                        grip.segments.extend(outline.segments);
+                    } else {
+                        grip.folds.extend_from_slice(&p.grip.folds);
+                        grip.segments.extend_from_slice(&p.grip.segments);
+                    }
+                }
+                grip
+            };
+            Gesture::MoveLinked { source, grip }
+        };
     }
 
     fn bind_pick(&mut self, id: &str, index: usize) -> Option<LocalEdit> {
         let session = self.session.clone()?;
         let revision = self.modeling.revision()?.to_owned();
+        if self
+            .part_selection
+            .as_ref()
+            .is_some_and(|part| part.id != id)
+        {
+            self.part_selection = None;
+        }
         self.selected = vec![id.to_owned()];
         self.hidden_selection.clear();
         self.error = None;
@@ -954,10 +1731,19 @@ impl Workbench {
 
     pub(super) fn edit_gesture(&mut self, ctx: &Context, command: Value, gesture: Gesture) {
         if self.session.is_some() && !self.busy {
+            if matches!(command["op"].as_str(), Some("move" | "rotate"))
+                && let Some(hint) = self.hidden_motion_hint()
+            {
+                self.cancel_transform();
+                self.error = Some(hint.into());
+                return;
+            }
             if let Gesture::Drawing(_, Some(RectangleBinding { source: Some(source), .. }))
                 | Gesture::Extrude { source: Some(source), .. }
                 | Gesture::Scale { source: Some(source), .. }
                 | Gesture::MoveLinked { source, .. }
+                | Gesture::MoveGuide { source, .. }
+                | Gesture::ChangeAxes { source, .. }
                 | Gesture::MoveBoundary { source, .. } = &self.gesture
                 && (self.session.as_ref() != Some(&source.session)
                     || self.modeling.revision() != Some(source.revision.as_str())
@@ -968,7 +1754,24 @@ impl Workbench {
                     "模型已更改，请重新选择操作目标。").into());
                 return;
             }
-            if self.is_native() && !self.gesture.matches_selection(&self.selected) {
+            let matches = if let Some(motion) = self.gesture.section_motion() {
+                motion.valid(self) && command["op"] == "section_motion"
+                    && command["edit"]["id"].as_u64() == Some(motion.id)
+            } else if let Gesture::Rotate { ids, .. } = &self.gesture
+                && ids.is_empty()
+            {
+                command["op"] == "rotate_guide"
+                    && !self.selected_guides.is_empty()
+                    && self.selected.is_empty()
+                    && self.hidden_selection.is_empty()
+            } else if let Gesture::MoveLinked { source, .. } = &self.gesture
+                && let Some(part) = &self.part_selection
+            {
+                source.id == part.id && part.matches(&self.selected)
+            } else {
+                self.gesture.matches_selection(&self.selected)
+            };
+            if self.is_native() && !matches {
                 self.cancel_native_line();
                 self.cancel_transform();
                 self.error = Some(self.t(
@@ -977,7 +1780,91 @@ impl Workbench {
                 ).to_owned());
                 return;
             }
-            self.pending_gesture = Some(gesture);
+            #[cfg(not(target_arch = "wasm32"))]
+            let command = if self.is_native()
+                && (!self.selected_guides.is_empty() && !self.selected.is_empty()
+                    || !self.annotations.selected_labels.is_empty()
+                    || !self.annotations.selected_dimensions.is_empty())
+                && matches!(
+                    command["op"].as_str(),
+                    Some(
+                        "move"
+                            | "rotate"
+                            | "move_parts"
+                            | "move_element"
+                            | "move_opening_edge"
+                            | "move_partition_edge"
+                            | "move_guide"
+                    )
+                ) {
+                let mut command = command;
+                // Array continuation must keep its original guide rows even
+                // when the newly placed copies are now selected.
+                if !self.selected_guides.is_empty() && !self.selected.is_empty()
+                    && command.get("first_copy_revision").is_none()
+                {
+                    command["guide_indices"] =
+                        json!(self.selected_guides.keys().copied().collect::<Vec<_>>());
+                }
+                if !self.annotations.selected_labels.is_empty()
+                    || !self.annotations.selected_dimensions.is_empty()
+                {
+                    if command["copy"] == true || command["op"] == "rotate" {
+                        self.error = Some(
+                            self.t(
+                                "Deselect dimensions and leader labels before copying or rotating.",
+                                "请先取消选择尺寸和引线文字，再复制或旋转。",
+                            )
+                            .into(),
+                        );
+                        return;
+                    }
+                    if !self.annotations.selected_labels.is_empty() {
+                        command["label_indices"] = json!(self.annotations.selected_labels);
+                    }
+                    if !self.annotations.selected_dimensions.is_empty() {
+                        command["dimension_indices"] = json!(self.annotations.selected_dimensions);
+                    }
+                }
+                if let Gesture::MoveBoundary { grip, .. } = &self.gesture
+                    && let Some(distance) = command["distance"].as_f64()
+                {
+                    command["delta"] = json!(grip.world_delta(distance));
+                }
+                command
+            } else {
+                command
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            if !self.edit_path.is_empty()
+                && command["copy"] == true
+                && (command.get("placements").is_some()
+                    || matches!(command["op"].as_str(), Some("move" | "rotate"))
+                        && !self.local_selection()
+                        && self.editable_child_selection(formo_api::MAX_STEPS))
+            {
+                self.copy_closed_members(ctx, &command);
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            let gesture = if let Some(profile) = self.motion_profile(&command, &gesture) {
+                Gesture::ProfileCommitted(profile, None)
+            } else {
+                gesture
+            };
+            self.pending_gesture = Some(
+                if self.is_native()
+                    && command["copy"] == true
+                    && matches!(
+                        command["op"].as_str(),
+                        Some("move" | "rotate" | "move_guide" | "rotate_guide")
+                    )
+                {
+                    Gesture::CopyCommitted(self.copy_seed(command.clone()))
+                } else {
+                    gesture
+                },
+            );
             self.edit(ctx, command);
         }
     }
@@ -1001,14 +1888,19 @@ impl Workbench {
             self.error = None;
             return;
         }
-        if let Gesture::Line { points, owner } = &self.gesture {
-            if points.len() <= 1 || !self.can_undo {
+        if let Gesture::Line { points, owner, traced, .. } = &self.gesture {
+            if traced.is_some() && self.can_undo {
+                self.edit_gesture(ctx, json!({ "op": "undo" }), Gesture::Idle);
+            } else if points.len() <= 1 || !self.can_undo {
                 self.viewport.axis_lock = None;
                 self.gesture = Gesture::Idle;
             } else {
                 let next = Gesture::Line {
                     points: points[..points.len() - 1].to_vec(),
                     owner: if points.len() == 2 { None } else { owner.clone() },
+                    traced: None,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    candidate: None,
                 };
                 self.edit_gesture(ctx, json!({ "op": "undo" }), next);
             }
@@ -1028,8 +1920,13 @@ impl Workbench {
         }
         if !self.hidden_selection.is_empty() {
             self.cancel_native_line();
-            self.error = Some(self.t("Select one visible independent object.",
-                "分割时请只选中一个可见的独立对象。").into());
+            self.error = Some(
+                self.t(
+                    "Select one visible independent object.",
+                    "分割时请只选中一个可见的独立对象。",
+                )
+                .into(),
+            );
             return;
         }
         if let Gesture::Cut { session, base, .. } = &self.gesture
@@ -1038,38 +1935,80 @@ impl Workbench {
                 || self.modeling.revision() != Some(base.as_str()))
         {
             self.cancel_native_line();
-            self.error = Some(self.t("Selection or model changed. Start the cut again.",
-                "选区或模型已更改，请重新分割。").into());
+            self.error = Some(
+                self.t(
+                    "Selection or model changed. Start the cut again.",
+                    "选区或模型已更改，请重新分割。",
+                )
+                .into(),
+            );
             return;
         }
-        let (Some((point, hit)), [selected]) = (snap, self.selected.as_slice()) else {
-            self.error = Some(self.t("Start on a visible outer edge or inside the selected face.",
-                "请选中一个独立对象，在可见面的外边或面内起笔。").into());
+        let Some((point, hit)) = snap.filter(|(_, hit)| {
+            self.selected.is_empty() || self.selected == std::slice::from_ref(&hit.owner)
+        }) else {
+            self.error = Some(
+                self.t(
+                    "Start on a visible outer edge or inside one editable face.",
+                    "请在可编辑面的可见外边或面内起笔。",
+                )
+                .into(),
+            );
             return;
         };
-        if let Gesture::Cut { session, base, id, start, pick } = &self.gesture {
+        if let Gesture::Cut {
+            session,
+            base,
+            start,
+            pick,
+            ..
+        } = &self.gesture
+        {
             let faces = hit.path;
-            if !faces.first().is_some_and(|f| pick.visible.contains(f))
+            if pick.owner != hit.owner
+                || !faces.first().is_some_and(|f| pick.visible.contains(f))
                 || !faces.last().is_some_and(|f| hit.visible.contains(f))
             {
-                self.error = Some(self.t("Pick outer edges across consecutive visible coplanar faces.",
-                    "请在连续可见的共面区域两侧捕捉外边。").into());
+                self.error = Some(
+                    self.t(
+                        "Pick outer edges across consecutive visible coplanar faces.",
+                        "请在连续可见的共面区域两侧捕捉外边。",
+                    )
+                    .into(),
+                );
                 return;
             }
+            self.pending_segment = Some(SegmentInput {
+                division: Some(self.viewport.division_source(pick)),
+                origin: start.position,
+                start: start.position,
+                end: point.position,
+                eye: self.value_eye,
+                closed: true,
+                pointer: ctx.pointer_hover_pos(),
+            });
             let job = crate::native::Job::CutFace {
+                path: self.python_console.edit_ids.clone(),
                 session: session.clone(),
                 base: base.clone(),
-                id: id.clone(),
+                id: pick.owner.clone(),
                 faces,
                 ends: [(start.position, pick.kind), (point.position, hit.kind)],
             };
             self.pending_gesture = Some(Gesture::Idle);
-            self.native_snapshot(ctx, job, crate::api::Update::Edited { select_result: true, line: false });
+            self.native_snapshot(
+                ctx,
+                job,
+                crate::api::Update::Edited {
+                    select_result: true,
+                    line: self.pending_segment.is_some(),
+                },
+            );
         } else if let (Some(session), Some(base)) = (&self.session, self.modeling.revision()) {
             self.gesture = Gesture::Cut {
                 session: session.clone(),
                 base: base.into(),
-                id: selected.clone(),
+                preselected: !self.selected.is_empty(),
                 start: point,
                 pick: hit,
             };
@@ -1086,42 +2025,68 @@ impl Workbench {
     ) {
         use crate::viewport::PartitionTarget;
         let (Some(point), PartitionTarget::Face { id, face, .. }) = (point, target) else {
-            self.error = Some(self.t(
-                "Pick a visible point inside the same face.",
-                "请在同一可见面的内部选点。",
-            ).into());
+            self.error = Some(
+                self.t(
+                    "Pick a visible point inside the same face.",
+                    "请在同一可见面的内部选点。",
+                )
+                .into(),
+            );
             return;
         };
-        if !self.hidden_selection.is_empty() || self.selected != std::slice::from_ref(&id) {
-            self.error = Some(self.t(
-                "Choose a face on the selected independent object.",
-                "请在已选中的独立对象上选择一个面。",
-            ).into());
+        if !self.hidden_selection.is_empty()
+            || !self.selected.is_empty() && self.selected != std::slice::from_ref(&id)
+        {
+            self.error = Some(
+                self.t(
+                    "Choose a face on the selected independent object.",
+                    "请在已选中的独立对象上选择一个面。",
+                )
+                .into(),
+            );
             return;
         }
         if let Gesture::Inset { source, .. } = &self.gesture {
             if source.id != id || source.index != face {
-                self.error = Some(self.t(
-                    "Stay on the original face. Esc cancels the outline.",
-                    "请在最初的面内继续画线。Esc 取消轮廓。",
-                ).into());
+                self.error = Some(
+                    self.t(
+                        "Stay on the original face. Esc cancels the outline.",
+                        "请在最初的面内继续画线。Esc 取消轮廓。",
+                    )
+                    .into(),
+                );
                 return;
             }
             self.stroke_point(ctx, point);
         } else if matches!(self.gesture, Gesture::Idle)
-            && let Some(source) = self.bind_pick(&id, face)
+            && let (Some(session), Some(revision)) =
+                (self.session.clone(), self.modeling.revision())
         {
-            self.gesture = Gesture::Inset { source, points: vec![point] };
+            let source = LocalEdit {
+                session,
+                revision: revision.to_owned(),
+                id,
+                index: face,
+            };
+            self.gesture = Gesture::Inset {
+                source,
+                preselected: !self.selected.is_empty(),
+                points: vec![point],
+            };
+            self.error = None;
         }
     }
 
     // Pending points are local to the gesture. Only closing it submits a
     // command. Typed lengths and pointer input use the same validation.
     fn stroke_point(&mut self, ctx: &Context, point: ConstructionPoint) {
-        let Gesture::Inset { source, points } = &mut self.gesture else { return };
+        let current = self.gesture.matches_selection(&self.selected);
+        let Gesture::Inset { source, points, .. } = &mut self.gesture else {
+            return;
+        };
         if self.session.as_ref() != Some(&source.session)
             || self.modeling.revision() != Some(source.revision.as_str())
-            || self.selected != std::slice::from_ref(&source.id)
+            || !current
             || !self.hidden_selection.is_empty()
         {
             self.cancel_native_line();
@@ -1154,17 +2119,186 @@ impl Workbench {
             return;
         }
         points.push(ConstructionPoint { normal: first.normal, ..point });
+        self.line_locks.release_held();
         self.viewport.axis_lock = None;
         self.value_point = None;
         self.error = None;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn trace_soft_line(&mut self, ctx: &Context, end: ConstructionPoint) -> bool {
+        if !self.is_native()
+            || self.busy
+            || !self.hidden_selection.is_empty()
+            || self.alternate_mode
+            || !self.viewport.modeling_aids().show_hidden_geometry
+        {
+            return false;
+        }
+        let (start, binding) = match &self.gesture {
+            Gesture::Line {
+                points, candidate, ..
+            } => (
+                *points.last().expect("line start"),
+                candidate
+                    .as_ref()
+                    .map(|c| (&c.session, &c.base, &c.pick.owner)),
+            ),
+            Gesture::Cut {
+                session,
+                base,
+                start,
+                pick,
+                ..
+            } => (*start, Some((session, base, &pick.owner))),
+            _ => return false,
+        };
+        let Some((id, edges)) = self
+            .viewport
+            .traced_soft_edges([start.position, end.position])
+        else {
+            return false;
+        };
+        if binding.is_some_and(|(session, base, owner)| {
+            self.session.as_ref() != Some(session)
+                || self.modeling.revision() != Some(base.as_str())
+                || owner != &id
+        }) || !self.selected.is_empty() && self.selected != std::slice::from_ref(&id)
+        {
+            self.cancel_native_line();
+            self.error = Some(
+                self.t(
+                    "Pick the seam again in the current selection.",
+                    "请在当前选区重新拾取接缝。",
+                )
+                .into(),
+            );
+            return true;
+        }
+        self.edit_gesture(
+            ctx,
+            json!({"op":"style_edges","style":"restore","edges":{(id.as_str()):edges}}),
+            // Continue from the endpoint without claiming a new wire.
+            Gesture::Line {
+                points: vec![end],
+                owner: None,
+                traced: Some(id),
+                candidate: None,
+            },
+        );
+        true
+    }
+
+    // A loose stroke can weld into an existing boundary. Only the new
+    // revision can identify the resulting vertex and its visible faces.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn bind_continued_division(&mut self) {
+        if let Gesture::Line {
+            points,
+            owner,
+            traced,
+            candidate,
+        } = &mut self.gesture
+            && candidate.is_none()
+            && let Some(id) = owner.as_ref().or(traced.as_ref())
+            && let Some(point) = points.last()
+            && let (Some(session), Some(base)) = (&self.session, self.modeling.revision())
+            && let Some(pick) = self.viewport.measured_boundary(id, None, point.position)
+            && pick.kind == formo_api::SnapFeature::Vertex
+        {
+            *candidate = Some(Box::new(LineCutStart {
+                session: session.clone(),
+                base: base.to_owned(),
+                preselected: !self.selected.is_empty(),
+                pick,
+            }));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn try_line_division(
+        &mut self,
+        ctx: &Context,
+        point: ConstructionPoint,
+        hit: crate::viewport::CutPick,
+    ) -> bool {
+        if self.is_native() && !self.busy && self.hidden_selection.is_empty() {
+            // A boundary is also a valid start for a loose line.
+            // Defer the decision until the entire span is visible.
+            if matches!(self.gesture, Gesture::Idle)
+                && let (Some(session), Some(base)) = (&self.session, self.modeling.revision())
+            {
+                self.gesture = Gesture::Line {
+                    points: vec![point],
+                    owner: None,
+                    traced: None,
+                    candidate: Some(Box::new(LineCutStart {
+                        session: session.clone(),
+                        base: base.into(),
+                        preselected: !self.selected.is_empty(),
+                        pick: hit,
+                    })),
+                };
+                self.error = None;
+                return true;
+            }
+            if let Gesture::Line {
+                points, candidate, ..
+            } = &mut self.gesture
+                && candidate.as_ref().is_some_and(|c| {
+                    c.pick.owner == hit.owner
+                        && hit.path.first().is_some_and(|f| c.pick.visible.contains(f))
+                })
+                && let Some(c) = candidate.take()
+            {
+                self.gesture = Gesture::Cut {
+                    session: c.session,
+                    base: c.base,
+                    preselected: c.preselected,
+                    start: *points.last().expect("line start"),
+                    pick: c.pick,
+                };
+                self.cut_click(ctx, Some((point, hit)));
+                return true;
+            }
+        }
+        false
+    }
+
+    fn measured_line(&mut self, ctx: &Context, point: ConstructionPoint) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.trace_soft_line(ctx, point) {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Gesture::Line {
+            points,
+            candidate: Some(c),
+            ..
+        } = &self.gesture
+            && let Some(hit) = self.viewport.measured_boundary(
+                &c.pick.owner,
+                Some(points.last().expect("line start").position),
+                point.position,
+            )
+            && self.try_line_division(ctx, point, hit)
+        {
+            return;
+        }
+        self.line_click(ctx, point, self.value_eye);
     }
 
     fn line_click(&mut self, ctx: &Context, point: ConstructionPoint, eye: [f32; 3]) {
         if self.busy {
             return;
         }
-        let Gesture::Line { points, owner } = &self.gesture else {
-            self.gesture = Gesture::Line { points: vec![point], owner: None };
+        let Gesture::Line { points, owner, .. } = &self.gesture else {
+            self.gesture = Gesture::Line {
+                points: vec![point], owner: None,
+                traced: None,
+                #[cfg(not(target_arch = "wasm32"))]
+                candidate: None,
+            };
             self.error = None;
             return;
         };
@@ -1179,15 +2313,41 @@ impl Workbench {
             command["id"] = json!(id);
             command["origin"] = json!(first);
             command["close"] = json!(close);
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.is_native() && !self.viewport.is_open_path(id, points.len()) {
+                // Once joined, the in-progress chain is only part of a mesh.
+                // Reuse its existing intervals when closing the drawn loop.
+                command["attached"] = json!(true);
+                if close {
+                    command["path"] = json!(points.iter().map(|p| p.position).collect::<Vec<_>>());
+                }
+            }
         }
         let next = if close {
             Gesture::Idle
         } else {
             let mut points = points.clone();
             points.push(point);
-            Gesture::Line { points, owner: owner.clone() }
+            Gesture::Line {
+                points, owner: owner.clone(),
+                traced: None,
+                #[cfg(not(target_arch = "wasm32"))]
+                candidate: None,
+            }
         };
         self.edit_gesture(ctx, command, next);
+        if self.is_native() && self.pending_gesture.is_some() {
+            self.pending_segment = Some(SegmentInput {
+                #[cfg(not(target_arch = "wasm32"))]
+                division: None,
+                origin: first,
+                start,
+                end: if close { first } else { point.position },
+                eye,
+                closed: close,
+                pointer: ctx.pointer_hover_pos(),
+            });
+        }
     }
 
     /// Resolve the signed diagonal from the original, revision-bound plane.
@@ -1195,19 +2355,30 @@ impl Workbench {
     #[cfg(not(target_arch = "wasm32"))]
     fn native_rectangle(&mut self, ctx: &Context, cursor: [f64; 3], size: Option<[f64; 2]>) {
         let Gesture::Drawing(start, ref binding) = self.gesture else { return };
-        let drawn = formo_core::model::display::sketch_rectangle(
-            start.position, cursor, start.normal, size, self.alternate_mode,
+        let drawn = formo_core::model::display::sketch_rectangle_on_plane(
+            start.position,
+            cursor,
+            formo_api::WorkPlane {
+                normal: start.normal,
+                x_hint: start.x_hint,
+            },
+            size,
+            self.alternate_mode,
         );
         let corners = match drawn {
             Ok(points) => points,
             Err(_) => {
-                self.error = Some(self.t(
-                    "Check the work plane and both rectangle dimensions.",
-                    "请检查工作平面和矩形的两条边长。",
-                ).into());
+                self.error = Some(
+                    self.t(
+                        "Check the work plane and both rectangle dimensions.",
+                        "请检查工作平面和矩形的两条边长。",
+                    )
+                    .into(),
+                );
                 return;
             }
         };
+        let mut inset = None;
         let command = if let Some(binding) = binding
             && binding.divides(start, corners[2], self.alternate_mode)
         {
@@ -1219,15 +2390,28 @@ impl Workbench {
                 ).into());
                 return;
             };
+            inset = Some((source.id.clone(), source.index));
             json!({ "op":"inset_rectangle", "id":source.id, "face":source.index, "corners":corners })
         } else {
-            json!({ "op":"rectangle", "start":corners[0], "end":corners[2], "normal":start.normal })
+            json!({ "op":"rectangle", "start":corners[0], "end":corners[2], "normal":start.normal,"x_hint":start.x_hint })
         };
-        self.edit_gesture(ctx, command, Gesture::Idle);
+        let size = size.unwrap_or_else(|| RectangleInput::dimensions(corners));
+        let profile = DrawnProfile::Rectangle(Box::new(RectangleInput {
+            start,
+            cursor,
+            size,
+            inset,
+            centered: self.alternate_mode,
+            live_side: self.plane.live_side,
+            square: self.plane.rectangle == crate::viewport::RectangleLock::Square
+                || ctx.input(|i| i.modifiers.shift),
+        }));
+        self.edit_gesture(ctx, command, Gesture::ProfileCommitted(profile, None));
     }
 
     fn shape_click(&mut self, ctx: &Context, point: ConstructionPoint) {
         let Gesture::Drawing(anchor, _) = self.gesture else {
+            self.last_drawing = None;
             self.gesture = Gesture::Drawing(point.into(), None);
             self.error = None;
             return;
@@ -1242,16 +2426,33 @@ impl Workbench {
             return self.edit_gesture(ctx, command, Gesture::Idle);
         }
         let op = match self.tool {
+            Tool::GuideCircle => "guide_circle",
             Tool::Circle if self.alternate_mode => "guide_circle",
             Tool::Circle => "circle",
             _ => "polygon",
         };
         let command = json!({ "op":op, "center":anchor.position, "rim":point.position, "normal":anchor.normal,
                     "sides":self.radial_sides() });
-        self.edit_gesture(ctx, command, Gesture::Idle);
+        if self.is_native() && op != "guide_circle" {
+            let radius = anchor.radius_at(point.position.into());
+            self.submit_radial(ctx, command, f64::from(radius));
+        } else {
+            self.edit_gesture(ctx, command, Gesture::Idle);
+        }
+    }
+
+    fn submit_radial(&mut self, ctx: &Context, command: Value, radius: f64) {
+        let profile = if self.tool == Tool::Circle {
+            DrawnProfile::Circle(radius)
+        } else {
+            DrawnProfile::Polygon(radius)
+        };
+        let gesture = Gesture::ProfileCommitted(profile, Some(self.radial_sides()));
+        self.edit_gesture(ctx, command, gesture);
     }
 
     fn arc_click(&mut self, ctx: &Context, point: ConstructionPoint) {
+        let native = self.is_native();
         match &mut self.gesture {
             Gesture::Arc {
                 start,
@@ -1260,8 +2461,21 @@ impl Workbench {
                 let first = Vec3::from_array(*through) - Vec3::from_array(start.position);
                 let second = Vec3::from_array(point.position) - Vec3::from_array(start.position);
                 if first.cross(second).length_squared() >= 1.0e-16 {
-                    let command = json!({ "op":"arc3", "start":start.position, "through":through,
-                                          "end":point.position, "segments":self.arc_segments });
+                    let command = if native {
+                        let points = crate::viewport::arc_points(
+                            Vec3::from_array(start.position),
+                            Vec3::from_array(*through),
+                            Vec3::from_array(point.position),
+                            self.arc_segments,
+                        );
+                        if points.len() < 3 {
+                            return;
+                        }
+                        json!({"op":"draw_curve","points":points.into_iter().map(|p|p.to_array()).collect::<Vec<_>>()})
+                    } else {
+                        json!({ "op":"arc3", "start":start.position, "through":through,
+                                  "end":point.position, "segments":self.arc_segments })
+                    };
                     self.edit_gesture(ctx, command, Gesture::Idle);
                 }
             }
@@ -1279,9 +2493,49 @@ impl Workbench {
         }
     }
 
+    fn axes_click(&mut self, ctx: &Context, point: crate::viewport::PlaneAnchor) {
+        let Gesture::ChangeAxes {
+            source,
+            instances,
+            origin,
+            red,
+        } = &mut self.gesture
+        else {
+            let Some((id, instances)) = self.axes_target() else {
+                return;
+            };
+            let id = id.to_owned();
+            let Some(source) = self.bind_pick(&id, 0) else {
+                return;
+            };
+            self.gesture = Gesture::ChangeAxes {
+                source,
+                instances,
+                origin: point,
+                red: None,
+            };
+            return;
+        };
+        let Some(x) = *red else {
+            if glam::DVec3::from(origin.position).distance(point.position.into()) >= 0.0001 {
+                *red = Some(point.position);
+            }
+            return;
+        };
+        let command = json!({"op":"change_axes","id":source.id,"instances":instances,
+            "origin":origin.position,"red":x,"green":point.position});
+        self.edit_gesture(ctx, command, Gesture::Idle);
+    }
+
     pub(super) fn sketch_click(&mut self, ctx: &Context, point: ConstructionPoint) {
         let Some(mode) = self.tool.sketch_mode() else { return };
+        let native=self.is_native();
+        let measuring=self.alternate_mode;
+        let segments = self.radial_sides();
         let Gesture::Sketch { start, second } = &mut self.gesture else {
+            self.last_drawing = None;
+            self.plane.typed_sides = [None; 2];
+            self.plane.typed_arc_end = None;
             self.gesture = Gesture::Sketch { start: point, second: None };
             self.error = None;
             return;
@@ -1296,13 +2550,18 @@ impl Workbench {
             }
             return;
         };
+        if mode == SketchMode::TwoPointArc {
+            let chord = ArcChord::new(*start, self.plane.typed_arc_end.unwrap_or_else(|| Vec3::from(base).as_dvec3()));
+            self.submit_arc(ctx, chord, chord.bulge(point.position), segments);
+            return;
+        }
         let origin = Vec3::from_array(start.position);
         let cursor = Vec3::from_array(point.position);
         let command = if mode == SketchMode::Protractor {
             if cursor.distance(origin) < 0.0001 {
                 return;
             }
-            if self.alternate_mode {
+            if measuring {
                 let degrees = start.rotation_angle(base, point.position).to_degrees();
                 self.gesture = Gesture::Idle;
                 self.plane = Default::default();
@@ -1313,16 +2572,22 @@ impl Workbench {
             }
             json!({"op":"guide_line", "start":start.position, "end":point.position, "point":start.position})
         } else {
-            let points = mode.contour(*start, Vec3::from_array(base), cursor, self.arc_segments);
+            let points = mode.contour(*start, Vec3::from_array(base), cursor, segments);
             if points.is_empty() {
+                self.plane.typed_sides[1] = None;
                 self.error = Some(self.t("Choose a point off the reference line.", "请选择基准线以外的点。").to_owned());
                 return;
             }
             let points: Vec<_> = points.into_iter().map(|p| p.to_array()).collect();
             match mode {
+                SketchMode::RotatedRectangle if native => {
+                    json!({"op":"rotated_rectangle","points":points,"typed":std::mem::take(&mut self.plane.typed_sides)})
+                }
                 SketchMode::RotatedRectangle => json!({"op":"rotated_rectangle", "points":points}),
                 SketchMode::Axes => {
-                    let Some(id) = self.selected.first() else { return };
+                    let Some(id) = self.selected.first() else {
+                        return;
+                    };
                     json!({"op":"change_axes", "id":id, "origin":start.position, "red":base, "green":points[1]})
                 }
                 _ => json!({"op":"draw_curve", "points":points,
@@ -1330,6 +2595,144 @@ impl Workbench {
             }
         };
         self.edit_gesture(ctx, command, Gesture::Idle);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn round_corner(
+        &mut self,
+        ctx: &Context,
+        corner: crate::viewport::ArcCornerPick,
+        keep: bool,
+    ) -> bool {
+        if !corner.current(&self.viewport) {
+            return false;
+        }
+        let Some(distance) = corner.distance else {
+            return false;
+        };
+        let segments = self.arc_segments;
+        let Some((points, _)) = corner.source.sample(distance, segments) else {
+            let reason = if corner.source.already_rounded() {
+                self.t(
+                    "Choose a larger radius with both tangent points on the remaining straight edges.",
+                    "请增大原圆角半径，并让两个切点落在剩余的直边上。",
+                )
+            } else {
+                self.t(
+                    "The fillet must fit on both edges.",
+                    "圆角必须落在两条边的长度范围内。",
+                )
+            };
+            self.error = Some(reason.into());
+            return false;
+        };
+        if !self.viewport.visible_arc(&corner.id, &points, false) {
+            self.error = Some(
+                self.t(
+                    "Keep the arc on one visible face.",
+                    "请让整条弧落在同一个可见面内。",
+                )
+                .into(),
+            );
+            return false;
+        }
+        let keep = keep || corner.source.already_rounded();
+        let command = if keep {
+            json!({"op":"draw_curve","surface":corner.id,"points":points,"center":null})
+        } else {
+            json!({"op":"round_corner","id":corner.id,"edges":corner.source.edges,
+                "distance":distance,"segments":segments})
+        };
+        let profile = DrawnProfile::Fillet {
+            corner: Box::new(corner),
+            keep_stubs: keep,
+        };
+        self.edit_gesture(ctx, command, Gesture::ProfileCommitted(profile, Some(segments)));
+        true
+    }
+
+    fn submit_arc(&mut self, ctx: &Context, chord: ArcChord, bulge: f64, segments: usize) -> bool {
+        let points = chord.points(bulge, segments);
+        if points.is_empty() {
+            self.error = Some(
+                self.t(
+                    "Choose a bulge of at least 0.1 mm.",
+                    "弓高至少需要 0.1 毫米。",
+                )
+                .to_owned(),
+            );
+            return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let surface = {
+            let revising = matches!(self.gesture, Gesture::Idle);
+            let support = if revising {
+                Ok(self.last_drawing.as_ref().and_then(|(_, p)| match p {
+                    DrawnProfile::TwoPointArc { surface, .. } => surface.clone(),
+                    _ => None,
+                }))
+            } else {
+                self.plane
+                    .arc_start
+                    .as_ref()
+                    .map_or(Ok(None), |a| a.surface(&self.viewport))
+            };
+            match support {
+                Ok(None) => None,
+                Ok(Some(id)) if self.viewport.visible_arc(&id, &points, revising) => Some(id),
+                _ => {
+                    self.error = Some(
+                        self.t(
+                            "Keep the arc on connected visible faces in one plane.",
+                            "请让整条弧落在相连且共面的可见面内。",
+                        )
+                        .into(),
+                    );
+                    return false;
+                }
+            }
+        };
+        let profile = DrawnProfile::TwoPointArc {
+            chord,
+            bulge,
+            #[cfg(not(target_arch = "wasm32"))]
+            surface: surface.clone(),
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(self.gesture, Gesture::Idle) {
+            let (Some(session), Some((base, DrawnProfile::TwoPointArc { .. }))) =
+                (self.session.clone(), self.last_drawing.clone())
+            else {
+                return false;
+            };
+            if self.busy || self.modeling.revision() != Some(base.as_str()) {
+                return false;
+            }
+            return self.commit_revision(
+                ctx,
+                base,
+                session,
+                profile,
+                Some(segments),
+                formo_core::model::ProfileValue::OpenCurve(points),
+            );
+        }
+        let next = if self.is_native() {
+            Gesture::ProfileCommitted(profile, Some(segments))
+        } else {
+            Gesture::Idle
+        };
+        let command = json!({"op":"draw_curve", "points":points, "center":null});
+        #[cfg(not(target_arch = "wasm32"))]
+        let command = if let Some(id) = surface {
+            let mut bound = command;
+            bound["surface"] = json!(id);
+            bound
+        } else {
+            command
+        };
+        self.edit_gesture(ctx, command, next);
+        true
     }
 
     fn move_boundary(&mut self, ctx: &Context, distance: f64) {
@@ -1349,14 +2752,178 @@ impl Workbench {
         }
     }
 
+    fn guide_move_command(&self, index: usize, delta: [f64; 3]) -> Value {
+        let indices = if self.selected_guides.is_empty() {
+            vec![index]
+        } else {
+            self.selected_guides.keys().copied().collect()
+        };
+        json!({"op":"move_guide","indices":indices,"delta":delta,"copy":self.alternate_mode})
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn move_copy_command(&self, delta: [f64; 3]) -> Option<Value> {
+        if let Some(part) = self
+            .part_selection
+            .as_deref()
+            .filter(|p| p.partial() && !p.others.is_empty())
+        {
+            let mut cmd = part.motion_targets();
+            cmd["op"] = json!("move");
+            cmd["copy"] = json!(true);
+            cmd["ids"] = json!(part.ids());
+            cmd["delta"] = json!(delta);
+            return Some(cmd);
+        }
+        match &self.gesture {
+            Gesture::MoveGuide { source, .. } => Some(self.guide_move_command(source.index, delta)),
+            Gesture::Move { ids, .. } => {
+                Some(json!({"op":"move","copy":true,"ids":ids,"delta":delta}))
+            }
+            Gesture::MoveLinked { source, grip } => {
+                let elements = self.part_selection.as_ref().map_or_else(
+                    || json!([{"kind":grip.kind,"index":source.index}]),
+                    |part| json!(part.elements()),
+                );
+                Some(
+                    json!({"op":"move","copy":true,"elements":elements,"id":source.id,"delta":delta}),
+                )
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn move_linked(&mut self, ctx: &Context, delta: [f64;3]) {
+        if let Gesture::MoveSection { motion, .. } = &self.gesture {
+            if glam::DVec3::from(delta).length() >= 0.0001 {
+                let edit = formo_api::SectionEdit::Translate { id: motion.id, delta };
+                self.edit_gesture(ctx, json!({"op":"section_motion","edit":edit}), Gesture::Idle);
+            }
+            return;
+        }
+        if let Gesture::MoveGuide { source, .. } = &self.gesture {
+            if glam::DVec3::from(delta).length() >= 0.0001 {
+                self.edit_gesture(
+                    ctx,
+                    self.guide_move_command(source.index, delta),
+                    Gesture::Idle,
+                );
+            }
+            return;
+        }
         let Gesture::MoveLinked { source, grip } = &self.gesture else { return };
-        if self.alternate_mode || glam::DVec3::from(delta).length() <= 0.0001 {
+        if glam::DVec3::from(delta).length() <= 0.0001 {return}
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.alternate_mode && self.is_native() {
+            if let Some(cmd) = self.move_copy_command(delta) {
+                self.edit_gesture(ctx, cmd, Gesture::Idle);
+            }
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(part) = self
+            .part_selection
+            .as_deref()
+            .filter(|p| p.partial() && !p.others.is_empty())
+        {
+            let mut cmd = part.motion_targets();
+            cmd["op"] = json!("move_parts");
+            cmd["fold"] = json!(true);
+            cmd["delta"] = json!(delta);
+            self.edit_gesture(ctx, cmd, Gesture::PickLinked);
             return;
         }
         let command = json!({"op":"move_element","id":source.id,
-            "element":{"kind":grip.kind,"index":source.index}, "delta":delta});
+            "element":{"kind":grip.kind,"index":source.index}, "delta":delta, "connected":grip.connected});
+        #[cfg(not(target_arch = "wasm32"))]
+        let command = {
+            let mut command = command;
+            if self.is_native() {
+                command["fold"] = json!(true);
+            }
+            if !grip.elements.is_empty() {
+                command["elements"] = json!(grip.elements);
+            }
+            command
+        };
         self.edit_gesture(ctx, command, Gesture::PickLinked);
+    }
+
+    fn finish_rotation(&mut self, ctx: &Context, degrees: f64) {
+        let Gesture::Rotate {
+            ids,
+            center,
+            outline,
+            #[cfg(not(target_arch = "wasm32"))]
+            selection,
+            ..
+        } = &self.gesture
+        else {
+            return;
+        };
+        if let Some(motion) = self.gesture.section_motion() {
+            let edit = motion.rotation(*center, degrees);
+            self.edit_gesture(ctx, json!({"op":"section_motion","edit":edit}), Gesture::Idle);
+            return;
+        }
+        let copy = self.alternate_mode;
+        if ids.is_empty() && !self.selected_guides.is_empty() {
+            let indices = self.selected_guides.keys().copied().collect::<Vec<_>>();
+            let command = json!({"op":"rotate_guide","indices":indices,"center":center.position,
+                "axis":center.normal,"angle_deg":degrees,"copy":copy});
+            self.edit_gesture(ctx, command, Gesture::Idle);
+            return;
+        }
+        let command = json!({ "op":"rotate", "ids":ids, "center":center.position,
+            "axis":center.normal, "angle_deg":degrees, "copy":copy });
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut command = command;
+        if outline.is_some() || self.local_selection() {
+            #[cfg(target_arch = "wasm32")]
+            return;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let Some(bound) = selection.as_ref().filter(|s| {
+                    self.session.as_ref() == Some(&s.session)
+                        && self.modeling.revision() == Some(s.revision.as_str())
+                        && s.part.matches(ids)
+                        && self
+                            .part_selection
+                            .as_ref()
+                            .is_some_and(|p| std::sync::Arc::ptr_eq(&s.part, p))
+                }) else {
+                    self.cancel_transform();
+                    self.error = Some(
+                        self.t(
+                            "Selection changed. Pick the rotation center again.",
+                            "选区已改变，请重新选择旋转中心。",
+                        )
+                        .to_owned(),
+                    );
+                    return;
+                };
+                if copy && bound.part.parts().any(|p| !p.vertices.is_empty()) {
+                    self.error = Some(self.t(
+                        "Select edges or faces to rotate a copy. A vertex stays attached to its edges.",
+                        "旋转副本请选边或面。单独的顶点需要与相邻边保持连接。",
+                    ).to_owned());
+                    return;
+                }
+                let mut targets = bound.part.motion_targets();
+                command["parts"] = targets["parts"].take();
+                if let Some(placements) = targets.get_mut("placements") {
+                    command["placements"] = placements.take();
+                }
+            }
+        } else {
+            TransformPreview::set(
+                &mut self.transform_preview,
+                ids,
+                TransformPreview::rotation(*center, degrees),
+                copy,
+            );
+        }
+        self.edit_gesture(ctx, command, Gesture::Idle);
     }
 
     fn transform_click(
@@ -1366,15 +2933,17 @@ impl Workbench {
         pick: crate::viewport::PlaneAnchor,
         dial_degrees: Option<f64>,
     ) {
+        if let Some(hint) = self.hidden_motion_hint() {
+            self.error = Some(hint.into());
+            return;
+        }
+        self.array_seed = None;
+        self.last_drawing = None;
         let point = pick.display();
         match &mut self.gesture {
             Gesture::PickLinked => {}
-            Gesture::MoveLinked { grip, .. } => {
-                let mut delta = glam::DVec3::from(pick.position) - glam::DVec3::from(grip.anchor.position);
-                if let Some(axis) = self.viewport.axis_lock {
-                    let n = axis.direction().as_dvec3();
-                    delta = n * n.dot(delta);
-                }
+            Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. } => {
+                let delta = self.viewport.linked_delta(grip.anchor, pick);
                 self.move_linked(ctx, delta.to_array());
             }
             Gesture::MoveBoundary { grip, .. } => {
@@ -1396,7 +2965,7 @@ impl Workbench {
                     self.edit_gesture(ctx, command, Gesture::Idle);
                 }
             }
-            Gesture::Rotate { ids, center, arm } => {
+            Gesture::Rotate { center, arm, .. } => {
                 let origin = glam::DVec3::from(center.position);
                 let direction = glam::DVec3::from(pick.position) - origin;
                 if direction.length() < 0.0001 {
@@ -1405,26 +2974,41 @@ impl Workbench {
                 if let Some(arm) = arm {
                     let degrees = dial_degrees.unwrap_or_else(|| center.degrees(*arm, pick.position));
                     if degrees.to_radians().abs() >= 0.00001 {
-                        let copy = self.alternate_mode;
-                        TransformPreview::set(
-                            &mut self.transform_preview,
-                            ids,
-                            TransformPreview::rotation(*center, degrees),
-                            copy,
-                        );
-                        let command = json!({ "op":"rotate", "ids":ids, "center":center.position,
-                                             "axis":center.normal, "angle_deg":degrees, "copy":copy });
-                        self.edit_gesture(ctx, command, Gesture::Idle);
+                        self.finish_rotation(ctx, degrees);
                     }
                 } else {
                     *arm = Some(pick.position);
                 }
             }
             _ => {
+                if self.tool == Tool::Rotate
+                    && !self.selected_guides.is_empty()
+                    && self.selected.is_empty()
+                {
+                    self.gesture = Gesture::Rotate {
+                        section: None,
+                        ids: vec![],
+                        center: pick,
+                        arm: None,
+                        preview_angle: None,
+                        outline: None,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        selection: None,
+                    };
+                    return;
+                }
                 let Some(id) = self.selected.last().cloned().or(object) else {
                     return;
                 };
                 if self.selected.is_empty() {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.tool == Tool::Rotate && self.is_native()
+                        && (!self.hidden_selection.is_empty()
+                            || !self.edit_path.is_empty() && !self.editable_closed_child(&id)
+                            || !self.objects.iter().any(|o| o.id == id && o.editable && !o.hidden && !o.locked))
+                    {
+                        return;
+                    }
                     self.selected = vec![id];
                 }
                 self.error = None;
@@ -1433,11 +3017,44 @@ impl Workbench {
                         ids: self.selected.clone(),
                         anchor: point,
                     },
-                    Tool::Rotate => Gesture::Rotate {
-                        ids: self.selected.clone(),
-                        center: pick,
-                        arm: None,
-                    },
+                    Tool::Rotate => {
+                        #[cfg(target_arch = "wasm32")]
+                        let outline = None;
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let (outline, selection) =
+                            if let Some(p) = self.part_selection.as_ref().filter(|p| p.partial()) {
+                                let (Some(session), Some(revision)) =
+                                    (&self.session, self.modeling.revision())
+                                else {
+                                    return;
+                                };
+                                let selection = RotationSelection {
+                                    session: session.clone(),
+                                    revision: revision.to_owned(),
+                                    part: p.clone(),
+                                };
+                                let mut lines = Vec::new();
+                                for owner in p.parts() {
+                                    let Some(grip) = self.viewport.copy_grip(owner) else {
+                                        return;
+                                    };
+                                    lines.extend(grip.segments.into_iter().map(|(edge, _)| edge));
+                                }
+                                (Some(lines), Some(selection))
+                            } else {
+                                (None, None)
+                            };
+                        Gesture::Rotate {
+                            section: None,
+                            #[cfg(not(target_arch = "wasm32"))]
+                            selection,
+                            ids: self.selected.clone(),
+                            center: pick,
+                            arm: None,
+                            preview_angle: None,
+                            outline,
+                        }
+                    }
                     _ => Gesture::Idle,
                 };
             }
@@ -1447,6 +3064,7 @@ impl Workbench {
     pub(super) fn radial_sides(&self) -> usize {
         match self.tool {
             Tool::Polygon => self.polygon_sides,
+            Tool::Pie if self.is_native() => self.arc_segments.min(510),
             Tool::Arc | Tool::TwoPointArc | Tool::CenterArc | Tool::Pie => self.arc_segments,
             _ => self.circle_sides,
         }
@@ -1455,11 +3073,21 @@ impl Workbench {
     pub(super) fn change_tape_mode(&mut self) {
         self.tape_mode = self.tape_mode.next();
         if let Gesture::TapeGuide { start, .. } = self.gesture {
-            self.gesture = Gesture::Measure { start, end: None };
+            self.gesture = Gesture::Measure {
+                start,
+                end: None,
+                from_point: false,
+            };
         }
     }
 
-    fn tape_click(&mut self, ctx: &Context, point: [f32; 3], edge: Option<[[f32; 3]; 2]>) {
+    fn tape_click(
+        &mut self,
+        ctx: &Context,
+        point: [f32; 3],
+        edge: Option<[[f32; 3]; 2]>,
+        named: bool,
+    ) {
         match self.gesture {
             Gesture::TapeGuide {
                 source: [start, end],
@@ -1475,8 +3103,14 @@ impl Workbench {
                     );
                 }
             }
-            Gesture::Measure { start, end: None } if separation(start, point) >= 0.0001 => {
-                if self.tape_mode == TapeMode::Points {
+            Gesture::Measure {
+                start,
+                end: None,
+                from_point,
+            } if separation(start, point) >= 0.0001 => {
+                if self.tape_mode == TapeMode::Points
+                    || self.tape_mode == TapeMode::Lines && from_point && !named
+                {
                     self.edit_gesture(
                         ctx,
                         json!({ "op":"guide_point", "point":point, "origin":start }),
@@ -1485,6 +3119,7 @@ impl Workbench {
                 } else {
                     self.gesture = Gesture::Measure {
                         start,
+                        from_point,
                         end: Some(point),
                     };
                 }
@@ -1500,10 +3135,248 @@ impl Workbench {
                     } else {
                         Gesture::Measure {
                             start: point,
+                            from_point: named,
                             end: None,
                         }
                     };
             }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn paint_elements(&mut self, ctx: &Context, id: &str, index: usize, side: Option<bool>) {
+        let sample = ctx.input(|i| i.modifiers.alt);
+        if !sample && !self.paint_default && self.paint_material.is_none() {
+            return;
+        }
+        let selected = self.part_selection.as_ref().filter(|p| {
+            !sample
+                && p.partial()
+                && p.matches(&self.selected)
+                && p.parts().any(|part| {
+                    part.id == id
+                        && if side.is_some() {
+                            part.faces.contains(&index)
+                        } else {
+                            part.edges.contains(&index)
+                        }
+                })
+        });
+        let elements = if let Some(selection) = selected {
+            selection
+                .parts()
+                .filter_map(|p| {
+                    let indices = if side.is_some() { &p.faces } else { &p.edges };
+                    (!indices.is_empty()).then_some((p.id.as_str(), indices.as_slice()))
+                })
+                .collect::<Vec<_>>()
+        } else {
+            vec![(id, std::slice::from_ref(&index))]
+        };
+        let mut wrapped = None;
+        if !sample
+            && side.is_some()
+            && !self.paint_default
+            && let Some(name) = &self.paint_material
+            && let Some(asset) = self
+                .materials
+                .iter()
+                .find(|m| &m.name == name)
+                .and_then(|m| m.texture.as_deref())
+            && let Some(session) = &self.session
+            && let Some(tile) = self
+                .native
+                .as_ref()
+                .and_then(|n| n.material_image(session, asset))
+            && let Some(source) = self.viewport.copy_source(id)
+        {
+            let sample = self
+                .paint_sample
+                .as_ref()
+                .filter(|(key, _)| key == asset)
+                .map(|(_, p)| p);
+            let limit = selected.and_then(|p| {
+                p.parts()
+                    .find(|part| part.id == id)
+                    .map(|part| part.faces.as_slice())
+            });
+            let Some(maps) = source
+                .paint_mapping(sample, &tile, index)
+                .and_then(|m| source.wrap_texture(index, limit, m))
+            else {
+                self.error = Some(
+                    self.t(
+                        "Cannot wrap this surface. Check the soft edges and protected faces.",
+                        "无法沿柔化边连续贴图，请检查共边和受保护的面。",
+                    )
+                    .into(),
+                );
+                return;
+            };
+            if sample.is_some() || maps.len() > 1 {
+                wrapped = Some((name, tile, sample, maps));
+            }
+        }
+        if let (Some(back), Some((name, tile, pattern, mut maps))) = (side, wrapped) {
+            use formo_api::{Action, Request, Step, Target, TopologyEdit};
+            let mut request = Request::new(Action::Apply);
+            let seed_owner = id;
+            for (id, indices) in elements {
+                let Some(source) = self.viewport.copy_source(id) else {
+                    return;
+                };
+                let mut placements = Vec::new();
+                let surface;
+                let indices = if id == seed_owner && selected.is_none() {
+                    surface = maps.keys().copied().collect::<Vec<_>>();
+                    surface.as_slice()
+                } else {
+                    indices
+                };
+                for &face in indices {
+                    let map = if id == seed_owner {
+                        maps.remove(&face)
+                    } else {
+                        None
+                    };
+                    let Some(uv) = map.or_else(|| source.paint_mapping(pattern, &tile, face))
+                    else {
+                        return;
+                    };
+                    if let Some(row) = source.face_attributes(face) {
+                        let old = if back {
+                            row.back_texture.as_ref()
+                        } else {
+                            row.texture.as_ref()
+                        };
+                        if row.paints(None)[usize::from(back)] == Some(name)
+                            && old.and_then(|m| m.uvw) == Some(uv)
+                        {
+                            continue;
+                        }
+                    }
+                    placements.push((face, uv));
+                }
+                if !placements.is_empty() {
+                    placements.sort_unstable_by_key(|p| p.0);
+                    request.steps.push(Step::EditTopology {
+                        target: Target::Id { id: id.into() },
+                        scope: None,
+                        expected: None,
+                        edit: TopologyEdit::PaintSample {
+                            material: name.clone(),
+                            back,
+                            placements,
+                        },
+                    });
+                }
+            }
+            if !request.steps.is_empty() {
+                self.submit_native(
+                    ctx,
+                    request,
+                    crate::api::Update::Edited {
+                        select_result: false,
+                        line: false,
+                    },
+                );
+            }
+            return;
+        }
+        let mut changes = std::collections::BTreeMap::new();
+        for (id, indices) in elements {
+            let Some(owner) = self.objects.iter().find(|o| o.id == id && o.editable) else {
+                return;
+            };
+            let Some(source) = self.viewport.copy_source(id) else {
+                return;
+            };
+            let mut changed = formo_api::MeshAttributes::default();
+            for &i in indices {
+                if let Some(back) = side {
+                    let Some(mut row) = self.viewport.painted_face(id, i) else {
+                        return;
+                    };
+                    if sample {
+                        self.paint_material =
+                            row.paints(owner.material.as_ref())[usize::from(back)].cloned();
+                        self.paint_default = self.paint_material.is_none();
+                        self.paint_sample = source.texture_sample(i, back).and_then(|pattern| {
+                            let material = self
+                                .materials
+                                .iter()
+                                .find(|m| Some(&m.name) == self.paint_material.as_ref())?;
+                            Some((material.texture.clone()?, pattern))
+                        });
+                        return;
+                    }
+                    let edited = if let Some(paint) = self.paint_material.as_ref() {
+                        super::materials::paint_side(&mut row, owner.material.as_ref(), back, paint)
+                    } else {
+                        let before = row.clone();
+                        if row.double_sided {
+                            row.back_material = row.material.clone();
+                            row.double_sided = false;
+                        }
+                        if back {
+                            row.back_material = None;
+                            row.back_texture = None;
+                        } else {
+                            row.material = None;
+                            row.texture = None;
+                        }
+                        let opposite = usize::from(!back);
+                        if row.paints(owner.material.as_ref())[opposite]
+                            != before.paints(owner.material.as_ref())[opposite]
+                        {
+                            self.error = Some(
+                                self.t(
+                                    "Resetting this paint would change the opposite side.",
+                                    "恢复默认材质会改变另一侧，已取消涂装。",
+                                )
+                                .into(),
+                            );
+                            return;
+                        }
+                        row != before
+                    };
+                    if edited {
+                        changed.faces.push(row);
+                    }
+                } else {
+                    if source.visible_edge_softness(i) != Some(false) {
+                        return;
+                    }
+                    let mut row =
+                        source
+                            .edge_attributes(i)
+                            .cloned()
+                            .unwrap_or(formo_api::EdgeAttributes {
+                                edge: i,
+                                ..Default::default()
+                            });
+                    if sample {
+                        self.paint_sample = None;
+                        self.paint_material = row.material;
+                        self.paint_default = self.paint_material.is_none();
+                        return;
+                    }
+                    if row.material != self.paint_material {
+                        row.material = self.paint_material.clone();
+                        changed.edges.push(row);
+                    }
+                }
+            }
+            if !changed.is_empty() {
+                changes.insert(id, changed);
+            }
+        }
+        if !changes.is_empty() {
+            self.edit_gesture(
+                ctx,
+                json!({"op":"paint_elements","changes":changes}),
+                Gesture::Idle,
+            );
         }
     }
 
@@ -1515,7 +3388,21 @@ impl Workbench {
             return;
         };
         if ctx.input(|input| input.modifiers.alt) {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.paint_sample = None;
+            }
             self.paint_material = target.material.clone();
+            self.paint_default = self.is_native() && self.paint_material.is_none();
+            return;
+        }
+        if self.is_native()
+            && self.paint_default
+            && self.paint_material.is_none()
+            && target.material.is_some()
+            && target.editable
+        {
+            self.edit(ctx, json!({"op":"clear_material","id":id}));
             return;
         }
         if let Some(material) = &self.paint_material {
@@ -1529,7 +3416,135 @@ impl Workbench {
         }
     }
 
+    pub(super) fn hidden_motion_hint(&self) -> Option<&'static str> {
+        (matches!(self.tool, Tool::Move | Tool::Rotate) && !self.hidden_selection.is_empty())
+            .then(|| self.t(
+                "Show hidden objects or remove them from the selection first.",
+                "请先显示隐藏对象，或将其移出选区。",
+            ))
+    }
+
     pub(super) fn tool_hint(&self, narrow: bool) -> String {
+        if let Some(hint) = self.hidden_motion_hint() {
+            return hint.into();
+        }
+        if self.paste_pending {
+            return self
+                .t(
+                    "Click to place the copied geometry. Esc cancels.",
+                    "单击放置复制的几何体。按 Esc 取消。",
+                )
+                .to_owned();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.last_motion().is_some() {
+            if self.rotating_from_move && self.tool == Tool::Rotate {
+                return self.t("Enter a new angle, or click to move again. Esc ends angle input.", "输入新角度，或单击继续移动。Esc 结束角度输入。").into();
+            }
+            return if self.tool == Tool::Rotate {
+                self.t("Enter a new angle from the original reference. Esc finishes.", "输入相对原始参考方向的新角度，Esc 结束修改。")
+            } else {
+                self.t("Enter a new distance from the original position. Esc finishes.", "输入相对原位置的新距离，Esc 结束修改。")
+            }.into();
+        }
+        if self.tool == Tool::Select
+            && self.array_seed.is_none()
+            && let Some((_, text)) = self.multi_selection_text()
+        {
+            let exit = if self.edit_path.is_empty() {
+                ""
+            } else {
+                self.t(" Esc exits the current edit.", "Esc 退出当前编辑。")
+            };
+            return if self.chinese {
+                format!("已选 {text}，按 M 移动。{exit}")
+            } else {
+                format!("Selected {text}. Press M to move.{exit}")
+            };
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tool == Tool::Move && self.array_seed.is_none()
+            && matches!(self.gesture, Gesture::Idle) && self.viewport.has_turn_grips()
+        {
+            return self.t(
+                "Drag to move. Click a + on a group to rotate it.",
+                "拖动可移动。单击组上的加号可旋转。",
+            ).into();
+        }
+        if self.array_seed.is_none() && self.is_native()
+            && !self.edit_path.is_empty()
+            && matches!(self.gesture, Gesture::Idle)
+            && (self.edit_instances.is_some() || !matches!(self.tool, Tool::Line | Tool::Rectangle))
+        {
+            match self.tool {
+                Tool::Select => {
+                    return self
+                        .t(
+                            "Select geometry. Click outside or press Esc to exit.",
+                            "选择内部几何。单击范围外或按 Esc 退出。",
+                        )
+                        .into();
+                }
+                Tool::Line => {
+                    return self
+                        .t(
+                            "Pick a boundary to divide a face.",
+                            "从面边界开始画分割线。",
+                        )
+                        .into();
+                }
+                Tool::Rectangle => {
+                    return self
+                        .t("Draw a rectangle on a face.", "在已有面上画矩形。")
+                        .into();
+                }
+                Tool::Move => {
+                    return self
+                        .t(
+                            "Pick geometry to move. Ctrl copies edges and faces.",
+                            "选择几何移动，按 Ctrl 复制边或面。",
+                        )
+                        .into();
+                }
+                _ => {}
+            }
+        }
+        if let Some(array) = &self.array_seed {
+            #[cfg(not(target_arch = "wasm32"))]
+            if array.rebuild {
+                return self.t(
+                    "Source edges changed. Enter a new value or count to review the replacement.",
+                    "原边界已改变。输入新数值或阵列数量后，核对并确认从原选区重新排列。",
+                ).into();
+            }
+            let seed = &array.command;
+            if let Some(n) = seed["array"].as_i64() {
+                return if n < 0 {
+                    self.t(
+                        "Change the total span or angle. Use 3/ to divide or 3x to extend.",
+                        "输入总跨度或总角度，3/ 三等分，3x 改为外排。",
+                    )
+                } else {
+                    self.t(
+                        "Change the spacing or angle. Use 3x to extend or 3/ to divide.",
+                        "输入间距或角度，3x 外排三份，3/ 改为等分。",
+                    )
+                }
+                .into();
+            }
+            return if seed["angle_deg"].is_number() {
+                self.t(
+                    "Enter an angle. Negative reverses the turn. 3x copies, 3/ divides.",
+                    "输入角度，负数反向旋转。3x 外排三份，3/ 三等分。",
+                )
+            } else {
+                self.t(
+                    "Enter a distance. Negative reverses direction. 3x copies, 3/ divides.",
+                    "输入距离，负数反向移动。3x 外排三份，3/ 三等分。",
+                )
+            }
+            .into();
+        }
         if self.reference_image.active() {
             return if self.reference_image.sizing() {
                 self.t("Set the width or enter a size. Shift releases the aspect ratio.", "指定宽度或输入尺寸。按住 Shift 解除比例锁定。")
@@ -1588,14 +3603,6 @@ impl Workbench {
                 "单击模型表面或工作平面放置文字。按 Esc 取消。",
             ).to_owned();
         }
-        if self.paste_pending {
-            return self
-                .t(
-                    "Click to place the copied geometry. Esc cancels.",
-                    "单击放置复制的几何体。按 Esc 取消。",
-                )
-                .to_owned();
-        }
         #[cfg(not(target_arch = "wasm32"))]
         if let (Tool::Extrude, Gesture::Extrude { stop: Some(stop), .. }) = (&self.tool, &self.gesture)
         {
@@ -1615,7 +3622,80 @@ impl Workbench {
                     "工具精度不足以准确输入剩余厚度。").to_owned(),
             };
         }
+        if (self.tool == Tool::Line && self.gesture.drawing_line()
+            || self.tool == Tool::Move && self.gesture.moving_freely())
+            && let Some(label) = self.line_locks.label(self.chinese)
+        {
+            return label.into();
+        }
+        if self.tool == Tool::Move
+            && self.gesture.moving_freely()
+            && self.line_inference == crate::viewport::LineInference::Off
+            && self.viewport.axis_lock.is_none()
+        {
+            return self
+                .t(
+                    "Axis inference off. Tap Alt to restore it.",
+                    "已关闭轴向吸附。轻按 Alt 恢复。",
+                )
+                .to_owned();
+        }
         let pair = match (&self.tool, &self.gesture) {
+            (Tool::Select, _) if self.part_selection.is_some() => {
+                let part = self.part_selection.as_ref().unwrap();
+                if !part.vertices.is_empty() && part.vertex().is_none() {
+                    return if self.chinese {
+                        format!(
+                            "已选 {} 个点、{} 条边、{} 个面，按 M 移动。",
+                            part.vertices.len(),
+                            part.edges.len(),
+                            part.faces.len()
+                        )
+                    } else {
+                        format!(
+                            "Selected vertices {}, edges {}, faces {}. Press M to move.",
+                            part.vertices.len(),
+                            part.edges.len(),
+                            part.faces.len()
+                        )
+                    };
+                }
+                if part.vertex().is_some() {
+                    return self
+                        .t(
+                            "Vertex selected. Press M to move.",
+                            "已选顶点，按 M 联动移动。",
+                        )
+                        .into();
+                }
+                return if self.chinese {
+                    format!(
+                        "已选 {} 个面、{} 条边，按 M 移动。",
+                        part.faces.len(),
+                        part.edges.len()
+                    )
+                } else {
+                    let faces = if part.faces.len() == 1 {
+                        "face"
+                    } else {
+                        "faces"
+                    };
+                    let edges = if part.edges.len() == 1 {
+                        "edge"
+                    } else {
+                        "edges"
+                    };
+                    format!(
+                        "{} {faces}, {} {edges} selected. Press M to move.",
+                        part.faces.len(),
+                        part.edges.len()
+                    )
+                };
+            }
+            (Tool::Select, _) if self.is_native() => (
+                "Double-click a face or edge for its neighbors. Triple-click for connected geometry. M moves.",
+                "单击选点、边或面，双击选面和周边或边和邻面，三击选相连几何，按 M 移动。",
+            ),
             (Tool::Select, _) if narrow => (
                 "Click to select. Middle-drag to orbit, scroll to zoom.",
                 "单击选中，中键环绕，滚轮缩放。",
@@ -1628,9 +3708,37 @@ impl Workbench {
                 "Click the next point. Esc unlocks the axis.",
                 "单击下一个点。Esc 解除锁轴。",
             ),
+            (Tool::Line, Gesture::Line { .. } | Gesture::Inset { .. })
+                if self.line_inference == crate::viewport::LineInference::Off => (
+                "Linear inference off. Tap Alt for parallel and perpendicular.",
+                "已关闭线性推断。轻按 Alt 仅启用平行和垂直推断。",
+            ),
+            (Tool::Line, Gesture::Line { .. } | Gesture::Inset { .. })
+                if self.line_inference == crate::viewport::LineInference::Relative => (
+                "Hover an edge for parallel or perpendicular. Tap Alt for all.",
+                "悬停在边上参考平行或垂直方向。轻按 Alt 恢复全部推断。",
+            ),
             (Tool::Line, Gesture::Inset { .. }) => (
                 "Click inside this face. Return to the start to close. Undo removes a point.",
                 "在同一面内点选，点回起点闭合。撤销退回上一个点。",
+            ),
+            #[cfg(not(target_arch = "wasm32"))]
+            (Tool::Line, Gesture::Idle) if self.retyping_line()
+                && matches!(&self.last_drawing, Some((_, DrawnProfile::Segment(s))) if s.division.is_some()) => (
+                "Type a length or displacement to end the division on an existing edge.",
+                "输入长度或位移，将分割线终点移到原有边上。",
+            ),
+            (Tool::Line, Gesture::Idle) if self.retyping_line() => (
+                "Type a length to revise the closing edge or click to start again.",
+                "输入长度修改闭合边，或单击另起一条线。",
+            ),
+            (Tool::Line, Gesture::Line { .. }) if self.retyping_line() => (
+                "Type a length to revise the last segment. Move the pointer to continue. Esc ends.",
+                "输入长度修改上一段。移动鼠标继续画线，Esc 结束。",
+            ),
+            (Tool::Line, Gesture::Line { .. }) if self.is_native() => (
+                "Click next point. Shift holds direction. Down locks an edge. Alt cycles inference. Esc ends.",
+                "单击下一点。Shift 保持方向，↓ 锁参考边，Alt 切换推断，Esc 结束。",
             ),
             (Tool::Line, Gesture::Line { .. }) => (
                 "Click the next point. Esc ends the chain.",
@@ -1645,9 +3753,15 @@ impl Workbench {
                 "Click an outer edge to split or start a closed outline inside a face. Esc cancels.",
                 "点外边分割，或在面内起笔画闭合轮廓。Esc 取消。",
             ),
-            (Tool::Line, _) if self.is_native() && self.selected.len() == 1 && self.hidden_selection.is_empty() => (
-                "Click to draw. Tap Ctrl or hold Ctrl to divide faces.",
-                "单击画线。轻按或按住 Ctrl 切换到分割。",
+            #[cfg(not(target_arch = "wasm32"))]
+            (Tool::Line, Gesture::Idle)
+                if self.is_native() && self.viewport.modeling_aids().show_hidden_geometry => (
+                "Trace a soft seam from end to end to harden it. Ctrl starts a cut.",
+                "沿柔化接缝从端点画到端点可恢复硬边。按 Ctrl 开始分割。",
+            ),
+            (Tool::Line, _) if self.is_native() => (
+                "Draw between outer edges to split faces. Ctrl starts a dedicated cut or closed outline.",
+                "连接两条外边可直接分面。按 Ctrl 可专门分割或在面内画闭合轮廓。",
             ),
             (Tool::Line, _) => ("Click the starting point.", "单击直线的起点。"),
             (Tool::Freehand, _) => ("Drag to sketch a curve. Return to the start to close it.", "拖动绘制自由线，回到起点闭合。"),
@@ -1660,16 +3774,61 @@ impl Workbench {
                     ("Reference edge only. Draw outwards for a separate rectangle.", "此边只能作参考，可向面外绘制独立矩形。")
                 }
             }
-            (Tool::Rectangle, Gesture::Drawing(start, Some(binding))) if binding.inward.is_none() && binding.on_support(*start) =>
-                ("Divide this face. Click the opposite corner or enter the dimensions.", "在当前面上分区。单击对角或输入尺寸。"),
-            (Tool::Rectangle, Gesture::Drawing(..)) =>
-                ("Click the opposite corner. Hold Shift for a square or press ↓ near one to lock.", "单击对角。按住 Shift 绘制正方形，接近正方形时按 ↓ 锁定。"),
-            (Tool::Rectangle, _) if self.alternate_mode => ("Click the center. Ctrl switches to corner.", "单击中心，Ctrl 切换为从角点绘制。"),
-            (Tool::Rectangle, _) => ("Click the first corner. Ctrl switches to center.", "单击第一个角，Ctrl 切换为从中心绘制。"),
-            (Tool::Circle, Gesture::Drawing(..)) if self.alternate_mode =>
-                ("Set the guide radius. Ctrl switches to a face.", "指定辅助圆半径。Ctrl 切换为圆面。"),
-            (Tool::Circle, Gesture::Drawing(..)) =>
-                ("Click the rim. Ctrl switches to a guide.", "单击圆周上的一点。Ctrl 切换为辅助圆。"),
+            (Tool::Rectangle, Gesture::Drawing(start, Some(binding)))
+                if binding.inward.is_none() && binding.on_support(*start) =>
+            {
+                (
+                    "Divide this face. Click the opposite corner or enter the dimensions.",
+                    "在当前面上分区。单击对角或输入尺寸。",
+                )
+            }
+            (Tool::Rectangle, Gesture::Drawing(..)) => (
+                "Click the opposite corner. Hold Shift for a square or press ↓ near one to lock.",
+                "单击对角。按住 Shift 绘制正方形，接近正方形时按 ↓ 锁定。",
+            ),
+            (Tool::Rectangle, _) if self.alternate_mode => (
+                "Click the center. Ctrl switches to corner.",
+                "单击中心，Ctrl 切换为从角点绘制。",
+            ),
+            #[cfg(not(target_arch = "wasm32"))]
+            (Tool::Rectangle, Gesture::Idle) if self.last_drawing.is_some() => (
+                "Type new dimensions or click to start another rectangle.",
+                "输入新尺寸，或单击开始绘制下一个矩形。",
+            ),
+            (Tool::Rectangle, _) => (
+                "Click the first corner. Ctrl switches to center.",
+                "单击第一个角，Ctrl 切换为从中心绘制。",
+            ),
+            (Tool::GuideCircle, Gesture::Drawing(..)) => (
+                "Pick the rim or type the guide radius.",
+                "点击圆周或输入辅助圆半径。",
+            ),
+            (Tool::GuideCircle, _) => ("Pick the guide center.", "单击放置辅助圆圆心。"),
+            (Tool::Circle, Gesture::Drawing(..)) if self.alternate_mode => (
+                "Set the guide radius. Ctrl switches to a face.",
+                "指定辅助圆半径。Ctrl 切换为圆面。",
+            ),
+            (Tool::Circle, Gesture::Drawing(..)) => (
+                "Click the rim. Ctrl switches to a guide.",
+                "单击圆周上的一点。Ctrl 切换为辅助圆。",
+            ),
+            #[cfg(not(target_arch = "wasm32"))]
+            (Tool::TwoPointArc, Gesture::Idle)
+                if matches!(self.last_drawing, Some((_, DrawnProfile::Fillet { .. }))) =>
+            {
+                (
+                    "Double-click another corner to repeat the setback. Type 12s for segments.",
+                    "双击另一个角重复沿边距离。输入 12s 修改段数。",
+                )
+            }
+            (Tool::TwoPointArc, Gesture::Idle) if self.last_drawing.is_some() => (
+                "Type a bulge, 1mR for radius or 12s for segments. Click to start another arc.",
+                "输入弓高、1mR 改半径或 12s 改段数。单击下一段的起点。",
+            ),
+            (Tool::Circle | Tool::Polygon, Gesture::Idle) if self.retyping_profile() => (
+                "Type a new radius or 12s for sides. Click the next center to continue.",
+                "输入新半径或用 12s 修改边数。单击新圆心继续绘制。",
+            ),
             (Tool::Circle, _) if self.alternate_mode =>
                 ("Click the guide center. Ctrl switches to a face.", "单击辅助圆圆心。Ctrl 切换为圆面。"),
             (Tool::Circle, _) =>
@@ -1689,9 +3848,9 @@ impl Workbench {
                 "单击圆弧经过的一点。",
             ),
             (Tool::Arc, _) => ("Click the start of the arc.", "单击圆弧的起点。"),
-            (Tool::ChangeAxes, Gesture::Sketch { second: Some(_), .. }) =>
+            (Tool::ChangeAxes, Gesture::Sketch { second: Some(_), .. } | Gesture::ChangeAxes { red: Some(_), .. }) =>
                 ("Click to set the green axis direction.", "单击确定绿轴方向。"),
-            (Tool::ChangeAxes, Gesture::Sketch { .. }) =>
+            (Tool::ChangeAxes, Gesture::Sketch { .. } | Gesture::ChangeAxes { .. }) =>
                 ("Click along the new red axis.", "单击新红轴方向上的点。"),
             (Tool::ChangeAxes, _) => ("Click the new origin.", "单击新原点。"),
             (Tool::RotatedRectangle, Gesture::Sketch { second: Some(_), .. }) =>
@@ -1699,27 +3858,83 @@ impl Workbench {
             (Tool::RotatedRectangle, Gesture::Sketch { second: None, .. }) =>
                 ("Set the base length. Hold Shift to keep the direction.", "确定底边长度，按住 Shift 固定方向。"),
             (Tool::TwoPointArc, Gesture::Sketch { second: None, .. }) =>
-                ("Click to set the second point.", "单击确定第二个点。"),
-            (Tool::TwoPointArc, Gesture::Sketch { second: Some(_), .. }) =>
-                ("Click to set the bulge.", "单击确定圆弧拱高。"),
-            (Tool::CenterArc | Tool::Pie | Tool::Protractor, Gesture::Sketch { second: None, .. }) =>
-                ("Click to set the reference direction.", "单击确定基准方向。"),
-            (Tool::Protractor, Gesture::Sketch { second: Some(_), .. }) if self.alternate_mode =>
-                ("Measure only. Ctrl enables guides.", "仅测角，Ctrl 切换为生成辅助线。"),
-            (Tool::Protractor, Gesture::Sketch { second: Some(_), .. }) =>
-                ("Click to place a guide. Ctrl measures only.", "单击放置辅助线，Ctrl 切换为仅测角。"),
-            (Tool::CenterArc | Tool::Pie, Gesture::Sketch { second: Some(_), .. }) =>
-                ("Click to set the angle, or enter it below.", "单击确定角度，或在下方输入数值。"),
-            (Tool::Protractor, _) => ("Click the vertex or drag to set the axis. Ctrl toggles guides.",
-                "单击顶点或拖动定轴，Ctrl 切换辅助线。"),
-            (Tool::RotatedRectangle | Tool::TwoPointArc | Tool::CenterArc | Tool::Pie, _) =>
-                ("Click the first point.", "单击第一个点。"),
+                ("Click the endpoint or type the chord length.", "单击终点或输入弦长。"),
+            #[cfg(not(target_arch = "wasm32"))]
+            (
+                Tool::TwoPointArc,
+                Gesture::Sketch {
+                    second: Some(_), ..
+                },
+            ) if self.plane.arc_corner.is_some() => {
+                if self.plane.arc_corner.as_ref().is_some_and(|c| c.source.already_rounded()) {
+                    (
+                        "Double-click the magenta point or type a larger radius. The original arc stays in place.",
+                        "双击洋红色点或输入更大的半径，原弧保留。",
+                    )
+                } else {
+                    (
+                        "Type a fillet radius. Double-click the magenta point to trim, or hold Alt to keep both stubs.",
+                        "输入圆角半径。双击洋红色点裁角，按住 Alt 保留两段短边。",
+                    )
+                }
+            }
+            (
+                Tool::TwoPointArc,
+                Gesture::Sketch {
+                    second: Some(_), ..
+                },
+            ) => (
+                "Click or type the bulge. Add R for radius.",
+                "单击或输入弓高。输入半径时在末尾加 R。",
+            ),
+            (
+                Tool::CenterArc | Tool::Pie | Tool::Protractor,
+                Gesture::Sketch { second: None, .. },
+            ) => (
+                "Click to set the reference direction.",
+                "单击确定基准方向。",
+            ),
+            (
+                Tool::Protractor,
+                Gesture::Sketch {
+                    second: Some(_), ..
+                },
+            ) if self.alternate_mode => (
+                "Measure only. Ctrl enables guides.",
+                "仅测角，Ctrl 切换为生成辅助线。",
+            ),
+            (
+                Tool::Protractor,
+                Gesture::Sketch {
+                    second: Some(_), ..
+                },
+            ) => (
+                "Click to place a guide. Ctrl measures only.",
+                "单击放置辅助线，Ctrl 切换为仅测角。",
+            ),
+            (
+                Tool::CenterArc | Tool::Pie,
+                Gesture::Sketch {
+                    second: Some(_), ..
+                },
+            ) => (
+                "Click to set the angle, or enter it below.",
+                "单击确定角度，或在下方输入数值。",
+            ),
+            (Tool::Protractor, _) => (
+                "Click the vertex or drag to set the axis. Ctrl toggles guides.",
+                "单击顶点或拖动定轴，Ctrl 切换辅助线。",
+            ),
+            (Tool::RotatedRectangle | Tool::TwoPointArc | Tool::CenterArc | Tool::Pie, _) => {
+                ("Click the first point.", "单击第一个点。")
+            }
             (Tool::GuidePoint, _) => ("Click to place a guide point.", "单击放置辅助点。"),
             (
                 Tool::Tape,
                 Gesture::Measure {
                     start,
                     end: Some(end),
+                    ..
                 },
             ) => {
                 return format!(
@@ -1732,6 +3947,15 @@ impl Workbench {
                 "Click to place a parallel guide line.",
                 "单击放置平行辅助线。",
             ),
+            (
+                Tool::Tape,
+                Gesture::Measure {
+                    from_point: true, ..
+                },
+            ) if self.tape_mode == TapeMode::Lines => (
+                "Pick another endpoint to measure, or click in space to place a guide point.",
+                "点另一端点测距，或在空白处单击放置辅助点。",
+            ),
             (Tool::Tape, Gesture::Measure { .. }) if self.tape_mode == TapeMode::Points => (
                 "Click to place a guide point at the measured distance.",
                 "单击在测得的位置放置辅助点。",
@@ -1741,18 +3965,67 @@ impl Workbench {
                 "单击第二个点，测量两点距离。",
             ),
             (Tool::Tape, _) if self.tape_mode == TapeMode::Lines => (
-                "Click an edge to pull a guide, or pick two points to measure.",
-                "单击边拉出辅助线，也可选取两点测量距离。",
+                "Click an edge or a visible axis to pull a parallel guide.",
+                "单击边或可见坐标轴拉出平行辅助线。",
             ),
             (Tool::Tape, _) => ("Click the first point.", "单击起点。"),
             (Tool::Move, Gesture::PickLinked) => (
                 "Pick a vertex, edge or face. Esc leaves linked movement.",
                 "选取顶点、边或面。Esc 退出联动移动。",
             ),
+            #[cfg(not(target_arch = "wasm32"))]
+            (Tool::Move, Gesture::MoveGuide { .. }) if self.alternate_mode => (
+                "Place a copy of this guide or enter a displacement.",
+                "放置辅助对象副本或输入位移。",
+            ),
+            (Tool::Move, Gesture::MoveGuide { .. }) => (
+                "Move this guide. Press Ctrl to copy.",
+                "移动辅助对象，按 Ctrl 复制。",
+            ),
+            #[cfg(not(target_arch = "wasm32"))]
+            (Tool::Move | Tool::Rotate, _) if self.gesture.section_preview_failed() => (
+                "Section preview unavailable. Adjust the position or press Esc.",
+                "无法预览剖面，请调整位置或按 Esc 取消。",
+            ),
+            (Tool::Rotate, Gesture::Rotate { section: Some(_), arm: None, .. }) => (
+                "Pick a reference direction for the section. Esc cancels.",
+                "选取剖面旋转的参考方向。Esc 取消。",
+            ),
+            (Tool::Move, Gesture::MoveSection { .. }) => (
+                "Move the section plane. Click or enter a displacement. Esc cancels.",
+                "移动剖面，单击落位或输入位移。Esc 取消。",
+            ),
+            (Tool::Rotate, Gesture::Rotate { section: Some(_), arm: Some(_), .. }) => (
+                "Click or enter the angle to rotate the section. Esc cancels.",
+                "单击或输入角度旋转剖面。Esc 取消。",
+            ),
+            (Tool::Move, Gesture::MoveLinked { .. } | Gesture::Move { .. })
+                if self.part_selection.is_some() && self.alternate_mode => (
+                "Copy to a point, drag from a new base or enter X,Y,Z. Ctrl switches to Move.",
+                "单击落点复制，或从新基点拖动。可输入 X,Y,Z 位移，Ctrl 切回移动。",
+            ),
+            (Tool::Move, Gesture::MoveLinked { .. } | Gesture::Move { .. })
+                if self.part_selection.as_ref().is_some_and(|p| p.parts().all(|row| row.vertices.is_empty())) => (
+                "Move to a point, drag from a new base or enter X,Y,Z. Ctrl copies.",
+                "单击落点移动，或从新基点拖动。可输入 X,Y,Z 位移，Ctrl 复制。",
+            ),
+            (Tool::Move, Gesture::MoveLinked { .. }) if self.alternate_mode => (
+                "Copy edges and faces. Pick a destination or enter X,Y,Z. Ctrl moves instead.",
+                "复制边和面。单击目标点或输入 X,Y,Z 位移，Ctrl 切回移动。",
+            ),
+            #[cfg(not(target_arch = "wasm32"))]
+            (Tool::Move, Gesture::MoveLinked { grip, .. }) if !grip.elements.is_empty() => (
+                "Move selection. Pick a destination or enter X,Y,Z.",
+                "移动选区。单击目标点或输入 X,Y,Z 位移。",
+            ),
+            (Tool::Move, Gesture::MoveLinked { grip, .. }) if grip.connected => (
+                "Move connected geometry. Pick a point or enter X,Y,Z.",
+                "移动相连几何。单击目标点或输入 X,Y,Z 位移。",
+            ),
             (Tool::Move, Gesture::MoveLinked { grip, .. }) => match grip.kind {
                 "vertex" => ("Move vertex. Pick a point or enter X,Y,Z.", "移动顶点。单击目标点或输入 X,Y,Z 位移。"),
-                "edge" => ("Move edge. Pick a point or enter X,Y,Z.", "移动边。单击目标点或输入 X,Y,Z 位移。"),
-                _ => ("Move face and holes. Pick a point or enter X,Y,Z.", "移动面和孔环。单击目标点或输入 X,Y,Z 位移。"),
+                "edge" => ("Move edge. Pick a point or enter X,Y,Z.", "移动边。单击目标点或输入 X,Y,Z 位移，Ctrl 复制。"),
+                _ => ("Move face and holes. Pick a point or enter X,Y,Z.", "移动面和孔环。单击目标点或输入 X,Y,Z 位移，Ctrl 复制。"),
             },
             (Tool::Move, Gesture::MoveBoundary { grip, .. }) if grip.divider() => (
                 "Slide the straight divider or enter a signed distance.",
@@ -1774,6 +4047,10 @@ impl Workbench {
                 "Drag an object, or click its start and destination.",
                 "拖动对象，或依次单击基点和目标点。",
             ),
+            (Tool::Rotate, Gesture::Idle) if self.local_selection() && !self.alternate_mode => (
+                "Pick a center and reference. Rotate an island or fold along a shared axis edge. Ctrl copies.",
+                "点中心和基准方向，旋转连通片或沿平行坐标轴的共边折起。Ctrl 复制。",
+            ),
             (Tool::Rotate, Gesture::Rotate { arm: Some(_), .. }) if self.is_native() => {
                 if self.alternate_mode {
                     ("Click or enter an angle to rotate a copy. Ctrl toggles copy.", "单击或输入角度旋转副本，Ctrl 切换复制。")
@@ -1792,17 +4069,30 @@ impl Workbench {
                 "Drag from the reference direction to the final angle, or click the reference.",
                 "从参考方向拖动到目标角度，或先单击设定参考方向。",
             ),
+            (Tool::Rotate, _) if self.is_native() && self.selected.is_empty() && self.selected_guides.is_empty() => (
+                "Click an edge, face or group to set the pivot. Drag to set the axis.",
+                "点边、面或组设置旋转中心。拖动可定轴。",
+            ),
             (Tool::Rotate, _) => (
                 "Click the center or drag an axis. Shift holds the plane. Arrows lock it.",
                 "单击旋转中心或拖动定轴，方向键锁面，Shift 保持当前方向。",
             ),
             (Tool::Scale, Gesture::Scale { .. }) if self.is_native() => (
-                "Enter one factor or X,Y,Z. Ctrl toggles the center. Shift toggles uniform scale.",
-                "输入一个倍率或局部 X,Y,Z 三个倍率。Ctrl 切换中心缩放，Shift 切换等比。",
+                "Enter factors or sizes with units. Use semicolons between axes. Ctrl toggles center, Shift uniform.",
+                "输入倍率或带单位的尺寸，多轴用分号分隔。Ctrl 切换中心，Shift 切换等比。",
+            ),
+            #[cfg(not(target_arch = "wasm32"))]
+            (Tool::Scale, Gesture::Idle) if self.last_scale_grip().is_some() => (
+                "Type a factor or size to revise the last scale. Pick a grip to start a new scale.",
+                "输入新倍率或目标尺寸可修正上次缩放。选择手柄可开始下一次缩放。",
+            ),
+            (Tool::Scale, _) if self.geometry_and_guides() => (
+                "Pick a grip to scale the object. Guides stay in place.",
+                "选择手柄缩放对象，辅助对象保留在原位。",
             ),
             (Tool::Scale, _) if self.is_native() => (
-                "Select one unlocked independent group and pick a grip.",
-                "选择一个未锁定的独立对象，单击或拖动缩放手柄。",
+                "Select an unlocked object or component instance and pick a grip.",
+                "选择一个未锁定的对象或组件实例，单击或拖动缩放手柄。",
             ),
             (Tool::Scale, Gesture::Scale { .. }) => {
                 ("Click to set the new size.", "单击确定缩放后的大小。")
@@ -1810,6 +4100,14 @@ impl Workbench {
             (Tool::Scale, _) => (
                 "Select objects and drag a face, edge, or corner grip.",
                 "选中对象，拖动面、边或角点控制柄缩放。",
+            ),
+            (Tool::Flip, _) if self.geometry_and_guides() && self.alternate_mode => (
+                "Pick a plane to flip a copy. Guides stay in place.",
+                "单击平面翻转副本，辅助对象保留在原位。",
+            ),
+            (Tool::Flip, _) if self.geometry_and_guides() => (
+                "Pick a plane to flip the object. Guides stay in place. Ctrl toggles copy.",
+                "单击平面翻转对象，辅助对象保留在原位。按 Ctrl 切换复制。",
             ),
             (Tool::Flip, _) if self.alternate_mode => (
                 "Click a plane to flip a copy. Ctrl switches to the original.",
@@ -1837,17 +4135,37 @@ impl Workbench {
                 "Move the pointer, then click or enter a distance.",
                 "移动指针预览推拉，单击确认或输入距离。",
             ),
+            (Tool::Extrude, Gesture::Idle) if self.last_drawing.is_some() => (
+                "Type a new total distance. Click for a new pull or double-click to repeat.",
+                "输入总距离修改上次推拉。单击开始新推拉，双击重复上次距离。",
+            ),
+            (Tool::Extrude, _) if self.last_pull.is_some() => (
+                "Click a face to pull. Double-click to repeat the last distance.",
+                "单击面开始推拉，双击面重复上次推拉距离。",
+            ),
             (Tool::Extrude, _) if self.is_native() => (
-                "Click a profile, a planar region or its raised or recessed face.",
-                "单击独立面、共面分区、凸台顶面或凹底进行推拉。",
+                "Hover to highlight a face, then click inside it. No preselection needed.",
+                "悬停查看面轮廓，单击面内开始推拉。无需预选对象。",
             ),
             (Tool::Extrude, _) => (
                 "Click a loose face to push or pull.",
                 "单击要推拉的独立面。",
             ),
+            (Tool::Erase, _) if self.is_native() => (
+                "Sweep edges or guides separately and confirm. Shift hides, Ctrl softens, Ctrl+Shift restores.",
+                "分开划过边和辅助对象，松开后确认。Shift 隐藏，Ctrl 柔化，Ctrl+Shift 恢复。",
+            ),
             (Tool::Erase, _) => (
                 "Click or drag to erase. Shift hides, Ctrl softens, Ctrl+Shift restores edges.",
                 "单击或拖动擦除。Shift 隐藏，Ctrl 柔化，Ctrl+Shift 恢复边线。",
+            ),
+            (Tool::Bevel, _) if self.is_native() && self.bevel.vertex_mode() => (
+                "Pick a corner, move and click or type a distance. 4s sets segments, 0.5p sets profile.",
+                "点选顶点，移动后单击或输入距离。4s 设置分段，0.5p 设置轮廓。",
+            ),
+            (Tool::Bevel, _) if self.is_native() => (
+                "Pick an edge, move and click or type a size. Ctrl cycles measures. 1s makes a chamfer.",
+                "点选棱边，移动后单击或输入尺寸。Ctrl 切换尺寸方式，1s 为平面倒角。",
             ),
             (Tool::Bevel, _) if self.bevel.vertex_mode() => (
                 "Bevel & Fillet · Select corners to preview. Press Enter to apply.",
@@ -1857,7 +4175,11 @@ impl Workbench {
                 "Bevel & Fillet · Select edges to preview. Press Enter to apply.",
                 "倒角与圆角 · 选择边线预览，按 Enter 应用。",
             ),
-            (Tool::Paint, _) if self.paint_material.is_some() => (
+            (Tool::Paint, _) if self.paint_edges => (
+                "Edges only · Click to paint or Alt-click to sample. Choose Default to reset.",
+                "仅边线 · 单击涂装，Alt 单击取样，选默认材质可还原。",
+            ),
+            (Tool::Paint, _) if self.paint_material.is_some() || self.paint_default => (
                 "Click to paint. Hold Alt and click to sample a material.",
                 "单击涂刷。按住 Alt 单击可吸取材质。",
             ),
@@ -1868,6 +4190,10 @@ impl Workbench {
             (Tool::Orbit, _) => (
                 "Left-drag to orbit, Shift+left-drag to pan, scroll to zoom.",
                 "左键拖动环绕，Shift+左键拖动平移，滚轮缩放。",
+            ),
+            (Tool::Zoom, _) if self.is_native() => (
+                "Drag to zoom. In perspective, Shift-drag or type 35mm or 60deg to change the lens.",
+                "上下拖动缩放。透视下按住 Shift 拖动调整镜头，也可输入 35mm 或 60deg。",
             ),
             (Tool::Zoom, _) => (
                 "Drag up to zoom in or down to zoom out.",
@@ -1881,7 +4207,10 @@ impl Workbench {
         };
         let hint = self.t(pair.0, pair.1);
         if let Some(degrees) = self.plane.last_angle {
-            return format!("{degrees:.1}° · {hint}");
+            return format!(
+                "{} · {hint}",
+                self.units.document.length.angle(f64::from(degrees))
+            );
         }
         if let Some(label) = self.plane.label(self.chinese) {
             return format!("{label} · {hint}");
@@ -1906,7 +4235,7 @@ fn separation(a: [f32; 3], b: [f32; 3]) -> f32 {
 #[test]
 fn opening_border_uses_final_plane_and_corner_mode() {
     use crate::viewport::PlaneAnchor;
-    let start = PlaneAnchor { position: [0.; 3], normal: [0.,0.,1.] };
+    let start = PlaneAnchor { position: [0.; 3], normal: [0.,0.,1.], x_hint:None };
     let bound = RectangleBinding { source: None, support: start.normal, inward: Some(Vec3::Y) };
     let other = PlaneAnchor { normal: [1.,0.,0.], ..start };
     assert!(bound.divides(start, [1.,2.,0.], false));

@@ -165,6 +165,7 @@ impl SurfaceGraph<'_> {
                 normal,
                 Some(height),
                 &shared,
+                false,
             )?;
             fan.bases.extend(support.base);
             fan.sector(&walk.rim, k)?;
@@ -275,7 +276,7 @@ impl SurfaceGraph<'_> {
                     base: c.base,
                     neighbors: c.neighbors.clone(),
                     ledge: vec![c.tip],
-                    contact: None,
+                    contacts: Vec::new(),
                     peer_level: if level != 0. && c.tip == tip {
                         level
                     } else {

@@ -96,7 +96,7 @@ fn fractional_rotation_copy_stays_a_profile_and_extrudes_along_its_local_normal(
             &host,
             &sheet,
             json!({"op":"rotate","ids":[uid],"copy":true,
-            "angle_deg":angle,"axis":[sign,0.,0.],"center":[0.,0.,0.]}),
+            "angle_deg":angle,"axis":[sign,0.,0.],"center":[0.,-3.,0.]}),
         )
         .unwrap();
         let moved = rotated.selection[0].clone();
@@ -122,8 +122,8 @@ fn fractional_rotation_copy_stays_a_profile_and_extrudes_along_its_local_normal(
         check_edges(
             &final_state,
             &[
-                [0., -1.25 * s, 1.25 * c],
-                [3., 2. * c - 1.25 * s, 2. * s + 1.25 * c],
+                [0., -3. + 3. * c - 1.25 * s, 3. * s + 1.25 * c],
+                [3., -3. + 5. * c - 1.25 * s, 5. * s + 1.25 * c],
             ],
         );
     }

@@ -5,13 +5,6 @@ const KNEE: f32 = 0.55;
 const STEP_UP: f32 = 0.5;
 
 impl Viewport {
-    pub(crate) fn walkthrough_cube_hit(&self, point: Pos2) -> bool {
-        let rect = self.last_rect;
-        OrientationCube::in_rect(rect).is_some_and(|cube| {
-            cube.hit(self.camera.frame(rect, self.geometry.bounds), point).is_some()
-        })
-    }
-
     pub(crate) fn walkthrough_pick(&self, screen: Pos2) -> Option<Vec3> {
         let rect = self.last_rect;
         let frame = self.camera.frame(rect, self.geometry.bounds);

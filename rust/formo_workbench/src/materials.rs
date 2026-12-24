@@ -61,8 +61,39 @@ impl From<&Material> for MaterialFields {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+use formo_core::model::textures::Tile;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_tile(bytes: &[u8]) -> Result<std::sync::Arc<Tile>, String> {
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err("Use a PNG or JPEG up to 16 MiB.".into());
+    }
+    let format = image::guess_format(bytes).map_err(|e| e.to_string())?;
+    if !matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg) {
+        return Err("Choose PNG or JPEG.".into());
+    }
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+    let mut limits = image::Limits::default();
+    let side = formo_core::model::textures::MAX_SIDE;
+    limits.max_image_width = Some(side);
+    limits.max_image_height = Some(side);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
+    let (w, h) = image.dimensions();
+    Tile::from_pixels([w, h], [1., h as f64 / w as f64], image.into_raw())
+        .map(std::sync::Arc::new)
+        .map_err(|e| e.message)
+}
+
 #[derive(Default)]
 struct MaterialDialog {
+    #[cfg(not(target_arch = "wasm32"))]
+    tile: Option<std::sync::Arc<Tile>>,
+    metres: [f64; 2],
+    preview: Option<TextureHandle>,
+    confirm_remove: bool,
     #[cfg(not(target_arch = "wasm32"))]
     base: Option<String>,
     ticket: u64,
@@ -100,8 +131,8 @@ impl MaterialDialog {
         } else {
             fields.name.trim()
         };
-        if fields.opacity != 100 || fields.texture.is_some() || self.library {
-            return Err("独立版目前只能编辑不透明纯色材质。".into());
+        if fields.opacity != 100 || self.library {
+            return Err("请选择文档内的材质。".into());
         }
         if let Some(choice) = &self.choice {
             if choice.library.is_some() || fields.name != choice.base.name {
@@ -118,6 +149,26 @@ impl MaterialDialog {
                 name: name.to_owned(),
                 rgb: fields.color,
             });
+        }
+        let original = self.choice.as_ref().and_then(|c| c.base.texture.as_deref());
+        if let Some(id) = fields.texture.as_deref() {
+            if let Some(tile) = self.tile.as_ref().filter(|t| t.id == id) {
+                if Some(id) != original || self.metres != tile.metres {
+                    use base64::Engine;
+                    request.steps.push(Step::SetMaterialTexture {
+                        name: name.into(),
+                        image: Some(formo_api::TextureImage {
+                            pixels: tile.pixels,
+                            metres: self.metres,
+                            rgba: base64::engine::general_purpose::STANDARD.encode(&tile.rgba),
+                        }),
+                    });
+                }
+            } else if Some(id) != original {
+                return Err("请选择本地 PNG 或 JPEG 图片。".into());
+            }
+        } else if original.is_some() {
+            return Err("请单独确认移除贴图。".into());
         }
         if !selected.is_empty() {
             let targets = selected
@@ -136,6 +187,12 @@ impl MaterialDialog {
     }
 
     fn select(&mut self, choice: Option<MaterialChoice>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.tile = None;
+        }
+        self.preview = None;
+        self.confirm_remove = false;
         self.fields = choice
             .as_ref()
             .map(|choice| MaterialFields::from(&choice.base));
@@ -147,6 +204,8 @@ impl MaterialDialog {
 enum ResultEvent {
     Catalog(String, Result<MaterialCatalog, String>),
     Image(String, String, Result<Vec<u8>, String>),
+    #[cfg(not(target_arch = "wasm32"))]
+    NativeImage(u64, Result<Option<std::sync::Arc<Tile>>, String>),
     Upload(u64, Result<Option<UploadedTexture>, String>),
 }
 
@@ -177,6 +236,19 @@ impl Default for Materials {
 impl Workbench {
     pub(super) fn materials_modal(&self) -> bool {
         self.material_library.dialog.is_some()
+    }
+
+    pub(super) fn retain_material_images(&mut self) {
+        if self.is_native() {
+            let active = self
+                .materials
+                .iter()
+                .filter_map(|m| m.texture.as_deref())
+                .collect::<HashSet<_>>();
+            self.material_library
+                .textures
+                .retain(|k, _| active.contains(k.as_str()));
+        }
     }
 
     pub(super) fn reset_materials(&mut self) {
@@ -250,6 +322,15 @@ impl Workbench {
         if let Some(texture) = self.material_library.textures.get(id) {
             return texture.clone();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(projects) = self.native.as_ref() {
+            let tile = projects.material_image(self.session.as_ref()?, id)?;
+            let image = tile_handle(ctx, &tile);
+            self.material_library
+                .textures
+                .insert(id.into(), Some(image.clone()));
+            return Some(image);
+        }
         let url = self.session_url(&format!("material-texture?id={}", urlencoding::encode(id)))?;
         let session = self.session.clone()?;
         if self.material_library.pending_images.len() >= 12
@@ -295,6 +376,30 @@ impl Workbench {
                         });
                     self.material_library.textures.insert(id, image);
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                ResultEvent::NativeImage(ticket, result) => {
+                    if let Some(d) = self
+                        .material_library
+                        .dialog
+                        .as_mut()
+                        .filter(|d| d.ticket == ticket && d.uploading)
+                    {
+                        d.uploading = false;
+                        match result {
+                            Ok(Some(tile)) => {
+                                if let Some(fields) = &mut d.fields {
+                                    fields.texture = Some(tile.id.clone());
+                                    d.metres = tile.metres;
+                                    d.preview = Some(tile_handle(ctx, &tile));
+                                    d.tile = Some(tile);
+                                    d.error = None;
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(error) => d.error = Some(error),
+                        }
+                    }
+                }
                 ResultEvent::Upload(ticket, result) => {
                     if let Some(dialog) = self
                         .material_library
@@ -320,6 +425,17 @@ impl Workbench {
     }
 
     fn choose_material_image(&self, ctx: &Context, ticket: u64) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            let tx = self.material_library.events.0.clone();
+            let ctx = ctx.clone();
+            api::pick_bytes("Texture image", &["png", "jpg", "jpeg"], move |picked| {
+                let result = picked.and_then(|f| f.map(|f| load_tile(&f.bytes)).transpose());
+                let _ = tx.send(ResultEvent::NativeImage(ticket, result));
+                ctx.request_repaint();
+            });
+            return;
+        }
         let Some(url) = self.session_url("material-texture") else {
             return;
         };
@@ -350,10 +466,92 @@ impl Workbench {
         });
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(super) fn test_material_image(&mut self, ctx: &Context, name: &str, metres: [f64; 2]) {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[255, 0, 0, 255, 0, 0, 255, 255])
+            .unwrap();
+        self.open_materials(ctx);
+        let d = self.material_library.dialog.as_mut().unwrap();
+        d.new_solid();
+        d.fields.as_mut().unwrap().name = name.into();
+        d.uploading = true;
+        self.material_library
+            .events
+            .0
+            .send(ResultEvent::NativeImage(
+                d.ticket,
+                load_tile(&bytes).map(Some),
+            ))
+            .unwrap();
+        self.poll_materials(ctx);
+        let mut d = self.material_library.dialog.take().unwrap();
+        assert!(d.preview.is_some());
+        d.metres = metres;
+        self.submit_material(ctx, d);
+        assert!(
+            self.material_library.dialog.is_none(),
+            "{:?}",
+            self.material_library
+                .dialog
+                .as_ref()
+                .and_then(|d| d.error.as_ref())
+        );
+    }
+
     pub(super) fn material_dialog(&mut self, ctx: &Context) {
         let Some(mut dialog) = self.material_library.dialog.take() else {
             return;
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && dialog.confirm_remove {
+            if let Some(name) = dialog.choice.as_ref().map(|c| c.base.name.clone()) {
+                let (mut remove, mut cancel) = (false, false);
+                let modal = chrome::modal(ctx, "remove-material-texture", |ui| {
+                    ui.set_width(chrome::dialog_width(ctx, 380.));
+                    chrome::dialog_title(ui, self.t("Remove texture?", "确认移除贴图？"));
+                    ui.label(name.clone());
+                    ui.label(self.t(
+                        "This restores solid color everywhere this material is used.",
+                        "使用该材质的所有面将恢复为纯色。",
+                    ));
+                    chrome::dialog_actions(ui, |ui| {
+                        remove = ui
+                            .add(chrome::dialog_primary(self.t("Remove Texture", "移除贴图")))
+                            .clicked();
+                        cancel = ui
+                            .add(chrome::dialog_secondary(self.t("Cancel", "取消")))
+                            .clicked();
+                    });
+                });
+                if remove
+                    && let (Some(session), Some(base)) = (self.session.clone(), dialog.base.clone())
+                {
+                    self.native_snapshot(
+                        ctx,
+                        crate::native::Job::ConfirmedTextureRemoval {
+                            session,
+                            base,
+                            name,
+                        },
+                        api::Update::Edited {
+                            select_result: false,
+                            line: false,
+                        },
+                    );
+                    return;
+                }
+                dialog.confirm_remove = !(cancel || modal.should_close());
+                self.material_library.dialog = Some(dialog);
+                return;
+            }
+        }
         let escape = ctx.input(|input| input.key_pressed(Key::Escape));
         let mut close = false;
         let mut apply = false;
@@ -418,11 +616,19 @@ impl Workbench {
                 .is_some_and(|(choice, fields)| {
                     fields != &MaterialFields::from(&choice.base) || choice.library.is_some()
                 });
+            #[cfg(not(target_arch = "wasm32"))]
+            let changed = changed
+                || dialog
+                    .tile
+                    .as_ref()
+                    .is_some_and(|t| dialog.metres != t.metres);
             let creating = self.is_native() && dialog.choice.is_none();
             let apply_to_selection = !self.selected.is_empty();
             chrome::dialog_footer(ui, |ui| {
-                let label = if self.is_native() && changed && apply_to_selection {
-                    self.t("Recolor and Apply", "全局改色并涂装")
+                let label = if self.is_native() && self.local_selection() {
+                    self.t("Paint selected fronts", "涂装所选面正面")
+                } else if self.is_native() && changed && apply_to_selection {
+                    self.t("Update and Apply", "更新材质并涂装")
                 } else if apply_to_selection {
                     self.t("Apply to Selection", "应用到选区")
                 } else {
@@ -483,8 +689,67 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn native_material_request(
+        &self,
+        dialog: &MaterialDialog,
+    ) -> Result<formo_api::Request, String> {
+        if !self.local_selection() {
+            return dialog.native_request(&self.selected);
+        }
+        let message = self.t(
+            "Select faces, or clear the selection to save the material.",
+            "请选择面，或清空选区后保存材质。",
+        );
+        let selection = self
+            .part_selection
+            .as_ref()
+            .filter(|p| {
+                p.matches(&self.selected) && p.parts().all(|p| !p.whole && !p.faces.is_empty())
+            })
+            .ok_or(message)?;
+        let mut req = dialog.native_request(&[])?;
+        let fields = dialog.fields.as_ref().ok_or(message)?;
+        let name = if dialog.choice.is_some() {
+            fields.name.as_str()
+        } else {
+            fields.name.trim()
+        };
+        for part in selection.parts() {
+            let owner = self
+                .objects
+                .iter()
+                .find(|o| o.id == part.id && o.editable)
+                .ok_or(message)?;
+            let mut faces = Vec::new();
+            for &face in &part.faces {
+                let mut row = self.viewport.painted_face(&part.id, face).ok_or(message)?;
+                if paint_side(&mut row, owner.material.as_ref(), false, name) {
+                    faces.push(row)
+                }
+            }
+            if !faces.is_empty() {
+                req.steps.push(formo_api::Step::EditTopology {
+                    target: formo_api::Target::Id {
+                        id: part.id.clone(),
+                    },
+                    scope: None,
+                    expected: None,
+                    edit: formo_api::TopologyEdit::SetAttributes {
+                        attributes: formo_api::MeshAttributes {
+                            edges: vec![],
+                            faces,
+                        },
+                    },
+                });
+            }
+        }
+        Ok(req)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn submit_material(&mut self, ctx: &Context, mut dialog: MaterialDialog) {
-        match dialog.native_request(&self.selected) {
+        match self.native_material_request(&dialog) {
+            Ok(request) if request.steps.is_empty() => {}
             Ok(request) => self.submit_native(
                 ctx,
                 request,
@@ -734,9 +999,7 @@ impl Workbench {
                     self.chinese,
                 );
                 ui.end_row();
-                if self.is_native() {
-                    return;
-                }
+                if !self.is_native(){
                 ui.label(self.t("Opacity", "不透明度"));
                 ui.add(
                     egui::DragValue::new(&mut fields.opacity)
@@ -744,10 +1007,23 @@ impl Workbench {
                         .suffix("%"),
                 );
                 ui.end_row();
+                }
                 ui.label(self.t("Texture", "贴图"));
                 ui.horizontal(|ui| {
                     if let Some(texture) = &fields.texture {
-                        let image = self.material_image(ui.ctx(), texture);
+                        let image = dialog
+                            .preview
+                            .clone()
+                            .or_else(|| self.material_image(ui.ctx(), texture));
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if self.is_native()
+                            && dialog.tile.is_none()
+                            && let (Some(projects), Some(session)) = (&self.native, &self.session)
+                            && let Some(tile) = projects.material_image(session, texture)
+                        {
+                            dialog.metres = tile.metres;
+                            dialog.tile = Some(tile);
+                        }
                         let (rect, _) =
                             ui.allocate_exact_size(Vec2::splat(47.0), egui::Sense::hover());
                         let [r, g, b] = fields.color;
@@ -763,6 +1039,24 @@ impl Workbench {
                 });
                 ui.end_row();
                 if fields.texture.is_some() {
+                    if self.is_native() {
+                        for (i, label) in [
+                            self.t("Tile width", "铺贴宽度"),
+                            self.t("Tile height", "铺贴高度"),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            ui.label(label);
+                            ui.add(
+                                egui::DragValue::new(&mut dialog.metres[i])
+                                    .range(0.0001..=1e5)
+                                    .speed(0.01)
+                                    .suffix(" m"),
+                            );
+                            ui.end_row();
+                        }
+                    }
                     ui.label("");
                     if ui
                         .add_enabled(
@@ -771,7 +1065,24 @@ impl Workbench {
                         )
                         .clicked()
                     {
-                        fields.texture = None;
+                        if self.is_native()
+                            && dialog.choice.as_ref().is_some_and(|c| {
+                                c.base.texture.is_some() && c.base.texture == fields.texture
+                            })
+                        {
+                            dialog.confirm_remove = true;
+                        } else {
+                            fields.texture = dialog
+                                .choice
+                                .as_ref()
+                                .filter(|_| self.is_native())
+                                .and_then(|c| c.base.texture.clone());
+                            dialog.preview = None;
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                dialog.tile = None;
+                            }
+                        }
                     }
                     ui.end_row();
                 }
@@ -779,8 +1090,8 @@ impl Workbench {
         if self.is_native() && dialog.choice.is_some() {
             ui.label(
                 RichText::new(self.t(
-                    "Changing this color updates all uses in the model.",
-                    "改色会更新整个工程中使用此材质的对象。",
+                    "Changes update all uses of this material.",
+                    "修改会更新整个工程中使用此材质的对象。",
                 ))
                 .color(MUTED),
             );
@@ -793,6 +1104,38 @@ impl Workbench {
             ui.spinner();
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn paint_side(
+    row: &mut formo_api::FaceAttributes,
+    owner: Option<&String>,
+    back: bool,
+    paint: &str,
+) -> bool {
+    let [front, rear] = row.paints(owner);
+    if (if back { rear } else { front }).map(String::as_str) == Some(paint) {
+        return false;
+    }
+    if back {
+        row.back_texture = None;
+        row.back_material = Some(paint.into())
+    } else {
+        row.back_material = rear.cloned();
+        row.texture = None;
+        row.material = Some(paint.into());
+    }
+    row.double_sided = false;
+    true
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn tile_handle(ctx: &Context, tile: &Tile) -> TextureHandle {
+    ctx.load_texture(
+        format!("material-{}", tile.id),
+        egui::ColorImage::from_rgba_unmultiplied(tile.pixels.map(|v| v as usize), &tile.rgba),
+        egui::TextureOptions::LINEAR,
+    )
 }
 
 fn material_divider(ui: &mut Ui, height: f32) {
@@ -890,6 +1233,25 @@ mod tests {
         }
         dialog.fields.as_mut().unwrap().color = color;
         dialog
+    }
+
+    #[test]
+    fn native_image_jpeg_round_trip_and_invalid_bytes() {
+        let mut bytes = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90)
+            .encode(
+                &[180, 20, 0, 180, 20, 0],
+                2,
+                1,
+                image::ExtendedColorType::Rgb8,
+            )
+            .unwrap();
+        let t = load_tile(&bytes).unwrap();
+        assert_eq!(t.pixels, [2, 1]);
+        assert_eq!(t.metres, [1., 0.5]);
+        assert!(!t.alpha && t.rgba[0] > 150);
+        assert!(load_tile(&[0, 1, 2, 3]).is_err());
+        assert!(load_tile(&bytes[..10]).is_err());
     }
 
     #[test]

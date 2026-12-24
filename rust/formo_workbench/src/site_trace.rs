@@ -135,7 +135,7 @@ impl Workbench {
                 self.error = None;
             }
             true
-        } else if key(egui::Key::Enter) {
+        } else if self.value_text.is_empty() && key(egui::Key::Enter) {
             self.finish_trace(ctx, false);
             true
         } else {
@@ -242,7 +242,7 @@ impl Workbench {
             trace.hover = Some(point);
             if response.clicked || drop {
                 trace.grab = None;
-                self.edit(ui.ctx(), json!({"op":"site_path_move", "path":path, "node":node, "xy":[point.x,point.y]}));
+                self.edit(ui.ctx(), json!({"op":"site_path_move", "id":self.site.snapshot.path_ids.get(path), "path":path, "node":node, "xy":[point.x,point.y]}));
             }
             return;
         }

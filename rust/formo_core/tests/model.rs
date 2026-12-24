@@ -2330,6 +2330,659 @@ fn empty_workbench_saves_gain_and_lose_their_first_object_in_one_edit() {
     assert_eq!(doc.export_fm(), painted);
 }
 
+fn junction_line(doc: &mut Document, points: Value) -> Reply {
+    doc.execute_gesture(
+        serde_json::from_value(json!({"version":1,"action":"apply",
+        "base":doc.status().revision,"unit":"m","steps":[{"op":"linework","points":points}]}))
+        .unwrap(),
+    )
+}
+
+#[test]
+fn arc_across_tilted_panels_preserves_lineage_and_finishes() {
+    for reverse in [false, true] {
+        let mut doc = Document::default();
+        let mut edges = [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [3, 7],
+            [7, 6],
+            [6, 5],
+            [5, 4],
+            [4, 0],
+            [1, 5],
+            [2, 6],
+        ];
+        let mut faces = [[[0, 1, 5, 4]], [[1, 2, 6, 5]], [[2, 3, 7, 6]]];
+        if reverse {
+            edges.reverse();
+            faces.reverse();
+        }
+        let made = run(
+            &mut doc,
+            "apply",
+            json!([
+                {"op":"define_layer","name":"Panel"},
+                {"op":"define_material","name":"A","rgb":[24,12,99]},
+                {"op":"define_material","name":"B","rgb":[92,44,12]},
+                {"op":"build_mesh","mesh":{
+                    "points":[[0,0,0],[750,0,0],[1500,0,0],[2000,0,0],[0,2000,2000],[750,2000,2000],[1500,2000,2000],[2000,2000,2000]],
+                    "edges":edges,"faces":faces},
+                 "attributes":{"faces":[{"face":1,"layer":"Panel","material":"A","back_material":"B"}]}}
+            ]),
+        );
+        assert!(made.ok, "{:?}", made.error);
+        let t = json!({"id":made.events[0].changes.created[0]});
+        let read = json!({"op":"read_meshes","targets":[t],"with_attributes":true});
+        let q = run(&mut doc, "query", json!([read]));
+        let h = json!(q.results)[0]["instances"][0]["handle"].clone();
+        let bound = run(
+            &mut doc,
+            "apply",
+            json!([{"op":"add_dimension","target":t,"binding":{"kind":"vertices","expected":h,"vertices":[1,5]},"offset":[150,0,0]}]),
+        );
+        assert!(bound.ok, "{:?}", bound.error);
+        let mut points = [[0., 0.75, 0.75], [1., 1., 1.], [2., 0.75, 0.75]];
+        if reverse {
+            points.reverse();
+        }
+        let draw = |doc: &mut Document, p: Value| {
+            doc.execute_gesture(
+                serde_json::from_value(
+                    json!({"version":1,"base":doc.status().revision,"unit":"m","action":"apply",
+            "steps":[{"op":"get","target":t},{"op":"draw_curve","points":p}]}),
+                )
+                .unwrap(),
+            )
+        };
+        let before = doc.export_fm();
+        for state in [json!({"locked":true}), json!({"visible":false})] {
+            let mut step = json!({"op":"set_layer_state","name":"Panel"});
+            step.as_object_mut()
+                .unwrap()
+                .extend(state.as_object().unwrap().clone());
+            assert!(run(&mut doc, "apply", json!([step])).ok);
+            let locked = doc.export_fm();
+            let failed = draw(&mut doc, json!(points));
+            assert!(!failed.ok && failed.events.is_empty());
+            assert_eq!(doc.export_fm(), locked);
+            assert!(run(&mut doc, "undo", json!([])).ok);
+        }
+        let back = draw(&mut doc, json!([[0, 0.5, 0.5], [1, 1, 1], [0, 1.5, 1.5]]));
+        assert!(!back.ok && back.events.is_empty());
+        assert_eq!(doc.export_fm(), before);
+        let split = draw(&mut doc, json!(points));
+        assert!(split.ok, "{:?}", split.error);
+        assert_eq!(split.events.len(), 1);
+        let after = doc.export_fm();
+        let [e, f] = if reverse { [0, 1] } else { [8, 9] };
+        let refs = json!({"op":"resolve_elements","target":t,"from":h,"elements":[
+            {"kind":"edge","index":e},{"kind":"edge","index":f},{"kind":"face","index":0},{"kind":"face","index":1},{"kind":"face","index":2}]});
+        let verify = |doc: &mut Document| {
+            let r = run(doc, "query", json!([refs, read]));
+            assert!(r.ok, "{:?}", r.error);
+            let data = json!(r.results);
+            let rows = data[0]["matches"].as_array().unwrap();
+            assert_eq!(rows.len(), 5);
+            for row in rows {
+                assert_eq!(row["state"], "ambiguous");
+                assert_eq!(row["targets"].as_array().unwrap().len(), 2);
+            }
+            let mesh = &data[1]["definitions"][0];
+            assert_eq!(mesh["faces"].as_array().unwrap().len(), 6);
+            assert_eq!(mesh["edges"].as_array().unwrap().len(), 18);
+            let paint = data[1]["attributes"][0]["faces"].as_array().unwrap();
+            assert_eq!(paint.len(), 2);
+            assert!(paint.iter().all(|p| p["material"] == "A"
+                && p["back_material"] == "B"
+                && p["layer"] == "Panel"
+                && rows[3]["targets"].as_array().unwrap().contains(&p["face"])));
+        };
+        verify(&mut doc);
+        assert!(run(&mut doc, "undo", json!([])).ok);
+        assert_eq!(doc.export_fm(), before);
+        assert!(run(&mut doc, "redo", json!([])).ok);
+        assert_eq!(doc.export_fm(), after);
+        let mut opened = Document::from_fm(&after).unwrap();
+        verify(&mut opened);
+    }
+}
+
+#[test]
+fn arc_across_a_vertex_needs_a_complete_planar_fan() {
+    for (gap, rise) in [(false, 0), (false, 500), (true, 0)] {
+        let mut doc = Document::default();
+        let mut faces = vec![[[0, 1, 4, 3]], [[4, 5, 8, 7]]];
+        if !gap {
+            faces.extend([[[1, 2, 5, 4]], [[3, 4, 7, 6]]]);
+        }
+        let made = run(
+            &mut doc,
+            "apply",
+            json!([{"op":"build_mesh","mesh":{
+            "points":[[0,0,0],[1000,0,0],[2000,0,rise],[0,1000,0],[1000,1000,0],[2000,1000,rise],[0,2000,0],[1000,2000,0],[2000,2000,rise]],
+            "edges":[[0,1],[1,2],[3,4],[4,5],[6,7],[7,8],[0,3],[3,6],[1,4],[4,7],[2,5],[5,8]],
+            "faces":faces}}]),
+        );
+        assert!(made.ok, "{:?}", made.error);
+        let t = json!({"id":made.events[0].changes.created[0]});
+        let before = doc.export_fm();
+        let split=doc.execute_gesture(serde_json::from_value(json!({"version":1,"base":doc.status().revision,"unit":"mm","action":"apply",
+            "steps":[{"op":"get","target":t},{"op":"draw_curve","points":[[0,250,0],[1000,1000,0],[2000,1500,rise]]}]})).unwrap());
+        if gap || rise != 0 {
+            assert!(!split.ok && split.events.is_empty());
+            assert_eq!(doc.export_fm(), before);
+        } else {
+            assert!(split.ok, "{:?}", split.error);
+            assert_eq!(split.events.len(), 1);
+            let mut reopened = Document::from_fm(&doc.export_fm()).unwrap();
+            let r = run(
+                &mut reopened,
+                "query",
+                json!([{"op":"read_meshes","targets":[t]}]),
+            );
+            assert!(r.ok, "{:?}", r.error);
+            let d = &json!(r.results)[0]["definitions"][0];
+            assert_eq!(d["faces"].as_array().unwrap().len(), 6);
+            assert_eq!(d["points"].as_array().unwrap().len(), 11);
+        }
+    }
+}
+
+#[test]
+fn arc_terrace_handle_lineage_and_protected_ledge() {
+    for flipped in [false, true] {
+        let mut doc = Document::default();
+        let made = run(
+            &mut doc,
+            "apply",
+            json!([{"op":"rectangle","size":[2000,2000]}]),
+        );
+        let t = json!({"id":made.events[0].changes.created[0]});
+        let mut points = [[1., 0., 0.], [1.5, 0.125, 0.], [2., 1., 0.]];
+        if flipped {
+            points.reverse();
+        }
+        let split = doc.execute_gesture(
+            serde_json::from_value(
+                json!({"version":1,"base":doc.status().revision,"unit":"m","action":"apply",
+            "steps":[{"op":"get","target":t},{"op":"draw_curve","points":points}]}),
+            )
+            .unwrap(),
+        );
+        assert!(split.ok, "{:?}", split.error);
+        let read = json!({"op":"read_meshes","targets":[t]});
+        let inspect = |doc: &mut Document| {
+            let r = run(doc, "query", json!([read]));
+            assert!(r.ok, "{:?}", r.error);
+            json!(r.results)[0].clone()
+        };
+        let pull = |h: &Value, face: usize, by: i32| json!({"op":"edit_topology","target":t,"expected":h,"edit":{"kind":"pull_face","face":face,"distance":by}});
+        for (face, height) in [(0, 400), (1, 250)] {
+            let q = inspect(&mut doc);
+            let h = &q["instances"][0]["handle"];
+            let result = run(&mut doc, "apply", json!([pull(h, face, height)]));
+            assert!(result.ok, "{:?}", result.error);
+            assert_eq!(result.events.len(), 1);
+        }
+        let q = inspect(&mut doc);
+        let h = &q["instances"][0]["handle"];
+        let definition = &q["definitions"][0];
+        let locate = |z: f64| {
+            definition["edges"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+                .find(|(_, e)| {
+                    let [a, b] =
+                        [0, 1].map(|j| &definition["points"][e[j].as_u64().unwrap() as usize]);
+                    (a[2].as_f64().unwrap() * 1000. - z).abs() < 0.001
+                        && b[2] == a[2]
+                        && a[0] != b[0]
+                        && a[1] != b[1]
+                })
+                .unwrap()
+                .0
+        };
+        let moving = locate(400.);
+        let fixed = locate(250.);
+        let base = locate(0.);
+        let source = &definition["edges"][moving];
+        let bind = json!({"op":"add_dimension","target":t,"binding":{"kind":"vertices","expected":h,"vertices":source},"offset":[0,0,150]});
+        let bound = run(&mut doc, "apply", json!([bind]));
+        assert!(bound.ok, "{:?}", bound.error);
+        let locked = doc.export_fm();
+        let reach = pull(h, 2, -150);
+        let rejected = run(&mut doc, "apply", json!([reach]));
+        assert!(
+            !rejected.ok && rejected.events.is_empty(),
+            "must not detach a dimension"
+        );
+        assert_eq!(doc.export_fm(), locked);
+        assert!(run(&mut doc, "undo", json!([])).ok);
+        let prior = doc.export_fm();
+        let ok = run(&mut doc, "apply", json!([reach]));
+        assert!(ok.ok, "{:?}", ok.error);
+        assert_eq!(ok.events.len(), 1);
+        let merged = doc.export_fm();
+        let stale = run(&mut doc, "apply", json!([reach]));
+        assert!(!stale.ok && stale.events.is_empty());
+        assert_eq!(doc.export_fm(), merged);
+        let refs = json!({"op":"resolve_elements","target":t,"from":h,"elements":[
+            {"kind":"edge","index":moving},{"kind":"edge","index":fixed},{"kind":"edge","index":base}]});
+        let verify = |doc: &mut Document| {
+            let r = run(doc, "query", json!([refs]));
+            assert!(r.ok, "{:?}", r.error);
+            let data = json!(r.results);
+            let matches = &data[0]["matches"];
+            for i in 0..3 {
+                assert_eq!(matches[i]["state"], "unique");
+            }
+            assert_eq!(matches[0]["targets"], matches[1]["targets"]);
+            assert_eq!(matches[2]["targets"], json!([base]));
+        };
+        verify(&mut doc);
+        assert!(run(&mut doc, "undo", json!([])).ok);
+        assert_eq!(doc.export_fm(), prior);
+        assert!(run(&mut doc, "redo", json!([])).ok);
+        assert_eq!(doc.export_fm(), merged);
+        let mut opened = Document::from_fm(&merged).unwrap();
+        verify(&mut opened);
+    }
+}
+
+#[test]
+fn arc_junction_split_lineage_and_anchored_tail_after_reopen() {
+    for crossing in [false, true] {
+        let mut doc = Document::default();
+        let made = run(
+            &mut doc,
+            "apply",
+            json!([{"op":"draw_curve","points":[[0,0,0],[1000,1000,0],[2000,0,0],[3000,1000,0]]}]),
+        );
+        assert!(made.ok, "{:?}", made.error);
+        let id = &made.events[0].changes.created[0];
+        let t = json!({"id":id});
+        let read = json!({"op":"read_meshes","targets":[t]});
+        let q = run(&mut doc, "query", json!([read]));
+        let handle = &json!(q.results)[0]["instances"][0]["handle"];
+        let bound = run(
+            &mut doc,
+            "apply",
+            json!([{"op":"add_dimension","target":t,
+            "binding":{"kind":"vertices","expected":handle,"vertices":[2,3]},"offset":[0,0,250]}]),
+        );
+        assert!(bound.ok, "{:?}", bound.error);
+        let before = doc.export_fm();
+        let line = if crossing {
+            json!([[-0.25, 0.5, 0.], [2., 0.5, 0.]])
+        } else {
+            json!([[0.25, 0.25, 0.], [0.25, 0.25, 1.]])
+        };
+        let r = junction_line(&mut doc, line);
+        assert!(r.ok, "{:?}", r.error);
+        assert_eq!(r.events.len(), 1);
+        let query = json!([read,{"op":"resolve_elements","target":t,"from":handle,"elements":[
+            {"kind":"edge","index":0},{"kind":"edge","index":1},{"kind":"edge","index":2},
+            {"kind":"vertex","index":2},{"kind":"vertex","index":3}]}]);
+        let resolve = run(&mut doc, "query", query.clone());
+        assert!(resolve.ok, "{:?}", resolve.error);
+        let data = json!(resolve.results);
+        let matches = &data[1]["matches"];
+        assert_eq!(matches[0]["state"], "ambiguous");
+        assert_eq!(matches[0]["targets"], json!([0, 1]));
+        assert_eq!(
+            matches[1]["targets"],
+            if crossing { json!([2, 3]) } else { json!([2]) }
+        );
+        let tail = if crossing { 4 } else { 3 };
+        assert_eq!(matches[2]["targets"], json!([tail]));
+        for v in 2..=3 {
+            let m = &matches[v + 1];
+            assert_eq!(m["state"], "unique");
+            let dest = m["targets"][0].as_u64().unwrap() as usize;
+            assert_eq!(
+                data[0]["definitions"][0]["points"][dest],
+                json!(q.results)[0]["definitions"][0]["points"][v]
+            );
+        }
+        let bytes = doc.export_fm();
+        let saved: Value = serde_json::from_slice(&bytes).unwrap();
+        let dimension = &saved["scene"]["dimensions"][0];
+        assert_eq!(dimension["a"], json!([2., 0., 0.]));
+        assert_eq!(dimension["b"], json!([3., 1., 0.]));
+        let mut reopened = Document::from_fm(&bytes).unwrap();
+        assert_eq!(reopened.export_fm(), bytes);
+        assert_eq!(run(&mut reopened, "query", query).results, resolve.results);
+        assert!(run(&mut doc, "undo", json!([])).ok);
+        assert_eq!(doc.export_fm(), before);
+        assert!(run(&mut doc, "redo", json!([])).ok);
+        assert_eq!(doc.export_fm(), bytes);
+    }
+}
+
+#[test]
+fn arc_junction_gaps_overlap_lock_and_rounded_near_miss() {
+    for case in 0..5 {
+        let mut doc = Document::default();
+        let recipe = json!([{"op":"define_layer","name":"Arc"},{"op":"activate_layer","name":"Arc"},
+            {"op":"draw_curve","points":[[0,0,0],[1000,1000,0],[2000,0,0]]},
+            {"op":"activate_layer","name":"Layer 0"}]);
+        let mut recipe = recipe;
+        if case != 2 {
+            recipe.as_array_mut().unwrap().pop();
+        }
+        assert!(run(&mut doc, "apply", recipe).ok);
+        if case == 2 {
+            assert!(
+                run(
+                    &mut doc,
+                    "apply",
+                    json!([{"op":"set_layer_state","name":"Arc","locked":true}])
+                )
+                .ok
+            );
+        }
+        let before = doc.export_fm();
+        let p = f32::from_bits(0.5f32.to_bits() + 1) as f64;
+        let line = match case {
+            0 => json!([[0.25, 0.25, 0.], [0.75, 0.75, 0.]]),
+            1 => json!([[0.00003, 0.00003, 0.], [0.00003, 0.00003, 1.]]),
+            2 => json!([[0.5, 0.5, 0.], [0.5, 0.5, 1.]]),
+            3 => json!([[0.5, p, 0.], [0.5, p, 1.]]),
+            _ => json!([[0.5, 0.5, 0.], [0.5, 0.5, 1.]]),
+        };
+        let reply = junction_line(&mut doc, line);
+        if !reply.ok {
+            assert_ne!(case, 4, "{:?}", reply.error);
+            assert!(reply.events.is_empty());
+            assert_eq!(doc.export_fm(), before);
+        } else {
+            assert!(case >= 2, "{case}");
+            let file: Value = serde_json::from_slice(&doc.export_fm()).unwrap();
+            let old: Value = serde_json::from_slice(&before).unwrap();
+            if case != 4 {
+                assert_eq!(file["scene"]["protos"][0], old["scene"]["protos"][0]);
+                assert_eq!(file["scene"]["protos"].as_array().unwrap().len(), 2);
+            }
+        }
+    }
+}
+
+#[test]
+fn arc_contact_bridge_binds_sparse_ids_and_preserves_later_primitives() {
+    for imported in [false, true] {
+        let mut doc = Document::default();
+        let created = run(
+            &mut doc,
+            "apply",
+            json!([
+                {"op":"draw_curve","points":[[0,0,0],[500,500,0],[1000,0,0]]},
+                {"op":"draw_curve","points":[[2000,0,0],[2500,500,0],[3000,0,0]]},
+                {"op":"draw_curve","points":[[4000,0,0],[4500,500,0],[5000,0,0]]},
+                {"op":"cylinder","origin":[7000,0,0],"segments":12,"radius":250,"height":800}
+            ]),
+        );
+        assert!(created.ok, "{:?}", created.error);
+        let ids = &created.events[0].changes.created;
+        if imported {
+            let mut file = workbench_scene(&doc);
+            for (i, id) in [19_u64, 1 << 40, 890_432_432_185].into_iter().enumerate() {
+                for e in file["scene"]["protos"][i]["edges"].as_array_mut().unwrap() {
+                    e["curve"] = json!(id);
+                }
+            }
+            doc = Document::from_fm(&serde_json::to_vec(&file).unwrap()).unwrap();
+        }
+        let before = doc.export_fm();
+        let src: Value = serde_json::from_slice(&before).unwrap();
+        let request = serde_json::from_value(
+            json!({"version":1,"action":"apply","base":doc.status().revision,"unit":"mm","steps":[
+               {"op":"draw_curve","points":[[1000,0,0],[1500,-500,0],[2000,0,0]]}
+            ]}),
+        )
+        .unwrap();
+        let r = doc.execute_gesture(request);
+        assert!(r.ok, "{:?}", r.error);
+        assert_eq!(r.events.len(), 1);
+        assert_eq!(r.events[0].changes.updated, ids[..1]);
+        assert_eq!(r.events[0].changes.removed, ids[1..2]);
+        let joined = doc.export_fm();
+        let out: Value = serde_json::from_slice(&joined).unwrap();
+        assert_eq!(out["igz_format"], 23);
+        assert_eq!(out["base_format"], src["igz_format"]);
+        let rows = &out["scene"]["protos"];
+        let curves = &out["curve_ids"][&ids[0]];
+        assert_eq!(curves.as_array().unwrap().len(), 3);
+        for (old, slot) in [(0, 0), (1, 2)] {
+            assert_eq!(
+                curves[slot],
+                src["scene"]["protos"][old]["edges"][0]["curve"]
+            );
+            for i in [2 * slot, 2 * slot + 1] {
+                assert_eq!(rows[0]["edges"][i]["curve"], curves[slot]);
+            }
+        }
+        for i in [1, 2] {
+            assert_eq!(rows[i], src["scene"]["protos"][i + 1]);
+        }
+        assert_ne!(curves[1], curves[0]);
+        assert_ne!(curves[1], curves[2]);
+        for (op, bytes) in [("undo", &before), ("redo", &joined)] {
+            let reply = run(&mut doc, op, json!([]));
+            assert!(reply.ok, "{:?}", reply.error);
+            assert_eq!(reply.events.len(), 1);
+            assert_eq!(doc.export_fm(), *bytes);
+        }
+        let mut reopened = Document::from_fm(&joined).unwrap();
+        assert_eq!(reopened.export_fm(), joined);
+        let extra = run(
+            &mut reopened,
+            "apply",
+            json!([{"op":"draw_curve","points":[[9000,0,0],[9500,500,0],[10000,0,0]]}]),
+        );
+        assert!(extra.ok, "{:?}", extra.error);
+        let new = reopened.export_fm();
+        let added: Value = serde_json::from_slice(&new).unwrap();
+        assert_eq!(
+            &added["scene"]["protos"].as_array().unwrap()[..3],
+            rows.as_array().unwrap()
+        );
+        assert_eq!(Document::from_fm(&new).unwrap().export_fm(), new);
+        assert!(run(&mut reopened, "undo", json!([])).ok);
+        assert_eq!(reopened.export_fm(), joined);
+        for case in 0..7 {
+            let mut altered = out.clone();
+            match case {
+                0 => altered["curve_ids"][&ids[0]][0] = json!(0),
+                1 => altered["curve_ids"][&ids[0]] = json!([]),
+                2 => altered["curve_ids"][&ids[0]][0] = curves[1].clone(),
+                3 => altered["curve_ids"][&ids[1]] = json!([654]),
+                4 => altered["igz_format"] = json!(1),
+                5 => altered["scene"]["protos"][0]["edges"][1]["curve"] = curves[1].clone(),
+                _ => altered["base_format"] = json!(23),
+            }
+            assert!(
+                Document::from_fm(&serde_json::to_vec(&altered).unwrap()).is_err(),
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn arc_contact_bridge_protects_bindings_and_unrelated_shared_cylinder() {
+    for anchored in [1, 2] {
+        let mut doc = Document::default();
+        let created = run(
+            &mut doc,
+            "apply",
+            json!([
+                {"op":"draw_curve","points":[[0,0,0],[500,500,0],[1000,0,0]]},
+                {"op":"draw_curve","points":[[2000,0,0],[2500,500,0],[3000,0,0]]},
+                {"op":"define_layer","name":"Columns"},
+                {"op":"define_material","name":"Sand","rgb":[180,100,40]},
+                {"op":"cylinder","as":"col","origin":[7000,0,0],"segments":12,"radius":250,"height":800},
+                {"op":"paint","target":{"ref":"col"},"material":"Sand"},
+                {"op":"assign_layer","target":{"ref":"col"},"layer":"Columns"},
+                {"op":"make_component","target":{"ref":"col"}},
+                {"op":"instance","target":{"ref":"col"},"origin":[9000,0,0]}
+            ]),
+        );
+        assert!(created.ok, "{:?}", created.error);
+        let ids = &created.events[0].changes.created;
+        let target = json!({"id":ids[anchored]});
+        let q = run(
+            &mut doc,
+            "query",
+            json!([{"op":"read_meshes","targets":[target]}]),
+        );
+        assert!(q.ok, "{:?}", q.error);
+        let h = &json!(q.results)[0]["instances"][0]["handle"];
+        let bound = run(
+            &mut doc,
+            "apply",
+            json!([{"op":"add_dimension","target":target,
+            "binding":{"kind":"vertices","expected":h,"vertices":[0,1]},"offset":[0,0,250]}]),
+        );
+        assert!(bound.ok, "{:?}", bound.error);
+        let before = doc.export_fm();
+        let cmd = |doc: &mut Document, action: &str| {
+            doc.execute_gesture(
+                serde_json::from_value(json!({"version":1,"action":action,
+                "base":doc.status().revision,"unit":"mm","steps":[
+                    {"op":"draw_curve","points":[[1000,0,0],[1500,-500,0],[2000,0,0]]}
+                ]}))
+                .unwrap(),
+            )
+        };
+        let dry = cmd(&mut doc, "preview");
+        assert!(dry.events.is_empty());
+        assert_eq!(doc.export_fm(), before);
+        let result = cmd(&mut doc, "apply");
+        if anchored == 1 {
+            assert!(!result.ok && result.events.is_empty(), "{result:?}");
+            assert_eq!(result.error.unwrap().code, "object_in_use");
+            assert_eq!(doc.export_fm(), before);
+            continue;
+        }
+        assert!(dry.ok && result.ok, "{:?} {:?}", dry.error, result.error);
+        let after = doc.export_fm();
+        let old = &serde_json::from_slice::<Value>(&before).unwrap()["scene"];
+        let new = &serde_json::from_slice::<Value>(&after).unwrap()["scene"];
+        for field in ["layers", "materials"] {
+            assert_eq!(old[field], new[field]);
+        }
+        // Dropping the second arc shifts the cylinder's file ordinal. Both
+        // proofs must be refreshed for that ordinal on the original path.
+        let mut dimensions = old["dimensions"].clone();
+        for endpoint in ["a", "b"] {
+            let anchor = &mut dimensions[0]["anchors"][endpoint];
+            let current = &new["dimensions"][0]["anchors"][endpoint];
+            assert_eq!(anchor["path"], json!([ids[2]]));
+            assert_eq!(anchor["proto"], 2);
+            assert_ne!(anchor["proof"], current["proof"]);
+            anchor["proto"] = json!(1);
+            anchor["proof"] = current["proof"].clone();
+        }
+        assert_eq!(dimensions, new["dimensions"]);
+        assert_eq!(old["protos"][2], new["protos"][1]);
+        for i in [2, 3] {
+            let mut original = old["groups"][i].clone();
+            original["proto"] = json!(1);
+            assert_eq!(original, new["groups"][i - 1]);
+        }
+        assert_eq!(Document::from_fm(&after).unwrap().export_fm(), after);
+        assert!(run(&mut doc, "undo", json!([])).ok);
+        assert_eq!(doc.export_fm(), before);
+        assert!(run(&mut doc, "redo", json!([])).ok);
+        assert_eq!(doc.export_fm(), after);
+    }
+}
+
+#[test]
+fn workbench_more_curves_preserve_sparse_ids_and_protect_new_numbers() {
+    let round = |d: &mut Document, id: &str, edges: [usize; 2]| {
+        let target = json!({"id":id});
+        let q = run(d, "query", json!([{"op":"read_meshes","targets":[target]}]));
+        assert!(q.ok, "{:?}", q.error);
+        let handle = &json!(q.results)[0]["instances"][0]["handle"];
+        let reply = run(
+            d,
+            "apply",
+            json!([{"op":"edit_topology","target":target,"expected":handle,
+            "edit":{"kind":"round_corner","edges":edges,"distance":200,"segments":6}}]),
+        );
+        assert!(reply.ok, "{:?}", reply.error);
+    };
+    let mut source = Document::default();
+    let made = run(
+        &mut source,
+        "apply",
+        json!([
+            {"op":"cylinder","segments":8,"radius":400,"height":1000},
+            {"op":"rectangle","origin":[2000,0,0],"size":[2000,2000]},
+            {"op":"rectangle","origin":[5000,0,0],"size":[2000,2000]}
+        ]),
+    );
+    let ids = &made.events[0].changes.created;
+    for id in &ids[1..] {
+        round(&mut source, id, [0, 1]);
+        round(&mut source, id, [1, 2]);
+    }
+    let mut input = workbench_scene(&source);
+    let protos = input["scene"]["protos"].as_array_mut().unwrap();
+    for row in protos[0]["edges"].as_array_mut().unwrap().chunks_mut(3) {
+        row[0]["curve"] = json!(2147483906_u64);
+        row[1]["curve"] = json!(999_999_999_999_999_u64);
+    }
+    for row in &mut protos[1]["edges"].as_array_mut().unwrap()[4..10] {
+        row["curve"] = json!(871_234_567_890_u64);
+    }
+    let mut doc = Document::from_fm(&serde_json::to_vec(&input).unwrap()).unwrap();
+    round(&mut doc, &ids[2], [2, 3]);
+    let third = doc.export_fm();
+    round(&mut doc, &ids[1], [2, 3]);
+    let final_bytes = doc.export_fm();
+    let data: Value = serde_json::from_slice(&final_bytes).unwrap();
+    let rows = &data["scene"]["protos"];
+    assert_eq!(rows[0], input["scene"]["protos"][0]);
+    assert_eq!(
+        rows[2],
+        serde_json::from_slice::<Value>(&third).unwrap()["scene"]["protos"][2]
+    );
+    let mut tags = std::collections::HashSet::from([2147483906_u64, 999_999_999_999_999]);
+    for i in [1, 2] {
+        for edge in [4, 10, 16] {
+            let id = &rows[i]["edges"][edge]["curve"];
+            if edge < 16 {
+                assert_eq!(id, &input["scene"]["protos"][i]["edges"][edge]["curve"]);
+            }
+            assert!(tags.insert(id.as_u64().unwrap()));
+        }
+    }
+    let group = json!([{"op":"group_objects","ids":[ids[0],ids[2]],"name":"partial"}]);
+    // The reserved ranges belong to the imported definitions even
+    // before another save. Moving either definition keeps all its IDs.
+    let ok = run(&mut doc, "apply", group.clone());
+    assert!(ok.ok, "{:?}", ok.error);
+    let moved: Value = serde_json::from_slice(&doc.export_fm()).unwrap();
+    assert_eq!(moved["scene"]["protos"][2], rows[2]);
+    assert_eq!(moved["scene"]["protos"][3], rows[1]);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), final_bytes);
+    let mut reopen = Document::from_fm(&final_bytes).unwrap();
+    assert_eq!(reopen.export_fm(), final_bytes);
+    assert!(run(&mut reopen, "apply", group).ok);
+    let after: Value = serde_json::from_slice(&reopen.export_fm()).unwrap();
+    assert_eq!(after["scene"]["protos"][2], rows[2]);
+    assert_eq!(after["scene"]["protos"][3], rows[1]);
+    assert!(run(&mut reopen, "undo", json!([])).ok);
+    assert_eq!(reopen.export_fm(), final_bytes);
+}
+
 #[test]
 fn workbench_removal_keeps_sparse_and_new_cylinder_ids() {
     let mut source = Document::default();

@@ -57,9 +57,9 @@ impl Relevel {
         };
         let mut contacts = vec![None; rim.len()];
         for (s, j) in patch.joins.iter().zip(joins) {
-            if let Some(contact) = s.contact {
-                let ledge = s.ledge.as_slice().try_into().map_err(|_| lost())?;
-                contacts[s.at] = Some(Seam {
+            for (i, &contact) in s.contacts.iter().enumerate() {
+                let ledge = [s.ledge[i], s.ledge[i + 1]];
+                contacts[(s.at + i) % rim.len()] = Some(Seam {
                     contact,
                     ledge,
                     before: s.previous(),

@@ -42,14 +42,17 @@ impl Clone for Projections {
 }
 
 impl WireMesh {
-    fn oriented_bounds(&self, orientation: Orientation) -> Limit {
+    fn oriented_bounds(&self, orientation: Orientation) -> Result<Limit> {
         const CAPACITY: usize = 8;
         if let Ok(entries) = self.projections.0.lock() {
             if let Some((_, bounds)) = entries.iter().find(|(key, _)| *key == orientation) {
-                return *bounds;
+                return Ok(*bounds);
             }
         }
         let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+        if let Some(scale) = orientation.stretch {
+            crate::model::topology::check_instance_scale(self, scale.map(f64::from_bits))?;
+        }
         for &p in &self.points {
             crate::include_position(&mut bounds, orientation.apply(p));
         }
@@ -59,7 +62,7 @@ impl WireMesh {
             }
             entries.push((orientation, bounds));
         }
-        bounds
+        Ok(bounds)
     }
 }
 
@@ -107,7 +110,7 @@ impl Extent {
             }
             [min, max]
         } else if let Some(wire) = &self.wire {
-            wire.oriented_bounds(orientation)
+            wire.oriented_bounds(orientation)?
         } else {
             // Only a compact rectangle or cuboid can use the support
             // corners of its local box in an oblique direction.
@@ -168,7 +171,27 @@ pub(in crate::model) fn placed(
 
 impl Pose {
     pub(in crate::model) fn placed(self, extent: Extent) -> Result<Measurement> {
-        let aligned = self.orientation.aligned();
+        if self.orientation.stretch.is_some()
+            && extent.wire.as_ref().is_some_and(|wire| {
+                wire.cylinder.is_some() || wire.radial.is_some() || !wire.edge_roles.is_empty()
+            })
+        {
+            return fail(
+                "shared_geometry",
+                "Keep analytic curves at their original instance scale.",
+            );
+        }
+        if let Some(scale) = self.orientation.stretch.filter(|_| extent.wire.is_none()) {
+            let [lo, hi] = extent.stats.bounds;
+            if (0..3).any(|i| hi[i] > lo[i] && (hi[i] - lo[i]) * f64::from_bits(scale[i]) <= 0.0001)
+            {
+                return fail(
+                    "precision",
+                    "A scaled side would collapse at model precision.",
+                );
+            }
+        }
+        let aligned = self.orientation.aligned() && self.orientation.stretch.is_none();
         let mut geometry = extent.project(self.orientation, aligned)?;
         for (i, delta) in self.origin.into_iter().enumerate() {
             let [low, high] = geometry.bounds.map(|v| v[i]);
@@ -184,7 +207,7 @@ impl Pose {
             geometry.bounds[0][i] = min;
             geometry.bounds[1][i] = max;
         }
-        if (!aligned || self.exact_origin.is_some())
+        if (!aligned || self.exact_origin.is_some() || self.orientation.stretch.is_some())
             && !projects_accurately(
                 &self.into(),
                 self.exact_origin.unwrap_or(self.origin),

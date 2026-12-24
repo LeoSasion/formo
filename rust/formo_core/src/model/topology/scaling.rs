@@ -15,6 +15,7 @@ pub(super) struct Guard {
     shells: Vec<(usize, bool)>,
     controls: opening::Retained,
     dividers: Vec<Vec<usize>>,
+    hinge: Vec<usize>,
 }
 
 fn dividers(g: &SurfaceGraph<'_>, attrs: Option<&MeshAttributes>) -> Vec<Vec<usize>> {
@@ -81,6 +82,7 @@ impl Guard {
             normals,
             shells: shells(g),
             controls: opening::stored_controls(g),
+            hinge: Vec::new(),
             // Moving one vertex can deliberately turn a straight chain into
             // two different directions. Keep the edges and recompute hints.
             dividers: if scaled {
@@ -89,6 +91,25 @@ impl Guard {
                 Vec::new()
             },
         })
+    }
+
+    // A verified shared edge can change between a sliding divider and a
+    // crease. Only complete chains on the fixed axis may change role.
+    pub(super) fn hinge(&mut self, edges: Vec<usize>) {
+        self.hinge = edges;
+    }
+
+    pub(super) fn turn_normals(
+        &mut self,
+        mesh: &MeshTopology,
+        picked: &[bool],
+        transform: impl Fn(Point) -> Point,
+    ) {
+        for (face, n) in mesh.faces.iter().zip(&mut self.normals) {
+            if face.iter().flatten().all(|&v| picked[v]) {
+                *n = Vec3::from_array(transform(n.to_array()));
+            }
+        }
     }
 
     pub(super) fn check(self, mesh: &MeshTopology, attrs: &MeshAttributes) -> Result<()> {
@@ -106,8 +127,23 @@ impl Guard {
                 "A closed component would collapse or change orientation.",
             );
         }
-        self.controls.check_on(&g, attrs, self.scaled)?;
-        if !self.dividers.is_empty() && self.dividers != dividers(&g, Some(attrs)) {
+        self.controls.check_on(&g, attrs, self.scaled, None)?;
+        if !self.hinge.is_empty() {
+            let off_axis =
+                |chain: &&Vec<usize>| !chain.iter().all(|e| self.hinge.binary_search(e).is_ok());
+            let current = dividers(&g, Some(attrs));
+            if self
+                .dividers
+                .iter()
+                .filter(off_axis)
+                .ne(current.iter().filter(off_axis))
+            {
+                return fail(
+                    "opening_controls",
+                    "The turn would change another partition chain.",
+                );
+            }
+        } else if !self.dividers.is_empty() && self.dividers != dividers(&g, Some(attrs)) {
             return fail(
                 "opening_controls",
                 "Scaling would change the editable partition chains.",
