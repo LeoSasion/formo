@@ -532,6 +532,15 @@ fn occurrence_distance(
                 .ok_or_else(unavailable)?;
             *distance /= frame.axis_travel(seam.direction).1;
         }
+        TopologyEdit::RoundCorner { edges, distance, .. } => {
+            let [a, b] = *edges;
+            let first = graph.edges.get(a).ok_or_else(unavailable)?;
+            let second = graph.edges.get(b).ok_or_else(unavailable)?;
+            let joint = *first.iter().find(|&i| second.contains(i)).ok_or_else(unavailable)?;
+            let ends = [first, second].map(|&[p, q]| graph.points[if p == joint { q } else { p }]);
+            *distance /= super::bevel::fillet_scale(frame, graph.points[joint], ends)
+                .ok_or_else(unavailable)?;
+        }
         TopologyEdit::OffsetFace { distance, .. } => {
             if scale[0] != scale[1] || scale[0] != scale[2] {
                 return Err(unavailable());
@@ -555,8 +564,26 @@ pub(in crate::model) fn apply_tracked(
     expected: Option<MeshHandle>,
     edit: impl Into<Mutation>,
     scale: f64,
+    limits: (&mut usize, &mut usize),
+    tracking: Option<&mut std::collections::BTreeMap<String, Vec<u8>>>,
+) -> Result<(MeshHandle, TopologyChange, crate::model::attributes::Topics)> {
+    apply_for_placements(
+        mesh, scope, detached_from, expected, edit, scale, limits, tracking, false,
+    )
+}
+
+// Only the picked occurrence supplies paint for sampling. A change to
+// winding must preserve finishes on every affected occurrence.
+pub(in crate::model) fn apply_for_placements(
+    mesh: &mut Mesh,
+    scope: (&str, &Object, Option<Vec<String>>),
+    detached_from: Option<&Object>,
+    expected: Option<MeshHandle>,
+    edit: impl Into<Mutation>,
+    scale: f64,
     (budget, attribute_bytes): (&mut usize, &mut usize),
     tracking: Option<&mut std::collections::BTreeMap<String, Vec<u8>>>,
+    other_owner_paint: bool,
 ) -> Result<(MeshHandle, TopologyChange, crate::model::attributes::Topics)> {
     let edit = edit.into();
     let painting = matches!(
@@ -932,6 +959,7 @@ pub(in crate::model) fn apply_tracked(
             scale,
             &mut attrs,
             scope.1.material.as_ref(),
+            other_owner_paint,
             &mut retained,
             &mut deformation,
             curve_pull.as_ref(),
@@ -959,6 +987,7 @@ pub(in crate::model) fn apply_tracked(
                 scale,
                 &mut attrs,
                 scope.1.material.as_ref(),
+                other_owner_paint,
                 &mut retained,
                 &mut deformation,
                 None,

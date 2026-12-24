@@ -329,12 +329,14 @@ impl Sheets {
         // Title blocks may display the file name even without a model edit.
         if old_name != new_name {
             self.invalidate_preview();
-            self.preview = None;
         }
     }
 
     pub(super) fn invalidate_preview(&mut self) {
         self.revision += 1;
+        // Hit testing already uses the new item bounds. Never show the old
+        // drawing while the next preview loads or if it cannot be rendered.
+        self.preview = None;
         self.requested = None;
         self.preview_error = None;
         self.set_previews.clear();
@@ -415,7 +417,6 @@ impl Workbench {
             state.sheet = None;
             state.selected = None;
             state.source = None;
-            state.preview = None;
             state.dialog = None;
             state.print_set = false;
             state.tool(Tool::Select);
@@ -423,13 +424,6 @@ impl Workbench {
         }
         let new_sheet = std::mem::take(&mut state.new_sheet);
         let new_item = std::mem::take(&mut state.new_item);
-        if let Some(previous) = state.current()
-            && sheets
-                .iter()
-                .any(|sheet| sheet.id == previous.id && sheet.size != previous.size)
-        {
-            state.preview = None;
-        }
         let next = if new_sheet && sheets.len() > state.sheets.len() {
             sheets.last().map(|sheet| sheet.id.clone())
         } else if state.active
@@ -2214,7 +2208,9 @@ impl Workbench {
         );
         painter.rect_filled(page, 0, Color32::WHITE);
         let drew_preview = if let Some((key, preview)) = &self.sheets.preview
+            && key.0 == self.sheets.revision
             && key.1 == sheet.id
+            && key.2 == self.chinese
         {
             let paper_pixels = page.width() * ui.ctx().pixels_per_point();
             let texture = if paper_pixels < preview.full.size_vec2().x * 0.38 {
@@ -2959,6 +2955,33 @@ mod tests {
         assert_ne!(sheets.revision, key.0);
         assert!(sheets.requested.is_none());
         assert!(sheets.set_previews.is_empty());
+    }
+
+    #[test]
+    fn same_sheet_edit_drops_rendered_pixels_before_any_new_reply() {
+        use eframe::egui;
+
+        let mut sheets = Sheets::default();
+        let id = String::from("sheet-1");
+        sheets.select_sheet(id.clone());
+        let key = (sheets.revision, id.clone(), false);
+        let texture = egui::Context::default().load_texture(
+            "previous-sheet",
+            egui::ColorImage::filled([1, 1], egui::Color32::BLACK),
+            egui::TextureOptions::LINEAR,
+        );
+        sheets.requested = Some(key.clone());
+        sheets.preview = Some((
+            key,
+            super::SheetPreview {
+                full: texture.clone(),
+                compact: texture,
+            },
+        ));
+        sheets.invalidate_preview();
+        assert_eq!(sheets.sheet.as_ref(), Some(&id));
+        assert!(sheets.preview.is_none());
+        assert!(sheets.requested.is_none());
     }
 
     #[test]

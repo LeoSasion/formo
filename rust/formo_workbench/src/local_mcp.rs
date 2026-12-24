@@ -57,7 +57,7 @@ pub(super) struct LocalMcp {
     open: bool,
     owner: Option<String>,
     status: Option<Status>,
-    allow_save: bool,
+    save_path: Option<std::path::PathBuf>,
     allow_modeling: bool,
     waiting: bool,
     poll_at: f64,
@@ -74,7 +74,7 @@ impl Default for LocalMcp {
             open: false,
             owner: None,
             status: None,
-            allow_save: false,
+            save_path: None,
             allow_modeling: false,
             waiting: false,
             poll_at: 0.0,
@@ -83,6 +83,20 @@ impl Default for LocalMcp {
             tx,
             rx,
         }
+    }
+}
+
+impl LocalMcp {
+    fn revoke(&mut self) {
+        self.allow_modeling = false;
+        self.save_path = None;
+        self.saving = None;
+        self.status = None;
+        self.owner = None;
+    }
+
+    fn allows_save(&self, path: Option<&std::path::Path>) -> bool {
+        path.is_some() && self.save_path.as_deref() == path
     }
 }
 
@@ -114,7 +128,7 @@ impl Workbench {
         let request = api::json_request(
             url,
             json!({
-                "action":action, "allow_save":self.local_mcp.allow_save,
+                "action":action, "allow_save":self.local_mcp.allows_save(self.document_path.as_deref()),
                 "allow_modeling":self.local_mcp.allow_modeling, "can_model":can_model,
                 "revision":self.modeling.revision(),
                 "has_path":self.document_path.is_some(), "dirty":self.dirty && result != Some(true),
@@ -144,6 +158,10 @@ impl Workbench {
     }
 
     pub(super) fn poll_local_mcp(&mut self, ctx: &Context) {
+        // Save As changes the destination without changing the session ID.
+        if self.local_mcp.save_path != self.document_path {
+            self.local_mcp.save_path = None;
+        }
         while let Ok((session, result)) = self.local_mcp.rx.try_recv() {
             self.local_mcp.waiting = false;
             if self.local_mcp.owner.as_ref() != Some(&session) {
@@ -169,7 +187,7 @@ impl Workbench {
                             && !self.busy
                             && (self.local_mcp.open || !self.document_modal())
                             && self.edit_path.is_empty()
-                            && self.document_path.is_some()
+                            && self.local_mcp.allows_save(self.document_path.as_deref())
                             && self.confirm.is_none()
                         {
                             self.save(ctx, api::SaveMode::Current);
@@ -178,25 +196,17 @@ impl Workbench {
                         }
                     }
                 }
-                Ok(_) => {
-                    self.local_mcp.allow_modeling = false;
-                    self.local_mcp.status = None;
-                    self.local_mcp.owner = None;
-                }
+                Ok(_) => self.local_mcp.revoke(),
                 Err(error) => {
-                    self.local_mcp.allow_modeling = false;
+                    self.local_mcp.revoke();
                     self.local_mcp.error = Some(error);
-                    self.local_mcp.status = None;
-                    self.local_mcp.owner = None;
                 }
             }
         }
         if let Some(owner) = self.local_mcp.owner.clone() {
             if self.session.as_ref() != Some(&owner) {
-                self.local_mcp.allow_modeling = false;
+                self.local_mcp.revoke();
                 self.local_mcp_send(ctx, &owner, "stop", None);
-                self.local_mcp.owner = None;
-                self.local_mcp.status = None;
                 return;
             }
             let time = ctx.input(|input| input.time);
@@ -243,10 +253,22 @@ impl Workbench {
             if active {
                 ui.monospace(&self.endpoint);
             }
-            ui.add_enabled(
-                self.document_path.is_some(),
-                egui::Checkbox::new(&mut self.local_mcp.allow_save, label),
-            );
+            let mut allow_save = self.local_mcp.allows_save(self.document_path.as_deref());
+            if ui
+                .add_enabled(
+                    self.document_path.is_some(),
+                    egui::Checkbox::new(&mut allow_save, label),
+                )
+                .changed()
+            {
+                self.local_mcp.save_path = if allow_save {
+                    self.document_path.clone()
+                } else {
+                    None
+                };
+                self.local_mcp.poll_at = 0.0;
+                ctx.request_repaint();
+            }
             if ui
                 .checkbox(&mut self.local_mcp.allow_modeling, edit_label)
                 .changed()
@@ -300,7 +322,7 @@ impl Workbench {
                 cli.as_deref(),
                 &status.command,
                 self.local_mcp.allow_modeling,
-                self.local_mcp.allow_save,
+                self.local_mcp.allows_save(self.document_path.as_deref()),
             );
             let Some((command, arguments)) = invocation.split_first() else {
                 return;
@@ -313,6 +335,9 @@ impl Workbench {
         }
         if close || response.should_close() {
             self.local_mcp.open = false;
+            if self.local_mcp.owner.is_none() {
+                self.local_mcp.revoke();
+            }
         }
     }
 }
@@ -321,6 +346,23 @@ impl Workbench {
 mod tests {
     use super::{companion_path, connection_command};
     use std::path::Path;
+
+    #[test]
+    fn save_grants_end_on_file_change_or_disconnect() {
+        let mut bridge = super::LocalMcp::default();
+        let file = Path::new("one.fm");
+        assert!(!bridge.allows_save(None));
+        bridge.owner = Some("first".into());
+        bridge.allow_modeling = true;
+        bridge.save_path = Some(file.to_owned());
+        bridge.saving = Some("pending".into());
+        assert!(bridge.allows_save(Some(file)));
+        assert!(!bridge.allows_save(Some(Path::new("two.fm"))));
+        bridge.revoke();
+        assert!(!bridge.allows_save(Some(file)));
+        assert!(!bridge.allow_modeling);
+        assert!(bridge.owner.is_none() && bridge.saving.is_none());
+    }
 
     #[test]
     fn packaged_cli_cannot_resolve_to_the_desktop() {

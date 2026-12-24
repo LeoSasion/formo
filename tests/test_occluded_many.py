@@ -71,17 +71,21 @@ def test_span_schedule_matches_the_slab_rules(span_count):
     limits[-6:] = [np.inf, 1, 1, np.inf, np.inf, 0]
     index = require().OcclusionSpanIndex(lo, hi, unboxed)
     for eye in (np.zeros(3), np.array([0.5, -1.0, 1.0]), np.array([2.0, 2.0, 2.0])):
-        with np.errstate(invalid="ignore"):
+        with np.errstate(invalid="ignore", divide="ignore"):
             par = np.abs(dirs) < 1e-12
             if span_count > 64:
-                inv = 1 / np.where(np.abs(dirs) > 1e-12, dirs, 1e-12)
+                inv = 1 / dirs
             else:
                 inv = 1 / np.where(par, 1, dirs)
             a, b = ((bounds - eye) * inv[:, None, :] for bounds in (lo, hi))
             low, high = np.minimum(a, b), np.maximum(a, b)
             if span_count > 64:
-                entry = _slab_far(low)
-                meet = _slab_near(high) >= np.maximum(entry, 0)
+                parallel = np.isinf(inv)[:, None, :]
+                outside = (eye < np.minimum(lo, hi)) | (eye > np.maximum(lo, hi))
+                entry = _slab_far(np.where(parallel, -np.inf, low))
+                leave = _slab_near(np.where(parallel, np.inf, high))
+                meet = (~(parallel & outside).any(axis=2)
+                        & (leave >= np.maximum(entry, 0)))
             else:
                 entry = np.maximum(np.where(par[:, None, :], -np.inf, low).max(axis=2), 0)
                 leave = np.where(par[:, None, :], np.inf, high).min(axis=2)

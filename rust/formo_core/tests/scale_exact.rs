@@ -329,6 +329,49 @@ fn shared_scale_about_unchanged_origin_refreshes_dimension_anchors() {
 }
 
 #[test]
+fn plane_contours_measure_scaled_and_mirrored_occurrences_in_world_units() {
+    let mut d = Document::default();
+    let r = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","as":"one","size":[1000,1000]},
+            {"op":"extrude","target":{"ref":"one"},"height":1000},
+            {"op":"make_component","target":{"ref":"one"}},
+            {"op":"instance","target":{"ref":"one"},"origin":[6000,0,0]}
+        ]),
+    );
+    let ids = &r["events"][0]["changes"]["created"];
+    ok(&mut d, "apply", json!([scale(&ids[1], [2., 3., 4.])]));
+    let cut = |output: &str| {
+        json!({"op":"intersect_planes","output":output,
+            "targets":[{"id":ids[0]},{"id":ids[1]}],
+            "planes":[{"origin":[0,0,500],"normal":[0,0,1]},
+                      {"origin":[0,0,2000],"normal":[0,0,-1]}]})
+    };
+    let check = |doc: &mut Document| {
+        let reply = ok(doc, "query", json!([cut("graph"), cut("measures")]));
+        for row in reply["results"].as_array().unwrap() {
+            for (plane, instance, length, area) in
+                [(0, 0, 4., 1.), (0, 1, 10., 6.), (1, 1, 10., 6.)]
+            {
+                let contour = &row["items"][plane]["cuts"][instance]["contours"][0];
+                assert_eq!(contour["length_m"], length);
+                assert_eq!(contour["signed_area_m2"], area);
+            }
+        }
+    };
+    check(&mut d);
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"mirror","target":{"id":ids[1]},"axis":"y"}]),
+    );
+    check(&mut d);
+    check(&mut Document::from_fm(&d.export_fm()).unwrap());
+}
+
+#[test]
 fn shared_scale_bounds_quantities_anchors_and_fm_validation() {
     let mut d = Document::default();
     let r = ok(
@@ -354,7 +397,8 @@ fn shared_scale_bounds_quantities_anchors_and_fm_validation() {
             json!([
                 {"op":"read_meshes","targets":[{"id":ids[0]},{"id":ids[1]}]},
                 {"op":"inspect","target":{"id":ids[1]}},
-                {"op":"inspect","target":{"id":ids[0]}}
+                {"op":"inspect","target":{"id":ids[0]}},
+                {"op":"list_edges","target":{"id":ids[1]},"limit":12}
             ]),
         );
         let results = &items["results"];
@@ -362,6 +406,16 @@ fn shared_scale_bounds_quantities_anchors_and_fm_validation() {
             results[0]["instances"][1]["axes"],
             json!([[2., 0., 0.], [0., 3., 0.], [0., 0., 4.]])
         );
+        let edges = results[3]["items"].as_array().unwrap();
+        assert_eq!(edges.len(), 12);
+        for edge in edges {
+            let span = (0..3)
+                .map(|k| edge["end"][k].as_f64().unwrap() - edge["start"][k].as_f64().unwrap())
+                .map(|v| v * v)
+                .sum::<f64>()
+                .sqrt();
+            assert_eq!(edge["length_m"].as_f64().unwrap(), span);
+        }
         let mut cache = DrawingCache::default();
         let drawing = model.drawing(&mut cache).unwrap();
         assert_eq!(drawing.items[1].bounds, Some([[5., 0., 0.], [7., 3., 4.]]));

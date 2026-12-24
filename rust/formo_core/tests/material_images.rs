@@ -1858,18 +1858,26 @@ fn positioned_faces_are_revision_bound_protected_and_side_specific() {
     let op = position(&mut d, &id, true, v.clone());
     apply(&mut d, op, "apply", false, true);
     let bytes = d.export_fm();
-    let mut file: Value = serde_json::from_slice(&bytes).unwrap();
+    let file: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(file["igz_format"], 12);
     let faces = &file["scene"]["protos"][0]["faces"];
     assert_eq!(faces[0]["front_uv"], u);
     assert_eq!(faces[0]["back_uv"], v);
     assert!(faces[1].get("front_uv").is_none());
     assert_eq!(Document::from_fm(&bytes).unwrap().export_fm(), bytes);
-    file["igz_format"] = json!(11);
-    assert!(Document::from_fm(&serde_json::to_vec(&file).unwrap()).is_err());
-    file["igz_format"] = json!(12);
-    file["scene"]["protos"][0]["faces"][0]["back_uv"] = json!([0., 0., 1., 0., 0., 1., 0., 0.]);
-    assert!(Document::from_fm(&serde_json::to_vec(&file).unwrap()).is_err());
+    // Re-encoding via Value reorders front_uv and back_uv, which alone
+    // makes the native snapshot invalid. Change one field at a time.
+    let raw = std::str::from_utf8(&bytes).unwrap();
+    let stale = raw.replacen(r#""igz_format":12"#, r#""igz_format":11"#, 1);
+    assert_ne!(stale, raw);
+    assert!(Document::from_fm(stale.as_bytes()).is_err());
+    let invalid = raw.replacen(
+        &format!(r#""back_uv":{v}"#),
+        r#""back_uv":[0.0,0.0,1.0,0.0,0.0,1.0,0.0,0.0]"#,
+        1,
+    );
+    assert_ne!(invalid, raw);
+    assert!(Document::from_fm(invalid.as_bytes()).is_err());
     let remove = json!([{"op":"set_material_texture","name":"Brick","image":null}]);
     apply(&mut d, remove.clone(), "apply", true, false);
     for back in [true, false] {

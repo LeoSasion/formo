@@ -55,6 +55,31 @@ def binary(monkeypatch):
     monkeypatch.setattr(igz, "_BULK_MIN", 0)
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_save_keeps_a_disjoint_hole_around_another(tmp_path, monkeypatch, reverse):
+    # The U has less area than the square, but its vertex mean is in the square.
+    rim = [V(x, y, 0) for x, y in [(0, 0), (10, 0), (10, 10), (9.9, 10),
+                                   (9.9, 0.1), (0.1, 0.1), (0.1, 10), (0, 10)]]
+    holes = [rim, _square(3, 3, 4)]
+    if reverse:
+        holes.reverse()
+    scene = Scene()
+    scene.mesh.add_face(_square(-1, -1, 12), holes)
+    path = tmp_path / "rings.igz"
+    igz.save_scene(scene, path)
+    reopened = _open(monkeypatch, path, False)
+    assert reopened.mesh.faces[0].holes == holes
+
+
+def test_nested_hole_must_clear_the_whole_boundary():
+    # Every corner is inside, but a long side crosses the notch.
+    outer = [V(x, y, 0) for x, y in [(0, 0), (10, 0), (10, 10), (7, 10),
+                                     (7, 5), (6, 5), (6, 10), (0, 10)]]
+    strip = [V(x, y, 0) for x, y in [(1, 6), (9, 6), (9, 7), (1, 7)]]
+    assert topology._maximal_holes([strip, outer]) == [strip, outer]
+    assert topology._maximal_holes([_square(1, 1, 2), outer]) == [outer]
+
+
 @pytest.mark.parametrize("curve,layer", [(False, False), (True, False),
                                          (False, True), (True, True)])
 def test_the_bytes_are_those_of_the_built_mesh(binary, monkeypatch, tmp_path,

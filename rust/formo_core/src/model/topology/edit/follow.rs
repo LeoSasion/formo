@@ -265,6 +265,7 @@ fn attached(
     path: &[Point],
     scale: f64,
     retained: &mut super::super::opening::Retained,
+    has_owner_paint: bool,
 ) -> Result<Vec<Relation>> {
     use super::super::{opening, pull};
     let [a, b, rest @ ..] = path else {
@@ -320,7 +321,7 @@ fn attached(
     }
     retained.caps.extend_from_slice(&plan.verify);
     retained.opening = opening::opening_hints(&graph);
-    pull::apply(mesh, plan, face, distance, true, attrs, retained)
+    pull::apply(mesh, plan, face, distance, true, attrs, retained, has_owner_paint)
 }
 
 pub(in crate::model) fn apply(
@@ -341,6 +342,7 @@ pub(in crate::model) fn apply(
         scale,
         roles,
         &mut Default::default(),
+        false,
     )
 }
 
@@ -353,6 +355,7 @@ pub(super) fn with_controls(
     scale: f64,
     roles: Option<&mut Vec<u8>>,
     retained: &mut super::super::opening::Retained,
+    has_owner_paint: bool,
 ) -> Result<Vec<Relation>> {
     let shared = mesh.faces.len() > 1
         && matches!(sweep, Sweep::Path(false))
@@ -373,8 +376,15 @@ pub(super) fn with_controls(
             "Use a visible, unprotected profile. Start an open path normal to the shared sheet.",
         );
     }
+    // An open sweep reverses exactly one end. The straight attached
+    // path uses a retained-base pull and keeps both ends in source order.
+    if matches!(sweep, Sweep::Path(false)) && (!shared || path.len() > 2) {
+        if let Ok(i) = attrs.faces.binary_search_by_key(&face, |r| r.face) {
+            super::ensure_reversible(&attrs.faces[i], has_owner_paint)?;
+        }
+    }
     if shared {
-        return attached(mesh, attrs, face, path, scale, retained);
+        return attached(mesh, attrs, face, path, scale, retained, has_owner_paint);
     }
     build(mesh, attrs, path, sweep, scale, roles).map(|(changes, _)| changes)
 }

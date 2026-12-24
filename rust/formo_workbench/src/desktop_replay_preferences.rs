@@ -12381,7 +12381,7 @@ impl Replay {
                 let vertical = |x: f32, z: f32| {
                     mesh.edges
                         .iter()
-                        .filter(|e| e.points.iter().all(|p| (p[0] - x).abs() < 1e-5 && (p[2].abs() - z).abs() < 1e-5) && (e.points[0][1] - e.points[1][1]).abs() == 1.)
+                        .filter(|e| e.points.iter().all(|p| (p[0] - x).abs() < 1e-5 && (p[2] - z).abs() < 1e-5) && (e.points[0][1] - e.points[1][1]).abs() == 1.)
                         .count()
                 };
                 check(

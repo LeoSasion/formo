@@ -167,12 +167,18 @@ def test_linework_plugin_grid_matches_manual_pairs_and_declines_invalid_stations
     finally:
         back.close()
     assert execute_cli([cli, "run", "--open", path], recipe("query", query))["results"] == as_json(rows)
-    for x in [[], [1], [2, 1], [0, 0], [0, .001], list(range(513))]:
+    for x, code in [
+        ([], "limit"), ([1], "limit"), (list(range(513)), "limit"),
+        ([2, 1], "grid"), ([0, 0], "grid"), ([0, .001], "size"),
+    ]:
         output = tmp_path / "rejected.fm"
         body = dict(GRID, arguments=dict(GRID["arguments"], x_mm=x))
         run = subprocess.run([*plugin, "--output", output], input=json.dumps(body).encode(),
                              timeout=25, capture_output=True)
-        assert run.returncode and not output.exists()
+        assert run.returncode == 1 and not output.exists()
+        rejected = json.loads(run.stdout)
+        assert not rejected["ok"] and rejected["error"]["code"] == code
+        assert not rejected["events"] and not rejected["results"]
 
 
 @pytest.mark.parametrize("seed", range(4))
@@ -221,4 +227,6 @@ def test_linework_open_rejects_unrepresentable_edge_flags(document, tmp_path, de
     assert decoration.encode() in saved
     result = subprocess.run([cli, "run", "--open", path], input=json.dumps(recipe("query")).encode(),
                             timeout=25, capture_output=True)
-    assert result.returncode and path.read_bytes() == saved
+    assert result.returncode == 2 and not result.stdout
+    assert b"Unsupported or damaged FORMO file" in result.stderr
+    assert path.read_bytes() == saved

@@ -30,6 +30,7 @@ pub(in crate::model) struct Family {
     pub mesh: Mesh,
     pub roots: Vec<String>,
     pub poses: Vec<Pose>,
+    pub has_owner_paint: bool,
 }
 
 fn conflict() -> Failure {
@@ -272,6 +273,7 @@ impl Document {
             mesh: stored.mesh.clone(),
             roots: Vec::new(),
             poses: Vec::new(),
+            has_owner_paint: false,
         };
         let mut stack = Vec::new();
         for row in &self.objects {
@@ -311,6 +313,7 @@ impl Document {
             let mut world = Pose::default();
             for node in stack.iter().copied().chain(std::iter::once(row)) {
                 let obj = &node.object;
+                plan.has_owner_paint |= obj.material.is_some();
                 if !obj.editable
                     || obj.locked
                     || obj.hidden

@@ -65,8 +65,11 @@ impl From<&Material> for MaterialFields {
 use formo_core::model::textures::Tile;
 
 #[cfg(not(target_arch = "wasm32"))]
+const MAX_TILE_BYTES: u32 = 16 * 1024 * 1024;
+
+#[cfg(not(target_arch = "wasm32"))]
 fn load_tile(bytes: &[u8]) -> Result<std::sync::Arc<Tile>, String> {
-    if bytes.len() > 16 * 1024 * 1024 {
+    if bytes.len() > MAX_TILE_BYTES as usize {
         return Err("Use a PNG or JPEG up to 16 MiB.".into());
     }
     let format = image::guess_format(bytes).map_err(|e| e.to_string())?;
@@ -429,11 +432,19 @@ impl Workbench {
         if self.is_native() {
             let tx = self.material_library.events.0.clone();
             let ctx = ctx.clone();
-            api::pick_bytes("Texture image", &["png", "jpg", "jpeg"], move |picked| {
-                let result = picked.and_then(|f| f.map(|f| load_tile(&f.bytes)).transpose());
-                let _ = tx.send(ResultEvent::NativeImage(ticket, result));
-                ctx.request_repaint();
-            });
+            api::pick_assets(
+                "Texture image",
+                &["png", "jpg", "jpeg"],
+                false,
+                Some(MAX_TILE_BYTES),
+                move |picked| {
+                    let result = picked.and_then(|files| {
+                        files.first().map(|f| load_tile(&f.bytes)).transpose()
+                    });
+                    let _ = tx.send(ResultEvent::NativeImage(ticket, result));
+                    ctx.request_repaint();
+                },
+            );
             return;
         }
         let Some(url) = self.session_url("material-texture") else {
@@ -793,7 +804,7 @@ impl Workbench {
             (true, self.t("Library", "材质库")),
         ] {
             if self.is_native() && library {
-                if ui.button(self.t("New Color", "新建纯色")).clicked() {
+                if ui.add_enabled(!dialog.uploading, egui::Button::new(self.t("New Color", "新建纯色"))).clicked() {
                     dialog.new_solid();
                 }
                 break;
@@ -1233,6 +1244,21 @@ mod tests {
         }
         dialog.fields.as_mut().unwrap().color = color;
         dialog
+    }
+
+    #[test]
+    fn native_texture_read_rejects_oversized_files_before_decode() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        file.as_file().set_len(u64::from(MAX_TILE_BYTES) + 1).unwrap();
+        let dropped = egui::DroppedFile {
+            path: Some(file.path().to_owned()),
+            ..Default::default()
+        };
+        let (tx, rx) = mpsc::channel();
+        api::read_dropped_assets(vec![dropped], Some(MAX_TILE_BYTES), move |result| {
+            tx.send(result.is_err()).unwrap();
+        });
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
     }
 
     #[test]

@@ -13,6 +13,24 @@ const FIELD_EDGE: Color32 = Color32::from_rgb(184, 181, 175);
 const SEARCH_PAPER: Color32 = Color32::from_rgb(250, 249, 247);
 const SPLITTER: Color32 = Color32::from_rgb(212, 209, 203);
 
+// A modifier can change again between a button event and the end of the frame.
+fn tree_pointer_modifiers(input: &egui::InputState, pressed: bool) -> egui::Modifiers {
+    input
+        .events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            egui::Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                pressed: down,
+                modifiers,
+                ..
+            } if *down == pressed => Some(*modifiers),
+            _ => None,
+        })
+        .unwrap_or(input.modifiers)
+}
+
 #[derive(Default)]
 pub(super) struct LayerRows {
     #[cfg(not(target_arch = "wasm32"))]
@@ -1579,10 +1597,12 @@ impl Workbench {
                 }
                 // Keep the visual order. Only a navigation gesture needs a
                 // separate list of eligible siblings in this editing scope.
+                let row_modifiers = ui.input(|i| tree_pointer_modifiers(i, false));
                 #[cfg(not(target_arch = "wasm32"))]
                 let siblings: Vec<_> = if self.is_native()
                     && (self.outliner_step.is_some()
-                        || ui.input(|i| i.modifiers == egui::Modifiers::SHIFT && i.pointer.any_released()))
+                        || (row_modifiers == egui::Modifiers::SHIFT
+                            && ui.input(|i| i.pointer.primary_released())))
                 {
                     rows.iter()
                         .filter(|(id, _, _, hidden, locked, editable, _, inside, _)| {
@@ -1834,7 +1854,11 @@ impl Workbench {
                             && (row.secondary_clicked() && self.outliner_groups.iter()
                                 .any(|g| g.id == id && g.definition.is_some()));
                         if row.clicked() || (row.secondary_clicked() && !nested_instance) {
-                            let modifiers = ui.input(|input| input.modifiers);
+                            let modifiers = if row.clicked_by(egui::PointerButton::Primary) {
+                                row_modifiers
+                            } else {
+                                ui.input(|i| i.modifiers)
+                            };
                             #[cfg(not(target_arch = "wasm32"))]
                             if row.clicked()
                                 && !self.busy
@@ -1968,7 +1992,7 @@ impl Workbench {
                         .iter()
                         .any(|e| matches!(e, egui::Event::WindowFocused(false))),
                 i.pointer.any_pressed(),
-                i.modifiers == egui::Modifiers::SHIFT,
+                tree_pointer_modifiers(i, true) == egui::Modifiers::SHIFT,
             )
         });
         let inactive = interrupted
@@ -2092,10 +2116,6 @@ impl Workbench {
             return true;
         }
         self.outliner_step = ctx.input_mut(|i| {
-            let mods = i.modifiers;
-            if !(mods.is_none() || mods == Modifiers::SHIFT) {
-                return None;
-            }
             [
                 Key::ArrowUp,
                 Key::ArrowDown,
@@ -2105,8 +2125,20 @@ impl Workbench {
                 Key::PageDown,
             ]
             .into_iter()
-            .find(|&key| i.consume_key(mods, key))
-            .map(|key| (key, mods.shift))
+            .find_map(|key| {
+                let mods = i.events.iter().find_map(|event| match event {
+                    egui::Event::Key {
+                        key: k,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if *k == key && (modifiers.is_none() || *modifiers == Modifiers::SHIFT) => {
+                        Some(*modifiers)
+                    }
+                    _ => None,
+                })?;
+                i.consume_key(mods, key).then_some((key, mods.shift))
+            })
         });
         if self.outliner_step.is_some() {
             // egui schedules directional focus before the workbench consumes

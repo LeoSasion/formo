@@ -81,6 +81,19 @@ fn layer_rename_tracks_nested_shared_paint_dimensions_and_history() {
         ]),
     );
     let ids = &created.events[0].changes.created;
+    let capture_panel = |doc: &Document| {
+        doc.capture_family_geometry(
+            &doc.status().revision,
+            &ids[..1],
+            3,
+            &[formo_api::Element {
+                kind: formo_api::ElementKind::Face,
+                index: 0,
+            }],
+        )
+        .unwrap();
+    };
+    capture_panel(&doc);
     let rename = |a: &str, b: &str| json!({"op":"rename_layer","name":a,"new_name":b});
     let step = rename("Stone", "饰面 02");
     let old = doc.export_fm();
@@ -109,7 +122,9 @@ fn layer_rename_tracks_nested_shared_paint_dimensions_and_history() {
     assert!(preview.ok && preview.events.is_empty(), "{preview:?}");
     assert_eq!(doc.status().revision, revision);
     assert_eq!(doc.export_fm(), old);
+    capture_panel(&doc);
     let r = apply(&mut doc, json!([step]));
+    capture_panel(&doc);
     assert_eq!(r.events.len(), 1);
     let changes = &r.events[0].changes;
     assert!(changes.guides_changed && changes.topics.contains(&formo_api::EventTopic::Dimensions));
@@ -138,8 +153,10 @@ fn layer_rename_tracks_nested_shared_paint_dimensions_and_history() {
     assert_eq!(undo.events.len(), 1);
     assert_eq!(undo.events[0].changes.layers_added, ["Stone"]);
     assert_eq!(doc.export_fm(), old);
+    capture_panel(&doc);
     assert_eq!(send(&mut doc, "redo", json!([])).events.len(), 1);
     assert_eq!(doc.export_fm(), new);
+    capture_panel(&doc);
 }
 
 #[test]
@@ -372,10 +389,12 @@ fn topology_fork_carries_only_the_selected_handle_across_history_and_reopen() {
     assert!(send(&mut doc, "redo", json!([])).ok);
     assert_eq!(doc.export_fm(), edited);
     assert_eq!(send(&mut doc, "query", query).results, expected);
-    let mut damaged: Value = serde_json::from_slice(&edited).unwrap();
-    damaged["scene"]["groups"][1]["ext"]["formo.topology.v1"][0]["fork"] =
-        json!("11111111111111111111111111111111");
-    assert!(Document::from_fm(&serde_json::to_vec(&damaged).unwrap()).is_err());
+    // Preserve canonical key order so only the changed fork can invalidate the file.
+    let raw = std::str::from_utf8(&edited).unwrap();
+    let old = format!(r#""fork":{}"#, rows[0]["change"]["fork"]);
+    let damaged = raw.replacen(&old, r#""fork":"11111111111111111111111111111111""#, 1);
+    assert_ne!(raw, damaged);
+    assert!(Document::from_fm(damaged.as_bytes()).is_err());
 }
 
 #[test]

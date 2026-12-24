@@ -203,7 +203,7 @@ def test_open_door_does_not_orphan_dimensions_and_the_rust_guest_uses_the_same_r
             a = [v / 1000 for v in points[0]]
             b = list(a)
             b[axis] += size
-            for actual, expected in zip(d["anchors_m"], (a, b)):
+            for actual, expected in zip(d["anchors_m"], (a, b), strict=True):
                 assert actual == pytest.approx(expected)
         return drawing["instances"][0]["handle"]
 

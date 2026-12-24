@@ -159,9 +159,20 @@ def test_a_ray_along_an_axis_meets_a_flat_box_on_its_plane():
     assert got.tolist() == [0] == sup._boxes_meet_numpy(o, d, lo, hi).tolist()
     # On the box's very border, and at the reach's very end.
     o = np.array([1.0, 0.0, 0.0])
-    for reach in (2.0, np.nextafter(2.0, 0.0)):
-        assert (sup._boxes_meet_native(o, d, lo, hi, reach).tolist()
-                == sup._boxes_meet_numpy(o, d, lo, hi, reach).tolist())
+    for reach, expected in [(2.0, [0]), (np.nextafter(2.0, 0.0), [])]:
+        assert sup._boxes_meet_native(o, d, lo, hi, reach).tolist() == expected
+        assert sup._boxes_meet_numpy(o, d, lo, hi, reach).tolist() == expected
+
+
+@needs_native
+def test_parallel_ray_stays_on_flat_slab_and_tiny_signed_motion_is_preserved():
+    lo = np.array([[1., 0., 2.]])
+    hi = np.array([[1., 1., 3.]])
+    for query in (sup._boxes_meet_native, sup._boxes_meet_numpy):
+        assert query(np.array([1., 1., 0.]), np.array([-0., 0., 1.]), lo, hi).tolist() == [0]
+        o = np.array([1. + 2. ** -41, 1., 0.])
+        assert query(o, np.array([0., 0., 1.]), lo, hi).tolist() == []
+        assert query(o, np.array([-2. ** -42, 0., 1.]), lo, hi).tolist() == [0]
 
 
 @needs_native

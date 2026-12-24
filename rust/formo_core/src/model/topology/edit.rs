@@ -581,7 +581,10 @@ pub(super) fn move_vertices(
             error.item = Some(i);
             return Err(error);
         }
-        let v = point(p.point.map(|n| n * scale))?;
+        let v = precise_point(
+            p.point.map(|n| n * scale),
+            "The requested vertex position loses precision at file storage.",
+        )?;
         changed |= mesh.points[p.vertex] != v;
         mesh.points[p.vertex] = v;
     }
@@ -727,12 +730,26 @@ pub(super) fn visible_face(attrs: &formo_api::MeshAttributes, face: usize) -> Re
     Ok(())
 }
 
+// A missing front paint inherits from the placement, while a missing
+// back paint behind an explicit front stays blank (FaceAttributes::paints).
+// Swapping sparse slots would add or lose the placement's finish.
+pub(super) fn ensure_reversible(row: &formo_api::FaceAttributes, has_owner_paint: bool) -> Result<()> {
+    if has_owner_paint && !row.double_sided && row.material.is_some() != row.back_material.is_some() {
+        return fail(
+            "attribute_conflict",
+            "Paint both sides explicitly before reversing a face on a painted placement.",
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn apply(
     mesh: &mut MeshTopology,
     edit: TopologyEdit,
     scale: f64,
     attrs: &mut formo_api::MeshAttributes,
-    owner:Option<&String>,
+    owner: Option<&String>,
+    other_owner_paint: bool,
     retained: &mut super::opening::Retained,
     deformation: &mut Option<super::scaling::Guard>,
     arc: Option<&super::pull::ArcPull>,
@@ -769,6 +786,7 @@ pub(super) fn apply(
                 scale,
                 roles,
                 retained,
+                owner.is_some() || other_owner_paint,
             )
         }
         TopologyEdit::Revolve { face, path } => {
@@ -1028,6 +1046,7 @@ pub(super) fn apply(
                 if plan.back.is_none() && !plan.reveal {
                     return super::pull::apply(
                         mesh, plan, face, distance, keep_base, attrs, retained,
+                        owner.is_some() || other_owner_paint,
                     );
                 }
                 if let Some(back) = plan.back {

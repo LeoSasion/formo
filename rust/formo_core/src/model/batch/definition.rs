@@ -227,7 +227,7 @@ impl<H: Host> Batch<'_, H> {
         }
         self.segments_left -= vertices as u32;
         let object = family.picked.clone();
-        let (handle, change, topics) = super::super::topology::apply(
+        let (handle, change, topics) = super::super::topology::apply_for_placements(
             &mut mesh,
             (
                 &self.host.context().namespace,
@@ -239,6 +239,8 @@ impl<H: Host> Batch<'_, H> {
             edit,
             self.scale,
             (&mut self.topology_left, &mut self.attribute_bytes),
+            None,
+            family.has_owner_paint,
         )?;
         self.patch.attribute_topics.include(topics);
         self.replace_embedded_family(family, mesh)?;
@@ -442,7 +444,7 @@ impl<H: Host> Batch<'_, H> {
             }
             self.segments_left -= n as u32;
         }
-        let (handle, change, topics) = super::super::topology::apply(
+        let (handle, change, topics) = super::super::topology::apply_for_placements(
             &mut mesh,
             (&self.host.context().namespace, &object, None),
             detached.as_ref(),
@@ -450,6 +452,8 @@ impl<H: Host> Batch<'_, H> {
             edit,
             self.scale,
             (&mut self.topology_left, &mut self.attribute_bytes),
+            None,
+            members.iter().any(|m| m.material.is_some()),
         )?;
         self.patch.attribute_topics.include(topics);
         self.replace_definition(members, mesh)?;

@@ -30,7 +30,7 @@ mod seam;
 use super::{fail, geometry::Mesh, Result};
 use formo_api::{Failure, MeshTopology};
 pub(super) use lineage::{
-    apply, apply_tracked, copied_circle, copied_wire, handle, resolve, restore, surface_target,
+    apply, apply_for_placements, apply_tracked, copied_circle, copied_wire, handle, resolve, restore, surface_target,
     transfer_vertices, Mutation, Snapshot,
 };
 pub(super) use offset::isolated;

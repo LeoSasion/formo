@@ -4601,13 +4601,20 @@ class MainWindow(QMainWindow):
                 self, tr("Restart FORMO · 方墨"),
                 tr("Leave the extension workspace before restarting."))
             return False
+        original = self._doc
         if self._current_path is None and self._import_name is not None:
             # Imported files have no native path to reopen. Preserve the
             # converted document through the normal Save As flow first.
             self._on_save()
-            return self._current_path is not None and not self._is_dirty()
-        return self._confirm_discard(
-            tr("Restart FORMO · 方墨 to apply extension changes?"))
+            if self._current_path is None or self._is_dirty():
+                return False
+        # Restart closes every tab. The launch path skips the usual close
+        # prompt, so account for background edits before starting a process.
+        if not self._confirm_quit(tr("Restart FORMO · 方墨 to apply extension changes?")):
+            return False
+        if self._doc is not original:
+            self.activate_document(original)
+        return True
 
     def _launch_extension_restart(self) -> bool:
         from PySide6.QtCore import QProcess
@@ -4626,7 +4633,9 @@ class MainWindow(QMainWindow):
                 tr("Could not restart FORMO · 方墨."))
             return False
         self._restart_confirmed = True
-        self.close()
+        if self.close() is False:
+            self._restart_confirmed = False
+            return False
         return True
 
     PLUGIN_GUIDE_URL = ("https://github.com/ingelibre/ingetrazo"
@@ -13137,7 +13146,7 @@ class MainWindow(QMainWindow):
             self.workspace_profiles.save()
         st.setValue("ui/window_geometry", self.saveGeometry())
 
-    def _confirm_quit(self) -> bool:
+    def _confirm_quit(self, prompt: str | None = None) -> bool:
         """Quitting: one project with unsaved changes gets the usual
         question; several get ONE question that names them all — save
         them all, lose them all, or stay."""
@@ -13147,7 +13156,7 @@ class MainWindow(QMainWindow):
         if len(dirty) == 1:
             if dirty[0] is not self._doc:
                 self.activate_document(dirty[0])
-            return self._confirm_discard(tr("Quit FORMO · 方墨?"))
+            return self._confirm_discard(prompt or tr("Quit FORMO · 方墨?"))
         names = "\n".join("• " + d.display_name() for d in dirty)
         box = QMessageBox(
             QMessageBox.Question, tr("Unsaved changes"),

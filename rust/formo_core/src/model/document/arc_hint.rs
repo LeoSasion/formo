@@ -23,6 +23,10 @@ pub struct ArcCorner {
 }
 
 impl ArcCorner {
+    fn plane_scale(&self) -> Option<f64> {
+        crate::model::topology::bevel::fillet_scale(self.placement.frame, self.origin, self.ends)
+    }
+
     /// Existing arcs are kept, even when the user does not press Alt.
     pub fn already_rounded(&self) -> bool {
         self.minimum > 0.
@@ -31,7 +35,7 @@ impl ArcCorner {
     pub fn equal_leg(&self, start: [f64; 3]) -> Option<[f64; 3]> {
         let origin = self.placement.transform_point(self.origin);
         let [base, other] = self.ends.map(|p| self.placement.transform_point(p));
-        equal_position(start, origin, base, other, self.minimum)
+        equal_position(start, origin, base, other, self.minimum * self.plane_scale()?)
     }
 
     // A small corner far from the local origin may lose the circumcircle
@@ -66,6 +70,8 @@ impl ArcCorner {
         delta.dot(delta).sqrt()
     }
     pub fn sample(&self, distance: f64, segments: usize) -> Option<(Vec<[f64; 3]>, f64)> {
+        let scale = self.plane_scale()?;
+        let distance = distance / scale;
         if distance <= self.minimum + 0.0001 {
             return None;
         }
@@ -77,7 +83,7 @@ impl ArcCorner {
                 .into_iter()
                 .map(|p| self.placement.transform_point(p))
                 .collect(),
-            radius,
+            radius * scale,
         ))
     }
 }
@@ -427,6 +433,31 @@ fn circular_end(points: &[[f64; 3]], last: bool) -> Option<Vec3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fillet_uses_world_setback_and_radius_only_on_circle_preserving_planes() {
+        let mut corner = ArcCorner {
+            edges: [0, 1],
+            face: 0,
+            minimum: 0.2,
+            origin: [0.; 3],
+            ends: [[1., 0., 0.], [0., 1., 0.]],
+            placement: formo_api::Placement {
+                frame: formo_api::Frame([[0., 2., 0.], [2., 0., 0.], [0., 0., 3.]]),
+                origin: [4., 0., 0.],
+            },
+        };
+        assert!(corner.equal_leg([4., 0.3, 0.]).is_none());
+        let start = [4., 0.5, 0.];
+        let end = corner.equal_leg(start).unwrap();
+        let (path, radius) = corner.sample(corner.setback(start), 8).unwrap();
+        assert_eq!(path[0], start);
+        assert_eq!(path[8], end);
+        assert!((radius - 0.5).abs() < 1e-12);
+        corner.placement.frame.0[0][1] = 1.;
+        corner.ends = [[1., 1., 0.], [1., -1., 0.]];
+        assert!(corner.sample(0.5, 8).is_none());
+    }
 
     #[test]
     fn arc_hint_checks_every_sample_and_both_ends_of_a_tilted_major_arc() {

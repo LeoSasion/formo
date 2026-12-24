@@ -19,6 +19,7 @@ use crate::{
 mod native_preferences;
 
 const MAX_BUNDLE: u32 = 128 * 1024 * 1024;
+const MAX_FILES: usize = 256;
 const OBJ_EXTENSIONS: &[&str] = &[
     "obj", "mtl", "png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp", "tga",
 ];
@@ -164,8 +165,8 @@ struct Report {
 }
 
 enum Event {
-    Picked(Format, Result<Vec<PickedFile>, String>),
-    Collected(Format, Result<Vec<PickedFile>, String>),
+    Picked(String, Format, Result<Vec<PickedFile>, String>),
+    Collected(String, Format, Vec<PickedFile>),
     Preferences(Result<Preferences, String>),
     PreferencesSaved(Result<Preferences, String>),
     NavigationLoaded(Result<Preferences, String>),
@@ -185,7 +186,7 @@ pub(super) struct Imports {
     confirm: Option<(Format, Prepared)>,
     failure: Option<(String, String)>,
     notice: Option<(String, f64)>,
-    staged: Option<(Format, Vec<PickedFile>)>,
+    staged: Option<(String, Format, Vec<PickedFile>)>,
     file_names: Vec<String>,
     #[cfg(not(target_arch = "wasm32"))]
     companion_search: Option<CompanionSearch>,
@@ -232,6 +233,33 @@ fn primary(file: &PickedFile, format: Format) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case(format.ext()))
 }
 
+// Web intake can span several drops or file dialogs. Check the combined
+// selection before changing it, counting the last version of each file.
+fn stage_files(
+    staged: &mut Vec<PickedFile>,
+    files: Vec<PickedFile>,
+    byte_limit: usize,
+) -> Result<(), String> {
+    let mut sizes = BTreeMap::new();
+    for file in staged.iter().chain(&files) {
+        sizes.insert(&file.name, file.bytes.len());
+        if sizes.len() > MAX_FILES {
+            return Err("The selected files exceed the import size limit.".into());
+        }
+    }
+    if sizes.values().try_fold(byte_limit, |left, &size| left.checked_sub(size)).is_none() {
+        return Err("The selected files exceed the import size limit.".into());
+    }
+    for file in files {
+        if let Some(old) = staged.iter_mut().find(|old| old.name == file.name) {
+            *old = file;
+        } else {
+            staged.push(file);
+        }
+    }
+    Ok(())
+}
+
 fn bundle(files: Vec<PickedFile>, format: Format, supplement: bool) -> Result<Vec<u8>, String> {
     if files.iter().filter(|file| primary(file, format)).count() != usize::from(!supplement) {
         return Err(format!(
@@ -259,7 +287,7 @@ fn bundle(files: Vec<PickedFile>, format: Format, supplement: bool) -> Result<Ve
         .collect();
     let header = serde_json::to_vec(&entries).map_err(|err| err.to_string())?;
     let size = 4 + header.len() + files.iter().map(|file| file.bytes.len()).sum::<usize>();
-    if size > MAX_BUNDLE as usize || header.len() > 64 * 1024 || files.len() > 256 {
+    if size > MAX_BUNDLE as usize || header.len() > 64 * 1024 || files.len() > MAX_FILES {
         return Err("The selected files exceed the import size limit.".to_owned());
     }
     let mut result = Vec::with_capacity(size);
@@ -498,6 +526,7 @@ impl Workbench {
     }
 
     pub(super) fn choose_import(&mut self, ctx: &Context, format: Format) {
+        let Some(session) = self.session.clone() else { return };
         #[cfg(not(target_arch = "wasm32"))]
         api::use_document_directory(self.document_path.as_deref());
         self.busy = true;
@@ -519,7 +548,7 @@ impl Workbench {
             matches!(format, Format::Obj),
             Some(MAX_BUNDLE),
             move |result| {
-                let _ = tx.send(Event::Picked(format, result));
+                let _ = tx.send(Event::Picked(session, format, result));
                 ctx.request_repaint();
             },
         );
@@ -601,7 +630,7 @@ impl Workbench {
                 }
             }
         }
-        if files.is_empty() || self.busy || self.confirm.is_some() {
+        if files.is_empty() || self.busy || self.confirm.is_some() || self.imports.confirm.is_some() {
             return;
         }
         let exts: Vec<_> = files
@@ -647,10 +676,11 @@ impl Workbench {
         } else {
             None
         };
-        if let Some(format) = format.filter(|_| self.session.is_some()) {
+        if let (Some(format), Some(session)) = (format, self.session.clone()) {
+            self.begin();
             let (tx, ctx) = (self.imports.events.0.clone(), ctx.clone());
             api::read_dropped_assets(files, Some(MAX_BUNDLE), move |result| {
-                let _ = tx.send(Event::Picked(format, result));
+                let _ = tx.send(Event::Picked(session, format, result));
                 ctx.request_repaint();
             });
         } else {
@@ -673,28 +703,32 @@ impl Workbench {
                 }
                 continue;
             }
+            if let Event::Picked(session, ..) | Event::Collected(session, ..) = &event
+                && self.session.as_ref() != Some(session)
+            {
+                // A new session owns its own busy state and undo history.
+                continue;
+            }
             self.busy = false;
             match event {
-                Event::Picked(format, Ok(files))
+                Event::Picked(session, format, Ok(files))
                     if cfg!(target_arch = "wasm32") && !files.is_empty() =>
                 {
-                    let (kind, staged) = self
-                        .imports
-                        .staged
-                        .get_or_insert_with(|| (format, Vec::new()));
-                    if *kind != format {
-                        self.imports.staged = Some((format, files));
+                    let result = if let Some((owner, kind, staged)) = &mut self.imports.staged
+                        && owner == &session && *kind == format
+                    {
+                        stage_files(staged, files, MAX_BUNDLE as usize)
                     } else {
-                        for file in files {
-                            if let Some(old) = staged.iter_mut().find(|old| old.name == file.name) {
-                                *old = file;
-                            } else {
-                                staged.push(file);
-                            }
-                        }
+                        let mut staged = Vec::new();
+                        stage_files(&mut staged, files, MAX_BUNDLE as usize).map(|()| {
+                            self.imports.staged = Some((session, format, staged));
+                        })
+                    };
+                    if let Err(error) = result {
+                        self.import_error(Some(format), error);
                     }
                 }
-                Event::Picked(format, Ok(files)) | Event::Collected(format, Ok(files))
+                Event::Picked(_, format, Ok(files)) | Event::Collected(_, format, files)
                     if !files.is_empty() =>
                 {
                     self.imports.file_names = files.iter().map(|file| file.name.clone()).collect();
@@ -726,9 +760,8 @@ impl Workbench {
                         Err(error) => self.import_error(Some(format), error),
                     }
                 }
-                Event::Picked(_, Ok(_)) | Event::Collected(_, Ok(_)) => {}
-                Event::Picked(format, Err(error))
-                | Event::Collected(format, Err(error))
+                Event::Picked(_, _, Ok(_)) | Event::Collected(..) => {}
+                Event::Picked(_, format, Err(error))
                 | Event::Prepared(format, Err(error)) => {
                     self.import_error(Some(format), error);
                 }
@@ -1091,7 +1124,9 @@ impl Workbench {
 
     pub(super) fn import_dialogs(&mut self, ctx: &Context) {
         self.import_preferences_dialog(ctx);
-        if let Some((format, files)) = self.imports.staged.take() {
+        if let Some((session, format, files)) = self.imports.staged.take()
+            && self.session.as_ref() == Some(&session)
+        {
             let mut close = false;
             let mut next = false;
             let mut add = false;
@@ -1137,14 +1172,15 @@ impl Workbench {
                 });
             });
             if next {
+                self.busy = true;
                 let _ = self
                     .imports
                     .events
                     .0
-                    .send(Event::Collected(format, Ok(files)));
+                    .send(Event::Collected(session, format, files));
                 ctx.request_repaint();
             } else if !close && !modal.should_close() {
-                self.imports.staged = Some((format, files));
+                self.imports.staged = Some((session, format, files));
                 if add {
                     self.choose_import(ctx, format);
                 }
@@ -1315,4 +1351,47 @@ fn extension(name: &str) -> String {
         .and_then(|ext| ext.to_str())
         .unwrap_or("")
         .to_ascii_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str, len: usize) -> PickedFile {
+        PickedFile {
+            name: name.into(),
+            bytes: vec![0; len],
+            path: None,
+        }
+    }
+
+    #[test]
+    fn cumulative_intake_limits_are_atomic_and_allow_replacement() {
+        let mut staged = vec![file("wall.obj", 4)];
+        assert!(stage_files(&mut staged, vec![file("wall.mtl", 3)], 6).is_err());
+        assert_eq!(staged.len(), 1);
+        stage_files(&mut staged, vec![file("wall.obj", 3), file("wall.mtl", 3)], 6).unwrap();
+        assert_eq!(staged.len(), 2);
+        assert!(stage_files(&mut staged, vec![file("wall.obj", 5)], 6).is_err());
+        assert_eq!(staged[0].bytes.len(), 3);
+        let many = (0..MAX_FILES).map(|i| file(&i.to_string(), 0)).collect();
+        assert!(stage_files(&mut staged, many, 6).is_err());
+        assert_eq!(staged.len(), 2);
+    }
+
+    #[test]
+    fn a_late_import_cannot_release_another_sessions_busy_state() {
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        app.session = Some("new".into());
+        app.busy = true;
+        let tx = &app.imports.events.0;
+        tx.send(Event::Picked("old".into(), Format::Obj, Err("stale".into()))).unwrap();
+        tx.send(Event::Collected("old".into(), Format::Obj, vec![file("wall.obj", 4)])).unwrap();
+        app.poll_imports(&ctx);
+        assert!(app.busy);
+        assert!(app.imports.failure.is_none());
+        assert!(app.imports.file_names.is_empty());
+    }
 }

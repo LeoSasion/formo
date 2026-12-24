@@ -782,21 +782,16 @@ impl Geometry {
             }
         };
         if options.origin {
-            reference(Vec3::ZERO, false);
+            reference(self.drawing_origin(), false);
         }
         for edge in self
             .line_segments
             .iter()
             .filter(|e| !e.decorative && !e.soft)
         {
-            let [a, b] = edge.points.map(Vec3::from_array);
-            if options.endpoint {
-                for p in [a, b] {
-                    reference(p, true);
-                }
-            }
-            if options.midpoint {
-                reference(a.midpoint(b), false);
+            let snaps = self.edge_snap_points(edge, options.endpoint, options.midpoint);
+            for (point, kind) in snaps.into_iter().flatten() {
+                reference(point, matches!(kind, Inference::Endpoint));
             }
         }
         for edge in self
@@ -1083,6 +1078,55 @@ mod tests {
                     Inference::Endpoint
                 ));
             }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn lock_uses_original_edge_points_and_custom_origin_after_clipping() {
+        use crate::native::{Job, Projects};
+        use serde_json::json;
+
+        let host = Projects::default();
+        let doc = host.run(Job::New).unwrap();
+        let request = serde_json::from_value(json!({
+            "version":1,"action":"apply","unit":"m","base":doc.revision,
+            "steps":[{"op":"build_mesh","mesh":{
+                "points":[[0,1,0],[4,1,0]],"edges":[[0,1]],"faces":[]
+            }}]
+        }))
+        .unwrap();
+        let mut scene = host.run(Job::Command { session: doc.session, request }).unwrap().mesh.unwrap();
+        scene.edges[0].points[0] = [1., 1., 0.];
+        scene.edges[0].caps = Some([false, true]);
+        scene.drawing_frame = Some([
+            [3., 1., 0.],
+            [1., 0., 0.],
+            [0., 1., 0.],
+            [0., 0., 1.],
+        ]);
+        let geometry = Geometry::new(scene);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(900., 600.));
+        let mut camera = Camera::default();
+        camera.look_at(CubeFace::Top);
+        let frame = camera.frame(rect, geometry.bounds);
+        let start = ConstructionPoint {
+            position: [0., -1., 0.],
+            normal: Vec3::Z.to_array(),
+        };
+        let snap = |x| {
+            let pointer = frame.screen(rect, Vec3::new(x, -1., 0.)).unwrap();
+            geometry.locked_point(CursorProjection { frame, rect, pointer }, start, None, ModelAxis::X)
+        };
+        // World origin, cut endpoint, and midpoint of the displayed segment.
+        for x in [0., 1., 2.5] {
+            assert!(matches!(snap(x).inference, Some(Inference::Axis(ModelAxis::X))), "x={x}");
+        }
+        // Original midpoint, drawing origin, and retained endpoint.
+        for x in [2., 3., 4.] {
+            let hit = snap(x + 0.01);
+            assert!(matches!(hit.inference, Some(Inference::FromPoint(_))), "x={x}");
+            assert_eq!(hit.point.position, [x, -1., 0.]);
         }
     }
 

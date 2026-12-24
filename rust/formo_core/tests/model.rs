@@ -2326,6 +2326,58 @@ fn mirror_batch_is_an_involution_and_a_bad_plane_writes_nothing() {
     assert_eq!(doc.export_fm(), before);
 }
 
+#[test]
+fn mirror_and_resize_reject_plane_rounding_before_the_edit_is_committed() {
+    let mut doc = Document::default();
+    let base = run(&mut doc, "apply", json!([{"op":"box","size":[1000,1000,1000]}]));
+    let target = json!({"id":base.events[0].changes.created[0]});
+    let before = doc.export_fm();
+    for edit in [
+        json!({"op":"mirror","axis":"x","at":10000000.4,"target":target}),
+        json!({"op":"resize_prism","x":[0,10000000.4],"y":[0,1000],"height":1000,"target":target}),
+        json!({"op":"resize_prism","x":[0,1000],"y":[0,10000000.4],"height":1000,"target":target}),
+    ] {
+        for action in ["preview", "apply"] {
+            let result = run(&mut doc, action, json!([
+                {"op":"rename","target":target,"name":"discard me"}, edit
+            ]));
+            assert_eq!(result.error.unwrap().code, "precision");
+            assert!(result.events.is_empty() && result.results.is_empty());
+            assert_eq!(result.revision, base.revision);
+            assert_eq!(doc.export_fm(), before);
+        }
+    }
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert!(run(&mut doc, "redo", json!([])).ok);
+    assert_eq!(doc.export_fm(), before);
+}
+
+#[test]
+fn move_vertices_checks_each_requested_endpoint_before_rounding() {
+    let mut doc = Document::default();
+    let before = doc.export_fm();
+    let steps = |x: f64| {
+        json!([
+            {"op":"linework","as":"line","points":[[0,0,0],[1000,0,0]]},
+            {"op":"edit_topology","target":{"ref":"line"},"edit":{
+                "kind":"move_vertices","positions":[
+                    {"vertex":0,"point":[500,0,0]},
+                    {"vertex":1,"point":[x,0,0]}
+                ]
+            }}
+        ])
+    };
+    for action in ["preview", "apply"] {
+        let failed = run(&mut doc, action, steps(10_000_000.4));
+        assert_eq!(failed.error.unwrap().code, "precision");
+        assert!(failed.events.is_empty() && failed.results.is_empty());
+        assert_eq!(doc.export_fm(), before);
+    }
+    assert!(run(&mut doc, "apply", steps(10_000_000.)).ok);
+    assert!(run(&mut doc, "undo", json!([])).ok);
+    assert_eq!(doc.export_fm(), before);
+}
+
 fn workbench_scene(doc: &Document) -> Value {
     let mut file: Value = serde_json::from_slice(&doc.export_fm()).unwrap();
     file["app_version"] = json!("0.6.3.2");
@@ -4722,15 +4774,37 @@ fn nested_workbench_invalid_references_cannot_drop_or_redirect_geometry() {
         alias["component"] = json!(false);
         s["groups"].as_array_mut().unwrap().push(alias);
     });
-    reject(|s| {
-        let mut item = s["groups"][0]["children"][0].clone();
-        for _ in 0..33 {
-            let mut outer = item.clone();
-            outer["children"] = json!([item]);
-            item = outer;
+}
+
+#[test]
+fn nested_workbench_depth_limit_counts_from_the_root() {
+    // Each container needs its own ID and an empty definition in traversal order.
+    for depth in [32, 33] {
+        let mut file = nested_workbench_file();
+        let scene = &mut file["scene"];
+        let mesh = scene["protos"][2].take();
+        let mut protos = vec![scene["protos"][0].clone(); depth];
+        protos.push(mesh);
+        scene["protos"] = json!(protos);
+        let mut children = scene["groups"][0]["children"][0]["children"].take();
+        for child in children.as_array_mut().unwrap() {
+            child["proto"] = json!(depth);
         }
-        s["groups"][0]["children"] = json!([item]);
-    });
+        for index in (2..depth).rev() {
+            children = json!([{
+                "uid":format!("{index:016x}"),"name":"Container","component":false,"proto":index,
+                "xform":[1,0,0,0,0,1,0,0,0,0,1,0,0.,0.,0.,1],"children":children
+            }]);
+        }
+        scene["groups"][0]["children"][0]["children"] = children;
+        let result = Document::from_fm(&serde_json::to_vec(&file).unwrap());
+        if depth == 32 {
+            let saved = result.unwrap().export_fm();
+            assert_eq!(serde_json::from_slice::<Value>(&saved).unwrap(), file);
+        } else {
+            assert!(result.is_err());
+        }
+    }
 }
 
 #[test]

@@ -3,13 +3,14 @@
 //! a free destination, so reversing the same substitution is unambiguous.
 use super::{Changes, Creation, Document, Result};
 use crate::model::{MAX_NATIVE_FILE_BYTES, Mesh, attributes, fail, hierarchy};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
 pub(in crate::model) struct LayerRename {
     old: String,
     new: String,
     roots: Vec<String>,
+    meshes: BTreeMap<String, [Mesh; 2]>,
     pub(in crate::model) definitions: BTreeSet<String>,
     pub(in crate::model) placements: BTreeSet<String>,
     guides: bool,
@@ -67,10 +68,40 @@ impl LayerRename {
                 }
             }
         }
+        // The embedded anchor, its visible root and the nested registry
+        // must share the very same immutable edits on both sides of history.
+        // In particular, reversing a preview must restore the original handles.
+        let revised = |mesh: &Mesh| {
+            let mut table = mesh.attributes().unwrap().clone();
+            for layer in table.edges.iter_mut().map(|e| &mut e.layer)
+                .chain(table.faces.iter_mut().map(|f| &mut f.layer))
+            {
+                if let Some(label) = layer.as_mut().filter(|s| s.as_str() == old) {
+                    *label = new.to_owned();
+                }
+            }
+            let mut next = mesh.clone();
+            next.set_attributes(table);
+            [mesh.clone(), next]
+        };
+        let mut meshes = BTreeMap::new();
         for (id, nested) in &doc.nested {
             if uses(&nested.mesh, old) {
                 definitions.insert(id.clone());
                 definitions.extend(nested.visible.iter().cloned());
+                let pair = revised(&nested.mesh);
+                if let Some(root) = &nested.visible {
+                    meshes.insert(root.clone(), pair.clone());
+                }
+                meshes.insert(id.clone(), pair);
+            }
+        }
+        for row in hierarchy::walk(&doc.objects).chain(&doc.kept) {
+            if let Some(mesh) = row.mesh.as_ref().filter(|m| uses(m, old)) {
+                let pair = meshes.entry(row.object.id.clone()).or_insert_with(|| revised(mesh));
+                if !pair[0].same_snapshot(mesh) {
+                    return fail("definition_conflict", "Check the shared definition before renaming.");
+                }
             }
         }
         let roots = doc
@@ -88,6 +119,7 @@ impl LayerRename {
             old: old.to_owned(),
             new: new.to_owned(),
             roots,
+            meshes,
             definitions,
             placements,
             guides: doc.guides.iter().any(|g| g.layer.as_deref() == Some(old)),
@@ -130,33 +162,30 @@ impl LayerRename {
             rename(&mut row.layer);
         }
 
-        fn update(rows: &mut [Creation], old: &str, rename: &impl Fn(&mut Option<String>)) {
+        fn update(
+            rows: &mut [Creation],
+            rename: &impl Fn(&mut Option<String>),
+            update_mesh: &impl Fn(&str, &mut Mesh),
+        ) {
             for row in rows {
                 rename(&mut row.object.layer);
                 if let Some(mesh) = &mut row.mesh {
-                    update_mesh(mesh, old, rename);
+                    update_mesh(&row.object.id, mesh);
                 }
                 if let Some(group) = &mut row.container {
-                    update(&mut group.children, old, rename);
+                    update(&mut group.children, rename, update_mesh);
                 }
             }
         }
-        fn update_mesh(mesh: &mut Mesh, old: &str, rename: &impl Fn(&mut Option<String>)) {
-            if uses(mesh, old) {
-                let mut table = mesh.attributes().unwrap().clone();
-                for e in &mut table.edges {
-                    rename(&mut e.layer);
-                }
-                for f in &mut table.faces {
-                    rename(&mut f.layer);
-                }
-                mesh.set_attributes(table);
+        let update_mesh = |id: &str, mesh: &mut Mesh| {
+            if let Some(pair) = self.meshes.get(id) {
+                *mesh = pair[usize::from(forward)].clone();
             }
-        }
-        update(&mut doc.objects, old, &rename);
-        update(&mut doc.kept, old, &rename);
-        for entry in doc.nested.values_mut() {
-            update_mesh(&mut entry.mesh, old, &rename);
+        };
+        update(&mut doc.objects, &rename, &update_mesh);
+        update(&mut doc.kept, &rename, &update_mesh);
+        for (id, entry) in &mut doc.nested {
+            update_mesh(id, &mut entry.mesh);
         }
     }
 }

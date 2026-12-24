@@ -146,7 +146,9 @@ impl Document {
         {
             return usize::MAX;
         }
-        if patch.removal.is_some() && !patch.erased_elements {
+        // Solid tools also remove operands, but their replacement groups can
+        // be larger than all of the inputs combined.
+        if patch.removal.is_some() && patch.created.is_empty() && !patch.erased_elements {
             return self.fm_bound;
         }
         if patch.member_property.is_some() || !patch.scene_visibility.roots.is_empty() || patch.scenes.is_some() || patch.texture.is_some() || patch.site.is_some() || patch.replaced_group.is_some() || patch.member_edit.is_some() || patch.regroup.is_some() || patch.relocation.is_some() || patch.replacement.is_some() || patch.placed_template.is_some() || patch.piece_swap.is_some()
@@ -275,6 +277,47 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_solids_charges_replacements_after_reopen() {
+        use crate::model::Access;
+        use serde_json::{Value, json};
+
+        let apply = |doc: &mut Document, steps: Value| {
+            let request = json!({"version":1,"action":"apply","unit":"mm",
+                "base":doc.status().revision,"steps":steps});
+            let reply = doc.execute_json(
+                Access { remove: true, ..Access::OWNER },
+                &serde_json::to_vec(&request).unwrap(),
+            );
+            assert!(reply.ok, "{:?}", reply.error);
+            reply.events[0].changes.created.clone()
+        };
+        let mut doc = Document::default();
+        let boxes = apply(
+            &mut doc,
+            json!([
+                {"op":"box","size":[2000,2000,2000]},
+                {"op":"box","size":[2000,2000,2000],"origin":[1000,1000,1000]}
+            ]),
+        );
+        let mut ids = Vec::new();
+        for id in boxes {
+            ids.extend(apply(
+                &mut doc,
+                json!([{"op":"group_objects","ids":[id],"name":"Solid"}]),
+            ));
+        }
+        let mut doc = Document::from_fm(&doc.export_fm()).unwrap();
+        let before = doc.fm_bound;
+        apply(
+            &mut doc,
+            json!([{"op":"solid_tools","operation":"split","ids":ids}]),
+        );
+        let size = doc.export_fm().len();
+        assert!(size > before);
+        assert!(doc.fm_bound >= size);
+    }
 
     #[test]
     fn view_and_model_are_charged_to_one_snapshot() {

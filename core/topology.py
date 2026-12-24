@@ -1513,6 +1513,27 @@ def _point_inside_2d(pt, poly) -> bool:
     return inside
 
 
+def _hole_strictly_nested(inner, outer, normal: QVector3D) -> bool:
+    """Require strict containment of the whole ring projected along its normal.
+
+    A concave ring's vertex mean may lie in a separate opening. Even when
+    all corners are inside, an edge can still cross a notch.
+    """
+    from core._native import native
+    from core.triangulate import plane_axes
+
+    origin = inner[0]
+    u, w = plane_axes(normal)
+
+    def project(loop):
+        return [(QVector3D.dotProduct(p, u), QVector3D.dotProduct(p, w))
+                for p in (v - origin for v in loop)]
+
+    a, b = project(inner), project(outer)
+    return (native.Outline2D(b).contains_all(a)
+            and not any(native.offset_contacts([a], [b], 1e-6)))
+
+
 def _maximal_holes(holes: list) -> list:
     """Drop holes nested inside a larger hole of the same face — redundant
     overlapping holes that incremental subdivision can leave behind."""
@@ -1539,7 +1560,7 @@ def _maximal_holes(holes: list) -> list:
                   if j != i and areas[j] > areas[i] + 1e-6]
         if bigger:
             apart = apart or _HolesApart(holes)
-            nested = any(_loop_inside_loop(h, holes[j], nrm)
+            nested = any(_hole_strictly_nested(h, holes[j], nrm)
                          for j in apart.maybe_around(i, nrm, bigger))
         if not nested:
             keep.append(h)
@@ -1548,12 +1569,10 @@ def _maximal_holes(holes: list) -> list:
 
 class _HolesApart:
     """Which of a face's holes cannot hold a given one, without asking
-    :func:`_loop_inside_loop` — which triangulates the inner loop in Python
-    to say no, 15 000 times on the plant of #158 (half of saving it), most
-    of them for holes side by side in a plate.
+    :func:`_hole_strictly_nested` for every pair of openings side by side
+    in a plate (15 000 pairs on the plant of #158).
 
-    That test looks at a point of the inner loop's hull, seen along ``nrm``,
-    in the outer loop's outline. Everything seen along ``nrm`` moves by at
+    Everything projected along ``nrm`` moves by at
     most its distance to the inner loop's plane, so the answer is no when the
     two loops' boxes are further apart than twice the largest such distance
     — plus a margin well over the float32 rounding of that test."""

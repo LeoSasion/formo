@@ -141,19 +141,25 @@ fn np_fmin(a: f64, b: f64) -> f64 {
 }
 
 pub(crate) fn slab_inverse(d: [f64; 3]) -> [f64; 3] {
-    d.map(|dk| {
-        // np.where(np.abs(d) > 1e-12, d, 1e-12): a NaN fails the test.
-        1.0 / if dk.abs() > 1e-12 { dk } else { 1e-12 }
-    })
+    d.map(f64::recip)
 }
 
 /// Entry parameter of a forward ray under the NumPy span slab rule.
-/// The inverse direction has already had tiny components replaced.
 #[inline]
 pub(crate) fn slab_entry(o: [f64; 3], inv: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> Option<f64> {
     let mut mn = [0.0f64; 3];
     let mut mx = [0.0f64; 3];
     for k in 0..3 {
+        // A parallel ray on either closed boundary stays in this slab
+        // for the entire interval, even if the box has zero thickness.
+        if inv[k].is_infinite() {
+            if o[k] < np_min(lo[k], hi[k]) || o[k] > np_max(lo[k], hi[k]) {
+                return None;
+            }
+            mn[k] = f64::NEG_INFINITY;
+            mx[k] = f64::INFINITY;
+            continue;
+        }
         let t1 = (lo[k] - o[k]) * inv[k];
         let t2 = (hi[k] - o[k]) * inv[k];
         mn[k] = np_min(t1, t2);

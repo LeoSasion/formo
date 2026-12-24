@@ -39,6 +39,17 @@ fn equator_request(d: &Document, step: &Value) -> formo_api::Request {
     .unwrap()
 }
 
+// Re-encoding the whole snapshot via Value also reorders topology history,
+// which by itself invalidates native FM. Replace only the field under test.
+fn reject_changed_field(bytes: &[u8], key: &str, original: &Value, changed: &Value) {
+    let snapshot = std::str::from_utf8(bytes).unwrap();
+    let old = format!(r#""{key}":{original}"#);
+    assert_eq!(snapshot.matches(&old).count(), 1, "{key}");
+    assert_ne!(original, changed, "{key}");
+    let invalid = snapshot.replacen(&old, &format!(r#""{key}":{changed}"#), 1);
+    assert!(Document::from_fm(invalid.as_bytes()).is_err(), "{key}");
+}
+
 #[test]
 fn equator_join_retains_rims_dimensions_paint_and_history() {
     for reverse in [false, true] {
@@ -134,24 +145,20 @@ fn equator_join_retains_rims_dimensions_paint_and_history() {
         }
         let seam = edges.iter().position(|e| e["soft"] != true).unwrap();
         assert_eq!(edges.iter().filter(|e| e["soft"] != true).count(), 24);
-        for i in 0..5 {
-            let mut invalid: Value = serde_json::from_slice(&after).unwrap();
-            let s = &mut invalid["scene"];
-            match i {
-                0 => s["groups"][0]["ext"]["formo.mesh.v1"] = json!(3),
-                1 => s["groups"][0]["ext"]["formo.equator.v1"]["radius"] = json!(2.),
-                2 => s["protos"][0]["edges"][seam]["soft"] = json!(true),
-                3 => s["protos"][0]["edges"][seam]["curve"] = edges[0]["curve"].clone(),
-                _ => s["protos"][0]["faces"][288]["vertices"]
-                    .as_array_mut()
-                    .unwrap()
-                    .swap(0, 1),
-            }
-            assert!(
-                Document::from_fm(&serde_json::to_vec(&invalid).unwrap()).is_err(),
-                "damage {i}"
-            );
+        reject_changed_field(&after, "formo.mesh.v1", &json!(4), &json!(3));
+        let equator = &group["ext"]["formo.equator.v1"];
+        let mut wrong = equator.clone();
+        wrong["radius"] = json!(2.);
+        reject_changed_field(&after, "formo.equator.v1", equator, &wrong);
+        for (key, value) in [("soft", json!(true)), ("curve", edges[0]["curve"].clone())] {
+            let mut bad = p["edges"].clone();
+            bad[seam][key] = value;
+            reject_changed_field(&after, "edges", &p["edges"], &bad);
         }
+        let vertices = &faces[288]["vertices"];
+        let mut swapped = vertices.clone();
+        swapped.as_array_mut().unwrap().swap(0, 1);
+        reject_changed_field(&after, "vertices", vertices, &swapped);
         ok(&mut d, "undo", json!([]));
         assert_eq!(d.export_fm(), before);
         ok(&mut d, "redo", json!([]));
@@ -492,15 +499,14 @@ fn circle_turn_preserves_the_complete_section_and_poles() {
         for (i, row) in rows.iter().enumerate() {
             assert_eq!(row["targets"], json!([i % 24]));
         }
-        for fault in 0..3 {
-            let mut bad = file.clone();
-            match fault {
-                0 => bad["scene"]["groups"][0]["ext"]["formo.section.v1"]["radius"] = json!(2.),
-                1 => bad["scene"]["protos"][0]["edges"][2]["curve"] = json!(42),
-                _ => bad["scene"]["groups"][0]["ext"]["formo.mesh.v1"] = json!(2),
-            }
-            assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
-        }
+        let section = &ext["formo.section.v1"];
+        let mut wrong = section.clone();
+        wrong["radius"] = json!(2.);
+        reject_changed_field(&after, "formo.section.v1", section, &wrong);
+        let mut bad = p["edges"].clone();
+        bad[2]["curve"] = json!(42);
+        reject_changed_field(&after, "edges", &p["edges"], &bad);
+        reject_changed_field(&after, "formo.mesh.v1", &json!(3), &json!(2));
     }
 }
 

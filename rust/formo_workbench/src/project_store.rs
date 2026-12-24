@@ -167,13 +167,16 @@ impl ProjectStore {
 
     pub(crate) fn retire(&mut self, key: &str) -> io::Result<()> {
         let path = self.recovery_path(key)?;
-        let lease = self.leases.remove(key);
         if !path.try_exists()? {
+            self.release(key);
             return Ok(());
         }
-        let _lease = lease.ok_or_else(|| {
-            io::Error::new(io::ErrorKind::PermissionDenied, "Recovery is unclaimed")
-        })?;
+        if !self.leases.contains_key(key) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Recovery is unclaimed",
+            ));
+        }
         let retired = self.folder.join("retired");
         fs::create_dir_all(&retired)?;
         let stamp = SystemTime::now()
@@ -182,6 +185,8 @@ impl ProjectStore {
             .as_nanos();
         fs::rename(&path, retired.join(format!("{key}-{stamp}.igz")))?;
         let _ = fs::remove_file(path.with_extension("json"));
+        // A failed archive must remain writable by this editing session.
+        self.release(key);
         if let Ok(mut files) = archive_files(&retired) {
             files.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
             for (file, _) in files.into_iter().skip(RETIRED_LIMIT) {

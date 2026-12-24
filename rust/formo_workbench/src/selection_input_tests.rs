@@ -9587,9 +9587,11 @@ fn native_dimension_multiple_free_ends_cancel_confirm_and_undo() {
     let moved = t.saved_scene();
     for i in 0..2 {
         let d = &moved["dimensions"][i];
-        assert_ne!(d["a"], before["dimensions"][i]["a"]);
+        for end in ["a", "b"] {
+            assert_ne!(d[end], before["dimensions"][i][end]);
+            assert_eq!(d[end], moved["dimensions"][0][end]);
+        }
         assert_eq!(d["offset"], before["dimensions"][i]["offset"]);
-        assert_eq!(d["a"], moved["dimensions"][0]["a"]);
     }
     t.app.undo(&t.ctx);
     t.step(vec![]);
@@ -12063,6 +12065,8 @@ fn native_scene_thumbnail_pixels_match_recall_and_ignore_outdated_results() {
     assert!(!t.app.scene_thumbnail_ready(&id));
     let recalled = t.app.viewport.capture_source();
     let expected = read(&mut t.app.viewport, &recalled);
+    assert_eq!(actual.len(), 160 * 90 * 4);
+    assert_eq!(expected.len(), actual.len());
     assert_eq!(
         actual.iter().zip(&expected).filter(|(a, b)| a != b).count(),
         0
@@ -13948,6 +13952,12 @@ fn parts_panel_replacement_review_tracks_parent_and_revision() {
 
 #[test]
 fn parts_panel_command_search_both_languages_and_service_gate() {
+    let cc = eframe::CreationContext::_new_kittest(Context::default());
+    let service = Workbench::build(&cc, String::new()).unwrap();
+    assert!(!service.is_native());
+    assert!(Action::SplitComponent.visible(&service));
+    assert!(Action::ShowPanel(Panel::Parts).visible(&service));
+    assert!(Action::ShowPanel(Panel::Drawing).visible(&service));
     for (chinese, query) in [(true, "Parts Panel"), (false, "零件面板"), (true, "parts 面板")] {
         let (mut t, _, _) = tree_instance_fixture();
         t.app.chinese = chinese;
@@ -15513,6 +15523,46 @@ fn click_tree_control(t: &mut InputTest, id: egui::Id, modifiers: Modifiers) {
 fn click_tree_eye(t: &mut InputTest, index: usize) {
     click_tree(t, "eye", index, Modifiers::NONE);
     t.step(vec![]);
+}
+
+#[test]
+fn tree_navigation_uses_the_modifiers_before_a_same_frame_release() {
+    for modifiers in [Modifiers::SHIFT, Modifiers::CTRL] {
+        let mut t = tree_visibility_fixture();
+        let before = t.saved_scene();
+        let [a, b, c] = [0, 1, 2].map(|i| t.app.objects[i].id.clone());
+        click_tree(&mut t, "row", 0, Modifiers::NONE);
+        let id = egui::Id::new(format!("qa-tree-row-{c}"));
+        let pos = t.ctx.data(|d| d.get_temp(id)).unwrap();
+        tree_frame(&mut t, vec![Input::PointerMoved(pos)], modifiers);
+        let button = |pressed| Input::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        tree_frame(&mut t, vec![button(true), button(false)], Modifiers::NONE);
+        assert_eq!(t.app.hidden_selection, [c]);
+        if modifiers.shift {
+            assert_eq!(t.app.selected, [a.clone(), b.clone()]);
+            let events = [true, false].map(|pressed| Input::Key {
+                key: Key::ArrowUp,
+                physical_key: Some(Key::ArrowUp),
+                pressed,
+                repeat: false,
+                modifiers,
+            });
+            tree_frame(&mut t, events.into(), Modifiers::NONE);
+            assert_eq!(t.app.selected, [a, b]);
+            assert!(t.app.hidden_selection.is_empty());
+        } else {
+            assert_eq!(t.app.selected, [a.clone()]);
+            click_tree(&mut t, "row", 2, Modifiers::CTRL | Modifiers::SHIFT);
+            assert_eq!(t.app.selected, [a]);
+            assert!(t.app.hidden_selection.is_empty());
+        }
+        assert_eq!(t.saved_scene(), before);
+    }
 }
 
 #[test]

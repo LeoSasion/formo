@@ -9,6 +9,8 @@ reduced while streaming."""
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -98,17 +100,39 @@ def test_big_mosaics_reduce_while_streaming(tmp_path):
     block = rgba[4:8, 8:12].reshape(-1, 4).astype(int).sum(0) // 16
     assert np.array_equal(out[1, 2], block.astype(np.uint8))
     assert seen[-1] == pytest.approx(1.0)
-    # Strips that don't divide by the factor carry rows across bands.
+    # The equivalent stripped image gives the same result.
     p2 = tmp_path / "strips.tif"
     write_geotiff(p2, rgba, compression=1)   # 16-row strips, factor 4
     out2, _ = read_rgba(read_info(p2), max_px=40)
     assert np.array_equal(out2, out)
 
 
+def test_reduction_spans_multiple_tiles_and_a_partial_last_band(tmp_path):
+    rgba = _picture(h=45, w=59)
+    path = tmp_path / "tiles.tif"
+    write_geotiff(path, rgba, tile=16, compression=8)
+    # Bound the old infinite loop when the required factor exceeds a tile.
+    probe = """
+import sys
+from georef.geotiff import read_info, read_rgba
+out, factor = read_rgba(read_info(sys.argv[1]), max_px=2)
+assert factor == 32 and out.shape == (2, 2, 4)
+sys.stdout.buffer.write(out.tobytes())
+"""
+    result = subprocess.run([sys.executable, "-c", probe, str(path)],
+                            cwd=Path(__file__).resolve().parents[1],
+                            capture_output=True, check=True, timeout=10)
+    padded = np.pad(rgba, ((0, 19), (0, 5), (0, 0)), mode="edge")
+    expected = padded.reshape(2, 32, 2, 32, 4).mean(axis=(1, 3))
+    assert result.stdout == expected.astype(np.uint8).tobytes()
+
+
 def test_cancel_and_unsupported_are_reported(tmp_path):
     p = tmp_path / "x.tif"
     write_geotiff(p, _picture(), compression=8, tile=16)
     info = read_info(p)
+    with pytest.raises(GeoTiffError, match="max_px"):
+        read_rgba(info, max_px=0)
     with pytest.raises(GeoTiffError):
         read_rgba(info, progress=lambda fr: False)
     info.compression = 34712                 # JPEG 2000

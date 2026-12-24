@@ -91,6 +91,19 @@ impl BoundaryPair {
             return Err(invalid());
         }
         let origin = object.translation.ok_or_else(invalid)?;
+        // Vertices are rounded in the unscaled definition, before placement.
+        // In the compact encoding signed quarter turns only permute the
+        // world axes of the scale. Signs commute with f32 rounding.
+        let mut scale = object.instance_scale.as_deref().copied().unwrap_or([1.; 3]);
+        let mut frame = object.frame;
+        let oblique = frame.is_some_and(|f| f.signed().is_none());
+        if let Some(frame) = &mut frame {
+            for row in &mut frame.0 {
+                *row = std::array::from_fn(|i| row[i] * scale[i]);
+            }
+        } else if matches!(object.rotation_z, 90 | 270) {
+            scale.swap(0, 1);
+        }
         let mut vertices = hits.map(|h| h.vertex);
         for (i, probe) in items.iter().enumerate() {
             let Some(hit) = probe else {
@@ -102,7 +115,7 @@ impl BoundaryPair {
             // Only signed axes commute with coordinate rounding. Reconstruct
             // the point from its actual definition coordinates for an oblique
             // occurrence, keeping the same vertex and incidence checks.
-            let matches = if let Some(frame) = object.frame {
+            let matches = if let Some(frame) = frame {
                 let placement = crate::Placement { origin, frame };
                 let local = placement
                     .local_point(points_m[i])
@@ -113,12 +126,12 @@ impl BoundaryPair {
                 // picometre covers rounding each input to 1e-9 mm.
                 // Keep signed frames exact and retain the vertex proof.
                 projected == hit.point
-                    || (frame.signed().is_none()
-                        && (0..3).all(|k| (projected[k] - hit.point[k]).abs() <= 1e-12))
+                    || (oblique && (0..3).all(|k| (projected[k] - hit.point[k]).abs() <= 1e-12))
             } else {
                 hit.point
                     == std::array::from_fn(|k| {
-                        origin[k] + f64::from((points_m[i][k] - origin[k]) as f32)
+                        let local = (points_m[i][k] - origin[k]) / scale[k];
+                        origin[k] + f64::from(local as f32) * scale[k]
                     })
             };
             if hit.target == Some(0)
@@ -275,6 +288,70 @@ impl BoundaryPair {
 mod tests {
     use super::*;
     use crate::{EdgeUse, Neighborhood};
+
+    #[test]
+    fn nominal_vertex_recovery_rounds_before_instance_scaling() {
+        let handle = MeshHandle {
+            path: vec!["copy".into()],
+            owner: "definition".into(),
+            stamp: "current".into(),
+        };
+        let stored = f64::from(1.2_f32) * 3.;
+        for (rotation_z, frame, axis) in [
+            (0, None, 0),
+            (90, None, 1),
+            (
+                0,
+                Some(crate::Frame::from([[0, 0, -1], [0, 1, 0], [1, 0, 0]])),
+                2,
+            ),
+        ] {
+            let mut object: crate::Object = serde_json::from_value(serde_json::json!({
+                "id":"copy","name":"Copy","translation":[0,0,0],"editable":true,
+                "instance_scale":[3,2,1],"rotation_z":rotation_z
+            }))
+            .unwrap();
+            object.frame = frame;
+            let point = |x| std::array::from_fn(|i| if i == axis { x } else { 0. });
+            let edge = crate::SnapHit {
+                id: "copy".into(),
+                target: Some(0),
+                edge: 0,
+                vertex: None,
+                feature: crate::SnapFeature::Edge,
+                multiple_edges: true,
+                parameter: 3.6 / stored,
+                point: point(3.6),
+                distance_m: 0.,
+                soft: false,
+                hidden: false,
+                curved: false,
+            };
+            let vertex = crate::SnapHit {
+                feature: crate::SnapFeature::Vertex,
+                vertex: Some(1),
+                point: point(stored),
+                distance_m: stored - 3.6,
+                parameter: 1.,
+                ..edge.clone()
+            };
+            let other = crate::SnapHit {
+                vertex: Some(0),
+                parameter: 0.,
+                point: [0.; 3],
+                distance_m: 0.,
+                ..vertex.clone()
+            };
+            let snaps = |first| Outcome::Snaps {
+                targets: vec![handle.clone()],
+                items: vec![Some(first), Some(other.clone())],
+            };
+            let outcomes = [snaps(edge), snaps(vertex), Outcome::Object { object }];
+            let resolve = |x| BoundaryPair::from_world_snaps([point(x), [0.; 3]], &outcomes);
+            assert_eq!(resolve(3.6).unwrap().seeds[0].index, 1);
+            assert_eq!(resolve(3.5999995).unwrap_err().code, "snap");
+        }
+    }
 
     #[test]
     fn only_one_common_outer_loop_of_the_observed_occurrence_can_resolve() {

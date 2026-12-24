@@ -1,6 +1,6 @@
 # M273 local integration review
 
-[简体中文](../../m273-review.md)
+[简体中文](../../m273-review.md) · [Subsequent line review and window acceptance](m273-line-review.md)
 
 ## Goal and acceptance
 

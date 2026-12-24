@@ -53,10 +53,11 @@ fn project() -> (Document, Vec<String>) {
     (doc, ids)
 }
 fn lines(doc: &mut Document) -> Vec<Value> {
-    ok(doc, "query", json!([{"op":"list_dimensions","limit":10}]))["results"][0]["items"]
-        .as_array()
-        .unwrap()
-        .clone()
+    let reply = ok(doc, "query", json!([{"op":"list_dimensions","limit":10}]));
+    let page = &reply["results"][0];
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(page["total"], items.len());
+    items.clone()
 }
 
 fn member_selection(doc: &mut Document, parent: &Value, member: &Value, all: bool) -> Value {
@@ -1799,10 +1800,12 @@ fn two_dimensioned_walls_can_move_as_one_and_split_after_reopening() {
     );
     let before = saved(&doc);
     let old = lines(&mut doc);
+    assert_eq!(old.len(), 5);
     let reply = ok(&mut doc, "apply", group(json!([south, north])));
     let root = &reply["events"][0]["changes"]["created"][0];
     let after = saved(&doc);
     let moved = lines(&mut doc);
+    assert_eq!(moved.len(), old.len());
     let mut num = 0;
     for (prior, current) in old.iter().zip(&moved) {
         let leaf = &prior["paths"][0][0];
@@ -1860,10 +1863,12 @@ fn two_dimensioned_walls_can_move_as_one_and_split_after_reopening() {
     };
     let nested = measurements(&mut reopened, Some(root));
     let shifted = lines(&mut reopened);
+    assert_eq!(shifted.len(), old.len());
     assert_ne!(shifted, moved);
     ok(&mut reopened, "apply", ungroup(root));
     assert_eq!(measurements(&mut reopened, None), nested);
     let dissolved = lines(&mut reopened);
+    assert_eq!(dissolved.len(), old.len());
     for ((a, b), c) in old.iter().zip(&shifted).zip(&dissolved) {
         let mut expected = b.clone();
         expected["paths"] = a["paths"].clone();
@@ -2484,7 +2489,10 @@ fn replace_last_instance_keeps_a_definition_without_an_occurrence() {
     assert_eq!(saved(&d), kept);
     let mut reopened = Document::from_fm(&kept).unwrap();
     let key = template["uid"].as_str().unwrap();
-    assert!(reopened.library_thumbnail(key).unwrap().starts_with("iVBOR"));
+    assert!(reopened
+        .library_thumbnail(key)
+        .unwrap()
+        .starts_with("iVBOR"));
     ok(
         &mut reopened,
         "apply",

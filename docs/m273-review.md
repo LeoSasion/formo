@@ -1,6 +1,6 @@
 # M273 本地集成审查
 
-[English](locales/en/m273-review.md)
+[English](locales/en/m273-review.md) · [后续逐行审查与窗口验收](m273-line-review.md)
 
 ## 目标与验收
 

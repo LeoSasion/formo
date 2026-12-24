@@ -133,6 +133,16 @@ impl Bevel {
         self.affect == 1
     }
 
+    fn profile_options(&mut self) -> &'static [(&'static str, &'static str, &'static str)] {
+        let profiles = if self.vertex_mode() { &PROFILES[..3] } else { &PROFILES[..] };
+        // The mode picker updates before the rest of the panel in the same frame.
+        if self.shape >= profiles.len() {
+            self.shape = 0;
+            self.preview.section.clear();
+        }
+        profiles
+    }
+
     pub(super) fn step_measure(&mut self) {
         if !self.vertex_mode() {
             self.measure = (self.measure + 1) % MEASURES.len();
@@ -587,9 +597,6 @@ impl Workbench {
                                     b.vertex_mode(),
                                 );
                             }
-                            if b.affect == 1 && b.shape >= 3 {
-                                b.shape = 0;
-                            }
                         }
                         if !b.vertex_mode() {
                             option_row(
@@ -634,11 +641,7 @@ impl Workbench {
                                 .size(19.0)
                                 .strong(),
                         );
-                        let profiles = if b.vertex_mode() {
-                            &PROFILES[..3]
-                        } else {
-                            &PROFILES
-                        };
+                        let profiles = b.profile_options();
                         let previous_shape = b.shape;
                         option_row(ui, t("Profile", "轮廓"), &mut b.shape, profiles, chinese);
                         if b.shape != previous_shape {
@@ -721,4 +724,16 @@ fn option_row(
                 }
             });
     });
+}
+
+#[test]
+fn switching_to_vertices_resolves_the_profile_before_drawing_the_picker() {
+    for shape in 0..PROFILES.len() {
+        let mut bevel = Bevel { shape, ..Default::default() };
+        assert_eq!(bevel.profile_options()[shape], PROFILES[shape]);
+        bevel.affect = 1;
+        let choices = bevel.profile_options();
+        assert_eq!(choices.len(), 3);
+        assert_eq!(choices[bevel.shape], PROFILES[if shape < 3 { shape } else { 0 }]);
+    }
 }
