@@ -45,11 +45,26 @@ pub struct FaceAttributes {
     /// Additional host data prevents lossless replacement.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub protected: bool,
-    /// Read-only texture mapping, independent of the face's winding.
+    /// Edit via PositionTexture only. Mapping is independent of the face's winding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texture: Option<TextureMap>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub back_texture: Option<TextureMap>,
+}
+
+impl FaceAttributes {
+    /// Effective front and back names including a placement's default paint.
+    pub fn paints<'a>(&'a self, owner: Option<&'a String>) -> [Option<&'a String>; 2] {
+        let front = self.material.as_ref().or(owner);
+        let rear = if self.double_sided {
+            front
+        } else if self.material.is_none() {
+            self.back_material.as_ref().or(owner)
+        } else {
+            self.back_material.as_ref()
+        };
+        [front, rear]
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, JsonSchema)]

@@ -65,7 +65,7 @@ struct Invocation {
 fn invalid() -> Failure {
     Failure::new(
         "plugin",
-        "The plugin could not complete a valid ABI v2 call.",
+        "The plugin could not complete a valid ABI v3 call.",
     )
 }
 
@@ -153,10 +153,10 @@ impl GuestInstance {
             .map_err(call_failed)?;
         let memory = instance.get_memory(&store, "memory").ok_or_else(invalid)?;
         let input = instance
-            .get_typed_func::<u32, u32>(&store, "formo_input_v2")
+            .get_typed_func::<u32, u32>(&store, "formo_input_v3")
             .map_err(|_| incompatible())?;
         let run = instance
-            .get_typed_func::<(), u64>(&store, "formo_call_v2")
+            .get_typed_func::<(), u64>(&store, "formo_call_v3")
             .map_err(|_| incompatible())?;
         let startup = fuel - store.get_fuel().map_err(|_| invalid())?;
         Ok(Self {
@@ -330,7 +330,7 @@ fn conflict() -> Failure {
 fn incompatible() -> Failure {
     Failure::new(
         "plugin_version",
-        "Rebuild the plugin for ABI v2 and model protocol v1.",
+        "Rebuild the plugin for ABI v3 and model protocol v1.",
     )
 }
 

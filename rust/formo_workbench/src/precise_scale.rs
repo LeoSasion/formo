@@ -7,11 +7,12 @@ use serde_json::json;
 
 pub(super) struct PreciseScale {
     target: String,
-    current: [f32; 3],
+    current: [f64; 3],
+    anchor: [f64; 3],
     factors: [String; 3],
     linked: bool,
     picking: Option<ScalePivotPick>,
-    pivot: Option<(ScalePivotPick, [f32; 3])>,
+    pivot: Option<(ScalePivotPick, [f64; 3])>,
     invalid: bool,
     pub(super) field_focused: bool,
 }
@@ -22,6 +23,7 @@ impl PreciseScale {
         Self {
             target: object.id.clone(),
             current,
+            anchor: [0.5; 3],
             factors: current.map(format_factor),
             linked: false,
             picking: None,
@@ -31,7 +33,7 @@ impl PreciseScale {
         }
     }
 
-    fn refresh(&mut self, current: [f32; 3]) {
+    fn refresh(&mut self, current: [f64; 3]) {
         if current != self.current {
             self.current = current;
             self.factors = current.map(format_factor);
@@ -39,7 +41,7 @@ impl PreciseScale {
         }
     }
 
-    fn typed(&self) -> Option<[f32; 3]> {
+    fn typed(&self) -> Option<[f64; 3]> {
         if self.linked && self.factors[0] != format_factor(self.current[0]) {
             return parse_factor(&self.factors[0]).map(|factor| [factor; 3]);
         }
@@ -53,16 +55,16 @@ impl PreciseScale {
     }
 }
 
-fn parse_factor(text: &str) -> Option<f32> {
-    let value: f32 = text.trim().replace(',', ".").parse().ok()?;
+fn parse_factor(text: &str) -> Option<f64> {
+    let value: f64 = text.trim().replace(',', ".").parse().ok()?;
     valid_factor(value).then_some(value)
 }
 
-fn valid_factor(value: f32) -> bool {
+fn valid_factor(value: f64) -> bool {
     value > 1e-9 && value <= 1e7
 }
 
-fn format_factor(value: f32) -> String {
+fn format_factor(value: f64) -> String {
     if !(0.00001..1_000_000.0).contains(&value) {
         return format!("{value:.5e}");
     }
@@ -80,6 +82,14 @@ impl Workbench {
         let [id] = self.selected.as_slice() else {
             return None;
         };
+        if self.local_selection()
+            || !self.hidden_selection.is_empty()
+            || self.is_native()
+                && (!self.edit_path.is_empty()
+                    || self.viewport.scale_source(&self.selected).is_none())
+        {
+            return None;
+        }
         self.objects
             .iter()
             .find(|obj| &obj.id == id && obj.kind == "group" && obj.editable)
@@ -98,7 +108,7 @@ impl Workbench {
         let state = self.precise_scale.as_ref()?;
         Some(ViewportTool::PreciseScale {
             pick: state.picking,
-            pivot: state.pivot.map(|(_, point)| point),
+            pivot: state.pivot.map(|(_, point)| point.map(|v| v as f32)),
         })
     }
 
@@ -109,6 +119,9 @@ impl Workbench {
         if let (Some(pick), Some(point)) = (state.picking, response.scale_pivot)
             && response.clicked
         {
+            if let Some(anchor) = response.scale_fraction {
+                state.anchor = anchor;
+            }
             state.pivot = Some((pick, point));
             state.picking = None;
         }
@@ -152,6 +165,7 @@ impl Workbench {
         else {
             return;
         };
+        let native = self.is_native();
         let name = object.name.clone();
         state.refresh(object.scale.unwrap_or([1.0; 3]));
         let chinese = self.chinese;
@@ -190,8 +204,16 @@ impl Workbench {
                                 .color(INK),
                         );
                         ui.label(RichText::new(name).color(MUTED));
+                        if self.geometry_and_guides() {
+                            ui.label(t("Guides stay in place.", "辅助对象保留在原位。"));
+                        }
                         ui.add_space(5.0);
-                        ui.label(RichText::new(t("Axis factors", "各轴倍率")).size(17.0));
+                        let title = if native {
+                            t("Absolute axis factors", "各轴绝对倍率")
+                        } else {
+                            t("Axis factors", "各轴倍率")
+                        };
+                        ui.label(RichText::new(title).size(17.0));
                         ui.add_enabled_ui(!self.busy && state.picking.is_none(), |ui| {
                             for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
                                 field_row(ui, label, |ui| {
@@ -204,7 +226,9 @@ impl Workbench {
                                             .frame(false),
                                     );
                                     state.field_focused |= response.has_focus();
-                                    submit |= response.lost_focus();
+                                    submit |= response.lost_focus()
+                                        && (!native
+                                            || ui.input(|i| i.key_pressed(egui::Key::Enter)));
                                     if axis == 0 && state.linked && response.changed() {
                                         state.factors[1] = state.factors[0].clone();
                                         state.factors[2] = state.factors[0].clone();
@@ -240,6 +264,15 @@ impl Workbench {
                                 Some((ScalePivotPick::Inference, _)) => {
                                     t("Inference point", "推断点")
                                 }
+                                None if native
+                                    && self
+                                        .outliner_groups
+                                        .iter()
+                                        .any(|g| g.id == state.target && g.component) =>
+                                {
+                                    t("Component origin", "组件原点")
+                                }
+                                None if native => t("Box center", "包围盒中心"),
                                 None => t("Object default", "对象默认基点"),
                             },
                         };
@@ -271,11 +304,20 @@ impl Workbench {
                             .clicked()
                         {
                             state.pivot = None;
+                            state.anchor = [0.5; 3];
                             state.picking = None;
                         }
                         ui.add_space(9.0);
                         ui.separator();
                         ui.label(RichText::new(t("Scale", "缩放")).size(17.0));
+                        if native {
+                            submit |= ui
+                                .add_enabled(
+                                    !self.busy && state.picking.is_none(),
+                                    egui::Button::new(t("Apply scale", "应用缩放")),
+                                )
+                                .clicked();
+                        }
                         if ui
                             .add_enabled(
                                 !self.busy && state.picking.is_none(),
@@ -287,7 +329,7 @@ impl Workbench {
                         }
                     });
             });
-        if !self.busy && (submit || reset) {
+        if !self.busy && (submit || reset) && !close && state.picking.is_none() {
             let target = if reset { Some([1.0; 3]) } else { state.typed() };
             state.invalid = target.is_none();
             if let Some(factors) = target {
@@ -297,12 +339,16 @@ impl Workbench {
                     .zip(state.current)
                     .any(|(target, current)| (*target / current - 1.0).abs() >= 1e-6)
                 {
-                    self.edit_gesture(
-                        ui.ctx(),
-                        json!({"op":"scale_exact", "id":state.target, "factor":factors,
-                               "pivot":state.pivot.map(|(_, point)| point)}),
-                        super::Gesture::Idle,
-                    );
+                    if native {
+                        self.apply_absolute_scale(ui.ctx(), &state, factors);
+                    } else {
+                        self.edit_gesture(
+                            ui.ctx(),
+                            json!({"op":"scale_exact", "id":state.target, "factor":factors,
+                                   "pivot":state.pivot.map(|(_, point)| point)}),
+                            super::Gesture::Idle,
+                        );
+                    }
                 }
             }
         }
@@ -311,8 +357,50 @@ impl Workbench {
         }
     }
 
+    #[cfg(all(
+        test,
+        not(target_arch = "wasm32"),
+        feature = "standalone",
+        feature = "qa-benchmark"
+    ))]
+    pub(super) fn test_scale_pick(&mut self, pick: ScalePivotPick) {
+        self.precise_scale.as_mut().unwrap().picking = Some(pick);
+    }
+
+    #[cfg(all(
+        test,
+        not(target_arch = "wasm32"),
+        feature = "standalone",
+        feature = "qa-benchmark"
+    ))]
+    pub(super) fn test_scale_submit(&mut self, ctx: &Context, values: [&str; 3]) {
+        let mut state = self.precise_scale.take().unwrap();
+        assert!(state.picking.is_none());
+        state.factors = values.map(String::from);
+        self.apply_absolute_scale(ctx, &state, state.typed().unwrap());
+        self.precise_scale = Some(state);
+    }
+
+    fn apply_absolute_scale(&mut self, ctx: &Context, state: &PreciseScale, factors: [f64; 3]) {
+        if self
+            .precise_scale_target()
+            .is_some_and(|o| o.id == state.target)
+        {
+            let command = if let Some((ScalePivotPick::Inference, pivot)) = state.pivot {
+                json!({"op":"scale_exact","id":state.target,"factors":factors,"pivot":pivot})
+            } else if state.pivot.is_some() {
+                json!({"op":"scale_exact","id":state.target,"factors":factors,"anchor":state.anchor})
+            } else {
+                json!({"op":"scale_exact","id":state.target,"factors":factors})
+            };
+            self.edit_gesture(ctx, command, super::Gesture::ScaleCommitted);
+        }
+    }
+
     pub(super) fn can_flip_selection(&self) -> bool {
-        !self.selected.is_empty()
+        !self.local_selection()
+            && self.hidden_selection.is_empty()
+            && !self.selected.is_empty()
             && self.selected.iter().all(|id| {
                 self.editable_edges.contains(id)
                     || self.objects.iter().any(|obj| {
@@ -326,6 +414,13 @@ impl Workbench {
     pub(super) fn flip_selection(&mut self, ctx: &Context, axis: ModelAxis, copy: bool) {
         if self.can_flip_selection() {
             self.alternate_mode = false;
+            if self.is_native() {
+                let Some(center) = self.viewport.flip_center(&self.selected) else {
+                    return;
+                };
+                self.edit_gesture(ctx,json!({"op":"flip","ids":self.selected,"axis":axis.name().to_lowercase(),"center":center,"copy":copy}),super::Gesture::Idle);
+                return;
+            }
             self.edit_gesture(
                 ctx,
                 json!({"op":"flip", "ids":self.selected, "axis":axis.name(), "copy":copy}),

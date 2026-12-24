@@ -21,9 +21,7 @@ fn grid<E>(
     dot: impl Fn(V3, V3) -> Result<f64, E>,
 ) -> Result<Patch, E> {
     let mut triangles = Vec::with_capacity(n * n);
-    let mut seams = Vec::with_capacity(3 * n * (n + 1) / 2);
-    let mut start = 0;
-    let mut push = |mut tri: [usize; 3]| -> Result<(), E> {
+    let push = |mut tri: [usize; 3]| -> Result<(), E> {
         let sites = tri.map(|i| points[i]);
         let area = v(region_area(&sites));
         let c = sites
@@ -37,23 +35,7 @@ fn grid<E>(
         triangles.push(tri);
         Ok(())
     };
-    for i in 0..=n {
-        let width = n + 1 - i;
-        for j in 0..width {
-            let a = start + j;
-            if j + 1 < width {
-                push([a, a + width, a + 1])?;
-                if j + 2 < width {
-                    push([a + width, a + width + 1, a + 1])?;
-                }
-                seams.extend([[a, a + width], [a, a + 1]]);
-            }
-            if i > 0 {
-                seams.push([a, a - width]);
-            }
-        }
-        start += width;
-    }
+    let seams = crate::bevel_grid::visit(n, push)?;
     Ok((triangles, seams))
 }
 

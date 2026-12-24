@@ -14,6 +14,7 @@ struct ModelEdge {
     @location(3) normal1: vec3<f32>,
     @location(4) object_id: f32,
     @location(5) flags: u32,
+    @location(6) dash: vec2<u32>,
 };
 
 struct StrokeFragment {
@@ -24,6 +25,8 @@ struct StrokeFragment {
     @location(3) @interpolate(flat) slopes: vec4<f32>,
     @location(4) @interpolate(flat) rgb: vec3<f32>,
     @location(5) world: vec3<f32>,
+    @location(6) @interpolate(flat) dash: vec2<u32>,
+    @location(7) @interpolate(flat) phase: vec3<f32>,
 };
 
 fn flag_set(flags: u32, bit: u32) -> bool {
@@ -33,7 +36,7 @@ fn flag_set(flags: u32, bit: u32) -> bool {
 fn edge_ink(object_id: f32, flags: u32) -> vec3<f32> {
     let style = select(vec3<f32>(0.39, 0.37, 0.34), camera.edge.rgb, camera.edge.w > 0.5);
     let model = select(style, unpack4x8unorm(flags).yzw, flag_set(flags, PAINT));
-    let fade = select(0.0, f32((flags >> 8u) & 255u) / 255.0, flag_set(flags, OUTSIDE));
+    let fade = select(0.0, f32((flags >> 8u) & 255u) / 255.0, flag_set(flags, OUTSIDE) && !flag_set(flags, PAINT));
     let ink = mix(model, vec3<f32>(0.87, 0.86, 0.85), fade);
     return select(ink, selection_ink(vec3<f32>(0.86, 0.24, 0.05)), selected(object_id));
 }
@@ -48,12 +51,18 @@ fn projected_plane_slope(normal: vec3<f32>, point: vec3<f32>) -> vec2<f32> {
 
 fn invisible_stroke() -> StrokeFragment {
     return StrokeFragment(vec4<f32>(2.0, 2.0, 2.0, 1.0), vec2<f32>(0.0),
-        vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
+        vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0),
+        vec2<u32>(0u), vec3<f32>(0.0));
 }
 
 // Two strips are joined by degenerate triangles when copying a selection.
 fn strip_vertex(index: u32) -> u32 {
     return select(min(index, 3u), max(index, 6u) - 6u, index >= 5u);
+}
+
+fn line_period(row: vec2<u32>) -> f32 {
+    if (row.y & 0x80000000u) != 0u { return bitcast<f32>(row.x); }
+    return f32(row.y >> 16u);
 }
 
 fn project_stroke(input_edge: ModelEdge, i: u32, stroke: u32) -> StrokeFragment {
@@ -130,7 +139,8 @@ fn project_stroke(input_edge: ModelEdge, i: u32, stroke: u32) -> StrokeFragment 
     let depth = vec2<f32>(dot(wa - eye, forward), dot(wb - eye, forward));
     let proximity = clamp(vec2<f32>(1.0) - (depth - camera.edge_depth.x) / camera.edge_depth.y,
         vec2<f32>(0.0), vec2<f32>(1.0));
-    let profile_width = select(1.0, camera.edge_style.x, profile);
+    let picked = selected_part(edge.object_id, stroke, true);
+    let profile_width = max(select(1.0, camera.edge_style.x, profile), select(1.0, 3.0, picked));
     let widths = max(vec2<f32>(profile_width), vec2<f32>(1.0) + proximity * (camera.edge_style.y - 1.0)) * scale;
     let cap = select(0.0, camera.edge_depth.w, profile);
     let extension = camera.edge_style.z * scale;
@@ -160,9 +170,22 @@ fn project_stroke(input_edge: ModelEdge, i: u32, stroke: u32) -> StrokeFragment 
     let slope1 = projected_plane_slope(edge.normal1, edge.a);
     let slopes = vec4<f32>(dot(slope0, sideways), dot(slope1, sideways),
         dot(slope0, tangent), dot(slope1, tangent));
+    // 1:50 in model metres, with four units per paper millimetre.
+    // Preserve the selection highlight and Qt's 400-repeat limit.
+    var dash = edge.dash;
+    var phase = vec3<f32>(0.0);
+    if dash.y != 0u {
+        let period = line_period(dash);
+        if picked || flag_set(edge.flags, SOFT) || length(edge.b - edge.a) * 80.0 > period * 400.0 {
+            dash = vec2<u32>(0u);
+        } else {
+            phase = vec3<f32>(length(wa - edge.a) * 80.0, length(wb - wa) * 80.0, a.w / b.w);
+        }
+    }
     return StrokeFragment(clip, stroke_pixel_at_vertex(vec2<f32>(along, side), clip.w), vec4<f32>(widths, len, cap),
         vec4<f32>(limits, select(0.0, 1.0, start), select(0.0, 1.0, end)),
-        slopes, edge_ink(edge.object_id, edge.flags), select(wa, wb, at_end));
+        slopes, select(edge_ink(edge.object_id, edge.flags), selection_ink(vec3<f32>(0.86, 0.24, 0.05)), picked),
+        select(wa, wb, at_end), dash, phase);
 }
 
 @vertex fn vs_stroke(input_edge: ModelEdge, @builtin(vertex_index) i: u32,
@@ -177,12 +200,14 @@ struct EqualStroke {
     @location(2) @interpolate(flat) slopes: vec4<f32>,
     @location(3) @interpolate(flat) rgb: vec3<f32>,
     @location(4) world: vec3<f32>,
+    @location(6) @interpolate(flat) dash: vec2<u32>,
+    @location(7) @interpolate(flat) phase: vec3<f32>,
 };
 
 @vertex fn vs_stroke_equal(input_edge: ModelEdge, @builtin(vertex_index) i: u32,
                            @builtin(instance_index) stroke: u32) -> EqualStroke {
     let s = project_stroke(input_edge, i, stroke);
-    return EqualStroke(s.position, s.pixel, s.widths_length_cap.z, s.slopes, s.rgb, s.world);
+    return EqualStroke(s.position, s.pixel, s.widths_length_cap.z, s.slopes, s.rgb, s.world, s.dash, s.phase);
 }
 
 struct EdgeColor {
@@ -190,11 +215,35 @@ struct EdgeColor {
     @builtin(frag_depth) depth: f32,
 };
 
+// Convert the screen fraction back to a position along the 3D edge.
+fn in_line_gap(row: vec2<u32>, phase: vec3<f32>, fraction: f32) -> bool {
+    if row.y == 0u || fraction < 0.0 || fraction > 1.0 { return false; }
+    let t = fraction * phase.z / mix(1.0, phase.z, fraction);
+    let period = line_period(row);
+    let x = (phase.x + phase.y * t) % period;
+    if (row.y & 0x80000000u) != 0u {
+        let base = (row.y & 0x7fffffffu) * 8u;
+        for (var i = 0u; i < 8u; i++) {
+            let ends = line_record(base + i);
+            if x < ends.x { return false; }
+            if x < ends.y { return true; }
+            if x < ends.z { return false; }
+            if x < ends.w { return true; }
+        }
+        return false;
+    }
+    let first = x < f32(row.x & 255u);
+    let second = x >= f32((row.x >> 8u) & 255u) && x < f32((row.x >> 16u) & 255u);
+    let third = x >= f32(row.x >> 24u) && x < f32(row.y & 255u);
+    return !(first || second || third);
+}
+
 fn stroke_color(fragment: StrokeFragment) -> EdgeColor {
     let pixel = stroke_pixel_at_fragment(fragment.pixel, fragment.position.w);
     let along = pixel.x;
     let side = pixel.y;
     let len = fragment.widths_length_cap.z;
+    if in_line_gap(fragment.dash, fragment.phase, along / len) { discard; }
     let cap = fragment.widths_length_cap.w;
     let limits = fragment.limits_caps.xy;
     let start = fragment.limits_caps.z > 0.5;
@@ -238,6 +287,7 @@ fn equal_stroke_color(fragment: EqualStroke) -> EdgeColor {
     let along = pixel.x;
     let side = pixel.y;
     let len = fragment.length;
+    if in_line_gap(fragment.dash, fragment.phase, along / len) { discard; }
     let scale = camera.edge_view.z;
     // Preserve the original floating-point blend at fractional pixels-per-point.
     let radius = mix(scale, scale, clamp(along / len, 0.0, 1.0)) * 0.5;

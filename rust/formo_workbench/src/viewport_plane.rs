@@ -19,6 +19,7 @@ impl ViewportTool<'_> {
         matches!(
             self,
             Self::Rotate { .. }
+                | Self::GuideCircle(_)
                 | Self::Circle(_)
                 | Self::Polygon { .. }
                 | Self::Rectangle(_)
@@ -31,6 +32,7 @@ impl ViewportTool<'_> {
         matches!(
             self,
             Self::Rotate { center: None, .. }
+                | Self::GuideCircle(None)
                 | Self::Circle(None)
                 | Self::Polygon { center: None, .. }
                 | Self::Rectangle(None)
@@ -41,6 +43,11 @@ impl ViewportTool<'_> {
 }
 
 impl ConstructionPoint {
+    pub(crate) fn radius_at(self, point: Vec3) -> f32 {
+        let normal = Vec3::from(self.normal).normalize_or_zero();
+        normal.cross(point - Vec3::from(self.position)).length()
+    }
+
     pub(crate) fn rectangle_start(self, end: [f32; 3], centered: bool) -> Self {
         if centered {
             Self {
@@ -147,18 +154,21 @@ pub(super) fn hover(
         tool,
         ViewportTool::Paint | ViewportTool::Extrude { face: None }
     ) {
-        // Paint applies to the object. Only P picks one of its two regions.
-        let region = if matches!(tool, ViewportTool::Paint) { None } else { hit.region };
-        if let Some(boundaries) = hit.object.and_then(|id| geometry.face_boundaries(id, region)) {
+        let pull = matches!(tool, ViewportTool::Extrude { .. });
+        let boundaries = if pull {
+            geometry.pull_boundaries(hit)
+        } else {
+            hit.object.and_then(|id| geometry.face_boundaries(id, None))
+        };
+        if let Some(boundaries) = boundaries {
             for boundary in boundaries {
-                draw_path(
-                    painter,
-                    frame,
-                    rect,
-                    boundary.iter().copied(),
-                    true,
-                    Stroke::new(1.7_f32, MARKER),
-                );
+                let outline = |stroke| {
+                    draw_path(painter, frame, rect, boundary.iter().copied(), true, stroke)
+                };
+                if pull {
+                    outline(Stroke::new(4.5_f32, Color32::from_white_alpha(210)));
+                }
+                outline(Stroke::new(if pull { 2.3_f32 } else { 1.7 }, MARKER));
             }
         }
         return;
@@ -176,9 +186,11 @@ pub(super) fn hover(
     let Some(n) = Vec3::from(point.normal).try_normalize() else {
         return;
     };
-    let x = Vec3::X - n * n.x;
+    let red = geometry.drawing_direction(ModelAxis::X).as_vec3();
+    let green = geometry.drawing_direction(ModelAxis::Y).as_vec3();
+    let x = red - n * red.dot(n);
     let u = if x.length() < 0.1 {
-        (Vec3::Y - n * n.y).normalize()
+        (green - n * green.dot(n)).normalize()
     } else {
         x.normalize()
     } * (22.0 * world_px);
@@ -186,7 +198,7 @@ pub(super) fn hover(
     let axes = [ModelAxis::X, ModelAxis::Y, ModelAxis::Z];
     let ink = axes
         .into_iter()
-        .find(|a| a.direction().dot(n).abs() > 0.999)
+        .find(|a| geometry.drawing_direction(*a).as_vec3().dot(n).abs() > 0.999)
         .map_or(INK, ModelAxis::color);
     let stroke = Stroke::new(1.45_f32, ink);
     let halo = Stroke::new(3.0_f32, Color32::from_white_alpha(184));
@@ -215,7 +227,7 @@ pub(super) fn hover(
             };
             outline(vec![a, a + u, a + u + v, a + v], true);
         }
-        ViewportTool::Circle(_) | ViewportTool::Polygon { .. } => {
+        ViewportTool::GuideCircle(_) | ViewportTool::Circle(_) | ViewportTool::Polygon { .. } => {
             let sides = if let ViewportTool::Polygon { sides, .. } = tool {
                 sides.clamp(3, 96)
             } else {
@@ -369,7 +381,7 @@ mod tests {
     fn rectangle_preview_uses_the_selected_side_of_the_axis_threshold() {
         for s in [0.1 - 1e-10_f64, 0.1 + 1e-10_f64] {
             let normal = [(1.-s*s).sqrt(), 0.6*s, 0.8*s];
-            let start = PlaneAnchor { normal, position: [0.; 3] };
+            let start = PlaneAnchor { normal, position: [0.; 3],x_hint:None };
             let end = [0., 1., 2.];
             let drawn = rectangle_corners(start, Vec3::from(end));
             let submitted = formo_core::model::display::sketch_rectangle(

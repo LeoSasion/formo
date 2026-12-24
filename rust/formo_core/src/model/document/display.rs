@@ -4,10 +4,29 @@
 //! Guest plugins use the scoped public queries, never this host interface.
 
 use super::Document;
+#[path = "parts.rs"]
+mod parts;
+pub use parts::{Part, PartList, CutLine};
+#[path = "arc_hint.rs"]
+mod arc_hint;
+pub use arc_hint::{ArcCorner, ArcSupport};
+#[path = "dimension_pull.rs"]
+mod dimension_pull;
+use crate::model::{cuts::Section, scenes::View};
+pub use dimension_pull::{DimensionPlacement, DimensionPull};
+#[path = "environment.rs"]
+mod environment;
+pub use environment::{shadow_direction, FogDisplay};
+#[path = "section_view.rs"]
+mod section_view;
+pub use section_view::{BondView, MasonryBond, SectionCap, SectionMesh, SectionVolume};
+#[path = "follow_path.rs"]
+mod follow_path;
+pub use follow_path::{FollowPreview, FollowRoute};
 pub use crate::model::fm_input::{DimensionStyle, FileView, Units};
 use crate::model::geometry::DISPLAY_TOLERANCE_M;
 pub use crate::model::topology::{
-    Divider, Dividers, EditControls, Opening, Panel, Rim, StrokeSight,
+    Divider, Dividers, EditControls, Opening, Panel, Rim, SnapLine, StrokeSight,
 };
 use crate::model::{
     geometry::{self, Mesh, WireMesh},
@@ -41,6 +60,49 @@ pub fn confirm_pick(
     (hit && distance <= f64::from(limit)).then_some(distance as f32)
 }
 
+/// Bind a three-click rectangle to the directed first edge and the
+/// previewed width. Typed lengths retain their precision through submission.
+pub fn rotated_rectangle(
+    corners: [[f64; 3]; 4],
+    typed: [Option<f64>; 2],
+) -> Result<formo_api::Step> {
+    use sculta_core::math::Vec3;
+    let [a, b, _, d] = corners.map(Vec3::from_array);
+    let first = b - a;
+    let second = d - a;
+    let [w, h] = [
+        typed[0].map(f64::abs).unwrap_or(first.len()),
+        typed[1].map(f64::abs).unwrap_or(second.len()),
+    ];
+    let plane = formo_api::WorkPlane {
+        normal: first.cross(second).to_array(),
+        x_hint: Some(first.to_array()),
+    };
+    let frame = crate::model::work_plane(plane)?;
+    for (preview, local) in
+        corners
+            .into_iter()
+            .zip([[0., 0., 0.], [w, 0., 0.], [w, h, 0.], [0., h, 0.]])
+    {
+        let delta = frame.apply(local);
+        let p = std::array::from_fn(|i| corners[0][i] + delta[i]);
+        let stored = geometry::precise_point(p, "The rotated rectangle loses precision here.")?;
+        if (0..3).any(|i| (stored[i] - preview[i]).abs() >= DISPLAY_TOLERANCE_M) {
+            return crate::model::fail(
+                "precision",
+                "Choose a nearer origin to keep all four corners.",
+            );
+        }
+    }
+    Ok(formo_api::Step::Rectangle {
+        alias: None,
+        name: None,
+        origin: corners[0],
+        size: [w, h],
+        plane: Some(plane),
+    })
+}
+
 /// Ordered, signed work-plane corners for both a standalone profile and an
 /// inset. Only the cursor decides the quadrant when lengths are supplied.
 /// Building each opposite corner directly avoids reflecting a rounded point.
@@ -51,10 +113,27 @@ pub fn sketch_rectangle(
     size: Option<[f64; 2]>,
     centered: bool,
 ) -> Result<[[f64; 3]; 4]> {
-    let frame = crate::model::work_plane(formo_api::WorkPlane {
-        normal,
-        x_hint: None,
-    })?;
+    sketch_rectangle_on_plane(
+        start,
+        cursor,
+        formo_api::WorkPlane {
+            normal,
+            x_hint: None,
+        },
+        size,
+        centered,
+    )
+}
+
+/// Use the same projected drawing direction for preview, locks and placement.
+pub fn sketch_rectangle_on_plane(
+    start: [f64; 3],
+    cursor: [f64; 3],
+    plane: formo_api::WorkPlane,
+    size: Option<[f64; 2]>,
+    centered: bool,
+) -> Result<[[f64; 3]; 4]> {
+    let frame = crate::model::work_plane(plane)?;
     let delta = frame
         .transposed()
         .apply(std::array::from_fn(|i| cursor[i] - start[i]));
@@ -137,7 +216,7 @@ pub struct DrawingLimits {
 }
 
 /// Headroom for the five desktop cameras, lens settings, split ratios
-/// and pane locks, including the indented workbench encoding.
+/// pane locks and resource-free styles, including the indented workbench encoding.
 pub const DESKTOP_VIEW_RESERVE: usize = 16 * 1024;
 
 pub(super) struct Window {
@@ -166,6 +245,13 @@ pub fn rotation_fits(
 
 pub use geometry::placement_fits;
 
+/// Check both extremes of the original profile along its world-space axis.
+pub fn extrusion_fits(bounds: [[f64; 3]; 2], axis: [f64; 3], height: f64) -> bool {
+    bounds
+        .iter()
+        .all(|point| (0..3).all(|i| placement_fits(point[i], axis[i] * height)))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct History {
     /// Stable when undo or redo returns to a saved state. Never a revision.
@@ -185,6 +271,7 @@ pub struct Definition<'a> {
     wire: Arc<WireMesh>,
     pub triangles: Arc<[Triangle]>,
     pub attributes: Option<&'a MeshAttributes>,
+    table: Option<&'a Arc<MeshAttributes>>,
     /// An independent placement of this plain definition may be extruded.
     /// The transaction checks the scope and locks again when submitted.
     pub profile: bool,
@@ -197,20 +284,421 @@ pub struct Definition<'a> {
 /// Neither the object nor the document is pinned by the viewport.
 #[derive(Clone)]
 pub struct PickSource {
+    table: Option<Arc<MeshAttributes>>,
     wire: Arc<WireMesh>,
     triangles: Arc<[Triangle]>,
     placement: Placement,
 }
 
+/// Only incident, partially selected loops. Keep local coordinates until the
+/// cursor supplies the world displacement. No scratch document is needed.
+#[derive(Clone, Debug)]
+pub struct FoldPreview {
+    placement: Placement,
+    points: Vec<[f64; 3]>,
+    moved: Vec<bool>,
+}
+
+impl FoldPreview {
+    pub fn lines(&self, world_delta: [f64; 3]) -> Vec<[[f64; 3]; 2]> {
+        let delta = self.placement.frame.inverse_axes().apply(world_delta);
+        self.transformed(|p| Ok(std::array::from_fn(|i| p[i] + delta[i])))
+    }
+
+    pub fn turned(&self, pivot: [f64; 3], axis: [f64; 3], degrees: f64) -> Vec<[[f64; 3]; 2]> {
+        let Ok(turn) = geometry::Orientation::about(formo_api::RotationAxis::Direction(axis), degrees)
+        else { return Vec::new() };
+        let inverse = self.placement.frame.inverse_axes();
+        self.transformed(|p| {
+            let start = self.placement.transform_point(p);
+            let (_, end) = turn.pivoted(start, pivot)?;
+            let d = inverse.apply(std::array::from_fn(|i| end[i] - start[i]));
+            Ok(std::array::from_fn(|i| p[i] + d[i]))
+        })
+    }
+
+    fn transformed(&self, transform: impl Fn([f64; 3]) -> Result<[f64; 3]>) -> Vec<[[f64; 3]; 2]> {
+        crate::model::topology::fold::preview(&self.points, &self.moved, transform)
+            .unwrap_or_default().into_iter()
+            .map(|line| line.map(|p| self.placement.transform_point(p))).collect()
+    }
+}
+
 /// Original edge strokes incident to a linked edit. A true flag means that
 /// endpoint follows the cursor. The owner still validates the actual move.
 pub struct LinkedOutline {
+    pub folds: Vec<FoldPreview>,
     pub element: formo_api::Element,
+    /// Complete ordered path for a direct move on a mixed wire.
+    pub elements: Vec<formo_api::Element>,
     pub segments: Vec<([[f64; 3]; 2], [bool; 2])>,
     pub faces: Vec<usize>,
 }
 
+/// Selection uses original edge and face ordinals, never display triangles.
+pub struct Selection {
+    pub edges: Vec<usize>,
+    pub faces: Vec<usize>,
+    pub whole: bool,
+}
+
+pub struct BevelPreview {
+    pub loops: Vec<Vec<[f64; 3]>>,
+    pub section: Vec<[f64; 2]>,
+}
 impl PickSource {
+    /// Transient brush overlay in metres. Only original edges incident to a
+    /// displaced vertex are drawn. A preview grants no permission to edit.
+    pub fn terrain_brush(
+        &self,
+        center: [f64; 3],
+        radius: f64,
+        height: f64,
+        cuts: &SectionVolume,
+        mut emit: impl FnMut([[f32; 3]; 2]),
+    ) {
+        use crate::model::terrain;
+        if height == 0.
+            || !height.is_finite()
+            || !radius.is_finite()
+            || radius < 0.001
+            || !terrain::upright(&self.placement)
+            || self.wire.edges.len() > crate::model::linework::MAX_ITEMS
+            || self.wire.faces.iter().any(|f| f.len() != 3)
+            || self.table.as_deref().is_some_and(terrain::protected)
+        {
+            return;
+        }
+        let mut points = Vec::with_capacity(self.wire.points.len());
+        for &p in &self.wire.points {
+            let world = self.placement.transform_point(p);
+            let z = terrain::brush_height(world, center, radius, height);
+            let next = if z == world[2] {
+                p
+            } else {
+                let Ok(q) = terrain::at_height(&self.placement, p, z) else {
+                    return;
+                };
+                q
+            };
+            let stored = if next == p {
+                world
+            } else {
+                self.placement.transform_point(next)
+            };
+            points.push((stored.map(|x| x as f32), next != p));
+        }
+        for (i, &[a, b]) in self.wire.edges.iter().enumerate() {
+            if self.wire.flags(i) & 2 == 0 && (points[a].1 || points[b].1) {
+                if let Some(line) = cuts.segment([points[a].0, points[b].0]) {
+                    emit(line);
+                }
+            }
+        }
+    }
+
+    pub fn texture_sample(
+        &self,
+        face: usize,
+        back: bool,
+    ) -> Option<crate::model::textures::Sample> {
+        let attr = self.face_attributes(face)?;
+        let map = if back {
+            attr.back_texture.as_ref()
+        } else {
+            attr.texture.as_ref()
+        }?;
+        let (anchor, normal, _) =
+            crate::model::explicit::plane(&self.wire.points, self.wire.faces.get(face)?).ok()?;
+        Some(crate::model::textures::Sample::new(
+            self.placement.clone(),
+            anchor.to_array(),
+            normal.to_array(),
+            map.uvw?,
+        ))
+    }
+    pub fn sample_on_face(
+        &self,
+        sample: &crate::model::textures::Sample,
+        face: usize,
+    ) -> Option<[f64; 8]> {
+        let outer = self.wire.faces.get(face)?;
+        let (_, normal, _) = crate::model::explicit::plane(&self.wire.points, outer).ok()?;
+        Some(sample.project(&self.placement, normal.to_array(), &self.wire.points, outer))
+    }
+
+    pub fn paint_mapping(
+        &self,
+        sample: Option<&crate::model::textures::Sample>,
+        tile: &crate::model::textures::Tile,
+        face: usize,
+    ) -> Option<[f64; 8]> {
+        if let Some(sample) = sample {
+            return self.sample_on_face(sample, face);
+        }
+        let (_, n, _) =
+            crate::model::explicit::plane(&self.wire.points, self.wire.faces.get(face)?).ok()?;
+        Some(tile.mapping(n.to_array(), None))
+    }
+
+    pub fn wrap_texture(
+        &self,
+        seed: usize,
+        selected: Option<&[usize]>,
+        mapping: [f64; 8],
+    ) -> Option<std::collections::BTreeMap<usize, [f64; 8]>> {
+        self.wire.faces.get(seed)?;
+        let maps = crate::model::textures::wrap(&self.wire, seed, selected, mapping)?;
+        if maps.keys().any(|&f| {
+            self.face_attributes(f)
+                .is_some_and(|r| r.hidden || r.protected)
+        }) {
+            return None;
+        }
+        Some(maps)
+    }
+
+    /// The definition plane and original rings used by the native texture pins.
+    pub fn texture_frame(&self, face: usize) -> Option<(Placement, [f64; 3], Vec<Vec<[f64; 3]>>)> {
+        let w = &self.wire;
+        let outer = w.faces.get(face)?;
+        let normal =
+            geometry::direction(crate::model::explicit::area_vector(&w.points, outer).to_array())?;
+        let rings = std::iter::once(outer.as_slice())
+            .chain(w.holes_at(face).iter().map(|r| r.as_slice()))
+            .map(|r| {
+                r.iter()
+                    .map(|&i| self.placement.transform_point(w.points[i]))
+                    .collect()
+            })
+            .collect();
+        Some((self.placement.clone(), normal.to_array(), rings))
+    }
+
+    pub fn face_attributes(&self, face: usize) -> Option<&formo_api::FaceAttributes> {
+        let faces = &self.table.as_ref()?.faces;
+        faces
+            .binary_search_by_key(&face, |f| f.face)
+            .ok()
+            .map(|i| &faces[i])
+    }
+
+    /// A complete, connected run between two displayed vertices. The screen
+    /// coordinates identify endpoints only. Test collinearity on the stored
+    /// local points so a rotated occurrence cannot introduce a false bend.
+    pub fn straight_edge_chain(&self, ends: [[f32; 3]; 2]) -> Option<Vec<usize>> {
+        if ends[0] == ends[1] {
+            return None;
+        }
+        let wire = &self.wire;
+        let mut vertices = [None; 2];
+        for (v, &point) in wire.points.iter().enumerate() {
+            let world = self.placement.transform_point(point);
+            let shown = world.map(|x| x as f32);
+            for i in 0..2 {
+                if shown == ends[i]
+                    && (vertices[i].replace(v).is_some()
+                        || (0..3)
+                            .any(|k| (world[k] - f64::from(shown[k])).abs() >= DISPLAY_TOLERANCE_M))
+                {
+                    return None;
+                }
+            }
+        }
+        let [Some(mut start), Some(mut end)] = vertices else {
+            return None;
+        };
+        let line = [wire.points[start], wire.points[end]];
+        let axis = (0..3).max_by(|&i, &j| {
+            let extent = |k: usize| (line[1][k] - line[0][k]).abs();
+            extent(i).total_cmp(&extent(j))
+        })?;
+        let coord = |v: usize| wire.points[v][axis];
+        if coord(start) > coord(end) {
+            std::mem::swap(&mut start, &mut end);
+        }
+        let mut next = HashMap::new();
+        for (edge, &[mut a, mut b]) in wire.edges.iter().enumerate() {
+            if coord(a) > coord(b) {
+                std::mem::swap(&mut a, &mut b);
+            }
+            if coord(a) == coord(b)
+                || coord(a) < coord(start)
+                || coord(b) > coord(end)
+                || ![a, b]
+                    .iter()
+                    .all(|&v| crate::model::topology::collinear(line, wire.points[v]))
+            {
+                continue;
+            }
+            if next.insert(a, (edge, b)).is_some() {
+                return None;
+            }
+        }
+        let mut chain = Vec::new();
+        while start != end {
+            let (edge, b) = *next.get(&start)?;
+            self.visible_edge_softness(edge)?;
+            chain.push(edge);
+            start = b;
+        }
+        Some(chain)
+    }
+
+    /// Hidden edges are restored only by an explicit reveal gesture.
+    pub fn visible_edge_softness(&self, edge: usize) -> Option<bool> {
+        self.wire.edges.get(edge)?;
+        let flags = self.wire.flags(edge);
+        (flags & 2 == 0).then_some(flags & 1 != 0)
+    }
+
+    pub fn edge_attributes(&self, edge: usize) -> Option<&formo_api::EdgeAttributes> {
+        let edges = &self.table.as_ref()?.edges;
+        edges
+            .binary_search_by_key(&edge, |e| e.edge)
+            .ok()
+            .map(|i| &edges[i])
+    }
+
+    pub fn selection(&self, element: formo_api::Element, clicks: u8) -> Option<Selection> {
+        use crate::model::explicit::{boundary, pair};
+        use formo_api::ElementKind as Kind;
+        let wire = &self.wire;
+        let i = element.index;
+        let seed = match element.kind {
+            Kind::Vertex => *crate::model::profile::first_use(wire)?.get(i)?,
+            Kind::Edge => wire.edges.get(i)?[0],
+            Kind::Face => wire.faces.get(i)?[0],
+        };
+        let mut edges = Vec::new();
+        let mut faces = Vec::new();
+        if clicks >= 3 {
+            return Some(self.connected_selection(&[seed]));
+        } else if element.kind == Kind::Face {
+            faces.push(i);
+            if clicks == 2 {
+                let rim: std::collections::HashSet<_> = std::iter::once(&wire.faces[i])
+                    .chain(wire.holes_at(i))
+                    .flat_map(|ring| boundary(ring).map(pair))
+                    .collect();
+                edges.extend(
+                    wire.edges
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(n, &edge)| rim.contains(&pair(edge)).then_some(n)),
+                );
+            }
+        } else if element.kind == Kind::Edge {
+            if let Some(&role) = wire.edge_roles.get(i).filter(|&&r| r != 0) {
+                edges.extend(
+                    wire.edge_roles
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(e, &r)| (r == role).then_some(e)),
+                );
+            } else {
+                edges.push(i);
+            }
+            if clicks == 2 {
+                faces = self.faces_at_edges(&edges, true);
+            }
+        }
+        let whole = edges.len() == wire.edges.len() && faces.len() == wire.faces.len();
+        Some(Selection {
+            edges,
+            faces,
+            whole,
+        })
+    }
+
+    fn connected_selection(&self, seeds: &[usize]) -> Selection {
+        let wire = &self.wire;
+        let rings = wire
+            .faces
+            .iter()
+            .enumerate()
+            .flat_map(|(f, outer)| wire.holes_at(f).iter().map(|ring| [outer[0], ring[0]]));
+        let connected = crate::model::topology::connected_vertices(
+            wire.points.len(),
+            &wire.edges,
+            rings,
+            seeds,
+        );
+        let edges: Vec<_> = wire
+            .edges
+            .iter()
+            .enumerate()
+            .filter_map(|(n, e)| connected[e[0]].then_some(n))
+            .collect();
+        let faces: Vec<_> = wire
+            .faces
+            .iter()
+            .enumerate()
+            .filter_map(|(n, f)| {
+                (connected[f[0]] && !self.face_attributes(n).is_some_and(|r| r.hidden)).then_some(n)
+            })
+            .collect();
+        let whole = self.selection_covers_mesh(edges.len(), faces.len());
+        Selection {
+            edges,
+            faces,
+            whole,
+        }
+    }
+
+    pub fn all_connected(
+        &self,
+        vertices: &[usize],
+        edges: &[usize],
+        faces: &[usize],
+    ) -> Option<Selection> {
+        let wire = &self.wire;
+        let mut seeds = Vec::new();
+        if !vertices.is_empty() {
+            let order = crate::model::profile::first_use(wire)?;
+            for &i in vertices {
+                seeds.push(*order.get(i)?);
+            }
+        }
+        for &i in edges {
+            seeds.push(wire.edges.get(i)?[0]);
+        }
+        for &i in faces {
+            seeds.push(wire.faces.get(i)?[0]);
+        }
+        Some(self.connected_selection(&seeds))
+    }
+
+    /// A seam internal to the selected faces is not part of their outline.
+    pub fn bounding_edges(&self, faces: &[usize]) -> Option<Vec<usize>> {
+        self.face_edges(faces, false)
+    }
+
+    /// Include internal seams when extracting the union of the selected faces.
+    pub fn face_edges(&self, faces: &[usize], include_seams: bool) -> Option<Vec<usize>> {
+        use crate::model::explicit::{boundary, pair};
+        let wire = &self.wire;
+        let mut uses = std::collections::HashMap::new();
+        for &f in faces {
+            for ring in std::iter::once(wire.faces.get(f)?).chain(wire.holes_at(f)) {
+                for e in boundary(ring) {
+                    *uses.entry(pair(e)).or_insert(0usize) += 1;
+                }
+            }
+        }
+        Some(
+            wire.edges
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &e)| {
+                    uses.get(&pair(e))
+                        .is_some_and(|&n| include_seams || n == 1)
+                        .then_some(i)
+                })
+                .collect(),
+        )
+    }
+
     /// Resolve one hit in this immutable drawing. Never treat a triangulation
     /// index or the raw order of a compact prism as an editable vertex.
     pub fn linked_outline(
@@ -218,10 +706,30 @@ impl PickSource {
         element: formo_api::Element,
         endpoint: Option<usize>,
     ) -> Option<LinkedOutline> {
+        self.outline(element, endpoint, false)
+    }
+
+    /// A visible face may be copied with its hidden or softened boundary.
+    /// This does not authorize a linked move of the protected seam.
+    pub fn selection_outline(
+        &self,
+        element: formo_api::Element,
+        endpoint: Option<usize>,
+    ) -> Option<LinkedOutline> {
+        self.outline(element, endpoint, true)
+    }
+
+    fn outline(
+        &self,
+        element: formo_api::Element,
+        endpoint: Option<usize>,
+        selecting: bool,
+    ) -> Option<LinkedOutline> {
         use formo_api::{Element, ElementKind as Kind};
         let wire = &self.wire;
         let mut picked = vec![false; wire.points.len()];
         let mut element = element;
+        let mut elements = Vec::new();
         let loops = |face: usize| {
             wire.faces[face]
                 .iter()
@@ -229,6 +737,7 @@ impl PickSource {
         };
         match element.kind {
             Kind::Edge => {
+                self.visible_edge_softness(element.index)?;
                 let pair = wire.edges.get(element.index)?;
                 if let Some(end) = endpoint {
                     let v = *pair.get(end)?;
@@ -238,6 +747,21 @@ impl PickSource {
                         kind: Kind::Vertex,
                         index: order.iter().position(|&u| u == v)?,
                     };
+                } else if !selecting
+                    && wire.explicit.is_some()
+                    && wire.edge_roles.get(element.index).is_some_and(|&r| r != 0)
+                {
+                    // Use the same range for direct M and single-click selection.
+                    // Endpoint hits above remain individual vertex picks.
+                    for index in self.selection(element, 1)?.edges {
+                        elements.push(Element {
+                            kind: Kind::Edge,
+                            index,
+                        });
+                        for i in wire.edges[index] {
+                            picked[i] = true;
+                        }
+                    }
                 } else {
                     for &i in pair {
                         picked[i] = true;
@@ -251,16 +775,7 @@ impl PickSource {
             }
             _ => return None,
         }
-        let mut segments = Vec::new();
-        for (e, pair) in wire.edges.iter().enumerate() {
-            let moving = pair.map(|v| picked[v]);
-            if moving.contains(&true) {
-                if wire.flags(e) & 3 != 0 {
-                    return None;
-                }
-                segments.push((self.edge(e)?, moving));
-            }
-        }
+        let segments = self.moving_segments(&picked, selecting)?;
         let faces = (0..wire.faces.len())
             .filter(|&f| {
                 if element.kind == Kind::Face {
@@ -277,16 +792,215 @@ impl PickSource {
             })
             .collect();
         Some(LinkedOutline {
+            folds: self.incident_folds(&picked),
             element,
+            elements,
             segments,
             faces,
         })
     }
 
+    pub fn selection_folds(&self, elements: &[formo_api::Element]) -> Vec<FoldPreview> {
+        self.selection_points(elements).map_or_else(Vec::new, |mask| self.incident_folds(&mask))
+    }
+
+    fn incident_folds(&self, mask: &[bool]) -> Vec<FoldPreview> {
+        let wire = &self.wire;
+        if wire.edge_roles.iter().any(|&role| role != 0) {
+            return Vec::new();
+        }
+        wire.faces.iter().enumerate().filter_map(|(face, ring)| {
+            if !(4..=130).contains(&ring.len()) || !wire.holes_at(face).is_empty()
+                || !ring.iter().any(|&i| mask[i]) || ring.iter().all(|&i| mask[i])
+                || self.table.as_ref().is_some_and(|table| {
+                    table.faces.binary_search_by_key(&face, |r| r.face).ok()
+                        .is_some_and(|i| table.faces[i].hidden || table.faces[i].protected)
+                }) {
+                return None;
+            }
+            Some(FoldPreview {
+                placement: self.placement.clone(),
+                points: ring.iter().map(|&i| wire.points[i]).collect(),
+                moved: ring.iter().map(|&i| mask[i]).collect(),
+            })
+        }).take(128).collect()
+    }
+
+    fn moving_segments(
+        &self,
+        picked: &[bool],
+        selecting: bool,
+    ) -> Option<Vec<([[f64; 3]; 2], [bool; 2])>> {
+        let mut segments = Vec::new();
+        for (e, pair) in self.wire.edges.iter().enumerate() {
+            let moving = pair.map(|v| picked[v]);
+            if moving.contains(&true) {
+                let flags = self.wire.flags(e);
+                // An incident hidden line is omitted from the selection
+                // outline. Linked deformation still checks every incident row.
+                if selecting && flags & 2 != 0 {
+                    continue;
+                }
+                if flags & 2 != 0 || !selecting && flags & 1 != 0 {
+                    return None;
+                }
+                segments.push((self.edge(e)?, moving));
+            }
+        }
+        Some(segments)
+    }
+
+    /// Preview in this occurrence. The command resolves these elements again
+    /// on the original mesh and checks the entire motion before storage.
+    pub fn selection_segments(
+        &self,
+        elements: &[formo_api::Element],
+    ) -> Option<Vec<([[f64; 3]; 2], [bool; 2])>> {
+        if !elements
+            .iter()
+            .any(|e| e.kind == formo_api::ElementKind::Face)
+            && elements.iter().any(|e| {
+                e.kind == formo_api::ElementKind::Edge
+                    && self.visible_edge_softness(e.index).is_none()
+            })
+        {
+            return None;
+        }
+        self.moving_segments(&self.selection_points(elements)?, true)
+    }
+
+    /// In the same first-use order as dimension bindings, including hole rims.
+    pub fn selection_vertices(&self, elements: &[formo_api::Element]) -> Option<Vec<bool>> {
+        let mask = self.selection_points(elements)?;
+        Some(
+            crate::model::profile::first_use(&self.wire)?
+                .into_iter()
+                .map(|i| mask[i])
+                .collect(),
+        )
+    }
+
+    fn selection_points(&self, elements: &[formo_api::Element]) -> Option<Vec<bool>> {
+        use formo_api::ElementKind;
+        let wire = &self.wire;
+        let mut picked = vec![false; wire.points.len()];
+        let mut order = None;
+        for e in elements {
+            match e.kind {
+                ElementKind::Vertex => {
+                    if order.is_none() {
+                        order = Some(crate::model::profile::first_use(wire)?);
+                    }
+                    picked[*order.as_ref()?.get(e.index)?] = true;
+                }
+                ElementKind::Edge => {
+                    for &v in wire.edges.get(e.index)? {
+                        picked[v] = true;
+                    }
+                }
+                ElementKind::Face => {
+                    for &v in wire
+                        .faces
+                        .get(e.index)?
+                        .iter()
+                        .chain(wire.holes_at(e.index).iter().flatten())
+                    {
+                        picked[v] = true;
+                    }
+                }
+            }
+        }
+        Some(picked)
+    }
+
+    /// Match only original boundaries. Render diagonals do not count, even
+    /// when a selection window crosses the middle of a triangulated panel.
+    pub fn faces_at_edges(&self, edges: &[usize], crossing: bool) -> Vec<usize> {
+        use crate::model::explicit::{boundary, pair};
+        let wire = &self.wire;
+        let keys: std::collections::HashSet<_> = edges
+            .iter()
+            .filter_map(|&i| wire.edges.get(i).copied().map(pair))
+            .collect();
+        wire.faces
+            .iter()
+            .enumerate()
+            .filter_map(|(i, outer)| {
+                if self.face_attributes(i).is_some_and(|r| r.hidden) {
+                    return None;
+                }
+                let mut hits = std::iter::once(outer)
+                    .chain(wire.holes_at(i))
+                    .flat_map(|ring| boundary(ring))
+                    .map(|e| keys.contains(&pair(e)));
+                (if crossing {
+                    hits.any(|v| v)
+                } else {
+                    hits.all(|v| v)
+                })
+                .then_some(i)
+            })
+            .collect()
+    }
+
+    /// Reuse a copy source after a weld only if the entire old
+    /// definition is still a prefix in the canonical first-use order.
+    /// A split edge, changed rim or reassigned finish invalidates the array.
+    pub fn preserved_copy_rows(&self, next: &Self) -> Option<Vec<formo_api::Element>> {
+        use crate::model::topology::local_wire;
+        use formo_api::{Element, ElementKind};
+        if self.placement != next.placement {
+            return None;
+        }
+        let before = local_wire(&self.wire).ok()?;
+        let after = local_wire(&next.wire).ok()?;
+        if !after.points.starts_with(&before.points)
+            || !after.edges.starts_with(&before.edges)
+            || !after.faces.starts_with(&before.faces)
+            || (0..before.edges.len()).any(|i| {
+                self.wire.flags(i) != next.wire.flags(i)
+                    || self.edge_attributes(i) != next.edge_attributes(i)
+            })
+            || (0..before.faces.len()).any(|i| self.face_attributes(i) != next.face_attributes(i))
+        {
+            return None;
+        }
+        let rows = |n, kind| (0..n).map(move |index| Element { kind, index });
+        Some(
+            rows(before.edges.len(), ElementKind::Edge)
+                .chain(rows(before.faces.len(), ElementKind::Face))
+                .collect(),
+        )
+    }
+
+    pub fn selection_covers_mesh(&self, edges: usize, faces: usize) -> bool {
+        edges == self.wire.edges.len() && faces == self.wire.faces.len()
+    }
+
+    /// A wire endpoint can start a line even with its owner selected.
+    /// This does not grant permission to split the underlying edge.
+    pub fn is_wire(&self) -> bool {
+        self.wire.faces.is_empty()
+    }
+
     /// Cheap menu filter. Validate connectivity, visibility and planarity
     /// in the transaction that actually requests the face.
     pub fn wire_candidate(&self) -> bool {
-        self.wire.faces.is_empty() && self.wire.edges.len() >= 3
+        self.wire.edge_roles.is_empty() && self.wire.faces.is_empty() && self.wire.edges.len() >= 3
+    }
+
+    /// ExtendPath operates only on the unbranched path drawn so far.
+    pub fn is_open_path(&self, n: usize) -> bool {
+        self.wire.edge_roles.is_empty()
+            && self.wire.faces.is_empty()
+            && self.wire.points.len() == n
+            && self.wire.edges.len() + 1 == n
+            && self
+                .wire
+                .edges
+                .iter()
+                .enumerate()
+                .all(|(i, e)| *e == [i, i + 1])
     }
 
     /// Bounds of the complete definition in its own axes, including loose
@@ -295,9 +1009,96 @@ impl PickSource {
         (&self.placement, self.wire.bounds)
     }
 
+    /// Original endpoint IDs in the same first-use order as ReadMeshes.
+    pub fn bevel_vertices(&self) -> Option<Vec<[usize; 2]>> {
+        let mut rank = vec![0; self.wire.points.len()];
+        for (i, v) in crate::model::profile::first_use(&self.wire)?
+            .into_iter()
+            .enumerate()
+        {
+            rank[v] = i
+        }
+        Some(self.wire.edges.iter().map(|e| e.map(|v| rank[v])).collect())
+    }
+
+    /// Return the changed face loops in world metres for this occurrence.
+    pub fn bevel_preview(
+        &self,
+        elements: &[formo_api::Element],
+        options: &formo_api::BevelOptions,
+    ) -> Result<BevelPreview> {
+        use crate::model::topology;
+        if !self.wire.edge_roles.is_empty() {
+            return crate::model::fail("curve", "Keep analytic curve sources intact.");
+        }
+        let mut graph = topology::local_wire(&self.wire)?;
+        topology::check_source(
+            &formo_api::TopologyEdit::Bevel {
+                elements: elements.to_vec(),
+                options: options.clone(),
+            },
+            self.wire.explicit.is_some(),
+            &graph,
+            false,
+        )?;
+        let mut attrs = self.table.as_deref().cloned().unwrap_or_default();
+        let section = topology::bevel::preview(&mut graph, &mut attrs, elements, options)?;
+        let mut loops = Vec::new();
+        for (f, rings) in graph.faces.iter().enumerate() {
+            if let Some(old) = self.wire.faces.get(f) {
+                if old.len() == rings[0].len()
+                    && old
+                        .iter()
+                        .zip(&rings[0])
+                        .all(|(&a, &b)| self.wire.points[a] == graph.points[b])
+                {
+                    continue;
+                }
+            }
+            for ring in rings {
+                loops.push(
+                    ring.iter()
+                        .map(|&v| self.placement.transform_point(graph.points[v]))
+                        .collect(),
+                );
+            }
+        }
+        Ok(BevelPreview { section, loops })
+    }
+
+    pub fn edge_vertices(&self, index: usize) -> Option<[usize; 2]> {
+        let [a, b] = *self.wire.edges.get(index)?;
+        let order = crate::model::profile::first_use(&self.wire)?;
+        Some([
+            order.iter().position(|&v| v == a)?,
+            order.iter().position(|&v| v == b)?,
+        ])
+    }
+
+    /// Face bounds stay available even when every boundary stroke is hidden.
+    pub fn face_corners(&self, index: usize) -> impl Iterator<Item = [f64; 3]> + '_ {
+        self.wire.faces.get(index).into_iter().flatten()
+            .map(|&i| self.placement.transform_point(self.wire.points[i]))
+    }
+
     pub fn edge(&self, index: usize) -> Option<[[f64; 3]; 2]> {
         let ends = self.wire.edges.get(index)?;
         Some(ends.map(|i| self.placement.transform_point(self.wire.points[i])))
+    }
+
+    /// The full original face at a display triangle, including its voids.
+    /// Transform the area vector by the cofactor of the occurrence.
+    pub fn net_area(&self, index: usize) -> Option<f64> {
+        let face = self.triangles.get(index)?.face;
+        let area = |ring: &[usize]| {
+            let v = crate::model::explicit::area_vector(&self.wire.points, ring);
+            let [a,b,c]=self.placement.frame.transposed().0.map(sculta_core::math::Vec3::from_array);
+            let [x,y,z]=v.to_array();
+            let w=b.cross(c)*x+c.cross(a)*y+a.cross(b)*z;
+            w.dot(w).sqrt() * 0.5
+        };
+        let value=area(self.wire.faces.get(face)?)-self.wire.holes_at(face).iter().map(|r|area(r)).sum::<f64>();
+        (value>0.).then_some(value)
     }
 
     /// A point and the front normal in world metres. Form the cross product
@@ -313,18 +1114,94 @@ impl PickSource {
         let normal = geometry::direction((b - a).cross(c - a).to_array())?;
         Some([
             self.placement.transform_point(a.to_array()),
-            self.placement.frame.apply(normal.to_array()),
+            geometry::direction(self.placement.frame.inverse_axes().transposed().apply(normal.to_array()))?.to_array(),
         ])
     }
 }
 
+/// Convert a rim pick into the work plane's X direction. Typed radii
+/// survive independently of the rounded construction cursor.
+pub fn radial_profile(
+    origin: [f64; 3],
+    normal: [f64; 3],
+    rim: [f64; 3],
+    typed: Option<f64>,
+    sides: u32,
+    smooth: bool,
+) -> std::result::Result<formo_api::Step, formo_api::Failure> {
+    use sculta_core::math::Vec3;
+    let n = geometry::direction(normal)
+        .ok_or_else(|| formo_api::Failure::new("plane", "Pick a drawing plane."))?;
+    let v = Vec3::from_array(rim) - Vec3::from_array(origin);
+    let radial = v - n * n.dot(v);
+    let radius = typed.unwrap_or_else(|| radial.dot(radial).sqrt());
+    let x_hint = (radial.dot(radial) >= 1e-12).then(|| radial.to_array());
+    Ok(formo_api::Step::RadialProfile {
+        alias: None,
+        name: None,
+        origin,
+        radius,
+        sides,
+        smooth,
+        plane: Some(formo_api::WorkPlane { normal, x_hint }),
+    })
+}
+
 impl Definition<'_> {
+    pub fn radial_centers(&self) -> impl Iterator<Item = [f64; 3]> {
+        self.wire
+            .radial
+            .or_else(|| self.wire.explicit.as_ref()?.wire_circle.as_deref().copied())
+            .into_iter()
+            .flat_map(|r| {
+                [[0.; 3], [0., 0., r.height]]
+                    .into_iter()
+                    .take(if r.height != 0. { 2 } else { 1 })
+            })
+    }
+
     pub fn pick_source(&self, placement: &Placement) -> PickSource {
         PickSource {
+            table: self.table.cloned(),
             wire: self.wire.clone(),
             triangles: self.triangles.clone(),
             placement: placement.clone(),
         }
+    }
+
+    pub fn texture_normal(&self, face: usize) -> Option<[f64; 3]> {
+        let ring = self.wire.faces.get(face)?;
+        let area = crate::model::explicit::area_vector(&self.wire.points, ring);
+        geometry::direction(area.to_array()).map(|n| n.to_array())
+    }
+
+    pub fn texture_sides(
+        &self,
+        inherited: Option<&str>,
+        library: &crate::model::textures::Library,
+    ) -> [bool; 2] {
+        if library.is_empty() {
+            return [false; 2];
+        }
+        let painted = |m: Option<&str>| m.is_some_and(|m| library.get(m).is_some());
+        let faces = self.attributes.map_or(&[][..], |a| a.faces.as_slice());
+        let mut sides = [faces.len() < self.face_count() && painted(inherited); 2];
+        for row in faces.iter().filter(|r| !r.hidden) {
+            let front = painted(row.material.as_deref().or(inherited));
+            sides[0] |= front;
+            sides[1] |= if row.double_sided {
+                front
+            } else {
+                painted(row.back_material.as_deref().or_else(|| {
+                    if row.material.is_none() {
+                        inherited
+                    } else {
+                        None
+                    }
+                }))
+            };
+        }
+        sides
     }
 
     pub fn points(&self) -> &[[f64; 3]] {
@@ -337,6 +1214,13 @@ impl Definition<'_> {
 
     pub fn soft(&self, edge: usize) -> bool {
         self.wire.flags(edge) & 1 != 0
+    }
+
+    pub fn has_hidden_elements(&self) -> bool {
+        self.wire.explicit.as_ref().is_some_and(|g| g.has_hidden)
+            || self
+                .attributes
+                .is_some_and(|a| a.faces.iter().any(|r| r.hidden))
     }
 
     pub fn hidden(&self, edge: usize) -> bool {
@@ -360,7 +1244,7 @@ impl Definition<'_> {
     /// Unlike whole-profile extrusion, F also accepts a single explicit
     /// face, including a sloped one or one with element paint.
     pub fn can_offset(&self) -> bool {
-        crate::model::topology::isolated(
+        self.wire.edge_roles.is_empty() && crate::model::topology::isolated(
             self.face_count(),
             self.edges().len(),
             self.face_loops(0).map(<[usize]>::len),
@@ -377,6 +1261,11 @@ impl Definition<'_> {
         (allowed(DEFAULT_LAYER)
             || !uses_default_layer(table, self.face_count() + self.edges().len()))
             && assigned_layers(table).all(allowed)
+    }
+
+    /// Ordered curve runs on an explicit mesh require a root-level pull.
+    pub fn segmented_curves(&self) -> bool {
+        self.wire.explicit.is_some() && !self.wire.edge_roles.is_empty()
     }
 
     /// Face ordinals for pulls, openings and movable dividers. Resolve
@@ -401,9 +1290,12 @@ impl Definition<'_> {
 }
 
 pub struct Item<'a> {
+    /// The nearest assigned layer for display. Does not change edit scope.
+    pub display_layer: &'a str,
     pub object: &'a Object,
     pub parent: Option<&'a str>,
     pub root: &'a str,
+    pub terrain: Option<crate::model::terrain::Display>,
     pub depth: usize,
     pub world: Placement,
     pub mirrored: bool,
@@ -414,6 +1306,44 @@ pub struct Item<'a> {
     pub component: bool,
     pub definition: Option<usize>,
     pub bounds: Option<[[f64; 3]; 2]>,
+}
+
+impl Item<'_> {
+    pub fn absolute_scale(&self) -> Option<[f64; 3]> {
+        let baked = self.object.scale_factors.as_deref().copied();
+        let Some(s) = self.object.instance_scale.as_deref() else {
+            return baked;
+        };
+        let base = baked.unwrap_or([1.; 3]);
+        let local = self.object.drawing_axes.as_deref().map_or(*s, |axes| {
+            crate::model::batch::scaling::in_child(axes.frame, *s).expect("validated drawing axes")
+        });
+        Some(std::array::from_fn(|i| base[i] * local[i]))
+    }
+
+    /// Drawing coordinates in this occurrence, independent of mesh storage.
+    pub fn drawing_frame(&self) -> Placement {
+        // Drawing axes and the scale grips are always unit length, even
+        // when mesh vertices are transformed by a scaled placement.
+        let mut rigid = self.world.clone();
+        if let Some(scale) = self.object.instance_scale.as_deref() {
+            if self.depth == 0 {
+                rigid.frame = geometry::Orientation::from(self.object).rows();
+            } else {
+                for row in &mut rigid.frame.0 {
+                    *row = std::array::from_fn(|i| row[i] / scale[i]);
+                }
+            }
+        }
+        let Some(axes) = self.object.drawing_axes.as_deref() else {
+            return rigid;
+        };
+        let mut frame = crate::model::hierarchy::drawing_frame(&rigid, axes);
+        frame.origin = self.world.transform_point(axes.origin);
+        frame
+    }
+
+
 }
 
 pub struct DimensionLine {
@@ -437,6 +1367,15 @@ impl DimensionLine {
         offset: [f64; 3],
         axis: Option<&str>,
     ) -> ([[f64; 3]; 2], f64) {
+        let (line, distance, _) = Self::projected_frame([a, b], offset, axis);
+        (line, distance)
+    }
+
+    pub(in crate::model) fn projected_frame(
+        [a, b]: [[f64; 3]; 2],
+        offset: [f64; 3],
+        axis: Option<&str>,
+    ) -> ([[f64; 3]; 2], f64, Option<[f64; 3]>) {
         use crate::drawing_vector::{length, Hypot, V3};
         use std::convert::Infallible;
         let ab: [f64; 3] = std::array::from_fn(|i| b[i] - a[i]);
@@ -477,7 +1416,11 @@ impl DimensionLine {
                 a[2] + f64::from(z),
             ]
         });
-        (line, distance)
+        (
+            line,
+            distance,
+            linear.map(|V3(x, y, z)| [x, y, z].map(f64::from)),
+        )
     }
 }
 
@@ -503,15 +1446,115 @@ impl<'a> Swatch<'a> {
 }
 
 pub struct Drawing<'a> {
+    pub aids: formo_api::ModelingAids,
+    pub cuts: SectionVolume,
+    pub clipped: HashMap<usize, SectionMesh>,
     pub history: History,
     pub units: Option<&'a Units>,
     pub dimension_style: Option<&'a DimensionStyle>,
     pub definitions: Vec<Definition<'a>>,
     pub items: Vec<Item<'a>>,
     pub layers: &'a [Layer],
+    pub hatch_patterns: &'a crate::model::pat::Library,
+    pub line_types: &'a crate::model::lin::Styles,
     pub active_layer: &'a str,
+    pub north_deg: f64,
+    pub textures: &'a crate::model::textures::Library,
+    pub site: &'a crate::model::survey::Book,
+    pub guides: &'a [formo_api::ConstructionGuide],
     pub materials: Vec<Swatch<'a>>,
     pub dimensions: Vec<DimensionLine>,
+}
+
+/// Local drawing axes and the full, unrounded vertex span of a grouped
+/// selection. Keep this separate from edit permissions for loose meshes.
+#[derive(Clone)]
+pub struct ScaleBox {
+    /// Only the original top-level scale targets can expose scale grips.
+    pub scale_grips: bool,
+    pub slot: usize,
+    pub frame: Placement,
+    pub limits: [[f64; 3]; 2],
+}
+
+impl Drawing<'_> {
+    pub fn scale_boxes(&self) -> HashMap<String, ScaleBox> {
+        let mut boxes = self.closed_boxes(0..self.items.len(), 0);
+        boxes.retain(|_, b| b.scale_grips);
+        boxes
+    }
+
+    /// Oriented boxes of the direct, closed placements in a resolved edit
+    /// scope. These give drawing references only, never edit permissions.
+    pub fn closed_boxes(
+        &self,
+        scope: std::ops::Range<usize>,
+        depth: usize,
+    ) -> HashMap<String, ScaleBox> {
+        let Some(items) = self.items.get(scope.clone()) else {
+            return HashMap::new();
+        };
+        if items.first().is_some_and(|item| item.depth != depth)
+            || items.iter().any(|item| item.depth < depth)
+            || self.items.get(scope.end).is_some_and(|item| item.depth > depth)
+        {
+            return HashMap::new();
+        }
+        let layers: HashMap<_, _> = self
+            .layers
+            .iter()
+            .map(|l| (l.name.as_str(), l.writable()))
+            .collect();
+        let mut boxes = HashMap::new();
+        let mut roots = items
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.depth == depth)
+            .peekable();
+        while let Some((offset, root)) = roots.next() {
+            let end = roots.peek().map_or(items.len(), |(i, _)| *i);
+            if !root.editable
+                || (root.component
+                    && (root.object.child_count != 0 || root.definition.is_none()))
+                || (!root.component && (root.object.child_count == 0 || root.definition.is_some()))
+            {
+                continue;
+            }
+            let rows = &items[offset..end];
+            let mut scale = ScaleBox {
+                scale_grips: depth == 0,
+                slot: scope.start + offset,
+                frame: root.drawing_frame(),
+                limits: [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]],
+            };
+            let allowed = rows.iter().all(|item| {
+                if item.component && item.depth != depth {
+                    scale.scale_grips = false;
+                }
+                if !item.editable || item.component && item.object.child_count > 0 {
+                    return false;
+                }
+                let Some(i) = item.definition else {
+                    return item.object.child_count > 0;
+                };
+                let mesh = &self.definitions[i];
+                if item.object.child_count > 0
+                    || !mesh.editable_layers(|k| layers.get(k) == Some(&true))
+                {
+                    return false;
+                }
+                for &p in mesh.points() {
+                    let q = scale.frame.local_point(item.world.transform_point(p));
+                    geometry::extend_scale_bounds(&mut scale.limits, q);
+                }
+                true
+            });
+            if allowed && scale.limits[0][0].is_finite() {
+                boxes.insert(root.object.id.clone(), scale);
+            }
+        }
+        boxes
+    }
 }
 
 enum Source {
@@ -605,6 +1648,7 @@ impl DrawingCache {
             wire,
             triangles,
             attributes: mesh.attributes(),
+            table: mesh.attribute_table(),
             profile: mesh.is_profile(),
             local_height,
         })
@@ -612,6 +1656,7 @@ impl DrawingCache {
 }
 
 struct Tree<'a> {
+    view: Option<&'a View>,
     file: FileTree<'a>,
     owners: HashMap<&'a str, (usize, &'a Mesh)>,
     layers: HashMap<&'a str, &'a Layer>,
@@ -629,14 +1674,18 @@ impl<'a> Tree<'a> {
         };
         let ancestor = parent.map(|(i, _)| &self.items[i]);
         let root = ancestor.map_or(object.id.as_str(), |p| p.root);
-        let visible = !object.hidden && ancestor.is_none_or(|p| p.visible);
+        let hidden = self.view.map_or(object.hidden, |v| v.hidden(object));
+        let visible = !hidden && ancestor.is_none_or(|p| p.visible);
         let layer = self
             .layers
             .get(object.layer.as_deref().unwrap_or(DEFAULT_LAYER))
             .ok_or_else(invalid)?;
         let visible = visible && layer.visible;
-        let editable =
-            visible && !object.locked && !layer.locked && ancestor.is_none_or(|p| p.editable);
+        let editable = self.view.is_none()
+            && visible
+            && !object.locked
+            && !layer.locked
+            && ancestor.is_none_or(|p| p.editable);
         let owner = self.file.owner(node.source_id().unwrap_or(&object.id));
         let (definition, bounds) = if let Some(&(index, mesh)) = self.owners.get(owner) {
             let placement = world.placed(mesh.extent())?;
@@ -648,8 +1697,18 @@ impl<'a> Tree<'a> {
         };
         let index = self.items.len();
         self.items.push(Item {
+            display_layer: object
+                .layer
+                .as_deref()
+                .or_else(|| ancestor.map(|p| p.display_layer))
+                .unwrap_or(DEFAULT_LAYER),
             object,
             root,
+            terrain: node
+                .container
+                .as_ref()
+                .and_then(|c| c.terrain)
+                .or_else(|| ancestor.and_then(|a| a.terrain)),
             component: node.source_id().is_some(),
             definition,
             bounds,
@@ -728,10 +1787,120 @@ impl Document {
         self.checked_drawing(self.window.as_deref().ok_or_else(invalid)?)
     }
 
+    /// Render a temporary masonry draft at the requested paper scale.
+    /// Resolve the joint style before clipping so every cap, including
+    /// openings and rotated wall bands, follows the normal drawing path.
+    pub fn with_brick_drawing<T>(
+        &self,
+        layer: &str,
+        draft: formo_api::LayerHatch,
+        denominator: u16,
+        read: impl FnOnce(&Drawing<'_>, &[Section]) -> T,
+    ) -> Result<T> {
+        use formo_api::{HatchPattern, JointStyle};
+        let window = self.window.as_deref().ok_or_else(invalid)?;
+        let mut layers = self.layers.clone();
+        let row = layers
+            .iter_mut()
+            .find(|l| l.name == layer && l.visible && !l.locked)
+            .ok_or_else(invalid)?;
+        let mut h = crate::model::cuts::checked_hatch(draft)?.ok_or_else(invalid)?;
+        if denominator == 0
+            || !h.pattern.is_brick()
+            || !row.hatch.is_some_and(|stored| stored.pattern == h.pattern)
+        {
+            return Err(invalid());
+        }
+        if h.joints.is_none() {
+            match denominator {
+                1..=15 => h.joints = Some(JointStyle::Double),
+                16..=74 => h.joints = Some(JointStyle::Single),
+                _ => {
+                    // The paper diagonal uses 1.5 mm pitch at unit scale.
+                    // on_layer normally draws it at 1:50.
+                    h.pattern = HatchPattern::Diagonal;
+                    h.scale *= f64::from(denominator) / 50.;
+                    h.angle = 0.;
+                    h.on_paper = Some(true);
+                    h.offset_mm = None;
+                    h.brick_mm = None;
+                    h.mortar = false;
+                }
+            }
+        }
+        row.hatch = Some(h);
+        let drawing = self.checked_view(window, &layers, &self.sections, None)?;
+        Ok(read(&drawing, &self.sections))
+    }
+
+    /// Render a transient section movement against this revision in metres.
+    /// Keep the original view as the source for interaction and snapping.
+    pub fn with_section_drawing<T>(
+        &self,
+        edit: formo_api::SectionEdit,
+        read: impl FnOnce(&Drawing<'_>, &[Section]) -> T,
+    ) -> Result<T> {
+        if !matches!(
+            edit,
+            formo_api::SectionEdit::Translate { .. }
+                | formo_api::SectionEdit::Rotate { .. }
+                | formo_api::SectionEdit::Face { .. }
+        ) {
+            return Err(invalid());
+        }
+        let window = self.window.as_deref().ok_or_else(invalid)?;
+        let (_, sections) = crate::model::cuts::edit(&self.sections, edit, 1.)?;
+        let drawing = self.checked_view(window, &self.layers, &sections, None)?;
+        Ok(read(&drawing, &sections))
+    }
+
+    /// Project the live graph into a named scene without recalling the scene.
+    /// The borrowed layers and section state are local to this read. The
+    /// drawing is for rendering only and never authorizes a pick or an edit.
+    pub fn with_scene_drawing<T>(
+        &self,
+        id: &str,
+        read: impl FnOnce(&Drawing<'_>, &[Section], &View) -> T,
+    ) -> Result<T> {
+        let window = self.window.as_deref().ok_or_else(invalid)?;
+        let view = self
+            .scenes
+            .views
+            .iter()
+            .find(|v| v.id == id)
+            .ok_or_else(invalid)?;
+        let mut layers = self.layers.clone();
+        for layer in &mut layers {
+            layer.visible = view.layer_visible(layer);
+        }
+        let sections = view.sections(&self.sections)?;
+        let drawing = self.checked_view(window, &layers, &sections, Some(view))?;
+        Ok(read(&drawing, &sections, view))
+    }
+
     fn checked_drawing(&self, window: &Window) -> Result<Drawing<'_>> {
+        self.checked_view(window, &self.layers, &self.sections, None)
+    }
+
+    fn checked_view<'a>(
+        &'a self,
+        window: &Window,
+        layers: &'a [Layer],
+        sections: &[Section],
+        view: Option<&'a View>,
+    ) -> Result<Drawing<'a>> {
         crate::model::dimensions::check_labels(&self.dimensions)?;
         let mut cache = window.cache.lock().map_err(|_| invalid())?;
-        let drawing = self.drawing(&mut cache)?;
+        let mut drawing = self.drawing_for(&mut cache, layers, view)?;
+        if drawing.aids.show_section_cuts {
+            drawing.cuts = SectionVolume::new(sections, drawing.aids.show_section_fill);
+        }
+        let shown: std::collections::HashSet<_> = drawing
+            .layers
+            .iter()
+            .filter(|l| l.visible)
+            .map(|l| l.name.as_str())
+            .collect();
         let mut remaining = window.limits;
         let capacity = || {
             Failure::new(
@@ -739,13 +1908,27 @@ impl Document {
                 "The expanded drawing exceeds the desktop capacity.",
             )
         };
+        remaining.edges = remaining
+            .edges
+            .checked_sub(drawing.guides.len())
+            .ok_or_else(capacity)?;
         if drawing.items.len() > remaining.placements {
             return Err(capacity());
         }
         // Tree::visit emits parents first. Hidden subtrees have no visible
         // descendants. Keep just one unrounded placement per active depth.
         let mut path: Vec<Placement> = Vec::new();
-        for item in drawing.items.iter().filter(|i| i.visible) {
+        let mut pat_work = crate::model::pat::InkBudget { work: 2_000_000 };
+        let mut hatches = HashMap::new();
+        if drawing.cuts.uses_layers() {
+            hatches.extend(
+                layers
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index,l)| Some((l.name.as_str(), (index,l.hatch?)))),
+            );
+        }
+        for (at, item) in drawing.items.iter().enumerate().filter(|(_, i)| i.visible) {
             path.truncate(item.depth);
             if path.len() != item.depth {
                 return Err(invalid());
@@ -780,6 +1963,19 @@ impl Document {
                     "Use a local origin. A displayed vertex would move by 0.05 mm or more.",
                 ));
             }
+            if let Some(mut view) = drawing.cuts.clip(
+                mesh,
+                &item.world,
+                |l| shown.contains(l),
+                &mut remaining,
+                item.display_layer,
+                &hatches,
+            )? {
+                if !self.patterns.is_empty() {
+                    view.draw_patterns(layers, &self.patterns, &mut pat_work, &mut remaining)?;
+                }
+                drawing.clipped.insert(at, view);
+            }
         }
         Ok(drawing)
     }
@@ -795,6 +1991,15 @@ impl Document {
     /// Read the current state without consuming event cursors or command
     /// quotas. No parser, document clone or service request is involved.
     pub fn drawing(&self, cache: &mut DrawingCache) -> Result<Drawing<'_>> {
+        self.drawing_for(cache, &self.layers, None)
+    }
+
+    fn drawing_for<'a>(
+        &'a self,
+        cache: &mut DrawingCache,
+        layers: &'a [Layer],
+        view: Option<&'a View>,
+    ) -> Result<Drawing<'a>> {
         let file = FileTree::new(&self.objects, &self.index, &self.shared);
         let mut owners = HashMap::new();
         let mut definitions = Vec::new();
@@ -811,19 +2016,33 @@ impl Document {
         let mut tree = Tree {
             file,
             owners,
-            layers: self.layers.iter().map(|l| (l.name.as_str(), l)).collect(),
+            view,
+            layers: layers.iter().map(|l| (l.name.as_str(), l)).collect(),
             items: Vec::with_capacity(self.objects.len()),
         };
         for root in &self.objects {
             tree.visit(root, None)?;
         }
         Ok(Drawing {
+            aids: view.map_or(self.scenes.aids, |v| v.aids),
+            cuts: SectionVolume::default(),
+            clipped: HashMap::new(),
             history: self.history_state(),
-            units: self.workbench.as_ref().and_then(|m| m.units.as_ref()),
-            dimension_style: self.workbench.as_ref().map(|m| &m.style),
+            units: self
+                .scenes
+                .document_units
+                .as_ref()
+                .or_else(|| self.workbench.as_ref().and_then(|m| m.units.as_ref())),
+            dimension_style: self.scenes.dimension_style.as_deref(),
             definitions,
             items: tree.items,
-            layers: &self.layers,
+            layers,
+            hatch_patterns: &self.patterns,
+            line_types: &self.lines,
+            north_deg: self.ctx.north_deg.unwrap_or_default(),
+            textures: self.textures(),
+            site: self.survey_book(),
+            guides: &self.guides,
             active_layer: self.ctx.active_layer.as_deref().unwrap_or(DEFAULT_LAYER),
             materials: self
                 .materials

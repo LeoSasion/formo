@@ -4,7 +4,7 @@
 use super::{malformed, ENTRIES};
 use formo_plugin_api::{
     Action, Capability, ComponentScope, Context, Entry, Extension, ExtensionResult, Failure,
-    MeshHandle, MeshTopology, Next, Outcome, PreviewTargets, Snapshot, Step, TopologyEdit,
+    MeshHandle, Next, Outcome, PreviewTargets, Snapshot, Step, TopologyEdit,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -45,76 +45,6 @@ pub struct Proposal {
 }
 
 pub struct Align;
-
-fn plan(mesh: &MeshTopology, seed: usize) -> Result<(usize, Vec<usize>), Failure> {
-    if seed >= mesh.faces.len() {
-        return Err(Failure::new("face", "Select a face in this definition."));
-    }
-    // One compact table instead of two heap vectors per edge and face.
-    // An edge with a third incidence is marked as a branch. Only reject
-    // branches reached from the selected seed.
-    #[derive(Clone, Copy)]
-    enum Uses {
-        Free,
-        One((usize, bool)),
-        Two((usize, bool), (usize, bool)),
-        Branch,
-    }
-    let mut edges = vec![Uses::Free; mesh.edges.len()];
-    let mut offsets = vec![0; mesh.faces.len() + 1];
-    let mut links = Vec::with_capacity(2 * mesh.edges.len());
-    mesh.visit_edges(|step| {
-        let (face, edge) = (step.face, step.edge);
-        let record = (face, step.reversed);
-        edges[edge] = match edges[edge] {
-            Uses::Free => Uses::One(record),
-            Uses::One(first) if first.0 != face => Uses::Two(first, record),
-            _ => Uses::Branch,
-        };
-        links.push(edge);
-        offsets[face + 1] = links.len();
-    })?;
-    let mut flips = vec![None; mesh.faces.len()];
-    flips[seed] = Some(false);
-    let mut stack = vec![(seed, false)];
-    let mut connected = 0;
-    while let Some((f, flip)) = stack.pop() {
-        connected += 1;
-        for &e in &links[offsets[f]..offsets[f + 1]] {
-            let ((a, ad), (b, bd)) = match edges[e] {
-                Uses::One(_) => continue,
-                Uses::Two(a, b) => (a, b),
-                _ => {
-                    return Err(Failure::new(
-                        "non_manifold",
-                        "Resolve branching edges in the selected patch first.",
-                    ))
-                }
-            };
-            let other = if f == a { b } else { a };
-            let expected = flip ^ (ad == bd);
-            match flips[other] {
-                Some(v) if v != expected => {
-                    return Err(Failure::new(
-                        "orientation",
-                        "The patch has contradictory edge directions.",
-                    ))
-                }
-                Some(_) => {}
-                None => {
-                    flips[other] = Some(expected);
-                    stack.push((other, expected));
-                }
-            }
-        }
-    }
-    let reverse = flips
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, v)| (v == Some(true)).then_some(i))
-        .collect();
-    Ok((connected, reverse))
-}
 
 impl Extension for Align {
     type Arguments = Selection;
@@ -162,7 +92,7 @@ impl Extension for Align {
                 return Err(error);
             }
             let mesh = definitions.get(item.definition).ok_or_else(malformed)?;
-            let (connected, reverse) = plan(mesh, seed.face).map_err(|mut e| {
+            let (connected, reverse) = mesh.orient_faces(seed.face, true).map_err(|mut e| {
                 e.item = Some(i);
                 e
             })?;

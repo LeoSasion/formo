@@ -78,6 +78,9 @@ fn full_object(
         prototype_id,
         child_count,
         translation,
+        instance_scale: None,
+        scale_factors: None,
+        drawing_axes: None,
         rotation_z,
         mirrored,
         frame,
@@ -121,6 +124,7 @@ fn visit_rows(
                     degrees,
                     mirrored,
                     frame: frame.map(Into::into),
+                    stretch: None,
                 })
                 .unwrap_or_default(),
             complete: None,
@@ -234,6 +238,9 @@ impl super::hierarchy::Node for LiveGroup<'_> {
             material,
             hidden: read(group.getattr("hidden"))?,
             locked: read(group.getattr("locked"))?,
+            instance_scale: None,
+            scale_factors: None,
+            drawing_axes: None,
             local: local.into(),
             world: world.into(),
         })
@@ -1443,7 +1450,7 @@ impl<'py> Host for Live<'py> {
         // Rebuilding the indexed graph below would otherwise turn an
         // untagged profile into an explicit mesh before eligibility checks.
         let snapshot = self.topology(id, None)?;
-        super::topology::check_source(edit, explicit, &snapshot.graph)?;
+        super::topology::check_source(edit, explicit, &snapshot.graph, false)?;
         let mut mesh = snapshot.editable()?;
         let attrs = self.mesh_attributes(id, None)?;
         if !attrs.is_empty() {
@@ -1503,7 +1510,12 @@ impl<'py> Host for Live<'py> {
         self.check_retired(&patch)
     }
 
-    fn commit(&mut self, patch: Patch, receipt: super::Receipt) -> Result<()> {
+    fn commit(
+        &mut self,
+        patch: Patch,
+        receipt: super::Receipt,
+    ) -> Result<std::sync::Arc<formo_api::Changes>> {
+        let forward = std::sync::Arc::clone(&receipt.forward);
         self.check_retired(&patch)?;
         // Check before packaging or invoking any workbench mutation.
         if self
@@ -1525,7 +1537,7 @@ impl<'py> Host for Live<'py> {
                 Failure::new("commit", "The workbench could not commit the model batch.")
             })?;
         self.ctx.generation += 1;
-        Ok(())
+        Ok(forward)
     }
 
     fn history(&mut self, action: Action) -> Result<(Arc<Changes>, String)> {
@@ -2016,6 +2028,9 @@ fn append_children<'py>(
         material,
         hidden,
         locked,
+        instance_scale: _,
+        scale_factors: _,
+        drawing_axes: _,
         local,
         world,
     } in children

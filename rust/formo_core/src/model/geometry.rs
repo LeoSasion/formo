@@ -31,6 +31,8 @@ pub(super) fn direction(value: Point) -> Option<Vec3> {
 mod orientation;
 mod prism;
 mod scaling;
+pub(super) use scaling::{extend_scale_bounds, ScalePivot};
+mod stroke;
 pub(super) use orientation::Orientation;
 pub(super) use prism::orthogonal_profile;
 mod bounds;
@@ -49,6 +51,8 @@ pub struct Mesh {
 
 #[derive(Clone, Debug, Default)]
 struct ElementData {
+    section_circle: Option<Radial>,
+    equator: Option<Radial>,
     attributes: Option<Arc<formo_api::MeshAttributes>>,
     history: Option<Arc<Vec<formo_api::TopologyChange>>>,
 }
@@ -63,8 +67,39 @@ pub(super) struct Cylinder {
     pub segments: u32,
 }
 
+/// Authored circle or regular polygon. Preserve the radial seam, exact
+/// requested radius and the distinction between smooth and hard walls.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Radial {
+    pub height: f64,
+    pub radius: f64,
+    pub sides: u32,
+    pub smooth: bool,
+}
+
+impl Radial {
+    fn vertex(&self, i: u32) -> [f64; 2] {
+        let turn = 4 * i;
+        let (x, y) = if turn % self.sides == 0 {
+            match turn / self.sides {
+                0 => (1., 0.),
+                1 => (0., 1.),
+                2 => (-1., 0.),
+                _ => (0., -1.),
+            }
+        } else {
+            let (s, c) = (std::f64::consts::TAU * f64::from(i) / f64::from(self.sides)).sin_cos();
+            (c, s)
+        };
+        [self.radius * x, self.radius * y]
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub(super) struct WireMesh {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radial: Option<Radial>,
     pub points: Vec<Point>,
     #[serde(skip)]
     pub bounds: [Point; 2],
@@ -139,7 +174,12 @@ impl WireMesh {
 
     pub(super) fn flags(&self, edge: usize) -> u8 {
         self.explicit.as_ref().map_or_else(
-            || u8::from(self.edge_roles.get(edge) == Some(&0)),
+            || {
+                u8::from(
+                    self.edge_roles.get(edge) == Some(&0)
+                        && (self.cylinder.is_some() || self.radial.is_some_and(|r| r.smooth)),
+                )
+            },
             |g| g.flags[edge],
         )
     }
@@ -149,7 +189,7 @@ impl WireMesh {
     }
 
     // The bottom and top rings share indices at a constant offset. Only
-    // native cylinder rims have curve IDs and soft wall seams.
+    // smooth extrusions use both rim IDs and soft wall seams.
     fn prism(
         points: Vec<Point>,
         bounds: [Point; 2],
@@ -189,6 +229,7 @@ impl WireMesh {
             edges: Cow::Owned(edges),
             faces: Cow::Owned(faces),
             cylinder,
+            radial: None,
             holes,
             edge_roles,
             explicit: None,
@@ -288,6 +329,21 @@ fn length(value: f64) -> Result<f64> {
 }
 
 impl Mesh {
+    /// A frozen occurrence can only be shown and pasted against the same
+    /// immutable definition. A box without wire storage is defined by size.
+    pub(super) fn same_snapshot(&self, other: &Self) -> bool {
+        fn same<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+            match (a, b) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+        }
+        self.size == other.size
+            && same(&self.wire_mesh, &other.wire_mesh)
+            && same(&self.edits, &other.edits)
+    }
+
     pub fn rectangle(x: f64, y: f64) -> Result<Self> {
         Ok(Self {
             size: [length(x)?, length(y)?, 0.],
@@ -354,7 +410,11 @@ impl Mesh {
     }
 
     pub(super) fn attributes(&self) -> Option<&formo_api::MeshAttributes> {
-        self.edits.as_ref()?.attributes.as_deref()
+        self.attribute_table().map(Arc::as_ref)
+    }
+
+    pub(super) fn attribute_table(&self) -> Option<&Arc<formo_api::MeshAttributes>> {
+        self.edits.as_ref()?.attributes.as_ref()
     }
 
     fn edit_data(&mut self) -> &mut ElementData {
@@ -363,6 +423,16 @@ impl Mesh {
 
     pub(super) fn set_attributes(&mut self, attributes: formo_api::MeshAttributes) {
         self.edit_data().attributes = (!attributes.is_empty()).then(|| Arc::new(attributes));
+    }
+
+    pub(super) fn has_hidden_elements(&self) -> bool {
+        self.wire_mesh
+            .as_ref()
+            .and_then(|m| m.explicit.as_ref())
+            .is_some_and(|g| g.has_hidden)
+            || self
+                .attributes()
+                .is_some_and(|a| a.faces.iter().any(|f| f.hidden))
     }
 
     pub(super) fn is_explicit(&self) -> bool {
@@ -415,6 +485,75 @@ impl Mesh {
             p[2] = -0.;
         }
         Ok(Self::from_graph(wire))
+    }
+
+    pub(super) fn radial(&self) -> Option<Radial> {
+        self.wire_mesh.as_ref()?.radial
+    }
+
+    pub(super) fn authored_curve(&self) -> bool {
+        self.has_rims() && self.source().is_none()
+    }
+
+    pub(super) fn has_rims(&self) -> bool {
+        self.wire_mesh
+            .as_ref()
+            .is_some_and(|wire| !wire.edge_roles.is_empty())
+    }
+
+    pub(super) fn regular_profile(source: Radial) -> Result<Self> {
+        let Radial {
+            radius,
+            sides,
+            height,
+            ..
+        } = source;
+        if !(3..=super::profile::MAX_CORNERS as u32).contains(&sides) {
+            return fail("segments", "Use 3 to 512 sides for a radial profile.");
+        }
+        length(radius)?;
+        let points = (0..sides).map(|i| source.vertex(i)).collect();
+        let mut wire = super::profile::build(points, vec![], 1.)?;
+        if wire.points.len() != sides as usize {
+            return fail("size", "Use a larger radius or fewer sides.");
+        }
+        wire.radial = Some(Radial {
+            height: 0.,
+            ..source
+        });
+        wire.edge_roles = vec![1; wire.edges.len()];
+        let mut mesh = Self::from_graph(wire);
+        if height != 0. {
+            mesh.extrude(height)?;
+        }
+        Ok(mesh)
+    }
+
+    pub(super) fn verify_radial(&self, origin: Point, frame: Orientation) -> Result<()> {
+        let wire = self.wire();
+        let radial = wire.radial.expect("regular profile");
+        let center = point(origin)?;
+        for (i, &p) in wire.points.iter().enumerate() {
+            let [x, y] = radial.vertex(i as u32 % radial.sides);
+            let goal = frame.apply([
+                x,
+                y,
+                if i < radial.sides as usize {
+                    0.
+                } else {
+                    radial.height
+                },
+            ]);
+            let actual = frame.apply(p);
+            for j in 0..3 {
+                if (coordinate(center[j] + actual[j])? - (origin[j] + goal[j])).abs()
+                    >= DISPLAY_TOLERANCE_M
+                {
+                    return fail("precision", "A rim point loses precision at this location.");
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn cylinder(radius: f64, height: f64, segments: u32) -> Result<Self> {
@@ -489,7 +628,7 @@ impl Mesh {
     // A canonical rectangle and a four-point polygon can encode the same
     // face. Resolve this ambiguity identically after an FM or live read.
     pub(super) fn existing_profile(&self, measured: bool) -> Self {
-        if !self.is_profile() {
+        if !self.is_profile() || self.has_rims() {
             return self.clone();
         }
         if let Some(wire) = self.wire_mesh.as_ref() {
@@ -547,6 +686,9 @@ impl Mesh {
                 point[2] = height;
             }
             wire.bounds[1][2] = height;
+            if let Some(r) = wire.radial.as_mut() {
+                r.height = height;
+            }
             if let Some(c) = wire.cylinder.as_mut() {
                 c.height = height;
             }
@@ -563,8 +705,10 @@ impl Mesh {
             );
         }
         let height = length(height)?;
+        self.size[2] = height;
         if let Some(flat) = self.wire_mesh.take() {
             let mut wire = Arc::unwrap_or_clone(flat);
+            let stroke = wire.stroke_segments();
             wire.points.extend_from_within(..);
             let n = wire.points.len() / 2;
             for p in &mut wire.points[n..] {
@@ -572,16 +716,23 @@ impl Mesh {
             }
             // Extrusion only raises the top. The local XY extrema are unchanged.
             wire.bounds[1][2] = height;
-            self.wire_mesh = Some(Arc::new(WireMesh::prism(
+            let mut raised = WireMesh::prism(
                 wire.points,
                 wire.bounds,
                 wire.faces.into_owned().pop().expect("profile"),
                 wire.holes.pop().unwrap_or_default(),
                 wire.pieces,
                 None,
-            )));
+            );
+            if let Some(radial) = wire.radial {
+                raised.radial = Some(Radial { height, ..radial });
+                raised.edge_roles = [1, 2, 0].repeat(n);
+            }
+            self.wire_mesh = Some(Arc::new(raised));
+            if let Some(segments) = stroke {
+                self.tag_stroke(segments)?;
+            }
         }
-        self.size[2] = height;
         Ok(())
     }
 
@@ -685,6 +836,7 @@ impl Mesh {
             edges: Cow::Borrowed(&t.edges),
             faces: Cow::Borrowed(&t.faces),
             cylinder: None,
+            radial: None,
             edge_roles: Vec::new(),
             explicit: None,
             projections: Default::default(),

@@ -16,7 +16,7 @@ const NAME: &str = "oblique.fm";
 const MID: [f32; 3] = [2., 0.866_025_4, 0.5];
 const ORIGIN: [f32; 3] = [0.; 3];
 const ARM: [f32; 3] = [4., 0., 0.];
-const INSIDE: [f32; 3] = [1.15, 2.54, 0.4];
+const INSIDE: [f32; 3] = [-0.81, 4.4, 0.4];
 
 #[derive(Clone, Copy, Debug)]
 enum Input {
@@ -31,7 +31,9 @@ enum Input {
     Pick([f32; 3]),
     ReleaseThenMove([f32; 3]),
     Key(Key),
+    Connected,
     Ctrl(Key),
+    Seam(f64),
     Fit,
     TapCtrl,
     Text(&'static str),
@@ -48,6 +50,7 @@ const PLAN: &[Input] = &[
     Fit,
     Press(Key::Space),
     Pick([2., 1., 0.]),
+    Input::Connected,
     Check(0),
     Press(Key::Q),
     Press(Key::ArrowUp),
@@ -58,10 +61,11 @@ const PLAN: &[Input] = &[
     Ctrl(Key::Z),
     Check(0),
     Press(Key::Q),
-    Pick(ORIGIN),
-    Pick(ARM),
+    // Keep the copy clear of the source so the two placements remain independent.
+    Pick([-0.25, 2., 0.]),
+    Pick([4., 2., 0.]),
     TapCtrl,
-    Text("37.125°"),
+    Text("127.125°"),
     Press(Key::Enter),
     Check(2),
     Ctrl(Key::Z),
@@ -70,7 +74,7 @@ const PLAN: &[Input] = &[
     Check(2),
     Fit,
     Press(Key::P),
-    Pick([1.15, 2.54, 0.]),
+    Pick([-0.81, 4.4, 0.]),
     Text("+400mm"),
     Press(Key::Enter),
     Check(3),
@@ -88,8 +92,8 @@ const PLAN: &[Input] = &[
     Press(Key::Space),
     Pick(INSIDE),
     Press(Key::R),
-    Pick([0.65, 2.34, 0.4]),
-    Pick([1.55, 2.74, 0.4]),
+    Pick([-1.26, 4.2, 0.4]),
+    Pick([-0.36, 4.6, 0.4]),
     Check(4),
     Ctrl(Key::Z),
     Check(3),
@@ -118,6 +122,7 @@ const PLAN: &[Input] = &[
     Fit,
     Press(Key::Space),
     Pick(MID),
+    Input::Connected,
     Check(6),
     Press(Key::Q),
     Pick(MID),
@@ -164,8 +169,31 @@ const PLAN: &[Input] = &[
     Press(Key::Enter),
     Check(9),
     Fit,
+    // Draw outward from the corner, then grab the one shared edge.
+    Press(Key::R),
+    Pick(ORIGIN),
+    Hover([-0.25, 0.5, 0.]),
+    Text("1250mm,2000mm"),
+    Press(Key::Enter),
+    Input::Seam(0.),
+    Fit,
+    Press(Key::Space),
+    Pick([0., 1., 0.]),
+    Press(Key::M),
+    Text("250mm,0,0"),
+    Press(Key::Enter),
+    Input::Seam(0.25),
+    Ctrl(Key::Z),
+    Input::Seam(0.),
+    Ctrl(Key::Y),
+    Input::Seam(0.25),
+    Ctrl(Key::Z),
+    Ctrl(Key::Z),
+    Check(9),
+    Fit,
     Press(Key::Space),
     Pick([2., 1., 0.]),
+    Input::Connected,
     Press(Key::Q),
     Press(Key::ArrowRight),
     Pick(ORIGIN),
@@ -264,6 +292,7 @@ const PLAN: &[Input] = &[
     Fit,
     Press(Key::Space),
     Pick(PANEL),
+    Input::Connected,
     Press(Key::S),
     Pick(LEFT_EDGE),
     Hover([2.4, 4.1, 2.]),
@@ -287,6 +316,7 @@ const PLAN: &[Input] = &[
     Fit,
     Press(Key::Space),
     Pick(PANEL),
+    Input::Connected,
     Press(Key::S),
     Pick(RIGHT_FACE),
     TapCtrl,
@@ -384,7 +414,9 @@ fn verify_reference_picks(doc: &Document, stage: usize) -> Result<(), String> {
         })
         .collect();
     check(
-        rows.len() == stage - 12 && rows[0].0 == 1 && rows[1].0 == 0,
+        rows.len() == 2
+            && rows[0].0 == 1 + usize::from(stage >= 15)
+            && rows[1].0 == usize::from(stage == 16),
         &format!("plane {stage} source was modified or an object missing {rows:?}"),
     )?;
     for (i, origin) in [[2., 0., 0.], [1.01, -2., 0.]]
@@ -392,13 +424,28 @@ fn verify_reference_picks(doc: &Document, stage: usize) -> Result<(), String> {
         .enumerate()
         .take(stage - 14)
     {
-        let (count, actual, n) = rows[i + 2];
-        check(
-            count == 1
-                && n == [0., 0., 1.]
-                && DVec3::from(actual).distance(DVec3::from(*origin)) < 0.00005,
-            &format!("plane {stage} new item {i} had wrong direction {rows:?}"),
-        )?;
+        let item = &drawing.items[i];
+        let mesh = &drawing.definitions[item.definition.unwrap()];
+        let width = if i == 0 { 1. } else { 2. };
+        let p = DVec3::from(*origin);
+        let ring = mesh
+            .face_loops(i.abs_diff(1))
+            .next()
+            .ok_or("missing joined ring")?;
+        for corner in [
+            p,
+            p + DVec3::X * width,
+            p + DVec3::Y,
+            p + DVec3::X * width + DVec3::Y,
+        ] {
+            check(
+                ring.iter().any(|&v| {
+                    DVec3::from(item.world.transform_point(mesh.points()[v])).distance(corner)
+                        < 0.00005
+                }),
+                &format!("plane {stage} missing corner {corner:?}"),
+            )?;
+        }
     }
     Ok(())
 }
@@ -408,11 +455,7 @@ fn verify_work_plane(doc: &Document, stage: usize) -> Result<(), String> {
     let drawing = doc
         .drawing(&mut DrawingCache::default())
         .map_err(|e| e.message)?;
-    let count = match stage {
-        9 | 10 => 1,
-        11 | 12 => 2,
-        _ => 3,
-    };
+    let count = if stage == 13 { 2 } else { 1 };
     check(
         drawing.items.len() == count,
         &format!("plane {stage} {} objects", drawing.items.len()),
@@ -422,15 +465,25 @@ fn verify_work_plane(doc: &Document, stage: usize) -> Result<(), String> {
     for (i, item) in drawing.items.iter().enumerate() {
         let mesh = &drawing.definitions[item.definition.ok_or("missing sheet")?];
         let normal = DVec3::from(item.world.frame.apply([0., 0., 1.]));
-        let expected = if stage == 9 || i == 2 { DVec3::Z } else { n };
+        let expected = if stage == 9 || i == 1 { DVec3::Z } else { n };
         check(
             normal.distance(expected) < 1e-12,
             &format!("plane {stage}/{i} normal {normal:?} wanted {expected:?}"),
         )?;
-        let raised = i == 1 && stage >= 12;
+        let raised = i == 0 && stage >= 12;
+        let faces = if i == 1 || stage < 11 {
+            1
+        } else if raised {
+            7
+        } else {
+            2
+        };
         check(
-            mesh.face_count() == if raised { 6 } else { 1 },
-            "sheet unexpectedly split",
+            mesh.face_count() == faces,
+            &format!(
+                "plane {stage} expected {faces} faces, got {}",
+                mesh.face_count()
+            ),
         )?;
         let points: Vec<_> = mesh
             .points()
@@ -443,7 +496,6 @@ fn verify_work_plane(doc: &Document, stage: usize) -> Result<(), String> {
                 DVec3::X * 4.,
                 if stage == 9 { DVec3::Y * 2. } else { v * 2. },
             ),
-            1 => (-DVec3::X * 1.25, DVec3::X * 1.25, v),
             _ => {
                 // Free pointer location is checked at screen tolerance. The
                 // dimensions, horizontal constraint and center are exact.
@@ -463,8 +515,12 @@ fn verify_work_plane(doc: &Document, stage: usize) -> Result<(), String> {
             origin + across,
         ] {
             let actual = |p| points.iter().any(|q| q.distance(p) < 0.00005);
+            let side = DVec3::new((base.x / 4. - 1.) * 1.25, 0., 0.) + v * (base.y / (2. * v.y));
             check(
-                actual(base) && (!raised || actual(base + n * 0.25)),
+                actual(base)
+                    && (i != 0
+                        || stage < 11
+                        || (actual(side) && (!raised || actual(side + n * 0.25)))),
                 &format!("plane {stage}/{i} corner {base:?}, got {points:?}"),
             )?;
         }
@@ -499,6 +555,7 @@ impl Replay {
             let angle = match stage {
                 0 | 6 => 0_f64,
                 1 => 90.,
+                2..=5 => 127.125,
                 _ => 37.125,
             };
             let (s, c) = angle.to_radians().sin_cos();
@@ -671,6 +728,37 @@ impl Replay {
                 "rotation tab did not close",
             )?,
             Check(i) => self.check_rotation(i)?,
+            Input::Seam(x) => {
+                let bytes = self.app.native.as_ref().unwrap().save(
+                    self.app.session.as_deref().unwrap(),
+                    self.app.modeling.revision().unwrap(),
+                    None,
+                )?;
+                let doc = Document::from_fm(&bytes).map_err(|e| e.message)?;
+                let drawing = doc
+                    .drawing(&mut DrawingCache::default())
+                    .map_err(|e| e.message)?;
+                let [sheet] = drawing.items.as_slice() else {
+                    return Err("the adjacent rectangles did not join".into());
+                };
+                let mesh = &drawing.definitions[sheet.definition.ok_or("missing sheet")?];
+                let points: Vec<_> = mesh
+                    .points()
+                    .iter()
+                    .map(|&p| sheet.world.transform_point(p))
+                    .collect();
+                check(
+                    mesh.face_count() == 2
+                        && points.len() == 6
+                        && [0., 2.].iter().all(|&y| points.contains(&[x, y, 0.])),
+                    &format!("expected one seam at {x}, got {points:?}"),
+                )?;
+            }
+            Input::Connected => {
+                self.app.run(ctx,Action::ExpandSelection(super::super::actions::SelectionExpansion::Connected));
+                check(self.app.part_selection.as_ref().is_some_and(|p|p.whole),
+                    "the picked profile must select its entire connected mesh")?;
+            }
             Press(k) => key(raw, k, Modifiers::NONE),
             Ctrl(k) => key(raw, k, ctrl),
             Text(t) => raw.events.push(Event::Text(t.into())),

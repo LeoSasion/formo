@@ -507,6 +507,7 @@ mod tests {
                 display,
                 None,
                 Some(cache),
+                None,
             );
             assert!(gpu.shared_face_pipeline.is_some());
             assert!(gpu.face_pipeline.is_none());

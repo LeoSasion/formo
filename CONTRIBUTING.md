@@ -62,7 +62,9 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 查看返回的 `plugin.data` 与 `plugin.source_revision`。网格下标只在当前快照中有效。引用嵌套成员时应保留实例路径，版本变化后需重新读取。
 
-插件 ABI 与建模协议独立版本化。命令需显式声明执行类型、入口和权限。注册、预算及错误处理见[插件契约](docs/formo-plugin-api.md#协议版本与执行类型)。单位、批内引用、预览、版本冲突见[建模接口](docs/formo-api.md)。示例、日志和提交中不要包含凭据或会话配置。
+插件 ABI 与建模协议独立版本化。当前宿主要求 ABI v3 和模型协议 v1。请用当前 Rust SDK 重编译旧版插件。导出函数为 `formo_input_v3` 和 `formo_call_v3`。实例坐标轴可能包含缩放，请用 `Placement::local_point` 转换世界点。混合编组请用 `Changes::top_level_delta()` 统计顶层净变化。
+
+命令需显式声明执行类型、入口和权限。注册、预算及错误处理见[插件契约](docs/formo-plugin-api.md#协议版本与执行类型)。单位、批内引用、预览、版本冲突见[建模接口](docs/formo-api.md)。示例、日志和提交中不要包含凭据或会话配置。
 
 ## 文档服务环境
 

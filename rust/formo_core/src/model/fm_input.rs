@@ -12,10 +12,11 @@ use super::{
 };
 use crate::jsondoc::{mesh_blocks, Block};
 pub use display::FileView;
-pub(super) use display::{Camera, Views};
+pub(super) use display::{Camera, Lens, Views};
 use formo_api::{Failure, Layer, Object, DEFAULT_LAYER};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 pub const MAX_NATIVE_FILE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -28,7 +29,7 @@ pub(super) fn unsupported() -> Failure {
 
 /// Presentation settings from the workbench are retained with the document.
 /// These never change the recipe's length unit or the metre geometry in FM.
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DimensionStyle {
     pub decimals: u8,
@@ -36,53 +37,111 @@ pub struct DimensionStyle {
     pub font_size: u8,
     pub color: [u8; 3],
     norma: String,
-    base_step_mm: f64,
+    pub base_step_mm: f64,
     pub ends: String,
     pub show_unit: bool,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Units {
-    pub length: String,
-    pub precision: u8,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    area: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    volume: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub angle: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    area_precision: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    volume_precision: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub angle_precision: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub decimal: Option<String>,
+impl DimensionStyle {
+    pub fn initial(units: Option<&Units>) -> Self {
+        Self {
+            units: units.map_or("m", |u| &u.length).to_owned(),
+            decimals: units.map_or(2, |u| u.precision),
+            font_size: 9,
+            color: [45, 55, 75],
+            norma: "iso".into(),
+            base_step_mm: 8.,
+            ends: "arrow".into(),
+            show_unit: true,
+        }
+    }
+
+    pub(super) fn supported(&self) -> bool {
+        Units::LENGTHS.contains(&self.units.as_str())
+            && self.decimals <= 6
+            && (6..=28).contains(&self.font_size)
+            && (1.0..=60.0).contains(&self.base_step_mm)
+            && matches!(self.ends.as_str(), "arrow" | "tick" | "none")
+    }
+}
+
+pub use formo_api::DocumentUnits as Units;
+
+/// Reserve one disjoint range per curve-bearing definition, not per edge.
+/// Imported IDs can be sparse. Assign their ranges once at open, so moving
+/// an imported definition cannot renumber a later addition to its outline.
+#[derive(Clone)]
+pub(super) struct RimIds {
+    pub ids: Arc<[u64]>,
+    pub extra: u64,
+}
+
+#[derive(Clone)]
+pub(super) struct CurveBlocks {
+    next: u64,
+    occupied: Arc<HashSet<u64>>,
+}
+
+impl CurveBlocks {
+    pub fn new(existing: impl Iterator<Item = u64>) -> Self {
+        let next = 1_u64 << 31;
+        let occupied = existing
+            .filter(|&id| id >= next)
+            .map(|n| n & !255)
+            .collect();
+        Self {
+            next,
+            occupied: Arc::new(occupied),
+        }
+    }
+
+    pub fn take_block(&mut self) -> u64 {
+        // Even at one range per input byte the 64 MiB file bound keeps
+        // these numbers below the exact integer limit of JSON doubles.
+        while self.occupied.contains(&self.next) {
+            self.next += 256;
+        }
+        let start = self.next;
+        self.next += 256;
+        start
+    }
 }
 
 pub(super) struct Workbench {
+    // Only populated while reproducing the source for the open proof.
+    pub legacy_hatch_options: bool,
+    pub legacy_scenes: Option<Box<super::scenes::qt::Legacy>>,
     pub version: String,
     pub plain: bool,
-    pub style: DimensionStyle,
     pub units: Option<Units>,
     pub omit_empty_materials: bool,
     // Workbench curves are assigned at creation, independently of file order.
-    pub rims: HashMap<String, [u64; 2]>,
+    pub rims: HashMap<String, RimIds>,
+    pub blocks: CurveBlocks,
 }
 
 pub(super) struct Loaded {
     pub view: FileView,
     pub workbench: Option<Workbench>,
+    pub curves: super::fm::CurveTable,
     pub dimensions: Vec<super::dimensions::Dimension>,
     pub repeated_history: bool,
     pub namespace: String,
     pub materials: super::Palette,
     pub layers: Vec<Layer>,
+    pub hatch_patterns: super::pat::Library,
+    pub line_types: super::lin::Styles,
     pub plugin_data: super::data::Records,
     pub active_layer: Option<String>,
+    pub north_deg: f64,
+    pub guides: Vec<formo_api::ConstructionGuide>,
+    pub sections: Vec<super::cuts::Section>,
+    pub named_scenes: super::scenes::Book,
+    pub textures: super::textures::Library,
+    pub site: super::survey::Book,
+    pub text_labels: Vec<super::leaders::Leader>,
     pub objects: Vec<Creation>,
+    pub kept: Vec<Creation>,
     pub shared: super::hierarchy::Shared,
     pub nested: super::hierarchy::NestedMeshes,
 }
@@ -91,20 +150,55 @@ pub(super) struct Loaded {
 struct File {
     app_version: String,
     igz_format: u8,
+    scene_format: Option<u8>,
+    base_format: Option<u8>,
+    #[serde(default)]
+    curve_ids: super::fm::CurveTable,
     layout: Option<String>,
     scene: Scene,
 }
 
 #[derive(Deserialize)]
 struct Scene {
+    #[serde(default)]
+    hatch_patterns: super::pat::Library,
+    #[serde(default)]
+    line_types: super::lin::Library,
+    #[serde(default)]
+    linetype_colors: super::lin::Colors,
+    saved_views: Option<Vec<super::scenes::qt::Saved>>,
+    display_style: Option<super::scenes::qt::Style>,
+    shadows: Option<super::scenes::qt::Shadows>,
+    scene_folders: Option<Vec<String>>,
+    scene_folder_parents: Option<std::collections::BTreeMap<String, String>>,
+    scene_animation: Option<super::scenes::qt::Timing>,
     ifc_namespace: String,
     #[serde(default)]
     groups: Vec<Group>,
     #[serde(default)]
+    kept_components: Vec<Group>,
+    #[serde(default)]
     layers: Vec<LayerName>,
     active_layer: Option<String>,
+    #[serde(default)]
+    north_deg: f64,
+    #[serde(default)]
+    guides: Vec<formo_api::ConstructionGuide>,
+    #[serde(default)]
+    sections: Vec<super::cuts::Section>,
+    #[serde(default)]
+    named_scenes: super::scenes::Book,
+    #[serde(default)]
+    site: super::survey::Book,
+    #[serde(default)]
+    material_images: super::textures::Library,
+    #[serde(default)]
+    text_labels: Vec<super::leaders::Leader>,
+    #[serde(default)]
+    guide_circles: Vec<super::guides::Circle>,
     materials: Option<Vec<Paint>>,
     dimension_style: Option<DimensionStyle>,
+    native_dimension_style: Option<DimensionStyle>,
     #[serde(default)]
     dimensions: Vec<super::dimensions::Dimension>,
     camera: Option<Box<Camera>>,
@@ -124,6 +218,22 @@ struct Proto {
 
 #[derive(Deserialize)]
 struct LayerName {
+    #[serde(default)]
+    linetype: Option<super::fm::LineKey>,
+    color: Option<formo_api::LayerColor>,
+    hatch_color: Option<formo_api::HatchColor>,
+    hatch_ground: Option<formo_api::HatchColor>,
+    hatch_offset: Option<[f64; 2]>,
+    brick: Option<formo_api::BrickSize>,
+    joints: Option<formo_api::JointStyle>,
+    #[serde(default)]
+    mortar: bool,
+    hatch: Option<super::fm::HatchKey>,
+    hatch_angle: Option<f64>,
+    hatch_scale: Option<f64>,
+    hatch_on_paper: Option<bool>,
+    #[serde(default)]
+    hatch_cross: bool,
     name: String,
     visible: Option<bool>,
     locked: Option<bool>,
@@ -152,6 +262,11 @@ struct Group {
     locked: bool,
     name: String,
     xform: [f64; 16],
+    axes: Option<[f64; 16]>,
+    scale_factors: Option<[f64; 3]>,
+    instance_scale: Option<[f64; 3]>,
+    text3d: Option<super::text3d::Record>,
+    terrain: Option<super::terrain::Display>,
     material: Option<Reference>,
     layer: Option<String>,
     ext: Option<Extension>,
@@ -161,9 +276,35 @@ struct Group {
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Extension {
+    Curve {
+        #[serde(rename = "formo.curve.v1")]
+        segments: usize,
+    },
+    Radial {
+        #[serde(rename = "formo.radial.v1")]
+        radial: super::geometry::Radial,
+    },
     Cylinder {
         #[serde(rename = "formo.cylinder.v1")]
         cylinder: Cylinder,
+    },
+    Crossing {
+        #[serde(rename = "formo.mesh.v1")]
+        mesh: u8,
+        #[serde(rename = "formo.crossing.v1")]
+        crossing: crate::model::topology::join::crossing::Crossing,
+        #[serde(rename = "formo.topology.v1")]
+        history: Vec<formo_api::TopologyChange>,
+    },
+    Section {
+        #[serde(rename = "formo.mesh.v1")]
+        mesh: u8,
+        #[serde(rename = "formo.equator.v1", default)]
+        equator: Option<super::geometry::Radial>,
+        #[serde(rename = "formo.section.v1")]
+        radial: super::geometry::Radial,
+        #[serde(rename = "formo.topology.v1")]
+        history: Vec<formo_api::TopologyChange>,
     },
     MeshRef {
         #[serde(rename = "formo.mesh.v1")]
@@ -248,14 +389,98 @@ fn linework(pos: &[f64]) -> Result<Mesh> {
     Mesh::linework(graph.points, Some(graph.edges), 1.)
 }
 
+// Straight rows can precede the first curve. Allocate by first use, never
+// by the numeric size of a sparse ID from a workbench file.
+fn wire_slots(block: &Block) -> Result<(Arc<[u64]>, Vec<u8>)> {
+    if block.curves.len() > super::linework::MAX_ITEMS {
+        return Err(unsupported());
+    }
+    let mut ids = Vec::new();
+    let mut slots = HashMap::new();
+    let mut roles = Vec::with_capacity(block.curves.len());
+    for &value in &block.curves {
+        if value == -1 {
+            roles.push(0);
+            continue;
+        }
+        if value <= 0 {
+            return Err(unsupported());
+        }
+        let id = value as u64;
+        let slot = if let Some(&slot) = slots.get(&id) {
+            slot
+        } else {
+            let slot = u8::try_from(ids.len() + 1).map_err(|_| unsupported())?;
+            slots.insert(id, slot);
+            ids.push(id);
+            slot
+        };
+        roles.push(slot);
+    }
+    // The original first pair retains its allocation order, including
+    // a reserved position for the second rim of an unraised profile.
+    if ids.len() < 2 {
+        ids.resize(2, 0);
+    }
+    Ok((ids.into(), roles))
+}
+
+#[cfg(test)]
+mod wire_slot_tests {
+    use super::*;
+
+    #[test]
+    fn all_u8_curve_numbers_are_distinct_and_never_wrap_to_straight() {
+        let mut block = Block::default();
+        for slot in 1..=255 {
+            block
+                .curves
+                .extend([-1, slot * 1_000_000_000, slot * 1_000_000_000]);
+        }
+        let (ids, roles) = wire_slots(&block).unwrap();
+        assert_eq!(ids.len(), 255);
+        assert_eq!(roles[0..3], [0, 1, 1]);
+        assert_eq!(roles[762..], [0, 255, 255]);
+        assert_eq!(Mesh::next_curve_role(&roles[..762]).unwrap(), 255);
+        assert_eq!(
+            Mesh::next_curve_role(&roles).unwrap_err().code,
+            "wire_capacity"
+        );
+        block.curves.push(1);
+        assert!(wire_slots(&block).is_err());
+        block.curves.pop();
+        block.curves[0] = 0;
+        assert!(wire_slots(&block).is_err());
+    }
+
+    #[test]
+    fn curve_blocks_skip_sparse_reservations_and_clones_start_at_the_same_address() {
+        let start = 1_u64 << 31;
+        let mut blocks =
+            CurveBlocks::new([1, start, start + 255, start + 513, i64::MAX as u64].into_iter());
+        assert_eq!(blocks.take_block(), start + 256);
+        let mut writer = blocks.clone();
+        assert_eq!(writer.take_block(), start + 768);
+        assert_eq!(blocks.take_block(), start + 768);
+        assert_eq!(blocks.take_block(), start + 1024);
+    }
+}
+
+enum CircleSource {
+    Crossing(crate::model::topology::join::crossing::Crossing),
+    Flat(super::geometry::Radial, bool),
+    Raised(super::geometry::Radial),
+    Section(super::geometry::Radial, Option<super::geometry::Radial>),
+}
+
 /// Explicit FM meshes are opt-in. An untagged broken prism must not be
 /// silently demoted to unstructured geometry on open.
-fn explicit(block: &Block) -> Result<Mesh> {
+fn explicit(block: &Block, roles: Option<Vec<u8>>, circle: Option<CircleSource>) -> Result<Mesh> {
     use super::linework::MAX_ITEMS;
     use crate::index_order::partition_rows;
     if block.flags.len().max(block.counts.len()) > MAX_ITEMS
         || block.sizes.len() > MAX_ITEMS
-        || block.curves.iter().any(|&id| id != -1)
+        || (roles.is_none() && block.curves.iter().any(|&id| id != -1))
     {
         return Err(unsupported());
     }
@@ -288,19 +513,116 @@ fn explicit(block: &Block) -> Result<Mesh> {
             mesh.hidden.push(index);
         }
     }
-    let result = Mesh::explicit(mesh, 1., &mut Vec::new())?;
+    let mut result = Mesh::explicit(mesh, 1., &mut Vec::new())?;
+    if let Some(roles) = roles {
+        if let Some(source) = circle {
+            match source {
+                CircleSource::Crossing(c) => result.tag_crossing(c)?,
+                CircleSource::Flat(r, filled) => result.tag_flat_circle(r, filled)?,
+                CircleSource::Raised(r) => result.tag_round_pull(r)?,
+                CircleSource::Section(r, e) => result.tag_section(r, e)?,
+            }
+            if result.wire().edge_roles != roles {
+                return Err(unsupported());
+            }
+        } else {
+            result.tag_wire(roles)?;
+        }
+    }
     if result.local().edges != block.flags.len() {
         return Err(unsupported());
     }
     Ok(result)
 }
 
-fn primitive(block: &Block, ext: Option<Extension>, reader: &Reader<'_>) -> Result<Mesh> {
+fn primitive(
+    block: &Block,
+    ext: Option<Extension>,
+    reader: &Reader<'_>,
+) -> Result<(Mesh, Option<Arc<[u64]>>)> {
+    let mut assigned = None;
     let mut mesh = match ext {
         Some(Extension::Mesh { mesh: 1, history }) => {
-            super::topology::restore(explicit(block)?, history)?
+            super::topology::restore(explicit(block, None, None)?, history)?
         }
-        Some(Extension::Mesh { .. } | Extension::MeshRef { .. }) => return Err(unsupported()),
+        Some(Extension::Mesh { mesh: 2, history }) if !history.is_empty() => {
+            let (ids, roles) = wire_slots(block)?;
+            assigned = Some(ids);
+            super::topology::restore(explicit(block, Some(roles), None)?, history)?
+        }
+        Some(Extension::Crossing {
+            mesh,
+            crossing,
+            history,
+        }) if !history.is_empty() && mesh == crossing.mesh_version() => {
+            let (ids, roles) = wire_slots(block)?;
+            assigned = Some(ids);
+            super::topology::restore(
+                explicit(block, Some(roles), Some(CircleSource::Crossing(crossing)))?,
+                history,
+            )?
+        }
+        Some(Extension::Section {
+            mesh,
+            equator,
+            radial,
+            history,
+        }) if !history.is_empty()
+            && matches!(
+                (mesh, equator),
+                (3, None) | (4, Some(_)) | (6 | 8 | 9 | 11, None)
+            ) =>
+        {
+            let (ids, roles) = wire_slots(block)?;
+            assigned = Some(ids);
+            let tagged = explicit(
+                block,
+                Some(roles),
+                Some(if matches!(mesh, 9 | 11) {
+                    CircleSource::Raised(radial)
+                } else if matches!(mesh, 6 | 8) {
+                    CircleSource::Flat(radial, mesh == 8)
+                } else {
+                    CircleSource::Section(radial, equator)
+                }),
+            )?;
+            if super::fm::mesh_version(&tagged) != mesh {
+                return Err(unsupported());
+            }
+            super::topology::restore(tagged, history)?
+        }
+        Some(
+            Extension::Mesh { .. }
+            | Extension::MeshRef { .. }
+            | Extension::Section { .. }
+            | Extension::Crossing { .. },
+        ) => return Err(unsupported()),
+        Some(Extension::Curve { segments }) => {
+            let mut mesh = if block.counts.len() == 1 {
+                // A closed stroke may also match the compact rectangular
+                // primitive. Keep its authored edge sequence in either case.
+                let edges = block
+                    .pos
+                    .get(..6 * block.flags.len())
+                    .ok_or_else(unsupported)?;
+                Mesh::polygon(
+                    edges.chunks_exact(6).map(|e| [e[0], e[1]]).collect(),
+                    vec![],
+                    1.,
+                )?
+            } else {
+                shape(block, None)?
+            };
+            mesh.tag_stroke(segments)?;
+            mesh
+        }
+        Some(Extension::Radial { radial }) => {
+            let mesh = Mesh::regular_profile(radial)?;
+            if mesh.radial() != Some(radial) {
+                return Err(unsupported());
+            }
+            mesh
+        }
         Some(Extension::Cylinder { cylinder }) => shape(block, Some(cylinder))?,
         None => shape(block, None)?,
     };
@@ -308,9 +630,22 @@ fn primitive(block: &Block, ext: Option<Extension>, reader: &Reader<'_>) -> Resu
     // round-trip check also verifies that order for reconstructed primitives.
     if !block.attrs.is_empty() || !block.edge_materials.is_empty() || !block.layer_names.is_empty()
     {
-        mesh.set_attributes(reader.attributes(block)?);
+        let attrs = reader.attributes(block)?;
+        if super::attributes::positioned(&attrs) {
+            let wire = mesh.wire();
+            for row in &attrs.faces {
+                for uv in [&row.texture, &row.back_texture]
+                    .into_iter()
+                    .filter_map(|m| m.as_ref()?.uvw)
+                {
+                    let ring = wire.faces.get(row.face).ok_or_else(unsupported)?;
+                    super::textures::validate(&wire.points, ring, uv).map_err(|_| unsupported())?;
+                }
+            }
+        }
+        mesh.set_attributes(attrs);
     }
-    Ok(mesh)
+    Ok((mesh, assigned))
 }
 
 fn shape(block: &Block, cylinder: Option<Cylinder>) -> Result<Mesh> {
@@ -348,6 +683,7 @@ fn shape(block: &Block, cylinder: Option<Cylinder>) -> Result<Mesh> {
 
 struct Owner {
     id: String,
+    axes: Option<Box<formo_api::Placement>>,
     mesh: Option<Mesh>,
     root_leaf: bool,
     root: String,
@@ -355,6 +691,7 @@ struct Owner {
 }
 
 struct Reader<'a> {
+    texture_source: Option<&'a super::textures::Library>,
     source: &'a [u8],
     protos: &'a [Proto],
     blocks: &'a [Block],
@@ -372,6 +709,13 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn group(&mut self, group: Group, parent: Option<Pose>, depth: usize) -> Result<Creation> {
         let leaf = group.children.is_empty();
+        if group
+            .terrain
+            .is_some_and(|t| leaf || !t.valid() || group.text3d.is_some())
+            || group.text3d.as_ref().is_some_and(|t| leaf || !t.valid())
+        {
+            return Err(unsupported());
+        }
         if depth > MAX_DEPTH
             || !identity(&group.uid, self.workbench.is_some())
             || group.uid == self.namespace
@@ -389,7 +733,34 @@ impl Reader<'_> {
         {
             return Err(unsupported());
         }
-        let pose = Pose::read(&group.xform)?;
+        let mut pose = Pose::read(&group.xform)?;
+        if let Some(scale) = group.instance_scale {
+            if !leaf || !group.component || scale == [1.;3]
+                || !scale.iter().all(|v| (1e-9..=1e7).contains(v)) {
+                return Err(unsupported());
+            }
+            pose.orientation.stretch = Some(scale.map(f64::to_bits));
+        }
+        if group
+            .scale_factors
+            .is_some_and(|a| a == [1.; 3] || a.iter().any(|v| !v.is_finite() || *v <= 0.))
+        {
+            return Err(unsupported());
+        }
+        let drawing_axes = group
+            .axes
+            .map(|matrix| -> Result<_> {
+                let frame = super::geometry::Orientation::read(&matrix)
+                    .ok_or_else(unsupported)?
+                    .rows();
+                let origin = [matrix[12], matrix[13], matrix[14]];
+                super::geometry::precise_point(origin, "Invalid local drawing origin.")?;
+                Ok(Box::new(formo_api::Placement { frame, origin }))
+            })
+            .transpose()?;
+        if let (Some(axes), Some(scale)) = (&drawing_axes, group.instance_scale) {
+            super::batch::scaling::in_child(axes.frame, scale).map_err(|_| unsupported())?;
+        }
         let world = match parent {
             Some(p) => p.child(pose)?,
             None => pose,
@@ -401,16 +772,37 @@ impl Reader<'_> {
             let block = self.protos.get(group.proto).ok_or_else(unsupported)?.block;
             let mesh = if let Some(index) = block {
                 let block = self.blocks.get(index).ok_or_else(unsupported)?;
-                let mesh = primitive(block, group.ext, self)?;
+                let (mesh, assigned) = primitive(block, group.ext, self)?;
                 if let Some(meta) = self.workbench.as_mut() {
-                    if mesh.source().is_some() {
-                        let [a, b, ..] = block.curves.as_slice() else {
-                            return Err(unsupported());
+                    if let Some(ids) = assigned {
+                        meta.rims.insert(
+                            group.uid.clone(),
+                            RimIds {
+                                ids,
+                                extra: meta.blocks.take_block(),
+                            },
+                        );
+                    } else if mesh.has_rims() {
+                        let a = *block.curves.first().ok_or_else(unsupported)?;
+                        let b = if mesh.is_solid() {
+                            *block
+                                .curves
+                                .get(1)
+                                .filter(|&&v| v > 0 && v != a)
+                                .ok_or_else(unsupported)?
+                        } else {
+                            0
                         };
-                        if *a < 1 || *b < 1 || a == b {
+                        if a < 1 {
                             return Err(unsupported());
                         }
-                        meta.rims.insert(group.uid.clone(), [*a as u64, *b as u64]);
+                        meta.rims.insert(
+                            group.uid.clone(),
+                            RimIds {
+                                ids: Arc::from([a as u64, b as u64]),
+                                extra: meta.blocks.take_block(),
+                            },
+                        );
                     }
                 }
                 Some(mesh)
@@ -424,6 +816,7 @@ impl Reader<'_> {
             }
             let source = group.component.then(|| group.uid.clone());
             self.owners.push(source.as_ref().map(|id| Owner {
+                axes: drawing_axes.clone(),
                 id: id.clone(),
                 root_leaf,
                 mesh: mesh.clone(),
@@ -440,7 +833,7 @@ impl Reader<'_> {
                 .owners
                 .get_mut(group.proto)
                 .and_then(Option::as_mut)
-                .filter(|_| group.component)
+                .filter(|owner| group.component && owner.axes == drawing_axes)
                 .ok_or_else(unsupported)?;
             // A history reference can only point to this very prototype,
             // whose original ordered mesh and transition chain were verified.
@@ -449,18 +842,68 @@ impl Reader<'_> {
                 .as_ref()
                 .and_then(Mesh::history)
                 .filter(|v| !v.is_empty());
+            let section = owner.mesh.as_ref().and_then(|m| {
+                m.section_circle()
+                    .or_else(|| m.wire_circle())
+                    .or_else(|| m.radial().filter(|_| m.is_explicit()))
+            });
+            let disk = owner.mesh.as_ref().and_then(Mesh::equator);
+            let crossed = owner.mesh.as_ref().and_then(Mesh::crossing);
+            let version = owner.mesh.as_ref().map_or(1, super::fm::mesh_version);
             match (&group.ext, trail) {
-                (Some(Extension::MeshRef { mesh: 1, reference }), Some(_))
-                    if *reference == group.proto && !self.repeated_history =>
+                (Some(Extension::MeshRef { mesh, reference }), Some(_))
+                    if *mesh == version && *reference == group.proto && !self.repeated_history =>
                 {
                     self.history_refs = true
                 }
-                (Some(Extension::Mesh { mesh: 1, history }), Some(expected))
-                    if history == expected.as_ref() && !self.history_refs =>
+                (Some(Extension::Mesh { mesh, history }), Some(expected))
+                    if crossed.is_none()
+                        && section.is_none()
+                        && *mesh == version
+                        && history == expected.as_ref()
+                        && !self.history_refs =>
                 {
                     self.repeated_history = true
                 }
-                (Some(Extension::MeshRef { .. }), _) | (_, Some(_)) => return Err(unsupported()),
+                (
+                    Some(Extension::Section {
+                        mesh,
+                        equator,
+                        radial,
+                        history,
+                    }),
+                    Some(expected),
+                ) if *mesh == version
+                    && *equator == disk
+                    && Some(*radial) == section
+                    && history == expected.as_ref()
+                    && !self.history_refs =>
+                {
+                    self.repeated_history = true
+                }
+                (
+                    Some(Extension::Crossing {
+                        mesh,
+                        crossing,
+                        history,
+                    }),
+                    Some(expected),
+                ) if *mesh == version
+                    && Some(*crossing) == crossed
+                    && history == expected.as_ref()
+                    && !self.history_refs =>
+                {
+                    self.repeated_history = true;
+                }
+                (
+                    Some(
+                        Extension::MeshRef { .. }
+                        | Extension::Section { .. }
+                        | Extension::Crossing { .. },
+                    ),
+                    _,
+                )
+                | (_, Some(_)) => return Err(unsupported()),
                 _ => {}
             }
             if let Some(source_mesh) = &owner.mesh {
@@ -491,7 +934,7 @@ impl Reader<'_> {
                     },
                 );
                 if let Some(meta) = self.workbench.as_mut() {
-                    if let Some(&rims) = meta.rims.get(&owner.id) {
+                    if let Some(rims) = meta.rims.get(&owner.id).cloned() {
                         meta.rims.insert(group.uid.clone(), rims);
                     }
                 }
@@ -508,7 +951,15 @@ impl Reader<'_> {
                 .into_iter()
                 .map(|child| self.group(child, Some(world), depth + 1))
                 .collect::<Result<Vec<_>>>()?;
-            (Some(Box::new(Container { source, children })), None)
+            (
+                Some(Box::new(Container {
+                    source,
+                    children,
+                    terrain: group.terrain,
+                    text: group.text3d,
+                })),
+                None,
+            )
         };
         Ok(Creation {
             object: Object {
@@ -519,6 +970,9 @@ impl Reader<'_> {
                 material,
                 child_count,
                 translation: Some(pose.origin),
+                scale_factors: group.scale_factors.map(Box::new),
+                instance_scale: group.instance_scale.map(Box::new),
+                drawing_axes,
                 rotation_z: pose.orientation.degrees,
                 frame: pose.orientation.frame,
                 mirrored: pose.orientation.mirrored,
@@ -540,12 +994,131 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     let File {
         app_version,
         igz_format,
+        scene_format,
+        base_format,
+        curve_ids,
         layout,
-        scene,
+        mut scene,
     } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
-    if !matches!(igz_format, 1 | super::fm::RIGID_FORMAT) {
+    let igz_format = match (igz_format, scene_format, scene.kept_components.is_empty()) {
+        (super::fm::KEPT_FORMAT, Some(format), false) if format < super::fm::KEPT_FORMAT => format,
+        (format, None, true) if format < super::fm::KEPT_FORMAT => format,
+        _ => return Err(unsupported()),
+    };
+    super::pat::validate(&scene.hatch_patterns).map_err(|_| unsupported())?;
+    let line_format = igz_format == super::fm::LINE_FORMAT;
+    super::lin::validate(&scene.line_types).map_err(|_| unsupported())?;
+    if scene
+        .linetype_colors
+        .values()
+        .any(|&rgb| !super::lin::valid_color(rgb))
+    {
         return Err(unsupported());
     }
+    let colored = !scene.linetype_colors.is_empty()
+        || scene.line_types.values().any(|def| def.color.is_some());
+    let words = scene.line_types.values().any(|d| d.text.is_some());
+    let text_format = igz_format == super::fm::LINE_TEXT_FORMAT;
+    let color_format = igz_format == super::fm::LINE_COLOR_FORMAT;
+    let lin_format = text_format || color_format || igz_format == super::fm::LIN_FORMAT;
+    let custom = !scene.line_types.is_empty();
+    let line_types = colored || custom || scene.layers.iter().any(|l| l.linetype.is_some());
+    if (text_format && !words)
+        || (color_format && (!colored || words))
+        || (lin_format && !text_format && !color_format && (!custom || colored || words))
+        || (line_format && (!line_types || custom || colored)) {
+        return Err(unsupported());
+    }
+    let pat_format = igz_format == super::fm::PAT_FORMAT;
+    if pat_format && (scene.hatch_patterns.is_empty() || line_types) {
+        return Err(unsupported());
+    }
+    let hatch_options = igz_format == super::fm::HATCH_OPTIONS_FORMAT;
+    let explicit_options = scene.layers.iter().any(|l| l.hatch_on_paper.is_some() || l.hatch_cross);
+    if hatch_options && (line_types || !explicit_options || !scene.hatch_patterns.is_empty()) {
+        return Err(unsupported());
+    }
+    let scaled_instances = igz_format == super::fm::INSTANCE_SCALE_FORMAT;
+    let igz_format = match (igz_format, base_format, curve_ids.is_empty()) {
+        (
+            super::fm::LINE_TEXT_FORMAT
+            | super::fm::LINE_COLOR_FORMAT
+            | super::fm::LIN_FORMAT
+            | super::fm::LINE_FORMAT
+            | super::fm::PAT_FORMAT
+            | super::fm::HATCH_OPTIONS_FORMAT
+            | super::fm::INSTANCE_SCALE_FORMAT,
+            Some(base),
+            _,
+        ) => base,
+        (super::fm::CURVE_FORMAT, Some(base), false) => base,
+        (n, None, true) => n,
+        _ => return Err(unsupported()),
+    };
+    if !matches!(
+        igz_format,
+        1 | super::fm::RIGID_FORMAT
+            | super::fm::AXES_FORMAT
+            | super::fm::SCALE_FORMAT
+            | super::fm::SECTION_FORMAT
+            | super::fm::TEXT_FORMAT
+            | super::fm::TERRAIN_SPLITS_FORMAT
+            | super::fm::SITE_FORMAT
+            | super::fm::TEXTURE_FORMAT
+            | super::fm::POSITION_FORMAT
+            | super::fm::SCENE_FORMAT
+            | super::fm::OBJECT_VISIBILITY_FORMAT
+            | super::fm::VIEW_STYLE_FORMAT
+            | super::fm::ENVIRONMENT_FORMAT
+            | super::fm::AIDS_FORMAT
+            | super::fm::WATERMARK_FORMAT
+            | super::fm::ANIMATION_FORMAT
+            | super::fm::QT_SCENE_FORMAT
+            | super::fm::UNITS_FORMAT
+            | super::fm::DIMENSION_STYLE_FORMAT
+    ) {
+        return Err(unsupported());
+    }
+    if igz_format < super::fm::SITE_FORMAT && !scene.site.empty() {
+        return Err(unsupported());
+    }
+    if igz_format == super::fm::UNITS_FORMAT {
+        let units = scene.units.take().ok_or_else(unsupported)?;
+        if scene
+            .dimension_style
+            .as_ref()
+            .is_some_and(|s| s.units != units.length || s.decimals != units.precision)
+        {
+            return Err(unsupported());
+        }
+        scene.named_scenes.document_units = Some(units);
+    }
+    // A Qt style is also the marker for the legacy reader. A native style
+    // must never enable its more permissive identity or encoding rules.
+    let qt = scene.dimension_style.is_some();
+    let edited = igz_format == super::fm::DIMENSION_STYLE_FORMAT;
+    if scene.native_dimension_style.is_some() && (!edited || qt) {
+        return Err(unsupported());
+    }
+    if edited {
+        scene.named_scenes.document_units = scene.units.take();
+    }
+    scene.named_scenes.dimension_style = scene
+        .dimension_style
+        .or(scene.native_dimension_style)
+        .map(std::sync::Arc::new);
+    scene.named_scenes.edited_dimension_style = edited;
+    let style_format = super::fm::style_format(&scene.named_scenes, scene.views.as_deref());
+    if (igz_format >= super::fm::VIEW_STYLE_FORMAT).then_some(igz_format) != style_format
+        || (style_format.is_none()
+            && ((igz_format >= super::fm::SCENE_FORMAT) == scene.named_scenes.empty()
+                || (igz_format == super::fm::OBJECT_VISIBILITY_FORMAT)
+                    != scene.named_scenes.captures_objects()))
+    {
+        return Err(unsupported());
+    }
+    scene.site.validate()?;
+    super::cuts::validate(&scene.sections).map_err(|_| unsupported())?;
     let view = FileView {
         camera: scene.camera,
         views: scene.views,
@@ -553,7 +1126,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     if !view.supported() {
         return Err(unsupported());
     }
-    let mut workbench = if let Some(style) = scene.dimension_style {
+    let mut workbench = if qt {
         // Current workbench saves carry a numeric four-part version and
         // explicit drafting preferences. Never relax a native snapshot.
         if app_version.len() > 32
@@ -565,18 +1138,43 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         {
             return Err(unsupported());
         }
+        let legacy = super::scenes::qt::Legacy {
+            saved_views: scene.saved_views,
+            display_style: scene.display_style,
+            shadows: scene.shadows,
+            scene_folders: scene.scene_folders,
+            scene_folder_parents: scene.scene_folder_parents,
+            scene_animation: scene.scene_animation,
+        };
+        if legacy.present() && (igz_format != 1 || !scene.named_scenes.empty()) {
+            return Err(unsupported());
+        }
         Some(Workbench {
+            legacy_hatch_options: (line_types
+                || explicit_options
+                || !scene.hatch_patterns.is_empty())
+                && !lin_format
+                && !line_format
+                && !hatch_options
+                && !pat_format,
+            legacy_scenes: legacy.present().then(|| Box::new(legacy)),
             version: app_version,
             plain: layout.is_some(),
-            style,
             units: scene.units,
             omit_empty_materials: scene.materials.is_none(),
             rims: HashMap::new(),
+            blocks: CurveBlocks::new(
+                blocks
+                    .iter()
+                    .flat_map(|b| b.curves.iter())
+                    .filter_map(|&n| u64::try_from(n).ok()),
+            ),
         })
     } else {
         None
     };
-    if !identity(&scene.ifc_namespace, false)
+    if !(-180.0 < scene.north_deg && scene.north_deg <= 180.0)
+        || !identity(&scene.ifc_namespace, false)
         || !super::data::supported(&scene.plugin_data, workbench.is_some())
         || scene
             .protos
@@ -588,10 +1186,66 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     }
     let mut layers = Vec::with_capacity(scene.layers.len().max(1));
     for entry in scene.layers {
+        if entry
+            .color
+            .is_some_and(|color| !color.rgba().into_iter().all(|c| (0.0..=1.0).contains(&c)))
+        {
+            return Err(unsupported());
+        }
+        let (linetype, lin) = match entry.linetype {
+            Some(super::fm::LineKey::Custom(s)) => {
+                let key = s
+                    .strip_prefix("lin:")
+                    .filter(|k| scene.line_types.contains_key(*k))
+                    .ok_or_else(unsupported)?;
+                (formo_api::LineType::Continuous, Some(key.to_owned()))
+            }
+            Some(super::fm::LineKey::Builtin(kind)) => (kind, None),
+            None => (formo_api::LineType::Continuous, None),
+        };
+        let (pattern, pat) = match entry.hatch {
+            Some(super::fm::HatchKey::Imported(s)) => {
+                let key = s
+                    .strip_prefix("pat:")
+                    .filter(|k| scene.hatch_patterns.contains_key(*k))
+                    .ok_or_else(unsupported)?;
+                (Some(formo_api::HatchPattern::Pat), Some(key.to_owned()))
+            }
+            Some(super::fm::HatchKey::Builtin(formo_api::HatchPattern::Pat)) => {
+                return Err(unsupported())
+            }
+            Some(super::fm::HatchKey::Builtin(pattern)) => (Some(pattern), None),
+            None => (None, None),
+        };
         layers.push(Layer {
             name: name(entry.name)?,
+            pat,
+            linetype,
+            lin,
             visible: entry.visible.unwrap_or(true),
             locked: entry.locked.unwrap_or(false),
+            color: entry.color,
+            hatch: match pattern {
+                None if entry.brick.is_some() || entry.joints.is_some() || entry.mortar
+                    || entry.hatch_on_paper.is_some() || entry.hatch_cross => {
+                    return Err(unsupported());
+                }
+                Some(pattern) => super::cuts::checked_hatch(formo_api::LayerHatch {
+                    pattern,
+                    on_paper: entry.hatch_on_paper,
+                    cross: entry.hatch_cross,
+                    ink: entry.hatch_color,
+                    ground: entry.hatch_ground,
+                    offset_mm: entry.hatch_offset,
+                    brick_mm: entry.brick,
+                    joints: entry.joints,
+                    mortar: entry.mortar,
+                    angle: entry.hatch_angle.unwrap_or(0.),
+                    scale: entry.hatch_scale.unwrap_or(1.),
+                })
+                .map_err(|_| unsupported())?,
+                None => None,
+            },
         });
     }
     if layers.is_empty() {
@@ -605,6 +1259,25 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     {
         return Err(unsupported());
     }
+    if scene.guides.len() + scene.guide_circles.len() > super::guides::MAX_ROWS
+        || scene.guides.iter().any(|g| g.radius.is_some())
+    {
+        return Err(unsupported());
+    }
+    scene.guides.extend(
+        scene
+            .guide_circles
+            .into_iter()
+            .map(super::guides::Circle::into_guide),
+    );
+    if scene
+        .guides
+        .iter()
+        .any(|g| g.layer.as_deref().is_some_and(invalid_layer) || !super::guides::valid(g))
+    {
+        return Err(unsupported());
+    }
+    super::leaders::validate(&scene.text_labels, invalid_layer).map_err(|_| unsupported())?;
     for dimension in &scene.dimensions {
         dimension.validate_input(&names, |i| blocks.get(scene.protos.get(i)?.block?))?;
     }
@@ -618,7 +1291,27 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             return Err(unsupported());
         }
     }
+    if !scene.material_images.is_empty()
+        && (igz_format < super::fm::TEXTURE_FORMAT
+            || scene
+                .material_images
+                .iter()
+                .any(|(name, _)| !materials.contains_key(name)))
+    {
+        return Err(unsupported());
+    }
+    super::watermarks::validate_images(&scene.named_scenes.watermarks.images)
+        .map_err(|_| unsupported())?;
+    scene
+        .named_scenes
+        .validate(&scene.sections, &layers)
+        .map_err(|_| unsupported())?;
+    if workbench.is_some() && !scene.kept_components.is_empty() {
+        return Err(unsupported());
+    }
     let mut reader = Reader {
+        texture_source: (igz_format >= super::fm::POSITION_FORMAT)
+            .then_some(&scene.material_images),
         source: bytes,
         protos: &scene.protos,
         blocks: &blocks,
@@ -642,6 +1335,43 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             reader.group(g, None, 0)
         })
         .collect::<Result<Vec<_>>>()?;
+    let mut kept = Vec::new();
+    for group in scene.kept_components {
+        if !group.children.is_empty() || !group.component || group.proto != reader.owners.len() {
+            return Err(unsupported());
+        }
+        let row = reader.group(group, None, 0)?;
+        if !super::document::valid_template(&row) {
+            return Err(unsupported());
+        }
+        kept.push(row);
+    }
+    if !lin_format
+        && !line_format
+        && !pat_format
+        && !hatch_options
+        && scaled_instances
+            != super::hierarchy::walk(&objects).any(|row| row.object.instance_scale.is_some())
+    {
+        return Err(unsupported());
+    }
+    if scene.named_scenes.without_retired(&objects).is_some() {
+        return Err(unsupported());
+    }
+    if igz_format < super::fm::TERRAIN_SPLITS_FORMAT
+        && super::hierarchy::walk(&objects).any(super::fm::needs_terrain_format)
+    {
+        return Err(unsupported());
+    }
+    if super::hierarchy::walk(&objects).any(|e| {
+        e.container
+            .as_ref()
+            .and_then(|c| c.terrain)
+            .and_then(|d| d.survey)
+            .is_some_and(|i| i >= scene.site.surveys.len())
+    }) {
+        return Err(unsupported());
+    }
     if reader.owners.len() != scene.protos.len() {
         return Err(unsupported());
     }
@@ -667,6 +1397,12 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         })
         .collect();
     Ok(Loaded {
+        hatch_patterns: scene.hatch_patterns,
+        line_types: super::lin::Styles {
+            custom: scene.line_types,
+            colors: scene.linetype_colors,
+        },
+        curves: curve_ids,
         view,
         nested,
         dimensions: scene.dimensions,
@@ -675,9 +1411,17 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         workbench,
         namespace: scene.ifc_namespace,
         layers,
+        north_deg: scene.north_deg,
+        guides: scene.guides,
+        sections: scene.sections,
+        named_scenes: scene.named_scenes,
+        textures: scene.material_images,
+        site: scene.site,
+        text_labels: scene.text_labels,
         active_layer: scene.active_layer,
         plugin_data: scene.plugin_data,
         materials,
+        kept,
         objects,
     })
 }

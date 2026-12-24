@@ -21,8 +21,9 @@ pub use app::desktop_replay::run as run_desktop_replay;
 mod app;
 
 // egui only reports the final state of modifier keys in a frame. Preserve a
-// Control press that may be released before egui next samples the keyboard.
+// Control or Alt press that may be released before egui next samples the keyboard.
 thread_local! {
+    pub(crate) static ALT_PRESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static CONTROL_PRESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

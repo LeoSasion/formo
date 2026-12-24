@@ -34,7 +34,7 @@ pub(super) enum Height {
 pub(super) struct Join {
     pub peer: usize,
     pub base: Option<usize>,
-    /// One shared foot for corner contact or two for a common wall.
+    /// One shared foot for a corner, or all feet of a continuous wall strip.
     pub seam: Vec<usize>,
     pub rim: Vec<usize>,
     pub covered: Vec<usize>,
@@ -42,7 +42,7 @@ pub(super) struct Join {
     // The far endpoints are in the same order as the selected edge.
     at: usize,
     ledge: Vec<usize>,
-    contact: Option<Contact>,
+    contacts: Vec<Contact>,
     peer_level: f64,
     current: f64,
 }
@@ -56,6 +56,15 @@ fn on_spine(foot: [f64; 3], high: [f64; 3], low: [f64; 3]) -> bool {
 }
 
 impl Join {
+    pub(super) fn lower_span(&self, n: usize) -> impl Iterator<Item = usize> + '_ {
+        let count = if self.current > 0. && self.current < self.peer_level {
+            self.contacts.len()
+        } else {
+            0
+        };
+        (0..count).map(move |i| (self.at + i) % n)
+    }
+
     pub(super) fn pull_level(&self) -> Option<formo_api::PullLevel> {
         let distance_m = self.peer_level - self.current;
         (distance_m.abs() > 0.0001).then_some(formo_api::PullLevel {
@@ -223,6 +232,10 @@ impl Join {
 }
 
 impl SurfaceGraph<'_> {
+    pub(super) fn terrace_feet(&self, face: usize) -> Option<Vec<EdgeUse>> {
+        Some(self.walk_panel(face, None)?.feet)
+    }
+
     /// Each contact is oriented in the order of the inspected loop.
     /// Prove the selected boundary and its immediate mates once, without
     /// following an arbitrarily long chain to classify a local operation.
@@ -268,22 +281,26 @@ impl SurfaceGraph<'_> {
         // narrow cap may acquire a tiny tilt when written to the file.
         let mut feet = Cow::Borrowed(own.rim.as_slice());
         let mut tips = Cow::Borrowed(panel(face).as_slice());
-        for link in &own.links {
+        let spans = own.spans()?;
+        for span in &spans {
+            let link = &span[0];
             let id = link.peer.face;
             if id == face || !visited.insert(id) {
                 return None;
             }
             let other = self.walk_panel(id, None)?;
-            if !fresh
-                && !other
+            for link in span {
+                if fresh {
+                    if !other.feet.contains(&link.foot) {
+                        return None;
+                    }
+                } else if !other
                     .links
                     .iter()
                     .any(|r| r.edge == link.peer && r.peer == link.edge && r.wall == link.wall)
-            {
-                return None;
-            }
-            if fresh && !other.feet.contains(&link.foot) {
-                return None;
+                {
+                    return None;
+                }
             }
             // Keep the established support for a new or level contact.
             // For an existing step, recover from the higher side, as for
@@ -304,15 +321,14 @@ impl SurfaceGraph<'_> {
             }
             mates.push(other);
         }
-        let (anchor, source) = reference.map_or((face, &own.rim), |i| {
-            (own.links[i].peer.face, &mates[i].rim)
-        });
+        let (anchor, source) =
+            reference.map_or((face, &own.rim), |i| (spans[i][0].peer.face, &mates[i].rim));
         let (origin, normal, _) = plane(points, source).ok()?;
         for (id, ring) in std::iter::once((face, &own.rim)).chain(
-            own.links
+            spans
                 .iter()
                 .zip(&mates)
-                .map(|(r, w)| (r.peer.face, &w.rim)),
+                .map(|(r, w)| (r[0].peer.face, &w.rim)),
         ) {
             if (id != anchor && plane(points, ring).ok()?.1.dot(normal) < 1. - 5e-9)
                 || plane(points, panel(id)).ok()?.1.dot(normal) <= 0.
@@ -328,16 +344,17 @@ impl SurfaceGraph<'_> {
         if level < 0. {
             return None;
         }
-        let patch = |w: &restore::Walk, z, extra: Option<usize>| {
-            let mut shared: Vec<_> = w.links.iter().map(|r| r.foot.edge).chain(extra).collect();
+        let patch = |w: &restore::Walk, z, extra: &[ridge::Link]| {
+            let mut shared: Vec<_> = w.links.iter().chain(extra).map(|r| r.foot.edge).collect();
             shared.sort_unstable();
             if shared.windows(2).any(|p| p[0] == p[1]) {
                 return None;
             }
-            self.partition_around(&w.rim, &w.feet, origin, normal, z, &shared)
+            self.partition_around(&w.rim, &w.feet, origin, normal, z, &shared, false)
         };
-        let mut active = patch(&own, (!fresh).then_some(level), None)?;
-        for (link, mate) in own.links.iter().zip(mates) {
+        let mut active = patch(&own, (!fresh).then_some(level), &[])?;
+        for (span, mate) in spans.iter().zip(mates) {
+            let link = &span[0];
             let peer = link.peer.face;
             let peer_level = if link.role == Role::Level {
                 level
@@ -349,20 +366,26 @@ impl SurfaceGraph<'_> {
                 }
                 z
             };
-            let support = patch(&mate, Some(peer_level), fresh.then_some(link.foot.edge))?;
-            let mut at_foot = vec![link.wall.face];
-            if fresh {
-                at_foot.push(face)
-            }
-            at_foot.extend(active.base);
-            at_foot.extend(support.base);
-            let uses = &self.uses[link.foot.edge];
-            if at_foot.len() != uses.len()
-                || !uses
-                    .iter()
-                    .all(|&i| at_foot.contains(&self.corners.at(i).face))
-            {
-                return None;
+            let support = patch(&mate, Some(peer_level), if fresh { span } else { &[] })?;
+            let mut seam = vec![link.seam[0]];
+            let mut ledge = vec![link.ledge[0]];
+            for link in span {
+                seam.push(link.seam[1]);
+                ledge.push(link.ledge[1]);
+                let mut at_foot = vec![link.wall.face];
+                if fresh {
+                    at_foot.push(face)
+                }
+                at_foot.extend(active.base);
+                at_foot.extend(support.base);
+                let uses = &self.uses[link.foot.edge];
+                if at_foot.len() != uses.len()
+                    || !uses
+                        .iter()
+                        .all(|&i| at_foot.contains(&self.corners.at(i).face))
+                {
+                    return None;
+                }
             }
             let mut covered = mate.walls;
             covered.push(peer);
@@ -374,13 +397,13 @@ impl SurfaceGraph<'_> {
             active.joins.push(Join {
                 peer,
                 base: support.base,
-                seam: link.seam.to_vec(),
+                seam,
                 rim: mate.rim,
                 covered,
                 neighbors: support.neighbors,
                 at: link.edge.corner,
-                ledge: link.ledge.to_vec(),
-                contact: Some(link.contact()),
+                ledge,
+                contacts: span.iter().map(|l| l.contact()).collect(),
                 peer_level,
                 current: level,
             });

@@ -62,7 +62,9 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 
 Inspect `plugin.data` and `plugin.source_revision`. Geometry indices belong to the returned snapshot. Retain the instance path when referring to a nested member. A different revision needs a fresh read.
 
-The plugin ABI and the modeling protocol have independent versions. Declare the execution kind, available entry points and permissions. Use the [SDK contract](../../formo-plugin-api.md#协议版本与执行类型) for registration, permitted entry points, resource budgets and failure handling. The [model API](../../formo-api.md) documents units, batch references, previews and version conflicts. Keep credentials and session configuration out of examples, logs and commits.
+The plugin ABI and the modeling protocol have independent versions. The host requires ABI v3 and model protocol v1. Rebuild older plugins with the current Rust SDK. The exported functions are `formo_input_v3` and `formo_call_v3`. Instance axes can include nonuniform scale, so use `Placement::local_point` to convert world points. Use `Changes::top_level_delta()` to count top-level objects when grouping whole objects and selected geometry together.
+
+Declare the execution kind, available entry points and permissions. Use the [SDK contract](../../formo-plugin-api.md#协议版本与执行类型) for registration, permitted entry points, resource budgets and failure handling. The [model API](../../formo-api.md) documents units, batch references, previews and version conflicts. Keep credentials and session configuration out of examples, logs and commits.
 
 ## Document service
 

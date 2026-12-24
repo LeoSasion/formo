@@ -133,7 +133,7 @@ fn local_direction(instance: &MeshInstance, world: Point) -> Point {
 }
 
 /// Use local coordinates for predicates, measures and ordering. Only
-/// transform emitted points. Rigid placement frames preserve lengths.
+/// transform emitted points. Pull the plane covector back by transpose.
 struct CrossingTable {
     sides: Vec<f64>,
     vertices: Vec<Option<usize>>,
@@ -178,8 +178,7 @@ impl<'a> Graph<'a> {
         let mut out = PlaneCut::default();
         let points = &self.mesh.points;
         let offset = instance.object.translation.unwrap_or_default();
-        let origin = local_direction(
-            instance,
+        let origin = instance.axes.inverse_axes().apply(
             std::array::from_fn(|i| plane.origin[i] - offset[i]),
         );
         let normal = local_direction(instance, plane.normal);

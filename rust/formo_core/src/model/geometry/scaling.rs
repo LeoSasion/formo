@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Positive local scaling. A pivot is a fraction of the *model* bounds.
+//! Positive local scaling around a fraction of the model bounds or a world point.
 //! Never re-project the f32 viewport cage into a translated or oblique frame.
 use super::{
     coordinate, fail, point, Mesh, Orientation, Point, Result, WireMesh, DISPLAY_TOLERANCE_M,
@@ -7,6 +7,19 @@ use super::{
 use crate::model::topology;
 use formo_api::{Failure, Object};
 use std::array::from_fn;
+
+pub(in crate::model) enum ScalePivot {
+    Anchor(Point),
+    World(Point),
+    LocalOrigin,
+}
+
+pub(in crate::model) fn extend_scale_bounds(bounds: &mut [Point; 2], p: Point) {
+    for i in 0..3 {
+        bounds[0][i] = bounds[0][i].min(p[i]);
+        bounds[1][i] = bounds[1][i].max(p[i]);
+    }
+}
 
 fn resized(p: Point, factors: Point) -> Point {
     from_fn(|i| p[i] * factors[i])
@@ -71,6 +84,16 @@ fn verify(
 impl Mesh {
     fn scaled_primitive(&self, wire: &WireMesh, [x, y, z]: Point) -> Result<Self> {
         let height = self.size[2] * z;
+        if let Some(r) = wire.radial {
+            if x != y {
+                return fail("curve", "Use equal radial factors to preserve the curve.");
+            }
+            return Self::regular_profile(super::Radial {
+                radius: r.radius * x,
+                height,
+                ..r
+            });
+        }
         if let Some(c) = wire.cylinder {
             if x != y {
                 return fail("curve", "Use equal radial factors to preserve a cylinder.");
@@ -99,11 +122,11 @@ impl Mesh {
         &mut self,
         (namespace, object): (&str, &Object),
         mut factors: Point,
-        anchor: Point,
+        pivot: ScalePivot,
         budgets: (&mut usize, &mut usize),
-    ) -> Result<Point> {
+    ) -> Result<(Point, Point)> {
         if factors.iter().any(|&v| !v.is_finite() || v <= 0.)
-            || anchor.iter().any(|v| !(0.0..=1.0).contains(v))
+            || matches!(pivot, ScalePivot::Anchor(a) if a.iter().any(|v| !(0.0..=1.0).contains(v)))
         {
             return fail(
                 "scale",
@@ -119,12 +142,23 @@ impl Mesh {
         let frame = Orientation::from(object);
         let before = self.shared_wire();
         let [min, max] = before.bounds;
+        let fixed = match pivot {
+            ScalePivot::LocalOrigin => [0.; 3],
+            ScalePivot::Anchor(a) => from_fn(|i| min[i] + (max[i] - min[i]) * a[i]),
+            ScalePivot::World(p) => {
+                super::precise_point(p, "Choose a pivot that can be displayed precisely.")?;
+                formo_api::Placement {
+                    origin,
+                    frame: frame.rows(),
+                }
+                .local_point(p)
+            }
+        };
         let shift = from_fn(|i| {
             if min[i] == max[i] {
                 factors[i] = 1.;
             }
-            let fixed = min[i] + (max[i] - min[i]) * anchor[i];
-            fixed * (1. - factors[i])
+            fixed[i] * (1. - factors[i])
         });
         if factors == [1.; 3] {
             return fail("unchanged", "Scale a nonzero extent.");
@@ -148,10 +182,13 @@ impl Mesh {
             )?;
         } else {
             let mut next = self.scaled_primitive(&before, factors)?;
+            if let Some(count) = before.stroke_segments() {
+                next.tag_stroke(count)?;
+            }
             next.edits = self.edits.clone();
             *self = next;
         }
         verify(&before, &self.wire(), factors, frame, exact, stored)?;
-        Ok(stored)
+        Ok((stored, factors))
     }
 }

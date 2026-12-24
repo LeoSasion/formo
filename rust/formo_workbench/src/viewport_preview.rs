@@ -6,6 +6,8 @@ use super::*;
 #[derive(Default)]
 pub(super) struct PreviewMembers {
     ids: Option<Arc<[String]>>,
+    part: Option<Arc<PartSelection>>,
+    pub(super) edge_start: u32,
     copy: bool,
     // The high bit marks instances whose mirrored placement reverses winding
     // on the server. A single selected group needs no GPU membership upload.
@@ -31,6 +33,7 @@ impl PreviewMembers {
             return false;
         }
         self.ids = Some(Arc::clone(ids));
+        self.part = None;
         self.copy = copy;
         self.records.clear();
         self.single_group = if ids.len() == 1 && geometry.groups.contains(&ids[0]) {
@@ -158,7 +161,63 @@ impl PreviewMembers {
                     .is_ok())
     }
 
+    /// One bit per original face, followed by one bit per rendered stroke.
+    /// Faces can be sorted into material batches, strokes keep instance order.
+    /// Both paths use the same depth tests as the ordinary scene.
+    pub(super) fn select_parts(&mut self, geometry: &Geometry, part: &Arc<PartSelection>) -> bool {
+        if self.part.as_ref().is_some_and(|old| Arc::ptr_eq(old, part)) {
+            return false;
+        }
+        self.ids = None;
+        self.part = Some(Arc::clone(part));
+        self.records.clear();
+        // Different meshes reuse the same face ordinals. Each selected
+        // owner has its own range, followed by the shared stroke mask.
+        let multi = !part.others.is_empty();
+        if multi {
+            self.records.resize(geometry.ids.len() + 1, [0; 4])
+        }
+        for p in part.parts() {
+            let first = self.records.len();
+            let rows = p.faces.last().map_or(1, |i| i / 128 + 1);
+            if multi {
+                let Some(&slot) = geometry.ids.get(&p.id) else {
+                    continue;
+                };
+                self.records[slot as usize] = [first as u32, rows as u32, u32::from(p.closed()), 0];
+            }
+            self.records.resize(first + rows, [0; 4]);
+            for &i in &p.faces {
+                self.records[first + i / 128][i / 32 % 4] |= 1 << (i % 32);
+            }
+        }
+        let start = self.records.len();
+        self.edge_start = start as u32;
+        self.records
+            .resize(start + geometry.edges.len().div_ceil(128), [0; 4]);
+        #[cfg(not(target_arch = "wasm32"))]
+        if part.parts().any(|p| !p.edges.is_empty()) {
+            let selected: std::collections::HashMap<_, _> =
+                part.parts().map(|p| (&p.id, &p.edges)).collect();
+            for (i, e) in geometry
+                .line_segments
+                .iter()
+                .filter(|e| e.ink.is_none())
+                .enumerate()
+            {
+                if let Some(edges) = e.object.as_ref().and_then(|id| selected.get(id))
+                    && e.source_edge
+                        .is_some_and(|n| edges.binary_search(&usize::from(n)).is_ok())
+                {
+                    self.records[start + i / 128][i / 32 % 4] |= 1 << (i % 32);
+                }
+            }
+        }
+        true
+    }
+
     pub(super) fn invalidate(&mut self) {
+        self.part = None;
         self.ids = None;
         self.records = Vec::new();
     }
@@ -174,6 +233,7 @@ pub(super) fn bind_camera(
     uniform: &wgpu::Buffer,
     members: &gpu_records::Records,
     placements: &gpu_records::Records,
+    lines: &gpu_records::Records,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("FORMO camera and preview membership"),
@@ -190,6 +250,10 @@ pub(super) fn bind_camera(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: placements.binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: lines.binding(),
             },
         ],
     })

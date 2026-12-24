@@ -14,91 +14,23 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 
 use crate::hlr_merge::{cell_key, neighbours};
-use crate::segment::crossing;
+use crate::section_clip::boundary;
+pub(crate) use crate::section_clip::ClipRows;
+use crate::section_clip::{
+    clip_edge_chunk, clip_triangle_chunk, clip_triangles, crossed_heights, EPS,
+};
 use crate::weld::CellHasher;
 
 type Point = [f64; 3];
 pub(crate) type GeometryRows<'py> = (Bound<'py, PyArray3<f64>>, Bound<'py, PyArray1<usize>>);
-const EPS: f64 = 1e-9;
 const CLIP_CHUNK: usize = 4096;
 
-fn distance([x, y, z]: Point, [nx, ny, nz, offset]: [f64; 4]) -> f64 {
-    x * nx + y * ny + z * nz - offset
-}
-
-#[derive(Default)]
-pub(crate) struct ClipRows {
-    pub(crate) flat: Vec<f64>,
-    pub(crate) rows: Vec<usize>,
-}
-
 impl ClipRows {
-    fn clear(&mut self) {
-        self.flat.clear();
-        self.rows.clear();
-    }
-
-    fn append(&mut self, mut other: Self) {
-        self.flat.append(&mut other.flat);
-        self.rows.append(&mut other.rows);
-    }
-
     pub(crate) fn into_python(self, py: Python<'_>, width: usize) -> PyResult<GeometryRows<'_>> {
         Ok((
             PyArray1::from_vec(py, self.flat).reshape([self.rows.len(), width, 3])?,
             PyArray1::from_vec(py, self.rows),
         ))
-    }
-}
-
-fn clip_triangles<'a>(
-    triangles: impl Iterator<Item = (usize, &'a [f64; 9])>,
-    plane: [f64; 4],
-    chords_only: bool,
-    kept: &mut ClipRows,
-    chords: &mut ClipRows,
-) {
-    for (row, triangle) in triangles {
-        let points = triangle.as_chunks::<3>().0;
-        let d = std::array::from_fn::<_, 3, _>(|i| distance(points[i], plane));
-        let hidden = d.map(|depth| depth > EPS);
-        match hidden {
-            [false, false, false] => {
-                if !chords_only {
-                    kept.flat.extend_from_slice(triangle);
-                    kept.rows.push(row);
-                }
-                continue;
-            }
-            [true, true, true] => continue,
-            _ => {}
-        }
-
-        // A triangle clipped by one plane has at most four vertices.
-        let mut polygon = [[0.0; 3]; 4];
-        let mut n = 0;
-        for i in 0..3 {
-            let j = (i + 1) % 3;
-            if !chords_only && d[i] <= EPS {
-                polygon[n] = points[i];
-                n += 1;
-            }
-            if hidden[i] != hidden[j] {
-                let p = crossing(points[i], points[j], d[i], d[j]);
-                chords.flat.extend(p);
-                if !chords_only {
-                    polygon[n] = p;
-                    n += 1;
-                }
-            }
-        }
-        chords.rows.push(row);
-        for i in 1..n.saturating_sub(1) {
-            kept.flat.extend(polygon[0]);
-            kept.flat.extend(polygon[i]);
-            kept.flat.extend(polygon[i + 1]);
-            kept.rows.push(row);
-        }
     }
 }
 
@@ -120,24 +52,6 @@ pub(crate) fn clip_section_triangles<'py>(
         (kept, chords)
     });
     Ok((kept.into_python(py, 3)?, chords.into_python(py, 2)?))
-}
-
-// Each vertex is hidden on a prefix of the nondecreasing levels.
-// A triangle crosses exactly where some, but not all, vertices are hidden.
-fn crossed_heights(row: &[f64; 9], levels: &[f64]) -> std::ops::Range<usize> {
-    let mut lo = f64::INFINITY;
-    let mut hi = f64::NEG_INFINITY;
-    for p in row.as_chunks::<3>().0 {
-        // Non-finite x/y make the normal's dot product NaN. A NaN
-        // distance never passes the strict 'hidden' test.
-        let z = distance(*p, [0., 0., 1., 0.]);
-        let z = if z.is_nan() { f64::NEG_INFINITY } else { z };
-        lo = lo.min(z);
-        hi = hi.max(z);
-    }
-    let first = levels.partition_point(|&h| lo - h > EPS);
-    let end = first + levels[first..].partition_point(|&h| hi - h > EPS);
-    first..end
 }
 
 /// Intersect a set of horizontal planes with one terrain in triangle order.
@@ -193,29 +107,6 @@ pub(crate) fn clip_section_heights<'py>(
         cuts
     });
     cuts.into_iter().map(|c| c.into_python(py, 2)).collect()
-}
-
-fn clip_triangle_chunk(
-    triangles: &[[f64; 9]],
-    start: usize,
-    first: [f64; 4],
-    rest: &[[f64; 4]],
-) -> (ClipRows, Vec<ClipRows>) {
-    let mut kept = ClipRows::default();
-    let mut spare = ClipRows::default();
-    let mut chords = Vec::with_capacity(rest.len() + 1);
-    let mut cut = ClipRows::default();
-    clip_triangles((start..).zip(triangles), first, false, &mut kept, &mut cut);
-    chords.push(cut);
-    for &plane in rest {
-        let mut cut = ClipRows::default();
-        spare.clear();
-        let input = kept.rows.iter().copied().zip(kept.flat.as_chunks::<9>().0);
-        clip_triangles(input, plane, false, &mut spare, &mut cut);
-        chords.push(cut);
-        std::mem::swap(&mut kept, &mut spare);
-    }
-    (kept, chords)
 }
 
 /// Keep each block in Rust through all planes. Chords are returned separately
@@ -300,32 +191,6 @@ pub(crate) fn display_section_triangles<'py>(
         delta
     });
     Ok((kept.rows, delta.into_python(py, 3)?, chords))
-}
-
-fn clip_edge_chunk(edges: &[[f64; 6]], start: usize, planes: &[[f64; 4]]) -> ClipRows {
-    let mut kept = ClipRows::default();
-    'edges: for (row, &[ax, ay, az, bx, by, bz]) in (start..).zip(edges) {
-        let (mut a, mut b) = ([ax, ay, az], [bx, by, bz]);
-        for &plane in planes {
-            let (da, db) = (distance(a, plane), distance(b, plane));
-            if da > EPS && db > EPS {
-                continue 'edges;
-            }
-            if da <= EPS && db <= EPS {
-                continue;
-            }
-            let p = crossing(a, b, da, db);
-            if da <= EPS {
-                b = p;
-            } else {
-                a = p;
-            }
-        }
-        kept.flat.extend(a);
-        kept.flat.extend(b);
-        kept.rows.push(row);
-    }
-    kept
 }
 
 #[pyfunction]
@@ -442,7 +307,7 @@ pub(crate) fn clip_section_rings<'py>(
                     flat.extend(points[i]);
                 }
                 if (da > EPS) != (db > EPS) {
-                    flat.extend(crossing(points[i], points[j], da, db));
+                    flat.extend(boundary(points[i], points[j], da, db));
                 }
             }
             if flat.len() - start >= 9 {

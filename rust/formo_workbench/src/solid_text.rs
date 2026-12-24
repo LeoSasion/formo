@@ -15,6 +15,11 @@ use crate::{
     viewport::ViewportResponse,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "native_text.rs"]
+mod native;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::line_glyphs;
 type Segments = Vec<[[f32; 3]; 2]>;
 
 #[derive(Clone, PartialEq, Serialize)]
@@ -53,10 +58,14 @@ struct WirePreview {
 struct Preview {
     token: String,
     edges: Segments,
-    image: egui::TextureHandle,
+    image: Option<egui::TextureHandle>,
+    #[cfg(not(target_arch = "wasm32"))]
+    native: Option<native::Prepared>,
 }
 
 enum Answer {
+    #[cfg(not(target_arch = "wasm32"))]
+    Native(Fields, Result<native::Prepared, String>),
     Options(Result<Options, String>),
     Preview(Fields, Result<WirePreview, String>),
 }
@@ -140,16 +149,13 @@ impl Workbench {
     }
 
     pub(super) fn open_solid_text(&mut self, ctx: &Context, target: Option<String>) {
-        let Some(mut url) = self.session_url("solid-text") else {
+        if self.session.is_none() || self.busy || self.is_native() && !self.edit_path.is_empty() {
             return;
-        };
-        if let Some(id) = &target {
-            url.push_str(&format!("?id={id}"));
         }
         self.set_tool(Tool::Select);
         self.solid_text.close();
         self.solid_text.editor = Some(Editor {
-            target,
+            target: target.clone(),
             fields: None,
             fonts: Vec::new(),
             prepared: None,
@@ -158,10 +164,28 @@ impl Workbench {
             changed_at: 0.0,
             error: None,
         });
-        self.solid_text
-            .fetch(ctx, api::Request::get(url), Answer::Options);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            self.native_text_options(ctx, target.as_deref());
+            return;
+        }
+        if let Some(mut url) = self.session_url("solid-text") {
+            if let Some(id) = target {
+                url.push_str(&format!("?id={id}"));
+            }
+            self.solid_text
+                .fetch(ctx, api::Request::get(url), Answer::Options);
+        }
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(super) fn text_test_ready(&self) -> bool {
+        let Some(e) = &self.solid_text.editor else {
+            panic!("text editor closed")
+        };
+        assert!(e.error.is_none(), "{:?}", e.error);
+        e.prepared.is_some()
+    }
     pub(super) fn solid_text_modal(&self) -> bool {
         self.solid_text.editor.is_some()
     }
@@ -185,6 +209,15 @@ impl Workbench {
             }
             editor.in_flight = false;
             match reply {
+                #[cfg(not(target_arch = "wasm32"))]
+                Answer::Native(fields, result) => {
+                    if editor.fields.as_ref() == Some(&fields) {
+                        match result {
+                            Ok(data) => editor.prepared = Some((fields, Preview::native(data))),
+                            Err(error) => editor.error = Some(error),
+                        }
+                    }
+                }
                 Answer::Options(Ok(options)) => {
                     editor.fields = Some(self.text_fields(options.params, &options.fonts));
                     editor.fonts = options.fonts;
@@ -202,11 +235,13 @@ impl Workbench {
                             .map_err(|error| error.to_string())?;
                         let image = png_thumbnail(png)?;
                         Ok(Preview {
-                            image: ctx.load_texture(
+                            #[cfg(not(target_arch = "wasm32"))]
+                            native: None,
+                            image: Some(ctx.load_texture(
                                 format!("solid-text-{}", wire.token),
                                 image,
                                 egui::TextureOptions::LINEAR,
-                            ),
+                            )),
                             token: wire.token,
                             edges: wire.edges,
                         })
@@ -263,12 +298,15 @@ impl Workbench {
                         preview_frame.center(),
                         Vec2::splat(preview_frame.height() - 2.0),
                     );
+                    if let Some(image)=&preview.image{
                     ui.painter().image(
-                        preview.image.id(),
+                        image.id(),
                         image_frame,
                         Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                         Color32::WHITE,
-                    );
+                    );}
+                    #[cfg(not(target_arch="wasm32"))]
+                    if preview.native.is_some(){preview.draw_letters(ui,preview_frame);}
                 } else if editor.in_flight {
                     ui.put(
                         Rect::from_center_size(preview_frame.center(), Vec2::splat(23.0)),
@@ -294,8 +332,32 @@ impl Workbench {
                     .prepared
                     .as_ref()
                     .is_some_and(|(fields, _)| editor.fields.as_ref() == Some(fields));
+                #[cfg(not(target_arch = "wasm32"))]
+                let ready = ready
+                    && match editor.target.as_ref() {
+                        Some(id) if self.is_native() => {
+                            let previous = self
+                                .outliner_groups
+                                .iter()
+                                .find(|r| &r.id == id)
+                                .and_then(|r| r.text_settings.as_ref());
+                            let next = editor
+                                .prepared
+                                .as_ref()
+                                .and_then(|(_, p)| p.native.as_ref());
+                            previous
+                                .zip(next)
+                                .is_some_and(|(old, data)| old != &data.settings)
+                        }
+                        _ => true,
+                    };
+                if self.is_native() && editor.target.is_some() {
+                    ui.label(self.t("Replacing the letters removes the previous letter groups. The sign stays in place.","替换会移除原有逐字子组，保留整组位置。"));
+                }
                 chrome::dialog_footer(ui, |ui| {
-                    let label = if editor.target.is_some() {
+                    let label = if self.is_native() && editor.target.is_some() {
+                        self.t("Confirm replacement", "确认替换原字组")
+                    } else if editor.target.is_some() {
                         self.t("Apply", "应用")
                     } else {
                         self.t("Place text", "放置文字")
@@ -314,6 +376,11 @@ impl Workbench {
         }
         if proceed && let Some((_, preview)) = editor.prepared.take() {
             if editor.target.is_some() {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(data) = preview.native {
+                    self.commit_text(ctx, data, [0.; 3], None, editor.target);
+                    return;
+                }
                 self.command(
                     ctx,
                     json!({"op":"solid_text_edit", "token":preview.token}),
@@ -335,6 +402,13 @@ impl Workbench {
             let remaining = 0.16 - (time - editor.changed_at);
             if remaining > 0.0 {
                 ctx.request_repaint_after(Duration::from_secs_f64(remaining));
+            } else if self.is_native() {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    editor.requested = Some(fields.clone());
+                    editor.in_flight = true;
+                    self.native_text_preview(ctx, fields.clone());
+                }
             } else if let Some(url) = self.session_url("solid-text-preview") {
                 let fields = fields.clone();
                 let Ok(mut body) = serde_json::to_value(&fields) else {
@@ -443,6 +517,19 @@ impl Workbench {
         {
             let preview = self.solid_text.placement.take().unwrap();
             let normal = self.viewport.solid_text_normal(ctx.pointer_hover_pos());
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(data) = preview.native {
+                self.commit_text(
+                    ctx,
+                    data,
+                    response
+                        .anchor
+                        .map_or_else(|| point.position.map(f64::from), |p| p.position),
+                    normal,
+                    None,
+                );
+                return true;
+            }
             self.command(
                 ctx,
                 json!({"op":"solid_text_place", "token":preview.token,

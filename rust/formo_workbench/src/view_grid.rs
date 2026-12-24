@@ -104,6 +104,8 @@ impl Lines {
 #[derive(Clone, Copy, Deserialize, Serialize)]
 struct PaneHome {
     camera: HomeCamera,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    style: Option<formo_api::SceneStyle>,
     #[serde(default)]
     locked: bool,
     // Remember a live overview across project switches. IGZ stores exact poses.
@@ -228,12 +230,20 @@ fn arrange(
     (panes, bars)
 }
 
+#[derive(Clone, Copy)]
+struct PanePress {
+    slot: usize,
+    button: egui::PointerButton,
+    activated: bool,
+}
+
 pub(super) struct ViewGrid {
     layout: ViewLayout,
     lines: Lines,
     expanded: Option<usize>,
     dragging: Option<SplitDrag>,
-    pointer: Option<(usize, egui::PointerButton)>,
+    pointer: Option<PanePress>,
+    notice_press: Option<egui::PointerButton>,
     hidden: [Option<Viewport>; 4],
     scenes: [Option<String>; 4],
     initialized: [bool; 4],
@@ -241,6 +251,8 @@ pub(super) struct ViewGrid {
     preserve_original: bool,
     document_appearance: AppearanceSnapshot,
     appearances: HashMap<usize, PaneAppearance>,
+    #[cfg(not(target_arch = "wasm32"))]
+    marks: [formo_api::WatermarkBundle; 4],
     #[cfg(any(debug_assertions, feature = "qa-benchmark"))]
     benchmark: Option<benchmark::Benchmark>,
 }
@@ -253,6 +265,7 @@ impl Default for ViewGrid {
             expanded: None,
             dragging: None,
             pointer: None,
+            notice_press: None,
             hidden: std::array::from_fn(|_| None),
             scenes: std::array::from_fn(|_| None),
             initialized: [false, true, false, false],
@@ -260,6 +273,8 @@ impl Default for ViewGrid {
             preserve_original: false,
             document_appearance: AppearanceSnapshot::default(),
             appearances: HashMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            marks: Default::default(),
             #[cfg(any(debug_assertions, feature = "qa-benchmark"))]
             benchmark: None,
         }
@@ -267,7 +282,7 @@ impl Default for ViewGrid {
 }
 
 impl Workbench {
-    fn lookup_pane(&self, slot: usize) -> Option<&Viewport> {
+    pub(super) fn lookup_pane(&self, slot: usize) -> Option<&Viewport> {
         if slot == self.viewport.slot() {
             Some(&self.viewport)
         } else {
@@ -290,6 +305,15 @@ impl Workbench {
             panes: std::array::from_fn(|slot| {
                 self.lookup_pane(slot).map(|pane| PaneHome {
                     camera: pane.camera_pose(),
+                    style: self
+                        .is_native()
+                        .then(|| {
+                            self.view_grid
+                                .appearances
+                                .get(&slot)
+                                .map(|a| a.document.style)
+                        })
+                        .flatten(),
                     locked: pane.locked,
                     follows_canvas: pane.follows_canvas(),
                 })
@@ -375,6 +399,9 @@ impl Workbench {
                     view.fit_opening_view();
                 }
                 view.locked = state.locked;
+                if self.is_native() {
+                    self.set_native_style(slot, state.style.unwrap_or_default());
+                }
             }
         }
     }
@@ -395,6 +422,114 @@ impl Workbench {
         self.activate_pane(views.active);
         self.view_grid.expanded = views.expanded.then_some(views.active);
         self.view_grid.preserve_original = views.preserve_original;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn refresh_shadow_site(&mut self) {
+        for slot in 0..4 {
+            if let Some(state) = self.view_grid.appearances.get(&slot)
+                && state.document.style.shadow.enabled
+            {
+                self.set_native_style(slot, state.document.style);
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn native_marks(&self) -> &formo_api::WatermarkBundle {
+        &self.view_grid.marks[self.viewport.slot()]
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn load_native_watermarks(
+        &mut self,
+        panes: Option<Box<[formo_api::WatermarkBundle; 4]>>,
+    ) {
+        if panes.is_none() && self.view_grid.marks.iter().all(|p| p.stack.is_default()) {
+            return;
+        }
+        for (slot, marks) in panes
+            .map(|v| *v)
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+        {
+            if self.view_grid.marks[slot] != marks {
+                self.view_grid.marks[slot] = marks;
+                let style = self
+                    .view_grid
+                    .appearances
+                    .get(&slot)
+                    .map(|p| p.document.style)
+                    .unwrap_or_default();
+                self.set_native_style(slot, style);
+            }
+        }
+    }
+
+    pub(super) fn set_native_style(&mut self, slot: usize, style: formo_api::SceneStyle) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let empty = self.view_grid.marks[slot].stack.is_default();
+        #[cfg(target_arch = "wasm32")]
+        let empty = true;
+        if empty && style == formo_api::SceneStyle::default() {
+            self.view_grid.appearances.remove(&slot);
+        } else {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.view_grid.appearances.insert(
+                slot,
+                PaneAppearance::from_style(
+                    style,
+                    self.site.latlon(),
+                    self.north.degrees,
+                    super::appearance::shadow_year(),
+                )
+                .with_native_marks(&self.view_grid.marks[slot]),
+            );
+        }
+        let state = self.view_grid.appearances.get(&slot);
+        if slot == self.viewport.slot() {
+            self.viewport.set_pane_appearance(state);
+            self.follow_pane_appearance(state.map(|a| a.document.clone()).unwrap_or_default());
+        } else if let Some(Some(pane)) = self.view_grid.hidden.get_mut(slot) {
+            pane.set_pane_appearance(state);
+        }
+    }
+
+    pub(super) fn refresh_scene_focus(&mut self, focus: HashMap<usize, String>, recall: bool) {
+        // An ordinary model refresh carries no scene selection. Keep each
+        // pane on its last named view unless the view was removed.
+        let exists = |id: &String| self.views.iter().any(|v| &v.id == id);
+        for saved in &mut self.view_grid.scenes {
+            if saved.as_ref().is_some_and(|id| !exists(id)) {
+                *saved = None;
+            }
+        }
+        self.current_view = self.current_view.take().filter(exists);
+        for (slot, id) in focus {
+            let Some(view) = self.views.iter().find(|v| v.id == id) else {
+                continue;
+            };
+            let (pane, current) = if slot == self.viewport.slot() {
+                (&mut self.viewport, &mut self.current_view)
+            } else if let Some(Some(pane)) = self.view_grid.hidden.get_mut(slot) {
+                (pane, &mut self.view_grid.scenes[slot])
+            } else {
+                continue;
+            };
+            if recall {
+                if pane.locked {
+                    continue;
+                }
+                if let Some(camera) = &view.camera {
+                    pane.apply_pose(camera);
+                }
+            }
+            *current = Some(id);
+            if recall && let Some(style) = view.style {
+                self.set_native_style(slot, style);
+            }
+        }
     }
 
     pub(super) fn load_view_scenes(
@@ -444,6 +579,7 @@ impl Workbench {
         if original != slot {
             #[cfg(not(target_arch = "wasm32"))]
             if self.tracing_path() { self.set_tool(Tool::Select); }
+            self.cancel_lens_input();
             self.stop_scene_transition();
             self.view_grid.scenes[original] = self.current_view.take();
             let lock = self.viewport.axis_lock;
@@ -555,9 +691,30 @@ impl Workbench {
         self.view_grid.lines = layout.defaults();
     }
 
-    pub(super) fn sync_view_geometry(&mut self) {
+    pub(super) fn sync_view_geometry(&mut self, keep_frame: bool) {
         for pane in self.view_grid.hidden.iter_mut().flatten() {
+            if keep_frame {
+                pane.pin_current_frame();
+            }
             pane.sync_geometry(&self.viewport);
+        }
+    }
+
+    // Explicit frame commands share a target. Gestures and automatic
+    // layout adjustments stay local to the originating viewport.
+    pub(super) fn fit_visible_views(&mut self, fit: impl Fn(&mut Viewport)) {
+        fit(&mut self.viewport);
+        if !self.is_native() || self.view_expanded() {
+            return;
+        }
+        for &slot in self.view_grid.layout.columns().iter().copied().flatten() {
+            // Non-active panes live in hidden, even when they are visible.
+            if let Some(pane) = self.view_grid.hidden[slot].as_mut()
+                && !pane.locked
+                && pane.shows_model()
+            {
+                fit(pane);
+            }
         }
     }
 
@@ -662,8 +819,8 @@ impl Workbench {
         });
     }
 
-    fn show_dividers(&mut self, ui: &mut Ui, bounds: Rect, bars: Vec<Divider>) {
-        let (press, position, released, focused) = ui.input(|input| {
+    fn show_dividers(&mut self, ui: &mut Ui, bounds: Rect, bars: Vec<Divider>, focused: bool) {
+        let (press, position, released) = ui.input(|input| {
             let event_position = |pressed| {
                 input.events.iter().rev().find_map(|event| match event {
                     egui::Event::PointerButton {
@@ -679,7 +836,6 @@ impl Workbench {
                 event_position(true),
                 event_position(false).or(input.pointer.latest_pos()),
                 !input.pointer.primary_down(),
-                input.focused,
             )
         });
         let can_start = self.view_grid.pointer.is_none()
@@ -809,8 +965,12 @@ impl Workbench {
                 start,
                 self.view_grid
                     .pointer
-                    .is_some_and(|(_, button)| input.pointer.button_down(button)),
-                input.focused,
+                    .is_some_and(|press| input.pointer.button_down(press.button)),
+                // Focus may have returned by the time the frame is painted.
+                // Never attach the old gesture to a release across that gap.
+                input.focused && !input.events.iter().any(|event| {
+                    matches!(event, egui::Event::WindowFocused(false))
+                }),
                 input.pointer.hover_pos(),
             )
         });
@@ -820,6 +980,7 @@ impl Workbench {
             if !self.busy {
                 self.cancel_transform();
             }
+            self.viewport.cancel_model_press();
         }
         let blocked = self.document_modal()
             || self.delivery.modal()
@@ -827,12 +988,43 @@ impl Workbench {
             || self.tools_open
             || self.dialog.is_some()
             || self.scene_transition_active();
+        let current = self.viewport.slot();
+        let notice = panes[current]
+            .filter(|_| playback.is_none() && self.viewport.shows_model() && self.is_native())
+            .and_then(|pane| self.box_notice_rect(ui, pane));
+        // The canvas also handles raw presses. Keep a notice gesture out of the model
+        // through release, even when the pointer drifts off the button.
+        // An open menu still needs its originating viewport response when
+        // the pointer crosses the notice on the way to a menu item.
+        let popup_open = egui::Popup::is_any_open(ui.ctx());
+        let over_notice = !popup_open
+            && self.view_grid.pointer.is_none()
+            && notice.is_some_and(|rect| {
+                start
+                    .map(|(point, _)| point)
+                    .or(hover)
+                    .is_some_and(|point| rect.contains(point))
+            });
+        if over_notice && let Some((_, button)) = start {
+            self.view_grid.notice_press = Some(button);
+        }
+        let notice_input = over_notice || self.view_grid.notice_press.is_some();
+        if !focused
+            || self
+                .view_grid
+                .notice_press
+                .is_some_and(|b| ui.input(|i| !i.pointer.button_down(b)))
+        {
+            self.view_grid.notice_press = None;
+        }
+        self.check_box_grip(focused && !blocked && hover.is_some());
         let on_pane = |position: Pos2| {
             panes
                 .iter()
                 .position(|pane| pane.is_some_and(|pane| pane.contains(position)))
         };
-        if self.view_grid.pointer.is_none()
+        if focused && self.view_grid.pointer.is_none()
+            && !notice_input
             && !blocked
             && self.view_grid.dragging.is_none()
             && !egui::Popup::is_any_open(ui.ctx())
@@ -841,8 +1033,29 @@ impl Workbench {
             && ui.ctx().layer_id_at(point) == Some(ui.layer_id())
             && let Some(slot) = on_pane(point)
         {
+            let activated = self.viewport.slot() != slot;
             self.activate_pane(slot);
-            self.view_grid.pointer = Some((slot, button));
+            // Allow retyping the angle until the next modeling press. Start
+            // that press as Move so a drag can supply its own reference.
+            #[cfg(not(target_arch = "wasm32"))]
+            if button == egui::PointerButton::Primary
+                && self.rotating_from_move
+                && self.tool == Tool::Rotate
+                && matches!(self.gesture, super::Gesture::Idle)
+                && focused
+                && !self.busy
+                && playback.is_none()
+                && !self.viewport.cube_at(point)
+            {
+                let copy = self.alternate_mode;
+                self.set_tool(Tool::Move);
+                self.alternate_mode = copy;
+            }
+            self.view_grid.pointer = Some(PanePress {
+                slot,
+                button,
+                activated,
+            });
         }
         let active = self.viewport.slot();
         #[cfg(windows)]
@@ -866,8 +1079,12 @@ impl Workbench {
                 }
         });
         self.sync_gpu_panes(render, visible);
-        let owner = self.view_grid.pointer.map(|(slot, _)| slot);
-        let pointing = owner.or_else(|| hover.and_then(on_pane));
+        let owner = self.view_grid.pointer.map(|press| press.slot);
+        // Keep rendering the originating pane's menu when it extends across a
+        // divider. A hover on the adjoining pane must not receive the click.
+        let pointing = owner
+            .or_else(|| egui::Popup::is_any_open(ui.ctx()).then_some(active))
+            .or_else(|| hover.and_then(on_pane));
         crate::viewport::set_typed_value(ui.ctx(), &self.value_text);
         let lock = self.viewport.axis_lock;
         let mut input: Option<(usize, ViewportResponse)> = None;
@@ -882,9 +1099,13 @@ impl Workbench {
             };
             self.swap_pane(slot);
             self.viewport.axis_lock = lock;
+            self.viewport.line_inference = self.is_native().then_some(self.line_inference);
+            self.viewport.line_locks = self.line_locks;
             let mut view_ui = ui.new_child(
                 UiBuilder::new()
-                    .id_salt(("model_pane", slot))
+                    // The pointed pane paints first. A new paint order must not change
+                    // the widget that owns a press, drag or release in this slot.
+                    .id(ui.id().with(("model_pane", slot)))
                     .max_rect(pane)
                     .layout(Layout::top_down(Align::Min)),
             );
@@ -895,9 +1116,16 @@ impl Workbench {
                 self.viewport.show_capture_source(&mut view_ui, source);
                 continue;
             }
-            let interactive =
-                !blocked && self.view_grid.dragging.is_none() && pointing == Some(slot);
-            let response = self.render_model_pane(&mut view_ui, interactive, owner == Some(slot), slot == active);
+            let interactive = focused && !blocked
+                && !notice_input
+                && self.view_grid.dragging.is_none()
+                && pointing == Some(slot);
+            let response = self.render_model_pane(
+                &mut view_ui,
+                interactive,
+                owner == Some(slot),
+                slot == active,
+            );
             #[cfg(not(target_arch = "wasm32"))]
             self.draw_solid_inspector(&view_ui, slot == active);
             #[cfg(not(target_arch = "wasm32"))]
@@ -906,15 +1134,17 @@ impl Workbench {
                 cursor = response.cursor;
             }
             if interactive {
+                self.line_locks = self.viewport.line_locks;
                 input = Some((slot, response));
             }
         }
         self.swap_pane(active);
-        self.show_dividers(ui, rect, bars);
+        self.show_dividers(ui, rect, bars, focused);
         let release = self
             .view_grid
             .pointer
-            .is_some_and(|(_, button)| ui.input(|i| i.pointer.button_released(button)));
+            .is_some_and(|press| ui.input(|i| i.pointer.button_released(press.button)));
+        let activated = self.view_grid.pointer.is_some_and(|press| press.activated);
         if release || (start.is_none() && !down) {
             self.view_grid.pointer = None;
         }
@@ -925,16 +1155,50 @@ impl Workbench {
                 }
             }
         }
+        if let Some(rect) = notice
+            && active == current
+        {
+            self.box_notice(
+                ui,
+                active,
+                rect,
+                !blocked
+                    && !popup_open
+                    && self.view_grid.dragging.is_none()
+                    && self.view_grid.pointer.is_none(),
+            );
+        }
         if let Some((slot, mut response)) = input {
             if slot == self.viewport.slot() {
+                // An empty click that activates another pane must not close
+                // the editing context. A subsequent outside click still exits.
+                if activated && self.tool == Tool::Select && response.outside_group {
+                    response.clicked = false;
+                }
                 if let Some(context) = response.context.take() {
-                    self.viewport_menu(&context, response.context_target.take(), response.texture_context.take());
+                    self.viewport_menu(
+                        &context,
+                        response.context_target.take(),
+                        response.texture_context.take(),
+                        response.plane_pick,
+                    );
                 }
                 self.accept_viewport(ui.ctx(), response);
             } else {
                 // A hover updates the typed value and preview without changing the camera target of commands.
                 response.clicked = false;
                 response.box_hits = None;
+                response.box_guides.clear();
+                response.box_leaders.clear();
+                response.box_dimensions.clear();
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    response.leader_action = None;
+                    response.move_turn = None;
+                }
+                response.boundary_pick = None;
+                response.drag_anchor = None;
+                response.transform_released = false;
                 response.erase_ids.clear();
                 if let Some(pointer) = response.texture_pointer.as_mut() {
                     pointer.press = None;
@@ -1011,6 +1275,8 @@ impl Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         let tool = if self.walkthrough.open() {
             ViewportTool::Walkthrough
+        } else if self.is_native() && self.paint_edges && matches!(tool, ViewportTool::Paint) {
+            ViewportTool::PaintEdges
         } else if interactive && self.tracing_path() {
             ViewportTool::GeoPath
         } else if matches!(tool, ViewportTool::Erase(_)) && self.edit_path.is_empty() {
@@ -1020,21 +1286,32 @@ impl Workbench {
         } else {
             tool
         };
-        let selection = match (&self.gesture, self.busy) {
+        let selection: &[String] = match (&self.gesture, self.busy) {
             (super::Gesture::Move { ids, .. } | super::Gesture::Rotate { ids, .. }, false) => {
                 ids.as_slice()
             }
             _ => &self.selected,
         };
-        self.viewport.plane_hint = self.plane.hint();
+        self.viewport.plane_hint = self.plane.hint(&self.viewport);
         self.viewport.rectangle_lock = self.plane.rectangle;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.viewport.arc_start.clone_from(&self.plane.arc_start);
         let copy = self.alternate_mode
             || (self.tool == Tool::Extrude && ui.input(|i| i.modifiers.ctrl));
         #[cfg(not(target_arch = "wasm32"))]
         {
+            self.viewport
+                .selected_leaders
+                .clone_from(&self.annotations.selected_labels);
+            self.viewport
+                .selected_dimensions
+                .clone_from(&self.annotations.selected_dimensions);
             self.viewport.plugin_input = interactive && self.plugin_tool_active() && !self.busy;
         }
-        let response = self.viewport.show_pane(
+        let selectable = self.is_native() && self.edit_path.is_empty() && !self.busy;
+        #[cfg(not(target_arch = "wasm32"))]
+        let picking_move_base = matches!(tool, ViewportTool::Move(None));
+        let response = self.viewport.show_parts(
             ui,
             selection,
             tool,
@@ -1042,7 +1319,24 @@ impl Workbench {
             owns_pointer,
             &mut self.transform_preview,
             copy,
+            &self.selected_guides,
+            self.part_selection.as_ref(),
+            match &self.gesture {
+                super::Gesture::Rotate { outline, .. } => outline.as_deref(),
+                _ => None,
+            },
+            crate::viewport::SectionDisplay {
+                overlay: self.annotations.box_overlay().or_else(||self.gesture.section_overlay())
+                    .or_else(|| self.drafting.brick_overlay(self.session.as_deref(), self.modeling.revision())),
+                selected: self.annotations.selected_plane,
+                selectable,
+            },
         );
+        if response.lens_changed {
+            self.cancel_lens_input();
+            self.mark_document_changed();
+            ui.ctx().request_repaint();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if self.walkthrough.open() && _active
             && let Some(in_view) = response.context.as_ref()
@@ -1050,7 +1344,28 @@ impl Workbench {
             self.walkthrough_pane(ui, in_view, interactive, owns_pointer);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let response = self.plugin_overlay(ui, response, _active);
+        let mut response = self.plugin_overlay(ui, response, _active);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let pointer = (interactive && self.is_native() && !self.busy
+                && picking_move_base
+                && self.tool == Tool::Move && matches!(self.gesture, super::Gesture::Idle)
+                && self.edit_instances.is_none() && self.part_selection.is_none()
+                && self.selected_guides.is_empty() && self.hidden_selection.is_empty()
+                && self.annotations.selected_labels.is_empty() && self.annotations.selected_dimensions.is_empty()
+                && !response.transform_released && response.section_grab.is_none()
+                && ui.input(|i| i.focused && !i.pointer.middle_down()))
+                .then(|| response.context.as_ref()?.hover_pos()).flatten();
+            let grip = self.viewport.move_turn_grip(ui.painter(), pointer,
+                |id| self.outliner_groups.iter().any(|o| o.id == id && !o.billboard && !o.hidden && !o.locked),
+                &self.selected);
+            if grip.is_some() && matches!(response.cursor, Some(crate::viewport::ViewportCursor::Tool)) {
+                response.cursor = Some(crate::viewport::ViewportCursor::TurnGrip);
+            }
+            if response.clicked {
+                response.move_turn = grip;
+            }
+        }
         if self.follow_me.is_some() && !self.busy {
             self.follow_me_pane(ui, &response, interactive, _active);
         }
@@ -1078,6 +1393,69 @@ impl Workbench {
         response
     }
 
+    fn box_notice_rect(&self, ui: &Ui, pane: Rect) -> Option<Rect> {
+        let (_, name) = self.active_section_box()?;
+        let top = if self.has_multiple_views() { 54. } else { 12. };
+        let available = pane.width() - 116.;
+        if available < 72. || pane.height() < top + 42. {
+            return None;
+        }
+        let width = ui
+            .painter()
+            .layout_no_wrap(
+                name.to_owned(),
+                egui::FontId::proportional(15.),
+                chrome::INK,
+            )
+            .size()
+            .x;
+        Some(Rect::from_min_size(
+            pane.min + Vec2::new(12., top),
+            Vec2::new((width + 46.).clamp(72., available.min(280.)), 32.),
+        ))
+    }
+
+    fn box_notice(&mut self, ui: &mut Ui, slot: usize, rect: Rect, enabled: bool) {
+        let Some((id, name)) = self.active_section_box() else {
+            return;
+        };
+        // A press must never stop a replacement box after undo or a document switch.
+        let key = ui.id().with((
+            "box-notice",
+            slot,
+            self.session.as_deref(),
+            self.modeling.revision(),
+            id,
+        ));
+        let mut chip = ui.new_child(UiBuilder::new().id(key).max_rect(rect));
+        chip.set_clip_rect(rect.intersect(ui.clip_rect()));
+        let stop = chip.add_enabled(
+            enabled && self.enabled(Action::ToggleSectionBox, ui.ctx()),
+            egui::Button::new(RichText::new(format!("×  {name}")).size(15.))
+                .min_size(rect.size())
+                .fill(PANEL)
+                .truncate(),
+        );
+        chip.painter().vline(
+            stop.rect.left() + 1.,
+            stop.rect.y_range(),
+            Stroke::new(2_f32, MARKER),
+        );
+        #[cfg(feature = "qa-benchmark")]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("qa-box-notice"), stop.rect.center()));
+        if stop
+            .on_hover_text(format!(
+                "{} · {}",
+                name,
+                self.t("Stop cutting with this box", "停用此剖切盒")
+            ))
+            .clicked()
+        {
+            self.run(ui.ctx(), Action::ToggleSectionBox);
+        }
+    }
+
     fn view_chip(&mut self, ui: &mut Ui, slot: usize, rect: Rect) {
         let active = slot == self.viewport.slot();
         let pane = if active {
@@ -1087,7 +1465,9 @@ impl Workbench {
         };
         let camera = pane.standard_view();
         let action = camera.map_or(
-            if pane.perspective() {
+            if pane.two_point() {
+                Action::TwoPoint
+            } else if pane.perspective() {
                 Action::Perspective
             } else {
                 Action::Parallel
@@ -1096,6 +1476,9 @@ impl Workbench {
         );
         let label = camera.map_or_else(
             || {
+                if pane.two_point() {
+                    return self.t("Two-point", "两点透视");
+                }
                 self.t(
                     if pane.perspective() {
                         "Perspective"
@@ -1144,7 +1527,7 @@ impl Workbench {
             self.activate_pane(slot);
         }
         egui::Popup::menu(&response).show(|menu| {
-            for option in [Action::Perspective, Action::Parallel]
+            for option in [Action::Perspective, Action::TwoPoint, Action::Parallel]
                 .into_iter()
                 .chain(CubeFace::ALL.into_iter().map(Action::Standard))
             {
@@ -1237,6 +1620,7 @@ mod tests {
         let view = Viewport::empty(MAIN);
         let pane = PaneHome {
             camera: view.camera_pose(),
+            style: None,
             locked: false,
             follows_canvas: view.follows_canvas(),
         };

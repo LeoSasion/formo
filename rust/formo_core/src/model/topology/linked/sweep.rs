@@ -18,24 +18,42 @@ fn contact() -> Failure {
 
 type Ids = [usize; 3];
 
-impl Track {
+impl Track<'_> {
     fn at(self, t: f64, stored: bool) -> Vec3 {
         let end = if stored { self.stored } else { self.requested };
-        self.from + (end - self.from) * t
+        let chord = self.from + (end - self.from) * t;
+        if let Some(orbit) = self.orbit {
+            return chord + (orbit.displacement(t) - orbit.displacement(1.) * t);
+        }
+        chord
+    }
+
+    // Linear interpolation error on an interval is bounded by max |p''|
+    // times its squared duration divided by eight, in any unit direction.
+    fn departure(self, duration: f64) -> f64 {
+        self.orbit
+            .map_or(0., |o| o.curvature() * duration.powi(2) / 8.)
     }
 }
 
 /// A separating direction must work for the entire time interval. With
-/// fixed vertex velocities, all projected pairwise gaps are linear. Testing
-/// both ends proves separation even when the closest features change.
+/// linear motion endpoint gaps suffice. For a turn, also reserve the
+/// largest chord error on each side before accepting either endpoint.
 fn apart(a: &[Track], b: &[Track], range: [f64; 2]) -> bool {
     let mid = (range[0] + range[1]) * 0.5;
+    let reserve = |points: &[Track]| {
+        points
+            .iter()
+            .map(|p| p.departure(range[1] - range[0]))
+            .fold(0., f64::max)
+    };
+    let clearance = GAP + 1e-9 + reserve(a) + reserve(b);
     let separates = |n: Vec3| {
         let length = n.dot(n).sqrt();
         if length <= 1e-18 {
             return false;
         }
-        let gap = (GAP + 1e-9) * length;
+        let gap = clearance * length;
         let side = if (a[0].at(mid, true) - b[0].at(mid, true)).dot(n) < 0. {
             -n
         } else {
@@ -165,7 +183,7 @@ impl Piece {
             }
         }
         for mask in 0..(1 << count) {
-            let copy = |ids: &[usize], take: bool, out: &mut [Track; 3]| {
+            let copy = |ids: &[usize], take: bool, out: &mut [usize; 3]| {
                 let mut n = 0;
                 for &id in ids {
                     if common[..count]
@@ -175,16 +193,18 @@ impl Piece {
                     {
                         continue;
                     }
-                    out[n] = tracks[id];
+                    out[n] = id;
                     n += 1;
                 }
                 n
             };
-            let mut x = [tracks[a[0]]; 3];
-            let mut y = [tracks[b[0]]; 3];
+            let mut x = [a[0]; 3];
+            let mut y = [b[0]; 3];
             let nx = copy(a, true, &mut x);
             let ny = copy(b, false, &mut y);
             if nx * ny != 0 {
+                let x = x.map(|i| tracks[i]);
+                let y = y.map(|i| tracks[i]);
                 check(&x[..nx], &y[..ny], [0., 1.], 26, left)?;
             }
         }
@@ -199,6 +219,13 @@ fn bounds(tracks: &[Track], ids: impl Iterator<Item = usize>) -> Aabb {
         bb.include(t.from);
         bb.include(t.stored);
         bb.include(t.requested);
+        if t.orbit.is_some() {
+            let pad = Vec3::from_array([t.departure(1.) + 1e-9; 3]);
+            for p in [t.from, t.stored, t.requested] {
+                bb.include(p - pad);
+                bb.include(p + pad);
+            }
+        }
     }
     bb
 }
@@ -221,16 +248,24 @@ fn shape(t: [Track; 3]) -> Result<()> {
 }
 
 pub(super) fn verify(graph: &SurfaceGraph<'_>, tracks: &[Track]) -> Result<()> {
+    verify_all(graph, tracks, false)
+}
+pub(super) fn verify_all(graph: &SurfaceGraph<'_>, tracks: &[Track], whole: bool) -> Result<()> {
     let mesh = graph.mesh;
-    let is_moving = |id: &usize| tracks[*id].moving();
+    let is_moving = |id: &usize| whole || tracks[*id].moving();
     let mut region = Aabb::empty();
+    let mut left = 262_144;
     for (e, &pair) in mesh.edges.iter().enumerate() {
         if pair.iter().any(is_moving) {
             let [a, b] = pair.map(|v| tracks[v]);
-            for end in [b.requested - a.requested, b.stored - a.stored] {
-                let path = Projection::new((b.from - a.from).to_array(), end.to_array());
-                if path.off2([0.; 3]) <= GAP * GAP {
-                    return Err(contact());
+            if a.orbit.is_some() || b.orbit.is_some() {
+                check(&[a], &[b], [0., 1.], 26, &mut left)?;
+            } else {
+                for end in [b.requested - a.requested, b.stored - a.stored] {
+                    let path = Projection::new((b.from - a.from).to_array(), end.to_array());
+                    if path.off2([0.; 3]) <= GAP * GAP {
+                        return Err(contact());
+                    }
                 }
             }
             if graph.uses[e].is_empty() {
@@ -252,7 +287,6 @@ pub(super) fn verify(graph: &SurfaceGraph<'_>, tracks: &[Track]) -> Result<()> {
             bb
         })
         .collect::<Vec<_>>();
-    let mut left = 262_144;
     let mut pieces = Vec::new();
     let mut add = |vertices: Ids, face: Option<usize>| -> Result<()> {
         let bb = bounds(tracks, vertices.into_iter());
@@ -260,15 +294,20 @@ pub(super) fn verify(graph: &SurfaceGraph<'_>, tracks: &[Track]) -> Result<()> {
             let moving = vertices.iter().any(is_moving);
             if let Some(f) = face.filter(|_| moving) {
                 // Pairwise tests do not compare a triangle with itself.
-                // Only actual rim edges constrain these opposite corners.
+                // A curved path must keep every triangle nondegenerate,
+                // including temporary diagonals. Any collapse puts at least
+                // one corner on the segment between the other two.
+                let turning = vertices.iter().any(|&v| tracks[v].orbit.is_some());
                 for k in 0..3 {
                     let [u, v] = [vertices[(k + 1) % 3], vertices[(k + 2) % 3]];
-                    if graph.spokes(u).iter().any(|&edge| {
-                        mesh.edges[edge].contains(&v)
-                            && graph.uses[edge]
-                                .iter()
-                                .any(|&c| graph.corners.at(c).face == f)
-                    }) {
+                    if turning
+                        || graph.spokes(u).iter().any(|&edge| {
+                            mesh.edges[edge].contains(&v)
+                                && graph.uses[edge]
+                                    .iter()
+                                    .any(|&c| graph.corners.at(c).face == f)
+                        })
+                    {
                         check(
                             &[tracks[vertices[k]]],
                             &[tracks[u], tracks[v]],

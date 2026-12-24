@@ -48,7 +48,7 @@ fn pose(raw: &Value) -> Result<HomeCamera, String> {
         || lens
             .sensor
             .is_some_and(|s| s.into_iter().any(|n| !(1.0..=100.).contains(&n)))
-        || lens.composition_turn > 3
+        || lens.composition_turn > 7
     {
         return Err(BAD_VIEW.into());
     }
@@ -175,6 +175,39 @@ impl Capture {
             out["views"] = layout;
         }
         serde_json::from_value(out).map_err(|_| BAD_VIEW.to_owned())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn spiral_rotation_and_flips_survive_home_and_pane_capture() {
+    let mut camera = pose(&json!({
+        "target":[0.,0.,0.], "distance":8., "yaw":1., "pitch":0.5,
+        "fov_deg":45., "perspective":true, "composition_guide":"spiral"
+    }))
+    .unwrap();
+    for turn in 4..=8 {
+        camera.lens.composition_turn = turn;
+        let capture = Capture {
+            camera,
+            layout: Some(json!({
+                "layout":"single", "columns":0.5, "rows":[0.5,0.5],
+                "panes":[null,{"camera":camera,"locked":false},null,null]
+            })),
+        };
+        let encoded = capture.encode(&FileView::default());
+        if turn == 8 {
+            assert!(encoded.is_err());
+            continue;
+        }
+        let saved = encoded.unwrap();
+        let raw = serde_json::to_value(&saved).unwrap();
+        assert_eq!(raw["camera"]["lens"]["composition_turn"], turn);
+        assert_eq!(
+            raw["views"]["panes"][1]["camera"]["lens"]["composition_turn"],
+            turn
+        );
+        assert_eq!(Home::read(&saved).unwrap().camera, Some(camera));
     }
 }
 

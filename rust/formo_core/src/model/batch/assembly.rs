@@ -7,7 +7,158 @@ use super::{
 };
 use formo_api::AssemblyPart;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum CopyMode {
+    Duplicate,
+    Capture,
+    Paste,
+}
+
 impl<H: Host> Batch<'_, H> {
+    // Keep a temporary handle for precision and paint checks. Only the
+    // canonical prototype ID survives publication of the new placement.
+    pub(in crate::model) fn linked_mesh(
+        &mut self,
+        owner: &str,
+        occurrence: &Object,
+        expected: Option<&super::Mesh>,
+    ) -> Result<(String, super::Mesh)> {
+        if !self.patch.copy_links.contains_key(owner) {
+            if let Some(link) = self.host.copy_link(owner, &self.tree_budget)? {
+                self.patch.copy_links.insert(owner.to_owned(), link);
+            }
+        }
+        let linked = self.patch.copy_links.get(owner);
+        let key = linked
+            .and_then(|l| l.visible.as_deref())
+            .unwrap_or(owner)
+            .to_owned();
+        let (key, source, mesh) = if let Some(link) = linked.filter(|l| l.visible.is_none()) {
+            (
+                link.anchor.id.clone(),
+                link.source.clone(),
+                link.mesh.clone(),
+            )
+        } else {
+            let source = self.placement_source(super::Target::Id { id: key.clone() })?;
+            let node = self.host.scale_group(&key)?;
+            if node.container.is_some() || source.prototype_id.as_deref() != Some(&key) {
+                return fail("definition_conflict", "Copy a leaf component.");
+            }
+            (
+                key,
+                source,
+                node.mesh
+                    .clone()
+                    .ok_or_else(super::super::hierarchy::missing)?,
+            )
+        };
+        if source.drawing_axes != occurrence.drawing_axes
+            || source.scale_factors != occurrence.scale_factors
+            || expected.is_some_and(|m| !m.same_snapshot(&mesh))
+        {
+            return fail(
+                "definition_conflict",
+                "The component has changed. Copy it again.",
+            );
+        }
+        self.charge_copies(&mesh.local(), 1)?;
+        self.check_mesh_labels(&mesh)?;
+        Ok((key, mesh))
+    }
+
+    /// Copy independent descendants and keep shared leaves as instances.
+    pub(super) fn copy_members(
+        &mut self,
+        source: &Creation,
+        depth: usize,
+        mode: CopyMode,
+    ) -> Result<Box<Container>> {
+        let invalid = || {
+            formo_api::Failure::new(
+                "protected_group",
+                "Copy an editable group with independent geometry or linked leaf instances.",
+            )
+        };
+        let tree = source.container.as_deref().ok_or_else(invalid)?;
+        if depth >= MAX_DEPTH
+            || source.mesh.is_some()
+            || tree.source.is_some()
+            || tree.text.is_some()
+            || tree.terrain.is_some()
+            || tree.children.is_empty()
+            || source.object.prototype_id.is_some()
+        {
+            return Err(invalid());
+        }
+        let mut children = Vec::with_capacity(tree.children.len().min(MAX_CREATED));
+        for child in &tree.children {
+            self.control.check()?;
+            if !self.allowed(&(&child.object).into()) {
+                return fail("locked", "Keep hidden and locked group members in place.");
+            }
+            if child.object.translation.is_none()
+                || self.host.has_nested_instances(&child.object.id)
+            {
+                return Err(invalid());
+            }
+            self.writable_layer(
+                child
+                    .object
+                    .layer
+                    .as_deref()
+                    .unwrap_or(formo_api::DEFAULT_LAYER),
+            )?;
+            let mut object = child.object.clone();
+            object.id = self.child_id()?;
+            self.patch.attribute_topics.layers |= object.layer.is_some();
+            self.patch.attribute_topics.materials |= object.material.is_some();
+            if let Some(source) = child.source_id() {
+                if child.container.is_some() {
+                    return Err(invalid());
+                }
+                let (owner, expected) = if mode == CopyMode::Paste {
+                    (source, Some(child.mesh.as_ref().ok_or_else(invalid)?))
+                } else {
+                    (self.host.visible_definition(source)?, None)
+                };
+                let (owner, mesh) = self.linked_mesh(owner, &object, expected)?;
+                // The FM planner resolves this key to one embedded handle.
+                self.nested_sources.insert(owner.to_owned());
+                object.prototype_id = Some(owner.to_owned());
+                children.push(Creation {
+                    object,
+                    mesh: (mode != CopyMode::Duplicate).then_some(mesh),
+                    container: None,
+                });
+                continue;
+            }
+            let container = if child.container.is_some() {
+                Some(self.copy_members(child, depth + 1, mode)?)
+            } else {
+                let mesh = child.mesh.as_ref().ok_or_else(invalid)?;
+                if mesh.attributes().is_some_and(|a| {
+                    a.edges.iter().any(|e| e.protected) || a.faces.iter().any(|f| f.protected)
+                }) {
+                    return Err(invalid());
+                }
+                self.charge_mesh_copy(mesh)?;
+                None
+            };
+            children.push(Creation {
+                object,
+                mesh: child.mesh.clone(),
+                container,
+            });
+        }
+        Ok(Box::new(Container {
+            children,
+            source: None,
+            text: None,
+            terrain: None,
+        }))
+    }
+
     pub(super) fn place_assembly(
         &mut self,
         alias: Option<String>,
@@ -33,7 +184,7 @@ impl<H: Host> Batch<'_, H> {
         Ok(())
     }
 
-    fn child_id(&mut self) -> Result<String> {
+    pub(super) fn child_id(&mut self) -> Result<String> {
         // The root is reserved, but still being assembled.
         if self.patch.created.len() + 1 + self.nested_created >= MAX_CREATED {
             return fail(
@@ -152,6 +303,8 @@ impl<H: Host> Batch<'_, H> {
             object,
             mesh: None,
             container: Some(Box::new(Container {
+                terrain: None,
+                text: None,
                 source: None,
                 children,
             })),

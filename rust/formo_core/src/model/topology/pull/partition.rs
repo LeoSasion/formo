@@ -16,23 +16,33 @@ pub(super) struct Partition {
 }
 
 impl SurfaceGraph<'_> {
-    pub(super) fn partition_region(&self, face: usize) -> Option<Region> {
+    pub(super) fn partition_region(&self, face: usize, arc: bool) -> Option<Region> {
         let mesh = self.mesh;
-        let [ring] = mesh.faces.get(face)?.as_slice() else {
+        let rings = mesh.faces.get(face)?;
+        if !arc && rings.len() != 1 {
             return None;
-        };
-        let uses = self.corners.face(face);
+        }
+        let ring = rings.first()?;
+        let uses = &self.corners.face(face)[..ring.len()];
         if !uses.iter().any(|u| self.uses[u.edge].len() == 2) {
             return None;
         }
         let (origin, normal, _) = plane(&mesh.points, ring).ok()?;
-        let mut patch = self.partition(ring, uses, origin, normal, None)?;
+        let mut patch = self.partition_around(ring, uses, origin, normal, None, &[], false)?;
         self.complete_corners(&mut patch, face, ring, origin, normal, 0.)?;
+        let adjacent = if rings.len() == 1 {
+            Vec::new()
+        } else {
+            if !patch.free || !patch.joins.is_empty() {
+                return None;
+            }
+            self.flush_rings(face, true)?.adjacent
+        };
         Some(Region {
             origin,
             normal,
             free: patch.free,
-            adjacent: Vec::new(),
+            adjacent,
             extension: None,
             patch: Some(patch),
         })
@@ -41,17 +51,6 @@ impl SurfaceGraph<'_> {
     /// `uses` describes either the selected outer ring or the corresponding
     /// feet of its side walls, in cap order. Subtract only a proven, intact
     /// retained base. An isolated box has no neighboring panels left over.
-    pub(super) fn partition(
-        &self,
-        rim: &[usize],
-        uses: &[EdgeUse],
-        origin: Vec3,
-        normal: Vec3,
-        level: Option<f64>,
-    ) -> Option<Partition> {
-        self.partition_around(rim, uses, origin, normal, level, &[])
-    }
-
     /// Each proved shared wall takes the place of a coplanar
     /// neighbor. Recover the base and all other contacts as usual.
     pub(super) fn partition_around(
@@ -62,6 +61,7 @@ impl SurfaceGraph<'_> {
         normal: Vec3,
         level: Option<f64>,
         shared: &[usize],
+        check_base_holes: bool,
     ) -> Option<Partition> {
         let mesh = self.mesh;
         if !coplanar(&mesh.points, origin, normal, rim) {
@@ -74,9 +74,13 @@ impl SurfaceGraph<'_> {
         let mut reversed = false;
         if level.is_some() {
             for other in self.adjacent(first) {
-                let [ring] = mesh.faces[other.face].as_slice() else {
+                // Only extension() verifies all inner walls against their
+                // original base loops. A terrace walk cannot assume them.
+                let rings = &mesh.faces[other.face];
+                if other.ring != 0 || !check_base_holes && rings.len() != 1 {
                     continue;
-                };
+                }
+                let ring = &rings[0];
                 if ring.len() != rim.len() {
                     continue;
                 }
@@ -120,7 +124,19 @@ impl SurfaceGraph<'_> {
             }
             neighbors.push(n);
         }
-        let forward = forward?;
+        // A standalone prism has no coplanar neighbors. Its entire rim
+        // must belong to one reversed base, with no extra incident edges.
+        // This is a continuation only, never a fresh partition or a cut.
+        let forward = match forward {
+            Some(direction) => direction,
+            None if reversed
+                && rim.iter().all(|&v| self.corners.degree(v) == 3)
+                && uses.iter().all(|&u| self.twin(u).map(|n| n.face) == base) =>
+            {
+                true
+            }
+            None => return None,
+        };
         if let Some(h) = level {
             // With a free boundary the base was left facing into the
             // sheet and an inward pull reversed the cap, not its peers.

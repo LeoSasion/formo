@@ -9,11 +9,8 @@ state, not project files). The slot's name is the document's stem plus a
 hash of its absolute path, so two ``casa.igz`` in different folders never
 share a slot; a document with no path yet uses the ``untitled`` slot.
 
-The invariant that makes recovery detection trivial: **a slot exists only
-between a change and the next clean save/close.** The main window clears it
-on save, on close, and when a document is discarded — so a slot found on
-disk means a session that never got to say goodbye (crash, power cut), and
-its mere existence is the "offer to recover" signal.
+The main window retires the slot on save, close or discard. If retirement
+fails, leave it available for recovery just as after an interrupted session.
 """
 from __future__ import annotations
 
@@ -119,17 +116,20 @@ def clear(path: Path | None, untitled: int = 1) -> None:
     copy waits in the folder Archivo ▸ Recover a discarded auto-save… opens.
     Only the newest :data:`KEEP_DISCARDED` are kept."""
     import datetime
+    from uuid import uuid4
     slot = slot_for(path, untitled)
     if not slot.is_file():
         return
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    target = discarded_dir() / f"{slot.stem}-{stamp}.igz"
     try:
+        # Separate consecutive saves even when the clock repeats a timestamp.
+        archive = discarded_dir()
+        target = archive / f"{slot.stem}-{stamp}-{uuid4().hex}.igz"
         slot.replace(target)
     except OSError:
-        slot.unlink(missing_ok=True)
+        # A locked file or unavailable archive must not cost the only copy.
         return
-    kept = sorted(discarded_dir().glob("*.igz"),
+    kept = sorted(archive.glob("*.igz"),
                   key=lambda p: p.stat().st_mtime, reverse=True)
     for old in kept[KEEP_DISCARDED:]:
         try:

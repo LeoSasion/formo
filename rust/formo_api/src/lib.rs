@@ -18,6 +18,10 @@ mod message;
 pub use message::read_message;
 mod resources;
 pub use intersections::*;
+mod watermarks;
+pub use watermarks::*;
+mod scenes;
+pub use scenes::*;
 mod sections;
 pub use sections::*;
 mod spatial;
@@ -295,7 +299,7 @@ impl<const MAX: usize, const MIN: usize> SelectionTargets<MAX, MIN> {
 }
 
 /// A world coordinate axis.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Axis {
     X,
@@ -314,7 +318,7 @@ impl Axis {
 
 /// A signed world direction is dimensionless. Its magnitude does not
 /// change the geometry, angular unit, or distance from the pivot.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum RotationAxis {
     Coordinate(Axis),
@@ -345,11 +349,19 @@ impl RotationAxis {
     }
 }
 
-/// Pick two real vertices on one occurrence. A span binds its selected
+/// Pick two original vertices. A span binds its selected
 /// endpoints once. It never searches for different extrema on subsequent edits.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DimensionBinding {
+    /// One original vertex per distinct occurrence. The second handle supplies
+    /// its own target path. Validate both at the same observed revision.
+    BetweenVertices {
+        expected: [MeshHandle; 2],
+        vertices: [usize; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        axis: Option<Axis>,
+    },
     Span {
         axis: Axis,
     },
@@ -408,6 +420,8 @@ pub enum ObjectEdit {
     Paint {
         material: String,
     },
+    /// Remove only the placement override and keep definition paints intact.
+    ClearPaint,
     /// Toggle the placement's own visibility flag. The layer is unchanged.
     SetHidden {
         hidden: bool,
@@ -462,9 +476,209 @@ pub enum AssemblyPart {
     },
 }
 
+/// Ordered tools use the first operand as the cutter.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SolidOperation {
+    OuterShell,
+    Union,
+    Subtract,
+    Trim,
+    Intersect,
+    Split,
+}
+
+/// Linear dimensions in the workbench. Each index belongs to the observed revision.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DimensionEdit {
+    Text {
+        index: usize,
+        text: String,
+    },
+    Move {
+        indices: Vec<usize>,
+        delta: [f64; 3],
+    },
+    Remove {
+        indices: Vec<usize>,
+    },
+}
+
+/// Floating text with a fixed model anchor. Row indices belong to the
+/// request's observed document revision.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LeaderEdit {
+    MoveMany {
+        indices: Vec<usize>,
+        delta: [f64; 3],
+    },
+    RemoveMany {
+        indices: Vec<usize>,
+    },
+    Place {
+        anchor: [f64; 3],
+        at: [f64; 3],
+        text: String,
+    },
+    Text {
+        index: usize,
+        text: String,
+    },
+    Move {
+        index: usize,
+        delta: [f64; 3],
+    },
+    Remove {
+        index: usize,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SitePosition {
+    /// Coordinates in request units. Geographic altitudes and UTM distances are always metres.
+    Local { values: [f64; 3] },
+    Wgs84 {
+        values: [f64; 2],
+        altitude: Option<f64>,
+    },
+    Utm {
+        values: [f64; 2],
+        zone: u8,
+        northern: bool,
+        altitude: Option<f64>,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TerrainEdit {
+    /// Source columns are always in metres, independent of the document units.
+    ImportSurvey {
+        name: String,
+        csv: String,
+        zone: Option<u8>,
+        northern: Option<bool>,
+    },
+    AddProfile {
+        target: String,
+        points: Vec<[f64; 3]>,
+    },
+    RemoveProfile {
+        id: String,
+    },
+    RemovePath {
+        id: String,
+    },
+    Locate {
+        position: SitePosition,
+        move_existing: bool,
+    },
+    SurveyPoint {
+        position: SitePosition,
+        name: String,
+    },
+    Trace {
+        points: Vec<SitePosition>,
+        closed: bool,
+        name: Option<String>,
+    },
+    MoveNode {
+        id: String,
+        node: usize,
+        xy: [f64; 2],
+    },
+    Grid {
+        start: [f64; 3],
+        end: [f64; 3],
+        cell: f64,
+        #[serde(default)]
+        relief: f64,
+        #[serde(default)]
+        seed: u32,
+    },
+    Deform {
+        target: String,
+        start: [f64; 3],
+        radius: f64,
+        height: f64,
+    },
+    Points {
+        sources: Vec<ElementSelection>,
+        guides: Vec<usize>,
+    },
+    Contours {
+        sources: Vec<ElementSelection>,
+        cell: f64,
+    },
+    Display {
+        target: String,
+        show_contours: Option<bool>,
+        spacing: Option<f64>,
+    },
+    Stamp {
+        target: String,
+        footprint: String,
+        height: f64,
+        slope: f64,
+    },
+    Drape {
+        target: String,
+        sources: Vec<ElementSelection>,
+    },
+    GuideHeight {
+        index: usize,
+        height: f64,
+    },
+    EdgeHeight {
+        target: String,
+        edge: usize,
+        height: f64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextSettings {
+    pub text: String,
+    pub font: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub height: f64,
+    pub thickness: f64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextGlyph {
+    /// Scalar position of the owning character in reading order.
+    pub character: usize,
+    pub contours: Vec<Vec<[f64; 2]>>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
+    Terrain {
+        edit: TerrainEdit,
+    },
+    /// Isolated native workbench command. Contours are shaped in em units.
+    SolidText {
+        settings: TextSettings,
+        glyphs: Vec<TextGlyph>,
+        #[serde(default)]
+        origin: [f64; 3],
+        normal: Option<[f64; 3]>,
+        replace: Option<String>,
+    },
+    /// Standalone native transaction. Confirm replacement of the named roots.
+    SolidTools {
+        operation: SolidOperation,
+        #[schemars(length(min = 2, max = MAX_REMOVALS))]
+        ids: Vec<String>,
+    },
     /// An isolated face in a working plane. Defaults to world XY.
     Rectangle {
         #[serde(rename = "as", default)]
@@ -474,6 +688,34 @@ pub enum Step {
         #[serde(default)]
         origin: [f64; 3],
         size: [f64; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plane: Option<WorkPlane>,
+    },
+    /// An ordered curve in world coordinates. Repeat the start to close
+    /// a planar stroke, or provide a center to close with two straight edges.
+    DrawCurve {
+        #[serde(rename = "as", default)]
+        alias: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[schemars(length(min = 2, max = 721))]
+        points: Vec<[f64; 3]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        center: Option<[f64; 3]>,
+    },
+    /// A regular closed curve and face on a work plane. The first rim
+    /// vertex lies on the local X axis. Smooth controls the walls on extrusion.
+    RadialProfile {
+        #[serde(rename = "as", default)]
+        alias: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        origin: [f64; 3],
+        radius: f64,
+        #[schemars(range(min = 3, max = 512))]
+        sides: u32,
+        smooth: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         plane: Option<WorkPlane>,
     },
@@ -587,6 +829,23 @@ pub enum Step {
         factors: [f64; 3],
         anchor: [f64; 3],
     },
+    /// Set absolute scale in the local axes. Use either a world-space pivot
+    /// in request units or local bounds fractions (default center).
+    ScaleExact {
+        target: Target,
+        factors: [f64; 3],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pivot: Option<[f64; 3]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        anchor: Option<[f64; 3]>,
+    },
+    /// Scale an independent leaf around an inferred world point in request
+    /// units. The pivot may be outside the object's local bounds.
+    ScaleAbout {
+        target: Target,
+        factors: [f64; 3],
+        pivot: [f64; 3],
+    },
     /// Set the local +Z height of every placement of this component.
     /// The expected number of placements includes the original.
     SetComponentHeight {
@@ -604,6 +863,57 @@ pub enum Step {
     /// appearance or pose. Existing siblings retain their shared geometry.
     MakeUnique {
         target: Target,
+    },
+    /// Extract the selected faces (including their rings) and loose edges.
+    CopyElements {
+        target: Target,
+        expected: Option<MeshHandle>,
+        elements: Vec<Element>,
+        #[serde(rename = "as", default)]
+        alias: Option<String>,
+    },
+    /// Workbench-only. Extract loose geometry into one new shared definition.
+    /// Every selected source must have a current occurrence handle.
+    ComponentElements {
+        name: String,
+        selections: Vec<ElementSelection>,
+    },
+    /// Extract independent children, paired with the corresponding
+    /// keep_shared edits on the same original meshes in the same batch.
+    GroupElements {
+        name: String,
+        /// Independent whole roots to wrap alongside the extracted parts.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        whole: Vec<String>,
+        selections: Vec<ElementSelection>,
+    },
+    /// Pick an origin and points on the red and green sides, all in world
+    /// coordinates in the request unit. Components require the family count.
+    ChangeAxes {
+        target: Target,
+        origin: [f64; 3],
+        red: [f64; 3],
+        green: [f64; 3],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instances: Option<usize>,
+    },
+    /// Group original elements inside an independent container. The path
+    /// includes the root and ends at the current parent. Every source must
+    /// be an immediate child with a current occurrence handle.
+    GroupMembers {
+        path: Vec<String>,
+        name: String,
+        selections: Vec<ElementSelection>,
+    },
+    /// Place the immediately preceding profile or stroke inside
+    /// this independent parent instead of publishing a new root.
+    PlaceMember {
+        path: Vec<String>,
+    },
+    /// Dissolve an immediate child of the specified open parent.
+    UngroupMember {
+        path: Vec<String>,
+        id: String,
     },
     /// Duplicate a writable native leaf at its current pose. Independent
     /// objects keep independent geometry. Components share their definition.
@@ -665,9 +975,23 @@ pub enum Step {
         ids: Vec<String>,
         name: String,
     },
+    /// Workbench only. Move existing siblings between independent containers.
+    /// Empty paths denote the root list. Identity and world geometry are retained.
+    ReparentObjects {
+        path: Vec<String>,
+        #[schemars(length(min = 1, max = MAX_GROUP_MEMBERS))]
+        ids: Vec<String>,
+        destination: Vec<String>,
+    },
     /// Lift a plain container's independent members, preserving their world poses.
     Ungroup {
         id: String,
+    },
+    /// Only the first step of a confirmed mixed selection. Follow with
+    /// one bound erase per distinct partial mesh, disjoint from these IDs.
+    RemoveSelectedRoots {
+        #[schemars(length(min = 1, max = MAX_REMOVALS))]
+        ids: Vec<String>,
     },
     /// Native-only standalone step. Applying it requires separate host
     /// authorization for this exact selection, in addition to model writes.
@@ -716,6 +1040,11 @@ pub enum Step {
         name: String,
         rgb: [u8; 3],
     },
+    /// Workbench image and tile dimensions, independent of the request unit.
+    SetMaterialTexture {
+        name: String,
+        image: Option<TextureImage>,
+    },
     /// Update one existing solid RGB paint throughout the document.
     /// Textured materials need their dedicated host editor.
     SetMaterialColor {
@@ -726,6 +1055,74 @@ pub enum Step {
     DefineLayer {
         name: String,
     },
+    /// Rename one writable native layer and its references in place.
+    /// Use as the only step of a batch. The default layer has a fixed name.
+    RenameLayer {
+        name: String,
+        new_name: String,
+    },
+    /// Override the automatic layer palette with a straight RGBA8 colour.
+    SetLayerColor {
+        name: String,
+        rgba: [u8; 4],
+    },
+    /// Replace just the RGB components, retaining stored opacity.
+    SetLayerRgb {
+        name: String,
+        rgb: [u8; 3],
+    },
+    /// Use the host's displayed palette color only for layers without a color.
+    SetLayerOpacity {
+        name: String,
+        alpha: u8,
+        fallback_rgb: [u8; 3],
+    },
+    ResetLayerColor {
+        name: String,
+    },
+    /// Import a project-local pattern library from PAT text.
+    ImportPat {
+        text: String,
+    },
+    ImportLin {
+        text: String,
+    },
+    DefineLin {
+        name: String,
+        pieces: Vec<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lettering: Option<LineLettering>,
+    },
+    /// Confirm the current custom style and every referring layer in document order.
+    RemoveLin {
+        name: String,
+        layers: Vec<String>,
+    },
+    /// Set the shared color of the line type currently assigned to this layer.
+    SetLineTypeColor {
+        name: String,
+        rgb: [f64; 3],
+    },
+    ResetLineTypeColor {
+        name: String,
+    },
+    SetLayerLin {
+        name: String,
+        lin: String,
+    },
+    SetLayerLinetype {
+        name: String,
+        linetype: LineType,
+    },
+    SetLayerPat {
+        name: String,
+        pat: String,
+        hatch: LayerHatch,
+    },
+    SetLayerHatch {
+        name: String,
+        hatch: LayerHatch,
+    },
     /// Set at least one control explicitly. A hidden or locked active layer
     /// yields to Layer 0. Showing or unlocking never activates a layer.
     SetLayerState {
@@ -735,6 +1132,33 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         locked: Option<bool>,
     },
+    EditDimension {
+        edit: DimensionEdit,
+    },
+    EditLeader {
+        edit: LeaderEdit,
+    },
+    /// Explicit members of the open ordinary group.
+    SetMemberVisibility {
+        path: Vec<String>,
+        ids: Vec<String>,
+        hidden: bool,
+    },
+    /// Workbench only. Clear explicit object flags, including nested occurrences.
+    UnhideObjects {
+        last: bool,
+    },
+    EditScene {
+        edit: SceneEdit,
+    },
+    EditSection {
+        edit: SectionEdit,
+    },
+    /// Clockwise from +Y, in degrees. Does not rotate any placement.
+    SetNorth {
+        degrees: f64,
+    },
+    GetNorth,
     /// Change the destination of subsequent creations. Never unlock a layer.
     ActivateLayer {
         name: String,
@@ -821,11 +1245,70 @@ pub enum Step {
         #[serde(default)]
         with_placement: bool,
     },
+    /// A construction point, or a line parallel to the picked reference.
+    /// Coordinates and optional signed offset use request units.
+    AddGuide {
+        point: [f64; 3],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<[f64; 3]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parallel_to: Option<[[f64; 3]; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        distance: Option<f64>,
+    },
+    /// Specify exactly one of rim or radius. The normal is a direction.
+    AddGuideCircle {
+        center: [f64; 3],
+        normal: [f64; 3],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rim: Option<[f64; 3]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        radius: Option<f64>,
+    },
+    /// Move or copy one guide in world coordinates. The row belongs to the
+    /// observed revision, including earlier guide edits in the same batch.
+    TranslateGuide {
+        index: usize,
+        delta: [f64; 3],
+        #[serde(default)]
+        copy: bool,
+    },
+    /// Rotate the observed guide about the specified world axis and pivot.
+    RotateGuide {
+        index: usize,
+        axis: RotationAxis,
+        degrees: f64,
+        pivot: [f64; 3],
+        #[serde(default)]
+        copy: bool,
+    },
+    /// Confirm these zero-based guide rows at the observed revision.
+    /// Requires a removal grant. Standalone in recipes. A confirmed native
+    /// workbench selection may include these rows after its geometry.
+    RemoveGuides {
+        #[schemars(length(min = 1, max = MAX_REMOVALS))]
+        indices: Vec<usize>,
+    },
+    ListGuides {
+        #[serde(default)]
+        offset: usize,
+        #[schemars(range(min = 1, max = 100))]
+        limit: usize,
+    },
     /// Place a linear dimension in the active layer. Offset is a world
     /// vector in request units. The host owns the persisted anchor proof.
     AddDimension {
         target: Target,
         binding: DimensionBinding,
+        offset: [f64; 3],
+    },
+    /// Explicit static points in request units. These endpoints never follow
+    /// an object and do not accept inferred vertex identities.
+    AddFixedDimension {
+        points: [[f64; 3]; 2],
+        /// Project onto a world axis. Omit to measure the true length.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        axis: Option<Axis>,
         offset: [f64; 3],
     },
     /// A page of dimensions at the committed document revision.
@@ -1150,10 +1633,46 @@ impl Step {
     pub fn writes_resources(&self) -> bool {
         matches!(
             self,
-            Self::DefineMaterial { .. }
+            Self::EditTopology {
+                edit: TopologyEdit::PositionTexture { .. } | TopologyEdit::PaintSample { .. },
+                ..
+            } | Self::DefineMaterial { .. }
+                | Self::SetMaterialTexture { .. }
                 | Self::SetMaterialColor { .. }
                 | Self::DefineLayer { .. }
+                | Self::RenameLayer { .. }
                 | Self::SetLayerState { .. }
+                | Self::ImportPat { .. }
+                | Self::ImportLin { .. }
+                | Self::DefineLin { .. }
+                | Self::RemoveLin { .. }
+                | Self::SetLineTypeColor { .. }
+                | Self::ResetLineTypeColor { .. }
+                | Self::SetLayerLin { .. }
+                | Self::SetLayerLinetype { .. }
+                | Self::SetLayerPat { .. }
+                | Self::SetLayerHatch { .. }
+                | Self::SetLayerColor { .. }
+                | Self::SetLayerRgb { .. }
+                | Self::SetLayerOpacity { .. }
+                | Self::ResetLayerColor { .. }
+                | Self::EditDimension { .. }
+                | Self::EditLeader { .. }
+                | Self::EditScene { .. }
+                | Self::UnhideObjects { .. }
+                | Self::SetMemberVisibility { .. }
+                | Self::EditSection { .. }
+                | Self::Terrain {
+                    edit: TerrainEdit::ImportSurvey { .. }
+                        | TerrainEdit::AddProfile { .. }
+                        | TerrainEdit::RemoveProfile { .. }
+                        | TerrainEdit::RemovePath { .. }
+                        | TerrainEdit::Locate { .. }
+                        | TerrainEdit::SurveyPoint { .. }
+                        | TerrainEdit::Trace { .. }
+                        | TerrainEdit::MoveNode { .. }
+                }
+                | Self::SetNorth { .. }
                 | Self::ActivateLayer { .. }
                 | Self::SetDocumentData { .. }
                 | Self::PutResources { .. }
@@ -1165,6 +1684,8 @@ impl Step {
         !matches!(
             self,
             Self::Get { .. }
+                | Self::ListGuides { .. }
+                | Self::GetNorth
                 | Self::ListDimensions { .. }
                 | Self::GetDocumentData { .. }
                 | Self::InspectResourceBundle { .. }
@@ -1283,6 +1804,17 @@ pub struct Object {
     /// Number of directly owned placements. Omitted on a leaf.
     #[serde(default, skip_serializing_if = "no_children")]
     pub child_count: usize,
+    /// Optional drawing axes relative to the mesh frame. Geometry queries
+    /// and vertex bindings always use the original placement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing_axes: Option<Box<Placement>>,
+    /// Absolute factors already applied to geometry, never a second transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale_factors: Option<Box<[f64; 3]>>,
+    /// Positive per-occurrence factors along the mesh axes, applied before
+    /// rotation. The shared definition and its baked scale remain unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_scale: Option<Box<[f64; 3]>>,
     /// Metres, present on supported placements.
     pub translation: Option<[f64; 3]>,
     /// Full local-to-world direction transform for tilted or oblique placements.
@@ -1312,11 +1844,72 @@ fn unrotated(degrees: &u16) -> bool {
     *degrees == 0
 }
 
+pub mod line_types;
+
+/// One centered label per repeat. Size in paper mm, at indexes a negative piece.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LineLettering {
+    pub text: String,
+    pub size: f64,
+    pub at: usize,
+}
+
+/// Standard layer strokes. Each pair is a dash and a gap in paper millimetres.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LineType {
+    #[default]
+    Continuous,
+    Dashed,
+    DashedShort,
+    DashedLong,
+    Dotted,
+    Dashdot,
+    Dashdotdot,
+    Center,
+    Phantom,
+    Border,
+}
+
+impl LineType {
+    pub fn continuous(&self) -> bool {
+        *self == Self::Continuous
+    }
+
+    pub fn pattern(self) -> &'static [f32] {
+        match self {
+            Self::Continuous => &[],
+            Self::Dashed => &[3., 1.5],
+            Self::DashedShort => &[1.5, 0.75],
+            Self::DashedLong => &[8., 2.],
+            Self::Dotted => &[0.5, 1.],
+            Self::Dashdot => &[6., 1.5, 0.5, 1.5],
+            Self::Dashdotdot => &[6., 1.5, 0.5, 1.5, 0.5, 1.5],
+            Self::Center => &[12., 1.5, 2., 1.5],
+            Self::Phantom => &[12., 1.5, 2., 1.5, 2., 1.5],
+            Self::Border => &[6., 1.5, 6., 1.5, 0.5, 1.5],
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Layer {
     pub name: String,
     pub visible: bool,
     pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hatch: Option<LayerHatch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pat: Option<String>,
+    #[serde(default, skip_serializing_if = "LineType::continuous")]
+    pub linetype: LineType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<LayerColor>,
 }
 
 impl Layer {
@@ -1329,8 +1922,22 @@ impl Layer {
             name,
             visible: true,
             locked: false,
+            hatch: None,
+            pat: None,
+            linetype: LineType::Continuous,
+            lin: None,
+            color: None,
         }
     }
+}
+
+/// Straight RGBA8 rows from the top left. Tile dimensions are in metres.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextureImage {
+    pub pixels: [u32; 2],
+    pub metres: [f64; 2],
+    pub rgba: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
@@ -1348,10 +1955,10 @@ pub struct Placement {
 
 impl Placement {
     /// Transform from the parent or world frame back into a model placement.
-    /// The axes are orthonormal, including for mirrored instances.
+    /// The columns are orthogonal and may include instance scale.
     pub fn local_point(&self, world: [f64; 3]) -> [f64; 3] {
         self.frame
-            .transposed()
+            .inverse_axes()
             .apply(std::array::from_fn(|i| world[i] - self.origin[i]))
     }
 
@@ -1374,6 +1981,13 @@ pub struct Child {
     pub material: Option<String>,
     pub hidden: bool,
     pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawing_axes: Option<Box<Placement>>,
+    /// Absolute factors already applied to geometry, never a second transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale_factors: Option<Box<[f64; 3]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_scale: Option<Box<[f64; 3]>>,
     pub local: Placement,
     pub world: Placement,
 }
@@ -1579,7 +2193,13 @@ impl MeshInstance {
 pub enum Outcome {
     DimensionAdded {
         handle: MeshHandle,
+        /// Present when the second vertex belongs to a different occurrence.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        second_handle: Option<MeshHandle>,
         vertices: [usize; 2],
+        dimension: Box<DimensionInfo>,
+    },
+    FixedDimensionAdded {
         dimension: Box<DimensionInfo>,
     },
     Dimensions {
@@ -1674,6 +2294,11 @@ pub enum Outcome {
         parent: ParentChange,
         ids: Vec<String>,
     },
+    /// One or more new result groups, in operation order.
+    Solids {
+        removed: Vec<String>,
+        created: Vec<String>,
+    },
     /// Confirmed IDs in request order, also returned for dry runs.
     Removed {
         ids: Vec<String>,
@@ -1690,6 +2315,63 @@ pub enum Outcome {
     Measurement {
         id: String,
         geometry: Measurement,
+    },
+    GuideAdded {
+        guide: ConstructionGuide,
+    },
+    GuideMoved {
+        index: usize,
+        guide: ConstructionGuide,
+    },
+    GuidesRemoved {
+        indices: Vec<usize>,
+    },
+    Guides {
+        total: usize,
+        items: Vec<ConstructionGuide>,
+    },
+    DimensionEdited {
+        index: usize,
+    },
+    LeaderEdited {
+        index: usize,
+    },
+    SiteLocated,
+    SurveyPointAdded {
+        index: usize,
+    },
+    SiteRouteEdited {
+        id: String,
+    },
+    MembersVisibilityChanged {
+        count: usize,
+    },
+    ObjectsUnhidden {
+        count: usize,
+    },
+    SceneEdited {
+        id: Option<String>,
+    },
+    SectionEdited {
+        id: u64,
+    },
+    North {
+        degrees: f64,
+    },
+    LineTypeColor {
+        name: String,
+        rgb: Option<[f64; 3]>,
+    },
+    LinRemoved {
+        name: String,
+        layers: Vec<String>,
+    },
+    LinImported {
+        names: Vec<String>,
+        skipped: Vec<String>,
+    },
+    PatImported {
+        names: Vec<String>,
     },
     Layer {
         layer: Layer,
@@ -1863,11 +2545,67 @@ pub struct ActiveLayerChange {
     pub after: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ConstructionGuide {
+    /// The line direction, or the plane normal of a circular guide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    /// Leader start in world metres. Present only on measured points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<[f64; 3]>,
+    pub point: [f64; 3],
+    /// Radius in metres. For a circle, point is the center.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct NorthChange {
+    pub before: f64,
+    pub after: f64,
+}
+
 /// A missing parent denotes the document root. Each member keeps its ID.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct ParentChange {
+    /// Non-empty for edits below the root list. The top-level updated
+    /// object invalidates this subtree in both directions of history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<String>,
+    /// New children extracted from selected elements, retired on undo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extracted: Vec<String>,
+    /// Absorbed member and survivor on nested dissolution. Undo restores
+    /// the absorbed member and the survivor's prior mesh together.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined: Vec<[String; 2]>,
+    /// Empty for a pure top-level regroup, where all updated IDs change parent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
     pub before: Option<String>,
     pub after: Option<String>,
+}
+
+impl ParentChange {
+    pub fn moved<'a>(&'a self, updated: &'a [String]) -> &'a [String] {
+        if self.path.is_empty() && self.members.is_empty() {
+            updated
+        } else {
+            &self.members
+        }
+    }
+}
+
+/// Direct children affected inside an independent editing context.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, JsonSchema)]
+pub struct MemberChange {
+    pub path: Vec<String>,
+    pub created: Vec<String>,
+    pub updated: Vec<String>,
+    pub removed: Vec<String>,
 }
 
 /// One event per accepted transaction, never emitted for a dry run.
@@ -1881,9 +2619,11 @@ pub struct Changes {
     pub created: Vec<String>,
     pub updated: Vec<String>,
     pub removed: Vec<String>,
-    /// Applies to every ID in `updated` for this standalone transaction.
+    /// Only the specified members change parent in a mixed edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reparented: Option<ParentChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub members: Option<MemberChange>,
     pub materials_added: Vec<String>,
     pub materials_removed: Vec<String>,
     /// Existing palette entries changed, including all their references.
@@ -1898,6 +2638,22 @@ pub struct Changes {
     pub layers_updated: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_layer: Option<ActiveLayerChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub north_deg: Option<NorthChange>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guides_changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sections_changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub patterns_changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub line_types_changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scenes_changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub site_changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub labels_changed: bool,
     /// Invalidate these records. Events never carry their contents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub document_data: Vec<String>,
@@ -1922,7 +2678,7 @@ impl Changes {
             return roots;
         };
         let direction = i64::from(parent.before.is_some()) - i64::from(parent.after.is_some());
-        roots + direction * self.updated.len() as i64
+        roots + direction * parent.moved(&self.updated).len() as i64
     }
 
     /// Count object and resource references once per transaction. Both
@@ -1931,7 +2687,12 @@ impl Changes {
         self.created.len()
             + self.updated.len()
             + self.removed.len()
-            + usize::from(self.reparented.is_some())
+            + self.reparented.as_ref().map_or(0, |p| {
+                1 + p.members.len() + p.path.len() + p.extracted.len() + 2 * p.joined.len()
+            })
+            + self.members.as_ref().map_or(0, |m| {
+                m.path.len() + m.created.len() + m.updated.len() + m.removed.len()
+            })
             + self.materials_added.len()
             + self.materials_removed.len()
             + self.materials_updated.len()
@@ -1940,6 +2701,7 @@ impl Changes {
             + self.layers_updated.len()
             + self.document_data.len()
             + self.resource_libraries.len()
+            + usize::from(self.north_deg.is_some()) * 2
             + usize::from(self.active_layer.is_some()) * 2
     }
 
@@ -1951,8 +2713,18 @@ impl Changes {
             updated: self.updated.clone(),
             removed: self.created.clone(),
             reparented: self.reparented.as_ref().map(|p| ParentChange {
+                path: p.path.clone(),
+                extracted: p.extracted.clone(),
+                joined: p.joined.clone(),
+                members: p.members.clone(),
                 before: p.after.clone(),
                 after: p.before.clone(),
+            }),
+            members: self.members.as_ref().map(|m| MemberChange {
+                path: m.path.clone(),
+                created: m.removed.clone(),
+                updated: m.updated.clone(),
+                removed: m.created.clone(),
             }),
             materials_added: self.materials_removed.clone(),
             materials_removed: self.materials_added.clone(),
@@ -1962,6 +2734,17 @@ impl Changes {
             document_data: self.document_data.clone(),
             resource_libraries: self.resource_libraries.clone(),
             layers_removed: self.layers_added.clone(),
+            guides_changed: self.guides_changed,
+            sections_changed: self.sections_changed,
+            patterns_changed: self.patterns_changed,
+            line_types_changed: self.line_types_changed,
+            scenes_changed: self.scenes_changed,
+            site_changed: self.site_changed,
+            labels_changed: self.labels_changed,
+            north_deg: self.north_deg.as_ref().map(|c| NorthChange {
+                before: c.after,
+                after: c.before,
+            }),
             active_layer: self.active_layer.as_ref().map(|c| ActiveLayerChange {
                 before: c.after.clone(),
                 after: c.before.clone(),

@@ -17,6 +17,17 @@ mod explicit;
 mod fm;
 mod fm_input;
 mod geometry;
+mod guides;
+pub mod cuts;
+pub mod lin;
+pub mod pat;
+pub mod scenes;
+pub mod watermarks;
+pub mod leaders;
+pub mod terrain;
+pub mod survey;
+pub mod textures;
+pub mod text3d;
 mod hierarchy;
 mod journal;
 mod linework;
@@ -31,7 +42,7 @@ mod topology;
 
 pub use control::RequestControl;
 pub use document::display;
-pub use document::Document;
+pub use document::{CopiedSelection, Document, GeometryClip, GroupRemovalReview, HiddenSelection, ProfileValue};
 
 /// Resolve sketch axes with the same conventions used to create a profile.
 /// The columns of the returned frame are U, V and the front normal.
@@ -66,6 +77,8 @@ struct Receipt {
     applied: String,
     forward: Arc<Changes>,
     reverse: Weak<Changes>,
+    // A re-layout publishes a net delta but replays a fresh copy batch.
+    array_output: Option<Arc<Changes>>,
 }
 
 impl Receipt {
@@ -74,6 +87,7 @@ impl Receipt {
             applied,
             forward: Arc::clone(changes),
             reverse: Weak::new(),
+            array_output: None,
         }
     }
 
@@ -137,6 +151,9 @@ struct Context {
     pub namespace: String,
     pub generation: u64,
     pub active_layer: Option<String>,
+    /// None for hosts which cannot persist a scene bearing.
+    #[serde(skip)]
+    pub north_deg: Option<f64>,
     /// Names only. Never copy or invalidate every object on a layer toggle.
     pub blocked_layers: std::collections::HashSet<String>,
     pub editing_group: bool,
@@ -228,9 +245,45 @@ struct Patch {
     #[serde(skip)]
     attribute_topics: attributes::Topics,
     #[serde(skip)]
+    curve_transfers: Vec<document::curve_ids::Transfer>,
+    #[serde(skip)]
+    curve_retained: std::collections::BTreeMap<String, Vec<u8>>,
+    #[serde(skip)]
+    curve_groups: Vec<(String, String, Vec<u8>)>,
+    #[serde(skip)]
+    curve_delta: Option<Box<document::curve_ids::Delta>>,
+    #[serde(skip)]
+    replaced_copies: Vec<Arc<Changes>>,
+    #[serde(skip)]
     removal: Option<Box<document::Removal>>,
     #[serde(skip)]
+    erased_elements: bool,
+    // A geometric join transfers all geometry into a surviving mesh. The
+    // former placements are held here for exact, ordered undo.
+    #[serde(skip)]
+    joined: Option<Box<document::Removal>>,
+    #[serde(skip)]
     regroup: Option<Box<document::Regroup>>,
+    #[serde(skip)]
+    placed_template: Option<Box<(usize, Creation)>>,
+    #[serde(skip)]
+    replacement: Option<Box<document::Replacement>>,
+    #[serde(skip)]
+    piece_swap: Option<Box<Creation>>,
+    #[serde(skip)]
+    relocation: Option<Box<document::Relocation>>,
+    #[serde(skip)]
+    member_edit: Option<Box<document::MemberEdit>>,
+    #[serde(skip)]
+    family: Option<Box<document::FamilyLink>>,
+    #[serde(skip)]
+    replaced_group: Option<Box<hierarchy::Container>>,
+    #[serde(skip)]
+    group_change:Option<formo_api::MemberChange>,
+    // A bounding-box candidate cannot authorize either a merge or an
+    // independent copy. The interactive planner must prove each junction.
+    #[serde(skip)]
+    member_contacts: std::collections::BTreeSet<(String, String)>,
     /// Source ordinal to current ordinal per final owner, transaction-local.
     /// Independent of the bounded history persisted with an explicit graph.
     #[serde(skip)]
@@ -239,6 +292,14 @@ struct Patch {
     transfers: Vec<dimensions::Transfer>,
     #[serde(skip)]
     motions: Vec<dimensions::Motion>,
+    #[serde(skip)]
+    guides: Vec<formo_api::ConstructionGuide>,
+    #[serde(skip)]
+    guide_moves: std::collections::BTreeMap<usize, formo_api::ConstructionGuide>,
+    #[serde(skip)]
+    guide_start: Option<usize>,
+    #[serde(skip)]
+    guide_removal: Option<document::Slots>,
     #[serde(skip)]
     dimensions: Vec<dimensions::Dimension>,
     #[serde(skip)]
@@ -254,6 +315,9 @@ struct Patch {
     /// Keys never join the top-level editable object index.
     #[serde(skip)]
     member_paths: std::collections::BTreeMap<String, Vec<String>>,
+    // A reverse extrusion reflects only the selected leaf's local frame.
+    #[serde(skip)]
+    member_frame: Option<Box<[geometry::Orientation; 2]>>,
     #[serde(skip)]
     member_forks: std::collections::BTreeMap<String, hierarchy::MemberFork>,
     #[serde(skip)]
@@ -266,6 +330,10 @@ struct Patch {
     forks: Forks,
     #[serde(skip)]
     mounts: Vec<hierarchy::Mount>,
+    #[serde(skip)]
+    copy_links: std::collections::HashMap<String, hierarchy::CopyLink>,
+    #[serde(skip)]
+    earlier_instances: Vec<(hierarchy::Embedded, hierarchy::Embedded)>,
     pub created: Vec<Creation>,
     pub edited: Vec<Edit>,
     pub materials: Vec<Material>,
@@ -274,7 +342,41 @@ struct Patch {
     pub layers: Vec<Layer>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     layer_changes: std::collections::BTreeMap<String, LayerChange>,
+    #[serde(skip)]
+    layer_rename: Option<Box<document::LayerRename>>,
     pub active_layer: Option<ActiveLayerChange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    north_deg: Option<formo_api::NorthChange>,
+    #[serde(skip)]
+    sections: Option<Vec<cuts::Section>>,
+    #[serde(skip)]
+    patterns: Option<pat::Library>,
+    #[serde(skip)]
+    lines: Option<lin::Styles>,
+    #[serde(skip)]
+    scenes: Option<scenes::Book>,
+    #[serde(skip)]
+    pane_style: Option<Box<formo_api::PaneStyleChange>>,
+    #[serde(skip)]
+    removes_scene: bool,
+    #[serde(skip)]
+    scene_visibility: scenes::Visibility,
+    #[serde(skip)]
+    member_property: Option<Box<document::MemberProperty>>,
+    #[serde(skip)]
+    hidden_parts: Vec<(formo_api::MeshHandle, Vec<formo_api::Element>)>,
+    #[serde(skip)]
+    hidden_in: Option<Vec<String>>,
+    #[serde(skip)]
+    texture: Option<textures::Change>,
+    site: Option<survey::Book>,
+    removes_route: bool,
+    #[serde(skip)]
+    dimension_edit: Option<dimensions::Change>,
+    #[serde(skip)]
+    leader: Option<leaders::Change>,
+    #[serde(skip)]
+    removes_section: bool,
     #[serde(skip)]
     plugin_data: data::Pending,
 }
@@ -284,6 +386,9 @@ impl Patch {
     /// buffers. Include layers because revealing a subtree changes capacity.
     fn affects_drawing(&self) -> bool {
         self.removal.is_some()
+            || self.member_edit.is_some()
+            || self.relocation.is_some()
+            || self.replacement.is_some() || self.piece_swap.is_some()
             || self.regroup.is_some()
             || !self.created.is_empty()
             || !self.edited.is_empty()
@@ -293,7 +398,20 @@ impl Patch {
             || !self.member_forks.is_empty()
             || !self.dimensions.is_empty()
             || !self.layers.is_empty()
+            || !self.guide_moves.is_empty()
+            || self.guide_removal.is_some()
+            || !self.guides.is_empty()
+            || self.member_property.is_some()
+            || !self.scene_visibility.roots.is_empty()
+            || self.sections.is_some()
+            || self.patterns.is_some()
+            || self.lines.is_some()
+            || self.texture.is_some()
+            || self.site.is_some()
+            || self.dimension_edit.is_some()
+            || self.leader.is_some()
             || !self.layer_changes.is_empty()
+            || self.layer_rename.is_some()
             || self.active_layer.is_some()
             || !self.materials.is_empty()
             || !self.colors.is_empty()
@@ -304,6 +422,10 @@ impl Patch {
         !self.dimensions.is_empty()
             || self.has_anchors
                 && (self.removal.is_some()
+                    || self.replaced_group.is_some()
+                    || self.member_edit.is_some()
+                    || self.relocation.is_some()
+                    || self.replacement.is_some() || self.piece_swap.is_some()
                     || self.regroup.is_some()
                     || !self.geometry.is_empty()
                     || !self.definitions.is_empty()
@@ -312,6 +434,7 @@ impl Patch {
                     || self.edited.iter().any(|e| {
                         let (a, b) = (&e.before, &e.after);
                         a.translation != b.translation
+                            || a.instance_scale != b.instance_scale
                             || a.frame != b.frame
                             || a.rotation_z != b.rotation_z
                             || a.mirrored != b.mirrored
@@ -332,17 +455,56 @@ impl Patch {
                     .cloned(),
             );
         }
+        if !self.scene_visibility.roots.is_empty() {
+            let explicit: std::collections::HashSet<_> =
+                self.edited.iter().map(|e| &e.after.id).collect();
+            updated.extend(
+                self.scene_visibility
+                    .roots
+                    .iter()
+                    .filter(|id| !explicit.contains(id))
+                    .cloned(),
+            );
+        }
+        if let Some(property) = &self.member_property {
+            updated.push(property.path[0].clone());
+        }
+        if let Some(target) = &self.piece_swap {
+            updated.push(target.object.id.clone());
+        }
         let mut changes = Changes {
             definitions: self.definition_changes(nested),
+            members: self.member_edit.as_ref().map(|d| {
+                let mut changes = d.changes();
+                for id in self.member_paths.keys() {
+                    if !changes.removed.contains(id) && !changes.updated.contains(id) {
+                        changes.updated.push(id.clone());
+                    }
+                }
+                changes
+            }).or_else(|| self.member_property.as_ref().map(|p| formo_api::MemberChange {
+                path: p.path.clone(),
+                updated: p.values.keys().cloned().collect(),
+                ..Default::default()
+            })),
             created: self.created.iter().map(|c| c.object.id.clone()).collect(),
             removed: self
                 .removal
                 .as_ref()
+                .or(self.joined.as_ref())
                 .map(|r| r.ids.clone())
                 .unwrap_or_default(),
             updated,
             materials_added: self.materials.iter().map(|m| m.name.clone()).collect(),
-            materials_updated: self.colors.keys().cloned().collect(),
+            materials_updated: self
+                .colors
+                .keys()
+                .chain(self.texture.iter().map(|c| &c.name).filter(|key| {
+                    !self.colors.contains_key(*key)
+                        && !self.materials.iter().any(|m| &m.name == *key)
+                }))
+                .cloned()
+                .collect(),
             layers_added: self.layers.iter().map(|layer| layer.name.clone()).collect(),
             layers_updated: self
                 .layer_changes
@@ -350,6 +512,16 @@ impl Patch {
                 .filter(|key| !self.layers.iter().any(|l| &l.name == *key))
                 .cloned()
                 .collect(),
+            sections_changed: self.sections.is_some(),
+            patterns_changed: self.patterns.is_some(),
+            line_types_changed: self.lines.is_some(),
+            scenes_changed: self.scenes.is_some() || self.pane_style.is_some(),
+            site_changed:self.site.is_some(),
+            labels_changed: self.leader.is_some(),
+            guides_changed: !self.guide_moves.is_empty()
+                || self.guide_removal.is_some()
+                || !self.guides.is_empty(),
+            north_deg: self.north_deg.clone(),
             active_layer: self.active_layer.clone(),
             document_data: self
                 .plugin_data
@@ -370,14 +542,40 @@ impl Patch {
                 .collect(),
             ..Changes::default()
         };
-        if let Some(plan) = &self.regroup {
-            if plan.grouping {
-                changes.created.push(plan.root.id.clone());
-            } else {
-                changes.removed.push(plan.root.id.clone());
-            }
-            changes.updated = plan.members.clone();
+        if let Some(plan) = &self.replacement {
+            changes.updated = plan.updated.clone();
+        }
+        if let Some(plan) = &self.relocation {
+            changes.updated = plan.updated.clone();
             changes.reparented = Some(plan.parent_change());
+        }
+        if let Some(plan) = &self.regroup {
+            let parent = plan.parent_change();
+            if plan.path.is_empty() {
+                if plan.grouping {
+                    changes.created.push(plan.root.id.clone());
+                } else {
+                    changes.removed.push(plan.root.id.clone());
+                }
+                if plan.root.child_count > plan.members.len() {
+                    changes.updated.extend_from_slice(&plan.members);
+                } else if parent.joined.is_empty() {
+                    changes.updated = plan.members.clone();
+                } else {
+                    // Reparented members count towards the root delta even if
+                    // an exact seam absorbed one. Only live owners are updated.
+                    for id in &plan.members {
+                        if !changes.removed.contains(id) && !changes.updated.contains(id) {
+                            changes.updated.push(id.clone());
+                        }
+                    }
+                }
+            }
+            changes.reparented = Some(parent);
+        }
+        if let Some(change)=&self.group_change {changes.members=Some(change.clone());}
+        if let Some(rename) = &self.layer_rename {
+            rename.changes(&mut changes);
         }
         changes.topics = self.topics(&changes, topology);
         changes
@@ -389,7 +587,87 @@ impl Patch {
 trait Host {
     /// Whether the host can preserve a full direction matrix in model files.
     const RIGID_PLACEMENTS: bool = false;
+    const CURVE_BINDINGS: bool = false;
+    fn lettering(&self, _id: &str) -> Result<&Creation> {
+        fail("unsupported_host", "Edit lettering in a native document.")
+    }
+    fn scale_group(&self, _id: &str) -> Result<&Creation> {
+        fail("unsupported_host", "Scale groups in a native document.")
+    }
+    fn family(&self, _target: &formo_api::Target, _expected: usize) -> Result<document::Family> {
+        fail(
+            "unsupported_host",
+            "Edit nested instances in the native document.",
+        )
+    }
+    fn copy_link(
+        &self,
+        _id: &str,
+        _left: &std::cell::Cell<usize>,
+    ) -> Result<Option<hierarchy::CopyLink>> {
+        Ok(None)
+    }
+    fn visible_definition<'a>(&'a self, _embedded: &'a str) -> Result<&'a str> {
+        fail(
+            "unsupported_host",
+            "Copy shared members in a native document.",
+        )
+    }
+    fn has_nested_instances(&self, _owner: &str) -> bool {
+        true
+    }
+    fn can_draw_in(&self, _group: &Self::Group<'_>) -> bool {
+        false
+    }
     fn context(&self) -> &Context;
+    fn dimension_rows(&self) -> Option<&[dimensions::Dimension]> {
+        None
+    }
+
+    fn leaders(&self) -> Option<&[leaders::Leader]> {
+        None
+    }
+    fn textures(&self) -> Option<&textures::Library> {
+        None
+    }
+    fn site(&self) -> Option<&survey::Book> {
+        None
+    }
+    fn unhide_objects(&self, _last: bool) -> Result<scenes::Visibility> {
+        fail(
+            "unsupported",
+            "Restore hidden objects in a native document.",
+        )
+    }
+    fn set_member_visibility(
+        &self,
+        _path: &[String],
+        _ids: &[String],
+        _hidden: bool,
+    ) -> Result<scenes::Visibility> {
+        fail("unsupported", "Edit members in a native document.")
+    }
+    fn plan_layer_rename(&self, _old: &str, _new: &str) -> Result<document::LayerRename> {
+        fail("unsupported_host", "Rename layers in a native document.")
+    }
+    fn scene_roots(&self) -> Option<&[Creation]> {
+        None
+    }
+    fn scenes(&self) -> Option<&scenes::Book> {
+        None
+    }
+    fn line_types(&self) -> Option<(&lin::Styles, &[Layer])> {
+        None
+    }
+    fn patterns(&self) -> Option<(&pat::Library, &[Layer])> {
+        None
+    }
+    fn cuts(&self) -> Option<&[cuts::Section]> {
+        None
+    }
+    fn guides(&self) -> Option<&[formo_api::ConstructionGuide]> {
+        None
+    }
     fn dimension_count(&self) -> Option<usize> {
         None
     }
@@ -407,17 +685,39 @@ trait Host {
     fn journal(&self) -> &Journal;
     fn journal_mut(&mut self) -> &mut Journal;
     fn object(&self, id: &str) -> Result<Option<Object>>;
+    fn plan_relocation(
+        &self,
+        _path: Vec<String>,
+        _ids: Vec<String>,
+        _destination: Vec<String>,
+        _check: impl FnMut(&Object, &Mesh) -> Result<()>,
+    ) -> Result<document::Relocation> {
+        fail("unsupported_host", "Moving between groups requires a native document.")
+    }
     fn plan_regroup(
         &self,
+        _path: Vec<String>,
         _root: Object,
         _ids: Option<Vec<String>>,
+        _allow_groups: bool,
         _check: impl FnMut(&Object, &Mesh) -> Result<()>,
     ) -> Result<document::Regroup> {
         fail("unsupported_host", "Regrouping requires a native document.")
     }
+    fn solid_plan(
+        &self,
+        _ids: Vec<String>,
+        _op: formo_api::SolidOperation,
+        _check: impl FnMut(&Object, &Mesh) -> Result<()>,
+        _left: &mut usize,
+    ) -> Result<document::SolidPlan> {
+        fail("unsupported_host", "Solid tools require a native document.")
+    }
     fn plan_removal(
         &self,
         _ids: Vec<String>,
+        _groups: Option<&[String]>,
+        _dimensions: Option<&dimensions::Change>,
         _check: impl FnMut(&Mesh) -> Result<()>,
     ) -> Result<document::Removal> {
         fail(
@@ -543,7 +843,7 @@ trait Host {
     ) -> Result<Arc<analysis::Surface>>;
     /// On success the host advances generation once. On failure it must
     /// leave the model, the generation and both history stacks untouched.
-    fn commit(&mut self, patch: Patch, receipt: Receipt) -> Result<()>;
+    fn commit(&mut self, patch: Patch, receipt: Receipt) -> Result<Arc<Changes>>;
     /// Only native hosts create projected dimensions and bind a drawing.
     fn check_preview(&mut self, _patch: Patch) -> Result<()> {
         Ok(())
@@ -620,6 +920,74 @@ fn dispatch(
     control: &RequestControl,
     source: &EventSource,
 ) -> Result<Reply> {
+    dispatch_with(
+        host,
+        access,
+        request,
+        origin,
+        control,
+        source,
+        GestureMode::Normal,
+        |_, _, _| Ok(false),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum ClipPlacements<'a> {
+    Translate(&'a [[f64; 3]]),
+    Rotate {
+        axis: [f64; 3],
+        pivot: [f64; 3],
+        degrees: &'a [f64],
+    },
+}
+
+impl ClipPlacements<'_> {
+    fn len(self) -> usize {
+        match self {
+            Self::Translate(rows) => rows.len(),
+            Self::Rotate { degrees, .. } => degrees.len(),
+        }
+    }
+}
+
+enum GestureMode<'a> {
+    Normal,
+    GroupCopies,
+    Redraw(&'a Changes),
+    RedrawWeld(&'a Arc<Changes>),
+    RedrawMotion(&'a Changes),
+    RedrawDefinition {
+        previous: &'a Changes,
+        embedded: bool,
+    },
+    Regroup,
+    ConfirmedRemoval(&'a [String]),
+    ComponentLibrary,
+    SplitParts,
+    ConfirmedChildren(&'a [String]),
+    ChildMotion(&'a [String], Option<&'a Changes>),
+    ChildProperty(&'a [String], Option<&'a str>),
+    Family,
+    Paste {
+        rows: &'a [Creation],
+        definitions: &'a [Option<usize>],
+        family: Option<usize>,
+        path: &'a [String],
+        placements: ClipPlacements<'a>,
+    },
+}
+
+fn dispatch_with<H: Host>(
+    host: &mut H,
+    access: Access,
+    request: Request,
+    origin: formo_api::EventOrigin,
+    control: &RequestControl,
+    source: &EventSource,
+    mode: GestureMode<'_>,
+    after_gesture: impl FnOnce(&mut H, &mut Patch, &mut Vec<formo_api::Outcome>) -> Result<bool>,
+) -> Result<Reply> {
     use Action::*;
     control.check()?;
     let requires_write_grant = request.requires_write_grant();
@@ -657,9 +1025,293 @@ fn dispatch(
     {
         return fail("permission", "The host has not granted this operation.");
     }
-    let removing = steps
+    if steps.len() != 1
+        && steps.iter().any(|s| {
+            matches!(
+                s,
+                Step::Extrude {
+                    target: formo_api::Target::Member { .. },
+                    ..
+                }
+            )
+        })
+    {
+        return fail(
+            "invalid_request",
+            "Extrude a single observed member at a time.",
+        );
+    }
+    if steps.iter().any(|s| matches!(s, Step::PlaceMember { .. })) {
+        use formo_api::{Target, TopologyEdit};
+        let valid = match steps.as_slice() {
+            [Step::Rectangle { .. }
+            | Step::Linework { .. }
+            | Step::RadialProfile { .. }
+            | Step::DrawCurve { .. }, Step::PlaceMember { .. }] => true,
+            [Step::Get {
+                target:
+                    Target::Member {
+                        root_id,
+                        path: route,
+                    },
+            }, Step::DrawCurve {
+                center: None,
+                alias: None,
+                ..
+            }, Step::PlaceMember { path }] => {
+                !route.is_empty()
+                    && path
+                        .iter()
+                        .eq(std::iter::once(root_id).chain(&route[..route.len() - 1]))
+            }
+            [Step::Get {
+                target:
+                    Target::Member {
+                        root_id,
+                        path: route,
+                    },
+            }, Step::Linework {
+                alias: Some(name), ..
+            }, tail @ .., Step::PlaceMember { path }] => {
+                !route.is_empty()
+                    && path
+                        .iter()
+                        .eq(std::iter::once(root_id).chain(&route[..route.len() - 1]))
+                    && (tail.is_empty()
+                        || matches!(tail,[Step::EditTopology{
+                    target:Target::Ref{alias},expected:None,scope:None,edit:TopologyEdit::ClosePath{..}
+                }] if alias==name))
+            }
+            _ => false,
+        };
+        if !valid {
+            return fail(
+                "invalid_request",
+                "Place one new profile or stroke inside an open group.",
+            );
+        }
+    }
+    if steps
         .iter()
-        .any(|s| matches!(s, Step::RemoveObjects { .. }));
+        .any(|s| matches!(s, Step::ComponentElements { .. }))
+        && (steps.len() != 1
+            || source.entry != EventEntry::Workbench
+            || source.plugin_command.is_some())
+    {
+        return fail(
+            "permission",
+            "Make one component from the current workbench selection.",
+        );
+    }
+    // Detaching is only non-destructive when the exact same original
+    // rows are retained in a new group in this transaction.
+    use formo_api::{Target as Owner, TopologyEdit::EraseElements};
+    let mut selected = std::collections::HashSet::new();
+    if steps.iter().any(|s| {
+        matches!(
+            s,
+            Step::GroupElements { .. }
+                | Step::EditTopology {
+                    edit: EraseElements {
+                        keep_shared: true,
+                        ..
+                    },
+                    ..
+                }
+        )
+    }) {
+        let valid = matches!(steps.as_slice(),[Step::GroupElements{selections,whole,..},tail @ ..]
+        if !selections.is_empty() && selections.len()+whole.len()<=formo_api::MAX_GROUP_MEMBERS &&
+            whole.iter().all(|id| selected.insert(id)) &&
+            tail.len()==selections.len() && selections.iter().zip(tail).all(|(s,step)|{
+                selected.insert(&s.id) && matches!(step,Step::EditTopology{
+                    target:Owner::Id{id},expected:Some(h),scope:None,
+                    edit:EraseElements{elements,keep_shared:true}
+                } if id==&s.id && Some(h)==s.expected.as_ref() && elements==&s.elements)
+            }));
+        // A component must own the exact copied rows before detaching them.
+        // No intervening edits, alternate aliases, or unrelated sources.
+        let component = source.entry == EventEntry::Workbench
+            && source.plugin_command.is_none()
+            && matches!(steps.as_slice(),[
+                Step::CopyElements{target:Owner::Id{id},expected:Some(h),elements,alias:Some(alias)},
+                Step::Rename{target:Owner::Ref{alias:renamed},..},
+                Step::MakeComponent{target:Owner::Ref{alias:promoted}},
+                Step::EditTopology{target:Owner::Id{id:original},expected:Some(handle),scope:None,
+                    edit:EraseElements{elements:detached,keep_shared:true}}
+            ] if id==original && h==handle && elements==detached && alias==renamed && alias==promoted);
+        if !valid && !component {
+            return fail(
+                "invalid_request",
+                "Detach only into a matching independent group or component.",
+            );
+        }
+    }
+    let samples_only = steps.iter().all(|s| {
+        matches!(
+            s,
+            Step::EditTopology {
+                edit: formo_api::TopologyEdit::PaintSample { .. },
+                ..
+            }
+        )
+    });
+    for step in &steps {
+        if let Step::EditTopology {
+            edit:
+                formo_api::TopologyEdit::PositionTexture { material, .. }
+                | formo_api::TopologyEdit::PaintSample { material, .. },
+            expected,
+            ..
+        } = step
+        {
+            if (steps.len() != 1 && !samples_only)
+                || source.entry != EventEntry::Workbench
+                || source.plugin_command.is_some()
+                || expected.is_none()
+                || !access.resources
+                || host.textures().and_then(|t| t.get(material)).is_none()
+            {
+                return fail(
+                    "permission",
+                    "Position one observed image in the workbench.",
+                );
+            }
+        }
+    }
+    if steps
+        .iter()
+        .any(|s| matches!(s, Step::SetMaterialTexture { .. }))
+    {
+        if source.entry != EventEntry::Workbench
+            || source.plugin_command.is_some()
+            || steps
+                .iter()
+                .filter(|s| matches!(s, Step::SetMaterialTexture { .. }))
+                .count()
+                != 1
+            || !steps.iter().all(|s| {
+                matches!(
+                    s,
+                    Step::SetMaterialTexture { .. }
+                        | Step::SetMaterialColor { .. }
+                        | Step::DefineMaterial { .. }
+                        | Step::EditTopology {
+                            edit: formo_api::TopologyEdit::SetAttributes { .. },
+                            ..
+                        }
+                        | Step::EditObjects {
+                            edit: formo_api::ObjectEdit::Paint { .. },
+                            ..
+                        }
+                )
+            })
+        {
+            return fail(
+                "permission",
+                "Use the workbench material editor to change a texture.",
+            );
+        }
+    }
+    if steps.iter().any(|s| matches!(s, Step::EditLeader { .. } | Step::EditDimension { .. }))
+        && (source.entry != EventEntry::Workbench
+            || source.plugin_command.is_some()
+            || steps.len() > MAX_STEPS
+            || !leaders::selection_batch(&steps))
+    {
+        return fail(
+            "permission",
+            "Edit annotations alone or with the current workbench selection.",
+        );
+    }
+    if steps.iter().any(|s| {
+        matches!(
+            s,
+            Step::EditSection { .. }
+                | Step::EditScene { .. }
+                | Step::SolidText { .. }
+                | Step::Terrain { .. }
+        )
+    }) && (steps.len() != 1
+        || source.entry != EventEntry::Workbench
+        || source.plugin_command.is_some())
+    {
+        return fail(
+            "permission",
+            "Use a separate editor transaction for scenes, sections, lettering or terrain.",
+        );
+    }
+    if steps.iter().any(|s| {
+        matches!(
+            s,
+            Step::UnhideObjects { .. } | Step::SetMemberVisibility { .. }
+        )
+    }) {
+        let (tail, edits) = steps.split_last().expect("visibility command");
+        let allowed=match tail {
+            Step::UnhideObjects{..}=>edits.iter().all(|s|matches!(s,Step::EditTopology{
+                target:formo_api::Target::Id{..},scope:None,expected:Some(_),
+                edit:formo_api::TopologyEdit::SetHidden{hidden:false,..}})),
+            Step::SetMemberVisibility{path,ids,hidden}=>edits.iter().all(|s|matches!(s,Step::EditTopology{
+                target:formo_api::Target::Member{..},scope:None, expected:Some(handle),
+                edit:formo_api::TopologyEdit::SetHidden{hidden:flag,..}}
+                if flag==hidden && handle.path.split_last().is_some_and(|(id,parent)| parent==path && !ids.contains(id)))),
+            _=>false
+        };
+        if !allowed || source.entry != EventEntry::Workbench || source.plugin_command.is_some() {
+            return fail(
+                "permission",
+                "Use the workbench visibility command in one scope.",
+            );
+        }
+    }
+    if steps.iter().any(|s| matches!(s, Step::ReparentObjects { .. }))
+        && (source.entry != EventEntry::Workbench || source.plugin_command.is_some() || steps.len() != 1)
+    {
+        return fail("permission", "Move objects in a separate workbench transaction.");
+    }
+    let child_removal = matches!(mode, GestureMode::ConfirmedChildren(_));
+    let removing = child_removal
+        || steps.iter().any(|s| {
+            matches!(
+                s,
+                Step::EditScene {
+                    edit: formo_api::SceneEdit::Remove { .. }
+                        | formo_api::SceneEdit::RemoveFolder { .. }
+                        | formo_api::SceneEdit::Watermarks {
+                            edit: formo_api::WatermarkEdit::Remove { .. },
+                            ..
+                        }
+                } | Step::EditSection {
+                    edit: formo_api::SectionEdit::Remove { .. }
+                } | Step::EditDimension {
+                    edit: formo_api::DimensionEdit::Remove { .. }
+                } | Step::EditLeader {
+                    edit: formo_api::LeaderEdit::Remove { .. }
+                        | formo_api::LeaderEdit::RemoveMany { .. }
+                } | Step::SetMaterialTexture { image: None, .. }
+                    | Step::Terrain {
+                        edit: formo_api::TerrainEdit::RemoveProfile { .. }
+                            | formo_api::TerrainEdit::RemovePath { .. }
+                    }
+                    | Step::SolidText {
+                        replace: Some(_),
+                        ..
+                    }
+                    | Step::SolidTools { .. }
+                    | Step::RemoveLin { .. }
+                    | Step::RemoveGuides { .. }
+                    | Step::RemoveObjects { .. }
+                    | Step::RemoveSelectedRoots { .. }
+                    | Step::EditTopology {
+                        edit: EraseElements {
+                            keep_shared: false,
+                            ..
+                        },
+                        ..
+                    }
+            )
+        });
     if (removing && source.plugin_command.is_some())
         || (write && !access.remove && (removing || action == Redo && host.redo_removes()))
     {
@@ -668,21 +1320,150 @@ fn dispatch(
             "Confirm this set of objects separately before removal.",
         );
     }
+    if steps.len() != 1 && steps.iter().any(|s| matches!(s, Step::RenameLayer { .. })) {
+        return fail("invalid_request", "Rename one layer in a standalone step.");
+    }
+    if steps.len() != 1 && steps.iter().any(|s| matches!(s, Step::ScaleExact { .. })) {
+        return fail(
+            "invalid_request",
+            "Set the absolute scale in a standalone step.",
+        );
+    }
     if steps.len() != 1
         && steps
             .iter()
-            .any(|s| matches!(s, Step::GroupObjects { .. } | Step::Ungroup { .. }))
+            .any(|s| matches!(s, Step::GroupObjects { .. } | Step::Ungroup { .. } | Step::GroupMembers{..} | Step::UngroupMember{..}))
     {
         return fail(
             "invalid_request",
             "Change the parent of existing objects in a standalone step.",
         );
     }
-    if removing && steps.len() != 1 {
-        return fail(
-            "invalid_request",
-            "Remove explicit objects in a standalone step.",
-        );
+    // Only the editor can confirm a removal inside one open context.
+    // Never combine root deletions, guide rows or separate definitions
+    // with a nested edit. The occurrence handles are rechecked in Batch.
+    let scoped_removal = removing
+        && source.entry == EventEntry::Workbench
+        && source.plugin_command.is_none()
+        && steps.len() <= formo_api::MAX_REMOVALS
+        && match steps.as_slice() {
+            [] if child_removal => true,
+            [Step::EditTopology {
+                target: Owner::Id { id },
+                scope: Some(formo_api::ComponentScope::Definition { expected }),
+                expected: Some(h),
+                edit: EraseElements {
+                    keep_shared: false, ..
+                },
+            }] => *expected > 0 && h.path == std::slice::from_ref(id),
+            [Step::EditTopology {
+                target: Owner::Member { root_id, path },
+                scope: Some(formo_api::ComponentScope::Definition { expected }),
+                expected: Some(h),
+                edit: EraseElements {
+                    keep_shared: false, ..
+                },
+            }] if matches!(mode, GestureMode::Family) => {
+                *expected > 0
+                    && !path.is_empty()
+                    && h.path.iter().eq(std::iter::once(root_id).chain(path))
+            }
+            [Step::EditTopology {
+                target: Owner::Member { root_id, path },
+                ..
+            }, ..]
+                if !path.is_empty() =>
+            {
+                let parent = &path[..path.len() - 1];
+                let mut members = std::collections::HashSet::new();
+                steps.iter().all(|step|matches!(step,Step::EditTopology{
+                    target:Owner::Member{root_id:root,path:p},expected:Some(h),scope:None,edit:EraseElements{keep_shared:false,..}
+                } if root==root_id && p.len()==parent.len()+1 && p.starts_with(parent)
+                    && h.path.iter().eq(std::iter::once(root).chain(p)) && members.insert(&p[parent.len()])))
+            }
+            _ => false,
+        };
+    if removing
+        && !scoped_removal
+        && !matches!(
+            steps.as_slice(),
+            [Step::EditScene {
+                edit: formo_api::SceneEdit::Remove { .. }
+                    | formo_api::SceneEdit::RemoveFolder { .. }
+                    | formo_api::SceneEdit::Watermarks {
+                        edit: formo_api::WatermarkEdit::Remove { .. },
+                        ..
+                    }
+            } | Step::EditSection {
+                edit: formo_api::SectionEdit::Remove { .. }
+            } | Step::EditDimension {
+                edit: formo_api::DimensionEdit::Remove { .. }
+            } | Step::EditLeader {
+                edit: formo_api::LeaderEdit::Remove { .. }
+                    | formo_api::LeaderEdit::RemoveMany { .. }
+            } | Step::SetMaterialTexture { image: None, .. }
+                | Step::Terrain {
+                    edit: formo_api::TerrainEdit::RemoveProfile { .. }
+                        | formo_api::TerrainEdit::RemovePath { .. }
+                }
+                | Step::SolidText {
+                    replace: Some(_),
+                    ..
+                }
+                | Step::SolidTools { .. }
+                | Step::RemoveObjects { .. }
+                | Step::RemoveLin { .. }
+                | Step::RemoveGuides { .. }]
+        )
+    {
+        // One confirmed editor selection can also include original guide
+        // rows. No ordinary recipe, plugin, or unrelated edit may join it.
+        let (selection, labels) = match steps.as_slice() {
+            [selection @ .., Step::EditLeader {
+                edit: formo_api::LeaderEdit::RemoveMany { indices },
+            }] => (selection, indices.len()),
+            _ => (steps.as_slice(), 0),
+        };
+        let (selection, dimensions)=match selection {
+            [Step::EditDimension{edit:formo_api::DimensionEdit::Remove{indices}},rest @ ..] if !indices.is_empty()=>(rest,indices.len()),
+            _=>(selection,0),
+        };
+        let (geometry, guides) = match selection {
+            [geometry @ .., Step::RemoveGuides { indices }]
+                if source.entry == EventEntry::Workbench
+                    && source.plugin_command.is_none()
+                    && !indices.is_empty() =>
+            {
+                (geometry, indices.len())
+            }
+            _ => (selection, 0),
+        };
+        let (whole, parts) = match geometry {
+            [Step::RemoveSelectedRoots { ids }, rest @ ..]
+                if !ids.is_empty() && !rest.is_empty() =>
+            {
+                (ids.as_slice(), rest)
+            }
+            [Step::RemoveObjects { ids }] if guides + labels + dimensions > 0 && !ids.is_empty() => {
+                (ids.as_slice(), &[][..])
+            }
+            _ => (&[][..], geometry),
+        };
+        if geometry.is_empty() && [guides, labels, dimensions].into_iter().filter(|n|*n>0).count()<2
+            || whole.len() + parts.len() + guides + labels + dimensions > formo_api::MAX_REMOVALS
+            || !whole.iter().all(|id| selected.insert(id))
+            || !parts.iter().all(|s| {
+                matches!(s, Step::EditTopology {
+                    target: Owner::Id { id }, expected: Some(_), scope: None,
+                    edit: EraseElements { keep_shared: false, .. }
+                } if selected.insert(id))
+            })
+        {
+            return fail(
+                "invalid_request",
+                "Confirm a distinct set of current independent meshes.",
+            );
+        }
     }
     if steps.len() > MAX_STEPS {
         return fail("limit", "At most 256 steps are allowed per recipe.");
@@ -716,7 +1497,17 @@ fn dispatch(
             "Read committed dimensions separately from pending edits.",
         );
     }
-    if action == Apply && !steps.iter().any(Step::writes) {
+    if action == Apply
+        && !steps.iter().any(Step::writes)
+        && !matches!(
+            mode,
+            GestureMode::ComponentLibrary | GestureMode::SplitParts
+                | GestureMode::Paste { .. }
+                | GestureMode::ConfirmedChildren(_)
+                | GestureMode::ChildMotion(..)
+                | GestureMode::ChildProperty(..)
+        )
+    {
         return fail("empty_recipe", "Apply requires at least one write.");
     }
     let ctx = host.context();
@@ -764,7 +1555,13 @@ fn dispatch(
     } else {
         // A fully skipped import is a successful no-op. It must not clear redo
         // or publish a synthetic document revision. Other writes keep their contract.
+        // Camera motion alone is transient and must preserve redo.
+        let scene_edit = matches!(
+            steps.as_slice(),
+            [Step::EditScene { .. } | Step::UnhideObjects { .. }]
+        );
         let only_imports = action == Apply
+            && !steps.is_empty()
             && steps.iter().all(|step| {
                 !step.writes()
                     || matches!(
@@ -774,8 +1571,41 @@ fn dispatch(
             });
         host.prepare_search(&steps);
         let mut batch = batch::Batch::new(host, unit, action != Apply, control);
+        if let GestureMode::Redraw(previous) = mode {
+            batch.redraw_id = document::redraw::created(previous).map(|(id, _)| id.to_owned());
+        }
+        batch.copy_groups = matches!(mode, GestureMode::GroupCopies);
+        batch.regroup_containers = matches!(mode, GestureMode::Regroup);
+        if let GestureMode::ConfirmedRemoval(members) = mode {
+            batch.remove_groups = Some(members.to_vec());
+        }
+        batch.edit_family = matches!(
+            mode,
+            GestureMode::Family | GestureMode::RedrawDefinition { embedded: true, .. }
+        );
+        if let GestureMode::ConfirmedChildren(parent) | GestureMode::ChildMotion(parent, _) | GestureMode::ChildProperty(parent, _) = mode {
+            batch.check_edit_parent(parent)?;
+        }
         let mut record_writes = std::collections::BTreeMap::new();
         let mut topology = false;
+        if let GestureMode::Paste {
+            rows,
+            definitions,
+            family,
+            path,
+            placements,
+        } = mode
+        {
+            if let Some(count) = family {
+                let ClipPlacements::Translate(deltas) = placements else {
+                    return fail("scope", "Paste translated geometry in a component.");
+                };
+                batch.paste_family(rows, path, count, deltas)?;
+            } else {
+                batch.stamp_geometry(rows, definitions, path, placements)?;
+            }
+            topology = true;
+        }
         let mut steps = steps.into_iter();
         for index in 0..steps.len() {
             control.check()?;
@@ -783,6 +1613,7 @@ fn dispatch(
             topology |= matches!(
                 &step,
                 Step::EditTopology { .. } | Step::Extrude { .. } | Step::FillProfile { .. }
+                    | Step::Terrain{edit:formo_api::TerrainEdit::Grid{..}|formo_api::TerrainEdit::ImportSurvey{..}|formo_api::TerrainEdit::Points{..}|formo_api::TerrainEdit::Contours{..}|formo_api::TerrainEdit::Drape{..}|formo_api::TerrainEdit::Stamp{..}|formo_api::TerrainEdit::Deform{..}|formo_api::TerrainEdit::EdgeHeight{..}} | Step::SolidText{..} | Step::SolidTools { .. } | Step::PlaceMember{..} | Step::CopyElements{..} | Step::GroupElements{..} | Step::ComponentElements{..} | Step::GroupMembers{..} | Step::UngroupMember{..}
             );
             if let Some(owner) = step.data_owner().filter(|_| step.writes()) {
                 record_writes.insert(owner.to_owned(), index);
@@ -804,17 +1635,57 @@ fn dispatch(
                 error
             })?;
         }
-        let (patch, nested) = batch.finish();
+        if let GestureMode::ChildProperty(_, Some(layer)) = mode {
+            batch.writable_layer(layer)?;
+        }
+        let (mut patch, nested) = batch.finish();
         if action == Apply {
-            if only_imports && patch.plugin_data.is_empty() {
+            topology |= after_gesture(host, &mut patch, &mut results)?;
+        }
+        if !patch.member_contacts.is_empty() {
+            return fail(
+                "member_contact",
+                "Cannot verify all neighboring members in this group.",
+            );
+        }
+        if action == Apply {
+            if only_imports && patch.plugin_data.is_empty()
+                || scene_edit
+                    && patch.scenes.is_none()
+                    && patch.pane_style.is_none()
+                    && !patch.affects_drawing()
+            {
                 None
             } else {
-                let changes = Arc::new(patch.changes(topology, &nested));
+                let mut changes = Arc::new(patch.changes(topology, &nested));
                 let ctx = host.context();
-                let receipt = Receipt::new(&changes, ctx.revision_at(ctx.generation + 1));
+                let mut receipt = Receipt::new(&changes, ctx.revision_at(ctx.generation + 1));
+                if !patch.replaced_copies.is_empty() {
+                    let old = std::mem::take(&mut patch.replaced_copies);
+                    receipt.array_output = Some(Arc::clone(&changes));
+                    changes = Arc::new(document::array::transition(&old, &changes)?);
+                    receipt.forward = Arc::clone(&changes);
+                }
+                // Correcting a definition or child placement must affect the
+                // same occurrences and definition keys as the original stroke.
+                if let GestureMode::RedrawDefinition { previous, .. }
+                | GestureMode::RedrawMotion(previous)
+                | GestureMode::ChildMotion(_, Some(previous)) = mode
+                {
+                    if changes.as_ref() != previous {
+                        return fail("conflict", "Reopen the component and check its instances.");
+                    }
+                }
+                let updated = if let GestureMode::RedrawWeld(previous) = mode {
+                    Some(Arc::new(document::redraw::weld_event(&changes, previous)?))
+                } else if let GestureMode::Redraw(previous) = mode {
+                    Some(Arc::new(document::redraw::update_event(&changes, previous)?))
+                } else {
+                    None
+                };
                 control.begin_commit()?;
-                host.commit(patch, receipt)?;
-                Some(changes)
+                let committed = host.commit(patch, receipt)?;
+                Some(updated.unwrap_or(committed))
             }
         } else {
             if matches!(action, Validate | Preview) {

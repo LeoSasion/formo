@@ -111,6 +111,7 @@ enum Input {
     Point([f32; 3]),
     TapCtrl,
     CutMode(bool),
+    CutFinished,
     StartCut([f32; 3]),
     BoundCut,
     Hover([f32; 3]),
@@ -252,7 +253,7 @@ const FINISH: &[Input] = &[
     BoundCut,
     Point([4., 0., 2.99]),
     Inspect(Sectioned),
-    CutMode(false),
+    CutFinished,
     Ctrl(Key::Z),
     Inspect(Open(1200, 900)),
     Ctrl(Key::Y),
@@ -787,6 +788,13 @@ impl Replay {
                     && self.app.alternate_mode == armed
                     && self.app.selected.len() == 1,
                 "one-shot cut mode on the selected object",
+            )?,
+            CutFinished => check(
+                matches!(self.app.gesture, Gesture::Idle)
+                    && !self.app.alternate_mode
+                    && self.app.selected.is_empty()
+                    && self.app.part_selection.is_none(),
+                "a cut should clear the invalidated face without selecting its entire owner",
             )?,
             BoundCut => check(
                 matches!(self.app.gesture, Gesture::Cut { .. }),

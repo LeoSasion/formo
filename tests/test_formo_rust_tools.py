@@ -56,7 +56,7 @@ def test_tool_metadata_read_only_start_and_invalid_arguments():
     assert spec["_meta"]["formo/tool"]["options"]["type"] == "object"
     assert spec["_meta"]["formo/tool"]["coalesce_moves"] is True
     assert spec["_meta"]["formo/execution"] == "tool"
-    assert spec["_meta"]["formo/abi"] == 2 and spec["_meta"]["formo/model"] == 1
+    assert spec["_meta"]["formo/abi"] == 3 and spec["_meta"]["formo/model"] == 1
     with connect("--plugin", guest()) as call:
         schema = call(method="tools/list")["tools"]
         tool = next(t for t in schema if t["name"] == NAME)

@@ -16,6 +16,13 @@ pub(super) struct SavePreferences {
     pub undo_steps: u16,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl SavePreferences {
+    pub(super) fn valid(self) -> bool {
+        (1..=60).contains(&self.recovery_minutes) && self.undo_steps <= 5000
+    }
+}
+
 impl Default for SavePreferences {
     fn default() -> Self {
         Self {
@@ -38,10 +45,29 @@ enum GroupMode {
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
-pub(super) struct GroupPreferences {
+pub(crate) struct GroupPreferences {
     mode: GroupMode,
     fade_strength: u8,
     hide_similar: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl GroupPreferences {
+    pub(crate) fn valid(self) -> bool {
+        self.fade_strength <= 100
+    }
+
+    pub(crate) fn hides(self, peer: bool) -> bool {
+        self.mode == GroupMode::Hide || (self.hide_similar && peer)
+    }
+
+    pub(crate) fn fade(self) -> u8 {
+        if self.mode == GroupMode::Fade {
+            (f64::from(self.fade_strength) / 100. * 255.).round_ties_even() as u8
+        } else {
+            0
+        }
+    }
 }
 
 impl Default for GroupPreferences {
@@ -106,7 +132,7 @@ fn choice(ui: &mut Ui, id: &str, label: &str, value: &str, options: impl FnOnce(
     });
 }
 
-pub(super) fn preference_checkbox(ui: &mut Ui, checked: &mut bool, label: &str) {
+pub(super) fn preference_checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> egui::Rect {
     ui.scope(|ui| {
         ui.spacing_mut().icon_width = 15.0;
         ui.spacing_mut().icon_width_inner = 9.0;
@@ -116,8 +142,10 @@ pub(super) fn preference_checkbox(ui: &mut Ui, checked: &mut bool, label: &str) 
         visuals.bg_stroke = Stroke::new(1.0_f32, chrome::INK);
         visuals.bg_fill = if *checked { chrome::INK } else { chrome::PAPER };
         visuals.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
-        ui.checkbox(checked, RichText::new(label).color(chrome::INK));
-    });
+        ui.checkbox(checked, RichText::new(label).color(chrome::INK))
+            .rect
+    })
+    .inner
 }
 
 impl Workbench {
@@ -224,22 +252,26 @@ impl Workbench {
             ui.label(
                 RichText::new(self.t("Automatic Recovery", "自动保存")).font(chrome::medium(19.0)),
             );
-            preference_checkbox(
+            let _auto = preference_checkbox(
                 ui,
                 &mut save.auto_recovery,
                 self.t("Automatically save recovery copies", "自动保存恢复副本"),
             );
             ui.add_enabled_ui(save.auto_recovery, |ui| {
                 field_row(ui, self.t("Save interval", "保存间隔"), |ui| {
-                    ui.add(
+                    let _minutes = ui.add(
                         egui::DragValue::new(&mut save.recovery_minutes)
                             .range(1..=60)
                             .suffix(" min")
                             .update_while_editing(false),
                     );
+                    #[cfg(feature = "qa-benchmark")]
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::new("qa-recovery-minutes"), _minutes.rect.center())
+                    });
                 });
             });
-            preference_checkbox(
+            let _previous = preference_checkbox(
                 ui,
                 &mut save.backup_previous,
                 self.t(
@@ -247,6 +279,11 @@ impl Workbench {
                     "保存时保留上一版 .bak 备份",
                 ),
             );
+            #[cfg(feature = "qa-benchmark")]
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(egui::Id::new("qa-recovery"), _auto.center());
+                data.insert_temp(egui::Id::new("qa-previous-file"), _previous.center());
+            });
             ui.add_space(10.0);
             ui.separator();
         }
@@ -254,16 +291,19 @@ impl Workbench {
             RichText::new(self.t("File and History", "文件与历史")).font(chrome::medium(19.0)),
         );
         field_row(ui, self.t("Undo steps", "撤销步数"), |ui| {
-            ui.add(
+            let _undo = ui.add(
                 egui::DragValue::new(&mut save.undo_steps)
                     .range(0..=5000)
                     .update_while_editing(false),
             );
+            #[cfg(feature = "qa-benchmark")]
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(egui::Id::new("qa-undo-depth"), _undo.rect.center()));
         });
         ui.label(
             RichText::new(self.t(
-                "Set 0 for unlimited undo history.",
-                "设置为 0 时，撤销历史不设上限。",
+                "Set 0 for unlimited undo history. Lowering the limit discards older undo steps in open projects when you save this setting.",
+                "0 表示不限步数。调低上限并保存设置后，已打开项目中超出上限的较早步骤将无法撤销。",
             ))
             .color(chrome::MUTED),
         );
@@ -292,7 +332,7 @@ impl Workbench {
                 ui.add(egui::Slider::new(&mut edit.fade_strength, 0..=100).suffix(" %"));
             });
         });
-        preference_checkbox(
+        let _peers = preference_checkbox(
             ui,
             &mut edit.hide_similar,
             self.t(
@@ -300,5 +340,8 @@ impl Workbench {
                 "隐藏正在编辑的组件的其他实例",
             ),
         );
+        #[cfg(feature = "qa-benchmark")]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("qa-hide-peers"), _peers.center()));
     }
 }

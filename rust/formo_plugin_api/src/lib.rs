@@ -41,7 +41,8 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 
 /// The host and the guest must agree on both independent versions.
-pub const ABI_VERSION: u32 = 2;
+/// v3 requires scale-aware placement inverses and explicit reparented members.
+pub const ABI_VERSION: u32 = 3;
 pub const MODEL_VERSION: u32 = formo_api::VERSION;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -293,7 +294,7 @@ pub fn build_recipe_manifest(handler: fn(Call) -> Response) -> std::io::Result<(
         return Err(std::io::Error::other("Manifest response exceeds one MiB."));
     }
     std::fs::write(
-        std::path::PathBuf::from(output).join("formo-manifest-v2.json"),
+        std::path::PathBuf::from(output).join("formo-manifest-v3.json"),
         data,
     )
 }
@@ -443,7 +444,7 @@ macro_rules! export_plugin {
     };
     (@dispatch $data:ident, dispatch_prebuilt_recipe) => {
         $crate::dispatch_prebuilt_recipe($data, super::__formo_prebuilt_plan,
-            include_bytes!(concat!(env!("OUT_DIR"), "/formo-manifest-v2.json")))
+            include_bytes!(concat!(env!("OUT_DIR"), "/formo-manifest-v3.json")))
     };
     (@dispatch $data:ident, $dispatch:ident) => {
         $crate::$dispatch($data, super::handle)
@@ -575,13 +576,13 @@ macro_rules! export_plugin {
         }
 
         #[cfg(target_arch = "wasm32")]
-        mod abi_v2 {
+        mod abi_v3 {
             thread_local! {
                 static DATA: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
             }
 
             #[no_mangle]
-            pub extern "C" fn formo_input_v2(len: u32) -> u32 {
+            pub extern "C" fn formo_input_v3(len: u32) -> u32 {
                 DATA.with_borrow_mut(|data| {
                     data.resize(len as usize, 0);
                     data.as_mut_ptr() as u32
@@ -589,7 +590,7 @@ macro_rules! export_plugin {
             }
 
             #[no_mangle]
-            pub extern "C" fn formo_call_v2() -> u64 {
+            pub extern "C" fn formo_call_v3() -> u64 {
                 DATA.with_borrow_mut(|data| {
                     *data = $crate::export_plugin!(@dispatch data, $dispatch);
                     ((data.as_ptr() as u64) << 32) | data.len() as u64

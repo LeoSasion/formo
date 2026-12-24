@@ -5,11 +5,15 @@ pub(super) mod dependencies;
 mod edits;
 mod member;
 mod records;
+pub(super) mod scaling;
 mod spatial;
+mod lettering;
+mod solids;
+mod terrain;
 mod summary;
 mod topology;
 
-use super::geometry::{placed, point, Extent, Orientation, Point};
+use super::geometry::{placed, point, Extent, Orientation, Point, ScalePivot};
 use super::placements::Positions;
 use super::{fail, Creation, Edit, Host, Mesh, Patch, Result};
 use formo_api::{
@@ -30,7 +34,7 @@ enum GeometryEdit {
     Extrude { height: f64, reverse: bool },
     Height(f64),
     Resize(Vec<f64>, Vec<f64>, f64),
-    Scale(Point, Point),
+    Scale(Point, ScalePivot, Option<Point>),
     Topology(Option<formo_api::MeshHandle>, formo_api::TopologyEdit),
 }
 
@@ -129,6 +133,11 @@ pub(super) struct Batch<'a, H> {
     aliases: HashMap<String, String>,
     member_meshes: HashMap<String, Mesh>,
     nested_created: usize,
+    pub(super) redraw_id: Option<String>,
+    pub(super) copy_groups: bool,
+    pub(super) regroup_containers: bool,
+    pub(super) remove_groups: Option<Vec<String>>,
+    pub(super) edit_family: bool,
     nested_sources: std::collections::HashSet<String>,
     patch: Patch,
     slots: Option<HashMap<String, Slot>>,
@@ -219,6 +228,11 @@ impl<'a, H: Host> Batch<'a, H> {
             aliases: HashMap::new(),
             member_meshes: HashMap::new(),
             nested_created: 0,
+            redraw_id: None,
+            copy_groups: false,
+            regroup_containers: false,
+            remove_groups: None,
+            edit_family: false,
             nested_sources: Default::default(),
             patch: Patch {
                 has_anchors: host.context().has_dimensions,
@@ -254,7 +268,16 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     pub fn finish(self) -> (Patch, std::collections::HashSet<String>) {
-        (self.patch, self.nested_sources)
+        let mut nested = self.nested_sources;
+        for link in self
+            .patch
+            .copy_links
+            .values()
+            .filter(|l| l.visible.is_none())
+        {
+            nested.remove(&link.anchor.id);
+        }
+        (self.patch, nested)
     }
 
     fn id(&self, target: Target) -> Result<String> {
@@ -586,34 +609,51 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(())
     }
 
+    fn charge_mesh_copy(&mut self, mesh: &Mesh) -> Result<()> {
+        let local = mesh.local();
+        self.charge_copies(&local, 1)?;
+        self.check_mesh_labels(mesh)?;
+        if let Some(attrs) = mesh.attributes() {
+            let cost = super::attributes::cost(attrs, local.edges, local.faces)?;
+            super::attributes::charge(&mut self.attribute_bytes, cost)?;
+            self.patch
+                .attribute_topics
+                .include(super::attributes::Topics::between(None, attrs));
+        }
+        Ok(())
+    }
+
     fn duplicate(
         &mut self,
         target: Target,
         alias: Option<String>,
         label: Option<String>,
     ) -> Result<Outcome> {
+        let committed = matches!(target, Target::Id { .. });
         let mut object = self.writable(target)?;
-        if object.child_count != 0 || object.translation.is_none() {
+        if object.translation.is_none()
+            || object.child_count != 0 && !(self.copy_groups && committed)
+        {
             return fail(
                 "not_primitive",
                 "Duplicate a top-level leaf with a supported placement.",
             );
         }
-        let mesh = self
-            .host
-            .copy_leaf_mesh(&object, self.staged_mesh(&object.id))?;
-        if let Some(mesh) = &mesh {
-            let local = mesh.local();
-            self.charge_copies(&local, 1)?;
-            self.check_mesh_labels(mesh)?;
-            if let Some(attrs) = mesh.attributes() {
-                let cost = super::attributes::cost(attrs, local.edges, local.faces)?;
-                super::attributes::charge(&mut self.attribute_bytes, cost)?;
-                self.patch
-                    .attribute_topics
-                    .include(super::attributes::Topics::between(None, attrs));
+        let (mesh, container) = if object.child_count > 0 {
+            let original = self.host.scale_group(&object.id)?;
+            (
+                None,
+                Some(self.copy_members(original, 0, assembly::CopyMode::Duplicate)?),
+            )
+        } else {
+            let mesh = self
+                .host
+                .copy_leaf_mesh(&object, self.staged_mesh(&object.id))?;
+            if let Some(mesh) = &mesh {
+                self.charge_mesh_copy(mesh)?;
             }
-        }
+            (mesh, None)
+        };
         if let Some(label) = label {
             object.name = name(label)?;
         }
@@ -626,7 +666,7 @@ impl<'a, H: Host> Batch<'a, H> {
             .add_root(Creation {
                 object,
                 mesh,
-                container: None,
+                container,
             })
             .outcome())
     }
@@ -878,6 +918,8 @@ impl<'a, H: Host> Batch<'a, H> {
         }
         let id = if self.dry_run {
             format!("preview:{}", self.patch.created.len())
+        } else if let Some(id) = self.redraw_id.take() {
+            id
         } else {
             Uuid::new_v4().simple().to_string()
         };
@@ -909,6 +951,9 @@ impl<'a, H: Host> Batch<'a, H> {
             material: None,
             translation: Some(translation),
             child_count: 0,
+            instance_scale: prototype.and_then(|item| item.instance_scale.clone()),
+            scale_factors: prototype.and_then(|item| item.scale_factors.clone()),
+            drawing_axes: prototype.and_then(|item| item.drawing_axes.clone()),
             rotation_z: orientation.degrees,
             frame: orientation.frame,
             mirrored: orientation.mirrored,
@@ -946,7 +991,7 @@ impl<'a, H: Host> Batch<'a, H> {
         self.host.layer(name)
     }
 
-    fn writable_layer(&self, key: &str) -> Result<Layer> {
+    pub(super) fn writable_layer(&self, key: &str) -> Result<Layer> {
         let Some(layer) = self.layer(key)? else {
             return fail("missing_layer", "Use an existing document layer.");
         };
@@ -984,11 +1029,7 @@ impl<'a, H: Host> Batch<'a, H> {
         let Some(mut layer) = self.layer(&name)? else {
             return fail("missing_layer", "Use an existing document layer.");
         };
-        let before = self
-            .patch
-            .layer_changes
-            .get(&name)
-            .map_or_else(|| layer.clone(), |c| c.before.clone());
+        let before = layer.clone();
         if let Some(on) = visible {
             layer.visible = on;
         }
@@ -998,6 +1039,30 @@ impl<'a, H: Host> Batch<'a, H> {
         if !layer.writable() && self.active_layer() == name {
             self.switch_layer(DEFAULT_LAYER.into());
         }
+        self.record_layer(before, layer)
+    }
+
+    fn set_layer_color(
+        &mut self,
+        name: String,
+        color: Option<formo_api::LayerColor>,
+    ) -> Result<Outcome> {
+        if self.host.cuts().is_none() {
+            return fail("unsupported", "Edit layer colours in a native document.");
+        }
+        let before = self.writable_layer(&name)?;
+        let mut layer = before.clone();
+        layer.color = color;
+        self.record_layer(before, layer)
+    }
+
+    fn record_layer(&mut self, current: Layer, layer: Layer) -> Result<Outcome> {
+        let name = layer.name.clone();
+        let before = self
+            .patch
+            .layer_changes
+            .get(&name)
+            .map_or(current, |c| c.before.clone());
         if layer == before {
             self.patch.layer_changes.remove(&name);
         } else {
@@ -1129,6 +1194,9 @@ impl<'a, H: Host> Batch<'a, H> {
             }
             if let Some(c) = self.creation(row.id) {
                 return super::hierarchy::measure(c, pose, 0, &self.tree_budget, |node, _| {
+                    if let Some(mesh) = &node.mesh {
+                        return Ok(Some(mesh.extent()));
+                    }
                     node.source_id().map(|id| self.local(id)).transpose()
                 });
             }
@@ -1388,6 +1456,7 @@ impl<'a, H: Host> Batch<'a, H> {
         let mut topology = None;
         let mut placement = Orientation::from(&object);
         let mut translation = object.translation;
+        let mut scaled = None;
         match edit {
             GeometryEdit::Fill => mesh.fill_profile()?,
             GeometryEdit::Extrude { height, reverse } => {
@@ -1415,16 +1484,20 @@ impl<'a, H: Host> Batch<'a, H> {
             }
             GeometryEdit::Height(height) => mesh.set_height(height)?,
             GeometryEdit::Resize(x, y, height) => mesh.resize_prism(x, y, height, self.scale)?,
-            GeometryEdit::Scale(factors, anchor) => {
-                translation = Some(mesh.scale_local(
+            GeometryEdit::Scale(factors, pivot, absolute) => {
+                let (origin, applied) = mesh.scale_local(
                     (&self.host.context().namespace, &object),
                     factors,
-                    anchor,
+                    pivot,
                     (&mut self.topology_left, &mut self.attribute_bytes),
-                )?);
+                )?;
+                translation = Some(origin);
+                let mut updated = object.clone();
+                scaling::record(&mut updated, applied, absolute)?;
+                scaled = Some(updated);
             }
             GeometryEdit::Topology(expected, edit) => {
-                topology = Some(super::topology::apply(
+                topology = Some(super::topology::apply_tracked(
                     mesh,
                     (&self.host.context().namespace, &object, None),
                     None,
@@ -1432,14 +1505,18 @@ impl<'a, H: Host> Batch<'a, H> {
                     edit,
                     self.scale,
                     (&mut self.topology_left, &mut self.attribute_bytes),
+                    H::CURVE_BINDINGS.then_some(&mut self.patch.curve_retained),
                 )?);
             }
         }
         placed(mesh.extent(), translation.unwrap_or_default(), placement)?;
         self.analysis.invalidate(id);
         self.measurements.get_mut().remove(id);
-        if placement != Orientation::from(&object) || translation != object.translation {
-            let mut after = object.clone();
+        if scaled.is_some()
+            || placement != Orientation::from(&object)
+            || translation != object.translation
+        {
+            let mut after = scaled.unwrap_or_else(|| object.clone());
             after.translation = translation;
             placement.write(&mut after);
             self.update(object, after.clone(), false);
@@ -1483,6 +1560,9 @@ impl<'a, H: Host> Batch<'a, H> {
         let Some(table) = mesh.attributes() else {
             return self.require_default_layer();
         };
+        if super::attributes::positioned(table) && self.host.textures().is_none() {
+            return fail("protected", "Edit mapped faces in their original host.");
+        }
         self.check_mesh_layers(table, || {
             let local = mesh.local();
             local.edges + local.faces
@@ -1530,16 +1610,52 @@ impl<'a, H: Host> Batch<'a, H> {
                 "Finish topology edits before attaching dimensions.",
             );
         }
+        if matches!(
+            &step,
+            Step::EditTopology {
+                edit: formo_api::TopologyEdit::EraseElements {
+                    keep_shared: false,
+                    ..
+                },
+                ..
+            }
+        ) {
+            self.patch.erased_elements = true;
+        }
+        let hidden_parts = match &step {
+            Step::EditTopology {
+                edit:
+                    formo_api::TopologyEdit::SetHidden {
+                        elements,
+                        hidden: true,
+                    },
+                ..
+            } => Some(elements.clone()),
+            _ => None,
+        };
         let assigns = matches!(
             &step,
             Step::EditTopology {
-                edit: formo_api::TopologyEdit::SetAttributes { .. },
+                edit: formo_api::TopologyEdit::SetAttributes { .. }
+                    | formo_api::TopologyEdit::PositionTexture { .. }
+                    | formo_api::TopologyEdit::PaintSample { .. },
                 ..
             }
         );
         let result = self.execute_step(step, next)?;
-        if let Outcome::TopologyChanged { object, change, .. } = &result {
-            let owner = object.prototype_id.as_ref().unwrap_or(&object.id);
+        if let Outcome::TopologyChanged {
+            object,
+            change,
+            handle,
+        } = &result
+        {
+            if let Some(elements) = hidden_parts {
+                self.patch.hidden_parts.push((handle.clone(), elements));
+            }
+            let owner = self.patch.family.as_deref().map_or_else(
+                || object.prototype_id.as_deref().unwrap_or(&object.id),
+                |link| link.key(),
+            );
             if assigns || !self.can_edit_layer(None) {
                 if let Some(mesh) = self
                     .patch
@@ -1552,11 +1668,76 @@ impl<'a, H: Host> Batch<'a, H> {
                 }
             }
             if self.host.context().has_dimensions && self.creation(owner).is_none() {
-                let map = self.patch.vertex_maps.entry(owner.clone()).or_default();
+                let map = self.patch.vertex_maps.entry(owner.to_owned()).or_default();
                 super::topology::transfer_vertices(map, change)?;
             }
         }
         Ok(result)
+    }
+
+    fn transform_guide(
+        &mut self,
+        index: usize,
+        copy: bool,
+        transform: impl FnOnce(formo_api::ConstructionGuide) -> Result<formo_api::ConstructionGuide>,
+    ) -> Result<Outcome> {
+        let rows = self
+            .host
+            .guides()
+            .ok_or_else(|| Failure::new("unsupported_host", "Guides require a native document."))?;
+        let row = if index < rows.len() {
+            self.patch.guide_moves.get(&index).unwrap_or(&rows[index])
+        } else {
+            self.patch
+                .guides
+                .get(index - rows.len())
+                .ok_or_else(|| Failure::new("guide", "Pick a current guide."))?
+        };
+        self.writable_layer(row.layer.as_deref().unwrap_or(DEFAULT_LAYER))?;
+        let guide = transform(row.clone())?;
+        if copy {
+            if rows.len() + self.patch.guides.len() >= super::guides::MAX_ROWS {
+                return fail("limit", "The document cannot hold more guides.");
+            }
+            self.patch.guides.push(guide.clone());
+            return Ok(Outcome::GuideAdded { guide });
+        }
+        if index >= rows.len() {
+            self.patch.guides[index - rows.len()] = guide.clone();
+        } else if rows[index] == guide {
+            self.patch.guide_moves.remove(&index);
+        } else {
+            self.patch.guide_moves.insert(index, guide.clone());
+        }
+        Ok(Outcome::GuideMoved { index, guide })
+    }
+
+    fn guide_layer(&self) -> Result<Option<String>> {
+        let existing = self
+            .host
+            .guides()
+            .ok_or_else(|| Failure::new("unsupported_host", "Guides require a native document."))?;
+        if existing.len() + self.patch.guides.len() >= super::guides::MAX_ROWS {
+            return fail("limit", "The document cannot hold more guides.");
+        }
+        let layer = self.writable_layer(self.active_layer())?;
+        Ok(layer_label(&layer.name))
+    }
+
+    fn dimension_layer(&self) -> Result<Layer> {
+        let count = self.host.dimension_count().ok_or_else(|| {
+            Failure::new(
+                "unsupported_host",
+                "Dimension commands require a native document.",
+            )
+        })?;
+        if count + self.patch.dimensions.len() >= super::dimensions::MAX_ROWS {
+            return fail(
+                "limit",
+                "A native document can create up to 8192 dimensions.",
+            );
+        }
+        self.writable_layer(self.active_layer())
     }
 
     fn execute_step(&mut self, step: Step, next: Option<&Step>) -> Result<Outcome> {
@@ -1587,6 +1768,63 @@ impl<'a, H: Host> Batch<'a, H> {
                     [x * scale, y * scale],
                     Orientation::from(&object),
                 )?;
+                self.insert_placement(object, Some(mesh))
+                    .map(Creation::outcome)
+            }
+            Step::DrawCurve {
+                alias,
+                name,
+                points,
+                center,
+            } => {
+                if !H::RIGID_PLACEMENTS {
+                    return fail("unsupported_host", "Curves require a native document.");
+                }
+                let count = points.len() + usize::from(center.is_some());
+                if count > self.segments_left as usize {
+                    return fail("limit", GEOMETRY_LIMIT);
+                }
+                let origin = points.first().copied().unwrap_or_default();
+                let (mesh, frame) = Mesh::stroke(points, center, scale)?;
+                self.segments_left -= count as u32;
+                let id = self.new_root_id(alias)?;
+                let mut object = self.placement_record(id, name, origin, "Curve", None)?;
+                frame.write(&mut object);
+                self.insert_placement(object, Some(mesh))
+                    .map(Creation::outcome)
+            }
+            Step::RadialProfile {
+                alias,
+                name,
+                origin,
+                radius,
+                sides,
+                smooth,
+                plane,
+            } => {
+                if !H::RIGID_PLACEMENTS {
+                    return fail(
+                        "unsupported_host",
+                        "Radial profiles require a native document.",
+                    );
+                }
+                if sides > self.segments_left {
+                    return fail("limit", GEOMETRY_LIMIT);
+                }
+                let mesh = Mesh::regular_profile(super::geometry::Radial {
+                    radius: radius * scale,
+                    sides,
+                    smooth,
+                    height: 0.,
+                })?;
+                self.segments_left -= sides;
+                let id = self.new_root_id(alias)?;
+                let label = if smooth { "Circle" } else { "Polygon" };
+                let mut object = self.placement_record(id, name, origin, label, None)?;
+                if let Some(plane) = plane {
+                    Orientation::on_plane(plane)?.write(&mut object);
+                }
+                mesh.verify_radial(origin.map(|v| v * scale), Orientation::from(&object))?;
                 self.insert_placement(object, Some(mesh))
                     .map(Creation::outcome)
             }
@@ -1683,6 +1921,11 @@ impl<'a, H: Host> Batch<'a, H> {
             }
             Step::FillProfile { target } => self.edit_geometry(target, GeometryEdit::Fill),
             Step::Extrude {
+                target: Target::Member { root_id, path },
+                height,
+                reverse,
+            } => self.extrude_member(root_id, path, height * scale, reverse),
+            Step::Extrude {
                 target,
                 height,
                 reverse,
@@ -1703,7 +1946,24 @@ impl<'a, H: Host> Batch<'a, H> {
                 target,
                 factors,
                 anchor,
-            } => self.edit_geometry(target, GeometryEdit::Scale(factors, anchor)),
+            } => self.edit_geometry(
+                target,
+                GeometryEdit::Scale(factors, ScalePivot::Anchor(anchor), None),
+            ),
+            Step::ScaleExact {
+                target,
+                factors,
+                anchor,
+                pivot,
+            } => self.scale_exact(target, factors, anchor, pivot.map(|p| p.map(|v| v * scale))),
+            Step::ScaleAbout {
+                target,
+                factors,
+                pivot,
+            } => self.edit_geometry(
+                target,
+                GeometryEdit::Scale(factors, ScalePivot::World(pivot.map(|v| v * scale)), None),
+            ),
             Step::SetHeight { target, height } => {
                 self.edit_geometry(target, GeometryEdit::Height(height * scale))
             }
@@ -1713,6 +1973,20 @@ impl<'a, H: Host> Batch<'a, H> {
                 height,
             } => self.set_component_height(target, expected, height * scale),
             Step::MakeUnique { target } => self.make_unique(target),
+            Step::CopyElements {
+                target,
+                expected,
+                elements,
+                alias,
+            } => self.copy_elements(target, expected, elements, alias),
+            Step::ComponentElements { name, selections } => {
+                self.component_elements(name, selections)
+            }
+            Step::GroupElements {
+                name,
+                whole,
+                selections,
+            } => self.group_elements(name, whole, selections),
             Step::Duplicate {
                 target,
                 alias,
@@ -1743,6 +2017,13 @@ impl<'a, H: Host> Batch<'a, H> {
                     object: self.update(before, after, false).clone(),
                 })
             }
+            Step::ChangeAxes {
+                target,
+                origin,
+                red,
+                green,
+                instances,
+            } => self.change_axes(target, origin, red, green, instances),
             Step::Instance {
                 target,
                 alias,
@@ -1774,9 +2055,43 @@ impl<'a, H: Host> Batch<'a, H> {
                 last_as,
             ),
             Step::EditObjects { targets, edit } => self.edit_objects(targets, edit),
+            Step::PlaceMember { path } => self.place_member(path),
+            Step::GroupMembers {
+                path,
+                name,
+                selections,
+            } => self.group_members(path, name, selections),
+            Step::UngroupMember { path, id } => self.ungroup_member(path, id),
+            Step::Terrain { edit } => self.terrain(edit),
+            Step::SolidText {
+                settings,
+                glyphs,
+                origin,
+                normal,
+                replace,
+            } => self.solid_text(settings, glyphs, origin, normal, replace),
+            Step::SolidTools { operation, ids } => self.solid_tools(operation, ids),
+            Step::ReparentObjects { path, ids, destination } => {
+                let plan = self.host.plan_relocation(path, ids, destination, |item, mesh| {
+                    self.control.check()?;
+                    if !self.allowed(&item.into()) {
+                        return fail("locked", "Keep hidden or locked members in place.");
+                    }
+                    self.check_mesh_labels(mesh)
+                })?;
+                let result = Outcome::Reparented {
+                    parent: plan.parent_change(),
+                    ids: plan.members.clone(),
+                };
+                self.patch.attribute_topics.materials |= plan.material_change;
+                self.patch.relocation = Some(Box::new(plan));
+                Ok(result)
+            }
             Step::GroupObjects { ids, name } => self.group_objects(ids, name),
             Step::Ungroup { id } => self.ungroup(id),
-            Step::RemoveObjects { ids } => self.remove_objects(ids),
+            Step::RemoveObjects { ids } | Step::RemoveSelectedRoots { ids } => {
+                self.remove_objects(ids)
+            }
             Step::Translate { target, delta } => {
                 self.edit_one(self.writable(target)?, &ObjectEdit::Translate { delta }, 0)
             }
@@ -1811,6 +2126,25 @@ impl<'a, H: Host> Batch<'a, H> {
                 &ObjectEdit::Rename { names: vec![name] },
                 0,
             ),
+            Step::RenameLayer { name: old, new_name } => {
+                let new = name(new_name)?;
+                let mut layer = self.writable_layer(&old)?;
+                if old == DEFAULT_LAYER {
+                    return fail("default_layer", "The default layer has a fixed name.");
+                }
+                if self.layer(&new)?.is_some() {
+                    return fail("layer_exists", "Choose a different, unused layer name.");
+                }
+                let rename = self.host.plan_layer_rename(&old, &new)?;
+                self.patch.layer_rename = Some(Box::new(rename));
+                self.patch.scenes = self.host.scenes().and_then(|s| s.rename_layer(&old, &new));
+                let active = self.active_layer() == old;
+                if active {
+                    self.switch_layer(new.clone());
+                }
+                layer.name = new;
+                Ok(Outcome::Layer { layer, active })
+            }
             Step::DefineLayer { name: label } => {
                 let key = name(label)?;
                 if key == DEFAULT_LAYER || self.layer(&key)?.is_some() {
@@ -1826,11 +2160,438 @@ impl<'a, H: Host> Batch<'a, H> {
                     active: false,
                 })
             }
+            op @ (Step::SetLayerColor { .. }
+            | Step::SetLayerRgb { .. }
+            | Step::SetLayerOpacity { .. }) => {
+                let channel = |v: u8| f64::from(v) / 255.;
+                let (name, [r, g, b], a) = match op {
+                    Step::SetLayerColor { name, rgba } => {
+                        let [r, g, b, a] = rgba.map(channel);
+                        (name, [r, g, b], a)
+                    }
+                    Step::SetLayerRgb { name, rgb } => {
+                        let prior = self.writable_layer(&name)?.color;
+                        (name, rgb.map(channel), prior.map_or(1., |c| c.rgba()[3]))
+                    }
+                    Step::SetLayerOpacity { name, alpha, fallback_rgb } => {
+                        let rgb = self.writable_layer(&name)?.color.map_or_else(
+                            || fallback_rgb.map(channel),
+                            |color| {
+                                let [r, g, b, _] = color.rgba();
+                                [r, g, b]
+                            },
+                        );
+                        (name, rgb, channel(alpha))
+                    }
+                    _ => unreachable!(),
+                };
+                let color = if a == 1. {
+                    formo_api::LayerColor::Rgb([r, g, b])
+                } else {
+                    formo_api::LayerColor::Rgba([r, g, b, a])
+                };
+                self.set_layer_color(name, Some(color))
+            }
+            Step::ResetLayerColor { name } => self.set_layer_color(name, None),
+            Step::RemoveLin { name, layers } => {
+                let Some((original, current)) = self.host.line_types() else {
+                    return fail("unsupported", "Edit line types in a native document.");
+                };
+                let affected: Vec<_> = current
+                    .iter()
+                    .filter(|layer| layer.lin.as_deref() == Some(name.as_str()))
+                    .collect();
+                if !original.custom.contains_key(&name)
+                    || !affected.iter().map(|l| &l.name).eq(&layers)
+                {
+                    return fail("conflict", "Confirm the current line type and its layers again.");
+                }
+                if affected.iter().any(|l| !l.writable()) {
+                    return fail("layer", "Show and unlock all layers using this line type first.");
+                }
+                let mut next = original.clone();
+                next.custom.remove(&name);
+                self.patch.lines = Some(next);
+                for before in affected {
+                    let mut after = before.clone();
+                    after.lin = None;
+                    after.linetype = formo_api::LineType::Continuous;
+                    self.record_layer(before.clone(), after)?;
+                }
+                Ok(Outcome::LinRemoved { name, layers })
+            }
+            op @ (Step::SetLineTypeColor { .. } | Step::ResetLineTypeColor { .. }) => {
+                let (name, rgb) = match op {
+                    Step::SetLineTypeColor { name, rgb } => (name, Some(rgb)),
+                    Step::ResetLineTypeColor { name } => (name, None),
+                    _ => unreachable!(),
+                };
+                let source = self.writable_layer(&name)?;
+                let Some((original, layers)) = self.host.line_types() else {
+                    return fail("unsupported", "Edit line types in a native document.");
+                };
+                for layer in layers.iter().chain(&self.patch.layers) {
+                    let layer = self
+                        .patch
+                        .layer_changes
+                        .get(&layer.name)
+                        .map_or(layer, |c| &c.after);
+                    if !layer.writable()
+                        && layer.linetype == source.linetype
+                        && layer.lin == source.lin
+                    {
+                        return fail("layer","Show and unlock all layers using this line type before changing its color.");
+                    }
+                }
+                let mut next = self.patch.lines.take().unwrap_or_else(|| original.clone());
+                next.set_color(&source, rgb)?;
+                self.patch.lines = (next != *original).then_some(next);
+                Ok(Outcome::LineTypeColor { name, rgb })
+            }
+            op @ (Step::ImportLin { .. } | Step::DefineLin { .. }) => {
+                let Some((original, layers)) = self.host.line_types() else {
+                    return fail("unsupported", "Edit line types in a native document.");
+                };
+                let previous = self.patch.lines.as_ref().unwrap_or(original);
+                let previous = &previous.custom;
+                let (mut incoming, skipped) = match op {
+                    Step::ImportLin { text } => super::lin::parse(&text)?,
+                    Step::DefineLin {
+                        name,
+                        pieces,
+                        lettering,
+                    } => (
+                        super::lin::define(name, pieces, lettering, previous)?,
+                        vec![],
+                    ),
+                    _ => unreachable!(),
+                };
+                // LIN has no color field. Updates change the dash definition only.
+                for (key, item) in &mut incoming {
+                    std::sync::Arc::make_mut(item).color = previous.get(key).and_then(|d| d.color);
+                }
+                for layer in layers.iter().chain(&self.patch.layers) {
+                    let layer = self
+                        .patch
+                        .layer_changes
+                        .get(&layer.name)
+                        .map_or(layer, |c| &c.after);
+                    if !layer.writable()
+                        && layer.lin.as_ref().is_some_and(|key| {
+                            incoming.contains_key(key) && incoming.get(key) != previous.get(key)
+                        })
+                    {
+                        return fail(
+                            "layer",
+                            "Show and unlock all layers using this line type before replacing it.",
+                        );
+                    }
+                }
+                let names = incoming.keys().cloned().collect();
+                let mut next = self.patch.lines.take().unwrap_or_else(|| original.clone());
+                next.custom.extend(incoming);
+                super::lin::validate(&next.custom)?;
+                self.patch.lines = (next != *original).then_some(next);
+                Ok(Outcome::LinImported { names, skipped })
+            }
+            Step::SetLayerLin { name, lin } => {
+                let Some((original, _)) = self.host.line_types() else {
+                    return fail("unsupported", "Edit line types in a native document.");
+                };
+                if !self
+                    .patch
+                    .lines
+                    .as_ref()
+                    .unwrap_or(original)
+                    .custom
+                    .contains_key(&lin)
+                {
+                    return fail("lin", "Select a line type from this project.");
+                }
+                let before = self.writable_layer(&name)?;
+                let mut layer = before.clone();
+                layer.linetype = formo_api::LineType::Continuous;
+                layer.lin = Some(lin);
+                self.record_layer(before, layer)
+            }
+            Step::SetLayerLinetype { name, linetype } => {
+                if self.host.cuts().is_none() {
+                    return fail("unsupported", "Edit line types in a native document.");
+                }
+                let before = self.writable_layer(&name)?;
+                let mut layer = before.clone();
+                layer.linetype = linetype;
+                layer.lin = None;
+                self.record_layer(before, layer)
+            }
+            Step::ImportPat { text } => {
+                let Some((original, layers)) = self.host.patterns() else {
+                    return fail("unsupported", "Import patterns in a native document.");
+                };
+                let incoming = super::pat::parse(&text)?;
+                let previous = self.patch.patterns.as_ref().unwrap_or(original);
+                for layer in layers.iter().chain(&self.patch.layers) {
+                    let layer = self
+                        .patch
+                        .layer_changes
+                        .get(&layer.name)
+                        .map_or(layer, |c| &c.after);
+                    if !layer.writable()
+                        && layer.pat.as_ref().is_some_and(|key| {
+                            incoming.contains_key(key) && incoming.get(key) != previous.get(key)
+                        })
+                    {
+                        return fail(
+                            "layer",
+                            "Show and unlock all layers using a pattern before replacing it.",
+                        );
+                    }
+                }
+                let names = incoming.keys().cloned().collect();
+                let mut next = self
+                    .patch
+                    .patterns
+                    .take()
+                    .unwrap_or_else(|| original.clone());
+                next.extend(incoming);
+                super::pat::validate(&next)?;
+                self.patch.patterns = (next != *original).then_some(next);
+                Ok(Outcome::PatImported { names })
+            }
+            Step::SetLayerPat { name, pat, hatch } => {
+                let Some((original, _)) = self.host.patterns() else {
+                    return fail("unsupported", "Edit patterns in a native document.");
+                };
+                if hatch.pattern != formo_api::HatchPattern::Pat
+                    || !self
+                        .patch
+                        .patterns
+                        .as_ref()
+                        .unwrap_or(original)
+                        .contains_key(&pat)
+                {
+                    return fail("pat", "Select an imported PAT pattern in this document.");
+                }
+                let before = self.writable_layer(&name)?;
+                let mut layer = before.clone();
+                layer.hatch = super::cuts::checked_hatch(hatch)?;
+                layer.pat = Some(pat);
+                self.record_layer(before, layer)
+            }
+            Step::SetLayerHatch { name, hatch } => {
+                if hatch.pattern == formo_api::HatchPattern::Pat {
+                    return fail("pat", "Use set_layer_pat with an imported pattern name.");
+                }
+                if self.host.cuts().is_none() {
+                    return fail("unsupported", "Edit section hatches in a native document.");
+                }
+                let before = self.writable_layer(&name)?;
+                let mut layer = before.clone();
+                layer.pat = None;
+                layer.hatch = super::cuts::checked_hatch(hatch)?;
+                self.record_layer(before, layer)
+            }
             Step::SetLayerState {
                 name,
                 visible,
                 locked,
             } => self.set_layer_state(name, visible, locked),
+            Step::AddGuide {
+                point,
+                origin,
+                parallel_to,
+                distance,
+            } => {
+                let guide = super::guides::make(
+                    self.guide_layer()?,
+                    point,
+                    origin,
+                    parallel_to,
+                    distance,
+                    scale,
+                )?;
+                self.patch.guides.push(guide.clone());
+                Ok(Outcome::GuideAdded { guide })
+            }
+            Step::AddGuideCircle {
+                center,
+                normal,
+                rim,
+                radius,
+            } => {
+                let guide =
+                    super::guides::circle(self.guide_layer()?, center, normal, rim, radius, scale)?;
+                self.patch.guides.push(guide.clone());
+                Ok(Outcome::GuideAdded { guide })
+            }
+            Step::TranslateGuide { index, delta, copy } => self.transform_guide(index, copy, |g| {
+                super::guides::translated(g, delta.map(|v| v * scale))
+            }),
+            Step::RotateGuide {
+                index,
+                axis,
+                degrees,
+                pivot,
+                copy,
+            } => self.transform_guide(index, copy, |g| {
+                super::guides::rotated(g, axis, degrees, pivot.map(|v| v * scale))
+            }),
+            Step::RemoveGuides { mut indices } => {
+                if indices.is_empty() || indices.len() > formo_api::MAX_REMOVALS {
+                    return fail("limit", "Confirm between 1 and 255 guides.");
+                }
+                let guides = self.host.guides().ok_or_else(|| {
+                    Failure::new("unsupported_host", "Guides require a native document.")
+                })?;
+                indices.sort_unstable();
+                if indices.windows(2).any(|w| w[0] == w[1]) {
+                    return fail("duplicate_target", "Confirm each guide only once.");
+                }
+                for &i in &indices {
+                    let row = guides
+                        .get(i)
+                        .ok_or_else(|| Failure::new("guide", "Pick a current guide."))?;
+                    self.writable_layer(row.layer.as_deref().unwrap_or(DEFAULT_LAYER))?;
+                }
+                self.patch.guide_removal = Some(super::document::Slots(indices.clone()));
+                Ok(Outcome::GuidesRemoved { indices })
+            }
+            Step::ListGuides { offset, limit } => {
+                self.page(offset, limit)?;
+                let rows = self.host.guides().ok_or_else(|| {
+                    Failure::new("unsupported_host", "Guides require a native document.")
+                })?;
+                let total = rows.len() + self.patch.guides.len();
+                let committed = &rows[offset.min(rows.len())..(offset + limit).min(rows.len())];
+                let pending = &self.patch.guides;
+                let start = offset.saturating_sub(rows.len()).min(pending.len());
+                let end = (offset + limit)
+                    .saturating_sub(rows.len())
+                    .min(pending.len());
+                Ok(Outcome::Guides {
+                    total,
+                    items: committed
+                        .iter()
+                        .enumerate()
+                        .map(|(i, row)| self.patch.guide_moves.get(&(offset + i)).unwrap_or(row))
+                        .chain(&pending[start..end])
+                        .cloned()
+                        .collect(),
+                })
+            }
+            Step::EditDimension { edit } => {
+                let rows = self.host.dimension_rows().ok_or_else(|| {
+                    Failure::new("unsupported", "Use a native document for dimension edits.")
+                })?;
+                let (index, change) = super::dimensions::edit(
+                    rows,
+                    edit,
+                    scale,
+                    self.patch.moves_dimensions(),
+                    |l| self.writable_layer(l).map(drop),
+                )?;
+                self.patch.dimension_edit = Some(change);
+                Ok(Outcome::DimensionEdited { index })
+            }
+            Step::EditLeader { edit } => {
+                let rows = self.host.leaders().ok_or_else(|| {
+                    Failure::new("unsupported", "Use a native document for leader labels.")
+                })?;
+                let (index, change) =
+                    super::leaders::edit(rows, edit, scale, self.active_layer(), |l| {
+                        self.writable_layer(l).map(drop)
+                    })?;
+                self.patch.leader = Some(change);
+                Ok(Outcome::LeaderEdited { index })
+            }
+            Step::SetMemberVisibility { path, ids, hidden } => {
+                self.patch.scene_visibility =
+                    self.host.set_member_visibility(&path, &ids, hidden)?;
+                if hidden {
+                    self.patch.hidden_in = Some(path);
+                }
+                Ok(Outcome::MembersVisibilityChanged { count: ids.len() })
+            }
+            Step::UnhideObjects { last } => {
+                self.patch.scene_visibility = self.host.unhide_objects(last)?;
+                Ok(Outcome::ObjectsUnhidden {
+                    count: self.patch.scene_visibility.changed.len(),
+                })
+            }
+            Step::EditScene { edit } => {
+                let book = self.host.scenes().ok_or_else(|| {
+                    Failure::new("unsupported", "Use a native document for scenes.")
+                })?;
+                let cuts = self
+                    .host
+                    .cuts()
+                    .ok_or_else(|| Failure::new("unsupported", "Cannot read section cuts."))?;
+                let (_, layers) = self.host.layers(0, usize::MAX)?;
+                self.patch.removes_scene = matches!(
+                    edit,
+                    formo_api::SceneEdit::Remove { .. }
+                        | formo_api::SceneEdit::RemoveFolder { .. }
+                        | formo_api::SceneEdit::Watermarks {
+                            edit: formo_api::WatermarkEdit::Remove { .. },
+                            ..
+                        }
+                );
+                let roots = self
+                    .host
+                    .scene_roots()
+                    .ok_or_else(|| Failure::new("unsupported", "Cannot read scene objects."))?;
+                let plan = book.plan(edit, cuts, &layers, roots)?;
+                self.patch.scene_visibility = plan.objects;
+                self.patch.scenes = plan.book;
+                self.patch.pane_style = plan.pane_style;
+                self.patch.sections = plan.cuts;
+                for (name, visible) in plan.visibility {
+                    self.set_layer_state(name, Some(visible), None)?;
+                }
+                Ok(Outcome::SceneEdited { id: plan.focus })
+            }
+            Step::EditSection { edit } => {
+                let Some(before) = self.host.cuts() else {
+                    return fail("unsupported", "Use a native document for section cuts.");
+                };
+                self.patch.removes_section = matches!(edit, formo_api::SectionEdit::Remove { .. });
+                self.patch.scenes = self
+                    .host
+                    .scenes()
+                    .and_then(|book| book.reveal_section(&edit));
+                let (id, rows) = super::cuts::edit(before, edit, scale)?;
+                if rows == before && self.patch.scenes.is_none() {
+                    return fail("unchanged", "The section is unchanged.");
+                }
+                if self.patch.removes_section {
+                    self.patch.scenes = self.host.scenes().and_then(|book| book.without_cut(id));
+                }
+                self.patch.sections = Some(rows);
+                Ok(Outcome::SectionEdited { id })
+            }
+            Step::SetNorth { degrees } => {
+                let Some(before) = self.host.context().north_deg else {
+                    return fail("unsupported", "This host cannot store a north direction.");
+                };
+                if !degrees.is_finite() {
+                    return fail("invalid_request", "Enter a finite angle.");
+                }
+                // Match the workbench FM bearing precision and (-180, 180] range.
+                let micro = ((degrees % 360.) * 1e6).round_ties_even() as i32;
+                let micro = (micro + 179_999_999).rem_euclid(360_000_000) - 179_999_999;
+                let after = f64::from(micro) / 1e6;
+                self.patch.north_deg =
+                    (before != after).then_some(formo_api::NorthChange { before, after });
+                Ok(Outcome::North { degrees: after })
+            }
+            Step::GetNorth => {
+                let Some(degrees) = self.host.context().north_deg else {
+                    return fail("unsupported", "This host cannot read a north direction.");
+                };
+                Ok(Outcome::North {
+                    degrees: self.patch.north_deg.as_ref().map_or(degrees, |c| c.after),
+                })
+            }
             Step::ActivateLayer { name } => {
                 let layer = self.writable_layer(&name)?;
                 self.switch_layer(name);
@@ -1857,6 +2618,16 @@ impl<'a, H: Host> Batch<'a, H> {
                     rgb: Some(rgb),
                 };
                 self.patch.materials.push(material.clone());
+                Ok(Outcome::Material { material })
+            }
+            Step::SetMaterialTexture { name, image } => {
+                let material = self.material(&name)?.ok_or_else(|| {
+                    Failure::new("missing_material", "Use an existing document material.")
+                })?;
+                let library = self.host.textures().ok_or_else(|| {
+                    Failure::new("unsupported", "Use a native document for image textures.")
+                })?;
+                self.patch.texture = library.change(name, image)?;
                 Ok(Outcome::Material { material })
             }
             Step::SetMaterialColor { name, rgb } => self.set_material_color(name, rgb),
@@ -1891,38 +2662,51 @@ impl<'a, H: Host> Batch<'a, H> {
                     geometry,
                 })
             }
+            Step::AddFixedDimension {
+                points,
+                offset,
+                axis,
+            } => {
+                let layer = self.dimension_layer()?;
+                let line = super::dimensions::fixed(
+                    points.map(|p| p.map(|v| v * scale)),
+                    offset.map(|v| v * scale),
+                    axis,
+                    layer.name,
+                )?;
+                let dimension = Box::new(line.info());
+                self.patch.dimensions.push(line);
+                Ok(Outcome::FixedDimensionAdded { dimension })
+            }
             Step::AddDimension {
                 target,
                 binding,
                 offset,
             } => {
-                let count = self.host.dimension_count().ok_or_else(|| {
-                    Failure::new(
-                        "unsupported_host",
-                        "Dimension commands require a native document.",
-                    )
-                })?;
-                if count + self.patch.dimensions.len() >= super::dimensions::MAX_ROWS {
-                    return fail(
-                        "limit",
-                        "A native document can create up to 8192 dimensions.",
-                    );
-                }
-                let layer = self.writable_layer(self.active_layer())?;
+                let layer = self.dimension_layer()?;
                 let offset = offset.map(|x| x * scale);
+                let mut targets = vec![target];
+                if let formo_api::DimensionBinding::BetweenVertices { expected, .. } = &binding {
+                    targets.push(expected[1].target()?);
+                }
                 let (instances, graphs) =
-                    self.read_graphs(formo_api::PreviewTargets::Items(vec![target]), None)?;
+                    self.read_graphs(formo_api::PreviewTargets::Items(targets), None)?;
                 let instance = instances
-                    .into_iter()
-                    .next()
+                    .first()
                     .ok_or_else(|| Failure::new("missing", "Select a leaf placement."))?;
-                let graph = &graphs[instance.definition];
-                let (line, vertices) =
-                    super::dimensions::bind(&instance, graph, binding, offset, layer.name)?;
+                let (line, vertices) = super::dimensions::bind(
+                    instance,
+                    instances.get(1),
+                    &graphs,
+                    binding,
+                    offset,
+                    layer.name,
+                )?;
                 let dimension = Box::new(line.info());
                 self.patch.dimensions.push(line);
                 Ok(Outcome::DimensionAdded {
-                    handle: instance.handle,
+                    handle: instance.handle.clone(),
+                    second_handle: instances.get(1).map(|i| i.handle.clone()),
                     vertices,
                     dimension,
                 })
@@ -1967,6 +2751,12 @@ impl<'a, H: Host> Batch<'a, H> {
                 from,
                 elements,
             } => self.resolve_elements(target, from, elements),
+            Step::EditTopology {
+                target,
+                scope: Some(formo_api::ComponentScope::Definition { expected: count }),
+                expected: Some(expected),
+                edit,
+            } if self.edit_family => self.edit_embedded_family(target, count, expected, edit),
             Step::EditTopology {
                 target,
                 scope,

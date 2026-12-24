@@ -14,6 +14,9 @@ use super::{BackMaterial, FaceBuffers, Geometry, Mat4, SurfaceAlpha, Vec3, Verte
 pub(super) struct SurfaceAsset {
     png: String,
     alpha: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    tile: Option<Arc<formo_core::model::textures::Tile>>,
 }
 
 #[derive(Clone, serde::Deserialize)]
@@ -23,6 +26,17 @@ pub(super) struct ReferenceImage {
     #[serde(default)]
     pub(super) snap: bool,
     opacity: f32,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SurfaceAsset {
+    pub(super) fn from_tile(tile: Arc<formo_core::model::textures::Tile>) -> Self {
+        Self {
+            png: String::new(),
+            alpha: tile.alpha,
+            tile: Some(tile),
+        }
+    }
 }
 
 impl ReferenceImage {
@@ -288,8 +302,16 @@ impl SurfaceDraws {
         self.textures
             .retain(|key, _| geometry.textures.contains_key(key));
         for (key, asset) in &geometry.textures {
-            if !self.textures.contains_key(key)
-                && let Ok(png) = STANDARD.decode(&asset.png)
+            if self.textures.contains_key(key) {
+                continue;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(tile) = &asset.tile {
+                let bind = self.bind_image(device, queue, tile.pixels, &tile.rgba);
+                self.textures.insert(key.clone(), bind);
+                continue;
+            }
+            if let Ok(png) = STANDARD.decode(&asset.png)
                 && let Ok((size, pixels)) = decode_surface_png(&png)
             {
                 let bind = self.bind_image(device, queue, size, &pixels);

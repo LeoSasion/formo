@@ -1,7 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! WGS84 in the scene's fixed UTM zone. Keep the original binary64 series
 //! until the caller subtracts the anchor and converts to local float32.
+#[cfg(not(feature = "python"))]
+mod math {
+    pub fn sin(x: f64) -> f64 {
+        x.sin()
+    }
+    pub fn cos(x: f64) -> f64 {
+        x.cos()
+    }
+    pub fn tan(x: f64) -> f64 {
+        x.tan()
+    }
+    pub fn scalar_pow(x: f64, y: f64) -> f64 {
+        x.powf(y)
+    }
+}
+#[cfg(feature = "python")]
 use crate::{cos, scalar_pow, sin, tan};
+#[cfg(not(feature = "python"))]
+use math::{cos, scalar_pow, sin, tan};
+#[cfg(feature = "python")]
 use pyo3::{exceptions::PyOverflowError, prelude::*, types::PyFloat};
 
 const A: f64 = 6378137.;
@@ -61,6 +80,7 @@ fn project_local(latr: f64, lonr: f64, central: f64) -> Result<(f64, f64), (f64,
 /// The public datum converts the angles to radians before subtraction.
 /// Delegate exceptional operations so the interpreter supplies its usual
 /// platform-specific error, including the errno for a finite power overflow.
+#[cfg(feature = "python")]
 #[pyfunction]
 pub(crate) fn utm_project(
     py: Python<'_>,
@@ -118,6 +138,7 @@ fn footpoint_factors(phi1: f64) -> [f64; 7] {
     ]
 }
 
+#[cfg(feature = "python")]
 #[pyfunction]
 pub(crate) fn utm_constants() -> [f64; 7] {
     let [divisor, p2, p4, p6, p8] = inverse_constants();
@@ -127,14 +148,45 @@ pub(crate) fn utm_constants() -> [f64; 7] {
 /// Numerically common part of the inverse projection. Keep the factors
 /// grouped exactly as in the original series. The datum combines them
 /// with easting and northing in the source coordinate type.
+#[cfg(feature = "python")]
 type Factors = (f64, f64, f64, f64, f64, f64, f64);
 
+#[cfg(feature = "python")]
 #[pyfunction]
 pub(crate) fn utm_factors(py: Python<'_>, phi1: f64) -> PyResult<Factors> {
     if phi1.is_infinite() {
         py.import("math")?.getattr("cos")?.call1((phi1,))?;
     }
     Ok(footpoint_factors(phi1).into())
+}
+
+fn meridian(zone: u8) -> f64 {
+    (zone as f64 * 6. - 183.).to_radians()
+}
+
+pub(crate) fn forward([lat, lon]: [f64; 2], zone: u8) -> Option<[f64; 2]> {
+    let central = meridian(zone);
+    if !(-80. ..=84.).contains(&lat)
+        || !(-180. ..=180.).contains(&lon)
+        || (lon - central.to_degrees()).abs() > 6.
+    {
+        return None;
+    }
+    let (e, n) = project_local(lat.to_radians(), lon.to_radians(), central).ok()?;
+    Some([e, if lat < 0. { n + 1e7 } else { n }])
+}
+
+pub(crate) fn inverse([east, north]: [f64; 2], zone: u8, northern: bool) -> Option<[f64; 2]> {
+    let [divisor, p2, p4, p6, p8] = inverse_constants();
+    let mu = (if northern { north } else { north - 1e7 }) / K0 / divisor;
+    let phi = mu + p2 * sin(2. * mu) + p4 * sin(4. * mu) + p6 * sin(6. * mu) + p8 * sin(8. * mu);
+    let [scale, slope, b4, b6, b3, b5, cosine] = footpoint_factors(phi);
+    let d = (east - FALSE_EASTING) / scale;
+    let lat = phi - slope * (d.powi(2) / 2. - b4 * d.powi(4) / 24. + b6 * d.powi(6) / 720.);
+    let lon = meridian(zone) + (d - b3 * d.powi(3) / 6. + b5 * d.powi(5) / 120.) / cosine;
+    let ll = [lat.to_degrees(), lon.to_degrees()];
+    let [e, n] = forward(ll, zone)?;
+    ((e - east).hypot(n - north) < 0.01).then_some(ll)
 }
 
 #[cfg(test)]

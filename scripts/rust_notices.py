@@ -131,6 +131,8 @@ def notice(cargo, name, checksum, directory, *, desktop=False):
             labels.extend(p for p in ("NOTICE", "AUTHORS", "LICENSE-LIBM-MIT", "src/spin/LICENSE") if p in names)
             if name == "hexf-parse-0.2.1" and spdx == "CC0-1.0":
                 return spdx, pkg["repository"], "CC0 1.0 Universal\nhttps://creativecommons.org/publicdomain/zero/1.0/legalcode.en"
+        if not desktop:
+            primary_names += ("LICENSE.md",)
         primary = next((f for f in primary_names if f in names), None)
         if primary:
             return spdx, pkg.get("repository", ""), "\n\n".join(

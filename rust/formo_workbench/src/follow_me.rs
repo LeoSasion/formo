@@ -11,6 +11,11 @@ use std::sync::mpsc;
 
 #[derive(Default, Deserialize)]
 struct Preview {
+    #[serde(skip)]
+    crossed_disks: bool,
+    #[serde(skip)]
+    off_station: bool,
+    attached: bool,
     path: Vec<[f32; 3]>,
     closed: bool,
     loops: Vec<Vec<[f32; 3]>>,
@@ -28,9 +33,29 @@ pub(super) struct FollowMe {
     wanted: Option<Value>,
     pending: Option<mpsc::Receiver<(Value, Result<Preview, String>)>>,
     dirty: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    native: Option<Result<Value, formo_api::Failure>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    revision: Option<String>,
 }
 
 impl FollowMe {
+    #[cfg(any(
+        test,
+        all(
+            not(target_arch = "wasm32"),
+            feature = "qa-benchmark",
+            feature = "standalone"
+        )
+    ))]
+    pub(super) fn preview_counts(&self) -> (usize, usize, bool) {
+        (
+            self.preview.path.len(),
+            self.preview.loops.len(),
+            self.preview.closed,
+        )
+    }
+
     fn request(&self, face: &str) -> Option<Value> {
         let (path, manual) = if !self.selected.is_empty() {
             (self.selected.as_slice(), false)
@@ -79,6 +104,77 @@ impl FollowMe {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn native_preview(
+    view: &crate::viewport::Viewport,
+    request: &Value,
+) -> Result<(Value, Preview), formo_api::Failure> {
+    use formo_core::model::display::FollowRoute;
+    let invalid = || {
+        formo_api::Failure::new(
+            "follow_path",
+            "Choose a visible profile and one connected path.",
+        )
+    };
+    let (face, id) = request["id"]
+        .as_str()
+        .and_then(|s| s.strip_prefix('f')?.split_once('/'))
+        .ok_or_else(invalid)?;
+    let face = face.parse::<usize>().map_err(|_| invalid())?;
+    let source = view.copy_source(id).ok_or_else(invalid)?;
+    let keys = request["path"].as_array().ok_or_else(invalid)?;
+    let first = keys.first().and_then(Value::as_str).ok_or_else(invalid)?;
+    let outline = first.starts_with('f');
+    let (_, owner) = first.split_once('/').ok_or_else(invalid)?;
+    let guide = view.copy_source(owner).ok_or_else(invalid)?;
+    let mut indices = Vec::new();
+    for key in keys {
+        let (index, other) = key
+            .as_str()
+            .and_then(|k| {
+                k.strip_prefix(if outline { 'f' } else { 'e' })?
+                    .split_once('/')
+            })
+            .ok_or_else(invalid)?;
+        if owner != other {
+            return Err(invalid());
+        }
+        indices.push(index.parse::<usize>().map_err(|_| invalid())?);
+    }
+    let route = if outline && indices.len() == 1 {
+        FollowRoute::Outline(indices[0])
+    } else if outline {
+        return Err(invalid());
+    } else if request["manual"] == true {
+        FollowRoute::Trace(&indices, request["toward_b"] == true)
+    } else {
+        FollowRoute::Selection(&indices)
+    };
+    let plan = source.follow_preview(face, &guide, route)?;
+    if (plan.crossed_disks || plan.off_station) && id != owner {
+        return Err(invalid());
+    }
+    let cmd = json!({"op":"follow_me","id":id,"face":face,"path":plan.path,"closed":plan.closed,"revolve":plan.revolve});
+    let world = source.local_box().0;
+    let preview = Preview {
+        path: plan
+            .path
+            .into_iter()
+            .map(|p| world.transform_point(p).map(|x| x as f32))
+            .collect(),
+        loops: plan
+            .loops
+            .into_iter()
+            .map(|ring| ring.into_iter().map(|p| p.map(|x| x as f32)).collect())
+            .collect(),
+        closed: plan.closed,
+        crossed_disks: plan.crossed_disks,
+        off_station: plan.off_station,
+        attached: plan.attached,
+    };
+    Ok((cmd, preview))
+}
+
 impl Workbench {
     pub(super) fn start_follow_me(&mut self) {
         self.set_tool(Tool::Select);
@@ -97,15 +193,51 @@ impl Workbench {
         {
             selected = self.selected.clone();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            selected.clear();
+            if let Some(parts) = self
+                .part_selection
+                .as_deref()
+                .filter(|p| p.matches(&self.selected))
+            {
+                for p in parts.parts() {
+                    selected.extend(p.edges.iter().map(|edge| format!("e{edge}/{}", p.id)));
+                }
+                if selected.is_empty()
+                    && parts.others.is_empty()
+                    && let [face] = parts.faces.as_slice()
+                {
+                    selected.push(format!("f{face}/{}", parts.id));
+                }
+            }
+        }
         self.follow_me = Some(FollowMe {
             selected,
+            #[cfg(not(target_arch = "wasm32"))]
+            revision: self.modeling.revision().map(str::to_owned),
             ..Default::default()
         });
     }
 
     pub(super) fn follow_me_hint(&self) -> Option<&'static str> {
         let state = self.follow_me.as_ref()?;
-        Some(if !state.selected.is_empty() {
+        Some(if state.preview.off_station {
+            self.t(
+                "Follow Me · Click to rotate the profile to the nearest path vertex and turn both halves. This rejoins the split chords.",
+                "路径跟随 · 单击将截面对齐到最近的路径顶点，旋转两个半圆并接回分割的路径边。",
+            )
+        } else if state.preview.attached {
+            self.t(
+                "Follow Me · Click to sweep this region along the path and keep its base.",
+                "路径跟随 · 单击沿路径扫出所选区域，保留底面。",
+            )
+        } else if state.preview.crossed_disks {
+            self.t(
+                "Follow Me · Click to turn both halves of the profile. The path disk keeps its diameter.",
+                "路径跟随 · 单击旋转截面的两个半圆，路径圆面保留直径分割线。",
+            )
+        } else if !state.selected.is_empty() {
             self.t(
                 "Follow Me · Click a profile to sweep along the selection.",
                 "路径跟随 · 单击截面，沿预选路径扫掠。",
@@ -130,9 +262,21 @@ impl Workbench {
         interactive: bool,
         active: bool,
     ) {
-        let Some(url) = self.session_url("follow-me-preview") else {
+        let native = self.is_native();
+        let url = (!native)
+            .then(|| self.session_url("follow-me-preview"))
+            .flatten();
+        if !native && url.is_none() {
             return;
-        };
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if native
+            && self.follow_me.as_ref().and_then(|s| s.revision.as_deref())
+                != self.modeling.revision()
+        {
+            self.follow_me = None;
+            return;
+        }
         let state = self.follow_me.as_mut().unwrap();
         let mut focus = state.profile.clone();
         let mut commit = None;
@@ -180,6 +324,11 @@ impl Workbench {
                         if let Some((id, toward_b)) = self.viewport.sweep_edge(p, face)
                             && state.edges.last() != Some(&id)
                             && state.edges.len() < 1024
+                            && (!native
+                                || state.edges.first().is_none_or(|first| {
+                                    first.split_once('/').map(|p| p.1)
+                                        == id.split_once('/').map(|p| p.1)
+                                }))
                         {
                             if state.edges.is_empty() {
                                 state.toward_b = toward_b;
@@ -214,10 +363,53 @@ impl Workbench {
                 }
                 if finish {
                     commit = state.wanted.clone();
+                    if commit.is_some() && press.is_some() && !release {
+                        self.viewport.consume_model_press();
+                    }
                 }
             }
             if release {
                 state.press = None;
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if native {
+            if state.dirty {
+                state.dirty = false;
+                state.preview = Preview::default();
+                state.native = state.wanted.as_ref().map(|request| {
+                    native_preview(&self.viewport, request).map(|(cmd, preview)| {
+                        state.preview = preview;
+                        cmd
+                    })
+                });
+            }
+            if commit.is_some() {
+                match state.native.take() {
+                    Some(Ok(cmd)) => commit = Some(cmd),
+                    Some(Err(error)) => {
+                        let hint = match error.code.as_str() {
+                            "section_finish" => "请让截面的两个半圆使用相同的正反面材质和图层。",
+                            "follow_profile" => "请选择独立、可见且没有受保护数据的单面截面。",
+                            "sphere_poles" => {
+                                "请使用偶数段的圆路径，并将截面圆的两个相对顶点放在旋转轴上。"
+                            }
+                            "revolve" => {
+                                "请用垂直于圆面的独立截面，沿圆的轴线放置。跨轴截面须对称，洞须避开轴线。"
+                            }
+                            "wire_capacity" => {
+                                "跟随后将超过 255 条独立曲线，请减少路径转角或截面弧线。"
+                            }
+                            "precision" => "扫掠后无法保证精度，请将局部原点移近截面。",
+                            "limit" => "路径或截面过于复杂，请减少转角或截面顶点。",
+                            _ => "请选择一条连续的可见路径，检查截面方向及转角处的净距。",
+                        };
+                        self.error = Some(self.t(&error.message, hint).to_owned());
+                        self.follow_me = None;
+                        return;
+                    }
+                    None => return,
+                }
             }
         }
         if let Some(args) = commit {
@@ -225,7 +417,9 @@ impl Workbench {
             self.edit(ui.ctx(), args);
             return;
         }
-        state.poll(ui, url, &mut self.error);
+        if let Some(url) = url {
+            state.poll(ui, url, &mut self.error);
+        }
         self.viewport.draw_follow_me(
             ui.painter(),
             focus.as_deref(),

@@ -37,7 +37,13 @@ impl Workbench {
         }
         let collection = if my_styles { "user" } else { "builtin" };
         let watermark_endpoint = my_styles
-            .then(|| self.session_url("watermark-image"))
+            .then(|| {
+                if self.is_native() {
+                    Some(String::new())
+                } else {
+                    self.session_url("watermark-image")
+                }
+            })
             .flatten();
         let chinese = self.chinese;
         let sources: Vec<_> = catalog

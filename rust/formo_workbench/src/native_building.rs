@@ -64,6 +64,7 @@ impl Workbench {
     pub(super) fn native_building(&mut self, ui: &mut Ui) {
         let cn = self.chinese;
         let t = |en: &'static str, zh: &'static str| if cn { zh } else { en };
+        let local = self.local_selection();
         let state = self.construction.get_or_insert_with(|| Inputs::new(cn));
         let mut submit = None;
         ui.scope(|ui| {
@@ -87,6 +88,11 @@ impl Workbench {
                         }
                     });
                     if state.page == 3 {
+                        if local {
+                            ui.weak(t("Select the whole object to edit building dimensions.",
+                                "请选中整个对象再修改构件尺寸或添加标注。"));
+                            return;
+                        }
                         let [id] = self.selected.as_slice() else {
                             ui.label(t("Select one element to edit.", "请先选择一个构件。"));
                             return;

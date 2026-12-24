@@ -13,7 +13,7 @@ pub(super) fn lost() -> Failure {
 pub(in crate::model::topology::pull) struct Attach {
     at: usize,
     ends: Vec<(usize, usize)>,
-    contact: Option<Contact>,
+    contacts: Vec<Contact>,
     pub(super) height: Height,
     level: f64,
 }
@@ -86,14 +86,17 @@ impl Attach {
                 .copied()
                 .zip(join.ledge.iter().copied())
                 .collect(),
-            contact: join.contact,
+            contacts: join.contacts.clone(),
             level: join.peer_level,
             height,
         }
     }
 
-    pub(in crate::model::topology::pull) fn splits_wall(&self) -> bool {
-        self.contact.is_some_and(|c| c.step.is_none()) && self.height == Height::Below
+    pub(in crate::model::topology::pull) fn split_count(&self) -> usize {
+        self.contacts
+            .iter()
+            .filter(|c| c.step.is_none() && self.height == Height::Below)
+            .count()
     }
 
     pub(in crate::model::topology::pull) fn install(
@@ -149,34 +152,36 @@ impl Attach {
             }
         }
         for j in joins {
-            let Some(contact) = j.contact.filter(|c| c.step.is_none()) else {
-                continue;
-            };
-            let at = [j.at, (j.at + 1) % n];
-            let previous = [j.ends[0].1, j.ends[1].1];
-            let next = [
-                joints[at[0]].tip.ok_or_else(lost)?,
-                joints[at[1]].tip.ok_or_else(lost)?,
-            ];
-            if j.splits_wall() {
-                let wall = contact.wall;
-                changes.extend(edit::divide_wall(mesh, attrs, wall, next)?);
-                if contact.flip {
-                    let upper = [wall, mesh.faces.len() - 1]
-                        .into_iter()
-                        .find(|&f| previous.iter().all(|v| mesh.faces[f][0].contains(v)))
-                        .ok_or_else(lost)?;
-                    mesh.faces[upper][0].reverse();
-                    if let Ok(i) = attrs.faces.binary_search_by_key(&upper, |f| f.face) {
-                        profile::flip_base_paint(&mut attrs.faces[i]);
+            for (i, contact) in j.contacts.iter().enumerate() {
+                if contact.step.is_some() {
+                    continue;
+                }
+                let at = [(j.at + i) % n, (j.at + i + 1) % n];
+                let previous = [j.ends[i].1, j.ends[i + 1].1];
+                let next = [
+                    joints[at[0]].tip.ok_or_else(lost)?,
+                    joints[at[1]].tip.ok_or_else(lost)?,
+                ];
+                if j.height == Height::Below {
+                    let wall = contact.wall;
+                    changes.extend(edit::divide_wall(mesh, attrs, wall, next)?);
+                    if contact.flip {
+                        let upper = [wall, mesh.faces.len() - 1]
+                            .into_iter()
+                            .find(|&f| previous.iter().all(|v| mesh.faces[f][0].contains(v)))
+                            .ok_or_else(lost)?;
+                        mesh.faces[upper][0].reverse();
+                        if let Ok(i) = attrs.faces.binary_search_by_key(&upper, |f| f.face) {
+                            profile::flip_base_paint(&mut attrs.faces[i]);
+                        }
                     }
                 }
+                joints[at[0]].side = if j.height == Height::Above {
+                    Side::Upper(previous)
+                } else {
+                    Side::Covered
+                };
             }
-            joints[j.at].side = if j.height == Height::Above {
-                Side::Upper(previous)
-            } else {
-                Side::Covered
-            };
         }
         Ok((joints, changes))
     }

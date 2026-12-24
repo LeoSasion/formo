@@ -20,8 +20,9 @@ sculta-core = { git = "https://github.com/wrong-nebula/sculta.git", rev = "bdf85
 meshbrep = "=0.4.0"
 indexmap = "2.15"
 base64 = "0.22"
+png = "0.18"
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 uuid = { version = "1", features = ["v4", "v5"] }
 pythonize = { version = "0.29", optional = true }

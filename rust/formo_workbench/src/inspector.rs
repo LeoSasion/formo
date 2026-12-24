@@ -13,7 +13,238 @@ const FIELD_EDGE: Color32 = Color32::from_rgb(184, 181, 175);
 const SEARCH_PAPER: Color32 = Color32::from_rgb(250, 249, 247);
 const SPLITTER: Color32 = Color32::from_rgb(212, 209, 203);
 
-struct GroupDrag(Vec<String>);
+#[derive(Default)]
+pub(super) struct LayerRows {
+    #[cfg(not(target_arch = "wasm32"))]
+    keyboard_row: Option<egui::Id>,
+    #[cfg(not(target_arch = "wasm32"))]
+    rename_click: Option<egui::Id>,
+    pub(super) names: std::collections::BTreeSet<String>,
+    focus: Option<String>,
+    anchor: Option<String>,
+}
+
+impl LayerRows {
+    pub(super) fn rename(&mut self, old: &str, new: &str) {
+        if self.names.remove(old) {
+            self.names.insert(new.to_owned());
+        }
+        for value in [&mut self.anchor, &mut self.focus] {
+            if value.as_deref() == Some(old) {
+                *value = Some(new.to_owned());
+            }
+        }
+    }
+
+    pub(super) fn retain(&mut self, layers: &[crate::api::Layer]) {
+        let valid: std::collections::HashSet<_> = layers.iter().map(|l| l.name.as_str()).collect();
+        self.names.retain(|n| valid.contains(n.as_str()));
+        if self.focus.as_ref().is_some_and(|n| !self.names.contains(n)) {
+            self.focus = self.names.first().cloned();
+        }
+        if self
+            .anchor
+            .as_ref()
+            .is_some_and(|n| !valid.contains(n.as_str()))
+        {
+            self.anchor = None;
+        }
+    }
+
+    fn single(&mut self, name: &str) {
+        self.names.clear();
+        self.names.insert(name.to_owned());
+        self.anchor = Some(name.to_owned());
+        self.focus = self.anchor.clone();
+    }
+
+    pub(super) fn pick(&mut self, name: &str, rows: &[&str], toggle: bool, range: bool) {
+        if range
+            && let Some(anchor) = self.anchor.as_deref()
+            && let Some(a) = rows.iter().position(|&s| s == anchor)
+            && let Some(b) = rows.iter().position(|&s| s == name)
+        {
+            if !toggle {
+                self.names.clear();
+            }
+            self.names
+                .extend(rows[a.min(b)..=a.max(b)].iter().map(|s| (*s).to_owned()));
+            self.focus = Some(name.to_owned());
+        } else if toggle {
+            self.anchor = Some(name.to_owned());
+            if self.names.remove(name) {
+                if self.focus.as_deref() == Some(name) {
+                    self.focus = self.names.first().cloned();
+                }
+            } else {
+                self.names.insert(name.to_owned());
+                self.focus = self.anchor.clone();
+            }
+        } else {
+            self.single(name);
+        }
+    }
+}
+
+// The document owns visibility and undo. Remember just the starting mask for
+// Exit Isolation. A different layer list or a manual visibility change ends it.
+#[derive(Default)]
+pub(super) struct LayerIsolation {
+    original: Vec<bool>,
+    pub(super) active: bool,
+    pub(super) pending: Option<Vec<bool>>,
+    states: std::collections::BTreeSet<u64>,
+}
+
+impl LayerIsolation {
+    pub(super) fn refresh(
+        &mut self,
+        before: &[crate::api::Layer],
+        after: &[crate::api::Layer],
+        previous: u64,
+        state: u64,
+        update: Update,
+        replaced: bool,
+    ) {
+        if self.original.is_empty() {
+            return;
+        }
+        if replaced
+            || matches!(update, Update::SceneShown)
+            || !before
+                .iter()
+                .map(|l| &l.name)
+                .eq(after.iter().map(|l| &l.name))
+        {
+            *self = Self::default();
+            return;
+        }
+        let current: Vec<_> = after.iter().map(|l| l.visible).collect();
+        let requested = self.pending.take();
+        if before.iter().map(|l| l.visible).eq(current.iter().copied()) {
+            return;
+        }
+        // Only recognize history states actually visited during isolation.
+        // A matching pattern of hidden layers alone does not prove provenance.
+        if self.active {
+            self.states.insert(previous);
+        }
+        if requested.as_ref() == Some(&current) {
+            self.active = current != self.original;
+            if self.active {
+                self.states.insert(state);
+            }
+        } else if matches!(update, Update::OutlinerHistory) {
+            self.active = self.states.contains(&state);
+        } else {
+            *self = Self::default();
+        }
+        while self.states.len() > 512 {
+            self.states.pop_first();
+        }
+    }
+}
+
+impl Workbench {
+    pub(super) fn isolate_layer_rows(&mut self, ctx: &Context, target: Option<&str>) {
+        if !self.is_native() || self.busy || !self.edit_path.is_empty() {
+            return;
+        }
+        let next: Vec<bool> = if let Some(name) = target {
+            let multi = self.layer_rows.names.contains(name);
+            let keep = |n: &str| {
+                if multi {
+                    self.layer_rows.names.contains(n)
+                } else {
+                    n == name
+                }
+            };
+            if !self
+                .layers
+                .iter()
+                .any(|l| l.name != formo_api::DEFAULT_LAYER && keep(&l.name))
+            {
+                return;
+            }
+            self.layers
+                .iter()
+                .map(|l| l.name == formo_api::DEFAULT_LAYER || keep(&l.name))
+                .collect()
+        } else if self.layer_isolation.active {
+            self.layer_isolation.original.clone()
+        } else {
+            return;
+        };
+        self.switch_layers(ctx, LayerSwitch::Isolate(next));
+    }
+
+    fn switch_layers(&mut self, ctx: &Context, switch: LayerSwitch) {
+        #[cfg(target_arch = "wasm32")]
+        let _ = ctx;
+        if self.busy || !self.is_native() || !self.edit_path.is_empty() {
+            return;
+        }
+        let mut request = formo_api::Request::new(formo_api::Action::Apply);
+        for (index, l) in self.layers.iter().enumerate() {
+            let (visible, locked) = match &switch {
+                LayerSwitch::Isolate(next) => (Some(next[index]), None),
+                LayerSwitch::Visible(on) => (Some(*on), None),
+                LayerSwitch::Locked(on) => (None, Some(*on)),
+            };
+            if visible.is_some_and(|on| on != l.visible) || locked.is_some_and(|on| on != l.locked)
+            {
+                request.steps.push(formo_api::Step::SetLayerState {
+                    name: l.name.clone(),
+                    visible,
+                    locked,
+                });
+            }
+        }
+        if request.steps.is_empty() {
+            return;
+        }
+        if request.steps.len() > formo_api::MAX_STEPS {
+            self.error = Some(
+                self.t(
+                    "At most 256 layers can change at once.",
+                    "一次最多变更 256 个图层。",
+                )
+                .into(),
+            );
+            return;
+        }
+        if let LayerSwitch::Isolate(next) = switch {
+            if !self.layer_isolation.active {
+                self.layer_isolation = LayerIsolation {
+                    original: self.layers.iter().map(|l| l.visible).collect(),
+                    ..Default::default()
+                };
+            }
+            self.layer_isolation.pending = Some(next);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.submit_native(
+            ctx,
+            request,
+            Update::Edited {
+                select_result: false,
+                line: false,
+            },
+        );
+    }
+}
+
+enum LayerSwitch {
+    Isolate(Vec<bool>),
+    Visible(bool),
+    Locked(bool),
+}
+
+struct GroupDrag {
+    ids: Vec<String>,
+    session: Option<String>,
+    revision: Option<String>,
+}
 
 fn compact_outliner(ui: &Ui) -> bool {
     ui.available_width() < 340.0
@@ -369,7 +600,9 @@ impl Workbench {
             self.menu_item(ui, Action::Delete);
             self.menu_item(ui, Action::MaterialLibrary);
         }
-        if self.panel == Panel::Scenes && ui.button(self.t("Scene Animation", "场景动画")).clicked()
+        if (!self.is_native() || self.edit_path.is_empty())
+            && self.panel == Panel::Scenes
+            && ui.button(self.t("Scene Animation", "场景动画")).clicked()
         {
             self.toggle_animation_panel();
             ui.close();
@@ -431,17 +664,175 @@ impl Workbench {
         ui.add_space(9.0);
     }
 
+    pub(super) fn edit_layer_rows(&mut self, ctx: &Context, command: serde_json::Value) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native()
+            && let Some(name) = command["layer"].as_str()
+            && self.layer_rows.names.contains(name)
+            && self.layer_rows.names.len() > 1
+        {
+            let mut request = formo_api::Request::new(formo_api::Action::Apply);
+            // Only row actions opt into this path. Active layer, object reassignment
+            // and resource editors retain their own explicit target.
+            if self.layer_rows.names.len() > formo_api::MAX_STEPS {
+                self.error = Some(
+                    self.t("Select at most 256 layers.", "一次最多选择 256 个图层。")
+                        .into(),
+                );
+                return;
+            }
+            for layer in self
+                .layers
+                .iter()
+                .filter(|l| self.layer_rows.names.contains(&l.name))
+            {
+                let mut item = command.clone();
+                item["layer"] = json!(layer.name);
+                if item["op"] == "layer_opacity"
+                    && let Some([r, g, b, _]) = layer.rgba
+                {
+                    item["fallback_rgb"] = json!([r, g, b]);
+                }
+                match crate::native::command(&item, &self.objects) {
+                    Ok(one) => request.steps.extend(one.steps),
+                    Err(error) => {
+                        self.error = Some(error);
+                        return;
+                    }
+                }
+            }
+            self.submit_native(
+                ctx,
+                request,
+                Update::Edited {
+                    select_result: false,
+                    line: false,
+                },
+            );
+            return;
+        }
+        self.edit(ctx, command);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn layer_row_key(&mut self, ctx: &Context) -> bool {
+        let Some(row) = self.layer_rows.keyboard_row else {
+            return false;
+        };
+        if self.panel != Panel::Layers
+            || !self.is_native()
+            || !self.inspector_visible(ctx)
+            || self.tool != Tool::Select
+            || !self.edit_path.is_empty()
+            || !ctx.input(|i| i.focused)
+            || !ctx.memory(|m| m.has_focus(row))
+        {
+            self.layer_rows.keyboard_row = None;
+            return false;
+        }
+        if self.layer_rows.names.len() != 1
+            || !ctx.input_mut(|i| {
+                i.modifiers.is_none() && i.consume_key(egui::Modifiers::NONE, egui::Key::F2)
+            })
+        {
+            return false;
+        }
+        if let Some(layer) = self.layers.iter().find(|l| {
+            self.layer_rows.names.contains(&l.name)
+                && l.name != formo_api::DEFAULT_LAYER
+                && l.visible
+                && !l.locked
+        }) {
+            self.rename_layer_dialog(layer.name.clone());
+        }
+        true
+    }
+
+    fn rename_layer_dialog(&mut self, name: String) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.layer_rows.rename_click = None;
+        }
+        self.name_dialog(NameTarget::Layer(name.clone()), name);
+    }
+
     fn layers_panel(&mut self, ui: &mut Ui) {
         self.panel_heading(ui, self.t("Layers", "图层"));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
             let hint = self.t("Filter layers…", "筛选图层…");
-            ui.add_sized(
-                [ui.available_width() - 41.0, 29.0],
-                egui::TextEdit::singleline(&mut self.layer_search)
-                    .hint_text(hint)
-                    .background_color(SEARCH_PAPER),
-            );
+            let native = self.is_native() && self.edit_path.is_empty();
+            let controls = if native { 158.0 } else { 41.0 };
+            if ui
+                .add_sized(
+                    [(ui.available_width() - controls).max(42.), 29.0],
+                    egui::TextEdit::singleline(&mut self.layer_search)
+                        .hint_text(hint)
+                        .background_color(SEARCH_PAPER),
+                )
+                .changed()
+            {
+                self.layer_rows = Default::default();
+            }
+            if native {
+                let all_visible = self.layers.iter().all(|l| l.visible);
+                let all_locked = self.layers.iter().all(|l| l.locked);
+                let enabled = !self.busy && !self.layers.is_empty();
+                let eye = self.icon_button(
+                    ui,
+                    if all_visible {
+                        "tree-eye"
+                    } else {
+                        "tree-inherited_eye_off"
+                    },
+                    if all_visible {
+                        self.t(
+                            "Hide all layers, including filtered rows",
+                            "隐藏所有图层，含筛选外的行",
+                        )
+                    } else {
+                        self.t(
+                            "Show all layers, including filtered rows",
+                            "显示所有图层，含筛选外的行",
+                        )
+                    },
+                    enabled,
+                );
+                let lock = self.icon_button(
+                    ui,
+                    if all_locked {
+                        "tree-lock"
+                    } else {
+                        "tree-lock_open"
+                    },
+                    if all_locked {
+                        self.t(
+                            "Unlock all layers, including filtered rows",
+                            "解锁所有图层，含筛选外的行",
+                        )
+                    } else {
+                        self.t(
+                            "Lock all layers, including filtered rows",
+                            "锁定所有图层，含筛选外的行",
+                        )
+                    },
+                    enabled,
+                );
+                #[cfg(feature = "qa-benchmark")]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::new("qa-layer-all-eye"), eye.rect.center());
+                    d.insert_temp(egui::Id::new("qa-layer-all-lock"), lock.rect.center());
+                });
+                if eye.clicked() {
+                    self.switch_layers(ui.ctx(), LayerSwitch::Visible(!all_visible));
+                } else if lock.clicked() {
+                    self.switch_layers(ui.ctx(), LayerSwitch::Locked(!all_locked));
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if native {
+                self.layer_order_menu(ui);
+            }
             let action = Action::NewLayer;
             if self
                 .icon_button(
@@ -457,27 +848,62 @@ impl Workbench {
         });
         ui.add_space(7.0);
         let search = self.layer_search.trim().to_lowercase();
-        for layer in self
-            .layers
-            .clone()
-            .into_iter()
-            .filter(|ly| ly.name.to_lowercase().contains(&search))
-        {
+        let visible_rows: Vec<_> = self.layer_order.indices(&self.layers)
+            .iter()
+            .map(|&i| &self.layers[i])
+            .filter(|ly| search.is_empty() || ly.name.to_lowercase().contains(&search))
+            .cloned()
+            .collect();
+        let names: Vec<_> = visible_rows.iter().map(|l| l.name.as_str()).collect();
+        for layer in &visible_rows {
             ui.push_id(&layer.name, |ui| {
                 let current = self.active_layer == layer.name;
-                let selected = self
-                    .layer_focus
-                    .as_ref()
-                    .map_or(current, |name| *name == layer.name);
-                let (row, rect) = panel_row(ui, &layer.name, selected, 84.0);
-                let icon = Rect::from_center_size(
-                    rect.left_center() + Vec2::new(15.0, 0.0),
-                    Vec2::splat(17.0),
+                let selected = self.layer_rows.names.contains(&layer.name)
+                    || (self.layer_rows.anchor.is_none() && current);
+                let native = self.is_native();
+                let (row, rect) = panel_row(ui, &layer.name, selected, native);
+                let pencil = Rect::from_center_size(
+                    rect.left_center() + Vec2::new(14., 0.),
+                    Vec2::new(28., 30.),
                 );
-                if let Some(image) = self.icons.image("tree_cube", 17.0) {
-                    image.paint_at(ui, icon);
+                let can_set_current = !self.busy
+                    && (!native || self.edit_path.is_empty() && layer.visible && !layer.locked);
+                #[cfg(feature = "qa-benchmark")]
+                ui.ctx().data_mut(|d| {
+                    for (control, pos) in [
+                        ("row", row.rect.center()),
+                        ("pencil", pencil.center()),
+                        ("eye", row_control(rect, 2).center()),
+                        ("lock", row_control(rect, 1).center()),
+                    ] {
+                        d.insert_temp(
+                            egui::Id::new(format!("qa-layer-{control}-{}", layer.name)),
+                            pos,
+                        );
+                    }
+                });
+                if native {
+                    let button = self.row_icon(
+                        ui,
+                        pencil,
+                        if current { "layer_active" } else { "layer_inactive" },
+                        if current {
+                            self.t("Current drawing layer", "当前绘制图层")
+                        } else if can_set_current {
+                            self.t("Draw on this layer", "在此图层绘制")
+                        } else {
+                            self.t("Choose a visible, unlocked layer outside group editing.",
+                                "请在组外选择可见且未锁定的图层。")
+                        },
+                        can_set_current,
+                    );
+                    if button.clicked() && !current {
+                        self.edit(ui.ctx(), json!({"op":"layer_active", "layer":layer.name}));
+                    }
+                } else if let Some(image) = self.icons.image("tree_cube", 17.0) {
+                    image.paint_at(ui, Rect::from_center_size(pencil.center(), Vec2::splat(17.0)));
                 }
-                row_text(ui, row.rect, &layer.name, 28.0, INK);
+                row_text(ui, row.rect, &layer.name, if native { 8. } else { 28. }, INK);
                 if !selected {
                     ui.painter().hline(
                         (rect.left() + 28.0)..=rect.right(),
@@ -504,8 +930,10 @@ impl Workbench {
                     )
                     .clicked()
                 {
-                    self.layer_focus = Some(layer.name.clone());
-                    self.edit(
+                    if !selected {
+                        self.layer_rows.single(&layer.name);
+                    }
+                    self.edit_layer_rows(
                         ui.ctx(),
                         json!({"op":"layer_visible", "layer":layer.name, "visible":!layer.visible}),
                     );
@@ -529,8 +957,10 @@ impl Workbench {
                     )
                     .clicked()
                 {
-                    self.layer_focus = Some(layer.name.clone());
-                    self.edit(
+                    if !selected {
+                        self.layer_rows.single(&layer.name);
+                    }
+                    self.edit_layer_rows(
                         ui.ctx(),
                         json!({"op":"layer_lock", "layer":layer.name, "locked":!layer.locked}),
                     );
@@ -542,43 +972,122 @@ impl Workbench {
                     self.t("Layer Actions", "图层操作"),
                     !self.busy,
                 );
+                let rename_enabled = layer.name != formo_api::DEFAULT_LAYER
+                    && !self.busy
+                    && (!self.is_native()
+                        || (layer.visible && !layer.locked && self.edit_path.is_empty()));
                 if row.clicked() {
-                    self.layer_focus = Some(layer.name.clone());
+                    let mods = ui.input(|i| i.modifiers);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        // egui counts rapid clicks across an Esc-cancelled dialog as triples.
+                        // Consume pairs on the same row, excluding modified selection clicks.
+                        let previous = self.layer_rows.rename_click.take();
+                        if native && rename_enabled && mods.is_none() {
+                            if previous == Some(row.id)
+                                && (row.double_clicked() || row.triple_clicked())
+                            {
+                                self.rename_layer_dialog(layer.name.clone());
+                            } else {
+                                self.layer_rows.rename_click = Some(row.id);
+                            }
+                        }
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if native && mods.is_none() {
+                        row.request_focus();
+                        self.layer_rows.keyboard_row = Some(row.id);
+                    }
+                    if native
+                        && self.layer_rows.anchor.is_none()
+                        && (mods.command || mods.ctrl || mods.shift)
+                        && names.contains(&self.active_layer.as_str())
+                    {
+                        self.layer_rows.single(&self.active_layer);
+                    }
+                    self.layer_rows.pick(
+                        &layer.name,
+                        &names,
+                        native && (mods.command || mods.ctrl),
+                        native && mods.shift,
+                    );
                 }
                 let mut menu = |ui: &mut Ui| {
+                    if self.is_native() && self.edit_path.is_empty() {
+                        let multi = selected && self.layer_rows.names.len() > 1;
+                        let can_isolate = multi || layer.name != formo_api::DEFAULT_LAYER;
+                        let isolate = ui.add_enabled(
+                            can_isolate && !self.busy,
+                            egui::Button::new(if multi {
+                                self.t("Isolate Selected Layers", "隔离所选图层")
+                            } else {
+                                self.t("Isolate Layer", "隔离图层")
+                            }),
+                        );
+                        #[cfg(feature = "qa-benchmark")]
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::new("qa-layer-isolate"), isolate.rect.center())
+                        });
+                        if isolate.clicked() {
+                            if !selected {
+                                self.layer_rows.single(&layer.name);
+                            }
+                            self.isolate_layer_rows(ui.ctx(), Some(&layer.name));
+                            ui.close();
+                        }
+                        if self.layer_isolation.active {
+                            let exit = ui.add_enabled(
+                                !self.busy,
+                                egui::Button::new(self.t("Exit Layer Isolation", "退出图层隔离")),
+                            );
+                            #[cfg(feature = "qa-benchmark")]
+                            ui.ctx().data_mut(|d| {
+                                d.insert_temp(egui::Id::new("qa-layer-restore"), exit.rect.center())
+                            });
+                            if exit.clicked() {
+                                self.isolate_layer_rows(ui.ctx(), None);
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                    }
                     if ui
                         .add_enabled(
-                            !current,
+                            can_set_current && !current,
                             egui::Button::new(self.t("Set Current Layer", "设为当前图层")),
                         )
                         .clicked()
                     {
-                        self.layer_focus = Some(layer.name.clone());
+                        self.layer_rows.single(&layer.name);
                         self.edit(ui.ctx(), json!({"op":"layer_active", "layer":layer.name}));
                         ui.close();
                     }
-                    if ui
-                        .add_enabled(
-                            !self.selected.is_empty(),
-                            egui::Button::new(self.t("Move Selection Here", "将选区移入此图层")),
-                        )
-                        .clicked()
-                    {
-                        self.layer_focus = Some(layer.name.clone());
+                    let assign = ui.add_enabled(
+                        self.enabled(Action::AssignLayer, ui.ctx()) && layer.visible && !layer.locked,
+                        egui::Button::new(self.t("Move Selection Here", "将选区移入此图层")),
+                    );
+                    #[cfg(feature = "qa-benchmark")]
+                    if assign.enabled() {
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-assign-here"), assign.rect.center()));
+                    }
+                    if assign.clicked() {
+                        self.layer_rows.single(&layer.name);
                         self.edit(
                             ui.ctx(),
                             json!({"op":"object_layer", "ids":self.selected, "layer":layer.name}),
                         );
                         ui.close();
                     }
-                    if ui
-                        .add_enabled(
-                            layer.name != "Layer 0",
-                            egui::Button::new(self.t("Rename…", "重命名…")),
-                        )
-                        .clicked()
-                    {
-                        self.name_dialog(NameTarget::Layer(layer.name.clone()), layer.name.clone());
+                    let rename = ui.add_enabled(
+                        rename_enabled,
+                        egui::Button::new(self.t("Rename…", "重命名…")),
+                    );
+                    #[cfg(feature = "qa-benchmark")]
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::new("qa-layer-rename"), rename.rect.center())
+                    });
+                    if rename.clicked() {
+                        self.rename_layer_dialog(layer.name.clone());
                         ui.close();
                     }
                 };
@@ -598,7 +1107,10 @@ impl Workbench {
     }
 
     fn layer_properties(&mut self, ui: &mut Ui) {
-        let name = self.layer_focus.as_ref().unwrap_or(&self.active_layer);
+        if self.layer_rows.focus.is_none() && self.layer_rows.anchor.is_some() {
+            return;
+        }
+        let name = self.layer_rows.focus.as_ref().unwrap_or(&self.active_layer);
         let Some(layer) = self
             .layers
             .iter()
@@ -610,54 +1122,76 @@ impl Workbench {
         let Some([r, g, b, a]) = layer.rgba else {
             return;
         };
+        let count = self.layer_rows.names.len();
+        let summary = (count > 1).then(|| {
+            if self.chinese {
+                format!("已选 {count} 层")
+            } else {
+                format!("{count} selected")
+            }
+        });
         if !section_heading(
             ui,
             Section::Layer,
             self.t("Layer properties", "图层属性"),
-            None,
+            summary.as_deref(),
         )
         .0
         {
             return;
         }
+        let native = self.is_native();
         let before = ((u16::from(a) * 100 + 127) / 255) as u8;
         let mut opacity = before;
         let mut rgb = [r, g, b];
         let mut change = false;
         let mut automatic = false;
         field_row(ui, self.t("Color", "颜色"), |ui| {
-            ui.add_enabled_ui(!self.busy, |ui| {
-                change = chrome::color_edit(
-                    ui,
-                    &mut rgb,
-                    Some(&mut opacity),
-                    self.t("Layer color", "图层颜色"),
-                    self.chinese,
-                )
-                .changed();
-                if layer.custom_color {
-                    automatic = ui.small_button(self.t("Auto", "自动")).clicked();
-                }
-            });
+            ui.add_enabled_ui(
+                !self.busy && (!native || layer.visible && !layer.locked),
+                |ui| {
+                    change = chrome::color_edit(
+                        ui,
+                        &mut rgb,
+                        Some(&mut opacity),
+                        self.t("Layer color", "图层颜色"),
+                        self.chinese,
+                    )
+                    .changed();
+                    if layer.custom_color {
+                        automatic = ui.small_button(self.t("Auto", "自动")).clicked();
+                    }
+                },
+            );
         });
-        field(
-            ui,
-            self.t("Opacity", "不透明度"),
-            &format!("{opacity}%"),
-            None,
-            false,
-        );
+        if !native {
+            field(
+                ui,
+                self.t("Opacity", "不透明度"),
+                &format!("{opacity}%"),
+                None,
+                false,
+            );
+        }
         if automatic {
-            self.edit(
+            self.edit_layer_rows(
                 ui.ctx(),
                 json!({"op":"layer_color", "layer":layer.name, "rgba":null}),
             );
         } else if change && (rgb != [r, g, b] || opacity != before || !layer.custom_color) {
-            self.edit(
-                ui.ctx(),
-                json!({"op":"layer_color", "layer":layer.name,
-                "rgba":[rgb[0],rgb[1],rgb[2],(u16::from(opacity)*255+50)/100]}),
-            );
+            let alpha = if opacity == before {
+                u16::from(a)
+            } else {
+                (u16::from(opacity) * 255 + 50) / 100
+            };
+            let command = if native && opacity == before {
+                json!({"op":"layer_rgb","layer":layer.name,"rgb":rgb})
+            } else if native && rgb == [r, g, b] {
+                json!({"op":"layer_opacity","layer":layer.name,"alpha":alpha,"fallback_rgb":rgb})
+            } else {
+                json!({"op":"layer_color","layer":layer.name,"rgba":[rgb[0],rgb[1],rgb[2],alpha]})
+            };
+            self.edit_layer_rows(ui.ctx(), command);
         }
         self.layer_drafting(ui, &layer);
     }
@@ -665,6 +1199,135 @@ impl Workbench {
     fn display_panel(&mut self, ui: &mut Ui) {
         self.panel_heading(ui, self.t("Display", "显示"));
         self.appearance_panel(ui);
+    }
+
+    fn outliner_layer_heading(
+        &mut self,
+        ui: &mut Ui,
+        head: &super::outliner_order::Heading,
+        layer: Option<(bool, bool)>,
+        filtering: bool,
+        row_height: f32,
+        text_size: f32,
+    ) {
+        let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), row_height));
+        let controls = rect.with_max_x(rect.right() - 7.);
+        let title = rect.with_max_x(rect.right() - 63.);
+        let response = ui.interact(
+            title,
+            ui.id().with("title"),
+            if filtering {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
+        );
+        let label = format!("{} · {}", head.name, head.count);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::CollapsingHeader,
+                !filtering,
+                !head.folded,
+                &label,
+            )
+        });
+        chrome::paint_control(ui, &response, rect, false);
+        chevron(
+            ui.painter(),
+            rect.left_center() + Vec2::new(9., 0.),
+            !head.folded,
+        );
+        row_label(ui, title, &label, 23., chrome::medium(text_size), MUTED);
+        let eye = row_control(controls, 0);
+        let lock = row_control(controls, 1);
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        if ui.is_rect_visible(rect) {
+            ui.ctx().data_mut(|d| {
+                for (prefix, area) in [("", title), ("eye-", eye), ("lock-", lock)] {
+                    d.insert_temp(
+                        egui::Id::new(format!("qa-tree-layer-{prefix}{}", head.name)),
+                        area.center(),
+                    );
+                }
+            });
+        }
+        let editable = !self.busy && self.edit_path.is_empty();
+        if response.clicked() {
+            let double = self.tree_order.heading_click.take() == Some(response.id)
+                && (response.double_clicked() || response.triple_clicked());
+            if double && editable && layer == Some((true, false)) {
+                self.tree_order.folded.remove(&head.name);
+                self.begin_selection_change();
+                self.selected.clear();
+                self.hidden_selection.clear();
+                for row in self
+                    .objects
+                    .iter()
+                    .filter(|o| o.kind == "group" && o.layer == head.name && !o.locked)
+                {
+                    if row.hidden {
+                        self.hidden_selection.push(row.id.clone());
+                    } else if row.editable {
+                        self.selected.push(row.id.clone());
+                    }
+                }
+                self.group_click = None;
+            } else {
+                self.tree_order.heading_click = Some(response.id);
+                if head.folded {
+                    self.tree_order.folded.remove(&head.name);
+                } else {
+                    self.tree_order.folded.insert(head.name.clone());
+                }
+            }
+        }
+        let Some((visible, locked)) = layer else {
+            return;
+        };
+        let label = if visible {
+            self.t("Hide Layer", "隐藏图层")
+        } else {
+            self.t("Show Layer", "显示图层")
+        };
+        let icon = if visible {
+            "tree-eye"
+        } else {
+            "tree-inherited_eye_off"
+        };
+        // An outliner heading names one layer. Do not inherit a multi-row
+        // selection left behind in the Layers panel.
+        if self.row_icon(ui, eye, icon, label, editable).clicked() {
+            self.edit(
+                ui.ctx(),
+                json!({"op":"layer_visible","layer":head.name,"visible":!visible}),
+            );
+        }
+        let label = if locked {
+            self.t("Unlock Layer", "解锁图层")
+        } else {
+            self.t("Lock Layer", "锁定图层")
+        };
+        let icon = if locked {
+            "tree-lock"
+        } else {
+            "tree-lock_open"
+        };
+        if self.row_icon(ui, lock, icon, label, editable).clicked() {
+            self.edit(
+                ui.ctx(),
+                json!({"op":"layer_lock","layer":head.name,"locked":!locked}),
+            );
+        }
+    }
+
+    pub(super) fn can_unlock_row(&self, id: &str) -> bool {
+        if self.edit_path.is_empty() {
+            return true;
+        }
+        self.edit_instances.is_none() && self.objects.iter().any(|o| {
+            o.id == id && o.locked && !o.hidden
+                && self.layers.iter().any(|l| l.name == o.layer && l.visible && !l.locked)
+        })
     }
 
     fn outliner(&mut self, ui: &mut Ui) {
@@ -704,7 +1367,17 @@ impl Workbench {
             chrome::medium(if compact { 18.0 } else { 20.0 }),
             INK,
         );
-        let selected = self.selected.len() + self.hidden_selection.len();
+        let selected = self.selected.len()
+            + self.hidden_selection.len()
+            + self.selected_guides.len()
+            + self.annotations.selected_labels.len()
+            + self.annotations.selected_dimensions.len();
+        let title = if self.is_native() {
+            self.outliner_order_menu(ui, title);
+            title.with_max_x(title.right() - 34.)
+        } else {
+            title
+        };
         if selected > 0 {
             ui.painter().text(
                 title.right_center(),
@@ -720,8 +1393,14 @@ impl Workbench {
         }
 
         let hint = self.t("Search objects…", "搜索对象…");
-        let search_response = ui
-            .scope(|ui| {
+        let search_response = ui.horizontal(|ui| {
+            let filter_width = if self.chinese { 82. } else { 124. };
+            let width = if self.is_native() {
+                (width - filter_width - ui.spacing().item_spacing.x).max(1.)
+            } else {
+                width
+            };
+            let response = ui.scope(|ui| {
                 let widgets = &mut ui.visuals_mut().widgets;
                 for style in [
                     &mut widgets.inactive,
@@ -748,6 +1427,17 @@ impl Workbench {
                 )
             })
             .inner;
+            if self.is_native() {
+                ui.spacing_mut().interact_size.y = 32.;
+                self.outliner_filter_menu(ui, filter_width);
+                response.on_hover_text(self.t(
+                    "Search by name, layer or type. * matches any text and ? matches one character.",
+                    "按名称、图层或类型搜索。* 匹配任意文字，? 匹配一个字符。",
+                ))
+            } else {
+                response
+            }
+        }).inner;
         if std::mem::take(&mut self.focus_outliner) {
             search_response.request_focus();
             search_response.scroll_to_me(Some(Align::TOP));
@@ -767,6 +1457,8 @@ impl Workbench {
         ui.add_space(if compact { 4.0 } else { 5.0 });
         let (_, root_rect) = ui.allocate_space(egui::vec2(width, row_height));
         let root = ui.interact(root_rect, ui.id().with("document_root"), Sense::click());
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-tree-root"), root.rect.center()));
         if root.clicked() {
             expanded = !expanded;
             ui.data_mut(|data| data.insert_temp(root_state, expanded));
@@ -814,7 +1506,7 @@ impl Workbench {
             INK,
         );
         root.on_hover_text(&self.document_name);
-        if !expanded && self.search.trim().is_empty() {
+        if !expanded && !self.outliner_filter.active(self.search.trim()) {
             return;
         }
         let search = self.search.trim().to_lowercase();
@@ -825,6 +1517,9 @@ impl Workbench {
             .show(ui, |ui| {
                 let mut matched = false;
                 let mut rows = Vec::new();
+                let mut headings = std::collections::HashMap::new();
+                let matches = (self.is_native() && self.outliner_filter.active(&search))
+                    .then(|| self.matching_groups(&search));
                 if !self.outliner_groups.is_empty() {
                     let context_groups: std::collections::HashMap<_, _> = self
                         .objects
@@ -832,7 +1527,9 @@ impl Workbench {
                         .filter(|object| object.kind == "group")
                         .map(|object| (object.id.as_str(), object.editable))
                         .collect();
-                    rows.extend(self.outliner_groups.iter().map(|group| {
+                    self.tree_order.prepare(&self.outliner_groups, &self.layers, &mut self.layer_order);
+                    let groups = self.tree_order.rows(&self.outliner_groups, matches.as_ref(), &mut headings);
+                    rows.extend(groups.map(|group| {
                         let in_context = context_groups.get(group.id.as_str());
                         (
                             group.id.clone(),
@@ -843,6 +1540,7 @@ impl Workbench {
                             in_context.copied().unwrap_or(false),
                             true,
                             in_context.is_some(),
+                            group.material.clone(),
                         )
                     }));
                 }
@@ -860,33 +1558,129 @@ impl Workbench {
                                 object.editable,
                                 object.kind == "group",
                                 true,
+                                object.material.clone(),
                             )
                         }),
                 );
-                for (id, name, depth, hidden, locked, editable, group, in_context) in rows {
-                    if !search.is_empty() && !name.to_lowercase().contains(&search) {
-                        continue;
-                    }
+                if let Some(found) = &matches {
+                    rows.retain(|(id, ..)| found.hits.contains(id) || found.parents.contains(id));
+                } else if !search.is_empty() {
+                    rows.retain(|(_, name, ..)| name.to_lowercase().contains(&search));
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some((egui::Key::Tab, out)) = self.outliner_step {
+                    self.outliner_step = None;
+                    // Never skip a locked sibling to reach a different group.
+                    let visible: Vec<_> = rows.iter()
+                        .filter(|(id, _, _, _, _, _, group, inside, _)| *group && *inside
+                            && !headings.get(id).is_some_and(|head| head.folded))
+                        .map(|row| row.0.as_str()).collect();
+                    self.indent_tree_rows(ui.ctx(), &visible, out);
+                }
+                // Keep the visual order. Only a navigation gesture needs a
+                // separate list of eligible siblings in this editing scope.
+                #[cfg(not(target_arch = "wasm32"))]
+                let siblings: Vec<_> = if self.is_native()
+                    && (self.outliner_step.is_some()
+                        || ui.input(|i| i.modifiers == egui::Modifiers::SHIFT && i.pointer.any_released()))
+                {
+                    rows.iter()
+                        .filter(|(id, _, _, hidden, locked, editable, _, inside, _)| {
+                            *inside && !*locked && (*editable || *hidden)
+                                && !headings.get(id).is_some_and(|head| head.folded)
+                                && matches.as_ref().is_none_or(|found| found.hits.contains(id))
+                        })
+                        .map(|(id, _, _, hidden, ..)| (id.clone(), *hidden))
+                        .collect()
+                } else {
+                    vec![]
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let next = self.navigate_outliner(&siblings, (ui.clip_rect().height() / row_height).max(1.) as usize);
+                let local_hide = (self.is_native() && self.local_selection())
+                    .then(|| self.enabled(Action::Hide, ui.ctx()));
+                let mut heading_layers = std::collections::HashMap::new();
+                if !headings.is_empty() {
+                    heading_layers.extend(self.layers.iter().map(|l| (l.name.clone(), (l.visible, l.locked))));
+                }
+                let native_locks = self.is_native() && self.edit_instances.is_none();
+                let root_controls = native_locks && self.edit_path.is_empty();
+                let allow_drag = !self.is_native() || self.can_start_tree_drag();
+                let visible_count = self.isolation_count();
+                // Hiding a previously selected sibling puts it in hidden_selection.
+                // This blocks a new isolation, but must not block restoring that sibling.
+                let exit_count = self.can_exit_isolation().then(|| {
+                    visible_count.unwrap_or_else(|| self.objects.iter().filter(|o| !o.hidden).count())
+                });
+                let can_lock_selected = native_locks && !self.selected.is_empty()
+                    && self.enabled(Action::Lock, ui.ctx());
+                for (id, name, depth, hidden, locked, editable, group, in_context, paint) in rows {
                     matched = true;
+                    if let Some(head) = headings.remove(&id) {
+                        let layer = heading_layers.get(head.name.as_str()).copied();
+                        ui.push_id(("tree-layer", &head.name), |ui| {
+                            self.outliner_layer_heading(ui, &head, layer, matches.is_some(), row_height, text_size);
+                        });
+                        if head.folded { continue; }
+                    }
                     ui.push_id(&id, |ui| {
-                        let selected = self.selected.contains(&id)
+                        let member = self.selected.contains(&id);
+                        let selected = member
                             || self.hidden_selection.contains(&id)
                             || self.focused_object.as_ref() == Some(&id);
-                        let draggable = group && !self.is_native() && !locked && !self.busy;
+                        let draggable = group && allow_drag && !locked && !self.busy && (!self.is_native() || !hidden);
                         let (_, line) =
                             ui.allocate_space(egui::vec2(ui.available_width(), row_height));
                         let indent = 22.0 + depth.min(7) as f32 * 12.0;
                         let rect = line.with_min_x(line.left() + indent);
+                        if self.tree_order.branches.contains(&id) {
+                            let area = line.with_min_x(rect.left() - 20.).with_max_x(rect.left());
+                            let open = matches.is_some() || !self.tree_order.collapsed.contains(&id);
+                            let arrow = ui.interact(area, ui.id().with("branch"),
+                                if matches.is_some() { Sense::hover() } else { Sense::click() });
+                            arrow.widget_info(|| egui::WidgetInfo::selected(
+                                egui::WidgetType::CollapsingHeader, matches.is_none(), open, &name,
+                            ));
+                            chrome::paint_control(ui, &arrow, area, false);
+                            chevron(ui.painter(), area.center(), open);
+                            #[cfg(any(test, feature = "qa-benchmark"))]
+                            ui.ctx().data_mut(|d| d.insert_temp(
+                                egui::Id::new(format!("qa-tree-branch-{id}")), area.center(),
+                            ));
+                            if arrow.clicked() {
+                                if open {
+                                    self.tree_order.collapsed.insert(id.clone());
+                                } else {
+                                    self.tree_order.collapsed.remove(&id);
+                                }
+                            }
+                        }
+                        let lock_button = locked || native_locks && group && in_context;
+                        let buttons = if root_controls && group { 3 } else if lock_button { 2 } else { 1 };
+                        let show_paint = self.is_native() && in_context && self.edit_instances.is_none()
+                            && !self.materials.is_empty() && rect.width() >= 105. + buttons as f32 * 28.;
                         let row = row_response(
                             ui,
                             rect,
                             &name,
                             selected,
-                            if locked { 63.0 } else { 35.0 },
+                            7. + (buttons + usize::from(show_paint)) as f32 * 28.,
                             draggable,
                         );
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if next.as_ref() == Some(&id) {
+                            row.request_focus();
+                            row.scroll_to_me(None);
+                            self.outliner_row = Some((row.id, id.clone()));
+                        }
+                        #[cfg(any(test, feature = "qa-benchmark"))]
+                        if ui.is_rect_visible(row.rect) {
+                            ui.ctx().data_mut(|d| d.insert_temp(
+                                egui::Id::new(format!("qa-tree-row-{id}")), row.rect.center(),
+                            ));
+                        }
                         if group {
-                            if draggable && row.drag_started() {
+                            if draggable && row.drag_started_by(egui::PointerButton::Primary) {
                                 let ids = if self.selected.contains(&id)
                                     || self.hidden_selection.contains(&id)
                                 {
@@ -894,7 +1688,7 @@ impl Workbench {
                                         .iter()
                                         .chain(&self.hidden_selection)
                                         .filter(|id| {
-                                            self.outliner_groups
+                                            self.is_native() || self.outliner_groups
                                                 .iter()
                                                 .any(|group| &group.id == *id && !group.locked)
                                         })
@@ -903,7 +1697,11 @@ impl Workbench {
                                 } else {
                                     vec![id.clone()]
                                 };
-                                egui::DragAndDrop::set_payload(ui.ctx(), GroupDrag(ids));
+                                egui::DragAndDrop::set_payload(ui.ctx(), GroupDrag {
+                                    ids,
+                                    session: self.session.clone(),
+                                    revision: self.modeling.revision().map(str::to_owned),
+                                });
                             }
                             self.group_drop(ui, &row, rect, Some(&id), &name);
                         }
@@ -924,6 +1722,18 @@ impl Workbench {
                             },
                         );
                         let controls = rect.with_max_x(rect.right() - 7.0);
+                        #[cfg(any(test, feature = "qa-benchmark"))]
+                        if ui.is_rect_visible(row_control(controls, 0)) {
+                            ui.ctx().data_mut(|d| d.insert_temp(
+                                egui::Id::new(format!("qa-tree-eye-{id}")),
+                                row_control(controls, 0).center(),
+                            ));
+                        }
+                        if show_paint && ui.is_rect_visible(rect) {
+                            self.row_paint(ui, row_control(controls, buttons), &id, member, editable && !hidden && !locked, paint.as_deref());
+                        }
+                        let local = member && local_hide.is_some();
+                        let enabled = !self.busy && (editable || (hidden && in_context));
                         if self
                             .row_icon(
                                 ui,
@@ -933,15 +1743,21 @@ impl Workbench {
                                 } else {
                                     "tree-eye"
                                 },
-                                if hidden {
+                                if local {
+                                    self.t("Hide Selection", "隐藏选区")
+                                } else if hidden {
                                     self.t("Show Object", "显示对象")
                                 } else {
                                     self.t("Hide Object", "隐藏对象")
                                 },
-                                !self.busy && (editable || (hidden && in_context)),
+                                enabled && (!member || local_hide.unwrap_or(true)),
                             )
                             .clicked()
                         {
+                            if local {
+                                self.run(ui.ctx(), Action::Hide);
+                                return;
+                            }
                             let ids = if selected {
                                 let mut ids: Vec<_> = self
                                     .selected
@@ -962,21 +1778,74 @@ impl Workbench {
                                 .any(|object| object.hidden && ids.contains(&object.id));
                             self.set_outliner_visibility(ui.ctx(), &ids, show);
                         }
-                        if locked
-                            && self
-                                .row_icon(
-                                    ui,
-                                    row_control(controls, 1),
-                                    "tree-lock",
-                                    self.t("Unlock Group", "解锁组"),
-                                    !self.busy && in_context,
-                                )
-                                .clicked()
-                        {
-                            self.edit(ui.ctx(), json!({"op":"object_unlock", "id":id}));
+                        if lock_button || root_controls && group {
+                            let area = row_control(controls, 1);
+                            let enabled = !self.busy && in_context && (!self.is_native() || native_locks)
+                                && (if locked { self.can_unlock_row(&id) } else { editable && (!member || can_lock_selected) });
+                            let label = if locked {
+                                self.t("Unlock object", "解锁对象")
+                            } else if member && self.selected.len() > 1 {
+                                self.t("Lock selected objects", "锁定所选对象")
+                            } else {
+                                self.t("Lock object", "锁定对象")
+                            };
+                            #[cfg(any(test, feature = "qa-benchmark"))]
+                            if ui.is_rect_visible(area) {
+                                ui.ctx().data_mut(|d| d.insert_temp(
+                                    egui::Id::new(format!("qa-tree-lock-{id}")), area.center(),
+                                ));
+                            }
+                            let icon = if locked { "tree-lock" } else { "tree-lock_open" };
+                            if self.row_icon(ui, area, icon, label, enabled).clicked() {
+                                if locked {
+                                    self.edit(ui.ctx(), json!({"op":"object_unlock", "id":id}));
+                                } else if member {
+                                    self.run(ui.ctx(), Action::Lock);
+                                } else {
+                                    self.edit(ui.ctx(), json!({"op":"object_lock", "id":id}));
+                                }
+                            }
                         }
-                        if row.clicked() || row.secondary_clicked() {
+                        if root_controls && group {
+                            let area = row_control(controls, 2);
+                            let count = if member { self.selected.len() } else { 1 };
+                            let exit = editable && in_context && !hidden && exit_count == Some(count);
+                            let enabled = editable && in_context && !hidden
+                                && (exit || visible_count.is_some_and(|n| n > count));
+                            let label = if exit {
+                                self.t("Exit object isolation", "退出对象隔离")
+                            } else if count > 1 {
+                                self.t("Isolate selected objects", "隔离所选对象")
+                            } else {
+                                self.t("Isolate object", "隔离对象")
+                            };
+                            #[cfg(any(test, feature = "qa-benchmark"))]
+                            if ui.is_rect_visible(area) {
+                                ui.ctx().data_mut(|d| d.insert_temp(
+                                    egui::Id::new(format!("qa-tree-isolate-{id}")), area.center(),
+                                ));
+                            }
+                            if self.row_icon(ui, area, "tree-isolate", label, enabled).clicked() {
+                                self.isolate_rows(ui.ctx(), (!exit).then_some(id.as_str()));
+                            }
+                        }
+                        let nested_instance = self.is_native() && group && !in_context
+                            && self.edit_instances.is_none()
+                            && (row.secondary_clicked() && self.outliner_groups.iter()
+                                .any(|g| g.id == id && g.definition.is_some()));
+                        if row.clicked() || (row.secondary_clicked() && !nested_instance) {
                             let modifiers = ui.input(|input| input.modifiers);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if row.clicked()
+                                && !self.busy
+                                && self.tool == Tool::Select
+                                && modifiers == egui::Modifiers::SHIFT
+                                && self.extend_outliner_range(&siblings, &id)
+                            {
+                                row.request_focus();
+                                self.outliner_row = Some((row.id, id.clone()));
+                                return;
+                            }
                             if editable {
                                 if row.clicked() {
                                     let group = (!modifiers.shift && !modifiers.ctrl)
@@ -994,8 +1863,8 @@ impl Workbench {
                             } else if self.is_native() && group && !in_context {
                                 self.select([], egui::Modifiers::NONE);
                                 self.error = Some(self.t(
-                                    "This is a nested object. Select the top-level group to edit it.",
-                                    "这是组内子件。请先选择顶层组，再整体编辑或解组。"
+                                    "Open the parent group to edit this item. Esc exits the current group.",
+                                    "双击进入所属组后可编辑此项。按 Esc 退出当前组。"
                                 ).into());
                             } else if group
                                 && !in_context
@@ -1013,8 +1882,40 @@ impl Workbench {
                                 self.select([], egui::Modifiers::NONE);
                                 self.focused_object = Some(id.clone());
                             }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if self.is_native()
+                                && self.tool == Tool::Select
+                                && row.clicked()
+                                && !self.busy
+                                && (self.selected.contains(&id) || self.hidden_selection.contains(&id))
+                            {
+                                row.request_focus();
+                                self.outliner_row = Some((row.id, id.clone()));
+                                if !self.local_selection() {
+                                    self.outliner_anchor = Some(id.clone());
+                                }
+                            }
                         }
                         chrome::context_menu(&row.on_hover_text(&name)).show(|ui| {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if self.is_native() && self.edit_instances.is_none()
+                                && self.outliner_groups.iter().any(|g| g.id == id && g.definition.is_some())
+                            {
+                                ui.set_min_width(216.);
+                                let enabled = !self.busy && (!in_context
+                                    || self.enabled(Action::ExpandSelection(super::actions::SelectionExpansion::Definition), ui.ctx()));
+                                let label = self.t("Select All Instances", "选择同定义实例");
+                                let item = chrome::menu_row(ui, label, "", false, enabled);
+                                #[cfg(any(test, feature = "qa-benchmark"))]
+                                ui.ctx().data_mut(|d| d.insert_temp(
+                                    egui::Id::new("qa-tree-instances"), item.rect.center(),
+                                ));
+                                if item.clicked() {
+                                    ui.close();
+                                    self.select_instances(ui.ctx(), (!in_context).then_some(id.as_str()));
+                                }
+                                if !in_context { return; }
+                            }
                             if self.is_native() && self.enabled(Action::MakeGroup, ui.ctx()) {
                                 self.menu_item(ui, Action::MakeGroup);
                             }
@@ -1043,8 +1944,8 @@ impl Workbench {
                         });
                     });
                 }
-                matched |= self.outliner_section_boxes(ui, &search);
-                if !matched && !search.is_empty() {
+                matched |= self.outliner_sections(ui, &search);
+                if !matched && self.outliner_filter.active(&search) {
                     ui.label(
                         RichText::new(self.t("No matching objects.", "没有匹配的对象。"))
                             .color(MUTED),
@@ -1053,7 +1954,272 @@ impl Workbench {
             });
     }
 
-    pub(super) fn select_outliner_row(&mut self, id: &str, modifiers: egui::Modifiers, hidden: bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn begin_outliner_input(&mut self, ctx: &Context) {
+        self.outliner_step = None;
+        if self.outliner_row.is_none() && self.outliner_anchor.is_none() {
+            return;
+        }
+        // A frame can contain both loss and return of window focus.
+        let (interrupted, pressed, extend) = ctx.input(|i| {
+            (
+                !i.focused
+                    || i.events
+                        .iter()
+                        .any(|e| matches!(e, egui::Event::WindowFocused(false))),
+                i.pointer.any_pressed(),
+                i.modifiers == egui::Modifiers::SHIFT,
+            )
+        });
+        let inactive = interrupted
+            || self.tool != Tool::Select
+            || self.panel != Panel::Structure
+            || !self.inspector_visible(ctx);
+        if inactive || (pressed && !extend) {
+            self.outliner_anchor = None;
+        }
+        if (inactive || pressed)
+            && let Some((row, _)) = self.outliner_row.take()
+        {
+            ctx.memory_mut(|m| m.surrender_focus(row));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn navigate_outliner(&mut self, rows: &[(String, bool)], page: usize) -> Option<String> {
+        use egui::Key;
+        let (key, extend) = self.outliner_step.take()?;
+        let (_, current) = self.outliner_row.as_ref()?;
+        let i = rows.iter().position(|(id, _)| id == current)?;
+        let last = rows.len() - 1;
+        let next = match key {
+            Key::Home => 0,
+            Key::End => last,
+            Key::ArrowUp => i.saturating_sub(1),
+            Key::ArrowDown => (i + 1).min(last),
+            Key::PageUp => i.saturating_sub(page),
+            Key::PageDown => (i + page).min(last),
+            _ => return None,
+        };
+        let (target, hidden) = &rows[next];
+        if extend {
+            if !self.extend_outliner_range(rows, target) {
+                return None;
+            }
+        } else {
+            self.select_outliner_row(target, egui::Modifiers::NONE, *hidden);
+            self.outliner_anchor = Some(target.clone());
+        }
+        self.group_click = None;
+        Some(target.clone())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn extend_outliner_range(&mut self, rows: &[(String, bool)], target: &str) -> bool {
+        let Some(anchor) = &self.outliner_anchor else {
+            return false;
+        };
+        if self.local_selection()
+            || !self.selected_guides.is_empty()
+            || !self.annotations.selected_labels.is_empty()
+            || !self.annotations.selected_dimensions.is_empty()
+            || !(self.selected.contains(anchor) || self.hidden_selection.contains(anchor))
+        {
+            return false;
+        }
+        let Some(start) = rows.iter().position(|(id, _)| id == anchor) else {
+            return false;
+        };
+        let Some(end) = rows.iter().position(|(id, _)| id == target) else {
+            return false;
+        };
+        let anchor = self.outliner_anchor.take();
+        self.begin_selection_change();
+        self.outliner_anchor = anchor;
+        self.selected.clear();
+        self.hidden_selection.clear();
+        for (id, hidden) in &rows[start.min(end)..=start.max(end)] {
+            if *hidden {
+                self.hidden_selection.push(id.clone());
+            } else {
+                self.selected.push(id.clone());
+            }
+        }
+        self.group_click = None;
+        self.error = None;
+        true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn outliner_row_key(&mut self, ctx: &Context) -> bool {
+        let Some((row, id)) = &self.outliner_row else {
+            return false;
+        };
+        if self.panel != Panel::Structure
+            || !self.inspector_visible(ctx)
+            || self.tool != Tool::Select
+            || !self.is_native()
+            || !ctx.input(|i| i.focused)
+            || !ctx.memory(|m| m.has_focus(*row))
+            || !(self.selected.contains(id) || self.hidden_selection.contains(id))
+        {
+            self.outliner_row = None;
+            return false;
+        }
+        use egui::{Key, Modifiers};
+        let tab = ctx.input_mut(|i| {
+            // A fast Shift release can share this frame. Use the modifiers
+            // from the key-down event, not the state at the end of the frame.
+            let (mods, initial) = i.events.iter().find_map(|e| match e {
+                egui::Event::Key {
+                    key: Key::Tab,
+                    pressed: true,
+                    modifiers,
+                    repeat,
+                    ..
+                } => Some((*modifiers, !repeat)),
+                _ => None,
+            })?;
+            if !(mods.is_none() || mods == Modifiers::SHIFT) {
+                return None;
+            }
+            i.consume_key(mods, Key::Tab)
+                .then_some((initial, mods.shift))
+        });
+        if let Some((initial, out)) = tab {
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            self.outliner_step = initial.then_some((Key::Tab, out));
+            return true;
+        }
+        self.outliner_step = ctx.input_mut(|i| {
+            let mods = i.modifiers;
+            if !(mods.is_none() || mods == Modifiers::SHIFT) {
+                return None;
+            }
+            [
+                Key::ArrowUp,
+                Key::ArrowDown,
+                Key::Home,
+                Key::End,
+                Key::PageUp,
+                Key::PageDown,
+            ]
+            .into_iter()
+            .find(|&key| i.consume_key(mods, key))
+            .map(|key| (key, mods.shift))
+        });
+        if self.outliner_step.is_some() {
+            // egui schedules directional focus before the workbench consumes
+            // the key. Keep it on the row chosen from the filtered tree.
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            return true;
+        }
+        let Some((key, repeat)) = ctx.input_mut(|i| {
+            if !i.modifiers.is_none() {
+                return None;
+            }
+            let key = [Key::Space, Key::Enter, Key::F2]
+                .into_iter()
+                .find(|&key| i.key_pressed(key))?;
+            let repeat = !i.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key { key: k, pressed: true, repeat: false, .. } if *k == key
+                )
+            });
+            i.consume_key(Modifiers::NONE, key).then_some((key, repeat))
+        }) else {
+            return false;
+        };
+        // Never let a held Space repeatedly change saved visibility.
+        if repeat {
+            return true;
+        }
+        let action = match key {
+            Key::Space if !self.hidden_selection.is_empty() => Action::Show,
+            Key::Space => Action::Hide,
+            Key::Enter if self.hidden_selection.is_empty() => Action::EnterGroup,
+            Key::F2 if self.selected.len() + self.hidden_selection.len() > 1 => {
+                Action::RenameSelection
+            }
+            Key::F2 => Action::Rename,
+            _ => return true,
+        };
+        if self.enabled(action, ctx) {
+            self.group_click = None;
+            self.run(ctx, action);
+        }
+        true
+    }
+
+    pub(super) fn select_outliner_row(
+        &mut self,
+        id: &str,
+        modifiers: egui::Modifiers,
+        hidden: bool,
+    ) {
+        if modifiers.ctrl
+            && modifiers.shift
+            && !self
+                .selected
+                .iter()
+                .chain(&self.hidden_selection)
+                .any(|row| row == id)
+        {
+            return;
+        }
+        if self
+            .hidden_motion_hint()
+            .is_some_and(|hint| self.error.as_deref() == Some(hint))
+        {
+            self.error = None;
+        }
+        if self.is_native() && (modifiers.ctrl || modifiers.shift) {
+            // A modified tree click changes geometry membership only.
+            let guides = std::mem::take(&mut self.selected_guides);
+            let labels = std::mem::take(&mut self.annotations.selected_labels);
+            let dimensions = std::mem::take(&mut self.annotations.selected_dimensions);
+            self.change_outliner_row(id, modifiers, hidden);
+            self.selected_guides = guides;
+            self.annotations.selected_labels = labels;
+            self.annotations.selected_dimensions = dimensions;
+        } else {
+            self.change_outliner_row(id, modifiers, hidden);
+        }
+    }
+
+    fn change_outliner_row(&mut self, id: &str, modifiers: egui::Modifiers, hidden: bool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native()
+            && (modifiers.ctrl || modifiers.shift)
+            && let Some(parts) = self.part_selection.as_deref().filter(|p| p.partial())
+        {
+            use crate::viewport::BoundaryPick;
+            if hidden || !self.hidden_selection.is_empty() {
+                self.error = Some(self.hidden_part_hint().into());
+                return;
+            }
+            let next = match parts
+                .matches(&self.selected)
+                .then(|| self.viewport.toggle_outliner_part(parts, id))
+                .flatten()
+            {
+                Some(BoundaryPick::Selected(part)) => Some(part),
+                Some(BoundaryPick::ClearParts) => None,
+                _ => {
+                    self.error = Some(
+                        self.t(
+                            "Check the editable geometry before selecting.",
+                            "请先核对当前可编辑几何。",
+                        )
+                        .into(),
+                    );
+                    return;
+                }
+            };
+            self.replace_visible_parts(next, true);
+            return;
+        }
         if modifiers.ctrl {
             if self.selected.iter().any(|selected| selected == id) {
                 self.select([id.to_owned()], egui::Modifiers::SHIFT);
@@ -1078,13 +2244,117 @@ impl Workbench {
         }
     }
 
-    fn set_outliner_visibility(&mut self, ctx: &Context, ids: &[String], visible: bool) {
+    pub(super) fn set_outliner_visibility(&mut self, ctx: &Context, ids: &[String], visible: bool) {
         let op = if visible {
             "object_show"
         } else {
             "object_hide"
         };
         self.edit(ctx, json!({"op":op, "ids":ids}));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn indent_tree_rows(&mut self, ctx: &Context, visible: &[&str], out: bool) {
+        let Some((_, current)) = &self.outliner_row else {
+            return;
+        };
+        let Some(i) = visible.iter().position(|id| *id == current) else {
+            return;
+        };
+        let target = if out {
+            let Some((_, ancestors)) = self.python_console.edit_ids.split_last() else {
+                return;
+            };
+            ancestors.last().map(String::as_str)
+        } else {
+            let Some(prev) = i.checked_sub(1) else {
+                return;
+            };
+            Some(visible[prev])
+        };
+        if !self.can_drop_groups(&self.selected, target) {
+            return;
+        }
+        let Some((path, destination)) = self.tree_drop_paths(&self.selected, target) else {
+            return;
+        };
+        self.group_click = None;
+        self.edit(ctx,json!({"op":"group_reparent","ids":self.selected,"path":path,"destination":destination}));
+    }
+
+    fn can_start_tree_drag(&self) -> bool {
+        !self.local_selection()
+            && self.tool == Tool::Select
+            && self.edit_instances.is_none()
+            && self.hidden_selection.is_empty()
+            && self.selected_guides.is_empty()
+            && self.annotations.selected_dimensions.is_empty()
+            && self.annotations.selected_labels.is_empty()
+            && self.annotations.selected_plane.is_none()
+            && !self.object_isolation.active()
+            && self.modeling.revision().is_some()
+    }
+
+    fn tree_drop_paths(
+        &self,
+        ids: &[String],
+        target: Option<&str>,
+    ) -> Option<(Vec<String>, Vec<String>)> {
+        if !self.can_start_tree_drag() || ids.is_empty() || ids.len() > 255 {
+            return None;
+        }
+        let find = |id: &str| self.outliner_groups.iter().find(|g| g.id == id);
+        let first = find(&ids[0])?;
+        let writable = |g: &crate::api::OutlinerGroup| {
+            !g.hidden
+                && !g.locked
+                && !g.solid_text
+                && !self
+                    .layers
+                    .iter()
+                    .any(|l| l.name == g.layer && (!l.visible || l.locked))
+        };
+        if !ids
+            .iter()
+            .all(|id| find(id).is_some_and(|g| g.parent == first.parent && writable(g)))
+        {
+            return None;
+        }
+        if let Some(id) = target
+            && !self.tree_order.branches.contains(id)
+        {
+            return None;
+        }
+        if let Some(parent) = &first.parent
+            && self
+                .outliner_groups
+                .iter()
+                .filter(|g| g.parent.as_ref() == Some(parent))
+                .count()
+                <= ids.len()
+        {
+            return None;
+        }
+        let path = |first: Option<&str>| {
+            let mut at = first;
+            let mut result = Vec::new();
+            while let Some(id) = at {
+                let row = find(id)?;
+                if !writable(row) || row.component || result.len() >= 32 {
+                    return None;
+                }
+                result.push(row.id.clone());
+                at = row.parent.as_deref();
+            }
+            result.reverse();
+            Some(result)
+        };
+        let source = path(first.parent.as_deref())?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.edit_path.is_empty() && self.python_console.edit_ids != source {
+            return None;
+        }
+        Some((source, path(target)?))
     }
 
     fn group_drop(
@@ -1098,9 +2368,21 @@ impl Workbench {
         let Some(drag) = row.dnd_hover_payload::<GroupDrag>() else {
             return;
         };
-        if self.busy || !self.can_drop_groups(&drag.0, target) {
+        if self.busy
+            || drag.session != self.session
+            || drag.revision.as_deref() != self.modeling.revision()
+            || !self.can_drop_groups(&drag.ids, target)
+        {
             return;
         }
+        let paths = if self.is_native() {
+            let Some(paths) = self.tree_drop_paths(&drag.ids, target) else {
+                return;
+            };
+            Some(paths)
+        } else {
+            None
+        };
         ui.painter().rect_stroke(
             rect,
             0.0,
@@ -1111,10 +2393,12 @@ impl Workbench {
             ui.label(format!("{} {name}", self.t("Move into", "移入")));
         });
         if row.dnd_release_payload::<GroupDrag>().is_some() {
-            self.edit(
-                ui.ctx(),
-                json!({"op":"group_reparent", "ids":drag.0, "parent":target}),
-            );
+            let mut command = json!({"op":"group_reparent", "ids":drag.ids, "parent":target});
+            if let Some((source, destination)) = paths {
+                command["path"] = json!(source);
+                command["destination"] = json!(destination);
+            }
+            self.edit(ui.ctx(), command);
         }
     }
 
@@ -1140,6 +2424,67 @@ impl Workbench {
             .any(|id| find(id).is_some_and(|group| group.parent.as_deref() != target))
     }
 
+    // Mesh owners also use the storage kind "group". Count what the
+    // selection tool picked, including children left closed in a mixed pick.
+    pub(super) fn multi_selection_text(&self) -> Option<(usize, String)> {
+        let part = self.part_selection.as_ref()?;
+        let guides = self.selected_guides.len();
+        let dimensions = self.annotations.selected_dimensions.len();
+        let labels = self.annotations.selected_labels.len();
+        if !part.matches(&self.selected)
+            || (part.others.is_empty() && guides + dimensions + labels == 0)
+        {
+            return None;
+        }
+        let [vertices, edges, faces] = part.counts();
+        let mut closed: std::collections::HashSet<_> = part
+            .parts()
+            .filter(|row| row.closed())
+            .map(|row| row.id.as_str())
+            .collect();
+        let placements = closed.len();
+        if placements > 0 {
+            for group in &self.outliner_groups {
+                if group.component {
+                    closed.remove(group.id.as_str());
+                }
+            }
+        }
+        let groups = closed.len();
+        let instances = placements - groups;
+        let counts = [
+            (vertices, "个点", "vertex", "vertices"),
+            (edges, "条边", "edge", "edges"),
+            (faces, "个面", "face", "faces"),
+            (groups, "个组", "group", "groups"),
+            (guides, "个辅助对象", "guide", "guides"),
+            (dimensions, "个尺寸", "dimension", "dimensions"),
+            (labels, "条引线文字", "label", "labels"),
+            (
+                instances,
+                "个组件实例",
+                "component instance",
+                "component instances",
+            ),
+        ];
+        let text = counts
+            .iter()
+            .filter(|(n, ..)| *n > 0)
+            .map(|&(n, zh, one, many)| {
+                let label = if self.chinese {
+                    zh
+                } else if n == 1 {
+                    one
+                } else {
+                    many
+                };
+                format!("{n} {label}")
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+        Some((counts.iter().map(|row| row.0).sum(), text))
+    }
+
     fn entity_info(&mut self, ui: &mut Ui) {
         let ids: Vec<_> = self
             .selected
@@ -1152,7 +2497,39 @@ impl Workbench {
             .filter_map(|id| self.objects.iter().find(|object| object.id == *id))
             .collect();
         let curve = self.has_curve_properties();
-        let count = if curve {
+        let moving_guides = matches!(self.gesture, super::Gesture::MoveGuide { .. });
+        let guides = moving_guides || !self.selected_guides.is_empty();
+        let labels = self.annotations.selected_labels.len();
+        let dimensions = self.annotations.selected_dimensions.len();
+        let multi = self.multi_selection_text();
+        let count = if let Some((total, _)) = &multi {
+            Some(if self.chinese {
+                format!("已选 {total} 项")
+            } else {
+                format!("{total} items selected")
+            })
+        } else if dimensions > 0 || labels > 0 {
+            let items = [
+                (self.t("Objects", "构件"), ids.len()),
+                (self.t("Guides", "辅助对象"), self.selected_guides.len()),
+                (self.t("Dimensions", "尺寸"), dimensions),
+                (self.t("Labels", "引线文字"), labels),
+            ];
+            Some(
+                items
+                    .into_iter()
+                    .filter(|(_, n)| *n > 0)
+                    .map(|(name, n)| format!("{name} · {n}"))
+                    .collect::<Vec<_>>()
+                    .join("   "),
+            )
+        } else if guides {
+            Some(format!(
+                "{} · {}",
+                self.t("Guides", "辅助对象"),
+                self.selected_guides.len().max(1)
+            ))
+        } else if curve {
             Some(self.t("1 curve selected", "已选中 1 条曲线").to_owned())
         } else {
             (ids.len() > 1).then(|| {
@@ -1169,7 +2546,10 @@ impl Workbench {
                 )
             })
         };
-        let prefer_palette = (compact_outliner(ui) || short_outliner(ui))
+        let plane = self.annotations.selected_plane_info();
+        let prefer_palette = plane.is_none() && !guides
+            && labels == 0
+            && (compact_outliner(ui) || short_outliner(ui))
             && !self.materials.is_empty()
             && !curve
             && self.tool != Tool::Move
@@ -1182,6 +2562,90 @@ impl Workbench {
         )
         .0
         {
+            return;
+        }
+        if let Some((name,symbol,active,frame))=plane {
+            field(ui,self.t("Section plane","剖面"),name,None,false);
+            field(ui,self.t("Symbol","符号"),symbol,None,false);
+            field(ui,self.t("Active cut","剖切"),if active {self.t("On","开启")} else {self.t("Off","关闭")},None,false);
+            field(ui,self.t("Frame","剖面框"),if frame {self.t("Visible","显示")} else {self.t("Hidden","隐藏")},None,false);
+            return;
+        }
+        if labels > 0 {
+            ui.weak(self.t(
+                "M moves text ends with the selection. Anchors stay fixed. Delete reviews all targets.",
+                "M 将文字端与选区一起移动，锚点不动。按 Delete 核对全部目标。",
+            ));
+            if moving_guides || matches!(self.gesture, super::Gesture::Move { .. }) {
+                self.move_fields(ui);
+                return;
+            }
+            if !self.local_selection() {
+                return;
+            }
+        } else if guides && !ids.is_empty() {
+            ui.weak(self.t(
+                "M moves the selection. Ctrl copies it. Delete reviews the entire selection.",
+                "M 移动选区，Ctrl 切换复制。按 Delete 核对整个选区。",
+            ));
+            if !self.local_selection() {
+                ui.label(format!("{} · {}", self.t("Objects", "对象"), ids.len()));
+                if matches!(self.gesture, super::Gesture::Move { .. }) {
+                    self.move_fields(ui);
+                }
+                return;
+            }
+        } else if guides {
+            if moving_guides {
+                self.move_fields(ui);
+            } else {
+                ui.weak(self.t(
+                    "M moves guides. Q rotates them. Ctrl toggles copy.",
+                    "M 移动辅助对象，Q 旋转，Ctrl 切换复制。",
+                ));
+            }
+            return;
+        }
+        if self.local_selection() {
+            if let Some((_, text)) = multi {
+                ui.label(text);
+            } else if let Some(p) = self.part_selection.as_deref() {
+                let counts = p.counts();
+                ui.label(if self.chinese {
+                    format!(
+                        "{} 个点 · {} 条边 · {} 个面",
+                        counts[0], counts[1], counts[2]
+                    )
+                } else {
+                    format!(
+                        "Vertices {} · Edges {} · Faces {}",
+                        counts[0], counts[1], counts[2]
+                    )
+                });
+            }
+            if matches!(self.gesture, super::Gesture::MoveLinked { .. }) {
+                self.move_fields(ui);
+            } else if matches!(self.gesture, super::Gesture::MoveBoundary { .. }) {
+                ui.weak(self.t(
+                    "Enter the distance in the status bar.",
+                    "请在状态栏输入移动距离。",
+                ));
+            } else if let [id] = ids.as_slice() {
+                ui.weak(self.t(
+                    "Press M to move the selected geometry.",
+                    "按 M 联动移动所选几何。",
+                ));
+                if ui
+                    .add_enabled(
+                        !self.busy,
+                        egui::Button::new(self.t("Select whole object", "选择整个对象")),
+                    )
+                    .clicked()
+                {
+                    self.set_tool(Tool::Select);
+                    self.select([id.clone()], egui::Modifiers::NONE);
+                }
+            }
             return;
         }
         if curve {
@@ -1269,6 +2733,134 @@ impl Workbench {
         }
     }
 
+    fn material_choices(&self, ui: &mut Ui, value: &mut Option<Option<String>>) {
+        ui.set_min_width(160.);
+        egui::ScrollArea::vertical()
+            .max_height(chrome::menu_list_height(220.0))
+            .show(ui, |ui| {
+                let default = self.t("Default", "默认");
+                for choice in std::iter::once(None).chain(self.materials.iter().map(Some)) {
+                    let item = chrome::combo_option(
+                        ui,
+                        value,
+                        Some(choice.map(|m| m.name.clone())),
+                        choice.map_or(default, |m| m.name.as_str()),
+                    );
+                    #[cfg(any(test, feature = "qa-benchmark"))]
+                    if ui.is_rect_visible(item.rect) {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(
+                                egui::Id::new(format!(
+                                    "qa-paint-option-{}",
+                                    choice.map_or("", |m| m.name.as_str())
+                                )),
+                                item.rect.center(),
+                            )
+                        });
+                    }
+                    if item.clicked() {
+                        ui.close();
+                    }
+                }
+            });
+    }
+
+    fn paint_objects(&mut self, ctx: &Context, ids: &[String], name: Option<String>) {
+        let op = if name.is_some() {
+            "apply_material"
+        } else {
+            "clear_material"
+        };
+        self.edit(ctx, json!({"op":op, "ids":ids, "material":name}));
+    }
+
+    fn row_paint(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        id: &str,
+        member: bool,
+        writable: bool,
+        current: Option<&str>,
+    ) {
+        let enabled = writable
+            && !self.busy
+            && self.tool == Tool::Select
+            && (!member
+                || (!self.local_selection()
+                    && self.hidden_selection.is_empty()
+                    && self.selected_guides.is_empty()));
+        let response = ui
+            .add_enabled_ui(enabled, |ui| {
+                ui.interact(area, ui.id().with("row-paint"), Sense::click())
+            })
+            .inner;
+        let label = format!(
+            "{} · {}",
+            self.t("Material", "材质"),
+            current.unwrap_or(self.t("Default", "默认"))
+        );
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, enabled, &label));
+        let response = response.on_hover_text(label);
+        chrome::paint_control(ui, &response, area, false);
+        let chip = Rect::from_center_size(area.center(), Vec2::splat(15.));
+        if let Some(m) = current.and_then(|name| self.materials.iter().find(|m| m.name == name)) {
+            ui.painter().rect_filled(chip, 2, material_color(m));
+        } else {
+            ui.painter().line_segment(
+                [chip.left_bottom(), chip.right_top()],
+                Stroke::new(1_f32, MUTED),
+            );
+        }
+        ui.painter().rect_stroke(
+            chip,
+            2,
+            Stroke::new(1_f32, if enabled { MUTED } else { FIELD_EDGE }),
+            egui::StrokeKind::Inside,
+        );
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        if ui.is_rect_visible(area) && enabled {
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(egui::Id::new(format!("qa-tree-paint-{id}")), area.center())
+            });
+        }
+        if !enabled {
+            return;
+        }
+        chrome::menu(&response).show(|ui| {
+            let ids = if member {
+                self.selected.clone()
+            } else {
+                vec![id.to_owned()]
+            };
+            let mut previous = Some(current.map(str::to_owned));
+            let targets: std::collections::HashSet<_> = ids.iter().collect();
+            let mut count = 0;
+            for row in self.objects.iter().filter(|o| targets.contains(&o.id)) {
+                if !row.editable || row.hidden || row.locked {
+                    ui.close();
+                    return;
+                }
+                count += 1;
+                if row.material.as_deref() != current {
+                    previous = None;
+                }
+            }
+            if count != ids.len() {
+                ui.close();
+                return;
+            }
+            let mut value = previous.clone();
+            self.material_choices(ui, &mut value);
+            if value != previous
+                && let Some(paint) = value
+            {
+                self.paint_objects(ui.ctx(), &ids, paint);
+            }
+        });
+    }
+
     fn selection_properties(&mut self, ui: &mut Ui, ids: &[String]) {
         let mut objects = ids
             .iter()
@@ -1295,20 +2887,23 @@ impl Workbench {
         // tree and panel menus. Show mixed values inline for a multiple selection.
         let summary = ids.len() == 1 && first.kind == "group" && !first.hidden;
         let previous_layer = layer.clone();
-        if !summary {
+        if !summary || self.is_native() && !self.edit_path.is_empty() {
+            let assign = writable && self.enabled(Action::AssignLayer, ui.ctx());
             field_row(ui, self.t("Layer", "图层"), |ui| {
-                ui.add_enabled_ui(writable && !self.busy, |ui| {
+                ui.add_enabled_ui(assign, |ui| {
                     chrome::combo_box("selection_layer")
                         .width(ui.available_width())
                         .selected_text(layer.as_deref().unwrap_or(mixed))
                         .show_ui(ui, |ui| {
                             for choice in &self.layers {
-                                chrome::combo_option(
-                                    ui,
-                                    &mut layer,
-                                    Some(choice.name.clone()),
-                                    &choice.name,
-                                );
+                                ui.add_enabled_ui(choice.visible && !choice.locked, |ui| {
+                                    chrome::combo_option(
+                                        ui,
+                                        &mut layer,
+                                        Some(choice.name.clone()),
+                                        &choice.name,
+                                    );
+                                });
                             }
                         });
                 });
@@ -1325,7 +2920,7 @@ impl Workbench {
             .as_ref()
             .and_then(Option::as_ref)
             .and_then(|name| self.materials.iter().find(|m| m.name == *name));
-        let enabled = writable && !self.busy && !self.materials.is_empty();
+        let enabled = writable && !self.busy && !self.materials.is_empty() && self.edit_instances.is_none();
         let response = field(ui, label, name, paint, enabled);
         if enabled {
             response.widget_info(|| {
@@ -1336,22 +2931,7 @@ impl Workbench {
                 )
             });
             chrome::menu(&response).show(|ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(chrome::menu_list_height(220.0))
-                    .show(ui, |ui| {
-                        for choice in &self.materials {
-                            if chrome::combo_option(
-                                ui,
-                                &mut material,
-                                Some(Some(choice.name.clone())),
-                                &choice.name,
-                            )
-                            .clicked()
-                            {
-                                ui.close();
-                            }
-                        }
-                    });
+                self.material_choices(ui, &mut material);
             });
         }
         let previous_visibility = visible;
@@ -1388,12 +2968,9 @@ impl Workbench {
                 json!({"op":"object_layer", "ids":ids, "layer":layer}),
             );
         } else if material != previous_material
-            && let Some(Some(name)) = material
+            && let Some(name) = material
         {
-            self.edit(
-                ui.ctx(),
-                json!({"op":"apply_material", "ids":ids, "material":name}),
-            );
+            self.paint_objects(ui.ctx(),ids,name);
         } else if visible != previous_visibility
             && let Some(visible) = visible
         {
@@ -1401,7 +2978,21 @@ impl Workbench {
         }
     }
 
+    pub(super) fn can_apply_move_fields(&self) -> bool {
+        self.tool == Tool::Move
+            && self.hidden_selection.is_empty()
+            && (!self.selected.is_empty()
+                || self.local_selection()
+                || matches!(self.gesture, super::Gesture::Move { .. }))
+    }
+
     fn move_fields(&mut self, ui: &mut Ui) {
+        if !self.can_apply_move_fields() {
+            if let Some(hint) = self.hidden_motion_hint() {
+                ui.weak(hint);
+            }
+            return;
+        }
         ui.add_space(6.0);
         let zero = self.units.length(0.0);
         ui.horizontal_wrapped(|ui| {
@@ -1494,6 +3085,31 @@ impl Workbench {
             10.0
         };
         ui.add_space(gap);
+        if self.is_native() {
+            ui.horizontal_wrapped(|ui| {
+                let edges = self.t("Edges only", "仅边线");
+                if ui
+                    .selectable_label(
+                        self.tool == Tool::Paint
+                            && self.paint_default
+                            && self.paint_material.is_none(),
+                        self.t("Default", "默认材质"),
+                    )
+                    .clicked()
+                {
+                    self.set_tool(Tool::Paint);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        self.paint_sample = None;
+                    }
+                    self.paint_default = true;
+                    self.paint_material = None;
+                }
+                if ui.checkbox(&mut self.paint_edges, edges).changed() {
+                    self.set_tool(Tool::Paint);
+                }
+            });
+        }
         let cell_width = (ui.available_width() / 4.0).max(60.0);
         egui::ScrollArea::horizontal()
             .id_salt("material_palette")
@@ -1522,13 +3138,24 @@ impl Workbench {
             });
         if let Some(material) = chosen {
             self.set_tool(Tool::Paint);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.paint_sample = None;
+            }
+            self.paint_default = false;
             self.paint_material = Some(material);
         }
     }
 }
 
-fn panel_row(ui: &mut Ui, label: &str, selected: bool, controls: f32) -> (egui::Response, Rect) {
-    collection_row(ui, label, selected, controls, false)
+fn panel_row(ui: &mut Ui, label: &str, selected: bool, pencil: bool) -> (egui::Response, Rect) {
+    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 35.0));
+    let name_area = if pencil {
+        rect.with_min_x(rect.left() + 28.)
+    } else {
+        rect
+    };
+    (row_response(ui, name_area, label, selected, 84.0, false), rect)
 }
 
 pub(super) fn collection_row(

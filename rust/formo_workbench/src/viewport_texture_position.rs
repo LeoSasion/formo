@@ -12,9 +12,15 @@ impl Geometry {
     ) -> Option<Pointer> {
         let ray = frame.ray(rect, screen);
         let world = ray.plane(draft.origin, draft.normal)?;
-        let on_face = self
-            .surface(ray)
-            .is_some_and(|hit| hit.object == Some(draft.id));
+        let on_face = self.first_hit(ray).is_some_and(|(_, hit)| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(face) = draft.face
+                && hit.source_face.map(usize::from) != Some(face)
+            {
+                return false;
+            }
+            hit.object.as_deref() == Some(draft.id)
+        });
         let pin = draft
             .pins
             .into_iter()
@@ -29,7 +35,7 @@ impl Geometry {
         let snapped = if free {
             None
         } else {
-            self.face_outlines.get(draft.id).and_then(|loops| {
+            draft.loops.or_else(||self.face_outlines.get(draft.id).map(Vec::as_slice)).and_then(|loops| {
                 let nearest = |midpoints| {
                     loops
                         .iter()

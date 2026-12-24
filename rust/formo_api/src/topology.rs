@@ -4,6 +4,23 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// One original mesh, bound to the observed revision and occurrence.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ElementSelection {
+    pub id: String,
+    pub expected: Option<MeshHandle>,
+    pub elements: Vec<Element>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeStyle {
+    Hide,
+    Soften,
+    Restore,
+}
+
 mod division;
 pub use division::BoundaryPair;
 
@@ -249,9 +266,104 @@ impl BoundaryPoint {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BevelMeasure {
+    #[default]
+    Radius,
+    Offset,
+    Width,
+    Depth,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BevelPreset {
+    Steps,
+    Supports,
+    Cornice,
+    Crown,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum BevelShape {
+    Preset(BevelPreset),
+    Controls(Vec<(f64, f64, bool)>),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BevelOptions {
+    pub size: f64,
+    pub segments: usize,
+    #[serde(default)]
+    pub measure: BevelMeasure,
+    #[serde(default = "round_profile")]
+    pub profile: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<BevelShape>,
+    #[serde(default)]
+    pub cut: bool,
+}
+fn round_profile() -> f64 {
+    0.5
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TopologyEdit {
+    /// Original edges or original vertices in a single occurrence.
+    Bevel {
+        elements: Vec<Element>,
+        options: BevelOptions,
+    },
+    /// Trim a convex two-edge face corner to a circular arc. Distance is
+    /// the setback along each original edge, in request units.
+    RoundCorner {
+        edges: [usize; 2],
+        distance: f64,
+        segments: usize,
+    },
+    /// Turn a radial face once around the axis of a complete, ordered
+    /// regular circle in local coordinates. Do not repeat the first vertex.
+    Revolve { face: usize, path: Vec<[f64; 3]> },
+    /// Sweep one independent profile along ordered stations in local coordinates.
+    /// A closed path returns to station zero without repeating its coordinates.
+    FollowPath {
+        face: usize,
+        path: Vec<[f64; 3]>,
+        #[serde(default)]
+        closed: bool,
+    },
+    /// Requires an observed handle. Change only the hidden flag of original
+    /// faces and edges, preserving edge softness, layers and paint.
+    SetHidden {
+        elements: Vec<Element>,
+        hidden: bool,
+    },
+    /// Change only display flags on original edges. Restore clears both flags.
+    StyleEdges { edges: Vec<usize>, style: EdgeStyle },
+    /// Remove exactly these elements and dependent faces. For extraction,
+    /// keep shared edges that still support an unselected face.
+    EraseElements {
+        elements: Vec<Element>,
+        #[serde(default)]
+        keep_shared: bool,
+    },
+    /// Workbench eyedropper. One checked definition-local placement per original face.
+    PaintSample {
+        material: String,
+        back: bool,
+        placements: Vec<(usize, [f64; 8])>,
+    },
+    /// Workbench only. Local U and V gradients per metre with offsets. Null restores tiling.
+    PositionTexture {
+        face: usize,
+        back: bool,
+        material: String,
+        uvw: Option<[f64; 8]>,
+    },
     /// Replace the listed edge and face records. An index alone clears that record.
     SetAttributes { attributes: super::MeshAttributes },
     /// Strictly between 0 and 1, measured along the ordered edge.
@@ -351,6 +463,58 @@ pub enum TopologyEdit {
     /// Translate one original vertex, both endpoints of an original edge or
     /// every loop of a face. Delta is local to the definition in request units.
     MoveElement { element: Element, delta: [f64; 3] },
+    /// Move the vertex-connected component of an original hit, including
+    /// all loops of each incident face. Never infer contact from positions.
+    MoveConnected { element: Element, delta: [f64; 3] },
+    /// Copy selected edges and faces inside one independent member or an
+    /// explicitly scoped shared definition. Offsets are world displacement
+    /// vectors in request units, all measured from the same original rows.
+    CopyWithin {
+        #[schemars(length(min = 1, max = 8192))]
+        elements: Vec<Element>,
+        #[schemars(length(min = 1, max = 129))]
+        offsets: Vec<[f64; 3]>,
+    },
+    /// Rotate copies about a world axis through the picked pivot in request
+    /// units. Each signed angle starts at the same observed selection.
+    RotateWithin {
+        #[schemars(length(min = 1, max = 8192))]
+        elements: Vec<Element>,
+        axis: crate::RotationAxis,
+        pivot: [f64; 3],
+        #[schemars(length(min = 1, max = 129))]
+        degrees: Vec<f64>,
+    },
+    /// Rigidly turn isolated islands around a world-space pivot and axis.
+    RotateElements {
+        #[schemars(length(min = 1, max = 8192))]
+        elements: Vec<Element>,
+        axis: crate::RotationAxis,
+        pivot: [f64; 3],
+        degrees: f64,
+    },
+    /// Like RotateElements, with explicit permission to fold incident faces.
+    /// Requires the original handle and checks the full angular sweep.
+    RotateWithFolds {
+        #[schemars(length(min = 1, max = 8192))]
+        elements: Vec<Element>,
+        axis: crate::RotationAxis,
+        pivot: [f64; 3],
+        degrees: f64,
+    },
+    /// Translate observed elements and partition incident faces that would
+    /// otherwise warp. The original handle is required. Existing boundaries
+    /// remain intact and split faces report all successors.
+    MoveWithFolds {
+        #[schemars(length(min = 1, max = 8192))]
+        elements: Vec<Element>,
+        delta: [f64; 3],
+    },
+    /// Translate the union of the selected original elements in one stroke.
+    MoveElements {
+        elements: Vec<Element>,
+        delta: [f64; 3],
+    },
 }
 
 /// One original oriented edge of a face. Ring zero is the exterior.
@@ -365,6 +529,86 @@ pub struct EdgeUse {
 }
 
 impl super::MeshTopology {
+    /// Return the reached face count (including the seed) and original faces
+    /// to reverse. Keep the seed fixed. A branch with three or more incident
+    /// faces stops propagation, or fails the entire query in strict mode.
+    /// Conflicting directions always fail, even on open sheets.
+    pub fn orient_faces(
+        &self,
+        seed: usize,
+        reject_branches: bool,
+    ) -> Result<(usize, Vec<usize>), super::Failure> {
+        use super::Failure;
+        if seed >= self.faces.len() {
+            return Err(Failure::new("face", "Select a face in this definition."));
+        }
+        // One compact table instead of two heap vectors per edge and face.
+        // An edge with a third incidence is marked as a branch. Only reject
+        // branches reached from the selected seed in strict mode.
+        #[derive(Clone, Copy)]
+        enum Uses {
+            Free,
+            One((usize, bool)),
+            Two((usize, bool), (usize, bool)),
+            Branch,
+        }
+        let mut edges = vec![Uses::Free; self.edges.len()];
+        let mut offsets = vec![0; self.faces.len() + 1];
+        let mut links = Vec::with_capacity(2 * self.edges.len());
+        self.visit_edges(|step| {
+            let (face, edge) = (step.face, step.edge);
+            let record = (face, step.reversed);
+            edges[edge] = match edges[edge] {
+                Uses::Free => Uses::One(record),
+                Uses::One(first) if first.0 != face => Uses::Two(first, record),
+                _ => Uses::Branch,
+            };
+            links.push(edge);
+            offsets[face + 1] = links.len();
+        })?;
+        let mut flips = vec![None; self.faces.len()];
+        flips[seed] = Some(false);
+        let mut stack = vec![(seed, false)];
+        let mut connected = 0;
+        while let Some((f, flip)) = stack.pop() {
+            connected += 1;
+            for &e in &links[offsets[f]..offsets[f + 1]] {
+                let ((a, ad), (b, bd)) = match edges[e] {
+                    Uses::One(_) => continue,
+                    Uses::Branch if !reject_branches => continue,
+                    Uses::Two(a, b) => (a, b),
+                    _ => {
+                        return Err(Failure::new(
+                            "non_manifold",
+                            "Resolve branching edges in the selected patch first.",
+                        ))
+                    }
+                };
+                let other = if f == a { b } else { a };
+                let expected = flip ^ (ad == bd);
+                match flips[other] {
+                    Some(v) if v != expected => {
+                        return Err(Failure::new(
+                            "orientation",
+                            "The patch has contradictory edge directions.",
+                        ))
+                    }
+                    Some(_) => {}
+                    None => {
+                        flips[other] = Some(expected);
+                        stack.push((other, expected));
+                    }
+                }
+            }
+        }
+        let reverse = flips
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, v)| (v == Some(true)).then_some(i))
+            .collect();
+        Ok((connected, reverse))
+    }
+
     /// Visit original uses in face, ring and corner order. Return vertex
     /// degrees including free edges. Reject ambiguous or absent references.
     pub fn visit_edges(&self, mut visit: impl FnMut(EdgeUse)) -> Result<Vec<u32>, super::Failure> {
@@ -407,6 +651,59 @@ impl super::MeshTopology {
             }
         }
         Ok(degree)
+    }
+}
+
+#[cfg(test)]
+mod face_orientation_tests {
+    use super::super::MeshTopology;
+
+    #[test]
+    fn hole_rims_propagate_but_branches_stop_or_fail() {
+        let mut mesh = MeshTopology {
+            points: vec![[0.; 3]; 10],
+            edges: vec![
+                [0, 1],
+                [2, 1],
+                [2, 3],
+                [0, 3],
+                [4, 5],
+                [5, 6],
+                [7, 6],
+                [7, 4],
+                [4, 8],
+                [5, 8],
+                [4, 9],
+                [5, 9],
+            ],
+            faces: vec![
+                vec![vec![0, 1, 2, 3], vec![4, 5, 6, 7]],
+                vec![vec![4, 5, 8]],
+            ],
+            ..Default::default()
+        };
+        assert_eq!(mesh.orient_faces(0, false).unwrap(), (2, vec![1]));
+        assert_eq!(mesh.orient_faces(1, true).unwrap(), (2, vec![0]));
+        mesh.faces.push(vec![vec![4, 5, 9]]);
+        assert_eq!(mesh.orient_faces(0, false).unwrap(), (1, vec![]));
+        assert_eq!(mesh.orient_faces(0, true).unwrap_err().code, "non_manifold");
+        assert_eq!(mesh.orient_faces(3, false).unwrap_err().code, "face");
+    }
+
+    #[test]
+    fn contradictory_winding_never_yields_a_partial_plan() {
+        let mesh = MeshTopology {
+            points: vec![[0.; 3]; 4],
+            edges: vec![[0, 1], [1, 2], [2, 3], [3, 0], [1, 3], [2, 0]],
+            faces: vec![vec![vec![0, 1, 2, 3]], vec![vec![0, 1, 3, 2]]],
+            ..Default::default()
+        };
+        for strict in [true, false] {
+            assert_eq!(
+                mesh.orient_faces(0, strict).unwrap_err().code,
+                "orientation"
+            );
+        }
     }
 }
 

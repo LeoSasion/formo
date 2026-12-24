@@ -1,6 +1,9 @@
 //! Inference marks and live measurements shared by the desktop and Web canvases.
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) const HALF_CIRCLE_INK: Color32 = Color32::from_rgb(22, 125, 149);
+
 const TYPED: &str = "formo-viewport-measurement";
 
 pub(crate) fn set_typed_value(ctx: &egui::Context, text: &str) {
@@ -30,7 +33,7 @@ fn mark(painter: &egui::Painter, p: Pos2, kind: Inference, color: Color32) {
                     stroke,
                 ));
             }
-            Inference::Intersection => {
+            Inference::Intersection | Inference::LinearCrossing(_) => {
                 line(Vec2::new(5.5, 5.5));
                 line(Vec2::new(-5.5, 5.5));
             }
@@ -77,10 +80,33 @@ fn cue(kind: Inference, chinese: bool) -> Option<(&'static str, Color32)> {
     let (en, zh, ink) = match kind {
         // The coloured rubber band already conveys the active constraint.
         Inference::Axis(_) => return None,
+        #[cfg(not(target_arch = "wasm32"))]
+        Inference::OnAxis(axis) => ("On Axis", "在坐标轴上", axis.color()),
+        Inference::Parallel => ("Parallel", "平行", super::axis::RELATIVE_INK),
+        Inference::FaceNormal => (
+            "Perpendicular to face",
+            "垂直于面",
+            super::axis::RELATIVE_INK,
+        ),
+        Inference::Perpendicular => ("Perpendicular", "垂直", super::axis::RELATIVE_INK),
+        #[cfg(not(target_arch = "wasm32"))]
+        Inference::Extension(_) => ("Extension", "延长线", super::axis::RELATIVE_INK),
+        #[cfg(not(target_arch = "wasm32"))]
+        Inference::Through(_) => ("Through Point", "穿过参考点", super::axis::RELATIVE_INK),
+        #[cfg(not(target_arch = "wasm32"))]
+        Inference::FromPair(..) => ("From Two Points", "双点对齐", green),
+        #[cfg(not(target_arch = "wasm32"))]
+        Inference::Aligned(..) => ("Aligned on face", "面上对齐", green),
         Inference::FromPoint(_) => ("From Point", "参考点对齐", green),
-        Inference::Intersection => ("Intersection", "交点", green),
+        Inference::Intersection | Inference::LinearCrossing(_) => ("Intersection", "交点", green),
         Inference::Close => ("Close", "闭合", blue),
         Inference::Endpoint => ("Endpoint", "端点", green),
+        #[cfg(not(target_arch = "wasm32"))]
+        Inference::HalfCircle => ("Half Circle", "半圆", HALF_CIRCLE_INK),
+        #[cfg(not(target_arch = "wasm32"))]
+        Inference::ArcTangent => ("Tangent", "相切", super::arc::TANGENT),
+        #[cfg(not(target_arch = "wasm32"))]
+        Inference::ArcCorner => ("Tangent to both edges", "与两边相切", super::arc::CORNER),
         Inference::Midpoint => ("Midpoint", "中点", Color32::from_rgb(22, 125, 149)),
         Inference::Edge => ("On Edge", "在边线上", red),
         Inference::Face => ("On Face", "在面上", blue),
@@ -176,14 +202,14 @@ fn readout(
             format!("+{value}")
         }
     };
-    let angle = |deg: f32| {
-        let deg = if deg.abs() < 0.05 { 0.0 } else { deg };
-        format!("{deg:.1}°")
-    };
+    let angle = |deg: f32| units.angle(f64::from(deg));
     Some(match tool {
         ViewportTool::MoveBoundary(grip) => {
             let p = point?;
-            (Some(Vec3::from(grip.anchor.position).midpoint(p)), signed(grip.distance(p)))
+            (
+                Some(Vec3::from(grip.anchor.position).midpoint(p)),
+                signed(grip.distance(p)),
+            )
         }
         ViewportTool::Line { start: Some(a), .. } | ViewportTool::Move(Some(a)) => {
             dist(a.position.into(), point?)
@@ -192,13 +218,27 @@ fn readout(
             start: Some(a),
             end,
         } => dist(a.into(), end.map(Vec3::from).or(point)?),
-        ViewportTool::TapeGuide { source } => {
+        ViewportTool::TapeGuide { source, .. } => {
             let p = point?;
             let [a, b] = source.map(Vec3::from);
             let dir = (b - a).normalize_or_zero();
             dist(a + dir * dir.dot(p - a), p)
         }
-        ViewportTool::Dimension { a: Some(a), b } => {
+        #[cfg(not(target_arch = "wasm32"))]
+        ViewportTool::Dimension {
+            b: Some(_),
+            pull: Some(_),
+            preview,
+            ..
+        } => {
+            let placement = preview?;
+            let [a, b] = placement.line.map(glam::DVec3::from_array);
+            (
+                Some(a.midpoint(b).as_vec3()),
+                units.format(placement.length_m),
+            )
+        }
+        ViewportTool::Dimension { a: Some(a), b, .. } => {
             let a = Vec3::from(a);
             let p = point?;
             let b = b.map(Vec3::from).unwrap_or(p);
@@ -215,7 +255,8 @@ fn readout(
             }
             (Some(a.midpoint(opposite)), text)
         }
-        ViewportTool::Circle(Some(start))
+        ViewportTool::GuideCircle(Some(start))
+        | ViewportTool::Circle(Some(start))
         | ViewportTool::Polygon {
             center: Some(start),
             ..
@@ -224,8 +265,10 @@ fn readout(
                 ViewportTool::Polygon { sides, .. } => sides,
                 _ => 24,
             };
-            let normal = Vec3::from(start.normal).normalize_or_zero();
-            let radius = normal.cross(point? - Vec3::from(start.position)).length();
+            let radius = start.radius_at(point?);
+            if matches!(tool, ViewportTool::GuideCircle(_)) {
+                return Some((point, format!("R {}", len(radius))));
+            }
             let suffix = if chinese { "边" } else { " sides" };
             (point, format!("R {}  ·  {sides}{suffix}", len(radius)))
         }
@@ -249,13 +292,19 @@ fn readout(
         ViewportTool::Rotate {
             center: Some(center),
             arm: Some(arm),
-        } => (point, center.angle_label(arm, point?.as_dvec3().to_array())),
+        } => (
+            point,
+            units.angle(center.degrees(arm, point?.as_dvec3().to_array())),
+        ),
         ViewportTool::Sketch {
             mode: SketchMode::Protractor | SketchMode::CenterArc | SketchMode::Pie,
             start: Some(center),
             second: Some(arm),
             ..
-        } => (point, center.angle_label(arm, point?.to_array())),
+        } => (
+            point,
+            angle(center.rotation_angle(arm, point?.to_array()).to_degrees()),
+        ),
         ViewportTool::Sketch {
             mode,
             start: Some(start),
@@ -286,10 +335,10 @@ fn readout(
                     let Some(b) = second.map(Vec3::from) else {
                         return Some(dist(a, p));
                     };
-                    let perp = Vec3::from(start.normal).cross(b - a).normalize_or_zero();
+                    let chord = crate::sketch::ArcChord::new(start, b.as_dvec3());
                     let mid = a.midpoint(b);
-                    let bulge = len(perp.dot(p - mid).abs());
-                    let label = if chinese { "拱高" } else { "Bulge" };
+                    let bulge = len(chord.bulge(p.to_array()).abs() as f32);
+                    let label = if chinese { "弓高" } else { "Bulge" };
                     (Some(mid), format!("{label} {bulge}"))
                 }
                 SketchMode::Axes => {
@@ -405,23 +454,67 @@ pub(super) fn draw(
     {
         let world = Vec3::from(hit.point.position);
         let mut text = label.to_owned();
-        if hit.object.is_some_and(|id| geometry.groups.contains(id)) {
+        // Native top-level meshes also have object IDs for selection and
+        // rendering. A direct subelement hit is outside any closed group.
+        let in_group = hit.object.is_some_and(|id| geometry.groups.contains(id));
+        #[cfg(not(target_arch = "wasm32"))]
+        let in_group = in_group
+            && hit.source.face.is_none_or(|t| t.source_face.is_none())
+            && hit.source.edge.is_none_or(|e| e.source_edge.is_none());
+        if matches!(tool, ViewportTool::Extrude { face: None })
+            && geometry.pull_boundaries(hit).is_some()
+        {
+            text = if chinese {
+                "单击推拉此面"
+            } else {
+                "Click to push or pull this face"
+            }
+            .into();
+            ink = MARKER;
+        } else if in_group {
             text.push_str(if chinese { " · 组内" } else { " in group" });
             ink = Color32::from_rgb(166, 60, 148);
         }
-        if let Inference::FromPoint(from) = kind {
-            let dir = (world - from).normalize_or_zero();
+        #[cfg(not(target_arch = "wasm32"))]
+        match kind {
+            Inference::Through(p) | Inference::Extension(p) => {
+                draw_guide_segment(painter, frame, rect, [p, world], Stroke::new(1.25_f32, ink))
+            }
+            Inference::FromPair(a, b) => {
+                for p in [a, b] {
+                    draw_guide_segment(
+                        painter,
+                        frame,
+                        rect,
+                        [p, world],
+                        Stroke::new(1.25_f32, ink),
+                    );
+                }
+            }
+            _ => {}
+        }
+        let guide = |from: Vec3, to: Vec3| {
+            let dir = (to - from).normalize_or_zero();
             let color = [ModelAxis::X, ModelAxis::Y, ModelAxis::Z]
                 .into_iter()
-                .find(|a| a.direction().dot(dir).abs() > 0.999)
+                .find(|a| geometry.drawing_direction(*a).as_vec3().dot(dir).abs() > 0.999)
                 .map_or(crate::chrome::MUTED, ModelAxis::color);
             draw_guide_segment(
                 painter,
                 frame,
                 rect,
-                [from, world],
+                [from, to],
                 Stroke::new(1.25_f32, color),
             );
+        };
+        match kind {
+            Inference::FromPoint(from) => guide(from, world),
+            #[cfg(not(target_arch = "wasm32"))]
+            Inference::Aligned(from, elbow) => {
+                guide(from, elbow);
+                guide(elbow, world);
+            }
+            _ => {}
         }
         if let ViewportTool::Extrude {
             face: Some(PullPreview { start, .. }),
@@ -437,12 +530,27 @@ pub(super) fn draw(
                 Stroke::new(1.25_f32, ink),
             );
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(tool, ViewportTool::Tape { start: None, .. })
+            && matches!(kind, Inference::Edge | Inference::Midpoint)
+            && let Some(edge) = hit.source.edge.filter(|e| e.source_edge.is_some())
+        {
+            let [a, b] = geometry.pick_edge(edge);
+            text.push_str(" · ");
+            text.push_str(&units.format(a.distance(b)));
+        }
         if let Some(at) = frame.screen(rect, world).filter(|p| rect.contains(*p)) {
             mark(painter, at, kind, ink);
             avoid[3] = Rect::from_center_size(at, Vec2::splat(19.0));
             avoid[4] = caption(painter, at, text, Some(ink), false, &avoid[..4]);
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let units = if matches!(tool, ViewportTool::Dimension { .. }) {
+        geometry.dimension_format.as_deref().unwrap_or(units)
+    } else {
+        units
+    };
     if let Some((world, text)) = readout(tool, point, units, chinese, height, offset, scale)
         && let Some(at) = world.and_then(|p| frame.screen(rect, p)).or(pointer)
     {
@@ -491,6 +599,10 @@ mod tests {
             |tool| readout(tool, Some(cursor), &units, false, Some(-1.25), None, None).unwrap();
         assert_eq!(measure(ViewportTool::Move(Some(ORIGIN))).1, "13.00 m");
         assert_eq!(
+            measure(ViewportTool::GuideCircle(Some(ORIGIN))).1,
+            "R 5.00 m"
+        );
+        assert_eq!(
             measure(ViewportTool::Circle(Some(ORIGIN))).1,
             "R 5.00 m  ·  24 sides"
         );
@@ -514,6 +626,7 @@ mod tests {
         );
         assert_eq!(
             measure(ViewportTool::TapeGuide {
+                start: [0.; 3],
                 source: [Vec3::ZERO.to_array(), Vec3::Z.to_array()]
             })
             .1,

@@ -569,11 +569,13 @@ impl Workbench {
         }
         let query = self.shortcuts.query.trim().to_lowercase();
         let mut rows: Vec<_> = actions::actions()
+            .filter(|action| action.visible(self))
             .filter_map(|action| {
-                let label = action.label(self);
+                let (en, zh) = action.labels(self);
+                let label = self.t(en, zh);
                 let category = action.category(self);
                 let shortcut = self.shortcuts.label(action, &ctx);
-                let haystack = format!("{label} {category} {shortcut}").to_lowercase();
+                let haystack = format!("{en} {zh} {category} {shortcut}").to_lowercase();
                 query
                     .split_whitespace()
                     .all(|word| haystack.contains(word))
@@ -836,6 +838,7 @@ mod tests {
         check(shift, Key::P, Action::ToggleProjection);
         check(plain, Key::H, Action::Tool(Tool::Pan));
         check(shift, Key::H, Action::Tool(Tool::Protractor));
+        check(shift, Key::N, Action::North);
         check(ctrl | Modifiers::ALT, Key::Z, Action::FitSelection);
         #[cfg(not(target_arch = "wasm32"))]
         {

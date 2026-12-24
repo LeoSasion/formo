@@ -55,7 +55,7 @@ impl Mesh {
         height: f64,
         scale: f64,
     ) -> Result<()> {
-        if !self.is_solid() || self.source().is_some() {
+        if !self.is_solid() || self.has_rims() {
             return fail(
                 "not_prism",
                 "Choose a box or an orthogonal profile extrusion.",

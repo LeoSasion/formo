@@ -33,6 +33,60 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ------------------------------------------------------------------------
+adler2-2.0.1 | 0BSD OR MIT OR Apache-2.0 | https://github.com/oyvindln/adler2
+allocator-api2-0.2.22 | MIT OR Apache-2.0 | https://github.com/zakarumych/allocator-api2
+displaydoc-0.2.7 | MIT OR Apache-2.0 | https://github.com/yaahc/displaydoc
+dyn-clone-1.0.20 | MIT OR Apache-2.0 | https://github.com/dtolnay/dyn-clone
+fastrand-2.5.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/fastrand
+itoa-1.0.19 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa
+once_cell-1.21.4 | MIT OR Apache-2.0 | https://github.com/matklad/once_cell
+pin-project-lite-0.2.19 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project-lite
+portable-atomic-1.15.0 | Apache-2.0 OR MIT | https://github.com/taiki-e/portable-atomic
+portable-atomic-util-0.2.8 | Apache-2.0 OR MIT | https://github.com/taiki-e/portable-atomic-util
+proc-macro2-1.0.107 | MIT OR Apache-2.0 | https://github.com/dtolnay/proc-macro2
+quote-1.0.47 | MIT OR Apache-2.0 | https://github.com/dtolnay/quote
+ref-cast-1.0.27 | MIT OR Apache-2.0 | https://github.com/dtolnay/ref-cast
+ref-cast-impl-1.0.27 | MIT OR Apache-2.0 | https://github.com/dtolnay/ref-cast
+rustc-hash-2.1.3 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash
+rustversion-1.0.23 | MIT OR Apache-2.0 | https://github.com/dtolnay/rustversion
+serde-1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde
+serde_core-1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde
+serde_derive-1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde
+serde_derive_internals-0.30.0 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde
+serde_json-1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json
+syn-2.0.119 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn
+syn-3.0.10 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn
+thiserror-2.0.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror
+thiserror-impl-2.0.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror
+typed-path-0.13.0 | MIT OR Apache-2.0 | https://github.com/chipsenkbeil/typed-path
+wasmparser-0.228.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/wasm-tools/blob/e66235859a6ec0502bf6f9dcc358953eda4cafcc/LICENSE-MIT
+zmij-1.0.23 | MIT | https://github.com/dtolnay/zmij
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------
 ahash-0.8.17 | MIT OR Apache-2.0 | https://github.com/tkaitchuck/ahash
 
 Copyright (c) 2018 Tom Kaitchuck
@@ -90,59 +144,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-
-------------------------------------------------------------------------
-allocator-api2-0.2.22 | MIT OR Apache-2.0 | https://github.com/zakarumych/allocator-api2
-displaydoc-0.2.7 | MIT OR Apache-2.0 | https://github.com/yaahc/displaydoc
-dyn-clone-1.0.20 | MIT OR Apache-2.0 | https://github.com/dtolnay/dyn-clone
-fastrand-2.5.0 | Apache-2.0 OR MIT | https://github.com/smol-rs/fastrand
-itoa-1.0.19 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa
-once_cell-1.21.4 | MIT OR Apache-2.0 | https://github.com/matklad/once_cell
-pin-project-lite-0.2.19 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project-lite
-portable-atomic-1.15.0 | Apache-2.0 OR MIT | https://github.com/taiki-e/portable-atomic
-portable-atomic-util-0.2.8 | Apache-2.0 OR MIT | https://github.com/taiki-e/portable-atomic-util
-proc-macro2-1.0.107 | MIT OR Apache-2.0 | https://github.com/dtolnay/proc-macro2
-quote-1.0.47 | MIT OR Apache-2.0 | https://github.com/dtolnay/quote
-ref-cast-1.0.27 | MIT OR Apache-2.0 | https://github.com/dtolnay/ref-cast
-ref-cast-impl-1.0.27 | MIT OR Apache-2.0 | https://github.com/dtolnay/ref-cast
-rustc-hash-2.1.3 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash
-rustversion-1.0.23 | MIT OR Apache-2.0 | https://github.com/dtolnay/rustversion
-serde-1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde
-serde_core-1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde
-serde_derive-1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde
-serde_derive_internals-0.30.0 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde
-serde_json-1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json
-syn-2.0.119 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn
-syn-3.0.10 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn
-thiserror-2.0.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror
-thiserror-impl-2.0.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror
-typed-path-0.13.0 | MIT OR Apache-2.0 | https://github.com/chipsenkbeil/typed-path
-wasmparser-0.228.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/wasm-tools/blob/e66235859a6ec0502bf6f9dcc358953eda4cafcc/LICENSE-MIT
-zmij-1.0.23 | MIT | https://github.com/dtolnay/zmij
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
 autocfg-1.5.1 | Apache-2.0 OR MIT | https://github.com/cuviper/autocfg
@@ -732,6 +733,35 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+------------------------------------------------------------------------
+fdeflate-0.3.7 | MIT OR Apache-2.0 | https://github.com/image-rs/fdeflate
+
+MIT License
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
 flate2-1.1.11 | MIT OR Apache-2.0 | https://github.com/rust-lang/flate2-rs
@@ -1663,6 +1693,36 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------
+miniz_oxide-0.8.9 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
+miniz_oxide-0.9.1 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide
+
+MIT License
+
+Copyright 2013-2014 RAD Game Tools and Valve Software
+Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC
+Copyright (c) 2017 Frommi
+Copyright (c) 2017-2024 oyvindln
+
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------
 ndarray-0.17.2 | MIT OR Apache-2.0 | https://github.com/rust-ndarray/ndarray
 
 Copyright (c) 2015 - 2021 Ulrik Sverdrup "bluss",
@@ -1771,6 +1831,35 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+------------------------------------------------------------------------
+png-0.18.1 | MIT OR Apache-2.0 | https://github.com/image-rs/image-png
+
+Copyright (c) 2015 nwin
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------
 postcard-1.1.3 | MIT OR Apache-2.0 | https://github.com/jamesmunns/postcard
@@ -2203,6 +2292,31 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+------------------------------------------------------------------------
+simd-adler32-0.3.10 | MIT | https://github.com/mcountryman/simd-adler32
+
+MIT License
+
+Copyright (c) [2021] [Marvin Countryman]
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ------------------------------------------------------------------------
 slab-0.4.12 | MIT | https://github.com/tokio-rs/slab

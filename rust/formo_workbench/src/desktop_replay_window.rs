@@ -128,6 +128,47 @@ impl Replay {
         let inside = [2., 0., 1.55];
         let edge = [2.6, 0., 1.65];
         let enlarged = [2.9, 0., 1.65];
+        if (5..=8).contains(&n) {
+            self.check_drawing_frame(raw, [0.8, 0.1, 0.])?;
+        }
+        // Keep P active after the first extrusion. Pick the top, then
+        // the right side, before cutting the same wall in later phases.
+        if n == 16 && self.repeat_phase < 12 {
+            let step = self.repeat_phase;
+            let top = step < 6;
+            let target = if top { [2., 0.1, 1.] } else { [3.5, 0.1, 1.5] };
+            match step % 6 {
+                k @ 0..=2 => self.pointer(raw, target, click(k))?,
+                3 => {
+                    let axis = if top { [0., 0., 1.] } else { [1., 0., 0.] };
+                    let Gesture::Extrude {
+                        anchor, region, id, ..
+                    } = &self.app.gesture
+                    else {
+                        return Err(format!(
+                            "missed repeat P at {target:?}, tool {:?}",
+                            self.app.tool
+                        ));
+                    };
+                    check(
+                        region.is_some()
+                            && anchor.normal == axis
+                            && Some(id) == self.window_id.as_ref(),
+                        &format!(
+                            "repeat P at {target:?} picked {region:?} along {:?}",
+                            anchor.normal
+                        ),
+                    )?;
+                    raw.events
+                        .push(Event::Text(if top { "+2000mm" } else { "+500mm" }.into()));
+                }
+                4 => key(raw, Key::Enter, plain),
+                _ => key(raw, Key::Z, Modifiers::SHIFT),
+            }
+            self.repeat_phase += 1;
+            self.skip = 2;
+            return Ok(());
+        }
         eprintln!(
             "window {n} tool={:?} selected={} input={:?} revision={:?}",
             self.app.tool,
@@ -179,9 +220,10 @@ impl Replay {
             }
             2..=4 => self.pointer(raw, [0.; 3], click(n - 2))?,
             5 => self.pointer(raw, [0.8, 0.1, 0.], None)?,
-            6 => raw.events.push(Event::Text("4000mm × 200mm".into())),
+            6 => raw.events.push(Event::Text("3500mm × 200mm".into())),
             7 | 14 | 59 | 84 | 95 | 107 | 127 | 139 => key(raw, Key::Enter, plain),
             8 => {
+                self.drawing_pixels = None;
                 self.window_id = self.app.selected.first().cloned();
                 self.check_block([4, 4, 1], None)?;
                 key(raw, Key::Z, Modifiers::SHIFT);
@@ -193,7 +235,7 @@ impl Replay {
                     matches!(self.app.gesture, Gesture::Extrude { .. }),
                     "missing initial P",
                 )?;
-                raw.events.push(Event::Text("+3000mm".into()));
+                raw.events.push(Event::Text("+1000mm".into()));
             }
             15 => {
                 self.check_block(block, None)?;
@@ -201,6 +243,10 @@ impl Replay {
             }
             16 | 21 => {
                 self.check_block(block, None)?;
+                check(
+                    self.app.objects[0].bounds == Some([[0.; 3], [4., 0.2, 3.]]),
+                    "repeat pulls changed the wrong bounds",
+                )?;
                 key(raw, Key::R, plain);
             }
             17..=19 | 22..=24 => self.pointer(raw, anchor, click((n - 17) % 5))?,

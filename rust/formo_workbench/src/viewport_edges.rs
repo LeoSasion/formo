@@ -12,7 +12,23 @@ const START: u32 = 8;
 const END: u32 = 16;
 const PAINT: u32 = 32;
 
-fn regular_edges(display: DisplayOptions) -> bool {
+// Alternating boundaries in quarter millimetres, then the period. A
+// zero-width interval cannot draw. All ten built-ins are exact at this scale.
+fn dash_intervals(kind: formo_api::LineType) -> [u32; 2] {
+    let mut row = [0u8; 8];
+    let mut end = 0;
+    for (i, &piece) in kind.pattern().iter().enumerate() {
+        end += (4. * piece) as u8;
+        row[i] = end;
+    }
+    row[6] = end;
+    [
+        u32::from_le_bytes([row[0], row[1], row[2], row[3]]),
+        u32::from_le_bytes([row[4], row[5], row[6], 0]),
+    ]
+}
+
+pub(super) fn regular_edges(display: DisplayOptions) -> bool {
     display.edges
         || display
             .appearance
@@ -26,12 +42,13 @@ pub(super) struct ModelEdge {
     normals: [[f32; 3]; 2],
     object: f32,
     flags: u32,
+    dash: [u32; 2],
 }
 
 impl ModelEdge {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+    const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
         0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3,
-        4 => Float32, 5 => Uint32
+        4 => Float32, 5 => Uint32, 6 => Uint32x2
     ];
 
     pub(super) fn new(edge: &Edge, object: f32) -> Self {
@@ -40,12 +57,19 @@ impl ModelEdge {
         // Only outside geometry uses the fade byte. Reuse the high three
         // bytes for paint on in-scope model edges and their endpoint markers.
         let color = match edge.material_color {
-            Some([r, g, b]) if !edge.outside => PAINT | u32::from_le_bytes([0, r, g, b]),
+            Some([r, g, b]) if !edge.outside || edge.outside_fade == Some(0) => {
+                PAINT | u32::from_le_bytes([0, r, g, b])
+            }
             _ => u32::from(edge.outside_fade.unwrap_or(191)) << 8,
         };
         Self {
             points: edge.points,
             normals: edge.normals,
+            dash: if edge.custom_dash[1] != 0 {
+                edge.custom_dash
+            } else {
+                dash_intervals(edge.linetype)
+            },
             object,
             flags: flag(edge.boundary, BOUNDARY)
                 | flag(edge.soft, SOFT)
@@ -481,6 +505,8 @@ mod tests {
         edge.outside = true;
         let faded = ModelEdge::new(&edge, 1.0);
         assert_eq!(faded.flags, (42 << 8) | OUTSIDE | SOFT | END);
+        edge.outside_fade = Some(0);
+        assert_eq!(ModelEdge::new(&edge, 1.0).flags, packed.flags | OUTSIDE);
     }
 
     #[test]
@@ -504,17 +530,35 @@ mod tests {
             frame_aspect: None,
             lens: Default::default(),
         };
-        let mut draw = |material_color, soft, edges, selected| {
+        use formo_api::LineType;
+        let mut render = |material_color, soft, edges, selected, linetype, custom: bool| {
+            let mut patterns = Vec::new();
+            if custom {
+                let mut row = [0.; 32];
+                // Four intervals, repeating exactly the built-in dashed stroke.
+                row[..8].copy_from_slice(&[12., 18., 30., 36., 48., 54., 66., 72.]);
+                patterns.push(row);
+            }
             let edge = Edge {
                 points: [[-1.5, 0., 0.], [1.5, 0., 0.]],
                 object: Some("wall".into()),
                 normals: [[0., -1., 0.]; 2],
                 material_color,
+                linetype,
+                custom_dash: if custom {
+                    [72f32.to_bits(), 0x8000_0000]
+                } else {
+                    [0; 2]
+                },
                 soft,
                 ..Default::default()
             };
             let mut source = CaptureSource::saved(
-                RenderScene { edges: vec![edge], ..Default::default() },
+                RenderScene {
+                    edges: vec![edge],
+                    line_patterns: patterns,
+                    ..Default::default()
+                },
                 pose,
                 DisplayOptions { grid: false, edges, ..Default::default() },
             );
@@ -526,6 +570,9 @@ mod tests {
             rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap().rgba
         };
         let red = Some([255, 0, 0]);
+        let mut draw = |color, soft, visible, selected| {
+            render(color, soft, visible, selected, LineType::Continuous, false)
+        };
         let painted = draw(red, false, true, false);
         let selected = draw(red, false, true, true);
         let hidden = draw(red, false, false, false);
@@ -537,7 +584,33 @@ mod tests {
         assert_eq!(selected, draw(None, false, true, true));
         assert_eq!(hidden, draw(None, false, false, false));
         assert_eq!(hidden, draw(red, true, true, false));
-        eprintln!("FORMO_PAINT_CAPTURE red_pixels={red_pixels}");
+        let dashed = render(red, false, true, false, LineType::Dashed, false);
+        let ink = |frame: &[u8]| {
+            frame
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[0] > 100 && p[1] < 10 && p[2] < 10 && p[3] > 0)
+                .count()
+        };
+        assert_eq!(
+            ink(&render(red, false, true, false, LineType::Continuous, true)),
+            ink(&dashed)
+        );
+        let dashes = ink(&dashed);
+        assert!(
+            dashes * 10 > red_pixels * 5 && dashes * 10 < red_pixels * 8,
+            "{dashes} of {red_pixels} painted"
+        );
+        assert_eq!(
+            render(red, true, true, false, LineType::Dotted, false),
+            hidden
+        );
+        assert_eq!(
+            render(red, false, false, false, LineType::Center, false),
+            hidden
+        );
+        eprintln!("FORMO_PAINT_CAPTURE red_pixels={red_pixels} dashed={dashes}");
     }
 
     #[test]

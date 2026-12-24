@@ -14,6 +14,10 @@ use crate::{
     chrome,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "imports/native_preferences.rs"]
+mod native_preferences;
+
 const MAX_BUNDLE: u32 = 128 * 1024 * 1024;
 const OBJ_EXTENSIONS: &[&str] = &[
     "obj", "mtl", "png", "jpg", "jpeg", "bmp", "gif", "tif", "tiff", "webp", "tga",
@@ -177,7 +181,7 @@ pub(super) struct Imports {
     pub(super) navigation: crate::viewport::NavigationPreferences,
     page: PreferencePage,
     pub(super) save: super::document_preferences::SavePreferences,
-    group_edit: super::document_preferences::GroupPreferences,
+    pub(super) group_edit: super::document_preferences::GroupPreferences,
     confirm: Option<(Format, Prepared)>,
     failure: Option<(String, String)>,
     notice: Option<(String, f64)>,
@@ -415,6 +419,18 @@ impl Workbench {
     }
 
     pub(super) fn open_import_preferences(&mut self, ctx: &Context) {
+        if self.is_native() {
+            self.imports.page = PreferencePage::GroupEdit;
+            self.imports.preferences = Some(Preferences {
+                navigation: self.imports.navigation,
+                save: self.imports.save,
+                group_edit: self.imports.group_edit,
+                obj_unit: Unit::M,
+                dxf_unit: Unit::Mm,
+                dxf_make_faces: false,
+            });
+            return;
+        }
         let url = format!("{}{}", self.endpoint, PREFERENCES_ENDPOINT);
         self.imports.page = PreferencePage::General;
         self.import_request(ctx, Request::get(url), |result| {
@@ -445,15 +461,22 @@ impl Workbench {
         }
     }
 
+    pub(super) fn apply_save_preferences(
+        &mut self,
+        save: super::document_preferences::SavePreferences,
+    ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.imports.save.auto_recovery != save.auto_recovery
+            || self.imports.save.recovery_minutes != save.recovery_minutes
+        {
+            self.projects.rearm_backup(save, self.dirty);
+        }
+        self.imports.save = save;
+    }
+
     fn apply_workbench_preferences(&mut self, ctx: &Context, preferences: Preferences) {
         self.apply_navigation_preferences(ctx, preferences.navigation);
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.imports.save.auto_recovery != preferences.save.auto_recovery
-            || self.imports.save.recovery_minutes != preferences.save.recovery_minutes
-        {
-            self.projects.rearm_backup(preferences.save, self.dirty);
-        }
-        self.imports.save = preferences.save;
+        self.apply_save_preferences(preferences.save);
         let changed = self.imports.group_edit != preferences.group_edit;
         self.imports.group_edit = preferences.group_edit;
         if changed
@@ -906,7 +929,17 @@ impl Workbench {
                     PreferencePage::Save,
                     PreferencePage::Import,
                 ] {
-                    if chrome::menu_row(ui, label(tab), "", tab == page, true).clicked() {
+                    if self.is_native() && tab == PreferencePage::Import {
+                        continue;
+                    }
+                    let response = chrome::menu_row(ui, label(tab), "", tab == page, true);
+                    #[cfg(feature = "qa-benchmark")]
+                    if tab == PreferencePage::Save {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::new("qa-save-tab"), response.rect.center())
+                        });
+                    }
+                    if response.clicked() {
                         page = tab;
                         if !columns {
                             ui.close();
@@ -919,6 +952,7 @@ impl Workbench {
                     #[cfg(windows)]
                     (self.t("3D mouse", "三维鼠标"), Action::SpaceMouse),
                 ] {
+                    if !action.visible(self){continue;}
                     if chrome::menu_row(ui, label, "", false, self.enabled(action, ctx)).clicked() {
                         navigate = Some(action);
                         if !columns {
@@ -1012,13 +1046,15 @@ impl Workbench {
             );
             ui.add_space(6.0);
             chrome::dialog_actions(ui, |ui| {
-                save = ui
-                    .add_enabled(
-                        !self.busy,
-                        chrome::dialog_primary(self.t("Save", "保存"))
-                            .min_size(Vec2::new(100.0, 40.0)),
-                    )
-                    .clicked();
+                let button = ui.add_enabled(
+                    !self.busy,
+                    chrome::dialog_primary(self.t("Save", "保存")).min_size(Vec2::new(100.0, 40.0)),
+                );
+                #[cfg(feature = "qa-benchmark")]
+                ctx.data_mut(|d| {
+                    d.insert_temp(egui::Id::new("qa-save-preferences"), button.rect.center())
+                });
+                save = button.clicked();
                 close |= ui
                     .add_enabled(
                         !self.busy,
@@ -1030,6 +1066,17 @@ impl Workbench {
         });
         self.imports.page = page;
         if save {
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.is_native() {
+                if let Err(e) = self.save_native_preferences(ctx, draft) {
+                    self.error = Some(format!(
+                        "{} {e}",
+                        self.t("Could not save preferences.", "无法保存偏好设置。")
+                    ));
+                    self.imports.preferences = Some(draft);
+                }
+                return;
+            }
             let url = format!("{}{}", self.endpoint, PREFERENCES_ENDPOINT);
             self.import_request(ctx, api::json_request(url, json!(draft)), |result| {
                 Event::PreferencesSaved(receive(result))

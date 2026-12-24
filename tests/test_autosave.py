@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
 """Auto-save recovery slots (core/autosave.py).
 
-The invariant under test: a slot exists only between write() and clear() —
+The invariant under test: a slot exists between write() and successful clear() —
 its existence IS the "interrupted session" signal. Slots live in the user
 data dir (not beside the document: syncing drives have truncated mid-write
 files there), one per absolute document path plus an untitled slot.
@@ -101,6 +101,42 @@ def test_clear_retires_the_slot_instead_of_deleting_it(slot_dir, monkeypatch):
     assert len(list(autosave.discarded_dir().glob("*.igz"))) <= 3
     # clearing a document without a slot is a no-op
     autosave.clear(Path("/tmp/proyecto/otro.igz"))
+
+
+@pytest.mark.parametrize("failure", ["directory", "replace"])
+def test_failed_retirement_preserves_the_live_slot(monkeypatch, failure):
+    slot = autosave.slot_for(None)
+    slot.write_bytes(b"only recovery copy")
+
+    def fail(*args):
+        raise PermissionError("archive unavailable")
+
+    if failure == "directory":
+        monkeypatch.setattr(autosave, "discarded_dir", fail)
+    else:
+        monkeypatch.setattr(Path, "replace", fail)
+    autosave.clear(None)
+    assert autosave.pending(None) == slot
+    assert slot.read_bytes() == b"only recovery copy"
+
+
+def test_retirements_with_identical_timestamps_preserve_both_copies(monkeypatch):
+    import datetime
+
+    class FrozenClock(datetime.datetime):
+        @classmethod
+        def now(cls):
+            return cls(2026, 1, 1)
+
+    monkeypatch.setattr(datetime, "datetime", FrozenClock)
+    slot = autosave.slot_for(None)
+    for data in (b"first", b"second"):
+        slot.write_bytes(data)
+        autosave.clear(None)
+        assert autosave.pending(None) is None
+    assert sorted(p.read_bytes() for p in autosave.discarded_dir().glob("*.igz")) == [
+        b"first", b"second",
+    ]
 
 
 def test_autosave_dir_follows_process_appdata_on_windows(tmp_path,

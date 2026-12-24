@@ -5,7 +5,7 @@
 use crate::drawing_vector::V3 as V;
 
 // Suppress a linear frame for degenerate or nearly parallel segments.
-fn frame<E>(
+pub(crate) fn frame<E>(
     ab: V,
     u: V,
     norm: &impl Fn(V) -> Result<f32, E>,

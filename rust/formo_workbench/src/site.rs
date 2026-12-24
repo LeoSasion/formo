@@ -25,6 +25,83 @@ pub(crate) struct Snapshot {
     points: usize,
     paths: usize,
     eraser_ids: Vec<Option<String>>,
+    #[serde(skip)]
+    native: Option<(String, Overlays)>,
+    #[serde(skip)]
+    path_ids: Vec<String>,
+    #[serde(skip)]
+    datum: Option<formo_core::model::survey::Datum>,
+    #[serde(skip)]
+    north: f64,
+}
+
+impl Snapshot {
+    pub(crate) fn native(
+        book: &formo_core::model::survey::Book,
+        revision: &Option<String>,
+        north: f64,
+    ) -> Self {
+        let mut points = book
+            .surveys
+            .iter()
+            .flat_map(|s| {
+                s.points.iter().map(|p| GeoPoint {
+                    position: s.local(p, book.datum).map(|x| x as f32),
+                    name: p.name.clone(),
+                })
+            })
+            .collect::<Vec<_>>();
+        points.extend(book.markers.iter().map(|m| GeoPoint {
+            name: m.name.clone(),
+            position: m.position.map(|v| v as f32),
+        }));
+        let origin = book.datum.map(|grid| {
+            Coordinates::native(formo_core::model::survey::Coordinates {
+                local: Some([0.; 3]),
+                grid: Some(grid),
+                latlon: grid.latlon(),
+            })
+        });
+        let mut path_ids = Vec::new();
+        let paths = book
+            .routes
+            .iter()
+            .filter(|r| r.terrain_id.is_none())
+            .map(|r| {
+                path_ids.push(r.id.clone());
+                crate::viewport::SitePath {
+                    points: r.points.iter().map(|p| p.map(|x| x as f32)).collect(),
+                    closed: r.closed,
+                    name: r.name.clone(),
+                    eraser_id: Some(format!("path:{}", r.id)),
+                }
+            })
+            .collect::<Vec<_>>();
+        Self {
+            datum: book.datum,
+            north,
+            origin,
+            points: points.len(),
+            paths: paths.len(),
+            path_ids,
+            native: revision.clone().map(|v| {
+                (
+                    v,
+                    Overlays {
+                        points,
+                        paths,
+                        elevations: Default::default(),
+                    },
+                )
+            }),
+            ..Default::default()
+        }
+    }
+    pub(crate) fn surface(&mut self, id: &str, alt: f64) {
+        if let Some((_, overlay)) = &mut self.native {
+            overlay.elevations.insert(id.into(), alt);
+        }
+    }
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -36,6 +113,34 @@ struct Coordinates {
     easting: Option<f64>,
     northing: Option<f64>,
     local: Option<[f64; 3]>,
+    altitude: Option<f64>,
+}
+
+impl Coordinates {
+    fn native(c: formo_core::model::survey::Coordinates) -> Self {
+        Self {
+            lat: c.latlon.map(|ll| ll[0]),
+            lon: c.latlon.map(|ll| ll[1]),
+            zone: c.grid.map(|d| d.zone),
+            northern: c.grid.map(|d| d.northern),
+            easting: c.grid.map(|d| d.origin[0]),
+            northing: c.grid.map(|d| d.origin[1]),
+            altitude: c.grid.map(|d| d.origin[2]),
+            local: c.local,
+        }
+    }
+}
+impl Snapshot {
+    fn convert(&self, request: Value, locating: bool) -> Result<Coordinates, String> {
+        let position = serde_json::from_value(request).map_err(|e| e.to_string())?;
+        formo_core::model::survey::convert(
+            position,
+            if locating { None } else { self.datum },
+            self.north,
+        )
+        .map(Coordinates::native)
+        .map_err(|e| e.message)
+    }
 }
 
 #[derive(Deserialize)]
@@ -221,8 +326,15 @@ impl Default for Site {
 }
 
 impl Site {
+    pub(super) fn latlon(&self) -> Option<[f64; 2]> {
+        let origin = self.snapshot.origin.as_ref()?;
+        Some([origin.lat?, origin.lon?])
+    }
+
     pub(super) fn eraser_paths(&self, revision: Option<&str>) -> &[crate::viewport::SitePath] {
-        if self.show && revision.is_some() && self.overlay_revision.as_deref() == revision
+        if self.show
+            && revision.is_some()
+            && self.overlay_revision.as_deref() == revision
             && let Some(overlays) = &self.overlays
         {
             return &overlays.paths;
@@ -230,12 +342,22 @@ impl Site {
         &[]
     }
 
-    pub(super) fn apply(&mut self, snapshot: Snapshot, replaced: bool) {
+    pub(super) fn apply(&mut self, mut snapshot: Snapshot, replaced: bool) {
         if replaced {
             self.trace = Default::default();
             self.draft = None;
             self.overlays = None;
             self.overlay_revision = None;
+        }
+        if let Some((revision, overlays)) = snapshot.native.take() {
+            if self.overlay_revision.as_ref() != Some(&revision) {
+                self.trace.cancel_grab();
+            }
+            self.overlay_revision = Some(revision);
+            self.overlays = Some(overlays);
+            if replaced || snapshot.points > self.snapshot.points {
+                self.show = snapshot.points > 0 || snapshot.paths > 0;
+            }
         }
         self.snapshot = snapshot;
     }
@@ -287,6 +409,14 @@ impl Workbench {
                 .unwrap_or(snapshot.default);
             draft.geographic(location);
             draft.values[2].clear();
+            if self.is_native() {
+                if let Some(grid) = snapshot.datum {
+                    draft.mode = Mode::Utm;
+                    draft.values = grid.origin.map(|v| v.to_string());
+                } else {
+                    draft.values = Default::default();
+                }
+            }
         }
         self.site.draft = Some(draft);
     }
@@ -337,7 +467,10 @@ impl Workbench {
         });
         if self.site.snapshot.points > 0 || self.site.snapshot.paths > 0 {
             let show = self.t("Show survey points and paths", "显示测点与路径");
-            ui.add_enabled(!self.tracing_path(), egui::Checkbox::new(&mut self.site.show, show));
+            ui.add_enabled(
+                !self.tracing_path(),
+                egui::Checkbox::new(&mut self.site.show, show),
+            );
         }
         ui.separator();
     }
@@ -398,7 +531,8 @@ impl Workbench {
                 }
             }
         }
-        if self.site.show
+        if !self.is_native()
+            && self.site.show
             && !self.busy
             && self.site.overlay_revision.as_deref() != self.modeling.revision()
             && let (Some(url), Some(revision)) =
@@ -425,7 +559,7 @@ impl Workbench {
         let mut apply = false;
         let mut cancel = false;
         let modal = chrome::modal(ctx, "project-location", |ui| {
-            let width = chrome::dialog_width(ctx, 910.0);
+            let width = chrome::dialog_width(ctx, if self.is_native() { 460. } else { 910.0 });
             ui.set_width(width);
             let title = match draft.purpose {
                 Purpose::Location => self.t("Project Location", "项目位置"),
@@ -436,55 +570,59 @@ impl Workbench {
             egui::ScrollArea::vertical()
                 .max_height((ctx.content_rect().height() - 160.0).max(100.0))
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let input = ui.add(
-                            egui::TextEdit::singleline(&mut draft.query)
-                                .desired_width((ui.available_width() - 110.0).max(120.0))
-                                .hint_text(self.t("Search for a place", "搜索地点"))
-                                .char_limit(150),
-                        );
-                        if ui
-                            .add_enabled(
-                                !draft.waiting && !draft.query.trim().is_empty(),
-                                egui::Button::new(self.t("Search", "搜索")),
-                            )
-                            .clicked()
-                            || (!draft.waiting
-                                && input.lost_focus()
-                                && ui.input(|input| input.key_pressed(egui::Key::Enter)))
-                        {
-                            fetch = Some(("site-search", json!({"query":draft.query})));
-                        }
-                    });
-                    let mut place = None;
-                    if !draft.places.is_empty() {
-                        egui::ScrollArea::vertical()
-                            .id_salt("place-results")
-                            .max_height(100.0)
-                            .show(ui, |ui| {
-                                for row in &draft.places {
-                                    if ui.button(&row.name).clicked() {
-                                        place = Some([row.lat, row.lon]);
-                                    }
-                                }
-                            });
-                    }
-                    if let Some(position) = place {
-                        draft.geographic(position);
-                        draft.places.clear();
-                        fetch = map_request(&draft);
-                    }
-                    if width >= 700.0 {
-                        ui.horizontal_top(|ui| {
-                            ui.vertical(|ui| {
-                                ui.set_width(width * 0.54);
-                                self.site_map(ui, &mut draft, &mut fetch);
-                            });
-                            ui.vertical(|ui| self.site_fields(ui, &mut draft, &mut fetch));
-                        });
-                    } else {
-                        self.site_map(ui, &mut draft, &mut fetch);
+                    if self.is_native() {
                         self.site_fields(ui, &mut draft, &mut fetch);
+                    } else {
+                        ui.horizontal(|ui| {
+                            let input = ui.add(
+                                egui::TextEdit::singleline(&mut draft.query)
+                                    .desired_width((ui.available_width() - 110.0).max(120.0))
+                                    .hint_text(self.t("Search for a place", "搜索地点"))
+                                    .char_limit(150),
+                            );
+                            if ui
+                                .add_enabled(
+                                    !draft.waiting && !draft.query.trim().is_empty(),
+                                    egui::Button::new(self.t("Search", "搜索")),
+                                )
+                                .clicked()
+                                || (!draft.waiting
+                                    && input.lost_focus()
+                                    && ui.input(|input| input.key_pressed(egui::Key::Enter)))
+                            {
+                                fetch = Some(("site-search", json!({"query":draft.query})));
+                            }
+                        });
+                        let mut place = None;
+                        if !draft.places.is_empty() {
+                            egui::ScrollArea::vertical()
+                                .id_salt("place-results")
+                                .max_height(100.0)
+                                .show(ui, |ui| {
+                                    for row in &draft.places {
+                                        if ui.button(&row.name).clicked() {
+                                            place = Some([row.lat, row.lon]);
+                                        }
+                                    }
+                                });
+                        }
+                        if let Some(position) = place {
+                            draft.geographic(position);
+                            draft.places.clear();
+                            fetch = map_request(&draft);
+                        }
+                        if width >= 700.0 {
+                            ui.horizontal_top(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_width(width * 0.54);
+                                    self.site_map(ui, &mut draft, &mut fetch);
+                                });
+                                ui.vertical(|ui| self.site_fields(ui, &mut draft, &mut fetch));
+                            });
+                        } else {
+                            self.site_map(ui, &mut draft, &mut fetch);
+                            self.site_fields(ui, &mut draft, &mut fetch);
+                        }
                     }
                     if draft.waiting {
                         ui.spinner();
@@ -510,6 +648,33 @@ impl Workbench {
                     .clicked();
             });
         });
+        if self.is_native() && apply {
+            let valid = if draft.purpose == Purpose::Path {
+                draft.nodes.iter().try_for_each(|p| {
+                    self.site
+                        .snapshot
+                        .convert(p.clone(), false)
+                        .and_then(|c| self.require_local(c))
+                })
+            } else {
+                let locating = draft.purpose == Purpose::Location;
+                self.site
+                    .snapshot
+                    .convert(draft.position().unwrap_or_default(), locating)
+                    .and_then(|c| {
+                        if locating {
+                            Ok(())
+                        } else {
+                            self.require_local(c)
+                        }
+                    })
+            };
+            if let Err(e) = valid {
+                draft.error = Some(e);
+                self.site.draft = Some(draft);
+                return;
+            }
+        }
         if apply {
             let request = match draft.purpose {
                 Purpose::Location => {
@@ -529,11 +694,37 @@ impl Workbench {
             self.edit(ctx, request);
         } else if !cancel && !modal.should_close() {
             if let Some((endpoint, request)) = fetch {
-                draft.waiting = self.fetch_site(ctx, endpoint, request);
                 draft.error = None;
+                if self.is_native() {
+                    draft.converted = match self
+                        .site
+                        .snapshot
+                        .convert(request, draft.purpose == Purpose::Location)
+                    {
+                        Ok(c) => Some(c),
+                        Err(e) => {
+                            draft.error = Some(e);
+                            None
+                        }
+                    };
+                } else {
+                    draft.waiting = self.fetch_site(ctx, endpoint, request);
+                }
             }
             self.site.draft = Some(draft);
         }
+    }
+
+    fn require_local(&self, point: Coordinates) -> Result<(), String> {
+        if point.local.is_none() {
+            return Err(self
+                .t(
+                    "Set the project location before adding geographic points.",
+                    "请先设置项目位置，再添加地理坐标点。",
+                )
+                .into());
+        }
+        Ok(())
     }
 
     fn fetch_site(&mut self, ctx: &Context, endpoint: &'static str, request: Value) -> bool {
@@ -701,6 +892,7 @@ impl Workbench {
     ) {
         ui.label(RichText::new(self.t("Location Point", "定位点")).strong());
         let previous = draft.mode;
+        let before = draft.position();
         field_row(ui, self.t("Coordinates", "坐标系"), |ui| {
             let label = |mode| match mode {
                 Mode::Wgs => "WGS 84",
@@ -711,6 +903,12 @@ impl Workbench {
                 .selected_text(label(draft.mode))
                 .show_ui(ui, |ui| {
                     for mode in [Mode::Wgs, Mode::Utm, Mode::Local] {
+                        if mode == Mode::Local
+                            && self.is_native()
+                            && draft.purpose == Purpose::Location
+                        {
+                            continue;
+                        }
                         if chrome::combo_option(ui, &mut draft.mode, mode, label(mode)).clicked() {
                             ui.close();
                         }
@@ -718,7 +916,21 @@ impl Workbench {
                 });
         });
         if previous != draft.mode {
+            if self.is_native() {
+                draft.converted = before.clone().and_then(|v| {
+                    self.site
+                        .snapshot
+                        .convert(v, draft.purpose == Purpose::Location)
+                        .ok()
+                });
+            }
             let converted = draft.converted.clone().unwrap_or_default();
+            if self.is_native() && draft.mode != Mode::Local {
+                draft.values[2] = converted
+                    .altitude
+                    .map(|v| v.to_string())
+                    .unwrap_or_default();
+            }
             match draft.mode {
                 Mode::Wgs => {
                     draft.values[0] = converted.lat.map(|v| format!("{v:.8}")).unwrap_or_default();
@@ -762,7 +974,11 @@ impl Workbench {
             Mode::Local => ["X (m)", "Y (m)", "Z (m)"],
         };
         for (index, label) in labels.into_iter().enumerate() {
-            if index == 2 && draft.purpose == Purpose::Location && draft.mode != Mode::Local {
+            if !self.is_native()
+                && index == 2
+                && draft.purpose == Purpose::Location
+                && draft.mode != Mode::Local
+            {
                 continue;
             }
             field_row(ui, label, |ui| {
@@ -779,6 +995,10 @@ impl Workbench {
                 ui.selectable_value(&mut draft.northern, true, "N");
                 ui.selectable_value(&mut draft.northern, false, "S");
             });
+        }
+        if self.is_native() && previous == draft.mode && before != draft.position() {
+            draft.converted = None;
+            draft.error = None;
         }
         if let Some(position) = draft.position() {
             ui.horizontal_wrapped(|ui| {
@@ -801,6 +1021,11 @@ impl Workbench {
             });
         }
         if let Some(converted) = &draft.converted {
+            if self.is_native()
+                && let Some([x, y, z]) = converted.local
+            {
+                ui.small(format!("XYZ  {x:.3}, {y:.3}, {z:.3} m"));
+            }
             if let (Some(lat), Some(lon)) = (converted.lat, converted.lon) {
                 ui.small(format!("WGS 84  {lat:.6}°, {lon:.6}°"));
             }
@@ -819,17 +1044,19 @@ impl Workbench {
         }
         if draft.purpose == Purpose::Location {
             ui.separator();
-            ui.label(RichText::new(self.t("Map Capture", "底图范围")).strong());
-            ui.checkbox(
-                &mut draft.capture_mode,
-                self.t("Draw a rectangle on the map", "在地图上框选范围"),
-            );
-            if draft.bounds.is_some()
-                && ui
-                    .small_button(self.t("Clear Rectangle", "清除范围"))
-                    .clicked()
-            {
-                draft.bounds = None;
+            if !self.is_native() {
+                ui.label(RichText::new(self.t("Map Capture", "底图范围")).strong());
+                ui.checkbox(
+                    &mut draft.capture_mode,
+                    self.t("Draw a rectangle on the map", "在地图上框选范围"),
+                );
+                if draft.bounds.is_some()
+                    && ui
+                        .small_button(self.t("Clear Rectangle", "清除范围"))
+                        .clicked()
+                {
+                    draft.bounds = None;
+                }
             }
             if self.site.snapshot.origin.is_some() {
                 ui.checkbox(
@@ -879,14 +1106,23 @@ impl Workbench {
                     None,
                 )
             });
-            let paths = overlays.paths.iter().enumerate().filter_map(|(index, path)| {
-                (!self.site.trace.moving(index)).then_some((
-                    path.points.as_slice(), path.closed, path.name.as_str(), path.eraser_id.as_deref(),
-                ))
-            });
+            let paths = overlays
+                .paths
+                .iter()
+                .enumerate()
+                .filter_map(|(index, path)| {
+                    (!self.site.trace.moving(index)).then_some((
+                        path.points.as_slice(),
+                        path.closed,
+                        path.name.as_str(),
+                        path.eraser_id.as_deref(),
+                    ))
+                });
             self.viewport
                 .draw_site_marks(ui.painter(), points.chain(paths));
-            if self.tracing_path() { self.draw_trace(ui, overlays); }
+            if self.tracing_path() {
+                self.draw_trace(ui, overlays);
+            }
         }
     }
 }

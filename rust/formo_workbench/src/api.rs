@@ -27,7 +27,7 @@ pub(crate) struct Object {
     pub material: Option<String>,
     pub bounds: Option<[[f32; 3]; 2]>,
     #[serde(default)]
-    pub scale: Option<[f32; 3]>,
+    pub scale: Option<[f64; 3]>,
     #[serde(default)]
     pub texture_sides: [bool; 2],
     #[serde(default)]
@@ -46,6 +46,18 @@ impl Object {
 
 #[derive(Clone, Deserialize)]
 pub(crate) struct OutlinerGroup {
+    #[serde(skip)]
+    pub definition: Option<usize>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub component_preview: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub nested_source: bool,
+    /// World insertion pin and its displacement from the stored origin.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub component_pin: Option<Box<([f64; 3], [f64; 3])>>,
     pub id: String,
     pub name: String,
     pub parent: Option<String>,
@@ -59,6 +71,9 @@ pub(crate) struct OutlinerGroup {
     pub billboard: bool,
     #[serde(default)]
     pub solid_text: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub text_settings: Option<formo_api::TextSettings>,
     pub layer: String,
     pub material: Option<String>,
 }
@@ -81,6 +96,8 @@ pub(crate) struct SavedView {
     pub id: String,
     pub name: String,
     pub camera: Option<HomeCamera>,
+    #[serde(skip)]
+    pub style: Option<formo_api::SceneStyle>,
     #[serde(default)]
     pub folder: Option<String>,
     #[cfg(windows)]
@@ -94,22 +111,7 @@ pub(crate) struct SceneFolder {
     pub parent: Option<String>,
 }
 
-#[derive(Clone, Copy, Deserialize, PartialEq)]
-pub(crate) struct SceneAnimation {
-    pub enabled: bool,
-    pub transition: f32,
-    pub pause: f32,
-}
-
-impl Default for SceneAnimation {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            transition: 2.0,
-            pause: 1.0,
-        }
-    }
-}
+pub(crate) use formo_api::SceneAnimation;
 
 #[derive(Deserialize)]
 pub(crate) struct SavedRender {
@@ -189,6 +191,28 @@ pub(crate) struct Snapshot {
     pub outliner_groups: Option<Vec<OutlinerGroup>>,
     #[serde(default)]
     pub hidden_objects_changed: bool,
+    #[serde(skip)]
+    pub can_unhide_last: bool,
+    #[serde(skip)]
+    pub can_unhide_all: bool,
+    #[serde(skip)]
+    pub hid_elements: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub can_revise_motion: bool,
+    #[serde(skip)]
+    pub preserves_parts: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub added_guides: std::ops::Range<usize>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub copied_selection: Option<formo_core::model::CopiedSelection>,
+    #[serde(skip)]
+    pub pane_style: Option<(usize, formo_api::SceneStyle)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub native_watermarks: Option<Box<[formo_api::WatermarkBundle; 4]>>,
     #[serde(default)]
     pub curve_history: bool,
     #[serde(
@@ -201,6 +225,10 @@ pub(crate) struct Snapshot {
     pub selected: Option<String>,
     pub selection: Vec<String>,
     pub outliner_selection: Option<Vec<String>>,
+    #[serde(skip)]
+    pub reveal_moved: Option<String>,
+    #[serde(skip)]
+    pub instance_counts: Option<(usize, usize)>,
     pub can_paste: bool,
     pub can_group: bool,
     #[serde(default)]
@@ -239,6 +267,8 @@ pub(crate) struct Snapshot {
     pub site: crate::app::site::Snapshot,
     #[serde(default)]
     pub edit_path: Vec<String>,
+    #[serde(skip)]
+    pub edit_instances: Option<usize>,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(default)]
     pub edit_ids: Vec<String>,
@@ -273,6 +303,9 @@ pub(crate) enum Update {
     },
     OutlinerPicked,
     OutlinerHistory,
+    // Local preference changes refresh a native snapshot without a model edit.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    GroupDisplay,
     Clipboard,
     Resynced,
     Selection,
@@ -479,6 +512,10 @@ impl ModelingApi {
         self.revision.as_deref()
     }
 
+    pub(crate) fn current_request(&self) -> u64 {
+        self.sequence
+    }
+
     pub fn accepts(&self, sequence: u64) -> bool {
         self.sequence == sequence
     }
@@ -553,16 +590,38 @@ impl ModelingApi {
         &mut self,
         host: crate::native::Projects,
         job: crate::native::Job,
+        copies: Option<(Option<String>, usize)>,
+        slot: usize,
         update: Update,
         tx: Sender<Event>,
         ctx: Context,
-    ) {
+    ) -> u64 {
         self.pending_group_move = None;
         let seq = self.next_request();
         std::thread::spawn(move || {
-            let result = host.run(job).map(ModelReply::Full);
+            let result = host.run(job).map(|mut snapshot| {
+                // Resolve copy history on the document worker. The revision
+                // check also excludes a competing edit after the snapshot.
+                if let Some((first, count)) = copies
+                    && let Some(base) = snapshot.revision.as_deref()
+                {
+                    snapshot.copied_selection = host.copied_selection(
+                        &snapshot.session,
+                        base,
+                        first.as_deref().unwrap_or(base),
+                        count,
+                    );
+                }
+                // A pane change while the document worker runs cannot
+                // redirect the requested camera to another viewport.
+                if let Some(id) = snapshot.current_view.take() {
+                    snapshot.pane_views.insert(slot, id);
+                }
+                ModelReply::Full(snapshot)
+            });
             deliver(&tx, &ctx, Event::Snapshot(seq, result, update));
         });
+        seq
     }
 
     pub(crate) fn next_request(&mut self) -> u64 {
@@ -974,6 +1033,31 @@ pub(crate) fn save_artifact(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save_patterns(
+    kind: &'static str,
+    path: Option<PathBuf>,
+    text: String,
+    open_paths: Vec<PathBuf>,
+    receive: impl FnOnce(Result<Option<PathBuf>, String>) + Send + 'static,
+) {
+    save_desktop_artifact(
+        format!("FORMO.{kind}"),
+        path,
+        if kind == "lin" {
+            "LIN line types"
+        } else {
+            "PAT hatch patterns"
+        },
+        kind,
+        text.into_bytes(),
+        open_paths,
+        false,
+        None,
+        move |result, _| receive(result.map(|saved| saved.map(|(path, _)| path))),
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn save_desktop_artifact(
     name: String,
     path: Option<PathBuf>,
@@ -998,6 +1082,10 @@ fn save_desktop_artifact(
         };
         let result = path
             .map(|path| {
+                if matches!(extension, "pat" | "lin") && path.extension().is_some_and(|ext| !ext.eq_ignore_ascii_case(extension)) {
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
+                        format!("Choose a file with the .{extension} extension.")));
+                }
                 // A path from the current document is already the exact target,
                 // including when the user opened a file with no extension.
                 let result = write_artifact(path, from_dialog.then_some(extension), &bytes,
@@ -1045,11 +1133,13 @@ fn write_artifact(
     }
     use std::io::Write;
     let temp = stage_model(&path, |temp| temp.write_all(bytes))?;
-    // Windows requires the target handle to close before atomic replace.
-    // Keep the sibling lease through persist so another editor cannot
-    // validate the same old version in that interval.
-    #[cfg(windows)]
-    let _lease = if source.is_some_and(|s| same_file(&s.path, &path)) {
+    // Save As and exports can target a live recovery archive even without
+    // a source stamp. Respect its lease before writing the backup. Windows
+    // also needs the lease through the close-before-replace interval for
+    // every target. On Unix avoid persistent lock files for other exports.
+    let _lease = if cfg!(windows)
+        || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("igz"))
+    {
         Some(lease(&path)?)
     } else {
         None
@@ -1100,6 +1190,27 @@ pub(crate) fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
             .ok()
             .zip(std::fs::canonicalize(b).ok())
             .is_some_and(|(a, b)| a == b)
+}
+
+/// Use the same stale-file guard as project saves. For a never-saved
+/// preference file there is no prior stamp, so only creation is allowed.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_settings_if_current(
+    path: &std::path::Path,
+    bytes: &[u8],
+    stamp: Option<FileStamp>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    if stamp.is_some() {
+        let source = SourceFile {
+            path: path.into(),
+            stamp,
+        };
+        write_artifact(path.into(), None, bytes, &[], false, Some(&source))?;
+    } else {
+        stage_model(path, |file| file.write_all(bytes))?.persist_noclobber(path)?;
+    }
+    Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1334,6 +1445,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pat_output_protects_project_paths_and_rejects_wrong_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        for kind in ["lin", "pat"] {
+            let open = dir.path().join(format!("open.{kind}"));
+            let fm = dir.path().join("model.fm");
+            for path in [&open, &fm] {
+                std::fs::write(path, b"original").unwrap();
+                let (tx, rx) = std::sync::mpsc::channel();
+                save_patterns(
+                    kind,
+                    Some(path.clone()),
+                    "pattern".into(),
+                    vec![open.clone()],
+                    move |result| {
+                        tx.send(result).unwrap();
+                    },
+                );
+                assert!(
+                    rx.recv_timeout(std::time::Duration::from_secs(5))
+                        .unwrap()
+                        .is_err()
+                );
+                assert_eq!(std::fs::read(path).unwrap(), b"original");
+            }
+        }
+    }
+
+    #[test]
     fn save_rejects_another_projects_path_before_writing() -> std::io::Result<()> {
         use std::fs;
 
@@ -1354,6 +1493,19 @@ mod tests {
         assert!(warning.is_none());
         assert_eq!(saved, folder.path().join("new.fm"));
         assert_eq!(fs::read(saved)?, b"new model");
+        Ok(())
+    }
+
+    #[test]
+    fn native_styles_guard_first_creation_and_external_changes() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("styles-v1.json");
+        write_settings_if_current(&path, b"one", None)?;
+        assert!(write_settings_if_current(&path, b"two", None).is_err());
+        let first = Some(FileStamp::of(b"one"));
+        write_settings_if_current(&path, b"two", first)?;
+        assert!(write_settings_if_current(&path, b"old", first).is_err());
+        assert_eq!(std::fs::read(path)?, b"two");
         Ok(())
     }
 

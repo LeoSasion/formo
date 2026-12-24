@@ -3,6 +3,21 @@ use super::*;
 impl Viewport {
     pub(crate) fn sweep_face(&self, pointer: Pos2) -> Option<String> {
         let frame = self.camera.frame(self.last_rect, self.geometry.bounds);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.geometry.pick_sources.is_empty() {
+            let cursor = CursorProjection {
+                frame,
+                rect: self.last_rect,
+                pointer,
+            };
+            let hit = self.geometry.surface(cursor.ray())?;
+            let BoundaryPick::Linked(id, grip) =
+                self.geometry.pick_element(cursor, &[], hit, true)?
+            else {
+                return None;
+            };
+            return (grip.kind == "face").then(|| format!("f{}/{id}", grip.index));
+        }
         let id = self
             .geometry
             .surface(frame.ray(self.last_rect, pointer))?
@@ -21,6 +36,33 @@ impl Viewport {
             rect,
             pointer,
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.geometry.pick_sources.is_empty() {
+            let hit = self
+                .geometry
+                .linked_hit(cursor, InferenceOptions::default())?;
+            let [a, b] = self.geometry.pick_edge(hit.source.edge?);
+            let point = glam::DVec3::from(self.geometry.resolve_pick(hit).position);
+            let BoundaryPick::Linked(id, grip) =
+                self.geometry.pick_element(cursor, &[], hit, true)?
+            else {
+                return None;
+            };
+            if grip.kind != "edge" {
+                return None;
+            }
+            let (index, owner) = profile.strip_prefix('f')?.split_once('/')?;
+            if !self
+                .copy_source(owner)?
+                .can_trace_edge(index.parse().ok()?, [a.to_array(), b.to_array()])
+            {
+                return None;
+            }
+            return Some((
+                format!("e{}/{id}", grip.index),
+                point.distance_squared(b) < point.distance_squared(a),
+            ));
+        }
         let hit = self.geometry.edge_at(cursor, EdgePick::Bevel)?;
         let ring = self.geometry.face_outlines.get(profile)?.first()?;
         let origin = *ring.first()?;
@@ -48,6 +90,26 @@ impl Viewport {
         let rect = self.last_rect;
         let frame = self.camera.frame(rect, self.geometry.bounds);
         let painter = painter.with_clip_rect(rect);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.geometry.pick_sources.is_empty()
+            && let Some((index, id)) =
+                profile.and_then(|key| key.strip_prefix('f')?.split_once('/'))
+            && let Some(rings) = self
+                .copy_source(id)
+                .and_then(|p| p.follow_rings(index.parse().ok()?))
+        {
+            for ring in rings {
+                draw_path(
+                    &painter,
+                    frame,
+                    rect,
+                    ring.into_iter()
+                        .map(|p| Vec3::from_array(p.map(|x| x as f32))),
+                    true,
+                    Stroke::new(2_f32, MARKER),
+                );
+            }
+        }
         if let Some(rings) = profile.and_then(|id| self.geometry.face_outlines.get(id)) {
             for ring in rings {
                 draw_path(

@@ -16,7 +16,7 @@ pub(super) struct SceneBrowser {
     chosen_folder: Option<SceneLocation>,
     collapsed: HashSet<String>,
     search: String,
-    thumbnails: bool,
+    pub(super) thumbnails: bool,
 }
 
 impl Default for SceneBrowser {
@@ -120,6 +120,94 @@ impl SceneBrowser {
 }
 
 impl Workbench {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn confirm_scene_removal(&mut self, name: &str, id: Option<&str>) {
+        if let (Some(session), Some(base)) = (&self.session, self.modeling.revision())
+            && !self.busy
+            && self.edit_path.is_empty()
+        {
+            self.dialog = Some(super::actions::Dialog::RemoveScene {
+                session: session.clone(),
+                base: base.to_owned(),
+                name: name.to_owned(),
+                id: id.map(str::to_owned),
+            });
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn scene_removal_form(
+        &mut self,
+        ui: &mut Ui,
+        session: &str,
+        base: &str,
+        name: &str,
+        id: Option<&str>,
+    ) -> bool {
+        ui.set_width(chrome::dialog_width(ui.ctx(), 368.0));
+        let current = self.session.as_deref() == Some(session)
+            && self.modeling.revision() == Some(base)
+            && self.edit_path.is_empty()
+            && !self.busy;
+        let title = if id.is_some() {
+            self.t("Delete Scene", "删除场景")
+        } else {
+            self.t("Delete Folder", "删除文件夹")
+        };
+        chrome::dialog_title(
+            ui,
+            if id.is_some() {
+                self.t("Delete this scene?", "删除这个场景？")
+            } else {
+                self.t("Delete this folder?", "删除这个文件夹？")
+            },
+        );
+        ui.label(name);
+        if id.is_none() {
+            ui.label(self.t(
+                "Scenes and subfolders move up one level.",
+                "其中的场景和子文件夹会移到上一级。",
+            ));
+        }
+        if !current {
+            ui.label(self.t(
+                "The document changed. Review the selection again.",
+                "文档已更改，请重新选择。",
+            ));
+        }
+        let mut done = false;
+        chrome::dialog_actions(ui, |ui| {
+            if ui
+                .add_enabled(current, chrome::dialog_primary(title))
+                .clicked()
+            {
+                let edit = match id {
+                    Some(key) => formo_api::SceneEdit::Remove { id: key.to_owned() },
+                    None => formo_api::SceneEdit::RemoveFolder {
+                        folder: name.to_owned(),
+                    },
+                };
+                self.native_snapshot(
+                    ui.ctx(),
+                    crate::native::Job::ConfirmedScene {
+                        session: session.to_owned(),
+                        base: base.to_owned(),
+                        edit,
+                    },
+                    super::Update::Edited {
+                        select_result: false,
+                        line: false,
+                    },
+                );
+                done = true;
+            }
+            done |= ui
+                .add(chrome::dialog_secondary(self.t("Cancel", "取消")))
+                .clicked();
+        });
+        done
+    }
+
     pub(super) fn scene_destination(&self) -> Option<String> {
         if self.panel == Panel::Scenes
             && let Some(location) = &self.scene_browser.chosen_folder
@@ -136,7 +224,7 @@ impl Workbench {
     }
 
     pub(super) fn scene_browser_panel(&mut self, ui: &mut Ui) {
-        if self.animation_panel_open() {
+        if self.animation_panel_open() && !self.scene_read_only() {
             self.animation_panel(ui);
             return;
         }
@@ -144,11 +232,19 @@ impl Workbench {
         if !self.document_name.is_empty() {
             ui.label(RichText::new(&self.document_name).color(MUTED).size(14.0));
         }
+        if self.is_native() && !self.edit_path.is_empty() {
+            ui.label(self.t(
+                "Leave group editing to manage scenes.",
+                "退出组编辑后可管理场景。",
+            ));
+        }
         let hint = self.t("Search scenes…", "搜索场景…");
         ui.add(chrome::dialog_input(
             egui::TextEdit::singleline(&mut self.scene_browser.search).hint_text(hint),
         ));
-        ui.horizontal(|ui| {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.sync_scene_thumbnails();
+        ui.horizontal_wrapped(|ui| {
             for (shown, key, en, zh) in [
                 (true, "scenes_thumbs", "Thumbnails", "缩略图"),
                 (false, "scenes_list", "List", "列表"),
@@ -166,7 +262,9 @@ impl Workbench {
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(egui::WidgetType::Button, true, active, label)
                 });
-                ui.painter().add(chrome::horizontal_control_background(&response, rect, active));
+                ui.painter().add(chrome::horizontal_control_background(
+                    &response, rect, active,
+                ));
                 if let Some(icon) = self.icons.image(key, 16.0) {
                     icon.paint_at(
                         ui,
@@ -187,14 +285,15 @@ impl Workbench {
                     self.scene_browser.thumbnails = shown;
                 }
             }
-            if self
-                .icon_button(
-                    ui,
-                    "present",
-                    self.t("Scene Animation", "场景动画"),
-                    !self.busy,
-                )
-                .clicked()
+            if !self.scene_read_only()
+                && self
+                    .icon_button(
+                        ui,
+                        "present",
+                        self.t("Scene Animation", "场景动画"),
+                        !self.busy,
+                    )
+                    .clicked()
             {
                 self.toggle_animation_panel();
             }
@@ -216,6 +315,7 @@ impl Workbench {
                 SceneRow::View(view, depth) => self.scene_view_row(ui, &view, depth),
             }
         }
+        if self.scene_read_only(){ return; }
         ui.separator();
         ui.label(RichText::new(self.t("Scene folders", "场景文件夹")).size(17.0));
         ui.horizontal(|ui| {
@@ -241,13 +341,16 @@ impl Workbench {
     }
 
     pub(super) fn scene_browser_footer(&mut self, ui: &mut Ui) {
+        if self.scene_read_only() {
+            return;
+        }
         ui.horizontal(|ui| {
             let current = self.current_view.clone();
             let action = Action::NewScene;
             let update = self.t("Update current scene", "更新当前场景");
             let add = self.t("Add scene", "添加场景");
             let enabled = self.enabled(action, ui.ctx());
-            let update_enabled = current.is_some() && !self.busy;
+            let update_enabled = enabled && current.is_some();
             if ui
                 .add_enabled(update_enabled, egui::Button::new(update))
                 .clicked()
@@ -282,6 +385,10 @@ impl Workbench {
             name = format!("{base} {index}");
         }
         self.name_dialog(NameTarget::NewSceneFolder(parent), name);
+    }
+
+    fn scene_read_only(&self) -> bool {
+        self.is_native() && !self.edit_path.is_empty()
     }
 
     fn scene_browser_root(&mut self, ui: &mut Ui) {
@@ -323,6 +430,7 @@ impl Workbench {
             MUTED,
         );
         row.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        if self.scene_read_only(){return;}
         self.scene_folder_drop(ui, &row, rect, None);
         chrome::context_menu(&row).show(|ui| {
             if ui
@@ -349,7 +457,7 @@ impl Workbench {
             if row.clicked() {
                 self.scene_browser.choose_folder(folder);
             }
-            if !self.busy {
+            if !self.busy && !self.scene_read_only() {
                 row.dnd_set_drag_payload(SceneDrag::Folder(folder.to_owned()));
             }
             let disclosure_rect = Rect::from_center_size(
@@ -381,6 +489,9 @@ impl Workbench {
                 );
             }
             inspector::row_text(ui, rect, folder, offset + 45.0, INK);
+            if self.scene_read_only() {
+                return;
+            }
             self.scene_folder_drop(ui, &row, rect, Some(folder));
             let options = self.row_icon(
                 ui,
@@ -406,10 +517,15 @@ impl Workbench {
                 }
                 self.scene_move_menu(ui, &SceneDrag::Folder(folder.to_owned()));
                 if ui.button(self.t("Delete Folder", "删除文件夹")).clicked() {
-                    self.edit(
-                        ui.ctx(),
-                        json!({"op":"scene_folder_delete", "folder":folder}),
-                    );
+                    if self.is_native() {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        self.confirm_scene_removal(folder, None);
+                    } else {
+                        self.edit(
+                            ui.ctx(),
+                            json!({"op":"scene_folder_delete", "folder":folder}),
+                        );
+                    }
                     ui.close();
                 }
             };
@@ -426,7 +542,7 @@ impl Workbench {
             let (_, rect) = ui.allocate_space(Vec2::new(ui.available_width(), height));
             let row = ui.interact(rect, ui.id().with("scene-row"), if self.busy { Sense::click() } else { Sense::click_and_drag() });
             row.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &view.name));
-            if !self.busy {
+            if !self.busy && !self.scene_read_only() {
                 row.dnd_set_drag_payload(SceneDrag::View(view.id.clone()));
                 self.scene_view_drop(ui, &row, rect, view);
             }
@@ -459,6 +575,7 @@ impl Workbench {
                 ));
             }
             inspector::row_text(ui, text_area, &view.name, if thumbnail { 11.0 } else { offset + 29.0 }, INK);
+            if self.scene_read_only(){return;}
             let options = self.row_icon(ui, inspector::row_control(text_area, 0), "panel_options",
                 self.t("Scene Actions", "场景操作"), !self.busy);
             if !self.busy && row.clicked() {
@@ -491,7 +608,12 @@ impl Workbench {
                 self.scene_move_menu(ui, &SceneDrag::View(view.id.clone()));
                 self.composition_menu(ui);
                 if ui.button(self.t("Delete Scene", "删除场景")).clicked() {
-                    self.edit(ui.ctx(), json!({"op":"scene_delete", "id":view.id}));
+                    if self.is_native(){
+                        #[cfg(not(target_arch="wasm32"))]
+                        self.confirm_scene_removal(&view.name,Some(&view.id));
+                    } else {
+                        self.edit(ui.ctx(), json!({"op":"scene_delete", "id":view.id}));
+                    }
                     ui.close();
                 }
             };
@@ -655,6 +777,7 @@ mod tests {
             name: name.into(),
             folder: folder.map(String::from),
             camera: None,
+            style: None,
             #[cfg(windows)]
             photo: None,
         };

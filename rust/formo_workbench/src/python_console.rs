@@ -46,7 +46,7 @@ pub(super) struct PythonConsole {
     tool: Option<tools::Interaction>,
     pending_tool: Option<tools::Pending>,
     watches: events::Watches,
-    edit_ids: Vec<String>,
+    pub(super) edit_ids: Vec<String>,
     replies: (Sender<Result<Reply, String>>, Receiver<Result<Reply, String>>),
 }
 

@@ -7,12 +7,12 @@ use eframe::egui::{self, Context};
 use std::sync::OnceLock;
 
 #[derive(Default)]
-pub(super) struct ControlTap {
+pub(super) struct ModifierTap {
     down: bool,
     single: bool,
 }
 
-impl ControlTap {
+impl ModifierTap {
     // Qt changes the tool mode on press, including during a gesture.
     // A keyboard shortcut cancels that switch, a pointer click does not.
     pub(super) fn press_changed(
@@ -23,11 +23,16 @@ impl ControlTap {
     ) -> bool {
         let began = !self.down && (mods.ctrl || pressed);
         let pending = began || self.single;
-        let shortcut = pending && events.iter().any(|event| match event {
-            egui::Event::Key { pressed: true, modifiers, .. } => modifiers.ctrl,
-            egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => true,
-            _ => false,
-        });
+        let shortcut = pending
+            && events.iter().any(|event| match event {
+                egui::Event::Key {
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => modifiers.ctrl,
+                egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => true,
+                _ => false,
+            });
         self.down = mods.ctrl;
         self.single = self.down && pending && !shortcut;
         began != shortcut
@@ -45,12 +50,23 @@ impl ControlTap {
         mods: egui::Modifiers,
         events: &[egui::Event],
     ) -> bool {
+        self.single_release(pressed, mods, events, false)
+    }
+
+    pub(super) fn single_release(
+        &mut self,
+        pressed: bool,
+        mods: egui::Modifiers,
+        events: &[egui::Event],
+        alt: bool,
+    ) -> bool {
+        let held = |m: egui::Modifiers| if alt { m.alt } else { m.ctrl };
         // A press may already have been released when egui samples the frame.
-        if (mods.ctrl || pressed) && !self.down {
+        if (held(mods) || pressed) && !self.down {
             self.single = true;
         }
         if mods.shift
-            || mods.alt
+            || (if alt { mods.ctrl } else { mods.alt })
             || mods.mac_cmd
             || events.iter().any(|event| match event {
                 egui::Event::Key {
@@ -58,15 +74,15 @@ impl ControlTap {
                 }
                 | egui::Event::PointerButton {
                     pressed, modifiers, ..
-                } => *pressed && modifiers.ctrl,
-                egui::Event::MouseWheel { modifiers, .. } => modifiers.ctrl,
+                } => *pressed && held(*modifiers),
+                egui::Event::MouseWheel { modifiers, .. } => held(*modifiers),
                 egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => true,
                 _ => false,
             })
         {
             self.single = false;
         }
-        self.down = mods.ctrl;
+        self.down = held(mods);
         !self.down && std::mem::take(&mut self.single)
     }
 }
@@ -131,6 +147,7 @@ impl Cursor {
             }),
             Tool::RotatedRectangle => Self::pencil("rotated_rect"),
             Tool::Circle => Self::pencil("circle").plus(alternate),
+            Tool::GuideCircle => Self::pencil("circle").plus(true),
             Tool::Polygon => Self::pencil("polygon"),
             Tool::Arc => Self::pencil("arc3"),
             Tool::TwoPointArc => Self::pencil("arc"),
@@ -227,6 +244,8 @@ impl Workbench {
             return None;
         }
         match kind {
+            #[cfg(not(target_arch = "wasm32"))]
+            ViewportCursor::TurnGrip => {}
             ViewportCursor::Orientation => return None,
             ViewportCursor::Pan => return Some(Cursor::icon("pan", [16, 16])),
             ViewportCursor::Orbit => return Some(Cursor::icon("orbit", [16, 16])),
@@ -289,7 +308,7 @@ impl Workbench {
         if let Some(tool) = self.annotation_viewport_tool() {
             return Some(match tool {
                 ViewportTool::Section { .. } => Cursor::target("section"),
-                ViewportTool::SectionBox(_) => Cursor::target("section_box"),
+                ViewportTool::SectionBox(..) => Cursor::target("section_box"),
                 ViewportTool::Dimension { .. } => Cursor::icon("dimension", [8, 20]),
                 ViewportTool::TextLabel { .. } => Cursor::target("text"),
                 _ => return None,
@@ -300,6 +319,10 @@ impl Workbench {
         }
         if self.paste_pending || self.component_placement_active() {
             return Some(Cursor::target("cursor_move").plus(true));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(kind, ViewportCursor::TurnGrip) {
+            return Some(Cursor::target("cursor_rotate").plus(self.alternate_mode));
         }
         Cursor::for_tool(
             self.tool,
@@ -400,8 +423,29 @@ mod tests {
     use egui::Modifiers;
 
     #[test]
+    fn line_alt_tap_releases_once_and_cancels_on_click_or_focus_loss() {
+        let mut key = ModifierTap::default();
+        for _ in 0..3 {
+            assert!(!key.single_release(false, Modifiers::ALT, &[], true));
+        }
+        assert!(key.single_release(false, Modifiers::NONE, &[], true));
+        assert!(!key.single_release(false, Modifiers::NONE, &[], true));
+        let click = egui::Event::PointerButton {
+            pos: egui::Pos2::ZERO,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::ALT,
+        };
+        assert!(!key.single_release(true, Modifiers::ALT, &[click], true));
+        assert!(!key.single_release(false, Modifiers::NONE, &[], true));
+        assert!(!key.single_release(true, Modifiers::ALT, &[], true));
+        key.consume_hold(true);
+        assert!(!key.single_release(false, Modifiers::NONE, &[], true));
+    }
+
+    #[test]
     fn fast_control_toggles_once_and_chords_do_not_toggle() {
-        let mut key = ControlTap::default();
+        let mut key = ModifierTap::default();
         assert!(key.released(true, Modifiers::NONE, &[]));
         assert!(!key.released(false, Modifiers::NONE, &[]));
         assert!(!key.released(true, Modifiers::CTRL, &[]));
@@ -426,7 +470,7 @@ mod tests {
 
     #[test]
     fn ctrl_toggles_on_press_and_reverts_only_for_shortcuts() {
-        let mut ctrl = ControlTap::default();
+        let mut ctrl = ModifierTap::default();
         let click = egui::Event::PointerButton {
             pos: egui::Pos2::ZERO,
             button: egui::PointerButton::Primary,
@@ -453,7 +497,7 @@ mod tests {
 
     #[test]
     fn completing_an_edit_while_ctrl_is_down_does_not_rearm_it() {
-        let mut ctrl = ControlTap::default();
+        let mut ctrl = ModifierTap::default();
         assert!(ctrl.press_changed(true, Modifiers::CTRL, &[]));
         ctrl.consume_hold(true);
         assert!(!ctrl.press_changed(false, Modifiers::CTRL, &[]));

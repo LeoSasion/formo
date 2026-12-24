@@ -1,5 +1,28 @@
 use super::*;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(super) fn test_device(software: bool) -> (wgpu::Adapter, wgpu::Device, wgpu::Queue) {
+    #[cfg(windows)]
+    {
+        let required = std::env::var("FORMO_TRACE_NATIVE_ADAPTER").ok();
+        if !software {
+            let gpu = crate::windows_gpu::open(&Default::default(), required.as_deref())
+                .expect("available DX12 device");
+            return (gpu.adapter, gpu.device, gpu.queue);
+        }
+        assert!(required.is_none(), "cannot require both hardware and software");
+    }
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        force_fallback_adapter: software,
+        ..Default::default()
+    }))
+    .expect("available GPU adapter");
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
+        .expect("available GPU device");
+    (adapter, device, queue)
+}
+
 pub(crate) struct CaptureFrame {
     pub size: [u32; 2],
     pub rgba: Vec<u8>,
@@ -32,6 +55,13 @@ pub(crate) struct CaptureSource {
 }
 
 impl CaptureSource {
+    /// The saved style may enable a construction grid. A transparent
+    /// animation frame needs only the model and its saved appearance.
+    pub(crate) fn hide_construction_grid(&mut self) {
+        self.display.grid = false;
+        self.display.axes = false;
+    }
+
     pub(crate) fn shows_model(&self) -> bool {
         self.photo.as_ref().is_none_or(|photo| photo.show_model)
     }
@@ -128,6 +158,21 @@ impl Viewport {
         }
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn attach_test_capture(&mut self) {
+        let (adapter, device, queue) = test_device(false);
+        let info = adapter.get_info();
+        eprintln!(
+            "scene preview {:?} {:?} {}",
+            info.backend, info.device_type, info.name
+        );
+        self.capture = Some(CaptureTarget::new(device, queue));
+    }
+
+    pub(crate) fn can_capture(&self) -> bool {
+        self.capture.is_some()
+    }
+
     pub(crate) fn capture_target(&mut self) -> &mut CaptureTarget {
         self.capture
             .as_mut()
@@ -160,6 +205,7 @@ impl Viewport {
             display,
             photo,
             None,
+            None,
             Vec::new(),
         );
         if photo.is_none_or(|photo| photo.show_model) {
@@ -177,6 +223,8 @@ pub(crate) struct CaptureTarget {
     pub(super) preview: Option<TransformPreview>,
     #[cfg(test)]
     pub(super) selected_owner: f32,
+    #[cfg(test)]
+    pub(super) selected_part: Option<Arc<PartSelection>>,
     #[cfg(test)]
     pub(super) equal_test: Option<(wgpu::TextureFormat, f32, Option<bool>)>,
     #[cfg(test)]
@@ -196,6 +244,8 @@ impl CaptureTarget {
             preview: None,
             #[cfg(test)]
             selected_owner: 0.0,
+            #[cfg(test)]
+            selected_part: None,
             #[cfg(test)]
             equal_test: None,
             #[cfg(test)]
@@ -273,7 +323,7 @@ impl CaptureTarget {
         #[cfg(test)]
         gpu.prepare_model(
             &self.device, &self.queue, &source.geometry, &uniform, display,
-            self.preview.as_ref(), self.shared_faces.as_mut(),
+            self.preview.as_ref(), self.shared_faces.as_mut(), self.selected_part.as_ref(),
         );
         let watermarks = gpu.watermarks.prepare(
             &self.device,

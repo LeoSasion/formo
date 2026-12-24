@@ -5,6 +5,13 @@ fn record_pixel(index: u32, width: u32) -> vec2<i32> {
     return vec2<i32>(i32(index % width), i32(index / width));
 }
 
+@group(0) @binding(3) var line_intervals: texture_2d<u32>;
+
+fn line_record(index: u32) -> vec4<f32> {
+    return bitcast<vec4<f32>>(textureLoad(line_intervals,
+        record_pixel(index, textureDimensions(line_intervals).x), 0));
+}
+
 fn preview_record(index: u32) -> vec4<u32> {
     return textureLoad(preview_members, record_pixel(index, textureDimensions(preview_members).x), 0);
 }

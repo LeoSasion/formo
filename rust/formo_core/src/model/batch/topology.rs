@@ -69,6 +69,373 @@ impl<H: Host> Batch<'_, H> {
         Ok(stamp)
     }
 
+    fn selected_mesh(
+        &mut self,
+        target: Target,
+        expected: Option<MeshHandle>,
+        elements: &[Element],
+        into_component: bool,
+    ) -> Result<(Object, super::Mesh, bool, Vec<u8>)> {
+        let Some(expected) = expected else {
+            return fail("conflict", "Supply the original mesh handle.");
+        };
+        let object = self.writable(target)?;
+        if object.child_count != 0 || object.prototype_id.is_some() || object.translation.is_none()
+        {
+            return fail("placement", "Copy from an independent editable leaf.");
+        }
+        let Some(mesh) = self
+            .host
+            .copy_leaf_mesh(&object, self.staged_mesh(&object.id))?
+        else {
+            return fail("placement", "Use an independent leaf.");
+        };
+        if into_component && !mesh.is_explicit() {
+            // A full selection bypasses the usual partial erase below.
+            topology::check_source(
+                &formo_api::TopologyEdit::EraseElements {
+                    elements: Vec::new(),
+                    keep_shared: true,
+                },
+                false,
+                &topology::Snapshot::new(&mesh)?.graph,
+                false,
+            )?;
+        }
+        let all = mesh.local();
+        let (subset, slots) = self
+            .selection_subset(&object, mesh, None, &expected, elements)?
+            .ok_or_else(|| formo_api::Failure::new("selection", "Missing selection."))?;
+        // The filter has already rejected duplicates and invalid indices.
+        // A selected face alone does not imply selection of its perimeter.
+        let whole = elements
+            .iter()
+            .filter(|e| e.kind == formo_api::ElementKind::Edge)
+            .count()
+            == all.edges
+            && elements
+                .iter()
+                .filter(|e| e.kind == formo_api::ElementKind::Face)
+                .count()
+                == all.faces;
+        Ok((object, subset, whole, slots))
+    }
+
+    // A complete nested member can move intact. A single face without
+    // its explicitly selected boundary must leave those edges behind.
+    pub(super) fn selection_subset(
+        &mut self,
+        object: &Object,
+        mesh: super::Mesh,
+        path: Option<Vec<String>>,
+        expected: &MeshHandle,
+        elements: &[Element],
+    ) -> Result<Option<(super::Mesh, Vec<u8>)>> {
+        self.filter_selection(
+            mesh,
+            elements,
+            path.is_some(),
+            Some((object, path, expected)),
+        )
+    }
+
+    // The desktop already checked its immutable source revision and resolved
+    // the leaf in that document. Recipes additionally bind a public handle.
+    pub(in crate::model) fn filter_selection(
+        &mut self,
+        mesh: super::Mesh,
+        elements: &[Element],
+        retain_member: bool,
+        binding: Option<(&Object, Option<Vec<String>>, &MeshHandle)>,
+    ) -> Result<Option<(super::Mesh, Vec<u8>)>> {
+        use crate::model::Mesh;
+        self.check_mesh_labels(&mesh)?;
+        let mut snapshot = topology::Snapshot::new(&mesh)?;
+        topology::charge(&snapshot.graph, &mut self.topology_left)?;
+        if binding.is_some_and(|(object, path, expected)| {
+            topology::handle(
+                &self.host.context().namespace,
+                object,
+                path,
+                snapshot.stamp(),
+            ) != *expected
+        }) {
+            return fail("conflict", "Select elements again on the current mesh.");
+        }
+        let mut attrs = mesh.attributes().cloned().unwrap_or_default();
+        let removed = topology::subset::filter(
+            &mut snapshot.graph,
+            &mut attrs,
+            elements,
+            topology::subset::Mode::Copy,
+        )?;
+        if retain_member
+            && removed.is_empty()
+            && elements
+                .iter()
+                .filter(|e| e.kind == formo_api::ElementKind::Edge)
+                .count()
+                == snapshot.graph.edges.len()
+        {
+            return Ok(None);
+        }
+        // A complete compact source retains its analytic authoring record.
+        // Explicit meshes can also yield whole ordered runs and face loops.
+        let mut slots = Vec::new();
+        let mut subset = if mesh.has_rims() && removed.is_empty() {
+            slots.extend(1..=mesh.curve_count());
+            mesh
+        } else if let Some(radial) = mesh.radial().filter(|r| {
+            r.height == 0.
+                && r.smooth
+                && snapshot.graph.faces.is_empty()
+                && snapshot.graph.edges.len() == r.sides as usize
+        }) {
+            // A selected circumference is a closed wire, never a filled copy.
+            slots.push(1);
+            topology::copied_circle(snapshot.graph, radial)?
+        } else if let Some(roles) = mesh.wire_roles() {
+            topology::copied_wire(snapshot.graph, roles, &removed, Some(&mesh), &mut slots)?
+        } else if mesh.has_rims() {
+            return fail("curve", "Copy the complete curve and any incident faces.");
+        } else {
+            Mesh::explicit(snapshot.graph, 1., &mut Vec::new())?
+        };
+        let local = subset.local();
+        self.charge_copies(&local, 1)?;
+        // Filtering only compacts original rows. Coordinates and local texture axes are unchanged.
+        let cost = attributes::check_mapped(&attrs, local.edges, local.faces)?;
+        attributes::charge(&mut self.attribute_bytes, cost)?;
+        self.patch
+            .attribute_topics
+            .include(attributes::Topics::between(None, &attrs));
+        subset.set_attributes(attrs);
+        Ok(Some((subset, slots)))
+    }
+
+    pub(in crate::model) fn piece_graph(&mut self, mesh: &super::Mesh) -> Result<MeshTopology> {
+        self.check_mesh_labels(mesh)?;
+        let graph = topology::local(mesh)?;
+        topology::charge(&graph, &mut self.topology_left)?;
+        Ok(graph)
+    }
+
+    pub(in crate::model) fn extract_piece(
+        &mut self,
+        mesh: &super::Mesh,
+        graph: &MeshTopology,
+        part: &[Element],
+    ) -> Result<(super::Mesh, Vec<u8>)> {
+        if mesh.has_rims() || !graph.curved.is_empty() {
+            return self
+                .filter_selection(mesh.clone(), part, false, None)?
+                .ok_or_else(crate::model::hierarchy::missing);
+        }
+        let (rows, attrs) = topology::pieces::gather(graph, mesh.attributes(), part)?;
+        topology::charge(&rows, &mut self.topology_left)?;
+        let cost = attributes::check_mapped(&attrs, rows.edges.len(), rows.faces.len())?;
+        attributes::charge(&mut self.attribute_bytes, cost)?;
+        let mut piece = super::Mesh::explicit(rows, 1., &mut Vec::new())?;
+        self.patch
+            .attribute_topics
+            .include(attributes::Topics::between(None, &attrs));
+        piece.set_attributes(attrs);
+        Ok((piece, Vec::new()))
+    }
+
+    pub(in crate::model) fn join_skins(
+        &mut self,
+        root: &Object,
+        parts: Vec<(Object, super::Mesh)>,
+    ) -> Result<super::Mesh> {
+        let library = self
+            .host
+            .textures()
+            .ok_or_else(|| formo_api::Failure::new("scope", "Use the native document."))?;
+        let mesh = topology::join::component(
+            root,
+            None,
+            parts,
+            library,
+            &self.host.context().namespace,
+            (&mut self.topology_left, &mut self.attribute_bytes),
+            self.control,
+        )?;
+        if let Some(attrs) = mesh.attributes() {
+            self.patch
+                .attribute_topics
+                .include(attributes::Topics::between(None, attrs));
+        }
+        Ok(mesh)
+    }
+
+    pub(super) fn copy_elements(
+        &mut self,
+        target: Target,
+        expected: Option<MeshHandle>,
+        elements: Vec<Element>,
+        alias: Option<String>,
+    ) -> Result<Outcome> {
+        let (mut object, mesh, _, _) = self.selected_mesh(target, expected, &elements, false)?;
+        object.id = self.new_root_id(alias)?;
+        Ok(self.insert_placement(object, Some(mesh))?.outcome())
+    }
+
+    pub(super) fn component_elements(
+        &mut self,
+        label: String,
+        selections: Vec<formo_api::ElementSelection>,
+    ) -> Result<Outcome> {
+        use crate::model::geometry::{placed, precise_point};
+        use formo_api::{Step, TopologyEdit};
+        if !(2..=formo_api::MAX_GROUP_MEMBERS).contains(&selections.len()) {
+            return fail(
+                "selection",
+                "Pick geometry in two or more independent meshes.",
+            );
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut whole = Vec::new();
+        let mut parts = Vec::with_capacity(selections.len());
+        let mut corner = [f64::INFINITY; 3];
+        for part in selections {
+            self.control.check()?;
+            if !seen.insert(part.id.clone()) {
+                return fail("selection", "Select each source only once.");
+            }
+            let target = Target::Id {
+                id: part.id.clone(),
+            };
+            let (object, mesh, complete, _) =
+                self.selected_mesh(target.clone(), part.expected.clone(), &part.elements, true)?;
+            if mesh.has_rims() || object.drawing_axes.is_some() || object.scale_factors.is_some() {
+                return fail(
+                    "protected",
+                    "Keep curve sources and custom placement controls in separate groups.",
+                );
+            }
+            let bounds = placed(
+                mesh.extent(),
+                object.translation.unwrap(),
+                Orientation::from(&object),
+            )?
+            .bounds;
+            for i in 0..3 {
+                corner[i] = corner[i].min(bounds[0][i]);
+            }
+            if complete {
+                whole.push(part.id);
+            } else {
+                self.step(
+                    Step::EditTopology {
+                        target,
+                        expected: part.expected,
+                        scope: None,
+                        edit: TopologyEdit::EraseElements {
+                            elements: part.elements,
+                            keep_shared: true,
+                        },
+                    },
+                    None,
+                )?;
+            }
+            parts.push((object, mesh));
+        }
+        let alias = "component".to_owned();
+        let id = self.new_root_id(Some(alias.clone()))?;
+        let mut root = self.placement_record(id, Some(label), [0.; 3], "", None)?;
+        root.translation = Some(precise_point(
+            corner,
+            "Move the component closer to the origin.",
+        )?);
+        root.layer.clone_from(&parts[0].0.layer);
+        root.mirrored = parts[0].0.mirrored;
+        if parts.iter().any(|(o, _)| o.layer != root.layer) {
+            return fail(
+                "layer",
+                "Keep objects on different placement layers in separate groups.",
+            );
+        }
+        let library = self
+            .host
+            .textures()
+            .ok_or_else(|| formo_api::Failure::new("scope", "Use the native document."))?;
+        let mesh = topology::join::component(
+            &root,
+            None,
+            parts,
+            library,
+            &self.host.context().namespace,
+            (&mut self.topology_left, &mut self.attribute_bytes),
+            self.control,
+        )?;
+        if !whole.is_empty() {
+            let absorbed = self
+                .host
+                .plan_removal(whole, None, None, |m| self.check_mesh_labels(m))?;
+            self.patch.attribute_topics.include(absorbed.topics);
+            self.patch.joined = Some(Box::new(absorbed));
+        }
+        self.insert_placement(root, Some(mesh))?;
+        self.step(
+            Step::MakeComponent {
+                target: Target::Ref { alias },
+            },
+            None,
+        )
+    }
+
+    pub(super) fn group_elements(
+        &mut self,
+        name: String,
+        whole: Vec<String>,
+        selections: Vec<formo_api::ElementSelection>,
+    ) -> Result<Outcome> {
+        use crate::model::{geometry::placed, hierarchy::Container, Creation};
+
+        let mut children = Vec::with_capacity(selections.len());
+        for part in selections {
+            self.control.check()?;
+            let (mut object, mesh, _, slots) = self.selected_mesh(
+                Target::Id { id: part.id },
+                part.expected,
+                &part.elements,
+                false,
+            )?;
+            let child = self.child_id()?;
+            if H::CURVE_BINDINGS && !slots.is_empty() {
+                self.patch
+                    .curve_groups
+                    .push((object.id, child.clone(), slots));
+            }
+            object.id = child;
+            placed(mesh.extent(), object.translation.unwrap(), (&object).into())?;
+            children.push(Creation {
+                object,
+                mesh: Some(mesh),
+                container: None,
+            });
+        }
+        if !whole.is_empty() {
+            return self.group_with_parts(whole, name, children);
+        }
+        let id = self.new_root_id(None)?;
+        let mut root = self.placement_record(id, Some(name), [0.; 3], "", None)?;
+        root.child_count = children.len();
+        Ok(self
+            .add_root(Creation {
+                object: root,
+                mesh: None,
+                container: Some(Box::new(Container {
+                    terrain: None,
+                    text: None,
+                    source: None,
+                    children,
+                })),
+            })
+            .outcome())
+    }
+
     fn read_definition(&mut self, owner: &str) -> Result<topology::Snapshot> {
         let (source, staged) = self.graph_source(owner);
         let mesh = match staged.or_else(|| self.member_meshes.get(source)) {
@@ -124,8 +491,15 @@ impl<H: Host> Batch<'_, H> {
         if face >= mesh.graph.faces.len() {
             return fail("face", "Choose an existing face.");
         }
+        // On an explicit segmented arc, use the same original supports
+        // to recover the pull axis as the transaction. The handle above
+        // still covers the complete, unmodified definition.
+        let mut mesh = mesh;
+        if mesh.segmented {
+            mesh.graph.curved.clear();
+        }
         let probe = topology::pull_target(&mesh.graph, face, axis_only)?;
-        let axis = Orientation::from(&object).apply(probe.axis);
+        let (axis,travel) = Orientation::from(&object).linear().axis_travel(probe.axis);
         let mut stop = None;
         let mut levels = Vec::new();
         if probe.stop.is_some() || !probe.levels.is_empty() {
@@ -173,6 +547,8 @@ impl<H: Host> Batch<'_, H> {
                 levels = probe.levels;
             }
         }
+        if let Some(end)=&mut stop { end.depth_m*=travel; }
+        for level in &mut levels { level.distance_m*=travel; }
         Ok(Outcome::PullTarget {
             handle,
             face,
@@ -213,7 +589,7 @@ impl<H: Host> Batch<'_, H> {
         let placement = if with_placement {
             object.translation.map(|origin| formo_api::Placement {
                 origin,
-                frame: Orientation::from(&object).rows(),
+                frame: Orientation::from(&object).linear(),
             })
         } else {
             None
@@ -429,7 +805,7 @@ impl<H: Host> Batch<'_, H> {
                 Ok(MeshInstance {
                     handle,
                     definition,
-                    axes: Orientation::from(&object).rows(),
+                    axes: Orientation::from(&object).linear(),
                     object,
                 })
             },

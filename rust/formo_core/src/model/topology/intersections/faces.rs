@@ -35,6 +35,14 @@ impl Face {
         rings: &[Vec<usize>],
         factor: f64,
     ) -> Contact<Self> {
+        Self::mapped(mesh, rings, |p| i.world_point(p).map(|v| v * factor))
+    }
+
+    pub(super) fn mapped(
+        mesh: &MeshTopology,
+        rings: &[Vec<usize>],
+        map: impl Fn(Point) -> Point,
+    ) -> Contact<Self> {
         let mut points = Vec::new();
         let mut bounds = Aabb::empty();
         let mut indices = Vec::with_capacity(rings.len());
@@ -44,7 +52,7 @@ impl Face {
             }
             let start = points.len();
             for &k in ring {
-                let p = i.world_point(mesh.points[k]).map(|v| v * factor);
+                let p = map(mesh.points[k]);
                 bounds.include(Vec3::from_array(p));
                 points.push(p);
             }

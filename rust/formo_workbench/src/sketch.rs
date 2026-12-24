@@ -1,9 +1,9 @@
 use eframe::egui::{self, Pos2};
-use glam::{Quat, Vec3};
+use glam::{DQuat, DVec3, Vec3};
 
-use crate::viewport::{ConstructionPoint, arc_points};
+use crate::viewport::{ConstructionPoint, arc_samples};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct InferenceOptions {
     pub endpoint: bool,
     pub midpoint: bool,
@@ -114,6 +114,117 @@ pub enum SketchMode {
     Axes,
 }
 
+/// Keep the signed angle through sampling. Recovering it from a rounded
+/// endpoint reverses a positive half-turn at the atan2 branch cut.
+pub(crate) fn center_arc(
+    start: ConstructionPoint,
+    second: Vec3,
+    sweep: f64,
+    segments: usize,
+) -> Vec<[f64; 3]> {
+    let origin = Vec3::from_array(start.position).as_dvec3();
+    let normal = Vec3::from_array(start.normal)
+        .as_dvec3()
+        .normalize_or_zero();
+    let base = second.as_dvec3() - origin;
+    let radial = base - normal * base.dot(normal);
+    if normal.length_squared() < 0.5 || radial.length() < 0.0001 || sweep.abs() < 0.00001 {
+        return Vec::new();
+    }
+    let count = segments.clamp(2, 720);
+    (0..=count)
+        .map(|i| {
+            let angle = sweep * i as f64 / count as f64;
+            (origin + DQuat::from_axis_angle(normal, angle) * radial).to_array()
+        })
+        .collect()
+}
+
+/// Retain both picked endpoints. The sign of the bulge is relative to the
+/// drawing plane, even after the cursor has moved to the opposite side.
+#[derive(Clone, Copy)]
+pub(crate) struct ArcChord {
+    first: DVec3,
+    last: DVec3,
+    perpendicular: DVec3,
+}
+
+impl ArcChord {
+    pub fn new(start: ConstructionPoint, last: DVec3) -> Self {
+        let first = Vec3::from(start.position).as_dvec3();
+        let normal = Vec3::from(start.normal).as_dvec3();
+        Self {
+            first,
+            last,
+            perpendicular: normal.cross(last - first).normalize_or_zero(),
+        }
+    }
+
+    pub fn bulge(self, cursor: [f32; 3]) -> f64 {
+        (Vec3::from(cursor).as_dvec3() - self.first.midpoint(self.last)).dot(self.perpendicular)
+    }
+
+    pub fn half(self) -> f64 {
+        self.first.distance(self.last) * 0.5
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn half_circle_handle(self, point: Vec3) -> Option<(Vec3, Vec3)> {
+        let height = self.bulge(point.to_array());
+        if height.abs() < 0.0001 || self.half() < 0.0001 {
+            return None;
+        }
+        Some(self.bulge_handle(point, self.half().copysign(height)))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn bulge_handle(self, point: Vec3, height: f64) -> (Vec3, Vec3) {
+        let foot = point.as_dvec3() - self.bulge(point.to_array()) * self.perpendicular;
+        (
+            (foot + height * self.perpendicular).as_vec3(),
+            foot.as_vec3(),
+        )
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn tangent_bulge(self, mut tangent: DVec3, continuation: bool) -> Option<f64> {
+        let direction = (self.last - self.first).try_normalize()?;
+        if !continuation && tangent.dot(direction) < 0. {
+            tangent = -tangent;
+        }
+        let x = tangent.dot(direction);
+        let y = tangent.dot(self.perpendicular);
+        // The supplied direction must lie in the current drawing plane.
+        if (x * x + y * y - 1.).abs() > 1e-8 || x < -0.9999995 {
+            return None;
+        }
+        let height = self.half() * y / (1. + x);
+        (height.abs() >= 0.0001).then_some(height)
+    }
+
+    pub fn minor_bulge(self, radius: f64) -> Option<f64> {
+        let h = self.half();
+        if radius < h - 1e-12 || h <= 0. || !radius.is_finite() {
+            return None;
+        }
+        let radius = radius.max(h);
+        // Rationalized difference keeps shallow arcs accurate.
+        Some(h * h / (radius + ((radius - h) * (radius + h)).sqrt()))
+    }
+
+    pub fn points(self, bulge: f64, segments: usize) -> Vec<[f64; 3]> {
+        if !bulge.is_finite() || bulge.abs() < 0.0001 || self.perpendicular == DVec3::ZERO {
+            return Vec::new();
+        }
+        let through = self.first.midpoint(self.last) + self.perpendicular * bulge;
+        let points = arc_samples(self.first, through, self.last, segments);
+        if points.len() != segments + 1 {
+            return Vec::new();
+        }
+        points.into_iter().map(|p| p.to_array()).collect()
+    }
+}
+
 impl SketchMode {
     pub(crate) fn contour(
         self,
@@ -139,28 +250,21 @@ impl SketchMode {
                 vec![origin, second, second + width, origin + width]
             }
             Self::TwoPointArc => {
-                let perpendicular = normal.cross(direction).normalize_or_zero();
-                let middle = origin.midpoint(second);
-                let height = (cursor - middle).dot(perpendicular);
-                if height.abs() < 0.0001 {
-                    return Vec::new();
-                }
-                arc_points(origin, middle + perpendicular * height, second, segments)
+                let chord = ArcChord::new(start, second.as_dvec3());
+                chord
+                    .points(chord.bulge(cursor.to_array()), segments)
+                    .into_iter()
+                    .map(|p| DVec3::from(p).as_vec3())
+                    .collect()
             }
             Self::CenterArc | Self::Pie | Self::Protractor => {
                 let radial = base - normal * base.dot(normal);
                 let offset = cursor - origin;
                 let tangent = normal.cross(radial);
                 let sweep = tangent.dot(offset).atan2(radial.dot(offset));
-                if radial.length() < 0.0001 || sweep.abs() < 0.00001 {
-                    return Vec::new();
-                }
-                let count = segments.clamp(2, 720);
-                (0..=count)
-                    .map(|i| {
-                        let angle = sweep * i as f32 / count as f32;
-                        origin + Quat::from_axis_angle(normal, angle) * radial
-                    })
+                center_arc(start, second, f64::from(sweep), segments)
+                    .into_iter()
+                    .map(|p| Vec3::from_array(p.map(|x| x as f32)))
                     .collect()
             }
             Self::Axes => {

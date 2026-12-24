@@ -7,93 +7,33 @@ use pyo3::{
     types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple},
 };
 
-type Step = (i64, i64, f64);
+use crate::camera_timeline::{self as timeline, glide_weight, Orbit, TimelineError};
+#[cfg(test)]
+use timeline::{frame_step, legs};
 
-/// Python floors a quotient reconstructed from the remainder. For example
-/// 1.0 // 0.1 is nine even though 1.0 / 0.1 rounds to ten.
-fn legs(t: f64, length: f64) -> PyResult<f64> {
-    let quotient = (t - (t % length)) / length;
-    if quotient.is_nan() {
-        return Err(PyValueError::new_err("cannot convert float NaN to integer"));
+impl From<TimelineError> for PyErr {
+    fn from(e: TimelineError) -> Self {
+        match e {
+            TimelineError::NotANumber => {
+                PyValueError::new_err("cannot convert float NaN to integer")
+            }
+            TimelineError::Overflow => {
+                PyOverflowError::new_err("cannot convert float infinity to integer")
+            }
+            TimelineError::Domain => PyValueError::new_err("math domain error"),
+            TimelineError::Range => PyOverflowError::new_err("math range error"),
+            _ => PyValueError::new_err("invalid camera plan"),
+        }
     }
-    if quotient.is_infinite() {
-        return Err(PyOverflowError::new_err(
-            "cannot convert float infinity to integer",
-        ));
-    }
-    let floor = quotient.floor();
-    Ok(if quotient - floor > 0.5 {
-        floor + 1.
-    } else {
-        floor
-    })
 }
-
-/// A finite video starts at the first saved pose and holds its lens
-/// until arrival at the next. Its last pose is requested exactly once.
-fn frame_step(
-    i: usize,
-    count: usize,
-    n: i64,
-    transition: f64,
-    pause: f64,
-    fps: i64,
-) -> PyResult<Step> {
-    if i == count - 1 {
-        return Ok((if i == 0 { 0 } else { n - 1 }, -1, 0.));
-    }
-    let t = i as f64 / fps as f64;
-    if n == 1 || t < pause {
-        return Ok((0, -1, 0.));
-    }
-    // The workbench visits a finite list starting at pose zero.
-    // run.at() also supports unbounded live clocks and looping.
-    let duration = transition.max(0.);
-    let length = duration + pause;
-    if length <= 0. {
-        return Ok((1, -1, 0.));
-    }
-    let t = t - pause;
-    let k = legs(t, length)?;
-    if k as i64 >= n - 1 {
-        return Ok((n - 1, -1, 0.));
-    }
-    let elapsed = t - k * length;
-    if elapsed >= duration {
-        return Ok((k as i64 + 1, -1, 0.));
-    }
-    Ok((k as i64, k as i64 + 1, elapsed))
-}
-
-// Exact scalar operations shared between camera frames.
-use std::f64::consts::{PI, TAU};
 
 #[pyfunction]
 pub(crate) fn camera_ease(angle: f64) -> f64 {
-    0.5 - 0.5 * crate::cos(angle)
+    timeline::camera_ease(angle)
 }
-
 #[pyfunction]
 pub(crate) fn camera_turn(delta: f64) -> PyResult<f64> {
-    if delta.is_infinite() {
-        return Err(PyValueError::new_err("math domain error"));
-    }
-    let d = delta % TAU;
-    Ok(if d > PI {
-        d - TAU
-    } else if d <= -PI {
-        d + TAU
-    } else {
-        d
-    })
-}
-
-fn glide_weight(transition: f64, elapsed: f64) -> f64 {
-    if transition <= 0. || elapsed >= transition {
-        return 1.;
-    }
-    let u = elapsed / transition;
-    camera_ease(PI * if u.is_nan() { 1. } else { u.clamp(0., 1.) })
+    Ok(timeline::camera_turn(delta)?)
 }
 
 /// Only use native subtraction when two integer operands can be subtracted
@@ -105,17 +45,6 @@ fn number(value: &Bound<'_, PyAny>) -> Option<f64> {
     }
     let integer = value.cast_exact::<PyInt>().ok()?.extract::<i64>().ok()?;
     (integer.unsigned_abs() <= 1 << 52).then_some(integer as f64)
-}
-
-#[derive(Clone, Copy)]
-struct Orbit {
-    xyz: [f64; 3],
-    distance: f64,
-    yaw: f64,
-    pitch: f64,
-    fov: f64,
-    perspective: bool,
-    two_point: bool,
 }
 
 impl Orbit {
@@ -145,25 +74,6 @@ impl Orbit {
             fov: coord(intern!(py, "fov_deg"))?,
             perspective: boolean(intern!(py, "perspective"))?,
             two_point: boolean(intern!(py, "two_point"))?,
-        })
-    }
-
-    fn between(self, b: Self, u: f64) -> PyResult<Self> {
-        let lerp = |x: f64, y: f64| x + (y - x) * u;
-        let xyz = std::array::from_fn(|i| lerp(self.xyz[i], b.xyz[i]));
-        let distance = |x: f64| crate::log(x.max(1e-9));
-        let zoom = crate::exp(lerp(distance(self.distance), distance(b.distance)));
-        if zoom.is_infinite() {
-            return Err(PyOverflowError::new_err("math range error"));
-        }
-        Ok(Self {
-            xyz,
-            distance: zoom,
-            yaw: self.yaw + camera_turn(b.yaw - self.yaw)? * u,
-            pitch: lerp(self.pitch, b.pitch),
-            fov: lerp(self.fov, b.fov),
-            perspective: self.perspective || b.perspective,
-            two_point: self.two_point && b.two_point,
         })
     }
 
@@ -331,17 +241,8 @@ pub(crate) fn camera_frames<'py>(
     let view_rows = views.cast_exact::<PyList>().ok();
     let result = PyList::empty(py);
     for i in 0..count {
-        let (owner, from, dest, elapsed) = if direct {
-            let t = if i + 1 < count {
-                i as f64 / fps as f64
-            } else {
-                transition
-            };
-            (usize::from(t != 0.), 0, 1, t)
-        } else {
-            let (from, to, t) = frame_step(i, count, n as i64, transition, pause, fps)?;
-            (from as usize, from as usize, to, t)
-        };
+        let (owner, from, dest, elapsed) =
+            timeline::sample_step(i, count, n as i64, transition, pause, fps, direct)?;
         let a = &frames[from];
         let mut stop = a;
         let mut live_pose = None;

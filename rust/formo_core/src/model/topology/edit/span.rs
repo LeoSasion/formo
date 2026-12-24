@@ -5,7 +5,7 @@
 use super::{plane, visible_face, MeshTopology, Point, Result, Splits};
 use crate::model::topology::{
     connectivity::SurfaceGraph,
-    intersections::{collinear, projected_join},
+    intersections::{collinear, projected_join, projected_side},
 };
 use crate::segment::Projection;
 use formo_api::{BoundaryPoint, EdgeUse, Failure, MeshAttributes};
@@ -56,6 +56,151 @@ fn check_plane(mesh: &MeshTopology, face: usize, supports: &[(Vec3, Vec3)]) -> R
         {
             return Err(uncertain());
         }
+    }
+    Ok(())
+}
+
+/// Walk the complete planar disk around a joint where a segmented stroke
+/// can change direction. Every occupied spoke needs two opposite uses.
+/// Loose branches do not supply any part of the surface.
+pub(in crate::model::topology) fn arc_disk(
+    g: &SurfaceGraph<'_>,
+    v: usize,
+    faces: [usize; 2],
+) -> Result<()> {
+    arc_fan(g, v, faces, false, 0..0)
+}
+
+fn arc_fan(
+    g: &SurfaceGraph<'_>,
+    v: usize,
+    faces: [usize; 2],
+    open: bool,
+    run: std::ops::Range<usize>,
+) -> Result<()> {
+    let [from, to] = faces;
+    let mesh = g.mesh;
+    let ordinary = |edge| {
+        g.ordinary(edge)
+            || (run.contains(&edge)
+                && mesh.hidden.binary_search(&edge).is_err()
+                && mesh.soft.binary_search(&edge).is_err())
+    };
+    let outer = &mesh.faces[from][0];
+    let (origin, normal, axis) = plane(&mesh.points, outer)?;
+    let (end, other, _) = plane(&mesh.points, &mesh.faces[to][0])?;
+    let supports = [(origin, normal), (end, other)];
+    let corner = outer.iter().position(|&i| i == v).ok_or_else(uncertain)?;
+    let first = if open {
+        // A removed panel leaves exactly one outgoing and one incoming
+        // boundary. Traverse every remaining sector from the outgoing end.
+        let mut ends = g.spokes(v).iter().filter_map(|&e| {
+            let &[k] = g.uses[e].as_slice() else {
+                return None;
+            };
+            let u = g.corners.at(k);
+            (u.ring == 0 && mesh.faces[u.face][0][u.corner] == v).then_some(u)
+        });
+        let start = ends.next().ok_or_else(uncertain)?;
+        if ends.next().is_some() {
+            return Err(uncertain());
+        }
+        start
+    } else {
+        g.corners.face(from)[corner]
+    };
+    let mut outgoing = first;
+    let degree = g
+        .spokes(v)
+        .iter()
+        .filter(|&&e| !g.uses[e].is_empty())
+        .count();
+    let p = Vec3::from_array(mesh.points[v]);
+    let mut total = 0.;
+    let mut seen = false;
+    for k in 0..degree {
+        if outgoing.ring != 0 || !ordinary(outgoing.edge) {
+            return Err(uncertain());
+        }
+        check_plane(mesh, outgoing.face, &supports)?;
+        let previous = g.around(outgoing, v).ok_or_else(uncertain)?;
+        let row = &mesh.faces[outgoing.face][0];
+        if row[outgoing.corner] != v {
+            return Err(uncertain());
+        }
+        let a = mesh.points[row[(outgoing.corner + 1) % row.len()]];
+        let b = mesh.points[row[previous.corner]];
+        let sign = projected_side([mesh.points[v], a], b, axis) * normal.to_array()[axis];
+        let (a, b) = (Vec3::from_array(a) - p, Vec3::from_array(b) - p);
+        if sign < 0. || sign == 0. && a.dot(b) >= 0. {
+            return Err(uncertain());
+        }
+        total += a.cross(b).dot(normal).abs().atan2(a.dot(b));
+        seen |= outgoing.face == to;
+        if open && g.uses[previous.edge].len() == 1 {
+            if k + 2 == degree
+                && seen
+                && ordinary(previous.edge)
+                && total < std::f64::consts::TAU - 1e-7
+            {
+                return Ok(());
+            }
+            return Err(uncertain());
+        }
+        outgoing = g.twin(previous).ok_or_else(uncertain)?;
+        if outgoing == first && !open {
+            if k + 1 == degree && seen && (total - std::f64::consts::TAU).abs() < 1e-7 {
+                return Ok(());
+            }
+            break;
+        }
+    }
+    Err(uncertain())
+}
+
+/// A split arc keeps one ID across all panels. A missing side after
+/// extracting a panel must end at a proven planar junction.
+pub(in crate::model::topology) fn verify_divided_run(
+    g: &SurfaceGraph<'_>,
+    edges: std::ops::Range<usize>,
+) -> Result<()> {
+    let mut last: Option<[Option<usize>; 2]> = None;
+    let mut owners = BTreeSet::new();
+    let mut changed = false;
+    for i in edges.clone() {
+        let mut side = [None, None];
+        for &k in &g.uses[i] {
+            let u = g.corners.at(k);
+            if u.ring != 0 || side[usize::from(u.reversed)].replace(u.face).is_some() {
+                return Err(uncertain());
+            }
+        }
+        let one = |s: [Option<usize>; 2]| s[0].or(s[1]).ok_or_else(uncertain);
+        let current = one(side)?;
+        if let Some(prev) = last {
+            let v = g.mesh.edges[i][0];
+            if side == prev {
+                if g.spokes(v)
+                    .iter()
+                    .filter(|&&e| !g.uses[e].is_empty())
+                    .count()
+                    != 2
+                {
+                    return Err(uncertain());
+                }
+                continue;
+            }
+            let open = prev.contains(&None) || side.contains(&None);
+            arc_fan(g, v, [one(prev)?, current], open, edges.clone())?;
+            changed = true;
+        }
+        if !side.into_iter().flatten().all(|id| owners.insert(id)) {
+            return Err(uncertain());
+        }
+        last = Some(side);
+    }
+    if !changed {
+        return Err(uncertain());
     }
     Ok(())
 }

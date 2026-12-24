@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use eframe::egui::{
     self, Align2, Color32, Context, FontId, Pos2, Rect, RichText, Shape, Stroke, Ui, Vec2,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
@@ -19,42 +19,16 @@ use super::Workbench;
 mod editor;
 #[path = "appearance/library.rs"]
 mod library;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "appearance/native.rs"]
+mod native;
 #[path = "appearance/mix.rs"]
 mod mix;
 #[path = "appearance/watermarks.rs"]
 mod watermarks;
 use library::{LibraryPrompt, StylePage, preset_card};
 
-#[derive(Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum FaceMode {
-    #[default]
-    Textures,
-    Shaded,
-    HiddenLine,
-    Monochrome,
-    Wireframe,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ProfileCap {
-    #[default]
-    Butt,
-    Round,
-    Square,
-    RoundExtended,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum EndpointType {
-    #[default]
-    Default,
-    Round,
-    Square,
-    Triangle,
-}
+pub(crate) use formo_api::{EndpointType, FaceMode, ProfileCap, SceneStyle as Style};
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 pub(crate) struct AppearanceRender {
@@ -132,7 +106,7 @@ fn endpoint_size_default() -> u8 {
 #[serde(default)]
 pub(crate) struct AppearanceSnapshot {
     name: String,
-    style: Style,
+    pub(super) style: Style,
     watermarks: Vec<watermarks::Watermark>,
     watermarks_visible: bool,
     fog: Fog,
@@ -145,6 +119,71 @@ pub(crate) struct PaneAppearance {
     pub(crate) render: Option<AppearanceRender>,
     #[serde(flatten)]
     pub(crate) watermarks: crate::viewport::PaneWatermarks,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PaneAppearance {
+    pub(super) fn with_native_marks(mut self, bundle: &formo_api::WatermarkBundle) -> Self {
+        self.watermarks =
+            crate::viewport::PaneWatermarks::native(bundle, self.document.style.background);
+        self.document.watermarks = watermarks::native_rows(bundle);
+        self.document.watermarks_visible = bundle.stack.visible;
+        self
+    }
+
+    pub(crate) fn from_style(style: Style, site: Option<[f64; 2]>, north: f64, year: u16) -> Self {
+        use formo_core::model::display::{FogDisplay, shadow_direction};
+        let fog = FogDisplay::from_style(&style);
+        let vector = shadow_direction(&style.shadow, year, site, north);
+        let render = AppearanceRender {
+            face_mode: style.face_mode,
+            edges: style.edges,
+            profiles: style.profiles,
+            profile_width: style.profile_width,
+            profile_cap: style.profile_cap,
+            depth_cue: style.depth_cue,
+            depth_cue_width: style.depth_cue_width,
+            extensions: style.extensions,
+            extension_length: style.extension_length,
+            endpoints: style.endpoints,
+            endpoint_length: style.endpoint_length,
+            endpoint_type: style.endpoint_type,
+            endpoint_size: style.endpoint_size,
+            edge_color: style.edge_color,
+            front_color: style.front_color,
+            back_color: style.back_color,
+            background: fog.background,
+            ground_grid: style.ground_grid,
+            axes: style.axes,
+            sky: style.sky,
+            sky_color: fog.sky,
+            horizon_color: fog.horizon,
+            ground: style.ground,
+            ground_color: fog.ground,
+            xray: style.xray,
+            xray_opacity: style.xray_opacity,
+            material_transparency: style.material_transparency,
+            fog_enabled: style.fog.enabled,
+            fog_start: fog.start,
+            fog_end: fog.end,
+            fog_color: fog.color,
+            shadow_vector: vector,
+            shadow_darkness: style.shadow.darkness,
+        };
+        Self {
+            document: AppearanceSnapshot {
+                style,
+                fog: style.fog,
+                shadow: Shadow {
+                    settings: style.shadow,
+                    vector,
+                },
+                ..Default::default()
+            },
+            render: Some(render),
+            watermarks: Default::default(),
+        }
+    }
 }
 
 impl Default for AppearanceSnapshot {
@@ -160,169 +199,21 @@ impl Default for AppearanceSnapshot {
     }
 }
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(default)]
-pub(crate) struct ModelingAids {
-    pub selected: [f32; 3],
-    pub selected_explicit: bool,
-    pub locked: [f32; 3],
-    pub guides: [f32; 3],
-    pub section_active: [f32; 3],
-    pub section_inactive: [f32; 3],
-    pub section_cut: [f32; 3],
-    pub section_cut_width: f32,
-    pub show_hidden_geometry: bool,
-    pub show_guides: bool,
-    pub show_axes: bool,
-    pub show_section_planes: bool,
-    pub show_section_cuts: bool,
-    pub color_by_layer: bool,
-}
+pub(crate) use formo_api::ModelingAids;
+use formo_api::SceneFog as Fog;
 
-impl Default for ModelingAids {
-    fn default() -> Self {
-        Self {
-            selected: [0.95, 0.45, 0.16],
-            selected_explicit: false,
-            locked: [0.9, 0.12, 0.12],
-            guides: [70.0 / 255.0, 90.0 / 255.0, 120.0 / 255.0],
-            section_active: [243.0 / 255.0, 115.0 / 255.0, 41.0 / 255.0],
-            section_inactive: [178.0 / 255.0, 182.0 / 255.0, 188.0 / 255.0],
-            section_cut: [0.13, 0.17, 0.23],
-            section_cut_width: 2.5,
-            show_hidden_geometry: false,
-            show_guides: true,
-            show_axes: false,
-            show_section_planes: true,
-            show_section_cuts: true,
-            color_by_layer: false,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(default)]
-struct Style {
-    face_mode: FaceMode,
-    edges: bool,
-    profiles: bool,
-    profile_width: u8,
-    profile_cap: ProfileCap,
-    depth_cue: bool,
-    depth_cue_width: u8,
-    extensions: bool,
-    extension_length: i8,
-    endpoints: bool,
-    endpoint_length: u8,
-    endpoint_type: EndpointType,
-    endpoint_size: u8,
-    edge_color: [f32; 3],
-    front_color: [f32; 3],
-    back_color: [f32; 3],
-    back_color_auto: bool,
-    ground_grid: bool,
-    axes: bool,
-    xray: bool,
-    xray_opacity: u8,
-    material_transparency: bool,
-    background: [f32; 3],
-    sky: bool,
-    sky_color: [f32; 3],
-    horizon_color: Option<[f32; 3]>,
-    horizon_color_effective: [f32; 3],
-    ground: bool,
-    ground_color: [f32; 3],
-}
-
-impl Default for Style {
-    fn default() -> Self {
-        let background = [244.0 / 255.0, 244.0 / 255.0, 242.0 / 255.0];
-        Self {
-            face_mode: FaceMode::Textures,
-            edges: true,
-            profiles: profiles_default(),
-            profile_width: profile_width_default(),
-            profile_cap: ProfileCap::Butt,
-            depth_cue: false,
-            depth_cue_width: depth_cue_width_default(),
-            extensions: false,
-            extension_length: extension_length_default(),
-            endpoints: false,
-            endpoint_length: endpoint_length_default(),
-            endpoint_type: EndpointType::Default,
-            endpoint_size: endpoint_size_default(),
-            edge_color: [0.39, 0.37, 0.34],
-            front_color: [0.94, 0.93, 0.90],
-            back_color: [0.62, 0.70, 0.78],
-            back_color_auto: true,
-            ground_grid: true,
-            axes: false,
-            xray: false,
-            xray_opacity: 60,
-            material_transparency: true,
-            background,
-            sky: false,
-            sky_color: [0.925, 0.935, 0.945],
-            horizon_color: None,
-            horizon_color_effective: background,
-            ground: false,
-            ground_color: [0.815, 0.820, 0.815],
-        }
-    }
-}
-
-#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
-#[serde(default)]
-struct Fog {
-    enabled: bool,
-    distance: f64,
-    thickness: f64,
-    color: [f32; 3],
-    use_background: bool,
-}
-
-impl Default for Fog {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            distance: 10.0,
-            thickness: 10.0,
-            color: [0.74, 0.76, 0.78],
-            use_background: false,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Copy, Default, Deserialize)]
 struct Shadow {
-    enabled: bool,
-    month: u8,
-    day: u8,
-    hour: u8,
-    minute: u8,
-    darkness: f32,
-    utc_offset: Option<i8>,
+    #[serde(flatten)]
+    settings: formo_api::SceneShadow,
     vector: Option<[f32; 3]>,
-}
-
-impl Default for Shadow {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            month: 3,
-            day: 21,
-            hour: 12,
-            minute: 0,
-            darkness: 0.55,
-            utc_offset: None,
-            vector: None,
-        }
-    }
 }
 
 #[derive(Deserialize)]
 struct Preset {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    aids: ModelingAids,
     name: String,
     collection: String,
     #[serde(default)]
@@ -335,6 +226,9 @@ struct Preset {
 
 #[derive(Deserialize)]
 struct Catalog {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    stamp: Option<api::FileStamp>,
     styles: Vec<Preset>,
 }
 
@@ -354,9 +248,72 @@ pub(super) struct Appearance {
 }
 
 impl Workbench {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn native_style(&self) -> Style {
+        self.appearance.document.style
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn edit_native_style(&mut self, ctx: &Context, command: &Value) {
+        let original = self.native_style();
+        let mut values = json!(original);
+        for (key, value) in command
+            .get("style")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            if key == "back_color" {
+                values["back_color_auto"] = json!(value.is_null());
+                if value.is_null() {
+                    values[key] = json!(Style::default().back_color);
+                    continue;
+                }
+            }
+            values[key] = value.clone();
+        }
+        for (name, mut section) in [
+            ("fog", json!(original.fog)),
+            ("shadow", json!(original.shadow)),
+        ] {
+            if let Some(changes) = command.get(name).and_then(Value::as_object) {
+                for (key, value) in changes {
+                    section[key] = value.clone();
+                }
+                values[name] = section;
+            }
+        }
+        let invalid = ["style", "fog", "shadow"]
+            .iter()
+            .any(|key| command.get(*key).is_some_and(|v| !v.is_object()));
+        let Some(mut style) = serde_json::from_value::<Style>(values)
+            .ok()
+            .filter(Style::supported)
+            .filter(|s| {
+                !invalid
+                    && (s.shadow.day <= month_days(s.shadow.month)
+                        || (s.shadow.month, s.shadow.day)
+                            == (original.shadow.month, original.shadow.day))
+            })
+        else {
+            self.error = Some(
+                self.t("Invalid viewport style.", "视口样式无效。")
+                    .to_owned(),
+            );
+            return;
+        };
+        style.horizon_color_effective = style.horizon_color.unwrap_or(style.background);
+        if original != style {
+            self.set_native_style(self.viewport.slot(), style);
+            self.mark_document_changed();
+            ctx.request_repaint();
+        }
+    }
+
     pub(super) fn follow_pane_appearance(&mut self, snapshot: AppearanceSnapshot) {
         self.load_appearance(snapshot, false);
         self.appearance.fog_draft = None;
+        self.appearance.time_drag = None;
     }
 
     pub(super) fn load_appearance(&mut self, snapshot: AppearanceSnapshot, replaced: bool) {
@@ -406,6 +363,11 @@ impl Workbench {
     }
 
     fn request_appearance_catalog(&mut self, ctx: &Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            self.load_native_catalog();
+            return;
+        }
         let Some(url) = self.session_url("appearance") else {
             return;
         };
@@ -431,11 +393,15 @@ impl Workbench {
     pub(super) fn open_styles(&mut self, ctx: &Context) {
         self.panel = super::Panel::Styles;
         self.inspector_open = Some(true);
+        if self.is_native() && self.appearance.catalog.is_none() {
+            // Retain direct access to the editor on the first visit.
+            self.appearance.page = StylePage::Edit;
+        }
         self.request_appearance_catalog(ctx);
     }
 
     pub(super) fn styles_modal(&self) -> bool {
-        self.appearance.prompt.is_some()
+        self.appearance.prompt.is_some() || self.appearance.watermarks.removing()
     }
 
     fn style_name(name: &str, chinese: bool) -> &str {
@@ -480,8 +446,45 @@ impl Workbench {
         });
     }
 
+    pub(super) fn section_fill_controls(
+        &self,
+        ui: &mut Ui,
+        changes: &mut serde_json::Map<String, serde_json::Value>,
+    ) {
+        let mut aids = self.viewport.modeling_aids();
+        ui.horizontal_wrapped(|ui| {
+            let toggle = ui.checkbox(
+                &mut aids.show_section_fill,
+                self.t("Show section fills", "显示剖切填充"),
+            );
+            #[cfg(feature = "qa-benchmark")]
+            if ui.is_rect_visible(toggle.rect) {
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::new("qa-section-fill"), toggle.rect.center())
+                });
+            }
+            if toggle.changed() {
+                changes.insert("show_section_fill".into(), json!(aids.show_section_fill));
+            }
+            ui.add_space(8.0);
+            ui.label(self.t("Default", "默认色"))
+                .on_hover_text(self.t("Default section fill color", "默认剖切填充颜色"));
+            if color_picker(
+                ui,
+                &mut aids.section_fill_color,
+                self.t("Default section fill color", "默认剖切填充颜色"),
+                self.chinese,
+            ) {
+                changes.insert("section_fill_color".into(), json!(aids.section_fill_color));
+            }
+        });
+    }
+
     fn modeling_aids_panel(&mut self, ui: &mut Ui) {
-        let aids = self.viewport.modeling_aids();
+        let mut aids = self.viewport.modeling_aids();
+        if self.is_native() {
+            aids.show_axes = self.appearance.document.style.axes;
+        }
         let chinese = self.chinese;
         let t = |en, zh| if chinese { zh } else { en };
         let mut changes = serde_json::Map::new();
@@ -489,7 +492,7 @@ impl Workbench {
         for (key, mut value, en, zh) in [
             ("selected", aids.selected, "Selection", "选中"),
             ("locked", aids.locked, "Locked objects", "锁定对象"),
-            ("guides", aids.guides, "Guides", "辅助线"),
+            ("guides", aids.guides, "Guide color", "辅助线颜色"),
             ("section_active", aids.section_active, "Active plane", "活动剖面"),
             ("section_inactive", aids.section_inactive, "Inactive plane", "非活动剖面"),
             ("section_cut", aids.section_cut, "Section cut", "剖切线"),
@@ -505,6 +508,9 @@ impl Workbench {
                 let [r, g, b] = value.map(|channel| (channel * 255.0).round() as u8);
                 ui.label(RichText::new(format!("#{r:02X}{g:02X}{b:02X}")).color(MUTED));
             });
+        }
+        if self.is_native() {
+            self.section_fill_controls(ui, &mut changes);
         }
         let mut width = aids.section_cut_width;
         super::inspector::field_row(ui, t("Cut width", "剖切线宽"), |ui| {
@@ -529,6 +535,17 @@ impl Workbench {
                     }
                 }
             });
+        }
+        if self.is_native() && ui.checkbox(
+            &mut aids.model_linetypes, t("Line types in model", "模型中的线型"),
+        ).changed() {
+            changes.insert("model_linetypes".into(), json!(aids.model_linetypes));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native()
+            && let Some(axes) = changes.remove("show_axes")
+        {
+            self.edit_native_style(ui.ctx(), &json!({"style":{"axes":axes}}));
         }
         if !changes.is_empty() {
             self.edit(ui.ctx(), json!({"op":"modeling_aids", "aids":changes}));
@@ -565,7 +582,7 @@ impl Workbench {
     }
 
     fn shadow_controls(&mut self, ui: &mut Ui) {
-        let shadow = self.appearance.document.shadow;
+        let shadow = self.appearance.document.shadow.settings;
         let mut enabled = shadow.enabled;
         if ui
             .checkbox(&mut enabled, self.t("Show shadows", "显示阴影"))
@@ -664,7 +681,7 @@ impl Workbench {
             if zone != shadow.utc_offset {
                 self.set_appearance(ui, "shadow", json!({"utc_offset":zone}));
             }
-            if shadow.enabled && shadow.vector.is_none() {
+            if shadow.enabled && self.appearance.document.shadow.vector.is_none() {
                 ui.label(
                     RichText::new(self.t("The sun is below the horizon.", "太阳位于地平线以下。"))
                         .color(MUTED),
@@ -724,7 +741,7 @@ impl Workbench {
                 self.set_appearance(ui, "fog", json!(fog));
             }
         });
-        self.appearance.fog_draft = (fog != original).then_some(fog);
+        self.appearance.fog_draft = (fog != self.appearance.document.fog).then_some(fog);
     }
 
     fn edge_controls(&mut self, ui: &mut Ui) {
@@ -834,12 +851,45 @@ fn date_combo(ui: &mut Ui, id: &str, value: &mut u8, max: u8, suffix: &str) {
         });
 }
 
-fn month_days(month: u8) -> u8 {
-    match month {
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
+#[cfg(windows)]
+pub(super) fn shadow_year() -> u16 {
+    let mut now = windows_sys::Win32::Foundation::SYSTEMTIME::default();
+    // SAFETY: GetLocalTime writes one SYSTEMTIME to the provided writable value.
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };
+    now.wYear
+}
+
+#[cfg(not(any(windows, target_arch = "wasm32")))]
+pub(super) fn shadow_year() -> u16 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let mut days = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        / 86400;
+    // Gregorian 400-year cycles. Resolve the current calendar year without storing a clock in FM.
+    let mut year = 1970 + (days / 146097).min(157) as u16 * 400;
+    days %= 146097;
+    loop {
+        let span = if formo_api::SceneShadow::days_in_month(2, year) == 29 {
+            366
+        } else {
+            365
+        };
+        if days < span {
+            return year;
+        }
+        days -= span;
+        year += 1;
     }
+}
+
+fn month_days(month: u8) -> u8 {
+    #[cfg(not(target_arch = "wasm32"))]
+    let year = shadow_year();
+    #[cfg(target_arch = "wasm32")]
+    let year = js_sys::Date::new_0().get_full_year() as u16;
+    formo_api::SceneShadow::days_in_month(month, year)
 }
 
 fn two_digits(value: f64, _: std::ops::RangeInclusive<usize>) -> String {

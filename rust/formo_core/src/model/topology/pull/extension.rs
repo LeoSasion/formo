@@ -6,7 +6,8 @@ use super::super::connectivity::translation;
 use super::{coplanar, plane, same_seam, Region, SurfaceGraph, Vec3};
 
 pub(super) struct Island {
-    pub face: usize,
+    /// A through opening has walls but no separate floor.
+    pub face: Option<usize>,
     /// None while a separate panel is flush with its enclosing cap.
     pub level: Option<f64>,
 }
@@ -20,7 +21,44 @@ pub(super) struct Extension {
 }
 
 impl SurfaceGraph<'_> {
-    pub(super) fn extension(&self, face: usize) -> Option<Region> {
+    /// A retained base may share each inner edge with both a wall and
+    /// a single flat panel. A partial third use is not a floor.
+    fn base_seat(
+        &self,
+        parent: formo_api::EdgeUse,
+        feet: &[formo_api::EdgeUse],
+        ring: &[usize],
+    ) -> Option<Option<usize>> {
+        let extra = self.adjacent(feet[0]).find(|u| u.face != parent.face);
+        if let Some(panel) = extra {
+            let [outer] = self.mesh.faces[panel.face].as_slice() else {
+                return None;
+            };
+            if panel.ring != 0
+                || !(same_seam(outer, ring)
+                    || same_seam(outer, &self.mesh.faces[parent.face][parent.ring]))
+            {
+                return None;
+            }
+        }
+        for &foot in feet {
+            if self.uses[foot.edge].len() != 2 + usize::from(extra.is_some())
+                || !self.adjacent(foot).any(|u| {
+                    u.face == parent.face && u.ring == parent.ring && u.reversed != foot.reversed
+                })
+                || extra.is_some_and(|panel| {
+                    !self
+                        .adjacent(foot)
+                        .any(|u| u.face == panel.face && u.ring == 0)
+                })
+            {
+                return None;
+            }
+        }
+        Some(extra.map(|p| p.face))
+    }
+
+    pub(super) fn extension(&self, face: usize, arc: bool) -> Option<Region> {
         let mesh = self.mesh;
         let cap = mesh.faces.get(face)?.first()?;
         if cap.iter().any(|&i| self.corners.degree(i) != 3) {
@@ -50,7 +88,16 @@ impl SurfaceGraph<'_> {
             }
             (vec![host], None)
         } else {
-            let partition = self.partition(&rim, &sides.far, origin, normal, Some(level))?;
+            // A straight wall with windows already has opening controls.
+            // Only an ordered arc proof can identify a pierced free cap.
+            let partition =
+                self.partition_around(&rim, &sides.far, origin, normal, Some(level), &[], arc)?;
+            if partition.neighbors.is_empty()
+                && mesh.faces[face].len() != 1
+                && partition.base.is_none_or(|b| mesh.faces[b].len() == 1)
+            {
+                return None;
+            }
             (Vec::new(), Some(partition))
         };
         // A closed stroke on the cap may leave complete, separately
@@ -58,6 +105,9 @@ impl SurfaceGraph<'_> {
         // keeps each island in place, stretching only its side walls.
         let mut rims = vec![rim];
         let mut islands = Vec::new();
+        let base = patch.as_ref().and_then(|p| p.base);
+        let mut unmatched =
+            base.map_or_else(Vec::new, |id| (1..mesh.faces[id].len()).collect::<Vec<_>>());
         let mut uses = &self.corners.face(face)[cap.len()..];
         for (index, hole) in mesh.faces[face].iter().enumerate().skip(1) {
             let (row, tail) = uses.split_at(hole.len());
@@ -85,7 +135,7 @@ impl SurfaceGraph<'_> {
                 (
                     hole.clone(),
                     Island {
-                        face: id,
+                        face: Some(id),
                         level: None,
                     },
                 )
@@ -94,13 +144,32 @@ impl SurfaceGraph<'_> {
                     return None;
                 }
                 let strip = self.side_walls(face, index)?;
-                let id = floor(&strip.vertices, &strip.far)?;
                 let dz = translation(p, &strip.vertices, hole, normal)?;
+                let parent = base.and_then(|id| {
+                    self.adjacent(strip.far[0])
+                        .find(|u| u.face == id && u.ring != 0)
+                });
+                let seat = if let Some(parent) = parent {
+                    // Follow every wall back to the same opposite inner ring,
+                    // even if its start vertex or the order of holes changed.
+                    let at = unmatched.iter().position(|&k| k == parent.ring)?;
+                    unmatched.swap_remove(at);
+                    let lower = &mesh.faces[parent.face][parent.ring];
+                    if !same_seam(lower, &strip.vertices)
+                        || !coplanar(&mesh.points, origin, normal, lower)
+                        || (dz - level).abs() >= 0.00005
+                    {
+                        return None;
+                    }
+                    self.base_seat(parent, &strip.far, &strip.vertices)?
+                } else {
+                    Some(floor(&strip.vertices, &strip.far)?)
+                };
                 walls.extend(strip.walls);
                 (
                     strip.vertices,
                     Island {
-                        face: id,
+                        face: seat,
                         level: Some(dz),
                     },
                 )
@@ -110,6 +179,9 @@ impl SurfaceGraph<'_> {
             }
             rims.push(seat);
             islands.push(inner);
+        }
+        if !unmatched.is_empty() {
+            return None;
         }
         walls.sort_unstable();
         if walls.windows(2).any(|w| w[0] == w[1]) {

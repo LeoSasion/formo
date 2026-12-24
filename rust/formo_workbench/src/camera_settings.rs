@@ -65,6 +65,78 @@ fn fov_for_focal(height: f32, focal: f32) -> f32 {
 }
 
 impl Workbench {
+    pub(super) fn cancel_lens_input(&mut self) {
+        if self.tool == Tool::Zoom && !self.value_text.is_empty() {
+            self.value_text.clear();
+            self.value_focus = false;
+            if self.value_invalid {
+                self.error = None;
+                self.value_invalid = false;
+            }
+        }
+    }
+
+    fn zoom_picture_height(&self, pose: &HomeCamera) -> f32 {
+        sensor_picture_height(
+            pose.lens.sensor.unwrap_or(SENSORS[0].0),
+            pose.frame_aspect.unwrap_or(self.viewport.camera_aspect()),
+        )
+    }
+
+    pub(super) fn zoom_lens_readout(&self) -> String {
+        if self.viewport.locked {
+            return self.t("Locked", "视口已锁定").into();
+        }
+        let pose = self.viewport.camera_pose();
+        if !pose.perspective {
+            return self.t("Parallel", "平行投影").into();
+        }
+        let focal = focal_for_fov(self.zoom_picture_height(&pose), pose.fov_deg);
+        format!("{focal:.1} mm  {:.1}°", pose.fov_deg)
+    }
+
+    pub(super) fn apply_zoom_lens(&mut self, text: &str) -> Result<(), &'static str> {
+        if self.viewport.locked {
+            return Err(self.t(
+                "Unlock the view to change the lens.",
+                "请先解锁视口再调整镜头。",
+            ));
+        }
+        let pose = self.viewport.camera_pose();
+        if !pose.perspective {
+            return Err(self.t(
+                "Switch to perspective to change the lens.",
+                "请先切换到透视视图再调整镜头。",
+            ));
+        }
+        // Camera units are independent of the document's length and angle units.
+        let input = text.trim().to_ascii_lowercase();
+        let mm = input.strip_suffix("mm");
+        let number = mm
+            .or_else(|| input.strip_suffix("deg"))
+            .or_else(|| input.strip_suffix('°'))
+            .unwrap_or(&input)
+            .trim_end()
+            .replace(',', ".");
+        let Some(value) = number.parse::<f32>().ok().filter(|n| {
+            n.is_finite() && *n > 0. && number.bytes().all(|c| c.is_ascii_digit() || c == b'.')
+        }) else {
+            return Err(self.t(
+                "Enter a lens such as 35mm or 60deg.",
+                "请输入焦距或视场角，例如 35mm 或 60deg。",
+            ));
+        };
+        let degrees = if mm.is_some() {
+            fov_for_focal(self.zoom_picture_height(&pose), value)
+        } else {
+            value.clamp(1., 120.)
+        };
+        if self.viewport.set_lens_degrees(degrees) {
+            self.mark_document_changed();
+        }
+        Ok(())
+    }
+
     pub(super) fn open_camera_settings(&mut self) {
         self.set_tool(Tool::Select);
         self.camera_open = true;
@@ -105,7 +177,6 @@ impl Workbench {
                     });
                 });
             });
-        let aspect = pose.frame_aspect.unwrap_or(self.viewport.camera_aspect());
         egui::ScrollArea::vertical()
             .id_salt("camera_settings")
             .auto_shrink([false, false])
@@ -121,8 +192,7 @@ impl Workbench {
                         );
                         ui.add_space(3.0);
                         projection(ui, &mut pose, chinese);
-                        let sensor = pose.lens.sensor.unwrap_or(SENSORS[0].0);
-                        let picture_height = sensor_picture_height(sensor, aspect);
+                        let picture_height = self.zoom_picture_height(&pose);
                         ui.add_enabled_ui(pose.perspective, |ui| {
                             lens(ui, &mut pose, picture_height, chinese);
                         });

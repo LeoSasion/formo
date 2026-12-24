@@ -244,6 +244,10 @@ fn a_hidden_support_or_existing_wall_cannot_be_replaced() {
         )
     };
     expect_rejection(json!([grid(), hide(5), pull(4, 250.)]), "hidden");
+    let block = json!({"op":"box","as":"line","size":[1500,2000,1000]});
+    expect_rejection(json!([block, hide(2), pull(1, 250.)]), "hidden");
+    let keep = change(json!({"kind":"pull_face","face":1,"distance":250,"keep_base":true}));
+    expect_rejection(json!([block, keep]), "pull_scope");
     expect_rejection(
         json!([grid(), pull(4, 250.), hide(10), pull(4, 200.)]),
         "hidden",

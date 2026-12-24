@@ -4,6 +4,100 @@ use formo_api::Reply;
 use formo_core::model::{Access, Document};
 use serde_json::{json, Value};
 
+#[test]
+fn viewport_extension_cut_by_a_plane_obeys_the_carrier_bounds() {
+    use formo_core::model::display::SnapLine::{Edge, Guide};
+    let z = [0., 0., 3.];
+    let start = [0., 0., 1.];
+    let end = [2., 1., 0.];
+    let guide = Guide {
+        point: start,
+        direction: [2., 1., -1.],
+    };
+    assert_eq!(guide.plane_crossing([0.; 3], z), Some(end));
+    assert_eq!(guide.plane_crossing(end, [-1., 0., 1.]), Some(end));
+    assert_eq!(guide.plane_crossing([0.; 3], [1., -2., 0.]), None);
+    assert_eq!(guide.plane_crossing(start, [1., -2., 0.]), None);
+    assert_eq!(guide.plane_crossing([0.; 3], [0.; 3]), None);
+    assert_eq!(guide.plane_crossing([f64::NAN; 3], z), None);
+    let previous = [-2., -1., 2.];
+    for pair in [[previous, start], [start, previous]] {
+        assert_eq!(Edge(pair).plane_crossing([0.; 3], z), None);
+        assert_eq!(Edge(pair).plane_crossing(start, z), Some(start));
+        assert_eq!(
+            Edge(pair).plane_crossing([0., 0., 1.5], z),
+            Some([-1., -0.5, 1.5])
+        );
+    }
+}
+
+#[test]
+fn viewport_segment_crossing_requires_a_unique_finite_world_point() {
+    use formo_core::model::display::SnapLine::Edge;
+    let segment_crossing = |a, b| Edge(a).crossing(Edge(b));
+    let across = [[-1., 0., 0.], [3., 0., 0.]];
+    let short = [[0., -0.001, 0.], [0., 0.003, 0.]];
+    let slope = [[0., -1., -1.], [1., 2., 2.]];
+    let expected = segment_crossing(across, slope).unwrap();
+    assert!((expected[0] - 1. / 3.).abs() < 1e-15);
+    for a in [across, [across[1], across[0]]] {
+        for b in [slope, [slope[1], slope[0]]] {
+            assert_eq!(segment_crossing(a, b), Some(expected));
+            assert_eq!(segment_crossing(b, a), Some(expected));
+        }
+        assert_eq!(segment_crossing(a, short), Some([0.; 3]));
+        assert_eq!(segment_crossing(a, [[0.; 3], [0., 1., 0.]]), Some([0.; 3]));
+        for other in [
+            [[0., -1., 1e-5], [0., 1., 1e-5]],
+            [[0., -2., 0.], [0., -1., 0.]],
+            [[5., -1., 0.], [5., 2., 0.]],
+            [[0.; 3], [1., 0., 0.]],
+            [[0.; 3]; 2],
+            [[-1., 0., 0.], [-1., 1., 0.]],
+            [[f64::NAN, 0., 0.], [1., 2., 3.]],
+        ] {
+            assert!(segment_crossing(a, other).is_none(), "{other:?}");
+        }
+    }
+}
+
+#[test]
+fn viewport_guide_crossing_uses_the_infinite_line_only_for_guides() {
+    use formo_core::model::display::SnapLine::{Edge, Guide};
+    let horizontal = Guide {
+        point: [20., 1., 0.],
+        direction: [-2., 0., 0.],
+    };
+    let vertical = Guide {
+        point: [1., 8., 0.],
+        direction: [0., 3., 0.],
+    };
+    let across = Edge([[-2., 1., 0.], [2., 1., 0.]]);
+    for line in [across, horizontal] {
+        assert_eq!(line.crossing(vertical), Some([1., 1., 0.]));
+        assert_eq!(vertical.crossing(line), Some([1., 1., 0.]));
+    }
+    assert_eq!(across.crossing(horizontal), None);
+    assert_eq!(vertical.crossing(vertical), None);
+    for other in [
+        Edge([[2., 1., 0.], [3., 1., 0.]]),
+        Guide {
+            point: [0., 0., 0.00001],
+            direction: [1., 0., 0.],
+        },
+        Guide {
+            point: [2., 0., 0.],
+            direction: [0., -1., 0.],
+        },
+        Guide {
+            point: [0.; 3],
+            direction: [0.; 3],
+        },
+    ] {
+        assert_eq!(vertical.crossing(other), None);
+    }
+}
+
 fn send(doc: &mut Document, action: &str, steps: Value) -> Reply {
     let request = json!({"version":1, "action":action,"base":doc.status().revision,"unit":"mm","steps":steps});
     doc.execute_json(Access::OWNER, &serde_json::to_vec(&request).unwrap())

@@ -130,7 +130,7 @@ fn replace_insensitive(mut text: &str, folded: &str, replacement: &str) -> Strin
 
 impl Workbench {
     pub(super) fn rename_rows(&self) -> impl Iterator<Item = &OutlinerGroup> {
-        self.outliner_groups.iter().filter(|group| {
+        self.tree_order.ordered(&self.outliner_groups).filter(|group| {
             if !self.selected.contains(&group.id) && !self.hidden_selection.contains(&group.id) {
                 return false;
             }
@@ -260,9 +260,11 @@ impl Workbench {
                     ui.separator();
                 }
             });
-        let invalid = names
-            .iter()
-            .any(|name| name.trim().is_empty() || name.chars().count() > 240);
+        let limit = if self.is_native() { 120 } else { 240 };
+        let invalid = draft.rows.iter().zip(&names).any(|((_,old),name)| {
+            old != name && (name.trim().is_empty() || name.chars().count() > limit
+                || name.chars().any(char::is_control))
+        });
         let changed = draft
             .rows
             .iter()
@@ -271,10 +273,11 @@ impl Workbench {
         if invalid && changed {
             ui.colored_label(
                 chrome::MARKER,
-                self.t(
-                    "Each name must contain 1 to 240 characters.",
-                    "每个名称须包含 1 至 240 个字符。",
-                ),
+                if self.chinese {
+                    format!("每个新名称须包含 1 至 {limit} 个可打印字符。")
+                } else {
+                    format!("Use 1 to {limit} printable characters per new name.")
+                },
             );
         } else {
             ui.label(
@@ -291,8 +294,10 @@ impl Workbench {
                 .add_enabled(
                     changed && !invalid && !self.busy,
                     chrome::dialog_primary(self.t("Rename", "改名")),
-                )
-                .clicked();
+                );
+            #[cfg(any(test, feature = "qa-benchmark"))]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-rename-apply"), rename.rect.center()));
+            let rename = rename.clicked();
             let cancel = ui
                 .add(chrome::dialog_secondary(self.t("Cancel", "取消")))
                 .clicked();
@@ -303,6 +308,7 @@ impl Workbench {
                 .rows
                 .iter()
                 .zip(names)
+                .filter(|((_, old), name)| old != name)
                 .map(|((id, _), name)| (id.clone(), name.into()))
                 .collect();
             self.edit(ui.ctx(), json!({"op":"object_batch_rename", "names":names}));

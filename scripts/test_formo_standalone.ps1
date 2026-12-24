@@ -38,7 +38,7 @@ foreach ($path in $paths) {
 }
 $expected = @(
     'info/BUILD.txt', 'START.txt', 'info/RELEASE.txt', 'licenses/LICENSE', 'licenses/THIRD_PARTY.txt', 'licenses/DESKTOP_THIRD_PARTY.txt',
-    'licenses/Inter-OFL.txt', 'licenses/Source-Han-Sans-OFL.txt', 'licenses/Source-Han-Serif-OFL.txt',
+    'licenses/COMPONENTS.txt', 'licenses/Inter-OFL.txt', 'licenses/Source-Han-Sans-OFL.txt', 'licenses/Source-Han-Serif-OFL.txt',
     'FORMO.exe', 'tools/formo-cli.exe', 'examples/standalone-building.json', 'examples/standalone-building.fm',
     'examples/painted-perimeter.fm', 'examples/painted-profile.fm', 'examples/perimeter-walls.json', 'examples/drawn-gable.json',
     'examples/pull-down.json', 'examples/divide-face.json', 'examples/free-window.json', 'examples/free-window.fm', 'examples/two-windows.json', 'examples/two-windows.fm',
@@ -68,6 +68,13 @@ foreach ($pair in @(@('FORMO.exe', 2), @('tools/formo-cli.exe', 3))) {
     } finally { $reader.Dispose() }
 }
 if (Compare-Object -CaseSensitive $expected $paths) { throw 'Release contents differ from the expected profile.' }
+$credits = Get-Content -Raw -LiteralPath (Join-Path $bundle 'licenses/COMPONENTS.txt') -Encoding utf8
+foreach ($entry in 'sofa.png', 'banco.png', 'fuente.png', 'arbol.png', 'abedul.png', 'chica.png', 'pickup.png', 'suv.png',
+    'Blend Swap', 'Kator Legaz', 'Pndrdm & Emmanuel Puybaret', 'Ola-Kristian Hoff', 'Reallusion', 'Scopia',
+    'https://creativecommons.org/publicdomain/zero/1.0/', 'https://creativecommons.org/licenses/by/4.0/',
+    'https://artlibre.org/licence/lal/en/') {
+    if (!$credits.Contains($entry)) { throw "Missing component notice entry: $entry" }
+}
 $build = @(Get-Content -LiteralPath (Join-Path $bundle 'info/BUILD.txt'))
 if ($build.Count -ne 7 -or $build[0] -ne $Revision -or $build[1] -notmatch '^rustc ' -or
     $build[2] -ne 'x86_64-pc-windows-gnu' -or $build[3] -ne $profile -or

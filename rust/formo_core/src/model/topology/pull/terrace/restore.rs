@@ -11,6 +11,45 @@ pub(super) struct Walk {
     pub links: Vec<Link>,
 }
 
+impl Walk {
+    // One neighboring panel may meet this one along several consecutive
+    // segments. Start the walk at a break, including when the arc crosses
+    // the loop origin. Disconnected contacts with one peer stay ambiguous.
+    pub(super) fn spans(&self) -> Option<Vec<Vec<Link>>> {
+        let mut spans = Vec::<Vec<Link>>::new();
+        let n = self.rim.len();
+        if self.links.is_empty() {
+            return Some(spans);
+        }
+        let follows = |a: &Link, b: &Link| {
+            a.peer.face == b.peer.face && (a.edge.corner + 1) % n == b.edge.corner
+        };
+        let start = self.links.iter().enumerate().position(|(i, b)| {
+            !follows(
+                &self.links[(i + self.links.len() - 1) % self.links.len()],
+                b,
+            )
+        })?;
+        for &link in self.links[start..].iter().chain(&self.links[..start]) {
+            if let Some(run) = spans.last_mut() {
+                let last = run.last()?;
+                if follows(last, &link) {
+                    if last.role != link.role
+                        || last.seam[1] != link.seam[0]
+                        || last.ledge[1] != link.ledge[0]
+                    {
+                        return None;
+                    }
+                    run.push(link);
+                    continue;
+                }
+            }
+            spans.push(vec![link]);
+        }
+        Some(spans)
+    }
+}
+
 impl SurfaceGraph<'_> {
     pub(super) fn ordered(&self, u: EdgeUse) -> [usize; 2] {
         let mut out = self.mesh.edges[u.edge];

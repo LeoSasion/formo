@@ -2,6 +2,8 @@
 
 [简体中文](../../layers.md)
 
+The native Rust M185 debug build also supports Ctrl toggles and Shift ranges for visibility, locking, colors, opacity and line types. In M186 the row context menu controls isolation. The eye and lock next to the filter toggle all layers. M187 adds four sorting options under **…**. M190–191 support double-click, F2 or right-click to rename and the pencil to switch the current layer. See [native layer controls and limits](rust-standalone.md). The screenshots and other controls below describe Qt.
+
 In the Qt desktop, layers organise the model. Every object, face, edge, dimension, text,
 section plane, guide and reference image carries a layer, and with it you
 decide **what is seen**, **what can be touched**, **where new things go**
@@ -165,6 +167,8 @@ hidden or locked, a new one stays on Layer 0, in sight. New groups and loose geo
 
 ## 5. Line types and weights
 
+The native Rust debug build supports editing, assigning, importing and exporting simple patterns in **Layer drafting** from M181. M182 adds fixed colours shared by all layers using a line type. M183 adds lettering in one gap. See [native controls and file limits](rust-standalone.md). In M184 right-click a custom style to review affected layers and confirm deletion. The illustrations and sheet output below describe the Qt host.
+
 They set how the layer's lines come out **on the sheets and in DXF**.
 
 ![Line types](../../images/layers/line-type-panel.png)
@@ -197,7 +201,7 @@ layer drawn with it takes it, on the sheets and in the DXF.
 **Line types in the model** (the Layers panel's options button, on unless a
 style turns it off): the layers' line types on their edges in the 3D view
 too — dashed as a sheet at 1:50 draws them, in the line type's colour. The
-words of a line type (GAS…) stay on the sheets. The built-in line types' colours are kept in the
+Qt viewport and sheets can both display lettering such as GAS. Native Rust centers bundled lettering in the model and uses the same display switch as the dashes. The built-in line types' colours are kept in the
 document.
 
 **Line types of your own.** At the end of the list, under **Custom line

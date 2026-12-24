@@ -2,6 +2,84 @@ use super::*;
 use serde_json::json;
 use std::time::Instant;
 
+#[test]
+#[ignore = "offscreen wgpu adapter"]
+fn mixed_edge_does_not_show_an_owner_contour_in_either_display_mode() {
+    use crate::native::{Job, Projects};
+    let host = Projects::default();
+    let doc = host.run(Job::New).unwrap();
+    let request = serde_json::from_value(json!({
+        "version":1,"action":"apply","unit":"mm","base":doc.revision,
+        "steps":[
+            {"op":"rectangle","size":[800,1000]},
+            {"op":"rectangle","size":[800,1000],"origin":[1200,0,0],"as":"p"},
+            {"op":"make_component","target":{"ref":"p"}}
+        ]
+    }))
+    .unwrap();
+    let scene = host
+        .run(Job::Command {
+            session: doc.session,
+            request,
+        })
+        .unwrap()
+        .mesh
+        .unwrap();
+    let mut harness = Harness::new([600, 400]);
+    let rect = harness.rect();
+    let mut viewport = Viewport::empty_in(1, rect);
+    viewport.set_scene(scene);
+    viewport.camera.look_at(CubeFace::Top);
+    viewport.camera.target = Vec3::new(1., 0.5, 0.);
+    viewport.camera.keep_height(2.);
+    viewport.display.grid = false;
+    viewport.display.axes = false;
+    let frame = viewport.camera.frame(rect, viewport.geometry.bounds);
+    let at = |x| CursorProjection {
+        frame,
+        rect,
+        pointer: frame.screen(rect, Vec3::new(x, 0.5, 0.)).unwrap(),
+    };
+    let Some(BoundaryPick::Selected(edge)) = viewport.geometry.part_pick(at(0.), None, 0., 0.3, 5.)
+    else {
+        panic!("edge")
+    };
+    let closed = viewport.geometry.pick(at(1.6).ray()).unwrap().to_owned();
+    let Some(BoundaryPick::Selected(selection)) = viewport.geometry.combine_hits(
+        Some(&edge),
+        &edge.ids(),
+        None,
+        &[closed],
+        egui::Modifiers::CTRL,
+    ) else {
+        panic!("mixed pick")
+    };
+    for mode in [
+        SelectionOutline::VisibleContours,
+        SelectionOutline::ThroughGeometry,
+    ] {
+        viewport.selection_outline = mode;
+        let plain = harness.frame(&mut viewport, &[], true).1.unwrap();
+        let mixed = harness
+            .frame_parts(&mut viewport, &selection.ids(), true, Some(&selection))
+            .1
+            .unwrap();
+        let changed = |x: usize| {
+            (180..220).any(|y| {
+                ((x - 3)..=x + 3).any(|i| {
+                    let n = (y * 600 + i) * 4;
+                    plain[n..n + 3] != mixed[n..n + 3]
+                })
+            })
+        };
+        assert_eq!(
+            [100, 180, 260, 340, 420, 500].map(changed),
+            [true, false, false, true, true, true],
+            "{mode:?}"
+        );
+    }
+}
+
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 struct Harness {
@@ -16,32 +94,10 @@ struct Harness {
     depth: wgpu::TextureView,
 }
 
-fn contour_device() -> (wgpu::Adapter, wgpu::Device, wgpu::Queue) {
-    let software = std::env::var_os("FORMO_CONTOUR_SOFTWARE").is_some();
-    #[cfg(windows)]
-    {
-        let required = std::env::var("FORMO_TRACE_NATIVE_ADAPTER").ok();
-        if !software {
-            let gpu = crate::windows_gpu::open(&Default::default(), required.as_deref())
-                .expect("available DX12 device");
-            return (gpu.adapter, gpu.device, gpu.queue);
-        }
-        assert!(required.is_none(), "cannot require both hardware and software");
-    }
-    let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        force_fallback_adapter: software,
-        ..Default::default()
-    }))
-    .expect("available GPU adapter");
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
-        .expect("available GPU device");
-    (adapter, device, queue)
-}
-
 impl Harness {
     fn new(size: [u32; 2]) -> Self {
-        let (adapter, device, queue) = contour_device();
+        let software = std::env::var_os("FORMO_CONTOUR_SOFTWARE").is_some();
+        let (adapter, device, queue) = crate::viewport::capture::test_device(software);
         eprintln!("FORMO contour renderer {:?}", adapter.get_info());
         let mut renderer = egui_wgpu::Renderer::new(
             &device,
@@ -105,6 +161,16 @@ impl Harness {
         selection: &[String],
         read_color: bool,
     ) -> ([f64; 2], Option<Vec<u8>>) {
+        self.frame_parts(viewport, selection, read_color, None)
+    }
+
+    fn frame_parts(
+        &mut self,
+        viewport: &mut Viewport,
+        selection: &[String],
+        read_color: bool,
+        part: Option<&Arc<PartSelection>>,
+    ) -> ([f64; 2], Option<Vec<u8>>) {
         let rect = self.rect();
         let start = Instant::now();
         let output = self.ctx.run(
@@ -116,7 +182,19 @@ impl Harness {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new())
                     .show(ctx, |ui| {
-                        viewport.show_selection(ui, selection, ViewportTool::Select)
+                        viewport.show_parts(
+                            ui,
+                            selection,
+                            ViewportTool::Select,
+                            true,
+                            false,
+                            &mut None,
+                            false,
+                            &Default::default(),
+                            part,
+                            None,
+                            SectionDisplay::default(),
+                        )
                     });
             },
         );

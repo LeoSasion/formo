@@ -115,7 +115,8 @@ impl Viewport {
                         .all(|p| (Vec3::from_array(p) + delta).is_finite())
                 })
         };
-        if !delta.is_finite()
+        if cached.native_scale()
+            || !delta.is_finite()
             || targets.len() < 2
             || targets.len() != shift.ids.len()
             || targets.len() != objects.len()
@@ -154,6 +155,9 @@ impl Viewport {
             line_segments: cached.line_segments.clone(),
             faces: cached.faces.clone(),
             edges: cached.edges.clone(),
+            line_patterns: cached.line_patterns.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            line_words: cached.line_words.clone(),
             ids: cached.ids.clone(),
             groups: cached.groups.clone(),
             frames: cached.frames.clone(),
@@ -190,7 +194,7 @@ impl Viewport {
             draw.points = edge.points;
         }
         next.grid = ground_grid(next.bounds);
-        next.axes = world_axes(next.bounds);
+        next.axes = world_axes(next.bounds, next.drawing_frame);
         self.replace_geometry(next, false);
         for obj in objects {
             obj.bounds = obj.bounds.map(|b| b.map(translated));
@@ -225,8 +229,12 @@ impl Viewport {
 
     pub(super) fn retain_group_metadata(&self, mesh: &mut RenderScene) {
         let cached = &self.geometry;
+        mesh.line_patterns.clone_from(&cached.line_patterns);
+        #[cfg(not(target_arch = "wasm32"))]
+        mesh.line_words.clone_from(&cached.line_words);
         // Group transforms preserve membership and all loose-face boundaries.
         mesh.groups = cached.groups.iter().cloned().collect();
+        mesh.closed_owners = cached.closed_owners.clone();
         mesh.instance_groups = cached.instance_groups.iter().cloned().collect();
         mesh.watermarks = cached.watermarks.marks.clone();
         mesh.reference_images = cached.reference_images.clone();

@@ -51,6 +51,15 @@ pub(crate) fn color_edit(
     );
     egui::color_picker::show_color_at(ui.painter(), color(*value, alpha), swatch);
     button = button.on_hover_text(label);
+    #[cfg(feature = "qa-benchmark")]
+    if ui.is_rect_visible(button.rect) {
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new(format!("qa-swatch-{label}")),
+                button.rect.center(),
+            )
+        });
+    }
     let id = button.id.with("color-draft");
     if button.clicked() {
         ui.data_mut(|data| {
@@ -135,6 +144,10 @@ pub(crate) fn color_edit(
                             dialog_input(egui::TextEdit::singleline(&mut draft.hex))
                                 .desired_width(92.0),
                         );
+                        #[cfg(feature = "qa-benchmark")]
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::new("qa-color-hex"), edit.rect.center())
+                        });
                         valid = read_hex(&draft.hex).is_some();
                         if edit.changed()
                             && let Some(color) = read_hex(&draft.hex)
@@ -207,9 +220,11 @@ pub(crate) fn color_edit(
                 }
             });
         dialog_actions(ui, |ui| {
-            apply = ui
-                .add_enabled(valid, dialog_primary(t("Apply", "确定")))
-                .clicked();
+            let ok = ui.add_enabled(valid, dialog_primary(t("Apply", "确定")));
+            #[cfg(feature = "qa-benchmark")]
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(egui::Id::new("qa-color-apply"), ok.rect.center()));
+            apply = ok.clicked();
             cancel |= ui.add(dialog_secondary(t("Cancel", "取消"))).clicked();
         });
     });

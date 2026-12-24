@@ -36,6 +36,149 @@ fn decorated() -> Vec<u8> {
 }
 
 #[test]
+fn arc_partition_preserves_holes_both_finishes_and_split_edge_attributes() {
+    use formo_api::{Action, Axis, DimensionBinding, Request, Step, Target};
+    for reverse in [false, true] {
+        let mut doc = Document::default();
+        let initial = run(
+            &mut doc,
+            "apply",
+            json!([
+                {"op":"define_material","name":"Front","rgb":[255,0,0]},
+                {"op":"define_material","name":"Rear","rgb":[0,0,255]},
+                {"op":"define_layer","name":"Trim"},
+                {"op":"build_mesh","mesh":{
+                    "points":[[0,0,0],[4000,0,0],[4000,3000,0],[0,3000,0],
+                        [500,500,0],[500,1000,0],[1000,1000,0],[1000,500,0]],
+                    "edges":[[1,2],[1,0],[3,0],[2,3],[4,5],[5,6],[6,7],[7,4]],
+                    "faces":[[[0,1,2,3],[4,5,6,7]]]},
+                    "attributes":{"edges":[{"edge":0,"material":"Front"},{"edge":1,"layer":"Trim"}],
+                    "faces":[{"face":0,"material":"Front","back_material":"Rear","layer":"Trim"}]}}
+            ]),
+        );
+        let owner = initial.events[0].changes.created[0].clone();
+        let target = Target::Id { id: owner.clone() };
+        let mut req = Request::new(Action::Apply);
+        req.base = Some(initial.revision);
+        req.steps.push(Step::AddDimension {
+            target: target.clone(),
+            binding: DimensionBinding::Span { axis: Axis::X },
+            offset: [0., -0.2, 0.],
+        });
+        let dim = doc.execute(Access::OWNER, req);
+        assert!(dim.ok, "{:?}", dim.error);
+        let before = doc.export_fm();
+        // The same sheet can instead keep a single face and trim its convex tip.
+        let mut trimmed = Document::from_fm(&before).unwrap();
+        let query = run(&mut trimmed, "query", json!([{"op":"read_meshes","targets":[target]}]));
+        let expected = &json!(query.results)[0]["instances"][0]["handle"];
+        let protected = json!({"version":1,"action":"apply","unit":"mm","base":trimmed.status().revision,
+            "steps":[{"op":"edit_topology","target":target,"expected":expected,
+            "edit":{"kind":"round_corner","edges":[0,1],"distance":500,"segments":8}}]});
+        let refused = trimmed.execute_json(Access::OWNER, &serde_json::to_vec(&protected).unwrap());
+        assert_eq!(refused.error.unwrap().code, "protected_mesh");
+        assert!(refused.events.is_empty());
+        assert_eq!(trimmed.export_fm(), before);
+        let edges = if reverse { [3, 0] } else { [0, 3] };
+        run(&mut trimmed, "apply", json!([{"op":"edit_topology","target":target,
+            "expected":expected,"edit":{"kind":"round_corner","edges":edges,"distance":500,"segments":8}}]));
+        let bytes = trimmed.export_fm();
+        assert_eq!(Document::from_fm(&bytes).unwrap().export_fm(), bytes);
+        let data: Value = serde_json::from_slice(&bytes).unwrap();
+        let original: Value = serde_json::from_slice(&before).unwrap();
+        let sheet = &data["scene"]["protos"][0];
+        let old = &original["scene"]["protos"][0];
+        for key in ["layer", "mat", "back", "holes"] {
+            assert_eq!(sheet["faces"][0][key], old["faces"][0][key]);
+        }
+        assert_eq!(sheet["edges"][0]["material"]["mat"], "Front");
+        assert_eq!(sheet["edges"][1]["layer"], "Trim");
+        assert_eq!(data["scene"]["dimensions"][0]["b"][0], 4.);
+        assert_eq!(data["scene"]["dimensions"][0]["anchors"]["b"]["path"], json!([owner]));
+        let path = |points: Vec<[f64; 3]>| {
+            let mut req = Request::new(Action::Apply);
+            req.base = Some(dim.revision.clone());
+            req.steps = vec![
+                Step::Get {
+                    target: target.clone(),
+                },
+                Step::DrawCurve {
+                    alias: None,
+                    name: None,
+                    center: None,
+                    points,
+                },
+            ];
+            req
+        };
+        for invalid in [
+            vec![[0., 0.75, 0.], [2., 0.75, 0.], [4., 0.75, 0.]],
+            vec![[0., 0.75, 0.], [2., 1.75, 0.1], [4., 0.75, 0.]],
+            vec![[0., 0.75, 0.], [2., 1.75, 0.], [3., 1., 0.]],
+            vec![[0., 0.75, 0.], [2., 3.25, 0.], [4., 0.75, 0.]],
+        ] {
+            let err = doc.execute_gesture(path(invalid));
+            assert!(!err.ok && err.events.is_empty());
+            assert_eq!(doc.export_fm(), before);
+        }
+        let mut points = vec![[2., 0., 0.], [3., 0.25, 0.], [3.75, 1., 0.], [4., 2., 0.]];
+        if reverse {
+            points.reverse();
+        }
+        let reply = doc.execute_gesture(path(points));
+        assert!(reply.ok, "{:?}", reply.error);
+        assert_eq!(reply.events.len(), 1);
+        assert_eq!(reply.events[0].changes.updated, [owner.clone()]);
+        let saved = doc.export_fm();
+        assert_eq!(Document::from_fm(&saved).unwrap().export_fm(), saved);
+        let data: Value = serde_json::from_slice(&saved).unwrap();
+        let scene = &data["scene"];
+        let proto = &scene["protos"][0];
+        let faces = proto["faces"].as_array().unwrap();
+        assert_eq!(faces.len(), 2);
+        assert_eq!(faces.iter().filter(|f| f.get("holes").is_some()).count(), 1);
+        for f in faces {
+            assert_eq!(f["layer"], "Trim");
+            assert_eq!(f["mat"], "Front");
+            assert_eq!(f["back"]["mat"], "Rear");
+        }
+        let edges = proto["edges"].as_array().unwrap();
+        assert_eq!(edges.len(), 13);
+        assert_eq!(edges[8]["material"]["mat"], "Front");
+        assert_eq!(edges[9]["layer"], "Trim");
+        assert!(edges[10..].iter().all(|e| e["curve"].is_number()));
+        let changes = &scene["groups"][0]["ext"]["formo.topology.v1"][0];
+        assert_eq!(changes["output"], json!([12, 13, 2]));
+        let links = changes["relations"].as_array().unwrap();
+        for (kind, index, targets) in [
+            ("edge", 0, json!([0, 8])),
+            ("edge", 1, json!([1, 9])),
+            ("face", 0, json!([0, 1])),
+        ] {
+            assert!(
+                links.iter().any(|l| l["source"]["kind"] == kind
+                    && l["source"]["index"] == index
+                    && l["targets"] == targets),
+                "{links:?}"
+            );
+        }
+        let dimension = &scene["dimensions"][0];
+        assert_eq!(dimension["anchors"]["b"]["path"], json!([owner]));
+        assert_eq!(
+            (dimension["a"][0].as_f64(), dimension["b"][0].as_f64()),
+            (Some(0.), Some(4.))
+        );
+        for (action, expected) in [(Action::Undo, before), (Action::Redo, saved)] {
+            let mut req = Request::new(action);
+            req.base = Some(doc.status().revision);
+            let result = doc.execute(Access::OWNER, req);
+            assert!(result.ok && result.events.len() == 1);
+            assert_eq!(doc.export_fm(), expected);
+        }
+    }
+}
+
+#[test]
 fn stamps_follow_the_palette_through_sharing_fork_and_history() {
     let original = decorated();
     let mut doc = Document::from_fm(&original).unwrap();

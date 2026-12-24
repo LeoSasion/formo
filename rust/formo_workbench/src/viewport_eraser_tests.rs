@@ -72,6 +72,8 @@ fn eraser_targets_the_text_block_over_edges_and_the_extension_below_edges() {
         }],
         dimensions: vec![Dimension {
             id: "dimension".into(),
+            #[cfg(not(target_arch = "wasm32"))]
+            source: None,
             editable: true,
             anchors: [[0.0, -1.0, 0.0], [1.0, -1.0, 0.0]],
             line: [[0.0, 1.0, 0.0], [1.0, 1.0, 0.0]],

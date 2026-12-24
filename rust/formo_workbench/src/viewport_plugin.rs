@@ -70,13 +70,15 @@ fn kind(value: Option<Inference>) -> InferenceKind {
         Some(FaceCenter) => InferenceKind::FaceCenter,
         Some(CircleCenter) => InferenceKind::CircleCenter,
         Some(Quadrant) => InferenceKind::Quadrant,
-        Some(Tangent) => InferenceKind::Tangent,
+        Some(Tangent | ArcTangent | ArcCorner) => InferenceKind::Tangent,
         Some(Origin) => InferenceKind::Origin,
         Some(GuidePoint) => InferenceKind::GuidePoint,
         Some(GuideLine) => InferenceKind::GuideLine,
-        Some(FromPoint(_)) => InferenceKind::FromPoint,
-        Some(Intersection) => InferenceKind::Intersection,
-        Some(Axis(_)) => InferenceKind::Axis,
+        Some(FromPoint(_) | FromPair(..) | Aligned(..)) => InferenceKind::FromPoint,
+        Some(Through(_) | Extension(_)) => InferenceKind::Custom,
+        Some(Intersection | LinearCrossing(_)) => InferenceKind::Intersection,
+        Some(Axis(_) | OnAxis(_)) => InferenceKind::Axis,
+        Some(Parallel | Perpendicular | FaceNormal | HalfCircle) => InferenceKind::Custom,
     }
 }
 
@@ -181,7 +183,10 @@ impl Viewport {
                     .and_then(|(_, t)| t.object.as_deref().map(pick))
             });
         let point = inference.map(|h| InputPoint {
-            world: world(h.point.position),
+            world: match h.inference {
+                Some(Inference::LinearCrossing(p)) => p,
+                _ => world(h.point.position),
+            },
             normal: world(h.point.normal),
             kind: kind(h.inference),
             source: h.object.map(pick),

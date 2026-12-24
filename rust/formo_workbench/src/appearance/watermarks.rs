@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     api::{self, PickedFile, Request, Update},
-    viewport::{WatermarkLayer, WatermarkPlacement, decode_surface_png},
+    viewport::{WatermarkLayer, WatermarkLayout, WatermarkPlacement, decode_surface_png},
 };
 
 use super::{AppearanceSnapshot, Preset, Workbench, chrome, editor::style_field};
@@ -19,24 +19,48 @@ const ROW_HEIGHT: f32 = 36.0;
 
 #[derive(Clone, Deserialize, PartialEq)]
 pub(super) struct Watermark {
-    id: String,
-    name: String,
-    image_key: String,
-    visible: bool,
-    layer: WatermarkLayer,
-    placement: WatermarkPlacement,
-    anchor: u8,
-    scale: u8,
-    opacity: u8,
-    keep_aspect: bool,
-    create_mask: bool,
+    #[serde(flatten)]
+    pub(super) data: formo_api::Watermark,
+    #[serde(skip)]
+    pub(super) png: Option<std::sync::Arc<String>>,
 }
+
+impl std::ops::Deref for Watermark {
+    type Target = formo_api::Watermark;
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+impl std::ops::DerefMut for Watermark {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.data
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn native_rows(bundle: &formo_api::WatermarkBundle) -> Vec<Watermark> {
+    bundle
+        .stack
+        .marks
+        .iter()
+        .map(|m| Watermark {
+            data: m.clone(),
+            png: Some(bundle.images[&m.image_key].clone()),
+        })
+        .collect()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "watermark_native.rs"]
+mod native;
 
 type PickerResult = Result<Option<PickedFile>, String>;
 
 struct Picker {
     result: mpsc::Receiver<PickerResult>,
     owns_busy: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    target: Option<native::Target>,
 }
 
 enum Thumbnail {
@@ -88,16 +112,35 @@ impl ThumbnailImage {
     }
 }
 
+// Leaving a text field can commit a rename and invoke a second action together.
+// Wait for the rename before binding the file chooser to the new revision.
+struct PendingAction {
+    command: Option<Value>,
+    #[cfg(not(target_arch = "wasm32"))]
+    target: Option<native::Target>,
+}
+
 #[derive(Default)]
 pub(super) struct WatermarkEditor {
     selected: Option<String>,
     draft: Option<Watermark>,
     picker: Option<Picker>,
     importing: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    removal: Option<native::Removal>,
     image_error: bool,
     reveal_selection: bool,
-    queued_edit: Option<Value>,
+    queued_edit: Option<PendingAction>,
     thumbnails: HashMap<String, Thumbnail>,
+}
+
+impl WatermarkEditor {
+    pub(super) fn removing(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.removal.is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
 }
 
 impl Workbench {
@@ -156,9 +199,19 @@ impl Workbench {
             state.image_error = self.error.is_some();
         }
         if !self.busy
-            && let Some(command) = state.queued_edit.take()
+            && let Some(pending) = state.queued_edit.take()
         {
-            self.edit(ctx, command);
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.is_native()
+                && (self.error.is_some() || !pending.target.is_some_and(|t| t.same_pane(self)))
+            {
+                return;
+            }
+            if let Some(command) = pending.command {
+                self.edit(ctx, command);
+            } else {
+                self.choose_watermark_image(ctx);
+            }
             return;
         }
         let Some(picker) = &state.picker else {
@@ -172,10 +225,24 @@ impl Workbench {
             Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => Ok(None),
         };
-        state.picker = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        let target = state.picker.take().and_then(|p| p.target);
+        #[cfg(target_arch = "wasm32")]
+        {
+            state.picker = None;
+        }
         self.busy = false;
         match result {
             Ok(Some(file)) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.is_native() {
+                    if target.is_some() && target == self.watermark_target() {
+                        self.import_native_watermark(ctx, &file.name, &file.bytes);
+                    } else {
+                        self.appearance.watermarks.image_error = true;
+                    }
+                    return;
+                }
                 if let Some(url) = self.session_url("watermark-import") {
                     self.begin();
                     self.appearance.watermarks.importing = true;
@@ -206,14 +273,35 @@ impl Workbench {
             self.begin();
         }
         let (sender, result) = mpsc::channel();
-        self.appearance.watermarks.picker = Some(Picker { result, owns_busy });
+        self.appearance.watermarks.picker = Some(Picker {
+            result,
+            owns_busy,
+            #[cfg(not(target_arch = "wasm32"))]
+            target: self.watermark_target(),
+        });
         self.appearance.watermarks.image_error = false;
         let ctx = ctx.clone();
-        api::pick_bytes(self.t("Images", "图像"), IMAGE_EXTENSIONS, move |result| {
-            if sender.send(result).is_ok() {
-                ctx.request_repaint();
-            }
-        });
+        let normalize = self.is_native();
+        api::pick_assets(
+            self.t("Images", "图像"),
+            IMAGE_EXTENSIONS,
+            false,
+            normalize.then_some(32 * 1024 * 1024),
+            move |result| {
+                let result = result.map(|files| files.into_iter().next());
+                #[cfg(not(target_arch = "wasm32"))]
+                let result = result.and_then(|mut file| {
+                    if normalize && let Some(f) = &mut file {
+                        f.bytes = native::normalize(&f.bytes)
+                            .ok_or_else(|| "Invalid watermark".to_owned())?;
+                    }
+                    Ok(file)
+                });
+                if sender.send(result).is_ok() {
+                    ctx.request_repaint();
+                }
+            },
+        );
     }
 
     pub(super) fn watermark_controls(&mut self, ui: &mut Ui) {
@@ -230,14 +318,19 @@ impl Workbench {
     fn watermark_panel(&mut self, ui: &mut Ui) {
         let mut visible = self.appearance.document.watermarks_visible;
         let display = ui.checkbox(&mut visible, self.t("Display watermarks", "显示水印"));
-        let mut command = display
-            .changed()
-            .then(|| json!({"op": "appearance_set", "style": {"watermarks_visible": visible}}));
+        let mut command = display.changed().then(|| {
+            if self.is_native() {
+                json!({"op":"watermark_display","visible":visible})
+            } else {
+                json!({"op": "appearance_set", "style": {"watermarks_visible": visible}})
+            }
+        });
 
         let thumbnail_url = self.session_url(&format!(
             "watermark-image?pane={}",
             self.extra_pane().unwrap_or(1)
         ));
+        let thumbnail_url = thumbnail_url.as_deref().or(self.is_native().then_some(""));
         let rows = stack(&self.appearance.document.watermarks);
         let state = &mut self.appearance.watermarks;
         let selected_row = stack_row(&rows, state.selected.as_deref()).unwrap_or_default();
@@ -248,7 +341,7 @@ impl Workbench {
             selected_row,
             self.chinese,
             self.icons.image("model", 22.0),
-            thumbnail_url.as_deref(),
+            thumbnail_url,
         );
         let last_row = rows.len() - 1;
         let picked_selection = picked_row.map(|row| rows[row].map(|mark| mark.id.clone()));
@@ -300,11 +393,17 @@ impl Workbench {
         }
         if let Some(edit) = edit {
             self.edit(ui.ctx(), edit);
-            self.appearance.watermarks.queued_edit = command;
+            if command.is_some() || (choose && self.is_native()) {
+                self.appearance.watermarks.queued_edit = Some(PendingAction {
+                    command,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    target: self.watermark_target(),
+                });
+            }
         } else if let Some(command) = command {
             self.edit(ui.ctx(), command);
         }
-        if choose {
+        if choose && !(self.is_native() && self.appearance.watermarks.queued_edit.is_some()) {
             self.choose_watermark_image(ui.ctx());
         }
         if self.appearance.watermarks.image_error {
@@ -610,6 +709,13 @@ impl WatermarkEditor {
             .thumbnails
             .entry(mark.image_key.clone())
             .or_insert_with(|| {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(png) = &mark.png {
+                    return Thumbnail::Ready(native::thumbnail(png));
+                }
+                if endpoint.is_empty() {
+                    return Thumbnail::Ready(None);
+                }
                 let (sender, receiver) = mpsc::channel();
                 let ctx = ctx.clone();
                 let separator = if endpoint.contains('?') { '&' } else { '?' };

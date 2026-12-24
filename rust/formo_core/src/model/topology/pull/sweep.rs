@@ -426,7 +426,8 @@ pub(super) fn check(
             || covered.binary_search(&i).is_ok()
             || region.adjacent.contains(&i)
             || region.extension.as_ref().is_some_and(|old| {
-                old.walls.binary_search(&i).is_ok() || old.islands.iter().any(|seat| seat.face == i)
+                old.walls.binary_search(&i).is_ok()
+                    || old.islands.iter().any(|seat| seat.face == Some(i))
             })
         {
             continue;

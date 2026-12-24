@@ -13,6 +13,9 @@ use crate::{
     viewport::{CaptureFrame, CaptureSource},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "delivery_mkv.rs"]
+mod mkv;
 #[path = "delivery_video.rs"]
 mod video;
 
@@ -86,6 +89,7 @@ struct PreviewOptions {
 }
 
 struct ExportDialog {
+    binding: Option<(String, String)>,
     kind: ExportKind,
     name: String,
     current: CaptureSource,
@@ -99,6 +103,7 @@ struct ExportDialog {
     error: Option<String>,
     options: PreviewOptions,
     fps: u32,
+    movie: bool,
     first_frame: bool,
     model_format: ModelFormat,
     stl_unit: Unit,
@@ -149,6 +154,23 @@ impl Default for Delivery {
 }
 
 impl Delivery {
+    #[cfg(all(feature = "qa-benchmark", not(target_arch = "wasm32")))]
+    pub(super) fn replay_sequence(&mut self, name: &str) -> Result<bool, String> {
+        let d = self.dialog.as_mut().ok_or("missing sequence dialog")?;
+        if let Some(error) = d.error.as_ref() {
+            return Err(error.clone());
+        }
+        if d.kind != ExportKind::Video || d.binding.is_none() {
+            return Err("not a native export".into());
+        }
+        d.name = name.into();
+        d.fps = 24;
+        d.options.size = [320, 180];
+        d.movie = name == "SceneMovie";
+        d.options.transparent = !d.movie;
+        Ok(d.saved_source.is_some() && d.texture.is_some() && d.previous == Some(d.options))
+    }
+
     pub fn modal(&self) -> bool {
         self.dialog.is_some() || self.video_active()
     }
@@ -158,7 +180,7 @@ impl Delivery {
         self.ticket
     }
 
-    fn send(&self, ctx: &Context) -> impl FnOnce(DeliveryEvent) + Send + 'static {
+    fn send(&self, ctx: &Context) -> impl Fn(DeliveryEvent) + Send + 'static {
         let tx = self.channel.0.clone();
         let ctx = ctx.clone();
         move |event| {
@@ -176,15 +198,28 @@ impl Workbench {
             .then(|| current.frame_selection(&self.selected))
             .flatten();
         self.delivery.notice = None;
+        let sequence = self.is_native() && kind == ExportKind::Video;
+        let binding = sequence
+            .then(|| {
+                self.session
+                    .clone()
+                    .zip(self.modeling.revision().map(str::to_owned))
+            })
+            .flatten();
         self.delivery.dialog = Some(ExportDialog {
+            binding,
             kind,
             current,
             selected,
-            name: format!(
-                "{}.{}",
-                crate::api::document_stem(&self.document_name),
-                kind.file().1
-            ),
+            name: if kind == ExportKind::Video && self.is_native() {
+                crate::api::document_stem(&self.document_name).to_owned()
+            } else {
+                format!(
+                    "{}.{}",
+                    crate::api::document_stem(&self.document_name),
+                    kind.file().1
+                )
+            },
             saved_source: None,
             saved_id: None,
             source_ticket: 0,
@@ -203,10 +238,16 @@ impl Workbench {
                 materials: true,
             },
             fps: 30,
+            movie: false,
             first_frame: true,
             model_format: ModelFormat::Glb,
             stl_unit: self.delivery.stl_unit,
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        if sequence {
+            self.presentation.stop();
+            self.sequence_preview(_ctx);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if kind == ExportKind::Model
             && let Some(url) = self.session_url("exchange-preferences")
@@ -324,6 +365,13 @@ impl Workbench {
         let Some(mut dialog) = self.delivery.dialog.take() else {
             return;
         };
+        if let Some((session, rev)) = &dialog.binding
+            && (self.session.as_ref() != Some(session)
+                || self.modeling.revision() != Some(rev.as_str()))
+        {
+            self.viewport.clear_capture_scene();
+            return;
+        }
         let (title, format, submit) = match dialog.kind {
             ExportKind::Image => (
                 self.t("Export Image", "导出图像"),
@@ -338,6 +386,15 @@ impl Workbench {
                 } else {
                     self.t("Export Model", "导出模型")
                 },
+            ),
+            ExportKind::Video if self.is_native() => (
+                self.t("Export Scene Animation", "导出场景动画"),
+                if dialog.movie {
+                    "MKV"
+                } else {
+                    self.t("PNG sequence", "PNG 序列")
+                },
+                self.t("Choose Folder…", "选择文件夹…"),
             ),
             ExportKind::Video => (
                 self.t("Export Scene Animation", "导出场景动画"),
@@ -394,9 +451,12 @@ impl Workbench {
             }
             chrome::dialog_footer(ui, |ui| {
                 let ready = dialog.source().is_some()
+                    && (dialog.binding.is_none()
+                        || dialog.error.is_none() && dialog.texture.is_some())
                     && !self.delivery.busy
                     && (dialog.kind != ExportKind::Video
-                        || self.delivery.video_available && dialog.video_size_valid());
+                        || (self.is_native() || self.delivery.video_available)
+                            && dialog.video_size_valid());
                 let button = chrome::dialog_primary(submit).min_size(Vec2::new(128.0, 40.0));
                 apply |= ui.add_enabled(ready, button).clicked();
                 cancel |= ui
@@ -473,6 +533,9 @@ impl Workbench {
             dialog.preview_ticket = self.delivery.ticket();
             dialog.texture = None;
             let transparent = dialog.options.transparent;
+            if transparent && dialog.binding.is_some() {
+                source.hide_construction_grid();
+            }
             let framing = dialog.options.size;
             let max = 520.0 / framing[0] as f32;
             let scale = max.min(310.0 / framing[1] as f32).min(1.0);
@@ -541,7 +604,23 @@ impl Workbench {
             .spacing([12.0, 12.0])
             .show(ui, |ui| {
                 ui.label(self.t("Format", "格式"));
-                if dialog.kind == ExportKind::Model && !cfg!(target_arch = "wasm32") {
+                if dialog.kind == ExportKind::Video && self.is_native() {
+                    chrome::combo_box("native animation format")
+                        .width(160.)
+                        .selected_text(format)
+                        .show_ui(ui, |ui| {
+                            chrome::combo_option(
+                                ui,
+                                &mut dialog.movie,
+                                false,
+                                self.t("PNG sequence", "PNG 序列"),
+                            );
+                            chrome::combo_option(ui, &mut dialog.movie, true, "MKV · Motion JPEG");
+                        });
+                    if dialog.movie {
+                        dialog.options.transparent = false;
+                    }
+                } else if dialog.kind == ExportKind::Model && !cfg!(target_arch = "wasm32") {
                     let before = dialog.model_format;
                     chrome::combo_box("model export format")
                         .width(160.0)
@@ -646,7 +725,36 @@ impl Workbench {
                     }
                 }
             });
-        if dialog.kind == ExportKind::Image {
+        if dialog.kind == ExportKind::Image || dialog.kind == ExportKind::Video && self.is_native()
+        {
+            if dialog.kind == ExportKind::Video {
+                ui.label(if dialog.movie {
+                    self.t("File name (.mkv)", "文件名 (.mkv)")
+                } else {
+                    self.t("Frame folder", "序列文件夹")
+                });
+                ui.add(
+                    chrome::dialog_input(egui::TextEdit::singleline(&mut dialog.name))
+                        .desired_width(230.),
+                );
+                let note = if dialog.movie {
+                    self.t("Saved scenes without annotations or audio. Motion JPEG files can be large.",
+                        "按保存顺序导出场景，不含标注与音轨。Motion JPEG 文件较大。")
+                } else {
+                    self.t("Saved scenes in order, without annotations. Use a new folder name. Completed frames remain if cancelled.",
+                        "按保存顺序导出场景，不含标注。请使用新文件夹名。取消后保留已完成帧。")
+                };
+                ui.label(RichText::new(note).size(13.0));
+                if !dialog.video_size_valid() {
+                    ui.label(self.t(
+                        "Use even dimensions up to 8.29 megapixels.",
+                        "宽高须为偶数，总像素不超过 829 万。",
+                    ));
+                }
+            }
+            if dialog.movie {
+                return;
+            }
             ui.checkbox(
                 &mut dialog.options.transparent,
                 self.t("Transparent Background", "透明背景"),
@@ -773,6 +881,11 @@ impl Workbench {
                 }
             }
             ExportKind::Video => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.is_native() {
+                    self.start_sequence(ctx, &dialog);
+                    return;
+                }
                 self.start_video_export(ctx, name, dialog.options.size, dialog.fps)
             }
         }

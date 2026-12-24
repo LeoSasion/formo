@@ -59,6 +59,1500 @@ fn lines(doc: &mut Document) -> Vec<Value> {
         .clone()
 }
 
+fn member_selection(doc: &mut Document, parent: &Value, member: &Value, all: bool) -> Value {
+    let read = ok(
+        doc,
+        "query",
+        json!([{"op":"read_meshes","targets":[{"root_id":parent,"path":[member]}]}]),
+    );
+    let handle = &read["results"][0]["instances"][0]["handle"];
+    let mut elements = vec![json!({"kind":"face","index":0})];
+    if all {
+        elements.extend((0..4).map(|i| json!({"kind":"edge","index":i})));
+    }
+    json!({"id":member,"expected":handle,"elements":elements})
+}
+
+fn relocate(d: &mut Document, from: Value, ids: Value, to: Value, err: &str) -> Value {
+    let before = saved(d);
+    let status = d.status();
+    let input = json!({"version":1,"unit":"mm","action":"apply","base":status.revision,"steps":[{"op":"reparent_objects","path":from,"ids":ids,"destination":to}]});
+    let r = d.execute_gesture(serde_json::from_value(input).unwrap());
+    if !err.is_empty() {
+        assert!(
+            !r.ok && r.events.is_empty() && r.results.is_empty(),
+            "{r:?}"
+        );
+        assert_eq!(r.error.unwrap().code, err);
+        assert_eq!(d.status(), status);
+        assert_eq!(saved(d), before);
+        return Value::Null;
+    }
+    assert!(r.ok && r.events.len() == 1, "{r:?}");
+    let changes = &r.events[0].changes;
+    assert!(changes.created.is_empty() && changes.removed.is_empty());
+    assert_eq!(
+        changes.top_level_delta(),
+        (i64::from(to == json!([])) - i64::from(from == json!([])))
+            * ids.as_array().unwrap().len() as i64
+    );
+    let after = saved(d);
+    let undo = ok(d, "undo", json!([]));
+    assert_eq!(undo["events"][0]["changes"], json!(changes.inverse()));
+    assert_eq!(saved(d), before);
+    ok(d, "redo", json!([]));
+    assert_eq!(saved(d), after);
+    json!(changes)
+}
+
+#[test]
+fn reparent_existing_crosses_frames_and_preserves_binding_and_shared_identity() {
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"define_material","name":"Oak","rgb":[150,120,90]},
+            {"op":"rectangle","size":[1000,1000],"as":"leaf"},
+            {"op":"make_component","target":{"ref":"leaf"}},
+            {"op":"instance","target":{"ref":"leaf"},"origin":[2000,0,0],"as":"peer"},
+            {"op":"paint","target":{"ref":"peer"},"material":"Oak"},
+            {"op":"add_dimension","target":{"ref":"peer"},"binding":{"kind":"span","axis":"x"},"offset":[0,250,0]},
+            {"op":"rectangle","size":[250,250],"origin":[5000,0,0]},
+            {"op":"rectangle","size":[250,250],"origin":[7000,0,0]}
+        ]),
+    );
+    let ids = &made["events"][0]["changes"]["created"];
+    let a = ok(&mut d, "apply", group(json!([ids[2]])))["results"][0]["parent"]["after"].clone();
+    let b = ok(&mut d, "apply", group(json!([ids[3]])))["results"][0]["parent"]["after"].clone();
+    ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rotate","target":{"id":a},"axis":"z","degrees":90},
+            {"op":"mirror","target":{"id":a},"axis":"x","at":100},
+            {"op":"translate","target":{"id":a},"delta":[300,-100,250]},
+            {"op":"translate","target":{"id":b},"delta":[700,500,-250]}
+        ]),
+    );
+    let dim = lines(&mut d);
+    let mut old = json!([]);
+    for (next, moving) in [
+        (json!([a]), json!([ids[1], ids[0]])),
+        (json!([b]), json!([ids[1]])),
+        (json!([]), json!([ids[1]])),
+    ] {
+        let c = relocate(&mut d, old, moving.clone(), next.clone(), "");
+        if moving.as_array().unwrap().len() == 2 {
+            assert_eq!(c["reparented"]["members"], json!([ids[0], ids[1]]));
+        }
+        d = Document::from_fm(&saved(&d)).unwrap();
+        let mut path = next.as_array().unwrap().clone();
+        path.push(ids[1].clone());
+        let mut expected = dim.clone();
+        expected[0]["paths"] = json!([path, path]);
+        assert_eq!(lines(&mut d), expected);
+        d.capture_family_geometry(
+            &d.status().revision,
+            &[a.as_str().unwrap().into(), ids[0].as_str().unwrap().into()],
+            2,
+            &[formo_api::Element {
+                kind: formo_api::ElementKind::Face,
+                index: 0,
+            }],
+        )
+        .unwrap();
+        old = next;
+    }
+    assert_eq!(
+        items(&mut d).as_array().unwrap().last().unwrap()["material"],
+        "Oak"
+    );
+}
+
+#[test]
+fn reparent_existing_rejects_unwritable_cycles_and_stale_paths() {
+    let (mut d, ids) = project();
+    let a = ok(&mut d, "apply", group(json!([ids[1]])))["results"][0]["parent"]["after"].clone();
+    let into = json!([a]);
+    let one = json!([ids[2]]);
+    reject(
+        &mut d,
+        "apply",
+        json!([{"op":"reparent_objects","path":[],"ids":one,"destination":into}]),
+        "permission",
+    );
+    relocate(&mut d, json!([]), into.clone(), into.clone(), "cycle");
+    relocate(
+        &mut d,
+        into.clone(),
+        json!([ids[1]]),
+        json!([]),
+        "empty_group",
+    );
+    relocate(
+        &mut d,
+        json!([]),
+        json!([ids[1]]),
+        into.clone(),
+        "not_found",
+    );
+    relocate(
+        &mut d,
+        json!([]),
+        json!([ids[2], ids[2]]),
+        into.clone(),
+        "duplicate_target",
+    );
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"set_document_data","plugin":"fixture","value":{},"schema":{"to":{"version":1,"objects":[{"id":ids[2]}]}}}]),
+    );
+    relocate(&mut d, json!([]), one, into, "object_in_use");
+}
+
+#[test]
+fn reparent_existing_keeps_two_rims_and_changes_first_shared_writer() {
+    for index in [0, 2] {
+        let mut d = Document::default();
+        let made = ok(
+            &mut d,
+            "apply",
+            json!([
+                {"op":"cylinder","radius":200,"height":1800,"segments":24,"as":"q"},
+                {"op":"make_component","target":{"ref":"q"}},
+                {"op":"cylinder","origin":[2000,0,0],"radius":120,"height":1200,"segments":32},
+                {"op":"instance","target":{"ref":"q"},"origin":[4000,0,0],"as":"peer"},
+                {"op":"add_dimension","target":{"ref":"peer"},"binding":{"kind":"span","axis":"z"},"offset":[0,200,0]},
+                {"op":"box","origin":[5000,0,0],"size":[200,200,200]}
+            ]),
+        );
+        let ids = &made["events"][0]["changes"]["created"];
+        let a =
+            ok(&mut d, "apply", group(json!([ids[3]])))["results"][0]["parent"]["after"].clone();
+        let scene =
+            |d: &Document| serde_json::from_slice::<Value>(&saved(d)).unwrap()["scene"].clone();
+        let before = scene(&d);
+        relocate(&mut d, json!([]), json!([ids[index]]), json!([a]), "");
+        let s = scene(&d);
+        let c = &s["groups"][2]["children"][1];
+        let sibling = &s["groups"][if index == 0 { 1 } else { 0 }];
+        assert_eq!(c["uid"], ids[index]);
+        assert_eq!(c["proto"], sibling["proto"]);
+        assert_eq!(
+            s["protos"][c["proto"].as_u64().unwrap() as usize],
+            before["protos"][0]
+        );
+        let other = &s["groups"][if index == 0 { 0 } else { 1 }];
+        assert_eq!(
+            s["protos"][other["proto"].as_u64().unwrap() as usize],
+            before["protos"][1]
+        );
+        d = Document::from_fm(&saved(&d)).unwrap();
+        relocate(&mut d, json!([a]), json!([ids[index]]), json!([]), "");
+        let s = scene(&d);
+        assert_eq!(s["groups"][3]["uid"], ids[index]);
+        assert_eq!(
+            s["protos"][s["groups"][3]["proto"].as_u64().unwrap() as usize],
+            before["protos"][0]
+        );
+    }
+}
+
+#[test]
+fn reparent_existing_protects_old_world_precision_layer_and_paint() {
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([
+           {"op":"box","size":[1000,1000,1000],"origin":[5,0,0]},
+           {"op":"box","size":[1000,1000,1000],"origin":[6,0,0]},
+           {"op":"define_material","name":"Oak","rgb":[150,120,90]},
+           {"op":"define_layer","name":"L"},
+           {"op":"activate_layer","name":"L"},
+           {"op":"box","size":[1000,1000,1000],"origin":[5000,0,0]},
+           {"op":"activate_layer","name":"Layer 0"}
+        ]),
+    );
+    let ids = &made["events"][0]["changes"]["created"];
+    let a = ok(&mut d, "apply", group(json!([ids[0], ids[1]])))["results"][0]["parent"]["after"]
+        .clone();
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"translate","target":{"id":a},"delta":[65536000,0,0]}]),
+    );
+    relocate(&mut d, json!([a]), json!([ids[0]]), json!([]), "precision");
+    ok(&mut d, "undo", json!([]));
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"set_layer_state","name":"L","locked":true}]),
+    );
+    relocate(&mut d, json!([]), json!([ids[2]]), json!([a]), "locked");
+    ok(&mut d, "undo", json!([]));
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"paint","target":{"id":a},"material":"Oak"}]),
+    );
+    relocate(&mut d, json!([]), json!([ids[2]]), json!([a]), "material");
+    relocate(&mut d, json!([a]), json!([ids[0]]), json!([]), "");
+    let row = items(&mut d).as_array().unwrap().last().unwrap().clone();
+    assert_eq!(row["material"], "Oak");
+    assert!(row["layer"].is_null());
+}
+
+#[test]
+fn whole_component_regroup_preserves_shared_mesh_for_one_or_all_placements() {
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"define_material","name":"Oak","rgb":[150,120,90]},
+            {"op":"rectangle","size":[1000,1000],"as":"leaf"},
+            {"op":"make_component","target":{"ref":"leaf"}},
+            {"op":"instance","target":{"ref":"leaf"},"origin":[2000,0,0],"as":"peer"},
+            {"op":"paint","target":{"ref":"peer"},"material":"Oak"},
+            {"op":"add_dimension","target":{"ref":"peer"},"binding":{"kind":"span","axis":"x"},"offset":[0,250,0]}
+        ]),
+    );
+    let ids = &made["events"][0]["changes"]["created"];
+    let editor = |d: &mut Document, steps: Value| {
+        let input = json!({"version":1,"unit":"mm","action":"apply","base":d.status().revision,"steps":steps});
+        d.execute_gesture(serde_json::from_value(input).unwrap())
+    };
+    let before = saved(&d);
+    for i in 0..2 {
+        let r = editor(&mut d, group(json!([ids[i]])));
+        assert!(r.ok && r.events.len() == 1, "{r:?}");
+        let root = json!(r)["results"][0]["parent"]["after"].clone();
+        let wrapped = saved(&d);
+        let mut reopened = Document::from_fm(&wrapped).unwrap();
+        for doc in [&mut d, &mut reopened] {
+            let path = [
+                root.as_str().unwrap().to_owned(),
+                ids[i].as_str().unwrap().to_owned(),
+            ];
+            doc.capture_family_geometry(
+                &doc.status().revision,
+                &path,
+                2,
+                &[formo_api::Element {
+                    kind: formo_api::ElementKind::Face,
+                    index: 0,
+                }],
+            )
+            .unwrap();
+            let lifted = editor(doc, ungroup(&root));
+            assert!(lifted.ok, "{lifted:?}");
+            assert_eq!(saved(doc), before);
+            ok(doc, "undo", json!([]));
+            assert_eq!(saved(doc), wrapped);
+            ok(doc, "redo", json!([]));
+            assert_eq!(saved(doc), before);
+        }
+        ok(&mut d, "undo", json!([]));
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+    }
+    reject(&mut d, "apply", group(ids.clone()), "placement");
+    let placed = editor(&mut d, group(json!([ids[1], ids[0]])));
+    assert!(placed.ok, "{placed:?}");
+    assert_eq!(placed.events.len(), 1);
+    let root = json!(placed)["results"][0]["parent"]["after"].clone();
+    let nested = saved(&d);
+    let mut reopened = Document::from_fm(&nested).unwrap();
+    for doc in [&mut d, &mut reopened] {
+        let path = [
+            root.as_str().unwrap().to_owned(),
+            ids[1].as_str().unwrap().to_owned(),
+        ];
+        let face = formo_api::Element {
+            kind: formo_api::ElementKind::Face,
+            index: 0,
+        };
+        let clip = doc
+            .capture_family_geometry(&doc.status().revision, &path, 2, &[face])
+            .unwrap();
+        assert!(clip.independent());
+        let lifted = editor(doc, ungroup(&root));
+        assert!(lifted.ok, "{lifted:?}");
+        assert_eq!(saved(doc), before);
+        ok(doc, "undo", json!([]));
+        assert_eq!(saved(doc), nested);
+        ok(doc, "redo", json!([]));
+        assert_eq!(saved(doc), before);
+    }
+}
+
+#[test]
+fn whole_component_regroup_shares_edits_between_wrappers_after_reopening() {
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","size":[1000,1000],"as":"leaf"},
+            {"op":"make_component","target":{"ref":"leaf"}},
+            {"op":"instance","target":{"ref":"leaf"},"origin":[2000,0,0]},
+            {"op":"instance","target":{"ref":"leaf"},"origin":[4000,0,0]}
+        ]),
+    );
+    let ids = &made["events"][0]["changes"]["created"];
+    let gesture = |d: &mut Document, steps: Value| {
+        let input = json!({"version":1,"unit":"mm","action":"apply","base":d.status().revision,"steps":steps});
+        d.execute_gesture(serde_json::from_value(input).unwrap())
+    };
+    let mut roots = vec![Value::Null; 3];
+    for i in [2, 0, 1] {
+        let guard = if i == 2 {
+            ids[0].clone()
+        } else {
+            roots[2].clone()
+        };
+        ok(
+            &mut d,
+            "apply",
+            json!([{"op":"edit_objects","targets":[{"id":guard}],
+            "edit":{"op":"set_locked","locked":true}}]),
+        );
+        let locked = saved(&d);
+        let blocked = gesture(&mut d, group(json!([ids[i]])));
+        assert!(!blocked.ok && blocked.events.is_empty(), "{blocked:?}");
+        assert_eq!(saved(&d), locked);
+        ok(&mut d, "undo", json!([]));
+        let before = saved(&d);
+        let r = gesture(&mut d, group(json!([ids[i]])));
+        assert!(r.ok, "{r:?}");
+        assert_eq!(r.events.len(), 1);
+        assert!(r.events[0]
+            .changes
+            .definitions
+            .iter()
+            .any(|x| x.membership && !x.geometry));
+        roots[i] = json!(r)["results"][0]["parent"]["after"].clone();
+        let grouped = saved(&d);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+        ok(&mut d, "redo", json!([]));
+        assert_eq!(saved(&d), grouped);
+        d = Document::from_fm(&grouped).unwrap();
+    }
+    let sel = member_selection(&mut d, &roots[1], &ids[1], false);
+    let path: Vec<String> = serde_json::from_value(sel["expected"]["path"].clone()).unwrap();
+    let edit = json!({"version":1,"unit":"mm","action":"apply","base":d.status().revision,"steps":[
+        {"op":"edit_topology","target":{"root_id":roots[1],"path":[ids[1]]},
+        "expected":sel["expected"],"scope":{"kind":"definition","expected":3},
+        "edit":{"kind":"split_edge","edge":0,"parameter":0.5}}
+    ]});
+    let r = d.execute_family_gesture(Access::OWNER, &path, serde_json::from_value(edit).unwrap());
+    assert!(r.ok, "{r:?}");
+    for i in [0, 2, 1] {
+        let prior = saved(&d);
+        d = Document::from_fm(&prior).unwrap();
+        let r = gesture(&mut d, ungroup(&roots[i]));
+        assert!(r.ok, "{r:?}");
+        let after = saved(&d);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), prior);
+        ok(&mut d, "redo", json!([]));
+        assert_eq!(saved(&d), after);
+    }
+    let scene: Value = serde_json::from_slice(&saved(&d)).unwrap();
+    let rows = scene["scene"]["groups"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r["proto"] == rows[0]["proto"]));
+    let mesh = &scene["scene"]["protos"][rows[0]["proto"].as_u64().unwrap() as usize];
+    assert_eq!(mesh["edges"].as_array().unwrap().len(), 5);
+}
+
+#[test]
+fn whole_component_regroup_tracks_shared_descendants_when_an_earlier_root_moves_them() {
+    let mut d = Document::default();
+    ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","as":"floor","size":[1000,1000]},
+            {"op":"rectangle","as":"p","size":[1000,1000],"origin":[2000,0,0]},
+            {"op":"make_component","target":{"ref":"p"}},
+            {"op":"place_assembly","name":"Earlier","children":[
+                {"op":"instance","target":{"ref":"p"},"origin":[4000,0,0]}]},
+            {"op":"place_assembly","name":"Later","children":[
+                {"op":"instance","target":{"ref":"p"},"origin":[6000,0,0]}]}
+        ]),
+    );
+    let f: Value = serde_json::from_slice(&saved(&d)).unwrap();
+    let roots = &f["scene"]["groups"];
+    let id = |i: usize| roots[i]["uid"].as_str().unwrap().to_owned();
+    let child = |i: usize| roots[i]["children"][0]["uid"].as_str().unwrap().to_owned();
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"add_dimension","target":{"root_id":id(3),"path":[child(3)]},
+        "binding":{"kind":"span","axis":"x"},"offset":[0,250,0]}]),
+    );
+    let before = saved(&d);
+    let gesture = |doc: &mut Document, steps: Value| {
+        let input = json!({"version":1,"unit":"mm","action":"apply","base":doc.status().revision,"steps":steps});
+        doc.execute_gesture(serde_json::from_value(input).unwrap())
+    };
+    for include_owner in [false, true] {
+        let mut ids = vec![id(3), id(0)];
+        if include_owner {
+            ids.push(id(1));
+        }
+        let wrap = group(json!(ids));
+        let mut guarded = Document::from_fm(&before).unwrap();
+        ok(
+            &mut guarded,
+            "apply",
+            json!([{"op":"edit_objects","targets":[{"id":id(2)}],"edit":{"op":"set_locked","locked":true}}]),
+        );
+        let locked = saved(&guarded);
+        let r = gesture(&mut guarded, wrap.clone());
+        assert!(!r.ok && r.events.is_empty());
+        assert_eq!(saved(&guarded), locked);
+        let r = gesture(&mut d, wrap);
+        assert!(r.ok, "{r:?}");
+        let wrapper = json!(r)["results"][0]["parent"]["after"].clone();
+        let wrapped = saved(&d);
+        let mut reopened = Document::from_fm(&wrapped).unwrap();
+        for doc in [&mut d, &mut reopened] {
+            doc.capture_family_geometry(
+                &doc.status().revision,
+                &[wrapper.as_str().unwrap().to_owned(), id(3), child(3)],
+                3,
+                &[formo_api::Element {
+                    kind: formo_api::ElementKind::Face,
+                    index: 0,
+                }],
+            )
+            .unwrap();
+            let r = gesture(doc, ungroup(&wrapper));
+            assert!(r.ok, "{r:?}");
+            let lifted = saved(doc);
+            doc.capture_family_geometry(
+                &doc.status().revision,
+                &[id(2), child(2)],
+                3,
+                &[formo_api::Element {
+                    kind: formo_api::ElementKind::Face,
+                    index: 0,
+                }],
+            )
+            .unwrap();
+            assert_eq!(lines(doc).len(), 1);
+            ok(doc, "undo", json!([]));
+            assert_eq!(saved(doc), wrapped);
+            ok(doc, "redo", json!([]));
+            assert_eq!(saved(doc), lifted);
+        }
+        ok(&mut d, "undo", json!([]));
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+    }
+}
+
+#[test]
+fn scoped_regroup_moves_later_post_before_first_and_preserves_its_definition() {
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([{"op":"rectangle","size":[1000,1000]}]),
+    );
+    let base = &made["events"][0]["changes"]["created"][0];
+    let parent = ok(&mut d, "apply", group(json!([base])))["results"][0]["parent"]["after"].clone();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"cylinder","origin":[2000,0,0],"radius":200,"height":2100,"segments":24,"as":"q"},
+            {"op":"make_component","target":{"ref":"q"}},
+            {"op":"add_dimension","target":{"ref":"q"},"binding":{"kind":"span","axis":"z"},"offset":[0,200,0]}
+        ]),
+    );
+    let root = made["events"][0]["changes"]["created"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let path = [parent.as_str().unwrap().to_owned()];
+    let rev = d.status().revision;
+    let clip = d
+        .capture_geometry(&rev, &[], vec![(root.clone(), vec![])])
+        .unwrap();
+    let created = d.paste_geometry_array(&rev, &path, &clip, &[[2., 0., 0.], [4., 0., 0.]]);
+    assert!(created.ok, "{created:?}");
+    let children = &created.events[0].changes.members.as_ref().unwrap().created;
+    let editor = |d: &mut Document, steps: Value| {
+        d.execute_gesture(
+            serde_json::from_value(json!({"version":1,"unit":"mm",
+            "action":"apply","base":d.status().revision,"steps":steps}))
+            .unwrap(),
+        )
+    };
+    let before = saved(&d);
+    let scene = |b: &[u8]| serde_json::from_slice::<Value>(b).unwrap()["scene"].clone();
+    let orig = scene(&before);
+    let panel = member_selection(&mut d, &parent, base, true);
+    let r = editor(
+        &mut d,
+        json!([{"op":"group_members","path":[parent],"name":"Nested",
+        "selections":[panel,{"id":children[1],"elements":[]}]}]),
+    );
+    assert!(r.ok && r.events.len() == 1, "{r:?}");
+    let after = saved(&d);
+    let wrapper = json!(r)["results"][0]["parent"]["after"].clone();
+    let check = |b: &[u8], wrapped: bool| {
+        let s = scene(b);
+        let rows = &s["groups"][0]["children"];
+        let (first, last) = if wrapped {
+            (&rows[0]["children"][1], &rows[1])
+        } else {
+            (&rows[1], &rows[2])
+        };
+        assert_eq!(first["uid"], children[1]);
+        assert_eq!(last["uid"], children[0]);
+        let visible = &s["groups"][1];
+        assert_eq!(visible["uid"], root);
+        for row in [first, last] {
+            assert_eq!(row["proto"], visible["proto"]);
+        }
+        let p = |s: &Value| s["groups"][1]["proto"].as_u64().unwrap() as usize;
+        assert_eq!(s["protos"][p(&s)], orig["protos"][p(&orig)]);
+        for end in ["a", "b"] {
+            let anchor = &s["dimensions"][0]["anchors"][end];
+            assert_eq!(anchor["proto"], p(&s));
+            assert_eq!(anchor["path"], json!([root]));
+        }
+    };
+    check(&after, true);
+    let mut opened = Document::from_fm(&after).unwrap();
+    let back = editor(
+        &mut opened,
+        json!([{"op":"ungroup_member","path":[parent],"id":wrapper}]),
+    );
+    assert!(back.ok, "{back:?}");
+    let lifted = saved(&opened);
+    check(&lifted, false);
+    assert_eq!(saved(&Document::from_fm(&lifted).unwrap()), lifted);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), after);
+}
+
+#[test]
+fn scoped_regroup_rechecks_component_peers_and_reassigns_the_first_occurrence() {
+    let mut d = Document::default();
+    let created = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","size":[1000,1000],"as":"base"},
+            {"op":"add_dimension","target":{"ref":"base"},"binding":{"kind":"span","axis":"x"},"offset":[0,250,0]},
+            {"op":"rectangle","origin":[2000,0,0],"size":[1000,1000],"as":"leaf"},
+            {"op":"make_component","target":{"ref":"leaf"}},
+            {"op":"instance","target":{"ref":"leaf"},"origin":[6000,0,0]}
+        ]),
+    );
+    let ids = &created["events"][0]["changes"]["created"];
+    let parent =
+        ok(&mut d, "apply", group(json!([ids[0]])))["results"][0]["parent"]["after"].clone();
+    let clip = d
+        .capture_geometry(
+            &d.status().revision,
+            &[],
+            vec![(ids[1].as_str().unwrap().to_owned(), vec![])],
+        )
+        .unwrap();
+    let path = [parent.as_str().unwrap().to_owned()];
+    let copies =
+        d.paste_geometry_array(&d.status().revision, &path, &clip, &[[0.; 3], [2., 0., 0.]]);
+    assert!(copies.ok, "{copies:?}");
+    let children = &copies.events[0].changes.members.as_ref().unwrap().created;
+    let gesture = |doc: &mut Document, steps: Value| {
+        let input = json!({"version":1,"unit":"mm","action":"apply","base":doc.status().revision,"steps":steps});
+        doc.execute_gesture(serde_json::from_value(input).unwrap())
+    };
+    let make = |doc: &mut Document, index: usize| {
+        let base = member_selection(doc, &parent, &ids[0], true);
+        json!([{"op":"group_members","path":[parent],"name":"Nested",
+            "selections":[base,{"id":children[index],"elements":[]}]}])
+    };
+    let before = saved(&d);
+    let other = make(&mut d, 1);
+    let moved = gesture(&mut d, other);
+    assert!(moved.ok && moved.events.len() == 1, "{moved:?}");
+    let crossed = saved(&d);
+    let wrapper = json!(moved)["results"][0]["parent"]["after"].clone();
+    let mut reopened = Document::from_fm(&crossed).unwrap();
+    let explode = json!([{"op":"ungroup_member","path":[parent],"id":wrapper}]);
+    let lifted = gesture(&mut reopened, explode);
+    assert!(lifted.ok, "{lifted:?}");
+    let path_to_first = [path[0].clone(), children[1].clone()];
+    reopened
+        .capture_family_geometry(
+            &reopened.status().revision,
+            &path_to_first,
+            4,
+            &[formo_api::Element {
+                kind: formo_api::ElementKind::Face,
+                index: 0,
+            }],
+        )
+        .unwrap();
+    saved(&reopened);
+    ok(&mut reopened, "undo", json!([]));
+    assert_eq!(saved(&reopened), crossed);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), crossed);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"edit_objects","targets":[{"id":ids[2]}],
+        "edit":{"op":"set_locked","locked":true}}]),
+    );
+    let locked = saved(&d);
+    let motion = |doc: &mut Document| {
+        let sel = member_selection(doc, &parent, &ids[0], false);
+        json!([
+            {"op":"edit_topology","target":{"root_id":parent,"path":[ids[0]]},"expected":sel["expected"],
+             "edit":{"kind":"move_elements","elements":sel["elements"],"delta":[0,0,250]}},
+            {"op":"edit_objects","targets":[{"root_id":parent,"path":[children[1]]}],
+             "edit":{"op":"translate","delta":[0,0,250]}}
+        ])
+    };
+    let shift = motion(&mut d);
+    let denied = gesture(&mut d, shift);
+    assert!(!denied.ok && denied.events.is_empty());
+    assert_eq!(denied.error.unwrap().code, "locked");
+    assert_eq!(saved(&d), locked);
+    let attempt = make(&mut d, 0);
+    let denied = gesture(&mut d, attempt);
+    assert!(!denied.ok && denied.events.is_empty());
+    assert_eq!(denied.error.unwrap().code, "locked");
+    assert_eq!(saved(&d), locked);
+    ok(&mut d, "undo", json!([]));
+    let shift = motion(&mut d);
+    let shifted = gesture(&mut d, shift);
+    assert!(shifted.ok, "{shifted:?}");
+    assert_eq!(shifted.events.len(), 1);
+    let defs = &shifted.events[0].changes.definitions;
+    assert_eq!(defs.len(), 1);
+    assert!(defs[0].placement && !defs[0].geometry && !defs[0].membership);
+    let translated = saved(&d);
+    assert_ne!(translated, before);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    let steps = make(&mut d, 0);
+    reject(&mut d, "apply", steps.clone(), "shared_geometry");
+    let result = gesture(&mut d, steps);
+    assert!(result.ok, "{result:?}");
+    assert_eq!(result.events.len(), 1);
+    let wrapper = json!(result)["results"][0]["parent"]["after"].clone();
+    let nested = saved(&d);
+    let mut reopened = Document::from_fm(&nested).unwrap();
+    let explode = json!([{"op":"ungroup_member","path":[parent],"id":wrapper}]);
+    let lifted = gesture(&mut reopened, explode);
+    assert!(lifted.ok, "{lifted:?}");
+    assert_eq!(lifted.events.len(), 1);
+    assert_eq!(saved(&reopened), before);
+    ok(&mut reopened, "undo", json!([]));
+    assert_eq!(saved(&reopened), nested);
+    ok(&mut reopened, "redo", json!([]));
+    assert_eq!(saved(&reopened), before);
+}
+
+#[test]
+fn scoped_reviewed_instance_removal_binds_the_explicit_list_and_preserves_the_anchor() {
+    let mut d = Document::default();
+    let created = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","size":[1000,1000]},
+            {"op":"rectangle","origin":[2000,0,0],"size":[1000,1000],"as":"leaf"},
+            {"op":"make_component","target":{"ref":"leaf"}}
+        ]),
+    );
+    let ids = &created["events"][0]["changes"]["created"];
+    let root = ok(&mut d, "apply", group(json!([ids[0]])))["results"][0]["parent"]["after"].clone();
+    let owner = ids[1].as_str().unwrap();
+    let clip = d
+        .capture_geometry(&d.status().revision, &[], vec![(owner.into(), vec![])])
+        .unwrap();
+    let path = [root.as_str().unwrap().to_owned()];
+    let copies =
+        d.paste_geometry_array(&d.status().revision, &path, &clip, &[[0.; 3], [2., 0., 0.]]);
+    let children = &copies.events[0].changes.members.as_ref().unwrap().created;
+    let sel = member_selection(&mut d, &root, &ids[0], false);
+    let request = json!({"version":1,"action":"apply","base":d.status().revision,"steps":[{
+        "op":"edit_topology","target":{"root_id":root,"path":[ids[0]]},
+        "expected":sel["expected"],"edit":{"kind":"erase_elements","elements":sel["elements"],"keep_shared":false}
+    }]});
+    let erase = |doc: &mut Document, access, i: usize, reviewed: &[String]| {
+        doc.remove_reviewed_member_selection(
+            access,
+            serde_json::from_value(request.clone()).unwrap(),
+            vec![children[i].clone()],
+            reviewed,
+        )
+    };
+    let grant = Access {
+        remove: true,
+        ..Access::OWNER
+    };
+    let before = saved(&d);
+    for (access, i, list) in [
+        (Access::OWNER, 1, &children[1..]),
+        (grant, 0, &children[1..]),
+        (grant, 1, &children[..1]),
+        (grant, 1, &children[..]),
+        (grant, 1, &children[..0]),
+    ] {
+        let denied = erase(&mut d, access, i, list);
+        assert!(!denied.ok && denied.events.is_empty());
+        assert_eq!(saved(&d), before);
+    }
+    // Reopen the same initial scene for each selection. A remaining
+    // sibling must take over the anchor, never another removed row.
+    for remove in [&children[..1], &children[..]] {
+        let mut doc = Document::from_fm(&before).unwrap();
+        let sel = member_selection(&mut doc, &root, &ids[0], false);
+        let mut fresh = request.clone();
+        fresh["base"] = json!(doc.status().revision);
+        fresh["steps"][0]["expected"] = sel["expected"].clone();
+        let reply = doc.remove_reviewed_member_selection(
+            grant,
+            serde_json::from_value(fresh).unwrap(),
+            remove.to_vec(),
+            remove,
+        );
+        assert!(reply.ok, "{reply:?}");
+        assert_eq!(reply.events.len(), 1);
+        let changes = &reply.events[0].changes;
+        assert_eq!(changes.members.as_ref().unwrap().removed, remove);
+        assert_eq!(changes.definitions.len(), 1);
+        assert!(changes.definitions[0].membership && !changes.definitions[0].geometry);
+        let after = saved(&doc);
+        ok(&mut doc, "undo", json!([]));
+        assert_eq!(saved(&doc), before);
+        reject(&mut doc, "redo", json!([]), "permission");
+        assert!(execute(&mut doc, grant, "redo", json!([])).ok);
+        assert_eq!(saved(&doc), after);
+        let mut reopened = Document::from_fm(&after).unwrap();
+        for live in [&mut doc, &mut reopened] {
+            let restored = live
+                .capture_geometry(&live.status().revision, &[], vec![(owner.into(), vec![])])
+                .unwrap();
+            let restored =
+                live.paste_geometry(&live.status().revision, &path, &restored, [0., 3., 0.]);
+            assert!(restored.ok, "{restored:?}");
+            let fm: Value = serde_json::from_slice(&saved(live)).unwrap();
+            let roots = fm["scene"]["groups"].as_array().unwrap();
+            let source = roots.iter().find(|r| r["uid"] == owner).unwrap();
+            let slots = roots
+                .iter()
+                .find_map(|row| row["children"].as_array())
+                .unwrap();
+            let peers: Vec<_> = slots
+                .iter()
+                .filter(|row| row["component"] == true)
+                .collect();
+            assert_eq!(peers.len(), 3 - remove.len());
+            assert!(peers.iter().all(|row| row["proto"] == source["proto"]));
+            if remove.len() == 1 {
+                assert_eq!(peers[0]["uid"], children[1]);
+            }
+        }
+    }
+    let result = erase(&mut d, grant, 1, &children[1..]);
+    assert!(result.ok, "{result:?}");
+    assert_eq!(result.events.len(), 1);
+    let changes = &result.events[0].changes;
+    assert_eq!(changes.members.as_ref().unwrap().removed, children[1..]);
+    assert_eq!(changes.definitions.len(), 1);
+    let info = &changes.definitions[0];
+    assert_eq!(info.prototype_id, owner);
+    assert!(info.membership && !info.geometry && !info.placement);
+    let after = saved(&d);
+    assert!(!erase(&mut d, grant, 1, &children[1..]).ok);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    reject(&mut d, "redo", json!([]), "permission");
+    assert!(execute(&mut d, grant, "redo", json!([])).ok);
+    assert_eq!(saved(&d), after);
+}
+
+#[test]
+fn scoped_reviewed_subgroup_needs_each_embedded_instance_once() {
+    let mut d = Document::default();
+    ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","as":"p","size":[1000,1000]},
+            {"op":"make_component","target":{"ref":"p"}},
+            {"op":"place_assembly","name":"Hall","children":[
+                {"op":"group","name":"Room","children":[
+                    {"op":"instance","target":{"ref":"p"},"origin":[2000,0,0]},
+                    {"op":"instance","target":{"ref":"p"},"origin":[4000,0,0]}]},
+                {"op":"instance","target":{"ref":"p"},"origin":[6000,0,0]}]}
+        ]),
+    );
+    let before = saved(&d);
+    let file: Value = serde_json::from_slice(&before).unwrap();
+    let hall = &file["scene"]["groups"][1];
+    let room = &hall["children"][0];
+    let id = |v: &Value| v["uid"].as_str().unwrap().to_owned();
+    let path = [id(hall)];
+    let selected = vec![id(room)];
+    let children: Vec<_> = room["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(id)
+        .collect();
+    let sibling = id(&hall["children"][1]);
+    let base = d.status().revision;
+    use formo_core::model::GroupRemovalReview::*;
+    let all = [sibling.clone(), id(room)];
+    let listed = [children[0].clone(), children[1].clone(), sibling.clone()];
+    let review = |placements: &[String], instances: &[String]| {
+        d.group_contents_review(&base, &path, &Default::default(), placements, instances)
+    };
+    assert_eq!(review(&all, &listed), EntireGroup);
+    assert_eq!(review(&selected, &children), ElementsOnly);
+    assert_eq!(review(&all, &children), ElementsOnly);
+    assert_eq!(
+        review(
+            &all,
+            &[sibling.clone(), children[0].clone(), children[1].clone()]
+        ),
+        ElementsOnly
+    );
+    assert_eq!(
+        review(
+            &all,
+            &[children[0].clone(), children[0].clone(), sibling.clone()]
+        ),
+        ElementsOnly
+    );
+    assert_eq!(
+        review(&[sibling.clone(), sibling.clone()], &listed),
+        ElementsOnly
+    );
+    assert_eq!(review(&children, &listed), ElementsOnly);
+    assert_eq!(d.status().revision, base);
+    assert_eq!(saved(&d), before);
+    let grant = Access {
+        remove: true,
+        ..Access::OWNER
+    };
+    for list in [
+        vec![],
+        children[..1].to_vec(),
+        vec![children[0].clone(), sibling.clone()],
+        vec![children[0].clone(); 2],
+    ] {
+        let denied =
+            d.remove_reviewed_children(grant, base.clone(), &path, selected.clone(), &list);
+        assert!(!denied.ok && denied.events.is_empty());
+        assert_eq!(saved(&d), before);
+    }
+    let r = d.remove_reviewed_children(grant, base, &path, selected.clone(), &children);
+    assert!(r.ok, "{r:?}");
+    assert_eq!(r.events.len(), 1);
+    assert_eq!(
+        r.events[0].changes.members.as_ref().unwrap().removed,
+        selected
+    );
+    let after = saved(&d);
+    let reopened = Document::from_fm(&after).unwrap();
+    reopened
+        .capture_family_geometry(
+            &reopened.status().revision,
+            &[id(hall), sibling],
+            2,
+            &[formo_api::Element {
+                kind: formo_api::ElementKind::Face,
+                index: 0,
+            }],
+        )
+        .unwrap();
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    assert!(execute(&mut d, grant, "redo", json!([])).ok);
+    assert_eq!(saved(&d), after);
+}
+
+#[test]
+fn scoped_reviewed_children_require_the_original_parent_and_removal_grant() {
+    for bound in [false, true] {
+        let mut d = Document::default();
+        let mut steps = json!([
+            {"op":"rectangle","size":[1000,1000],"as":"first"},
+            {"op":"rectangle","origin":[2000,0,0],"size":[1000,1000]},
+            {"op":"rectangle","origin":[4000,0,0],"size":[1000,1000]}
+        ]);
+        if bound {
+            steps.as_array_mut().unwrap().push(json!({
+                "op":"add_dimension","target":{"ref":"first"},
+                "binding":{"kind":"span","axis":"x"},"offset":[0,250,0]
+            }));
+        }
+        let ids = ok(&mut d, "apply", steps)["events"][0]["changes"]["created"].clone();
+        let root = ok(&mut d, "apply", group(ids.clone()))["results"][0]["parent"]["after"].clone();
+        let a = member_selection(&mut d, &root, &ids[0], true);
+        let wrap = ok(
+            &mut d,
+            "apply",
+            json!([{"op":"group_members","path":[root],"name":"Inner","selections":[a]}]),
+        );
+        let inner = wrap["results"][0]["parent"]["after"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let before = saved(&d);
+        let sel = member_selection(&mut d, &root, &ids[1], false);
+        let req = json!({"version":1,"action":"apply","base":d.status().revision,"steps":[{
+            "op":"edit_topology","target":{"root_id":root,"path":[ids[1]]},
+            "expected":sel["expected"],"edit":{"kind":"erase_elements","elements":sel["elements"],"keep_shared":false}
+        }]});
+        let grant = Access {
+            remove: true,
+            ..Access::OWNER
+        };
+        let mut whole = Document::from_fm(&before).unwrap();
+        let parent = vec![root.as_str().unwrap().to_owned()];
+        let original = whole.status().revision;
+        use formo_core::model::GroupRemovalReview::*;
+        let mut parts = std::collections::BTreeMap::new();
+        for member in [&ids[1], &ids[2]] {
+            let row = member_selection(&mut whole, &root, member, true);
+            parts.insert(
+                member.as_str().unwrap().to_owned(),
+                serde_json::from_value::<Vec<formo_api::Element>>(row["elements"].clone()).unwrap(),
+            );
+        }
+        let closed = [inner.clone()];
+        assert_eq!(
+            whole.group_contents_review(&original, &parent, &parts, &closed, &[]),
+            EntireGroup
+        );
+        assert_eq!(
+            whole.group_contents_review(&original, &parent, &parts, &[], &[]),
+            ElementsOnly
+        );
+        assert_eq!(
+            whole.group_contents_review(&original, &parent, &parts, &closed, &parent),
+            ElementsOnly
+        );
+        assert_eq!(
+            whole.group_contents_review(
+                &original,
+                &parent,
+                &Default::default(),
+                &[
+                    inner.clone(),
+                    ids[1].as_str().unwrap().into(),
+                    ids[2].as_str().unwrap().into()
+                ],
+                &[]
+            ),
+            ElementsOnly
+        );
+        let last = parts.get_mut(ids[2].as_str().unwrap()).unwrap();
+        last[1] = last[2];
+        assert_eq!(
+            whole.group_contents_review(&original, &parent, &parts, &closed, &[]),
+            ElementsOnly
+        );
+        assert_eq!(saved(&whole), before);
+        for (access, route, selected) in [
+            (Access::OWNER, parent.clone(), vec![inner.clone()]),
+            (grant, vec![], vec![inner.clone()]),
+            (grant, parent.clone(), vec![inner.clone(), inner.clone()]),
+            (
+                grant,
+                parent.clone(),
+                vec![ids[1].as_str().unwrap().to_owned()],
+            ),
+            (grant, vec![inner.clone()], parent.clone()),
+        ] {
+            let denied =
+                whole.remove_reviewed_children(access, original.clone(), &route, selected, &[]);
+            assert!(!denied.ok && denied.events.is_empty());
+            assert_eq!(saved(&whole), before);
+        }
+        let removed = whole.remove_reviewed_children(
+            grant,
+            original.clone(),
+            &parent,
+            vec![inner.clone()],
+            &[],
+        );
+        if bound {
+            assert_eq!(removed.error.unwrap().code, "object_in_use");
+            assert_eq!(saved(&whole), before);
+        } else {
+            assert!(removed.ok && removed.events.len() == 1, "{removed:?}");
+            let changes = removed.events[0].changes.members.as_ref().unwrap();
+            assert_eq!(changes.removed, [inner.clone()]);
+            assert!(changes.updated.is_empty());
+            let after = saved(&whole);
+            ok(&mut whole, "undo", json!([]));
+            assert_eq!(saved(&whole), before);
+            assert!(
+                !whole
+                    .remove_reviewed_children(grant, original, &parent, vec![inner.clone()], &[])
+                    .ok
+            );
+            assert!(!execute(&mut whole, Access::OWNER, "redo", json!([])).ok);
+            assert!(execute(&mut whole, grant, "redo", json!([])).ok);
+            assert_eq!(saved(&whole), after);
+        }
+        let erase = |d: &mut Document, access, groups| {
+            d.remove_reviewed_members(access, serde_json::from_value(req.clone()).unwrap(), groups)
+        };
+        for (access, groups) in [
+            (Access::OWNER, vec![inner.clone()]),
+            (grant, vec![inner.clone(), inner.clone()]),
+            (grant, vec![root.as_str().unwrap().to_owned()]),
+            (grant, vec![ids[1].as_str().unwrap().to_owned()]),
+            (grant, vec![ids[2].as_str().unwrap().to_owned()]),
+        ] {
+            let reply = erase(&mut d, access, groups);
+            assert!(!reply.ok && reply.events.is_empty());
+            assert_eq!(saved(&d), before);
+        }
+        let reply = erase(&mut d, grant, vec![inner.clone()]);
+        if bound {
+            assert_eq!(reply.error.unwrap().code, "object_in_use");
+            assert_eq!(saved(&d), before);
+            continue;
+        }
+        assert!(reply.ok, "{:?}", reply.error);
+        assert_eq!(reply.events.len(), 1);
+        let changes = reply.events[0].changes.members.as_ref().unwrap();
+        assert_eq!(changes.removed, [inner.clone()]);
+        assert_eq!(json!(changes.updated), json!([ids[1]]));
+        let erased = saved(&d);
+        assert_ne!(erased, before);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+        assert!(!erase(&mut d, grant, vec![inner]).ok);
+        reject(&mut d, "redo", json!([]), "permission");
+        assert!(execute(&mut d, grant, "redo", json!([])).ok);
+        assert_eq!(saved(&d), erased);
+    }
+}
+
+#[test]
+fn nested_group_review_binds_path_protects_dimensions_and_never_empties_parent() {
+    for only_child in [false, true] {
+        let mut d = Document::default();
+        let created = ok(
+            &mut d,
+            "apply",
+            json!([
+                {"op":"rectangle","size":[1000,1000],"as":"fixed"},
+                {"op":"rectangle","origin":[2000,0,0],"size":[1000,1000]},
+                {"op":"add_dimension","target":{"ref":"fixed"},"binding":{"kind":"span","axis":"x"},"offset":[0,200,0]}
+            ]),
+        );
+        let ids = &created["events"][0]["changes"]["created"];
+        let root = ok(&mut d, "apply", group(ids.clone()))["results"][0]["parent"]["after"].clone();
+        let mut selections = vec![member_selection(&mut d, &root, &ids[0], true)];
+        if only_child {
+            selections.push(member_selection(&mut d, &root, &ids[1], true));
+        }
+        let parts = selections
+            .iter()
+            .map(|row| {
+                (
+                    row["id"].as_str().unwrap().to_owned(),
+                    serde_json::from_value(row["elements"].clone()).unwrap(),
+                )
+            })
+            .collect();
+        let reply = execute(
+            &mut d,
+            Access::OWNER,
+            "apply",
+            json!([{
+                "op":"group_members","path":[root],"name":"Nested","selections":selections
+            }]),
+        );
+        assert!(reply.ok, "{:?}", reply.error);
+        let inner = reply.events[0]
+            .changes
+            .reparented
+            .as_ref()
+            .unwrap()
+            .after
+            .clone()
+            .unwrap();
+        let path = [root.as_str().unwrap().to_owned(), inner.clone()];
+        let before = saved(&d);
+        let mut d = Document::from_fm(&before).unwrap();
+        let base = d.status().revision;
+        use formo_core::model::GroupRemovalReview::*;
+        assert_eq!(
+            d.group_removal_review(&base, &path, &parts),
+            if only_child {
+                WouldEmptyParent
+            } else {
+                EntireGroup
+            }
+        );
+        assert_eq!(d.group_removal_review("stale", &path, &parts), ElementsOnly);
+        assert_eq!(
+            d.group_removal_review(&base, &path[1..], &parts),
+            ElementsOnly
+        );
+        assert_eq!(
+            d.group_removal_review(&base, &path[..1], &parts),
+            ElementsOnly
+        );
+        let reply = d.remove_reviewed_children(
+            Access {
+                remove: true,
+                ..Access::OWNER
+            },
+            base.clone(),
+            &path[..1],
+            vec![inner],
+            &[],
+        );
+        assert!(!reply.ok && reply.events.is_empty());
+        assert_eq!(d.status().revision, base);
+        assert_eq!(saved(&d), before);
+        ok(
+            &mut d,
+            "apply",
+            json!([{
+                "op":"edit_objects","targets":[{"id":root}],"edit":{"op":"set_locked","locked":true}
+            }]),
+        );
+        let locked = Document::from_fm(&saved(&d)).unwrap();
+        assert_eq!(
+            locked.group_removal_review(&locked.status().revision, &path, &parts),
+            ElementsOnly
+        );
+    }
+}
+
+#[test]
+fn scoped_member_erasure_checks_exact_rows_references_and_redo_grants() {
+    use formo_api::{EventEntry, EventSource};
+    use formo_core::model::RequestControl;
+    let mut d = Document::default();
+    let created = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","size":[1000,1000],"as":"fixed"},
+            {"op":"rectangle","origin":[2000,0,0],"size":[1000,1000]},
+            {"op":"add_dimension","target":{"ref":"fixed"},"binding":{"kind":"span","axis":"x"},"offset":[0,200,0]}
+        ]),
+    );
+    let ids = &created["events"][0]["changes"]["created"];
+    let root = ok(&mut d, "apply", group(ids.clone()))["results"][0]["parent"]["after"].clone();
+    let erase = |d: &mut Document, member: &Value| {
+        let sel = member_selection(d, &root, member, true);
+        json!({"op":"edit_topology","target":{"root_id":root,"path":[member]},"expected":sel["expected"],
+            "edit":{"kind":"erase_elements","elements":sel["elements"],"keep_shared":false}})
+    };
+    let first = erase(&mut d, &ids[0]);
+    let last = erase(&mut d, &ids[1]);
+    let confirmed = Access {
+        remove: true,
+        ..Access::OWNER
+    };
+    let native = |d: &mut Document, steps: Value| {
+        let req = serde_json::from_value(
+            json!({"version":1,"action":"apply","base":d.status().revision,"steps":steps}),
+        )
+        .unwrap();
+        d.execute_from(
+            confirmed,
+            req,
+            &RequestControl::default(),
+            &EventSource {
+                entry: EventEntry::Workbench,
+                plugin_command: None,
+            },
+        )
+    };
+    let before = saved(&d);
+    let mut duplicate = last.clone();
+    duplicate["edit"]["elements"][3] = duplicate["edit"]["elements"][1].clone();
+    let mut selected: std::collections::BTreeMap<String, Vec<formo_api::Element>> = [&first, &last]
+        .into_iter()
+        .map(|step| {
+            (
+                step["target"]["path"][0].as_str().unwrap().to_owned(),
+                serde_json::from_value(step["edit"]["elements"].clone()).unwrap(),
+            )
+        })
+        .collect();
+    let revision = d.status().revision;
+    let parent = root.as_str().unwrap();
+    assert!(d.selection_fills_group(&revision, parent, &selected));
+    assert!(!d.selection_fills_group("stale", parent, &selected));
+    let review = d.remove_confirmed_objects(confirmed, revision.clone(), vec![parent.to_owned()]);
+    assert!(!review.ok && review.events.is_empty());
+    assert_eq!(saved(&d), before);
+    let other = ids[1].as_str().unwrap();
+    selected.insert(
+        other.into(),
+        serde_json::from_value(duplicate["edit"]["elements"].clone()).unwrap(),
+    );
+    assert!(!d.selection_fills_group(&revision, parent, &selected));
+    selected.remove(other);
+    assert!(!d.selection_fills_group(&revision, parent, &selected));
+    reject(&mut d, "apply", json!([last]), "permission");
+    assert!(execute(&mut d, confirmed, "apply", json!([last]))
+        .error
+        .is_some());
+    for (steps, code) in [
+        (json!([duplicate]), "selection"),
+        (json!([first]), "object_in_use"),
+        (json!([first, last]), "empty_group"),
+    ] {
+        let denied = native(&mut d, steps);
+        assert_eq!(denied.error.unwrap().code, code);
+        assert!(denied.events.is_empty());
+        assert_eq!(saved(&d), before);
+    }
+    let r = native(&mut d, json!([last]));
+    assert!(r.ok, "{:?}", r.error);
+    assert_eq!(r.events.len(), 1);
+    let change = &r.events[0].changes;
+    assert_eq!(
+        json!(change.members.as_ref().unwrap().removed),
+        json!([ids[1]])
+    );
+    assert_eq!(json!(change.updated), json!([root]));
+    let after = saved(&d);
+    let undo = ok(&mut d, "undo", json!([]));
+    assert_eq!(
+        undo["events"][0]["changes"]["members"]["created"],
+        json!([ids[1]])
+    );
+    assert_eq!(saved(&d), before);
+    reject(&mut d, "redo", json!([]), "permission");
+    assert!(execute(&mut d, confirmed, "redo", json!([])).ok);
+    assert_eq!(saved(&d), after);
+}
+
+#[test]
+fn scoped_reference_and_layer_protection_are_checked_before_regroup_or_join() {
+    let mut d = Document::default();
+    let created = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","size":[1000,1000]},
+            {"op":"rectangle","origin":[2000,0,0],"size":[1000,1000]}
+        ]),
+    );
+    let ids = &created["events"][0]["changes"]["created"];
+    let root = ok(&mut d, "apply", group(ids.clone()))["results"][0]["parent"]["after"].clone();
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"set_document_data","plugin":"child","value":{"x":1},
+        "schema":{"to":{"version":1,"objects":[{"root_id":root,"path":[ids[1]]}]}}}]),
+    );
+    let mut d = Document::from_fm(&saved(&d)).unwrap();
+    let b = member_selection(&mut d, &root, &ids[1], true);
+    reject(
+        &mut d,
+        "apply",
+        json!([{"op":"group_members","path":[root],"name":"Nested","selections":[b]}]),
+        "object_in_use",
+    );
+    let before = saved(&d);
+    let status = d.status();
+    let r=d.execute_gesture(serde_json::from_value(json!({"version":1,"unit":"mm","action":"apply","base":status.revision,
+        "steps":[{"op":"rectangle","origin":[1000,0,0],"size":[1000,1000]},{"op":"place_member","path":[root]}]})).unwrap());
+    assert_eq!(r.error.unwrap().code, "object_in_use");
+    assert_eq!(d.status(), status);
+    assert_eq!(saved(&d), before);
+    let mut scene: Value = serde_json::from_slice(&before).unwrap();
+    scene["scene"]["groups"][0]["locked"] = json!(true);
+    let mut locked = Document::from_fm(&serde_json::to_vec(&scene).unwrap()).unwrap();
+    reject(
+        &mut locked,
+        "apply",
+        json!([{"op":"rectangle","size":[100,100]},{"op":"place_member","path":[root]}]),
+        "locked",
+    );
+}
+
+#[test]
+fn scoped_bridge_is_atomic_and_does_not_orphan_anchors() {
+    for second in [false, true] {
+        let mut d = Document::default();
+        let mut rows = json!([
+            {"op":"rectangle","size":[1000,1000],"as":"left"},
+            {"op":"rectangle","origin":[2000,0,0],"size":[1000,1000],"as":"right"},
+            {"op":"add_dimension","target":{"ref":"right"},"binding":{"kind":"span","axis":"x"},"offset":[0,200,0]}
+        ]);
+        if second {
+            rows.as_array_mut().unwrap().push(json!({"op":"add_dimension","target":{"ref":"left"},"binding":{"kind":"span","axis":"x"},"offset":[0,200,0]}));
+        }
+        let made = ok(&mut d, "apply", rows);
+        let ids = &made["events"][0]["changes"]["created"];
+        let root = ok(&mut d, "apply", group(ids.clone()))["results"][0]["parent"]["after"].clone();
+        let steps = json!([{"op":"rectangle","origin":[1000,0,0],"size":[1000,1000]},{"op":"place_member","path":[root]}]);
+        let before = saved(&d);
+        let status = d.status();
+        ok(&mut d, "preview", steps.clone());
+        assert_eq!(saved(&d), before);
+        let mut mixed = steps.clone();
+        mixed
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"op":"set_north","degrees":9}));
+        reject(&mut d, "apply", mixed, "invalid_request");
+        let r=d.execute_gesture(serde_json::from_value(json!({"version":1,"unit":"mm","action":"apply","base":status.revision,"steps":steps})).unwrap());
+        if second {
+            assert_eq!(r.error.unwrap().code, "object_in_use");
+            assert_eq!(d.status(), status);
+            assert_eq!(saved(&d), before);
+            continue;
+        }
+        assert!(r.ok, "{:?}", r.error);
+        let members = r.events[0].changes.members.as_ref().unwrap();
+        assert!(members.created.is_empty());
+        assert_eq!(json!(members.updated), json!([ids[1]]));
+        assert_eq!(json!(members.removed), json!([ids[0]]));
+        let after = saved(&d);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+        ok(&mut d, "redo", json!([]));
+        assert_eq!(saved(&d), after);
+    }
+}
+
+#[test]
+fn nested_regroup_cannot_renumber_an_unrelated_cylinder() {
+    let mut d = Document::default();
+    let first = ok(
+        &mut d,
+        "apply",
+        json!([{"op":"rectangle","size":[1000,1000]}]),
+    );
+    let ids = &first["events"][0]["changes"]["created"];
+    let root = ok(&mut d, "apply", group(ids.clone()))["results"][0]["parent"]["after"].clone();
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"cylinder","radius":200,"height":2000,"segments":48}]),
+    );
+    let a = member_selection(&mut d, &root, &ids[0], true);
+    let steps = json!([{"op":"group_members","path":[root],"name":"Nested","selections":[a]}]);
+    for mode in ["preview", "apply"] {
+        reject(&mut d, mode, steps.clone(), "protected_curve");
+    }
+}
+
+#[test]
+fn nested_mixed_members_preserve_anchor_paths_events_and_order_across_reopen() {
+    let mut d = Document::default();
+    let created = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","size":[1000,1000],"as":"first"},
+            {"op":"rectangle","origin":[2000,0,0],"size":[1000,1000]},
+            {"op":"rectangle","origin":[4000,0,0],"size":[1000,1000]},
+            {"op":"add_dimension","target":{"ref":"first"},"binding":{"kind":"span","axis":"x"},"offset":[0,250,0]}
+        ]),
+    );
+    let ids = &created["events"][0]["changes"]["created"];
+    let parent = ok(&mut d, "apply", group(ids.clone()))["results"][0]["parent"]["after"].clone();
+    let before = saved(&d);
+    let a = member_selection(&mut d, &parent, &ids[0], true);
+    let b = member_selection(&mut d, &parent, &ids[1], false);
+    let c = member_selection(&mut d, &parent, &ids[2], true);
+    let make = |selections: Value| json!([{"op":"group_members","path":[parent],"name":"Inside","selections":selections}]);
+    let steps = make(json!([c, b, a]));
+    let mut wrong = a.clone();
+    wrong["expected"]["path"][1] = ids[2].clone();
+    reject(&mut d, "apply", make(json!([wrong])), "conflict");
+    let mut mixed = steps.clone();
+    mixed
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"op":"set_north","degrees":8}));
+    reject(&mut d, "apply", mixed, "invalid_request");
+    ok(&mut d, "preview", steps.clone());
+    assert_eq!(saved(&d), before);
+    let reply = execute(&mut d, Access::OWNER, "apply", steps);
+    assert!(reply.ok, "{:?}", reply.error);
+    assert_eq!(reply.events.len(), 1);
+    let change = &reply.events[0].changes;
+    assert_eq!(change.top_level_delta(), 0);
+    assert_eq!(json!(change.updated), json!([parent]));
+    assert!(change.created.is_empty() && change.removed.is_empty());
+    let event = change.reparented.as_ref().unwrap();
+    let wrapper = event.after.as_ref().unwrap();
+    assert_eq!(json!(event.path), json!([parent]));
+    assert_eq!(json!(event.members), json!([ids[0], ids[2]]));
+    assert_eq!(event.extracted.len(), 1);
+    let grouped = saved(&d);
+    let file: Value = serde_json::from_slice(&grouped).unwrap();
+    let kids = &file["scene"]["groups"][0]["children"];
+    assert_eq!(kids[0]["uid"], *wrapper);
+    assert_eq!(kids[1]["uid"], ids[1]);
+    assert_eq!(kids[0]["children"][2]["uid"], event.extracted[0]);
+    for end in ["a", "b"] {
+        assert_eq!(
+            file["scene"]["dimensions"][0]["anchors"][end]["path"],
+            json!([parent, wrapper, ids[0]])
+        );
+    }
+    let undone = ok(&mut d, "undo", json!([]));
+    assert_eq!(undone["events"][0]["changes"], json!(change.inverse()));
+    assert_eq!(saved(&d), before);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), grouped);
+    let mut d = Document::from_fm(&grouped).unwrap();
+    let explode = json!([{"op":"ungroup_member","path":[parent],"id":wrapper}]);
+    ok(&mut d, "apply", explode);
+    let flat = saved(&d);
+    let file: Value = serde_json::from_slice(&flat).unwrap();
+    assert_eq!(
+        file["scene"]["dimensions"][0]["anchors"]["b"]["path"],
+        json!([parent, ids[0]])
+    );
+    assert_eq!(
+        file["scene"]["groups"][0]["children"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), grouped);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), flat);
+}
+
 #[test]
 fn grouping_and_dissolving_keep_both_subsequences_and_inverse_patches() {
     let mut doc = Document::default();
@@ -147,6 +1641,150 @@ fn grouping_and_dissolving_keep_both_subsequences_and_inverse_patches() {
         ok(&mut doc, "undo", json!([]));
         assert_eq!(doc.export_fm(), before);
     }
+}
+
+#[test]
+fn native_wrapper_keeps_nested_dimension_paths_and_rejects_recipe_nesting() {
+    fn editor(d: &mut Document, steps: Value) -> Value {
+        let input = json!({"version":1,"unit":"mm","action":"apply","base":d.status().revision,"steps":steps});
+        let reply = d.execute_gesture(serde_json::from_value(input).unwrap());
+        assert!(reply.ok, "{:?}", reply.error);
+        assert_eq!(reply.events.len(), 1);
+        json!(reply)
+    }
+    let mut d = Document::default();
+    let event = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","as":"p","size":[2000,1000]},
+            {"op":"add_dimension","target":{"ref":"p"},"binding":{"kind":"span","axis":"x"},"offset":[150,150,0]},
+            {"op":"rectangle","origin":[4000,0,0],"size":[1000,1000]}
+        ]),
+    );
+    let ids = &event["events"][0]["changes"]["created"];
+    let inner =
+        ok(&mut d, "apply", group(json!([ids[0]])))["events"][0]["changes"]["created"][0].clone();
+    let before = saved(&d);
+    let wrap = group(json!([inner, ids[1]]));
+    reject(&mut d, "apply", wrap.clone(), "placement");
+    let outer = editor(&mut d, wrap)["events"][0]["changes"]["created"][0].clone();
+    let wrapped = saved(&d);
+    let path = json!([outer, inner, ids[0]]);
+    assert_eq!(lines(&mut d)[0]["paths"], json!([path, path]));
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), wrapped);
+    ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rotate","target":{"id":outer},"axis":"z","degrees":90,"pivot":[0,0,0]},
+            {"op":"translate","target":{"id":outer},"delta":[100,200,300]}
+        ]),
+    );
+    let moved = saved(&d);
+    let mut d = Document::from_fm(&moved).unwrap();
+    let mut dims = lines(&mut d);
+    let original = member_selection(&mut d, &outer, &ids[1], false);
+    let motion = json!([
+        {"op":"edit_topology","target":{"root_id":outer,"path":[ids[1]]},"expected":original["expected"],
+         "edit":{"kind":"move_elements","elements":original["elements"],"delta":[0,-250,0]}},
+        {"op":"edit_objects","targets":[{"root_id":outer,"path":[inner]}],
+         "edit":{"op":"translate","delta":[250,0,0]}}
+    ]);
+    // A group-only motion must bind its real parent even without any
+    // topology handles. Neither a recipe nor a loose sibling gets this path.
+    let group_only = json!([motion[1]]);
+    assert!(!execute(&mut d, Access::OWNER, "apply", group_only.clone()).ok);
+    let stale = json!({"version":1,"unit":"mm","action":"apply","base":d.status().revision,"steps":group_only});
+    for targets in [
+        json!([]),
+        json!([{"root_id":outer,"path":[ids[1]]}]),
+        json!([{"root_id":outer,"path":[inner]}, {"root_id":outer,"path":[inner]}]),
+        json!([{"root_id":outer,"path":[inner]}, {"root_id":outer,"path":[inner,ids[0]]}]),
+        json!([{"root_id":outer,"path":[inner]}, {"root_id":inner,"path":[ids[0]]}]),
+    ] {
+        let mut invalid = stale.clone();
+        invalid["steps"][0]["targets"] = targets;
+        let denied = d.execute_gesture(serde_json::from_value(invalid).unwrap());
+        assert!(!denied.ok && denied.events.is_empty());
+        assert_eq!(saved(&d), moved);
+    }
+    let applied = editor(&mut d, group_only);
+    assert_eq!(
+        applied["events"][0]["changes"]["members"]["updated"],
+        json!([inner])
+    );
+    let placed = saved(&d);
+    let dims_after = lines(&mut d);
+    assert_eq!(dims_after[0]["paths"], dims[0]["paths"]);
+    assert_ne!(dims_after, dims);
+    assert_eq!(lines(&mut Document::from_fm(&placed).unwrap()), dims_after);
+    let denied = d.execute_gesture(serde_json::from_value(stale).unwrap());
+    assert!(!denied.ok && denied.events.is_empty());
+    assert_eq!(saved(&d), placed);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), moved);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), placed);
+    ok(&mut d, "undo", json!([]));
+    let refreshed = member_selection(&mut d, &outer, &ids[1], false);
+    let mut motion = motion;
+    motion[0]["expected"] = refreshed["expected"].clone();
+    let mut wrong = motion.clone();
+    wrong[1]["edit"]["delta"] = json!([0, 250, 0]);
+    let request =
+        json!({"version":1,"unit":"mm","action":"apply","base":d.status().revision,"steps":wrong});
+    let denied = d.execute_gesture(serde_json::from_value(request).unwrap());
+    assert!(!denied.ok && denied.events.is_empty());
+    assert_eq!(saved(&d), moved);
+    assert!(!execute(&mut d, Access::OWNER, "apply", motion.clone()).ok);
+    let shifted = editor(&mut d, motion);
+    let changed = &shifted["events"][0]["changes"]["members"]["updated"];
+    assert!(changed.as_array().unwrap().contains(&inner));
+    assert!(changed.as_array().unwrap().contains(&ids[1]));
+    let shifted_dims = lines(&mut d);
+    assert_eq!(shifted_dims[0]["paths"], dims[0]["paths"]);
+    assert_ne!(shifted_dims, dims);
+    let translated = saved(&d);
+    let mut check = Document::from_fm(&translated).unwrap();
+    assert_eq!(lines(&mut check), shifted_dims);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), moved);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), translated);
+    ok(&mut d, "undo", json!([]));
+    let sibling = member_selection(&mut d, &outer, &ids[1], true);
+    let add_layer = json!([{"op":"group_members","path":[outer],"name":"Wrapper",
+        "selections":[sibling,{"id":inner,"elements":[]}]}]);
+    reject(&mut d, "apply", add_layer.clone(), "placement");
+    let change = editor(&mut d, add_layer);
+    let wrapper = &change["results"][0]["parent"]["after"];
+    let nested = saved(&d);
+    let mut nested_dims = dims.clone();
+    let path = json!([outer, wrapper, inner, ids[0]]);
+    nested_dims[0]["paths"] = json!([path, path]);
+    assert_eq!(lines(&mut d), nested_dims);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), moved);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), nested);
+    let mut d = Document::from_fm(&nested).unwrap();
+    let lift = json!([{"op":"ungroup_member","path":[outer],"id":wrapper}]);
+    reject(&mut d, "apply", lift.clone(), "placement");
+    editor(&mut d, lift);
+    assert_eq!(lines(&mut d), dims);
+    assert_eq!(saved(&d), moved);
+    editor(&mut d, ungroup(&outer));
+    dims[0]["paths"] = json!([[inner, ids[0]], [inner, ids[0]]]);
+    assert_eq!(lines(&mut d), dims);
+    let lifted = saved(&d);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), moved);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), lifted);
 }
 
 #[test]
@@ -367,6 +2005,167 @@ fn capacity_failure_reverts_the_published_child_order_and_dimension_paths() {
 }
 
 #[test]
+fn editor_groups_one_curved_peer_without_changing_shared_rims() {
+    let editor = |d: &mut Document, steps: Value| {
+        d.execute_gesture(
+            serde_json::from_value(json!({"version":1,"unit":"mm",
+            "action":"apply","base":d.status().revision,"steps":steps}))
+            .unwrap(),
+        )
+    };
+    for i in [0usize, 2] {
+        let mut d = Document::default();
+        let made = ok(
+            &mut d,
+            "apply",
+            json!([
+                {"op":"cylinder","radius":200,"height":1800,"segments":24,"as":"q"},
+                {"op":"make_component","target":{"ref":"q"}},
+                {"op":"cylinder","origin":[2000,0,0],"radius":120,"height":1200,"segments":32},
+                {"op":"instance","target":{"ref":"q"},"origin":[4000,0,0],"as":"peer"},
+                {"op":"add_dimension","target":{"ref":"peer"},"binding":{"kind":"span","axis":"z"},"offset":[0,200,0]}
+            ]),
+        );
+        let ids = &made["events"][0]["changes"]["created"];
+        let before = saved(&d);
+        let scene = |b: &[u8]| serde_json::from_slice::<Value>(b).unwrap()["scene"].clone();
+        let prior = scene(&before);
+        let r = editor(&mut d, group(json!([ids[i]])));
+        assert!(r.ok && r.events.len() == 1, "{r:?}");
+        let after = saved(&d);
+        let s = scene(&after);
+        let wrapper = &s["groups"][i];
+        let child = &wrapper["children"][0];
+        let other = &s["groups"][2 - i];
+        assert_eq!(child["uid"], ids[i]);
+        assert_eq!(child["proto"], other["proto"]);
+        assert_eq!(
+            s["protos"][child["proto"].as_u64().unwrap() as usize],
+            prior["protos"][0]
+        );
+        assert_eq!(
+            s["protos"][s["groups"][1]["proto"].as_u64().unwrap() as usize],
+            prior["protos"][1]
+        );
+        let path = if i == 2 {
+            json!([wrapper["uid"], ids[2]])
+        } else {
+            json!([ids[2]])
+        };
+        assert_eq!(s["dimensions"][0]["anchors"]["a"]["path"], path);
+        let mut opened = Document::from_fm(&after).unwrap();
+        let r = editor(&mut opened, ungroup(&wrapper["uid"]));
+        assert!(r.ok && r.events.len() == 1, "{r:?}");
+        let back = saved(&opened);
+        assert_eq!(scene(&back), prior);
+        ok(&mut opened, "undo", json!([]));
+        assert_eq!(saved(&opened), after);
+        ok(&mut opened, "redo", json!([]));
+        assert_eq!(saved(&opened), back);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+        ok(&mut d, "redo", json!([]));
+        assert_eq!(saved(&d), after);
+    }
+}
+
+#[test]
+fn editor_regroup_keeps_curve_ids_and_dimension_paths_around_new_wrappers() {
+    let editor = |d: &mut Document, steps: Value| {
+        d.execute_gesture(serde_json::from_value(json!({"version":1,"unit":"mm","action":"apply","base":d.status().revision,"steps":steps})).unwrap())
+    };
+    for shared in [false, true] {
+        let mut d = Document::default();
+        let mut steps = json!([
+            {"op":"define_layer","name":"Posts"},
+            {"op":"define_material","name":"Zinc","rgb":[33,45,65]},
+            {"op":"activate_layer","name":"Posts"},
+            {"op":"cylinder","radius":250,"height":1500,"segments":24,"as":"p"},
+            {"op":"paint","target":{"ref":"p"},"material":"Zinc"},
+            {"op":"add_dimension","target":{"ref":"p"},"binding":{"kind":"span","axis":"z"},"offset":[0,100,0]}
+        ]);
+        if shared {
+            steps
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"op":"make_component","target":{"ref":"p"}}));
+        }
+        steps.as_array_mut().unwrap().extend([
+            json!({"op":"activate_layer","name":"Layer 0"}),
+            json!({"op":"cylinder","origin":[2000,0,0],"radius":120,"height":2300,"segments":32,"as":"kept"}),
+            json!({"op":"add_dimension","target":{"ref":"kept"},"binding":{"kind":"span","axis":"z"},"offset":[0,200,0]})
+        ]);
+        steps.as_array_mut().unwrap().push(if shared {
+            json!({"op":"instance","target":{"ref":"p"},"origin":[4000,0,0]})
+        } else {
+            json!({"op":"rectangle","origin":[4000,0,0],"size":[500,500]})
+        });
+        let created = ok(&mut d, "apply", steps);
+        let ids = &created["events"][0]["changes"]["created"];
+        let prior = saved(&d);
+        let original: Value = serde_json::from_slice(&prior).unwrap();
+        let request = group(json!([ids[2], ids[0]]));
+        let result = editor(&mut d, request);
+        assert!(result.ok && result.events.len() == 1, "{result:?}");
+        let grouped = saved(&d);
+        let file: Value = serde_json::from_slice(&grouped).unwrap();
+        let s = &file["scene"];
+        let parent = &s["groups"][0];
+        let kept = &s["groups"][1];
+        let post = &parent["children"][0];
+        assert_eq!(post["uid"], ids[0]);
+        assert_eq!(post["material"]["mat"], "Zinc");
+        assert_eq!(post["layer"], "Posts");
+        if shared {
+            assert_eq!(post["proto"], parent["children"][1]["proto"]);
+        }
+        for (i, row) in [post, kept].into_iter().enumerate() {
+            assert_eq!(
+                s["protos"][row["proto"].as_u64().unwrap() as usize],
+                original["scene"]["protos"][i]
+            );
+            let path = if i == 0 {
+                json!([parent["uid"], ids[0]])
+            } else {
+                json!([ids[1]])
+            };
+            for end in ["a", "b"] {
+                let anchor = &s["dimensions"][i]["anchors"][end];
+                assert_eq!(anchor["path"], path);
+                assert_eq!(anchor["proto"], row["proto"]);
+                assert_eq!(
+                    anchor["edge"],
+                    original["scene"]["dimensions"][i]["anchors"][end]["edge"]
+                );
+            }
+        }
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), prior);
+        ok(&mut d, "redo", json!([]));
+        assert_eq!(saved(&d), grouped);
+        let mut opened = Document::from_fm(&grouped).unwrap();
+        let result = editor(&mut opened, ungroup(&parent["uid"]));
+        assert!(result.ok && result.events.len() == 1, "{result:?}");
+        let lifted = saved(&opened);
+        let file: Value = serde_json::from_slice(&lifted).unwrap();
+        let s = &file["scene"];
+        for (i, j) in [(0usize, 0usize), (1, 2)] {
+            let row = &s["groups"][j];
+            assert_eq!(row["uid"], ids[i]);
+            assert_eq!(
+                s["protos"][row["proto"].as_u64().unwrap() as usize],
+                original["scene"]["protos"][i]
+            );
+            assert_eq!(s["dimensions"][i]["anchors"]["a"]["path"], json!([ids[i]]));
+        }
+        ok(&mut opened, "undo", json!([]));
+        assert_eq!(saved(&opened), grouped);
+        ok(&mut opened, "redo", json!([]));
+        assert_eq!(saved(&opened), lifted);
+    }
+}
+
+#[test]
 fn no_shift_of_native_rim_ids_or_implicit_detachment_from_an_instance() {
     let mut doc = Document::default();
     let reply = ok(
@@ -549,4 +2348,382 @@ fn moving_a_cylinder_to_the_same_definition_ordinal_is_safe_but_lifting_it_is_no
     reject(&mut open, "preview", ungroup(root), "protected_curve");
     ok(&mut doc, "undo", json!([]));
     assert_eq!(saved(&doc), before);
+}
+
+#[test]
+fn replace_first_component_transfers_both_families_and_preserves_placements() {
+    let mut d = Document::default();
+    ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"define_material","name":"Oak","rgb":[150,120,90]},
+            {"op":"define_layer","name":"Door"},
+            {"op":"activate_layer","name":"Door"},
+            {"op":"rectangle","size":[900,1000],"origin":[250,500,0],"name":"Old","as":"a"},
+            {"op":"make_component","target":{"ref":"a"}},
+            {"op":"paint","target":{"ref":"a"},"material":"Oak"},
+            {"op":"activate_layer","name":"Layer 0"},
+            {"op":"instance","target":{"ref":"a"},"origin":[2000,0,0],"as":"b"},
+            {"op":"add_dimension","target":{"ref":"b"},"binding":{"kind":"span","axis":"x"},"offset":[0,250,0]},
+            {"op":"rectangle","size":[700,1100],"origin":[4000,0,0],"name":"New","as":"c"},
+            {"op":"make_component","target":{"ref":"c"}},
+            {"op":"instance","target":{"ref":"a"},"origin":[6000,0,0]},
+            {"op":"instance","target":{"ref":"c"},"origin":[8000,0,0]},
+            {"op":"instance","target":{"ref":"a"},"origin":[10000,0,0]}
+        ]),
+    );
+    let original = items(&mut d);
+    let ids: Vec<_> = original
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap().to_string())
+        .collect();
+    let input = json!({"version":1,"unit":"mm","action":"apply","base":d.status().revision,"steps":group(json!([ids[3],ids[4]]))});
+    let grouped = d.execute_gesture(serde_json::from_value(input).unwrap());
+    assert!(grouped.ok, "{grouped:?}");
+    let before = saved(&d);
+    let dimensions = lines(&mut d);
+    let base = d.status().revision;
+    for list in [
+        vec![ids[0].clone(), ids[1].clone()],
+        vec![ids[2].clone()],
+        vec![ids[5].clone(); 2],
+    ] {
+        let r = d.replace_components(&base, &list, &ids[2]);
+        assert!(
+            !r.ok && r.events.is_empty() && r.results.is_empty(),
+            "{r:?}"
+        );
+        assert_eq!(saved(&d), before);
+    }
+    let targets = [ids[5].clone(), ids[0].clone()];
+    let r = d.replace_components(&base, &targets, &ids[2]);
+    assert!(r.ok && r.events.len() == 1, "{r:?}");
+    let after = saved(&d);
+    assert!(!d.replace_components(&base, &targets, &ids[2]).ok);
+    let mut reopened = Document::from_fm(&after).unwrap();
+    for doc in [&mut d, &mut reopened] {
+        let rows = items(doc);
+        for field in ["id", "translation", "material", "layer"] {
+            assert_eq!(rows[0][field], original[0][field], "{rows}");
+        }
+        assert_eq!(rows[0]["name"], "New");
+        assert_eq!(lines(doc), dimensions);
+        let root = rows[3]["id"].as_str().unwrap();
+        for (index, count) in [(3, 2), (4, 4)] {
+            doc.capture_family_geometry(
+                &doc.status().revision,
+                &[root.to_owned(), ids[index].clone()],
+                count,
+                &[formo_api::Element {
+                    kind: formo_api::ElementKind::Face,
+                    index: 0,
+                }],
+            )
+            .unwrap();
+        }
+    }
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), after);
+}
+
+#[test]
+fn replace_last_instance_keeps_a_definition_without_an_occurrence() {
+    let mut d = Document::default();
+    ok(
+        &mut d,
+        "apply",
+        json!([
+           {"op":"define_material","name":"Oak","rgb":[150,120,90]},
+           {"op":"define_layer","name":"Panels"},
+           {"op":"rectangle","name":"Frame","as":"a","size":[900,800],"origin":[2000,3000,1000]},
+           {"op":"edit_topology","target":{"ref":"a"},"edit":{"kind":"set_attributes","attributes":{"faces":[{"face":0,"back_material":"Oak","layer":"Panels"}]}}},
+           {"op":"make_component","target":{"ref":"a"}},
+           {"op":"rectangle","name":"Door","as":"b","size":[1200,2400]},
+           {"op":"make_component","target":{"ref":"b"}}
+        ]),
+    );
+    let orig = items(&mut d);
+    let target = orig[0]["id"].as_str().unwrap().to_string();
+    let source = orig[1]["id"].as_str().unwrap();
+    let before = saved(&d);
+    let clip = d
+        .capture_geometry(&d.status().revision, &[], vec![(target.clone(), vec![])])
+        .unwrap();
+    let r = d.replace_components(&d.status().revision, &[target.clone()], source);
+    assert!(r.ok && r.events.len() == 1, "{r:?}");
+    let kept = saved(&d);
+    let stale = d.paste_geometry(&d.status().revision, &[], &clip, [10., 0., 0.]);
+    assert!(!stale.ok && stale.events.is_empty(), "{stale:?}");
+    assert_eq!(stale.error.unwrap().code, "conflict");
+    assert_eq!(saved(&d), kept);
+    let file: Value = serde_json::from_slice(&kept).unwrap();
+    assert_eq!(file["igz_format"], 31);
+    assert_eq!(file["scene"]["groups"].as_array().unwrap().len(), 2);
+    let template = &file["scene"]["kept_components"][0];
+    assert_eq!(template["name"], "Frame");
+    assert_ne!(template["uid"], target);
+    assert_eq!(items(&mut d)[0]["name"], "Door");
+    for invalid in [
+        ("proto", json!(0)),
+        ("uid", json!(target)),
+        ("hidden", json!(true)),
+        ("layer", json!("Panels")),
+    ] {
+        let mut broken = file.clone();
+        broken["scene"]["kept_components"][0][invalid.0] = invalid.1;
+        assert!(Document::from_fm(&serde_json::to_vec(&broken).unwrap()).is_err());
+    }
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), kept);
+    let mut reopened = Document::from_fm(&kept).unwrap();
+    let key = template["uid"].as_str().unwrap();
+    assert!(reopened.library_thumbnail(key).unwrap().starts_with("iVBOR"));
+    ok(
+        &mut reopened,
+        "apply",
+        json!([{"op":"rename_layer","name":"Panels","new_name":"Steel"}]),
+    );
+    let renamed = saved(&reopened);
+    assert!(String::from_utf8_lossy(&renamed).contains("Steel"));
+    assert!(!String::from_utf8_lossy(&renamed).contains("Panels"));
+    ok(
+        &mut reopened,
+        "apply",
+        json!([{"op":"set_layer_state","name":"Steel","visible":false}]),
+    );
+    assert!(reopened.library_preview(key).is_err());
+    assert!(reopened.library_thumbnail(key).is_err());
+    assert!(
+        !reopened
+            .place_library_component(&reopened.status().revision, key, [5., 2., 1.])
+            .ok
+    );
+    ok(&mut reopened, "undo", json!([]));
+    ok(&mut reopened, "undo", json!([]));
+    assert_eq!(saved(&reopened), kept);
+    let r = reopened.replace_components(
+        &reopened.status().revision,
+        &[target.clone(), source.to_owned()],
+        key,
+    );
+    assert!(r.ok && r.events.len() == 1, "{r:?}");
+    let swap = saved(&reopened);
+    let sw: Value = serde_json::from_slice(&swap).unwrap();
+    assert_eq!(sw["scene"]["kept_components"][0]["name"], "Door");
+    assert_eq!(sw["scene"]["groups"][0]["name"], "Frame");
+    ok(&mut reopened, "undo", json!([]));
+    assert_eq!(saved(&reopened), kept);
+    ok(&mut reopened, "redo", json!([]));
+    assert_eq!(saved(&reopened), swap);
+    ok(&mut reopened, "undo", json!([]));
+    let r = reopened.place_library_component(&reopened.status().revision, key, [5., 2., 1.]);
+    assert!(
+        r.ok && r.events.len() == 1 && r.events[0].changes.created.len() == 1,
+        "{r:?}"
+    );
+    let restored = saved(&reopened);
+    let new: Value = serde_json::from_slice(&restored).unwrap();
+    assert_ne!(new["igz_format"], 31);
+    assert_eq!(new["scene"]["groups"][2]["name"], "Frame");
+    assert_eq!(new["scene"]["protos"][1], file["scene"]["protos"][1]);
+    assert!(
+        !reopened
+            .place_library_component(&reopened.status().revision, key, [0.; 3])
+            .ok
+    );
+    ok(&mut reopened, "undo", json!([]));
+    assert_eq!(saved(&reopened), kept);
+    ok(&mut reopened, "redo", json!([]));
+    assert_eq!(saved(&reopened), restored);
+}
+
+#[test]
+fn replace_two_curved_components_and_reinsert_preserves_the_exact_rims() {
+    let mut d = Document::default();
+    ok(
+        &mut d,
+        "apply",
+        json!([
+           {"op":"cylinder","as":"a","radius":200,"height":800,"segments":24},
+           {"op":"make_component","target":{"ref":"a"}},
+           {"op":"cylinder","as":"b","radius":320,"height":1400,"segments":32,"origin":[2000,0,0]},
+           {"op":"make_component","target":{"ref":"b"}}
+        ]),
+    );
+    let list = items(&mut d);
+    let a = list[0]["id"].as_str().unwrap().to_owned();
+    let b = list[1]["id"].as_str().unwrap();
+    let before = saved(&d);
+    let protos =
+        |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap()["scene"]["protos"].clone();
+    let first = protos(&before);
+    let r = d.replace_components(&d.status().revision, &[a], b);
+    assert!(r.ok, "{r:?}");
+    let kept = saved(&d);
+    assert_eq!(protos(&kept), json!([first[1], first[0]]));
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), kept);
+    let mut d = Document::from_fm(&kept).unwrap();
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"cylinder","radius":80,"height":280,"segments":16,"origin":[4000,0,0]}]),
+    );
+    let added = saved(&d);
+    let p = protos(&added);
+    assert_eq!(p[0], first[1]);
+    assert_eq!(p[2], first[0]);
+    let key = d.kept_components().next().unwrap().0.to_string();
+    let r = d.place_library_component(&d.status().revision, &key, [6., 0., 0.]);
+    assert!(r.ok, "{r:?}");
+    assert_eq!(protos(&saved(&d)), p);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), added);
+}
+
+#[test]
+fn replace_components_rechecks_links_scale_and_identical_keys_before_commit() {
+    let mut d = Document::default();
+    ok(
+        &mut d,
+        "apply",
+        json!([
+           {"op":"rectangle","as":"a","name":"Panel","size":[900,800]},
+           {"op":"make_component","target":{"ref":"a"}},
+           {"op":"instance","target":{"ref":"a"},"origin":[3000,0,0]},
+           {"op":"rectangle","as":"b","name":"Panel","size":[900,800],"origin":[5000,0,0]},
+           {"op":"make_component","target":{"ref":"b"}}
+        ]),
+    );
+    let rows = items(&mut d);
+    let a = rows[0]["id"].as_str().unwrap().to_string();
+    let b = rows[2]["id"].as_str().unwrap();
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"scale_exact","target":{"id":a},"factors":[2,3,1]}]),
+    );
+    let before = saved(&d);
+    let clip = d
+        .capture_geometry(&d.status().revision, &[], vec![(a.clone(), vec![])])
+        .unwrap();
+    for (change, code) in [
+        (
+            json!({"op":"set_document_data","plugin":"org.panel","value":{"cost":12},"schema":{"from":null,"to":{"version":1,"objects":[{"id":a}]}}}),
+            "object_in_use",
+        ),
+        (
+            json!({"op":"set_document_data","plugin":"org.panel","value":{"cost":12}}),
+            "protected_record",
+        ),
+        (
+            json!({"op":"edit_objects","targets":[{"id":rows[1]["id"]}],"edit":{"op":"set_locked","locked":true}}),
+            "locked",
+        ),
+    ] {
+        ok(&mut d, "apply", json!([change]));
+        let guarded = saved(&d);
+        let status = d.status();
+        let r = d.replace_components(&status.revision, std::slice::from_ref(&a), b);
+        assert!(r.events.is_empty() && !r.ok, "{r:?}");
+        assert_eq!(r.error.unwrap().code, code);
+        assert_eq!(d.status(), status);
+        assert_eq!(saved(&d), guarded);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+    }
+    let r = d.replace_components(&d.status().revision, std::slice::from_ref(&a), b);
+    assert!(r.ok && r.events.len() == 1, "{r:?}");
+    let after = saved(&d);
+    let file = |bytes: &[u8]| {
+        serde_json::from_slice::<Value>(bytes).unwrap()["scene"]["groups"][0].clone()
+    };
+    let new = file(&after);
+    assert_eq!(new["instance_scale"], json!([2.0, 3.0, 1.0]));
+    assert_eq!(new["xform"], file(&before)["xform"]);
+    let stale = d.paste_geometry(&d.status().revision, &[], &clip, [6., 0., 0.]);
+    assert_eq!(stale.error.unwrap().code, "conflict");
+    assert_eq!(saved(&d), after);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    let live = d.paste_geometry(&d.status().revision, &[], &clip, [6., 0., 0.]);
+    assert!(live.ok, "{live:?}");
+}
+
+#[test]
+fn replace_from_nested_only_or_place_first_root_keeps_definition() {
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([
+           {"op":"rectangle","as":"a","name":"Frame","size":[900,800]},
+           {"op":"make_component","target":{"ref":"a"}},
+           {"op":"rectangle","as":"b","name":"Door","size":[1200,2000],"origin":[2000,0,0]},
+           {"op":"make_component","target":{"ref":"b"}}
+        ]),
+    );
+    let ids = &made["events"][0]["changes"]["created"];
+    let a = ids[0].as_str().unwrap().to_string();
+    let b = ids[1].as_str().unwrap().to_string();
+    let input = json!({"version":1,"unit":"mm","action":"apply","base":d.status().revision,"steps":group(json!([a]))});
+    let wrapped = d.execute_gesture(serde_json::from_value(input).unwrap());
+    assert!(wrapped.ok, "{wrapped:?}");
+    let root = wrapped.events[0].changes.created[0].clone();
+    let before = saved(&d);
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"edit_objects","targets":[{"id":root}],"edit":{"op":"set_locked","locked":true}}]),
+    );
+    let locked = saved(&d);
+    assert!(d.library_preview(&a).is_err());
+    assert!(
+        !d.place_library_component(&d.status().revision, &a, [5., 0., 0.])
+            .ok
+    );
+    assert!(
+        !d.replace_components(&d.status().revision, std::slice::from_ref(&b), &a)
+            .ok
+    );
+    assert_eq!(saved(&d), locked);
+    ok(&mut d, "undo", json!([]));
+    for replace in [false, true] {
+        assert!(d.library_preview(&a).is_ok());
+        let r = if replace {
+            d.replace_components(&d.status().revision, std::slice::from_ref(&b), &a)
+        } else {
+            d.place_library_component(&d.status().revision, &a, [5., 0., 0.])
+        };
+        assert!(r.ok && r.events.len() == 1, "{r:?}");
+        let after = saved(&d);
+        let reopened = Document::from_fm(&after).unwrap();
+        for doc in [&d, &reopened] {
+            assert_eq!(doc.kept_components().count(), usize::from(replace));
+            doc.capture_family_geometry(
+                &doc.status().revision,
+                &[root.clone(), a.clone()],
+                2,
+                &[formo_api::Element {
+                    kind: formo_api::ElementKind::Face,
+                    index: 0,
+                }],
+            )
+            .unwrap();
+        }
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+        ok(&mut d, "redo", json!([]));
+        assert_eq!(saved(&d), after);
+        ok(&mut d, "undo", json!([]));
+    }
 }

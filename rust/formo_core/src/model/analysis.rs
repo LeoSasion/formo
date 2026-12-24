@@ -111,6 +111,11 @@ impl Surface {
         self.bounds.take();
         self.picking.take();
         self.features.take();
+        // A scaled occurrence always starts from the canonical surface.
+        // Keep variant reuse restricted to exact rigid permutations.
+        if let Some(scale) = orientation.stretch {
+            self.mesh.scale(Vec3::from_array(scale.map(f64::from_bits)));
+        }
         let delta = orientation.relative_to(self.orientation);
         if delta.mirrored {
             // Sculta reflects analytic surfaces and reverses the face rings
@@ -257,7 +262,8 @@ impl Cache {
                 // previous query can change a stored cylinder rim by one ulp.
                 let data = if let Some(first) = variants
                     .first()
-                    .filter(|s| s.orientation.aligned() && orientation.aligned())
+                    .filter(|s| s.orientation.stretch.is_none() && orientation.stretch.is_none()
+                        && s.orientation.aligned() && orientation.aligned())
                 {
                     first.as_ref().clone().oriented(orientation)
                 } else if let Some(primitive) = pending {

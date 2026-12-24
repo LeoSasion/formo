@@ -1,4 +1,4 @@
-# FORMO Rust 插件接口与 WASM ABI v2
+# FORMO Rust 插件接口与 WASM ABI v3
 
 [建模接口](formo-api.md) · [SDK](../rust/formo_plugin_api/src/lib.rs) · [WASM 示例](../rust/plugins/wall/src/lib.rs) · [宿主](../rust/formo_plugin_host/src/lib.rs) · [SDK 能力与验收边界](formo-sdk-acceptance.md) · [旧插件功能](plugins.md)
 
@@ -44,7 +44,9 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 
 允许写入的命令在 `apply` 调用外层可传 [`operation_id`](formo-api.md#断线后的提交确认)，与 `base` 和 `arguments` 同级。桌面也要求带编号的写入明确传入最初读取的 `base`，重试不会自动改用新修订。`Plan` 产生的配方和 `Read` 之后的正式提交共用文档回执。宿主在每一次模型调用时检查权限和编号，插件拿不到编号，也不能在返回的配方里指定它。重发时仍可能执行插件的参数校验、`Plan` 或 `Start`，这些函数应只做计算。收到 `operation_used` 后由调用者核对该次提交，宿主不会重放插件结果。只读插件、预览和查询插件命令不接受编号。
 
-建模请求仍使用 `version: 1`，文件和插件记录按各自格式读取。新插件通过 SDK 宏导出 ABI v2。在 `Describe` 阶段校验清单的 `abi_version = 2` 和 `model_version = 1`，版本必须准确匹配。旧 ABI 模块须以公开 SDK 重编译。缺失导出、版本不符、未知能力、缺少入口或重复声明会使整组加载失败，宿主不猜测兼容版本。
+建模请求仍使用 `version: 1`，文件和插件记录按各自格式读取。新插件通过 SDK 宏导出 ABI v3。在 `Describe` 阶段校验清单的 `abi_version = 3` 和 `model_version = 1`，版本必须准确匹配。旧 ABI 模块须以公开 SDK 重编译。缺失导出、版本不符、未知能力、缺少入口或重复声明会使整组加载失败，宿主不猜测兼容版本。
+
+从 v2 迁移时，请检查两处计算。实例坐标轴可能包含非均匀缩放，世界点转局部点请用 `Placement::local_point`，直接转置只适用于单位正交轴。混合编组中，更新的对象可能仍在原层级。顶层对象净变化请用 `Changes::top_level_delta()`，它会区分实际移入组的成员和只修改了几何的对象。
 
 命令较多、仅使用配方、且所有参数声明与编译目标无关时，可用 `export_plugin!("模块编号", prebuilt_recipes = [命令类型列表])`。参考 [Inspector](../rust/plugins/inspector/src/lib.rs) 和它的 [build.rs](../rust/plugins/inspector/build.rs)。在构建依赖中复用同一个 SDK、serde 和 schemars，将同一份声明传给 `build_recipe_manifest`，构建时生成 `Describe` 的响应并编入 WASM。发布前核对编译主机与客体的声明完全一致，避免依赖平台的整数或条件编译字段。宿主仍执行清单、模式、权限和资源上限检查。此选项不会预运行用户配方。预生成清单的配方命令从宿主已检查的 JSON 片段直接解码为参数类型，避免在 WASM 中再次分配完整参数树。宿主仍校验返回的步骤、权限和事务。见[冷启动校准](../rust/formo_plugin_host/src/manifest_cost.rs)和[求交配方预算](../benchmarks/results/reuse/sdk-intersections-1/README.md)。
 
@@ -162,6 +164,8 @@ cargo run --locked --manifest-path rust/Cargo.toml -p formo --release -- run exa
 * [边面诊断实测](../benchmarks/results/reuse/sdk-skin-1/README.md)与[跨入口回归](../tests/test_formo_rust_sdk.py)覆盖桌面会话、CLI、独立及绑定 MCP、文件重开和高分段曲面。未加载插件时仍可用常规命令读取原有形体。
 
 ### 基于相邻关系的局部修复
+
+公开的 `MeshTopology::orient_faces(seed, reject_branches)` 返回连通面数和待反转的原始面序号。原生右键“统一面方向”传入 `false`，不越过多面共边。插件传入 `true`，保留更严格的拒绝规则。两者均通过 `reverse_faces` 写入，参数墙保护同样生效。
 
 [方向修复插件](../rust/plugins/solids/src/align.rs)只依赖公开 SDK、Serde 和 Schemars。它与内核诊断使用同一个有向边遍历接口，分别读取所需信息。选择一个基准面后，沿两面共用的边传播方向，要求两侧相反使用该边。遇到边界就停止，选区内出现非流形分叉或矛盾约束就拒绝。不相连的分量保持原状。基准面不会翻转，闭合实体的朝外和体积另用 `inspect` 校验。
 
@@ -298,7 +302,7 @@ $grid | ConvertTo-Json -Depth 6 -Compress |
     & $cli run --open columns.fm --plugin $guest --command formo.example.place_instances --output east.fm
 ```
 
-插件在 WASM 内解析和生成配方。ABI v2 宿主在调用插件前按输入模式核对数组长度。显式坐标超过 512 项或低于规定数量时返回 `limit`。进入 WASM 后真正耗尽执行预算才返回 `plugin_budget`。两种情况都不会写入文档。非规则大批量坐标可以通过 `formo_model` 的 `origins` 直接传给内核，仍须满足每批 1 MiB 和 8,192 件上限。
+插件在 WASM 内解析和生成配方。ABI v3 宿主在调用插件前按输入模式核对数组长度。显式坐标超过 512 项或低于规定数量时返回 `limit`。进入 WASM 后真正耗尽执行预算才返回 `plugin_budget`。两种情况都不会写入文档。非规则大批量坐标可以通过 `formo_model` 的 `origins` 直接传给内核，仍须满足每批 1 MiB 和 8,192 件上限。
 
 ### 移动同一范围的组件
 
@@ -721,7 +725,7 @@ $env:FORMO_WASM_PLUGINS = @((Resolve-Path $guest).Path, (Resolve-Path $check).Pa
 
 ### 运行时边界
 
-ABI v2 使用 UTF-8 JSON 与可选的原始网格数据块。WASM 导出 `memory`、`formo_input_v2` 和 `formo_call_v2`。输入函数按字节数提供写入位置。调用结果的高 32 位是地址，低 32 位是字节数。普通命令使用 `Describe` 和 `Plan`。自定义工具通过 `Tool` 传递激活设置、事件、临时反馈与命令参数。有回调的命令还使用 `Start` 和 `Resume`，通过 `Read` 请求查询，以 `Finish` 提交结果及配方。每步都可返回 `Error` 终止。没有文档指针、内部 Rust 内存布局或动态库 ABI 暴露给第三方。
+ABI v3 使用 UTF-8 JSON 与可选的原始网格数据块。WASM 导出 `memory`、`formo_input_v3` 和 `formo_call_v3`。输入函数按字节数提供写入位置。调用结果的高 32 位是地址，低 32 位是字节数。普通命令使用 `Describe` 和 `Plan`。自定义工具通过 `Tool` 传递激活设置、事件、临时反馈与命令参数。有回调的命令还使用 `Start` 和 `Resume`，通过 `Read` 请求查询，以 `Finish` 提交结果及配方。每步都可返回 `Error` 终止。没有文档指针、内部 Rust 内存布局或动态库 ABI 暴露给第三方。
 
 [wasmi 宿主](../rust/formo_plugin_host/src/lib.rs)拒绝导入。单次命令与扩展回调各用新实例。工具从激活到退出复用自己的实例，确认后以新实例执行 `Plan`。每个工具会话最多 65,536 个输入事件，含激活合计 400 亿燃料，单次上限 2000 万。模块不超过 8 MiB，输入及输出各不超过 1 MiB，含二进制部分。每次调用最多 16 MiB 线性内存、1 个表、16,384 个表元素。普通命令和扩展起始调用各限 2000 万燃料。扩展后续最多四次只读回调共用 8,000 万燃料。每次 `Resume` 的[宿主预算](../rust/formo_plugin_host/src/extension.rs)按实际返回的数据计算。
 
@@ -740,7 +744,7 @@ MCP 的 `Plan`、`Start`、`Resume` 和模型观察器沿用同一个请求的�
 
 未来官方与第三方渲染插件共用[公开的场景与图像交换约定](render-plugins.md)，按授权读取场景并将结果交给[视口宿主](viewport-presentation.md)。插件只持有可重建缓存。切换或缺少插件时保留[公共材质与专属记录](render-plugins.md#可移植的材质与场景)，基础建模视口继续工作。
 
-当前 ABI v2 没有渲染器执行类型。公开的视口数据类型不授予显示或 GPU 访问权限。原生进程和可信进程内模块是待评估的执行方式，现有清单不能启用它们。
+当前 ABI v3 没有渲染器执行类型。公开的视口数据类型不授予显示或 GPU 访问权限。原生进程和可信进程内模块是待评估的执行方式，现有清单不能启用它们。
 
 ## 按旧功能推进
 
