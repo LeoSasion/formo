@@ -267,14 +267,11 @@ fn document_units_validate_file_version_ranges_and_authority() {
     assert!(!d.execute(Access::READ, req).ok);
     assert_eq!(d.export_fm(), original);
     apply(&mut d, step);
-    for (field, value) in [("igz_format", json!(1)), ("igz_format", json!(20))] {
-        let mut raw = file(&d);
-        raw[field] = value;
-        assert!(Document::from_fm(&serde_json::to_vec(&raw).unwrap()).is_err());
+    let bytes = d.export_fm();
+    for version in [1, 20] {
+        reject_field(&bytes, "/igz_format", json!(version));
     }
-    let mut malformed = String::from_utf8(d.export_fm()).unwrap();
-    malformed = malformed.replace("\"precision\":2", "\"precision\":8");
-    assert!(Document::from_fm(malformed.as_bytes()).is_err());
+    reject_field(&bytes, "/scene/units/precision", json!(8));
     let r = run(
         &mut d,
         "apply",
@@ -300,6 +297,41 @@ fn hide(id: &Value, hidden: bool) -> Value {
 }
 fn file(d: &Document) -> Value {
     serde_json::from_slice(&d.export_fm()).unwrap()
+}
+
+// Native FM checks the original bytes. Re-serializing a Value reorders the
+// scene records, so even an unmodified file would fail to open.
+fn reject_field(bytes: &[u8], path: &str, value: Value) {
+    assert!(Document::from_fm(bytes).is_ok());
+    let raw = std::str::from_utf8(bytes).unwrap();
+    let mut expected: Value = serde_json::from_slice(bytes).unwrap();
+    let (parent, key) = path.rsplit_once('/').unwrap();
+    let object = expected
+        .pointer_mut(parent)
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    let (needle, replacement) = match object.insert(key.into(), value.clone()) {
+        Some(old) => {
+            assert_ne!(old, value, "{path}");
+            (format!(r#""{key}":{old}"#), format!(r#""{key}":{value}"#))
+        }
+        None => {
+            let field = parent.rsplit_once('/').unwrap().1;
+            let start = format!(r#""{field}":{{"#);
+            (start.clone(), format!(r#"{start}"{key}":{value},"#))
+        }
+    };
+    // Watermark panes may repeat the same field. Verify the exact JSON path.
+    for (offset, _) in raw.match_indices(&needle) {
+        let mut bad = raw.to_owned();
+        bad.replace_range(offset..offset + needle.len(), &replacement);
+        if serde_json::from_str::<Value>(&bad).unwrap() == expected {
+            assert!(Document::from_fm(bad.as_bytes()).is_err(), "{path}");
+            return;
+        }
+    }
+    panic!("could not mutate {path}");
 }
 
 // Qt Scene + two Group placements of one Mesh, SavedView::capture and
@@ -489,7 +521,7 @@ fn animation_timing_uses_a_single_revision_and_a_lossless_version() {
     };
     apply(&mut d, op(1.25, 0.5));
     let saved = d.export_fm();
-    let mut data = file(&d);
+    let data = file(&d);
     assert_eq!(data["igz_format"], 19);
     assert_eq!(
         data["scene"]["named_scenes"]["animation"]["transition"],
@@ -497,11 +529,8 @@ fn animation_timing_uses_a_single_revision_and_a_lossless_version() {
     );
     let reopened = Document::from_fm(&saved).unwrap();
     assert_eq!(reopened.export_fm(), saved);
-    data["igz_format"] = json!(18);
-    assert!(Document::from_fm(&serde_json::to_vec(&data).unwrap()).is_err());
-    data["igz_format"] = json!(19);
-    data["scene"]["named_scenes"]["animation"]["pause"] = json!(61);
-    assert!(Document::from_fm(&serde_json::to_vec(&data).unwrap()).is_err());
+    reject_field(&saved, "/igz_format", json!(18));
+    reject_field(&saved, "/scene/named_scenes/animation/pause", json!(61.0));
     for op in [op(61., 0.), op(-0.01, 1.), op(0., 61.)] {
         let bad = run(&mut d, "apply", op, false);
         assert!(!bad.ok && bad.events.is_empty());
@@ -689,29 +718,20 @@ fn watermark_stacks_share_originals_and_restore_scenes_across_panes() {
     assert!(!run(&mut d, "redo", Value::Null, false).ok);
     assert!(run(&mut d, "redo", Value::Null, true).ok);
     assert_eq!(after, d.export_fm());
-    for i in 0..3 {
-        let mut bad = saved.clone();
-        match i {
-            0 => bad["igz_format"] = json!(17),
-            1 => {
-                bad["scene"]["named_scenes"]["watermarks"]["panes"][3]["marks"][0]["opacity"] =
-                    json!(101)
-            }
-            _ => {
-                *bad["scene"]["named_scenes"]["watermarks"]["images"]
-                    .as_object_mut()
-                    .unwrap()
-                    .values_mut()
-                    .next()
-                    .unwrap() = json!("bad")
-            }
-        }
-        assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
-    }
-    let mut bad = saved;
-    bad["scene"]["named_scenes"]["watermarks"]["panes"][1]["marks"][0]["image_key"] =
-        json!("unknown");
-    assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
+    let path = "/scene/named_scenes/watermarks";
+    let key = deck["images"].as_object().unwrap().keys().next().unwrap();
+    reject_field(&bytes, "/igz_format", json!(17));
+    reject_field(
+        &bytes,
+        &format!("{path}/panes/3/marks/0/opacity"),
+        json!(101),
+    );
+    reject_field(&bytes, &format!("{path}/images/{key}"), json!("bad"));
+    reject_field(
+        &bytes,
+        &format!("{path}/panes/1/marks/0/image_key"),
+        json!("unknown"),
+    );
 }
 
 #[test]
@@ -789,13 +809,13 @@ fn modeling_aids_follow_scene_history_and_reject_bad_settings_and_downgrades() {
     let saved = file(&d);
     assert_eq!(saved["igz_format"], 17);
     assert!(saved["scene"]["named_scenes"]["aids"].is_null());
-    let mut bad = saved.clone();
-    bad["igz_format"] = json!(16);
-    assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
-    let mut bad = saved;
-    bad["scene"]["named_scenes"]["views"][1]["aids"]["section_cut_width"] = json!(21);
-    assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
     let normal = d.export_fm();
+    reject_field(&normal, "/igz_format", json!(16));
+    reject_field(
+        &normal,
+        "/scene/named_scenes/views/1/aids/section_cut_width",
+        json!(21.0),
+    );
     let mut d = Document::from_fm(&normal).unwrap();
     apply(&mut d, show(&second));
     assert_eq!(d.export_fm(), captured);
@@ -847,12 +867,12 @@ fn viewport_environment_is_versioned_and_invalid_edits_are_atomic() {
     assert_eq!(d.export_fm(), base);
     assert!(run(&mut d, "redo", Value::Null, false).ok);
     assert_eq!(d.export_fm(), after);
-    let mut bad = saved.clone();
-    bad["igz_format"] = json!(15);
-    assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
-    let mut bad = saved;
-    bad["scene"]["named_scenes"]["views"][0]["style"]["shadow"]["vector"] = json!([0., 0., 1.]);
-    assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
+    reject_field(&after, "/igz_format", json!(15));
+    reject_field(
+        &after,
+        "/scene/named_scenes/views/0/style/shadow/vector",
+        json!([0., 0., 1.]),
+    );
 }
 
 #[test]
@@ -897,20 +917,17 @@ fn style_is_bounded_versioned_and_preserved_by_camera_updates() {
     assert!(run(&mut d, "undo", Value::Null, false).ok);
     assert_eq!(file(&d).pointer(path), Some(stored));
     assert!(run(&mut d, "redo", Value::Null, false).ok);
-    let opened = Document::from_fm(&d.export_fm()).unwrap();
+    let bytes = d.export_fm();
+    let opened = Document::from_fm(&bytes).unwrap();
     assert_eq!(file(&opened), updated);
     for (key, value) in [
         ("xray_opacity", json!(0)),
         ("watermarks", json!([])),
         ("background", json!([0, 0, -0.5])),
     ] {
-        let mut bad = updated.clone();
-        bad.pointer_mut(path).unwrap()[key] = value;
-        assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
+        reject_field(&bytes, &format!("{path}/{key}"), value);
     }
-    let mut old = updated;
-    old["igz_format"] = json!(14);
-    assert!(Document::from_fm(&serde_json::to_vec(&old).unwrap()).is_err());
+    reject_field(&bytes, "/igz_format", json!(14));
 }
 
 #[test]
@@ -933,10 +950,9 @@ fn object_mask_tracks_regroup_and_removal_without_retargeting() {
     let all = scene(json!({"kind":"show","id":clear["results"][0]["id"]}));
     let mask = "/scene/named_scenes/views/0/hidden_objects";
     assert_eq!(file(&d).pointer(mask), Some(&json!([id])));
+    let bytes = d.export_fm();
     for invalid in [json!([id, id]), json!(["stale"])] {
-        let mut bad = file(&d);
-        *bad.pointer_mut(mask).unwrap() = invalid;
-        assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
+        reject_field(&bytes, mask, invalid);
     }
     let group = apply(
         &mut d,
@@ -1221,10 +1237,9 @@ fn camera_only_preserves_redo_and_files_cannot_silently_drop_scene_data() {
     assert_eq!(d.export_fm(), bytes);
     assert!(run(&mut d, "redo", Value::Null, false).ok);
     assert_eq!(d.scenes().views[0].name, "South");
-    let file: Value = serde_json::from_slice(&bytes).unwrap();
     for (p, v) in [
         ("/igz_format", json!(12)),
-        ("/scene/named_scenes/views/0/camera/distance", json!(-1)),
+        ("/scene/named_scenes/views/0/camera/distance", json!(-1.0)),
         (
             "/scene/named_scenes/views/0/hidden_layers",
             json!(["Missing"]),
@@ -1234,12 +1249,7 @@ fn camera_only_preserves_redo_and_files_cannot_silently_drop_scene_data() {
             json!([{"id":1,"active":true,"frame":true}]),
         ),
     ] {
-        let mut bad = file.clone();
-        *bad.pointer_mut(p).unwrap() = v;
-        assert!(
-            Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err(),
-            "{p}"
-        );
+        reject_field(&bytes, p, v);
     }
     let mut legacy: Value = serde_json::from_slice(&Document::default().export_fm()).unwrap();
     legacy["scene"]["saved_views"] = json!([{"name":"North","target":[0,0,0]}]);

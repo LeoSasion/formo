@@ -30,7 +30,7 @@ type DrawingEdges<'py> = (
     Bound<'py, PyArray1<i8>>,
 );
 
-fn spans(offsets: &[i64], len: usize) -> bool {
+pub(crate) fn spans(offsets: &[i64], len: usize) -> bool {
     offsets.first() == Some(&0) && offsets.last() == Some(&(len as i64))
         && offsets.windows(2).all(|pair| pair[0] <= pair[1])
 }

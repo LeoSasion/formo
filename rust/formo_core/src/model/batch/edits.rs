@@ -2,7 +2,7 @@
 //! A set is resolved against the current recipe state before changing any
 //! members. The normal single-placement path owns validation and writes.
 use super::super::analysis;
-use super::super::geometry::{coordinate, translate, Orientation};
+use super::super::geometry::{translate, Orientation};
 use super::{fail, layer_label, name, Batch, Failure, Host, Object, ObjectEdit, Outcome, Result};
 use formo_api::{
     Axis, ClearanceTargets, EditTargets, PreviewTargets, PreviewView, RotationAxis,
@@ -81,15 +81,20 @@ impl<H: Host> Batch<'_, H> {
                 let old = before.translation.ok_or_else(|| {
                     Failure::new("placement", "Select a supported placement to mirror.")
                 })?;
-                if let Some(at) = at {
-                    let dim = axis.index();
-                    let mut delta = [0.; 3];
-                    delta[dim] = 2. * (coordinate(at * scale)? - old[dim]);
-                    after.translation = Some(translate(old, delta)?);
-                }
+                // Rounding the plane first doubles its error at the reflected origin.
+                let exact = if let Some(at) = at {
+                    let mut pivot = old;
+                    pivot[axis.index()] = at * scale;
+                    let reflection = Orientation::default().reflected(*axis);
+                    let (stored, destination) = reflection.pivoted(old, pivot)?;
+                    after.translation = Some(stored);
+                    (stored != destination).then_some(destination)
+                } else {
+                    None
+                };
                 let orientation = Orientation::from(&before).reflected(*axis);
                 orientation.write(&mut after);
-                self.measure(&after)?;
+                self.measure_at(&(&after).into(), exact)?;
             }
             ObjectEdit::RotateZ { degrees, pivot } => {
                 let exact = rotate::<H>(

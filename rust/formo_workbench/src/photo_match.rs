@@ -234,6 +234,14 @@ impl Default for PhotoWorkspace {
 }
 
 impl PhotoWorkspace {
+    fn savable_draft(&self) -> Option<&Draft> {
+        // Keep the old draft visible until a replacement arrives or is cancelled.
+        if self.choosing || self.loading || self.committing {
+            return None;
+        }
+        self.draft.as_ref().filter(|draft| draft.can_save())
+    }
+
     fn request(
         &self,
         ctx: &Context,
@@ -287,7 +295,7 @@ impl Workbench {
 
     fn pick_photo(&mut self, ctx: &Context) {
         let photo = &mut self.photo_match;
-        if photo.choosing || photo.loading || self.busy {
+        if photo.choosing || photo.loading || photo.committing || self.busy {
             return;
         }
         photo.choosing = true;
@@ -589,17 +597,12 @@ impl Workbench {
     }
 
     fn apply_photo_draft(&mut self, ctx: &Context) {
-        let Some(draft) = self
-            .photo_match
-            .draft
-            .as_ref()
-            .filter(|draft| draft.can_save())
-        else {
-            return;
-        };
-        if self.busy || self.photo_match.committing {
+        if self.busy {
             return;
         }
+        let Some(draft) = self.photo_match.savable_draft() else {
+            return;
+        };
         let mut fields = draft.options();
         fields["op"] = json!("photo_save");
         self.photo_match.committing = true;
@@ -765,7 +768,7 @@ impl Workbench {
         } else if self.photo_match.committing || self.photo_match.loading {
             ui.spinner();
         }
-        let can_save = !self.busy && self.photo_match.draft.as_ref().is_some_and(Draft::can_save);
+        let can_save = !self.busy && self.photo_match.savable_draft().is_some();
         egui::TopBottomPanel::bottom("photo-match-footer")
             .exact_height(58.0)
             .show_separator_line(true)
@@ -838,7 +841,11 @@ impl Workbench {
         }
         if draft.drag.is_some() && response.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        } else if response.hover_pos().and_then(|p| find_handle(rect, &draft.state, p)).is_some() {
+        } else if response
+            .hover_pos()
+            .and_then(|p| find_handle(rect, &draft.state, p))
+            .is_some()
+        {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
         if response.drag_started_by(egui::PointerButton::Primary)
@@ -1039,6 +1046,67 @@ fn move_handle(state: &mut Calibration, drag: &mut Drag, point: [f32; 2]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn replacing_a_photo_blocks_saving_the_previous_draft_until_cancelled_or_replaced() {
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, String::new()).unwrap();
+        let wire = |name: &str| PhotoWire {
+            asset: Some(name.into()),
+            view: None,
+            photo: PhotoInfo {
+                name: name.into(),
+                aspect: 1.0,
+                show_model: true,
+                front: false,
+                opacity: 1.0,
+            },
+            state: Calibration {
+                x_lines: [[[0.0; 2]; 2]; 2],
+                y_lines: [[[0.0; 2]; 2]; 2],
+                origin: [0.5, 0.5],
+                scale_point: [0.5, 0.2],
+                scale_length: 3.0,
+                show_model: true,
+                photo_front: false,
+                photo_opacity: 1.0,
+                use_exif_focal: false,
+            },
+            reference: "3 m".into(),
+            exif_focal: None,
+            camera: Some(app.viewport.camera_pose()),
+            error: None,
+        };
+        let (old, new) = (wire("old"), wire("new"));
+        app.open_photo_draft(&ctx, old);
+        let (tx, generation) = (
+            app.photo_match.messages.0.clone(),
+            app.photo_match.generation,
+        );
+        app.photo_match.choosing = true;
+        assert!(app.photo_match.savable_draft().is_none());
+        app.apply_photo_draft(&ctx);
+        assert!(!app.photo_match.committing);
+        tx.send((generation, Reply::Picked(Ok(None)))).unwrap();
+        app.poll_photo_match(&ctx);
+        assert_eq!(
+            app.photo_match.savable_draft().unwrap().options()["asset"],
+            "old"
+        );
+
+        app.photo_match.loading = true;
+        assert!(app.photo_match.savable_draft().is_none());
+        app.apply_photo_draft(&ctx);
+        assert!(!app.photo_match.committing);
+        tx.send((generation, Reply::Open(Ok(new)))).unwrap();
+        app.poll_photo_match(&ctx);
+        assert_eq!(
+            app.photo_match.savable_draft().unwrap().options()["asset"],
+            "new"
+        );
+    }
 
     #[test]
     fn photo_handles_follow_the_letterboxed_image_when_dragged() {

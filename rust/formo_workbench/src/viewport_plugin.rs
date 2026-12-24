@@ -173,15 +173,13 @@ impl Viewport {
             target: None,
         };
         let ray = cursor.ray();
+        // Native outlines use an owner ID rather than a loose-edge ID.
+        // A locked outline must also consume the hit before the face behind it.
         let hit = self
             .geometry
-            .edge_at(cursor, EdgePick::Snap(None))
-            .and_then(|h| h.edge.id.as_deref().map(pick))
-            .or_else(|| {
-                self.geometry
-                    .first_hit(ray)
-                    .and_then(|(_, t)| t.object.as_deref().map(pick))
-            });
+            .pick_target(Some(cursor), Some(ray))
+            .as_deref()
+            .map(pick);
         let point = inference.map(|h| InputPoint {
             world: match h.inference {
                 Some(Inference::LinearCrossing(p)) => p,

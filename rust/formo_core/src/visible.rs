@@ -94,15 +94,15 @@ fn perimeter(r: &[[f64; 2]]) -> f64 {
     }).sum()
 }
 
-/// Twice the signed area of a ring (f64).
-fn area2(r: &[[f64; 2]]) -> f64 {
-    let n = r.len();
-    let mut s = 0.0;
-    for k in 0..n {
-        let m = (k + 1) % n;
-        s += r[k][0] * r[m][1] - r[m][0] * r[k][1];
-    }
-    s
+/// Twice the signed area. Measure relative to the first vertex, as in
+/// model::profile, so survey offsets cannot cancel the area of a small face.
+pub(crate) fn area2(r: &[[f64; 2]]) -> f64 {
+    let Some((&[x, y], rest)) = r.split_first() else { return 0.0 };
+    rest.windows(2).map(|pair| {
+        let [a, b] = pair[0];
+        let [c, d] = pair[1];
+        (a - x) * (d - y) - (c - x) * (b - y)
+    }).sum()
 }
 
 /// The part of `ring` where `dq[0]·x + dq[1]·y + dq[2] > 0` — corner by
@@ -162,7 +162,9 @@ impl Grid {
         // About one face per cell: the median face's size, not finer than
         // a thousandth of the drawing.
         let cell = side.max(whole * 1e-3).max(1e-12);
-        let at = |v: f64, o: f64| ((v - o) / cell).floor() as i64;
+        // Empty faces keep their source slot but have no grid coverage.
+        // Map both infinite bound sentinels to one cell before subtraction.
+        let at = |v: f64, o: f64| if v.is_finite() { ((v - o) / cell).floor() as i64 } else { 0 };
         let c_lo: Vec<[i64; 2]> = (0..n).map(|i| [at(lo[i][0], x0), at(lo[i][1], y0)]).collect();
         let c_hi: Vec<[i64; 2]> = (0..n).map(|i| [at(hi[i][0], x0), at(hi[i][1], y0)]).collect();
         let is_big: Vec<bool> = (0..n)

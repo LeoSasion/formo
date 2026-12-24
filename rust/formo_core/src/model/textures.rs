@@ -123,11 +123,14 @@ impl Sample {
         outer: &[usize],
     ) -> [f64; 8] {
         use sculta_core::math::Vec3 as V;
-        let world = |p: &formo_api::Placement, g| V::from_array(p.frame.apply(g));
+        // Plane normals and texture gradients are covectors. Keep the
+        // gradient magnitudes so a scaled occurrence retains its tile size.
+        let source = self.place.frame.inverse_axes().transposed();
+        let target = place.frame.inverse_axes().transposed();
         let [a, b, c, s, d, e, f, t] = self.uv;
-        let n = world(&self.place, self.normal);
-        let m = world(place, normal);
-        let (u, v) = (world(&self.place, [a, b, c]), world(&self.place, [d, e, f]));
+        let n = V::from_array(source.axis_travel(self.normal).0);
+        let m = V::from_array(target.axis_travel(normal).0);
+        let [u, v] = [[a, b, c], [d, e, f]].map(|g| V::from_array(source.apply(g)));
         let anchor = V::from_array(self.place.transform_point(self.anchor));
         let coplanar = m.dot(n).abs() >= 1. - 1e-9
             && outer.iter().all(|&i| {
@@ -166,6 +169,32 @@ impl Sample {
         let [d, e, f, t] = local(gv, t);
         [a, b, c, s, d, e, f, t]
     }
+}
+
+#[cfg(test)]
+#[test]
+fn sampling_between_scaled_occurrences_preserves_world_uv_and_phase() {
+    use formo_api::{Frame, Placement};
+    let source = Placement {
+        frame: Frame([[2., 0., 0.], [0., 0.5, 0.], [0., 0., 4.]]),
+        origin: [2., 3., 0.],
+    };
+    let target = Placement {
+        frame: Frame([[0., -3., 0.], [1., 0., 0.], [0., 0., 2.]]),
+        origin: [4., 4., 0.],
+    };
+    let z = [0., 0., 1.];
+    let points = [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.]];
+    let sample = Sample::new(
+        source,
+        points[0],
+        z,
+        [1., 0., 0., 0.25, 0., 1., 0., 0.5],
+    );
+    assert_eq!(
+        sample.project(&target, z, &points, &[0, 1, 2]),
+        [0., -1.5, 0., 1.25, 2., 0., 0., 2.5]
+    );
 }
 
 #[cfg(test)]

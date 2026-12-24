@@ -9,7 +9,7 @@ use super::{
 use crate::model::{
     explicit::{boundary, pair},
     fail, profile,
-    topology::edit::{compact, consume_edges, relation},
+    topology::edit::{compact, consume_edges, ensure_reversible, relation},
 };
 use formo_api::{ElementKind, MeshTopology, Relation};
 use std::collections::{HashMap, HashSet};
@@ -96,15 +96,18 @@ fn conflict<T>() -> Result<T> {
 
 // Reorient an existing wall without reapplying the extrusion rule for
 // painting a fresh cap. A single finish may be on either physical side.
-fn reverse_wall(row: &mut formo_api::FaceAttributes) {
+fn reverse_wall(row: &mut formo_api::FaceAttributes, has_owner_paint: bool) -> Result<()> {
+    ensure_reversible(row, has_owner_paint)?;
     if !row.double_sided {
         std::mem::swap(&mut row.material, &mut row.back_material);
     }
+    Ok(())
 }
 
 struct Rows<'a> {
     mesh: &'a mut MeshTopology,
     attrs: &'a mut MeshAttributes,
+    has_owner_paint: bool,
     ids: HashMap<[usize; 2], usize>,
     remove_edges: Vec<usize>,
     splits: Vec<Relation>,
@@ -120,6 +123,7 @@ impl Relevel {
         face: usize,
         cap: &[[f64; 3]],
         joins: &[Attach],
+        has_owner_paint: bool,
     ) -> Result<Vec<Relation>> {
         let old = mesh.faces[face][0].clone();
         let n = old.len();
@@ -134,6 +138,7 @@ impl Relevel {
         let mut rows = Rows {
             mesh,
             attrs,
+            has_owner_paint,
             ids,
             remove_edges: Vec::new(),
             splits: Vec::new(),
@@ -260,7 +265,7 @@ impl Rows<'_> {
                 if let Some(i) = paint(upper) {
                     let mut row = self.attrs.faces[i].clone();
                     if back != (seam.before == Height::Below) {
-                        reverse_wall(&mut row);
+                        reverse_wall(&mut row, self.has_owner_paint)?;
                     }
                     row.face = wall;
                     if paint(wall).map(|k| &self.attrs.faces[k]) != Some(&row) {
@@ -277,7 +282,7 @@ impl Rows<'_> {
         if let Some(upper) = seam.contact.step {
             if seam.before != seam.after {
                 if let Some(i) = paint(upper) {
-                    reverse_wall(&mut self.attrs.faces[i]);
+                    reverse_wall(&mut self.attrs.faces[i], self.has_owner_paint)?;
                 }
             }
             self.mesh.faces[upper][0] = next;

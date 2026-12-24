@@ -348,6 +348,26 @@ fn check_clearance(
     Ok(())
 }
 
+/// Metres of occurrence travel per definition metre on the fillet plane.
+/// Check an orthonormal pair: two equally stretched spokes can still shear.
+pub(in crate::model) fn fillet_scale(
+    frame: formo_api::Frame,
+    corner: Point,
+    ends: [Point; 2],
+) -> Option<f64> {
+    use crate::model::geometry::direction;
+    let [a, b] = ends.map(|p| Vec3::from_array(p) - Vec3::from_array(corner));
+    let u = direction(a.to_array())?;
+    let n = direction(u.cross(b).to_array())?;
+    let v = direction(n.cross(u).to_array())?;
+    let (x, sx) = frame.axis_travel(u.to_array());
+    let (y, sy) = frame.axis_travel(v.to_array());
+    let tolerance = 256. * f64::EPSILON;
+    ((sx - sy).abs() <= tolerance * sx.max(sy)
+        && Vec3::from_array(x).dot(Vec3::from_array(y)).abs() <= tolerance)
+        .then_some((sx + sy) * 0.5)
+}
+
 /// Tangent arc between two original spokes. The distance is measured
 /// along both edges, not along the chord or the angle bisector.
 pub(in crate::model) fn tangent_path(

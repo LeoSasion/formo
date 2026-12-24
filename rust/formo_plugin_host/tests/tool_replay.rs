@@ -134,6 +134,53 @@ fn locked_snapped_and_numeric_input_invokes_the_same_command_once() {
 
 #[test]
 #[ignore = "requires FORMO_WALL_TOOL_WASM"]
+fn invalid_dimensions_never_submit_a_partial_length_or_previous_preview() {
+    let reg = registry();
+    let text = |s: &str| ToolEvent::Text { text: s.into() };
+    let key = |k: &str| ToolEvent::Key {
+        key: k.into(),
+        pressed: true,
+        modifiers: Modifiers::default(),
+    };
+    for (input, backspaces) in [
+        (vec![text("-"), text("250")], 4),
+        (vec![text("1"), text("e"), text("3")], 3),
+        (vec![text("-250")], 4),
+        (vec![text(&"0".repeat(31)), text("1"), text("2")], 1),
+        (vec![ToolEvent::Length { metres: -0.25 }], 1),
+    ] {
+        let mut tool = reg.activate_tool(NAME, ctx(), json!({}), true).unwrap();
+        for event in [
+            pointer(0., 0., PointerPhase::Click),
+            pointer(1., 1., PointerPhase::Move),
+            key("Y"),
+            text("y"),
+        ]
+        .into_iter()
+        .chain(input)
+        .chain([ToolEvent::Confirm, pointer(1., 1., PointerPhase::Click)])
+        {
+            assert!(matches!(
+                tool.event(&ctx(), event, true),
+                Ok(ToolStep::Preview)
+            ));
+        }
+        assert!(tool.feedback().segments.is_empty());
+        for _ in 0..backspaces {
+            tool.event(&ctx(), key("Backspace"), true).unwrap();
+        }
+        tool.event(&ctx(), text("25cm"), true).unwrap();
+        let ToolStep::Submit { arguments, .. } =
+            tool.event(&ctx(), ToolEvent::Confirm, true).unwrap()
+        else {
+            panic!("valid correction must submit")
+        };
+        assert_eq!(arguments["end_mm"], json!([0., 250., 1500.]));
+    }
+}
+
+#[test]
+#[ignore = "requires FORMO_WALL_TOOL_WASM"]
 fn host_can_interrupt_activation_a_callback_and_its_confirmed_plan() {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 

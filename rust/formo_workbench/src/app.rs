@@ -270,8 +270,10 @@ pub struct Workbench {
     document_name: String,
     document_path: Option<PathBuf>,
     pending_open_path: Option<PathBuf>,
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", test))]
     picked_web_model: Option<api::PickedFile>,
+    #[cfg(any(target_arch = "wasm32", test))]
+    pending_download: Option<(u64, PathBuf)>,
     saving_document: Option<DocumentStamp>,
     document_edits: DocumentEdits,
     after_save: Option<DocumentAction>,
@@ -551,8 +553,10 @@ impl Workbench {
             document_name: String::new(),
             document_path: None,
             pending_open_path: None,
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(any(target_arch = "wasm32", test))]
             picked_web_model: None,
+            #[cfg(any(target_arch = "wasm32", test))]
+            pending_download: None,
             saving_document: None,
             document_edits: DocumentEdits::default(),
             after_save: None,
@@ -720,9 +724,7 @@ impl Workbench {
     fn begin(&mut self) {
         self.command_notice = None;
         // A newer operation owns the busy state and any follow-up action.
-        if self.saving_document.take().is_some() {
-            self.after_save = None;
-        }
+        self.interrupt_save();
         self.selected_while_busy = false;
         self.busy = true;
         self.error = None;
@@ -1065,6 +1067,17 @@ impl Workbench {
         }
     }
 
+    fn interrupt_save(&mut self) {
+        if self.saving_document.take().is_some() {
+            self.after_save = None;
+            #[cfg(any(target_arch = "wasm32", test))]
+            {
+                self.pending_download = None;
+                self.picked_web_model = None;
+            }
+        }
+    }
+
     fn save(&mut self, ctx: &Context, mode: api::SaveMode) {
         #[cfg(not(target_arch = "wasm32"))]
         api::use_document_directory(self.document_path.as_deref());
@@ -1295,6 +1308,8 @@ impl Workbench {
                             self.pending_gesture = None;
                             self.pending_open_path = None;
                             self.after_save = None;
+                            #[cfg(any(target_arch = "wasm32", test))]
+                            { self.picked_web_model = None; }
                             #[cfg(not(target_arch = "wasm32"))]
                             self.projects.failed();
                             self.error = Some(error);
@@ -1327,6 +1342,12 @@ impl Workbench {
                 }
                 // A download, file picker or disk write may finish after a
                 // different snapshot has replaced the original document.
+                #[cfg(any(target_arch = "wasm32", test))]
+                Event::DownloadRequested(sequence, name) => {
+                    if self.saving_document.is_some() && self.modeling.accepts(sequence) {
+                        self.pending_download = Some((sequence, name));
+                    }
+                }
                 Event::Downloaded(sequence, ..) | Event::Saved(sequence, ..)
                     if self.saving_document.is_none() || !self.modeling.accepts(sequence) => continue,
                 Event::Downloaded(sequence, result, path) => match result {
@@ -1366,8 +1387,7 @@ impl Workbench {
                     }
                     Err(error) => {
                         self.busy = false;
-                        self.saving_document = None;
-                        self.after_save = None;
+                        self.interrupt_save();
                         self.error = Some(error);
                         #[cfg(not(target_arch = "wasm32"))]
                         self.local_mcp_saved(ctx, false);
@@ -1375,6 +1395,10 @@ impl Workbench {
                 },
                 Event::Saved(_, result, _stamp) => {
                     self.busy = false;
+                    #[cfg(any(target_arch = "wasm32", test))]
+                    if !matches!(result, Ok(Some(_))) {
+                        self.picked_web_model = None;
+                    }
                     #[cfg(not(target_arch = "wasm32"))]
                     let wrote_file = result.as_ref().is_ok_and(|path| path.is_some());
                     let action = self.after_save.take();
@@ -1595,9 +1619,7 @@ impl Workbench {
         if replaced {
             self.last_pull = None;
             // Keep the prewarmed renderer when the first document arrives.
-            if self.saving_document.take().is_some() {
-                self.after_save = None;
-            }
+            self.interrupt_save();
             self.reference_image = Default::default();
             self.solid_text.close();
             self.reset_view_grid(render.filter(|_| self.session.is_some()));
@@ -4288,6 +4310,11 @@ impl eframe::App for Workbench {
             self.bim_delivery_dialog(ctx);
             self.workspace_dialog(ctx);
         }
+        #[cfg(any(target_arch = "wasm32", test))]
+        if self.pending_download.is_some() {
+            self.download_confirmation(ctx);
+            return;
+        }
         if let Some(action) = self.confirm {
             if ctx.input(|input| input.key_pressed(Key::Escape)) {
                 self.cancel_document_confirmation();
@@ -4336,12 +4363,132 @@ impl eframe::App for Workbench {
 }
 
 impl Workbench {
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn download_confirmation(&mut self, ctx: &Context) {
+        if ctx.input(|input| input.key_pressed(Key::Escape)) {
+            self.resolve_download(ctx, false);
+            return;
+        }
+        chrome::modal(ctx, "download_confirmation", |ui| {
+            ui.set_width(chrome::dialog_width(ctx, 410.0));
+            chrome::dialog_title(ui, self.t("Check your download", "确认文件已下载"));
+            if let Some((_, name)) = &self.pending_download {
+                ui.label(name.to_string_lossy().as_ref());
+            }
+            ui.label(self.t(
+                "Check that the file finished downloading before continuing. If it was blocked or cancelled, keep editing.",
+                "请先检查文件是否已下载完成。如果下载被拦截或取消，请继续编辑。",
+            ));
+            chrome::dialog_actions(ui, |ui| {
+                if ui.add(chrome::dialog_primary(self.t("File saved", "确认已保存"))).clicked() {
+                    self.resolve_download(ctx, true);
+                }
+                if ui.add(chrome::dialog_secondary(self.t("Keep editing", "继续编辑"))).clicked() {
+                    self.resolve_download(ctx, false);
+                }
+            });
+        });
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn resolve_download(&mut self, ctx: &Context, confirmed: bool) {
+        if let Some((sequence, name)) = self.pending_download.take() {
+            // Follow the same sequence and edit-stamp checks as a disk save.
+            let result = Ok(confirmed.then_some(name));
+            let _ = self.client.0.send(Event::Saved(sequence, result, None));
+            ctx.request_repaint();
+        }
+    }
+
     fn cancel_document_confirmation(&mut self) {
         self.confirm = None;
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", test))]
         {
             self.picked_web_model = None;
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod web_save_tests {
+    use super::*;
+
+    fn edited(ctx: &Context) -> Workbench {
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, String::new()).unwrap();
+        app.projects = projects::Projects::with_store(Err(std::io::Error::other("no disk")));
+        app.chinese = false;
+        app.mark_document_changed();
+        app
+    }
+
+    #[test]
+    fn cancelled_or_failed_browser_download_keeps_the_dirty_document() {
+        let ctx = Context::default();
+        let mut app = edited(&ctx);
+        for failure in [false, true] {
+            app.after_save = Some(DocumentAction::Open);
+            app.picked_web_model = Some(api::PickedFile {
+                name: "replacement.fm".into(), path: None, bytes: vec![1],
+            });
+            let reply = app.begin_save(&ctx);
+            if failure {
+                reply.browser_download(Err("blocked".into()));
+            } else {
+                reply.browser_download(Ok(Some("original.fm".into())));
+                app.received(&ctx, None);
+                assert!(app.pending_download.is_some() && app.busy && app.dirty);
+                assert!(app.picked_web_model.is_some());
+                app.resolve_download(&ctx, false);
+            }
+            app.received(&ctx, None);
+            assert!(app.dirty && app.document_edits.dirty() && !app.busy);
+            assert!(app.after_save.is_none() && app.picked_web_model.is_none());
+            assert!(app.pending_download.is_none() && app.saving_document.is_none());
+            assert_eq!(app.error.is_some(), failure);
+        }
+    }
+
+    #[test]
+    fn browser_download_confirmation_only_applies_to_the_requested_save_point() {
+        let ctx = Context::default();
+        let mut app = edited(&ctx);
+        let old = app.begin_save(&ctx);
+        let current = app.begin_save(&ctx);
+        app.after_save = Some(DocumentAction::Close);
+        old.browser_download(Ok(Some("old.fm".into())));
+        app.received(&ctx, None);
+        assert!(app.pending_download.is_none() && app.busy && app.dirty);
+        current.browser_download(Ok(Some("current.fm".into())));
+        app.received(&ctx, None);
+        assert!(!app.closing && app.dirty);
+        app.mark_document_changed();
+        app.resolve_download(&ctx, true);
+        app.received(&ctx, None);
+        assert!(app.dirty && !app.closing && !app.busy);
+        assert!(matches!(app.confirm.take(), Some(DocumentAction::Close)));
+        app.after_save = Some(DocumentAction::Close);
+        app.begin_save(&ctx).browser_download(Ok(Some("current.fm".into())));
+        app.received(&ctx, None);
+        assert!(app.dirty && !app.closing && app.busy);
+        // Exercise the English button at the same size as qa/workbench/release.cjs.
+        let pos = egui::pos2(900., 520.);
+        for (frame, press) in [None, None, Some(true), Some(false)].into_iter().enumerate() {
+            let mut events = vec![egui::Event::PointerMoved(pos)];
+            if let Some(pressed) = press {
+                events.push(egui::Event::PointerButton {
+                    pos, pressed, button: egui::PointerButton::Primary, modifiers: Default::default(),
+                });
+            }
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1500., 900.))),
+                events,
+                time: Some(frame as f64 * 0.10),
+                ..Default::default()
+            }, |ctx| app.download_confirmation(ctx));
+        }
+        app.received(&ctx, None);
+        assert!(!app.dirty && app.closing && !app.busy);
     }
 }
 

@@ -4625,8 +4625,13 @@ mod tests {
             let inside = cursor(Vec3::new(0.5, 0.5, 0.));
             assert_eq!(
                 geometry.pick_target(Some(inside), Some(inside.ray())),
-                Some(back)
+                Some(back.clone())
             );
+            let mut viewport = super::super::Viewport::empty_in(1, rect);
+            viewport.geometry = std::sync::Arc::new(geometry);
+            let plugin_hit = |cursor| viewport.tool_pointer(cursor, None).hit.map(|p| p.key);
+            assert_eq!(plugin_hit(edge), outline);
+            assert_eq!(plugin_hit(inside), Some(back));
         }
     }
 

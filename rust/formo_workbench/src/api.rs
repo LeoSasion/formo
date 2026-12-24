@@ -331,6 +331,8 @@ pub(crate) enum Event {
     Snapshot(u64, Result<ModelReply, String>, Update),
     Picked(Result<Option<PickedFile>, String>),
     Downloaded(u64, Result<Vec<u8>, String>, Option<PathBuf>),
+    #[cfg(any(target_arch = "wasm32", test))]
+    DownloadRequested(u64, PathBuf),
     Saved(u64, Result<Option<PathBuf>, String>, Option<FileStamp>),
     #[cfg(not(target_arch = "wasm32"))]
     SaveBackupWarning(u64, String),
@@ -1082,13 +1084,16 @@ fn save_desktop_artifact(
         };
         let result = path
             .map(|path| {
-                if matches!(extension, "pat" | "lin") && path.extension().is_some_and(|ext| !ext.eq_ignore_ascii_case(extension)) {
+                // Native file filters are suggestions. An export must not
+                // replace a project, its backup or a recovery archive.
+                let export = extension != DOCUMENT_EXTENSION;
+                if export && path.extension().is_some_and(|ext| !ext.eq_ignore_ascii_case(extension)) {
                     return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
                         format!("Choose a file with the .{extension} extension.")));
                 }
                 // A path from the current document is already the exact target,
                 // including when the user opened a file with no extension.
-                let result = write_artifact(path, from_dialog.then_some(extension), &bytes,
+                let result = write_artifact(path, (from_dialog || export).then_some(extension), &bytes,
                                             &open_paths, previous_backup, source.as_ref());
                 if from_dialog && let Ok((path, _)) = &result {
                     remember_directory(path);
@@ -1240,12 +1245,25 @@ fn stage_model(
     Ok(temp)
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
+impl SaveReply {
+    pub(crate) fn browser_download(self, result: Result<Option<PathBuf>, String>) {
+        // An anchor click cannot tell us whether the browser completed,
+        // cancelled or blocked the download. Only a user can confirm it.
+        let event = match result {
+            Ok(Some(name)) => Event::DownloadRequested(self.sequence, name),
+            other => Event::Saved(self.sequence, other, None),
+        };
+        deliver(&self.tx, &self.ctx, event);
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn save_file(
     name: String,
     _path: Option<PathBuf>,
     bytes: Vec<u8>,
-    SaveReply { sequence, tx, ctx }: SaveReply,
+    reply: SaveReply,
 ) {
     save_artifact(
         name,
@@ -1253,7 +1271,7 @@ pub(crate) fn save_file(
         "FORMO model",
         DOCUMENT_EXTENSION,
         bytes,
-        move |result| deliver(&tx, &ctx, Event::Saved(sequence, result, None)),
+        move |result| reply.browser_download(result),
     );
 }
 
@@ -1443,6 +1461,32 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn desktop_exports_check_the_final_extension_before_replacement() {
+        let folder = tempfile::tempdir().unwrap();
+        let export = |path: PathBuf| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            save_artifact(
+                "profile.csv".into(), Some(path), "CSV", "csv", b"export".to_vec(),
+                move |result| tx.send(result).unwrap(),
+            );
+            rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()
+        };
+        for name in ["project.fm", "project.fm.bak", "recovery.IGZ"] {
+            let path = folder.path().join(name);
+            std::fs::write(&path, b"original").unwrap();
+            assert!(export(path.clone()).is_err());
+            assert_eq!(std::fs::read(path).unwrap(), b"original");
+        }
+        let upper = folder.path().join("profile.CSV");
+        assert_eq!(export(upper.clone()).unwrap(), Some(upper));
+        let bare = folder.path().join("report");
+        let inferred = bare.with_extension("csv");
+        assert_eq!(export(bare.clone()).unwrap(), Some(inferred.clone()));
+        assert!(export(bare).is_err());
+        assert_eq!(std::fs::read(inferred).unwrap(), b"export");
+    }
 
     #[test]
     fn pat_output_protects_project_paths_and_rejects_wrong_extensions() {

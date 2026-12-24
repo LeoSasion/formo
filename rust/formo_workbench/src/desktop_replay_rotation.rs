@@ -651,6 +651,21 @@ impl Replay {
         }
         let name = self.rotation.file.unwrap_or(NAME);
         let path = self.path.with_file_name(name);
+        // Check the newly opened tab before any input can change its history.
+        if step > 0
+            && matches!(
+                PLAN[step - 1],
+                Open | OpenSlope | OpenPlane | OpenBoundary | OpenScale
+            )
+        {
+            check(
+                self.app.document_path.as_ref() == Some(&path)
+                    && !self.app.can_undo
+                    && !self.app.can_redo
+                    && !self.app.dirty,
+                "rotation file opened with stale tab or history",
+            )?;
+        }
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         if self.rotation.button == 0 {
             eprintln!(

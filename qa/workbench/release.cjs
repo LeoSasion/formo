@@ -5,6 +5,7 @@ const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { launchGraphicsBrowser } = require("./graphics-browser.cjs");
+const { requireHardwareAdapter } = require("./graphics-adapter.cjs");
 const { PNG } = require("pngjs");
 
 const [url, output] = process.argv.slice(2);
@@ -115,15 +116,15 @@ async function exercise(backend) {
                 // Inspect the device bound to this canvas, not a second adapter request.
                 const info = ctx?.getConfiguration?.()?.device?.adapterInfo;
                 return { context, adapter: info && {
-                    vendor: info.vendor, architecture: info.architecture, fallback: info.isFallbackAdapter,
+                    vendor: info.vendor, architecture: info.architecture, device: info.device,
+                    description: info.description, fallback: info.isFallbackAdapter,
                 }};
             }
             const ext = ctx?.getExtension("WEBGL_debug_renderer_info");
             return { context, adapter: ext && { renderer: ctx.getParameter(ext.UNMASKED_RENDERER_WEBGL) } };
         }, backend);
         assert.equal(context, backend === "webgpu" ? "GPUCanvasContext" : "WebGL2RenderingContext");
-        assert.notEqual(adapter?.fallback, true, "WebGPU selected a fallback adapter");
-        assert.doesNotMatch(adapter?.renderer || "", /SwiftShader/i, "WebGL 2 selected SwiftShader");
+        requireHardwareAdapter(backend, adapter);
         const report = { backend, context, adapter, attempts, browser: browser.version(), input: hash(fs.readFileSync(model)), steps: [] };
         const key = k => page.keyboard.press(k);
         const click = (x, y) => page.mouse.click(x, y, { delay: 100 });
@@ -191,7 +192,18 @@ async function exercise(backend) {
         assert(rgb.size > 256, "expected a textured model");
         report.png.colors = rgb.size;
         await page.waitForTimeout(500);
+        // A browser download event alone cannot advance the save point.
+        const [unconfirmed] = await Promise.all([page.waitForEvent("download"), key("Control+s")]);
+        assert.equal(await unconfirmed.failure(), null);
+        await page.waitForTimeout(500);
+        assert.equal(await canvas.getAttribute("data-dirty"), "true");
+        await key("Escape");
+        await page.waitForTimeout(500);
+        assert.equal(await canvas.getAttribute("data-dirty"), "true");
         const fm = await download("fm", () => key("Control+s"));
+        await page.waitForTimeout(500);
+        assert.equal(await canvas.getAttribute("data-dirty"), "true");
+        await click(900, 520); // File saved, after checking the downloaded bytes.
         await page.locator('#formo[data-dirty="false"]').waitFor();
         const reopened = await step("reopen", () => open(fm), 8, false, false);
         assert.notEqual(reopened.document_id, redone.document_id);

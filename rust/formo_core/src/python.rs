@@ -2781,6 +2781,20 @@ fn visible_parts<'py>(
     let nr = near.as_array();
     let op = opaque.as_slice()?;
     let n = fo.len().saturating_sub(1);
+    if c.ncols() != 2 || nr.dim() != (n, 3) || op.len() != n
+        || !hlr_mesh::spans(ro, c.nrows()) || !hlr_mesh::spans(fo, ro.len() - 1)
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "expected complete visible face coordinates, offsets, planes and opacity flags",
+        ));
+    }
+    if !grid.is_finite() || grid <= 0. || !min_area.is_finite() || min_area < 0.
+        || !c.iter().chain(nr.iter()).all(|x| x.is_finite())
+    {
+        return Err(pyo3::exceptions::PyValueError::new_err(
+            "expected finite projection data, positive grid and nonnegative minimum area",
+        ));
+    }
     let mut faces: Vec<visible::Face> = Vec::with_capacity(n);
     for i in 0..n {
         let mut rings = Vec::new();
@@ -2903,6 +2917,20 @@ fn faces_view<'py>(
     let xi = xf_index.as_slice()?;
     let xf = xforms.as_array();
     let n = fo.len().saturating_sub(1);
+    if c.ncols() != 3 || !hlr_mesh::spans(ro, c.nrows()) || !hlr_mesh::spans(fo, ro.len() - 1)
+        || xf.ncols() != 16 || xi.len() != n
+        || xi.iter().any(|&i| i < -1 || i >= xf.nrows() as i64)
+    {
+        return Err(PyValueError::new_err("expected complete face rings and valid placements"));
+    }
+    if section.as_ref().is_some_and(|s| s.len() != 4)
+        || !cam.iter().chain(section.iter().flatten()).chain(c.iter()).chain(xf.iter())
+            .all(|x| x.is_finite())
+    {
+        return Err(PyValueError::new_err(
+            "expected finite face and camera data and a four-number section plane",
+        ));
+    }
     let mut faces: Vec<facesview::FaceIn> = Vec::with_capacity(n);
     for i in 0..n {
         let mut rings = Vec::new();

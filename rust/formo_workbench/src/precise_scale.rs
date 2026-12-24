@@ -53,6 +53,43 @@ impl PreciseScale {
         }
         values.into_iter().all(valid_factor).then_some(values)
     }
+
+    fn submission(&mut self, reset: bool, native: bool) -> Option<[f64; 3]> {
+        let target = if reset { Some([1.0; 3]) } else { self.typed() };
+        self.invalid = target.is_none();
+        let factors = target?;
+        self.factors = factors.map(format_factor);
+        // typed() retains untouched axes at full precision. Even a small
+        // relative change can be a significant distance on a long model.
+        let changed = if native {
+            factors != self.current
+        } else {
+            factors
+                .iter()
+                .zip(self.current)
+                .any(|(target, current)| (*target / current - 1.0).abs() >= 1e-6)
+        };
+        changed.then_some(factors)
+    }
+}
+
+#[test]
+fn native_precise_scale_submits_small_edits_without_rounding_untouched_axes() {
+    let object = serde_json::from_value(json!({
+        "id":"a", "name":"Wall", "kind":"group", "layer":"Default",
+        "hidden":false, "locked":false, "editable":true,
+        "scale":[1., 1.234567891, 1.]
+    }))
+    .unwrap();
+    let mut state = PreciseScale::new(&object);
+    assert_eq!(state.submission(false, true), None);
+    state.factors[0] = "1.000001".into();
+    assert_eq!(
+        state.submission(false, true),
+        Some([1.000001, 1.234567891, 1.])
+    );
+    state.refresh([1.0000001, 1., 1.]);
+    assert_eq!(state.submission(true, true), Some([1.; 3]));
 }
 
 fn parse_factor(text: &str) -> Option<f64> {
@@ -329,27 +366,21 @@ impl Workbench {
                         }
                     });
             });
-        if !self.busy && (submit || reset) && !close && state.picking.is_none() {
-            let target = if reset { Some([1.0; 3]) } else { state.typed() };
-            state.invalid = target.is_none();
-            if let Some(factors) = target {
-                state.factors = factors.map(format_factor);
-                if factors
-                    .iter()
-                    .zip(state.current)
-                    .any(|(target, current)| (*target / current - 1.0).abs() >= 1e-6)
-                {
-                    if native {
-                        self.apply_absolute_scale(ui.ctx(), &state, factors);
-                    } else {
-                        self.edit_gesture(
-                            ui.ctx(),
-                            json!({"op":"scale_exact", "id":state.target, "factor":factors,
-                                   "pivot":state.pivot.map(|(_, point)| point)}),
-                            super::Gesture::Idle,
-                        );
-                    }
-                }
+        if !self.busy
+            && (submit || reset)
+            && !close
+            && state.picking.is_none()
+            && let Some(factors) = state.submission(reset, native)
+        {
+            if native {
+                self.apply_absolute_scale(ui.ctx(), &state, factors);
+            } else {
+                self.edit_gesture(
+                    ui.ctx(),
+                    json!({"op":"scale_exact", "id":state.target, "factor":factors,
+                           "pivot":state.pivot.map(|(_, point)| point)}),
+                    super::Gesture::Idle,
+                );
             }
         }
         if !close {
@@ -377,7 +408,9 @@ impl Workbench {
         let mut state = self.precise_scale.take().unwrap();
         assert!(state.picking.is_none());
         state.factors = values.map(String::from);
-        self.apply_absolute_scale(ctx, &state, state.typed().unwrap());
+        if let Some(factors) = state.submission(false, true) {
+            self.apply_absolute_scale(ctx, &state, factors);
+        }
         self.precise_scale = Some(state);
     }
 

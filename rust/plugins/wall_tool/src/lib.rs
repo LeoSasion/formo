@@ -324,19 +324,34 @@ impl Tool for DrawWall {
                 }
                 _ => {}
             },
+            // The desktop also sends text for the X/Y key events above.
             ToolEvent::Text { text }
-                if s.start.is_some()
-                    && s.text.len() + text.len() <= 32
-                    && text
-                        .chars()
-                        .all(|c| c.is_ascii_digit() || ".cm ".contains(c)) =>
-            {
+                if !s.width_handle && matches!(text.as_str(), "x" | "X" | "y" | "Y") => {}
+            ToolEvent::Text { text } if s.start.is_some() && !text.is_empty() => {
                 s.length_mm = None;
-                s.text.push_str(&text);
+                // Never drop a sign or truncate a dimension into a different
+                // valid number. Keep invalid input editable with Backspace.
+                if s.text.len() + text.len() > 32 {
+                    s.text = "?".into();
+                } else {
+                    s.text.extend(text.chars().map(|c| {
+                        if c.is_ascii_digit() || ".cm ".contains(c) {
+                            c
+                        } else {
+                            '?'
+                        }
+                    }));
+                }
             }
-            ToolEvent::Length { metres } if metres.is_finite() && metres > 0. => {
-                s.text.clear();
-                s.length_mm = Some(metres * 1000.);
+            ToolEvent::Length { metres } => {
+                let mm = metres * 1000.;
+                if mm > 0. && mm <= 1e12 {
+                    s.text.clear();
+                    s.length_mm = Some(mm);
+                } else {
+                    s.text = "?".into();
+                    s.length_mm = None;
+                }
             }
             ToolEvent::Confirm => finish = true,
             _ => {}

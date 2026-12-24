@@ -4610,8 +4610,8 @@ impl Viewport {
             })),
             boundary_pick,
             #[cfg(not(target_arch="wasm32"))]
-            terrain_edge:projection.filter(|_|clicked&&matches!(tool,ViewportTool::TerrainHeight))
-                .and_then(|c|self.geometry.erase_edge(c,EraseMode::Erase)),
+            terrain_edge: projection.filter(|_| clicked && matches!(tool, ViewportTool::TerrainHeight))
+                .and_then(|cursor| self.geometry.terrain_height_edge(cursor, construction?)),
             transform_released: !blocked && transform_released || scale_release,
             box_hits,
             box_guides,
@@ -6796,7 +6796,7 @@ impl Geometry {
             hit.object = match hit.inference {
                 Some(Inference::GuidePoint) => self.guide_at(cursor, None, false)?.guide.id.as_deref(),
                 Some(Inference::Edge | Inference::Endpoint | Inference::Midpoint) =>
-                    self.edge_at(cursor, EdgePick::Construction(None,options))?.edge.id.as_deref(),
+                    hit.source.edge?.id.as_deref(),
                 _ => return None,
             };
             return Some(hit);
@@ -6999,7 +6999,7 @@ impl Geometry {
                         && self.visible_at(cursor, point, pixel)
                 })
         };
-        let origin = self.display_frame().map_or(Vec3::ZERO, |axes| Vec3::from_array(axes[0]));
+        let origin = self.drawing_origin();
         // A foreground wire has no surface for the depth test above.
         // Don't grab the origin behind the edge that Tape is pulling from.
         if options.origin
@@ -7277,6 +7277,31 @@ impl Geometry {
         self.collect_edge_hits(cursor, mode, None)
     }
 
+    fn edge_snap_points(
+        &self,
+        edge: &Edge,
+        endpoints: bool,
+        midpoint: bool,
+    ) -> [Option<(Vec3, Inference)>; 3] {
+        // Clipping cannot create model vertices or move the midpoint.
+        let [a, b] = edge.points.map(Vec3::from_array);
+        let caps = edge.caps.unwrap_or([true; 2]);
+        let mid = if !midpoint {
+            None
+        } else if caps == [true; 2] {
+            Some(a.midpoint(b))
+        } else {
+            let [start, end] = self.pick_edge(edge);
+            let center = start.midpoint(end).as_vec3();
+            ((center - a).dot(center - b) <= 0.).then_some(center)
+        };
+        [
+            (endpoints && caps[0]).then_some((a, Inference::Endpoint)),
+            (endpoints && caps[1]).then_some((b, Inference::Endpoint)),
+            mid.map(|p| (p, Inference::Midpoint)),
+        ]
+    }
+
     fn collect_edge_hits<'a>(
         &'a self,
         cursor: CursorProjection,
@@ -7311,20 +7336,8 @@ impl Geometry {
             }
             let points = edge.points.map(Vec3::from_array);
             if endpoints || midpoint {
-                // Clipped ends are not model vertices. Only the midpoint of
-                // the original edge can bind a true midpoint inference.
-                let caps = edge.caps.unwrap_or([true; 2]);
-                let a = (endpoints && caps[0]).then_some((points[0], Inference::Endpoint));
-                let b = (endpoints && caps[1]).then_some((points[1], Inference::Endpoint));
-                let center = if caps == [true; 2] {
-                    points[0].midpoint(points[1])
-                } else {
-                    let [start, end] = self.pick_edge(edge);
-                    start.midpoint(end).as_vec3()
-                };
-                let mid = (midpoint && (center - points[0]).dot(center - points[1]) <= 0.)
-                    .then_some((center, Inference::Midpoint));
-                for (point, inference) in [a, b, mid].into_iter().flatten() {
+                let snaps = self.edge_snap_points(edge, endpoints, midpoint);
+                for (point, inference) in snaps.into_iter().flatten() {
                     if plane_matches(point, plane)
                         && let Some(pixel) = cursor.frame.screen(cursor.rect, point)
                     {
@@ -7453,6 +7466,22 @@ impl Geometry {
             EdgePick::LocalEdge
         };
         let edge = self.visible_local_edge(cursor, mode)?;
+        Some((edge.object.clone()?, usize::from(edge.source_edge?)))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn terrain_height_edge(
+        &self,
+        cursor: CursorProjection,
+        hit: ConstructionHit<'_>,
+    ) -> Option<(String, usize)> {
+        // Endpoint and midpoint snaps can outrank a closer contour. Keep the
+        // local editability and corner checks, but never retarget the snap.
+        let snapped = hit.source.edge?;
+        let edge = self.visible_local_edge(cursor, EdgePick::LocalEdge)?;
+        if edge.object != snapped.object || edge.source_edge != snapped.source_edge {
+            return None;
+        }
         Some((edge.object.clone()?, usize::from(edge.source_edge?)))
     }
 
@@ -8486,6 +8515,10 @@ fn object_index(ids: &mut HashMap<String, f32>, id: Option<&str>) -> f32 {
 }
 
 impl Geometry {
+    fn drawing_origin(&self) -> Vec3 {
+        self.drawing_frame.map_or(Vec3::ZERO, |axes| glam::DVec3::from(axes[0]).as_vec3())
+    }
+
     fn display_frame(&self) -> Option<[[f32; 3]; 4]> {
         self.drawing_frame.map(|frame| frame.map(|p| p.map(|v| v as f32)))
     }
@@ -9886,6 +9919,39 @@ mod tests {
         let (at, pixel) = cursor.nearest_on_segment(points).unwrap();
         assert!(frame.screen(rect, at).unwrap().distance(pixel) < 0.001);
         assert!(at.distance(points[0].midpoint(points[1])) > 0.01);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn terrain_height_never_retargets_a_snap_to_the_nearer_contour() {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 500.));
+        let mut camera = Camera::default();
+        camera.look_at(CubeFace::Top);
+        let frame = camera.frame(rect, Bounds::default());
+        let pixel = |x, y| rect.center() + Vec2::new(x, y);
+        let point = |x, y| frame.ray(rect, pixel(x, y)).ground().unwrap();
+        let edge = |index, a, b| Edge {
+            points: [a, b],
+            object: Some("contours".into()),
+            source_edge: Some(index),
+            ..Default::default()
+        };
+        let geometry = Geometry::new(RenderScene {
+            edges: vec![
+                edge(0, point(35., 33.), point(105., 33.)),
+                edge(1, point(-60., 30.), point(110., 30.)),
+            ],
+            editable_sources: HashMap::from([("contours".into(), 0)]),
+            ..Default::default()
+        });
+        let cursor = CursorProjection { frame, rect, pointer: pixel(35., 30.) };
+        let hit = geometry.construction(cursor, ViewportTool::TerrainHeight).unwrap();
+        assert_eq!(hit.source.edge.unwrap().source_edge, Some(0));
+        assert_eq!(geometry.erase_edge(cursor, EraseMode::Erase), Some(("contours".into(), 1)));
+        assert_eq!(geometry.terrain_height_edge(cursor, hit), None);
+        let cursor = CursorProjection { pointer: pixel(35., 33.), ..cursor };
+        let hit = geometry.construction(cursor, ViewportTool::TerrainHeight).unwrap();
+        assert_eq!(geometry.terrain_height_edge(cursor, hit), Some(("contours".into(), 0)));
     }
 
     #[test]

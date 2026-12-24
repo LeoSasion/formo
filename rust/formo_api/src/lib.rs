@@ -830,7 +830,8 @@ pub enum Step {
         anchor: [f64; 3],
     },
     /// Set absolute scale in the local axes. Use either a world-space pivot
-    /// in request units or local bounds fractions (default center).
+    /// in request units or local bounds fractions. By default fix the
+    /// drawing origin for a leaf component and the bounds center otherwise.
     ScaleExact {
         target: Target,
         factors: [f64; 3],

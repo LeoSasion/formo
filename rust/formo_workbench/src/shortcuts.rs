@@ -237,12 +237,18 @@ fn export(bindings: &Bindings) -> Result<Vec<u8>, String> {
             )
         })
         .collect();
-    serde_json::to_vec_pretty(&ShortcutFile {
+    let bytes = serde_json::to_vec_pretty(&ShortcutFile {
         format: FORMAT.into(),
         version: 1,
         shortcuts,
     })
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    // A compact partial import can expand when merged with defaults and
+    // formatted. Do not overwrite settings with a file we cannot reload.
+    if bytes.len() > MAX_BYTES {
+        return Err("The keyboard shortcuts file is too large.".into());
+    }
+    Ok(bytes)
 }
 
 fn import(
@@ -906,6 +912,19 @@ mod tests {
             )
             .is_some()
         );
+    }
+
+    #[test]
+    fn compact_import_cannot_produce_unreadable_saved_shortcuts() {
+        let compact = serde_json::to_vec(&serde_json::json!({
+            "format": FORMAT,
+            "version": 1,
+            "shortcuts": {"MakeGroup": vec!["G"; 10_000]},
+        }))
+        .unwrap();
+        assert!(compact.len() < MAX_BYTES);
+        let (next, _) = import(&factory_bindings(), &compact, OperatingSystem::Windows).unwrap();
+        assert!(export(&next).is_err());
     }
 
     #[test]

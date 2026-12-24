@@ -335,6 +335,39 @@ mod recovery_tests {
     }
 
     #[test]
+    fn failed_retirement_keeps_the_live_key_until_project_close() {
+        for key in ["active", "recovered"] {
+            let temp = tempfile::tempdir().unwrap();
+            let mut owner = ProjectStore::open_at(temp.path().into()).unwrap();
+            let other = ProjectStore::open_at(temp.path().into()).unwrap();
+            owner.backup(key, "active.fm", None, b"first").unwrap();
+            // A file in place of the archive directory prevents retirement.
+            std::fs::write(temp.path().join("retired"), b"occupied").unwrap();
+            let ctx = Context::default();
+            let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+            app.projects = Projects::with_store(Ok(owner));
+            app.session = Some("active".into());
+            app.projects.recovery_key = (key != "active").then(|| key.to_owned());
+            app.set_dirty(false);
+            app.project_saved();
+            assert!(app.error.is_some());
+            assert!(other.recoveries().unwrap().is_empty());
+            app.set_dirty(true);
+            let live = app.projects.recovery_key.as_deref().unwrap_or("active");
+            assert_eq!(live, key);
+            app.projects.store.as_mut().unwrap()
+                .backup(live, "active.fm", None, b"next edit").unwrap();
+            assert!(other.recoveries().unwrap().is_empty());
+            app.discard_active_project();
+            assert!(app.projects.recovery_key.is_none());
+            let copies = other.recoveries().unwrap();
+            assert_eq!(copies.len(), 1);
+            assert_eq!(std::fs::read(&copies[0].path).unwrap(), b"next edit");
+        }
+    }
+
+    #[test]
     fn recovery_interval_runs_from_the_first_change_and_rearms_on_preference_change() {
         let mut projects = Projects::default();
         let mut preferences = SavePreferences { recovery_minutes: 2, ..SavePreferences::default() };
@@ -595,6 +628,7 @@ impl Workbench {
         if let Ok(store) = &mut self.projects.store
             && let Err(error) = store.retire(&key)
         {
+            self.projects.recovery_key = Some(key);
             self.error = Some(error.to_string());
         }
         self.projects.backup_at = None;
@@ -609,6 +643,11 @@ impl Workbench {
 
     pub(super) fn discard_active_project(&mut self) {
         self.retire_recovery();
+        if let Some(key) = self.projects.recovery_key.take()
+            && let Ok(store) = &mut self.projects.store
+        {
+            store.release(&key);
+        }
         self.set_dirty(false);
     }
 

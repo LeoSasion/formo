@@ -468,9 +468,10 @@ pub(super) fn apply(
     keep_base: bool,
     attrs: &mut MeshAttributes,
     retained: &mut super::opening::Retained,
+    has_owner_paint: bool,
 ) -> Result<Vec<formo_api::Relation>> {
     if let Some(shift) = plan.relevel {
-        let changes = shift.apply(mesh, attrs, face, &plan.cap, &plan.joins)?;
+        let changes = shift.apply(mesh, attrs, face, &plan.cap, &plan.joins, has_owner_paint)?;
         retained.remap(&changes)?;
         return Ok(changes);
     }

@@ -27,7 +27,11 @@ impl Planes {
             return fail("profile_planes", BAD_PLANES);
         }
         for v in &mut new {
-            *v = coordinate(*v * scale)?;
+            let requested = *v * scale;
+            *v = coordinate(requested)?;
+            if (*v - requested).abs() >= super::DISPLAY_TOLERANCE_M {
+                return fail("precision", "A resized profile plane would lose precision.");
+            }
         }
         if new.windows(2).any(|pair| pair[0] >= pair[1]) {
             return fail("profile_planes", BAD_PLANES);

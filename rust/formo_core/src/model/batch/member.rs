@@ -20,6 +20,24 @@ enum MemberUse {
 // reserved by valid_id and is never serialized as an object identifier.
 const PRIVATE: &str = "preview:private-leaf:";
 
+// Charge the full UUID length without aliasing decimal indices 1, 10, 100, ...
+fn preview_member_id(id: &str) -> String {
+    format!("{id:_<32}")
+}
+
+#[test]
+fn preview_member_ids_remain_distinct_at_uuid_length() {
+    for prefix in ["preview:", "preview:child:"] {
+        let mut ids = std::collections::HashSet::new();
+        for i in 0..255 {
+            let id = preview_member_id(&format!("{prefix}{i}"));
+            assert_eq!(id.len(), 32);
+            assert!(id.starts_with(prefix));
+            assert!(ids.insert(id));
+        }
+    }
+}
+
 impl Batch<'_, crate::model::Document> {
     pub(in crate::model) fn capture_component_row(
         &mut self,
@@ -608,7 +626,7 @@ impl<'a, H: Host> Batch<'a, H> {
             }
             Self::verify_placement(row, desired, stored, target)?;
             if self.dry_run {
-                row.object.id = format!("{:0<32}", row.object.id);
+                row.object.id = preview_member_id(&row.object.id);
             }
         }
         let original = self.raw_object(root)?;
@@ -683,7 +701,7 @@ impl<'a, H: Host> Batch<'a, H> {
         self.writable_layer(self.active_layer())?;
         let mut id = self.child_id()?;
         if self.dry_run {
-            id = format!("{id:0<32}");
+            id = preview_member_id(&id);
         }
         let mut wrapper = self.placement_record(id, Some(name), [0.; 3], "", None)?;
         wrapper.child_count = selections.len();
@@ -736,7 +754,7 @@ impl<'a, H: Host> Batch<'a, H> {
             };
             object.id = self.child_id()?;
             if self.dry_run {
-                object.id = format!("{:0<32}", object.id);
+                object.id = preview_member_id(&object.id);
             }
             if H::CURVE_BINDINGS && !slots.is_empty() {
                 self.patch

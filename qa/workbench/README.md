@@ -43,17 +43,22 @@ On Windows, the runner checks Chromium's GPU status before it opens a document.
 If the GPU process started with SwiftShader and WebGPU is unavailable in
 software, it closes that browser and starts a fresh one, up to five attempts
 in total. Each backend's report records the renderer and driver on every
-attempt. The report also records the active canvas adapter when the browser
-exposes it. A fallback WebGPU adapter, a SwiftShader WebGL 2 renderer or a
-canvas using the wrong backend fails the check. Inspect `data-renderer`
+attempt. The check requires identifiable adapter metadata from the active
+canvas, an explicit non-fallback status on WebGPU and no software renderer.
+Run `node --test qa/workbench/graphics-adapter.test.cjs` to check those rules
+without launching a browser. The save test dismisses the first confirmation
+and checks that edits stay dirty. It then verifies the second download before
+clicking **File saved** and reopening the file. Inspect `data-renderer`
 and `data-renderer-fallback` on
 `#formo` to see the active renderer and any startup error. For persistent
 software rendering, inspect `edge://gpu` for D3D11 initialization failures.
 
 The script uses the English 1500 × 900 layout at 1× scale. If controls move,
-check the first Outliner row and Export PNG coordinates. For a manual check,
+check the first Outliner row, Export PNG and File saved coordinates. For a manual check,
 open `examples/banca-pergola-yanque.igz`, delete Group 1, undo, redo, export
-the current view at 1920 × 1080, then download and open the resulting `.fm`.
+the current view at 1920 × 1080, then download the resulting `.fm`.
+Dismiss the confirmation with Escape and verify that the document still
+has unsaved edits. Save again, verify the file, confirm and reopen it.
 Expect 9 → 8 → 9 → 8 → 8 objects and empty history on reopen. Compare
 viewport pixels within each backend and geometry across both. The geometry
 comparison excludes the saved camera and regenerated picking IDs for loose

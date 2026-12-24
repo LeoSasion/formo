@@ -107,12 +107,7 @@ fn clip_to_section(pts: &[[f64; 3]], sp: &Section) -> Ring3 {
             out.push(pts[i]);
         }
         if (d[i] <= 1e-9) != (d[j] <= 1e-9) {
-            let t = d[i] / (d[i] - d[j]);
-            out.push([
-                pts[i][0] + (pts[j][0] - pts[i][0]) * t,
-                pts[i][1] + (pts[j][1] - pts[i][1]) * t,
-                pts[i][2] + (pts[j][2] - pts[i][2]) * t,
-            ]);
+            out.push(crate::section_clip::boundary(pts[i], pts[j], d[i], d[j]));
         }
     }
     out
@@ -206,17 +201,6 @@ impl Camera {
             }
         }
     }
-}
-
-/// Twice the signed area of a drawn ring, halved: `_area`.
-fn area(r: &[[f64; 2]]) -> f64 {
-    let n = r.len();
-    let mut s = 0.0;
-    for k in 0..n {
-        let m = (k + 1) % n;
-        s += r[k][0] * r[m][1] - r[m][0] * r[k][1];
-    }
-    0.5 * s
 }
 
 /// `(a, b, c)` with `a·x + b·y + c ≈ q` through every drawn corner, least
@@ -340,7 +324,7 @@ fn one(f: &FaceIn, xforms: &[[[f64; 4]; 4]], cam: &Camera, section: Option<&Sect
     let nothing = |world: Vec<Ring3>| {
         Some(FaceOut { world, drawn: Vec::new(), depths: Vec::new(), normal, back, near: [f64::NAN; 3], depth: f64::NAN })
     };
-    if drawn.is_empty() || area(&drawn[0]).abs() < 1e-12 {
+    if drawn.is_empty() || crate::visible::area2(&drawn[0]).abs() < 2e-12 {
         return nothing(world);
     }
     let near = match nearness(&drawn, &depths, perspective) {

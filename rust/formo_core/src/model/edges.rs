@@ -100,7 +100,12 @@ pub(super) fn world(
     };
     let mut items = Vec::with_capacity(rows.len());
     for (i, (vertices, [a, b], faces, soft, hidden, curved)) in rows.into_iter().enumerate() {
-        let [x, y, z] = std::array::from_fn(|k| b[k] - a[k]);
+        // Measure before translation so a distant origin cannot round away
+        // part of the chord. Only instance stretch changes its length.
+        let [x, y, z] = std::array::from_fn(|k| {
+            let delta = b[k] - a[k];
+            object.instance_scale.as_ref().map_or(delta, |s| delta * s[k])
+        });
         let length_m = (x * x + y * y + z * z).sqrt();
         let (start, end): (Point, Point) = (place(a), place(b));
         validate_segment(vertices, start, end)?;

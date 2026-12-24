@@ -132,8 +132,8 @@ fn local_direction(instance: &MeshInstance, world: Point) -> Point {
     instance.axes.transposed().apply(world)
 }
 
-/// Use local coordinates for predicates, measures and ordering. Only
-/// transform emitted points. Pull the plane covector back by transpose.
+/// Use local coordinates for predicates and ordering. Pull the plane
+/// covector back by transpose, but measure lengths and areas in world space.
 struct CrossingTable {
     sides: Vec<f64>,
     vertices: Vec<Option<usize>>,
@@ -244,7 +244,7 @@ impl<'a> Graph<'a> {
                 FaceCut::Resolved => charge(left, out.segments.len() - start)?,
             }
         }
-        out.contours = crossings.contours(&out);
+        out.contours = crossings.contours(&out, instance.axes, plane.normal);
         Ok(out)
     }
 
@@ -340,7 +340,12 @@ enum FaceCut {
 }
 
 impl CrossingTable {
-    fn contours(&self, out: &PlaneCut) -> Option<Vec<CutContour>> {
+    fn contours(
+        &self,
+        out: &PlaneCut,
+        axes: formo_api::Frame,
+        normal: Point,
+    ) -> Option<Vec<CutContour>> {
         if out.segments.is_empty()
             || out.segments.len() != self.local.len()
             || !out.coplanar_faces.is_empty()
@@ -361,6 +366,9 @@ impl CrossingTable {
             entered[b] = true;
         }
         let p = |i: usize| Vec3::from_array(self.local[i]);
+        // Transform displacements before adding the placement origin. Large
+        // translations must not consume precision in a short contour edge.
+        let world = |v: Vec3| Vec3::from_array(axes.apply(v.to_array()));
         let mut contours = Vec::new();
         for segment in &out.segments {
             let start = segment.endpoints[0];
@@ -375,9 +383,9 @@ impl CrossingTable {
                 let i = next[a].take()?;
                 segments.push(i);
                 let b = out.segments[i].endpoints[1];
-                let d = p(b) - p(a);
+                let d = world(p(b) - p(a));
                 length_m += d.dot(d).sqrt();
-                area += (p(a) - p(start)).cross(p(b) - p(start));
+                area += world(p(a) - p(start)).cross(d);
                 a = b;
                 if a == start {
                     break;
@@ -386,7 +394,8 @@ impl CrossingTable {
             if segments.len() < 3 {
                 return None;
             }
-            let signed_area_m2 = area.dot(self.normal) * self.parity * 0.5;
+            // Chord traversal already accounts for reflection.
+            let signed_area_m2 = area.dot(Vec3::from_array(normal)) * 0.5;
             if !length_m.is_finite() || !signed_area_m2.is_finite() {
                 return None;
             }

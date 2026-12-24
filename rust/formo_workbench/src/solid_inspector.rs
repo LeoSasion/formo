@@ -127,6 +127,46 @@ impl Default for SolidInspector {
 }
 
 impl SolidInspector {
+    fn begin_request(&mut self, revision: &str) -> u64 {
+        // Repairs use a row and issue index. Never carry them over to a
+        // newer revision, even when refreshing the report fails.
+        self.report = None;
+        self.error = None;
+        self.waiting = true;
+        self.revision = Some(revision.to_owned());
+        self.sequence += 1;
+        self.sequence
+    }
+
+    fn finish_request(
+        &mut self,
+        (seq, answer): Reply,
+        revision: Option<&str>,
+        active: bool,
+    ) -> Option<Geometry> {
+        if seq != self.sequence {
+            return None;
+        }
+        self.waiting = false;
+        if self.revision.as_deref() != revision {
+            self.revision = None;
+            return None;
+        }
+        match answer {
+            Ok(report) => {
+                self.selection = (Some(report.row.clone()), report.index);
+                let focused =
+                    (active && std::mem::take(&mut self.focus)).then(|| report.geometry.clone());
+                self.report = Some(report);
+                focused
+            }
+            Err(error) => {
+                self.error = Some(error);
+                None
+            }
+        }
+    }
+
     fn choose(&mut self, row: Option<String>, index: usize, focus: bool) {
         self.selection = (row, index);
         self.revision = None;
@@ -144,21 +184,11 @@ impl Workbench {
     pub(super) fn poll_solid_inspector(&mut self, ctx: &Context) {
         let active = self.panel == Panel::SolidInspector && self.inspector_visible(ctx);
         let mut focused = None;
-        while let Ok((seq, answer)) = self.solid_inspector.reply.1.try_recv() {
-            if seq != self.solid_inspector.sequence {
-                continue;
-            }
-            self.solid_inspector.waiting = false;
-            match answer {
-                Ok(report) => {
-                    self.solid_inspector.selection = (Some(report.row.clone()), report.index);
-                    if active && std::mem::take(&mut self.solid_inspector.focus) {
-                        focused = Some(report.geometry.clone());
-                    }
-                    self.solid_inspector.report = Some(report);
-                }
-                Err(error) => self.solid_inspector.error = Some(error),
-            }
+        while let Ok(reply) = self.solid_inspector.reply.1.try_recv() {
+            focused = self
+                .solid_inspector
+                .finish_request(reply, self.modeling.revision(), active)
+                .or(focused);
         }
         if let Some(geometry) = focused {
             let picked: Vec<_> = geometry
@@ -179,11 +209,8 @@ impl Workbench {
             }
         }
         let revision = self.modeling.revision();
-        if !active
-            || self.busy
-            || revision.is_none()
-            || self.solid_inspector.revision.as_deref() == revision
-        {
+        let Some(revision) = revision else { return };
+        if !active || self.busy || self.solid_inspector.revision.as_deref() == Some(revision) {
             return;
         }
         let (row, index) = &self.solid_inspector.selection;
@@ -198,10 +225,7 @@ impl Workbench {
         let Some(url) = self.session_url(&route) else {
             return;
         };
-        self.solid_inspector.waiting = true;
-        self.solid_inspector.revision = revision.map(str::to_owned);
-        self.solid_inspector.sequence += 1;
-        let sequence = self.solid_inspector.sequence;
+        let sequence = self.solid_inspector.begin_request(revision);
         let tx = self.solid_inspector.reply.0.clone();
         let ctx = ctx.clone();
         api::fetch(api::Request::get(url), move |result| {
@@ -450,4 +474,46 @@ fn report_row(ui: &mut Ui, label: &str, summary: &str, selected: bool) -> egui::
         )
     });
     response
+}
+
+#[test]
+fn refresh_cannot_offer_a_repair_from_an_old_report() {
+    let mut inspector = SolidInspector::default();
+    let first = inspector.begin_request("r1");
+    let report = || Report {
+        rows: vec![],
+        row: "active".into(),
+        index: 0,
+        issues: vec![Issue {
+            kind: Kind::Stray,
+            repairable: true,
+            blocked: None,
+        }],
+        geometry: Geometry {
+            bounds: None,
+            segments: vec![],
+            selection: vec![],
+        },
+    };
+    assert!(
+        inspector
+            .finish_request((first, Ok(report())), Some("r1"), true)
+            .is_some()
+    );
+    assert!(inspector.report.is_some());
+    let second = inspector.begin_request("r2");
+    inspector.finish_request((first, Ok(report())), Some("r2"), true);
+    assert!(inspector.waiting && inspector.report.is_none());
+    inspector.finish_request((second, Err("offline".into())), Some("r2"), true);
+    assert!(!inspector.waiting && inspector.error.is_some());
+    assert!(inspector.report.is_none());
+    let retry = inspector.begin_request("r2");
+    assert!(inspector.error.is_none());
+    inspector.focus = true;
+    assert!(
+        inspector
+            .finish_request((retry, Ok(report())), Some("r3"), true)
+            .is_none()
+    );
+    assert!(inspector.focus && inspector.report.is_none());
 }

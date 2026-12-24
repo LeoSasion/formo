@@ -74,6 +74,8 @@ fn reopened_wall_keeps_the_same_anchor_addresses_and_visible_opening() {
         old["dimensions"].as_array().unwrap(),
         new["dimensions"].as_array().unwrap(),
     );
+    assert_eq!(a.len(), 4);
+    assert_eq!(b.len(), a.len());
     for (from, to) in a.iter().zip(b) {
         for side in ["a", "b"] {
             for key in ["path", "proto", "edge", "end"] {
@@ -91,11 +93,11 @@ fn reopened_wall_keeps_the_same_anchor_addresses_and_visible_opening() {
         "query",
         json!([{"op":"list_dimensions","limit":50}]),
     );
-    let height = dims["results"][0]["items"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap();
+    let page = &dims["results"][0];
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(page["total"], b.len());
+    assert_eq!(items.len(), b.len());
+    let height = items.last().unwrap();
     assert_eq!(height["paths"], json!([[id], [id]]));
     assert!((height["length_m"].as_f64().unwrap() - 3.7).abs() < 1e-6);
     ok(
