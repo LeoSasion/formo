@@ -20,7 +20,8 @@ def test_missing_rust_reports_how_to_rebuild(monkeypatch):
 
 def _source_hash(src):
     """build.rs's fingerprint of the sources (FNV-1a 64, CR dropped)."""
-    files = ["Cargo.toml", "Cargo.lock", "../formo_api/Cargo.toml", "../THIRD_PARTY.txt", "../../LICENSE"]
+    files = ["Cargo.toml", "Cargo.lock", "src/model/builtin.pat", "../formo_api/Cargo.toml",
+             "../THIRD_PARTY.txt", "../../LICENSE"]
     for directory in ("src", "../formo_api/src"):
         base = src / directory
         files.extend(f"{directory}/{p.relative_to(base).as_posix()}" for p in base.rglob("*.rs"))

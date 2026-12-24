@@ -1073,6 +1073,45 @@ fn rotated_irregular_rims_use_actual_extrema_and_validate_analytic_source() {
 }
 
 #[test]
+fn making_a_box_unique_preserves_later_cylinder_rims() {
+    let mut doc = Document::default();
+    let made = run(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"box","as":"a","size":[1000,1000,1000]},
+            {"op":"make_component","target":{"ref":"a"}},
+            {"op":"instance","target":{"ref":"a"},"origin":[4000,0,0]},
+            {"op":"cylinder","segments":7,"radius":500,"height":3000}
+        ]),
+    );
+    assert!(made.ok, "{:?}", made.error);
+    let ids = &made.events[0].changes.created;
+    let original = doc.export_fm();
+    let before: Value = serde_json::from_slice(&original).unwrap();
+    let cylinder = &before["scene"]["protos"][1];
+    assert_eq!(cylinder["edges"][0]["curve"], 3);
+    assert_eq!(cylinder["edges"][1]["curve"], 4);
+    for target in &ids[..2] {
+        let step = json!([{"op":"make_unique","target":{"id":target}}]);
+        assert!(run(&mut doc, "preview", step.clone()).ok);
+        assert_eq!(doc.export_fm(), original);
+        let edit = run(&mut doc, "apply", step);
+        assert!(edit.ok, "{:?}", edit.error);
+        let saved = doc.export_fm();
+        let after: Value = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(&after["scene"]["protos"][2], cylinder);
+        assert_eq!(after["curve_ids"][&ids[2]], json!([3, 4]));
+        assert_eq!(Document::from_fm(&saved).unwrap().export_fm(), saved);
+        assert!(run(&mut doc, "undo", json!([])).ok);
+        assert_eq!(doc.export_fm(), original);
+        assert!(run(&mut doc, "redo", json!([])).ok);
+        assert_eq!(doc.export_fm(), saved);
+        assert!(run(&mut doc, "undo", json!([])).ok);
+    }
+}
+
+#[test]
 fn split_first_placement_rekeys_the_remaining_family_atomically() {
     let mut doc = Document::default();
     let start = run(&mut doc, "apply", instance_recipe());

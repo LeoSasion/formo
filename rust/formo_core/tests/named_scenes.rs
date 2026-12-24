@@ -307,6 +307,25 @@ fn file(d: &Document) -> Value {
 const QT_SCENES: &[u8] = include_bytes!("fixtures/qt-scenes.fm");
 
 #[test]
+fn qt_scene_spiral_rotation_and_flips_survive_native_reopen() {
+    let mut raw: Value = serde_json::from_slice(QT_SCENES).unwrap();
+    for turn in 4..=8 {
+        let lens = &mut raw["scene"]["saved_views"][0]["lens"];
+        lens["composition_guide"] = json!("spiral");
+        lens["composition_turn"] = json!(turn);
+        let imported = Document::from_fm(&serde_json::to_vec(&raw).unwrap());
+        if turn == 8 {
+            assert!(imported.is_err());
+            continue;
+        }
+        let reopened = Document::from_fm(&imported.unwrap().export_fm()).unwrap();
+        let camera = &reopened.scenes().views[0].camera;
+        assert_eq!(camera.composition_guide.as_deref(), Some("spiral"));
+        assert_eq!(camera.composition_turn, turn);
+    }
+}
+
+#[test]
 fn qt_scene_import_preserves_the_shared_model_camera_and_history() {
     let mut d = Document::from_fm(QT_SCENES).unwrap();
     let saved = d.export_fm();

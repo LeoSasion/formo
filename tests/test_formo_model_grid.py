@@ -145,7 +145,7 @@ def test_wasm_compact_lists_and_large_grid_boundaries(tmp_path):
             (dict(body, origins_mm=many[:1]), "placement"),
             (dict(body, grid_mm=dict(GRID, counts=[8193, 1, 1])), "limit"),
             (dict(explicit, origins_mm=many[:513]), "limit"),
-            # ABI v2 rejects the declared array bound before spending guest fuel.
+            # ABI v3 rejects the declared array bound before spending guest fuel.
             (dict(explicit, origins_mm=many), "limit")]:
         rejected = subprocess.run(cmd, input=json.dumps({"action": "apply", "arguments": args}).encode(),
                                   capture_output=True, timeout=15)

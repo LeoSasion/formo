@@ -29,6 +29,7 @@ fn main() {
     let mut files = vec![
         "Cargo.toml".to_string(),
         "Cargo.lock".to_string(),
+        "src/model/builtin.pat".to_string(),
         "../formo_api/Cargo.toml".to_string(),
         "../THIRD_PARTY.txt".to_string(),
         "../../LICENSE".to_string(),

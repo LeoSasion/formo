@@ -195,9 +195,11 @@ fn retain_shared_owner_and_reject_stale_or_invalid_operands() {
 #[test]
 fn a_cavity_swaps_physical_paint_and_keeps_marks_and_layer_locks() {
     let mut d = Document::default();
-    let paint = (0..6)
+    let mut paint = (0..6)
         .map(|face| json!({"face":face,"material":"A","back_material":"B","layer":"Finish"}))
         .collect::<Vec<_>>();
+    paint[0] = json!({"face":0,"material":"A","layer":"Finish"});
+    paint[1] = json!({"face":1,"layer":"Finish"});
     let r = ok(
         &mut d,
         "apply",
@@ -205,10 +207,11 @@ fn a_cavity_swaps_physical_paint_and_keeps_marks_and_layer_locks() {
             {"op":"define_material","name":"A","rgb":[120,0,0]},
             {"op":"define_material","name":"B","rgb":[20,0,200]},
             {"op":"define_layer","name":"Finish"},
-            {"op":"build_mesh","attributes":{"faces":paint,"edges":[{"edge":0,"material":"A"}]},
+            {"op":"build_mesh","as":"cutter","attributes":{"faces":paint,"edges":[{"edge":0,"material":"A"}]},
             "mesh":{"points":[[0,0,0],[1000,0,0],[1000,1000,0],[0,1000,0],[0,0,1000],[1000,0,1000],[1000,1000,1000],[0,1000,1000]],
               "edges":[[0,1],[1,2],[2,3]],"soft":[1],"hidden":[2],
               "faces":[[[0,3,2,1]],[[4,5,6,7]],[[0,1,5,4]],[[1,2,6,5]],[[2,3,7,6]],[[3,0,4,7]]]}},
+            {"op":"paint","target":{"ref":"cutter"},"material":"B"},
             {"op":"box","size":[3000,3000,3000],"origin":[-1000,-1000,-1000]}
         ]),
     );
@@ -236,11 +239,15 @@ fn a_cavity_swaps_physical_paint_and_keeps_marks_and_layer_locks() {
     let m = &drawing.definitions[0];
     let table = m.attributes.unwrap();
     assert_eq!(table.faces.len(), 6);
+    let mut finishes = Vec::new();
     for row in &table.faces {
-        assert_eq!(row.material.as_deref(), Some("B"));
-        assert_eq!(row.back_material.as_deref(), Some("A"));
+        finishes.push(row.paints(None).map(|paint| paint.map(String::as_str)));
         assert_eq!(row.layer.as_deref(), Some("Finish"));
     }
+    finishes.sort_unstable();
+    assert_eq!(finishes[0], [None, Some("A")]);
+    assert_eq!(finishes[1..5], [[Some("B"), Some("A")]; 4]);
+    assert_eq!(finishes[5], [Some("B"), Some("B")]);
     assert_eq!(table.edges.len(), 1);
     let id = &r["events"][0]["changes"]["created"][0];
     let lifted = ok(&mut d, "apply", json!([{"op":"ungroup","id":id}]));

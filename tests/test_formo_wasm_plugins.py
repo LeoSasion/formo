@@ -48,7 +48,7 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     assert "formo.inspect.edges" in {tool["name"] for tool in tools}
     assert "formo.example.mirror_instances" in {tool["name"] for tool in tools}
     for tool in tools[1:]:
-        assert tool["_meta"]["formo/abi"] == 2
+        assert tool["_meta"]["formo/abi"] == 3
         assert tool["_meta"]["formo/model"] == 1
         assert tool["_meta"]["formo/execution"] == "recipe"
         assert "results" in tool["outputSchema"]["required"]
@@ -66,6 +66,23 @@ def test_both_modules_registered_once_and_only_when_explicit(tmp_path):
     for args, hint in cases:
         result = subprocess.run([cli, "mcp", *args], input=b"", capture_output=True, timeout=12)
         assert result.returncode == 2 and not result.stdout and hint in result.stderr
+
+
+def test_old_exports_reject_the_whole_registry_before_discovery(tmp_path):
+    cli, wall, checker = modules()
+    # Keep the new manifest to test the export gate independently of registration.
+    legacy = tmp_path / "old-exports.wasm"
+    module = Path(wall).read_bytes()
+    for symbol in (b"formo_input_v3", b"formo_call_v3"):
+        assert symbol in module
+        module = module.replace(symbol, symbol[:-1] + b"2")
+    legacy.write_bytes(module)
+    result = subprocess.run(
+        [cli, "schema", "--plugin", checker, "--plugin", legacy],
+        capture_output=True, timeout=12,
+    )
+    assert result.returncode == 2 and not result.stdout
+    assert b"ABI v3 and model protocol v1" in result.stderr
 
 
 def test_both_modules_read_the_same_file_and_preserve_command_order(tmp_path):

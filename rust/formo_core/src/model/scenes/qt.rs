@@ -339,7 +339,7 @@ impl Display {
             || lens
                 .sensor
                 .is_some_and(|s| s.iter().any(|v| !(1. ..=100.).contains(v)))
-            || lens.composition_turn.is_some_and(|v| v > 3)
+            || lens.composition_turn.is_some_and(|v| v > 7)
         {
             return Err(unsupported());
         }

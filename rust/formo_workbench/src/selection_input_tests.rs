@@ -15516,6 +15516,40 @@ fn click_tree_eye(t: &mut InputTest, index: usize) {
 }
 
 #[test]
+fn tree_click_and_hide_in_one_frame_never_hide_the_previous_selection() {
+    let mut t = tree_visibility_fixture();
+    click_tree(&mut t, "row", 0, Modifiers::NONE);
+    assert_eq!(t.app.selected, [t.app.objects[0].id.clone()]);
+    let before = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    let id = egui::Id::new(format!("qa-tree-row-{}", t.app.objects[1].id));
+    let pos = t.ctx.data(|d| d.get_temp(id)).unwrap();
+    let button = |pressed| Input::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    tree_frame(&mut t, vec![Input::PointerMoved(pos)], Modifiers::NONE);
+    tree_frame(&mut t, vec![button(true)], Modifiers::NONE);
+    let mut events = vec![button(false)];
+    events.extend([true, false].map(|pressed| Input::Key {
+        key: Key::H,
+        physical_key: Some(Key::H),
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::CTRL | Modifiers::COMMAND,
+    }));
+    tree_frame(&mut t, events, Modifiers::NONE);
+    assert_eq!(t.app.selected, [t.app.objects[1].id.clone()]);
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.saved_scene(), before);
+
+    visibility_key(&mut t, false);
+    assert!(!t.app.objects[0].hidden && t.app.objects[1].hidden);
+}
+
+#[test]
 fn tree_keys_space_toggles_the_focused_row_twice_and_releases_to_the_viewport() {
     let mut t = tree_visibility_fixture();
     let before = t.saved_scene();

@@ -293,6 +293,42 @@ fn a_component_uses_its_own_origin_and_never_resizes_a_peer() {
 }
 
 #[test]
+fn shared_scale_about_unchanged_origin_refreshes_dimension_anchors() {
+    let mut d = Document::default();
+    let result = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","as":"one","size":[1000,1000]},
+            {"op":"make_component","target":{"ref":"one"}},
+            {"op":"instance","target":{"ref":"one"},"as":"two","origin":[6000,0,0]},
+            {"op":"add_dimension","target":{"ref":"two"},"binding":{"kind":"span","axis":"x"},"offset":[0,-100,0]}
+        ]),
+    );
+    let id = &result["events"][0]["changes"]["created"][1];
+    let op = scale(id, [2., 1., 1.]);
+    let before = d.export_fm();
+    ok(&mut d, "preview", json!([op]));
+    assert_eq!(d.export_fm(), before);
+    ok(&mut d, "apply", json!([op]));
+    let after = d.export_fm();
+    let check = |doc: &Document| {
+        let mut cache = DrawingCache::default();
+        let drawing = doc.drawing(&mut cache).unwrap();
+        assert_eq!(drawing.items[1].world.origin, [6., 0., 0.]);
+        let [a, b] = drawing.dimensions[0].anchors;
+        assert_eq!((b[0] - a[0]).abs(), 2.);
+    };
+    check(&d);
+    check(&Document::from_fm(&after).unwrap());
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(d.export_fm(), before);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(d.export_fm(), after);
+    check(&d);
+}
+
+#[test]
 fn shared_scale_bounds_quantities_anchors_and_fm_validation() {
     let mut d = Document::default();
     let r = ok(

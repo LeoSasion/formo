@@ -116,6 +116,7 @@ try {
     }
     Copy-Item -LiteralPath 'LICENSE', $notices[0] -Destination $licenses
     Copy-Item -LiteralPath $notices[1] -Destination (Join-Path $licenses 'DESKTOP_THIRD_PARTY.txt')
+    Copy-Item -LiteralPath 'resources/components/COMPONENTS.txt' -Destination $licenses
     Copy-Item -Path 'resources/fonts/*-OFL.txt' -Destination $licenses
     Copy-Item -LiteralPath 'tests/data/standalone/painted-profile.fm', 'tests/data/standalone/painted-perimeter.fm',
         'examples/model/pull-down.json', 'examples/model/perimeter-walls.json', 'examples/model/drawn-gable.json',

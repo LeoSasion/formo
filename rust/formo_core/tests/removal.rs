@@ -33,6 +33,35 @@ fn reject(doc: &mut Document, grant: Access, action: &str, steps: Value, code: &
 }
 
 #[test]
+fn overlapping_faces_do_not_lose_area_when_dissolving_a_seam() {
+    let mut doc = Document::default();
+    let made = ok(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"build_mesh","as":"panels","mesh":{
+                "points":[[0,0,0],[4000,0,0],[2000,4000,0],[2000,1000,0]],
+                "edges":[[0,1]],"faces":[[[0,1,2]],[[1,0,3]]]}},
+            {"op":"read_meshes","targets":[{"ref":"panels"}]}
+        ]),
+    );
+    let h = &made["results"][1]["instances"][0]["handle"];
+    let original = doc.export_fm();
+    for edit in [
+        json!({"kind":"merge_faces","edge":0}),
+        json!({"kind":"erase_elements","elements":[{"kind":"edge","index":0}],"keep_shared":false}),
+    ] {
+        let steps = json!([{"op":"edit_topology","target":{"id":h["path"][0]},"expected":h,"edit":edit}]);
+        for action in ["preview", "apply"] {
+            reject(&mut doc, CONFIRMED, action, steps.clone(), "winding");
+        }
+    }
+    ok(&mut doc, "undo", json!([]));
+    ok(&mut doc, "redo", json!([]));
+    assert_eq!(doc.export_fm(), original);
+}
+
+#[test]
 fn circle_wire_erasure_preserves_original_rim_and_turns_only_with_a_complete_guide() {
     let mut doc = Document::default();
     let made = ok(

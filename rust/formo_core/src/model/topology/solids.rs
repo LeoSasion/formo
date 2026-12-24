@@ -84,9 +84,14 @@ impl Solid {
                         ..Default::default()
                     });
                     row.layer = row.layer.or_else(|| layer.cloned());
-                    row.material = row.material.or_else(|| material.cloned());
-                    if !row.double_sided {
-                        row.back_material = row.back_material.or_else(|| material.cloned());
+                    // Resolve both sides before replacing the placement. An
+                    // explicit front can have an intentionally bare back.
+                    if material.is_some() && row.material.is_none() {
+                        let [front, back] = row.paints(material).map(|paint| paint.cloned());
+                        row.material = front;
+                        if !row.double_sided {
+                            row.back_material = back;
+                        }
                     }
                     row
                 })

@@ -31,6 +31,26 @@ fn history(doc: &mut Document, action: Action, expected: &[u8]) {
     assert_eq!(doc.export_fm(), expected);
 }
 #[test]
+fn copying_nested_independent_geometry_notifies_geometry_and_topology_observers() {
+    use formo_api::EventTopic::{Geometry, Topology};
+    let mut doc = Document::default();
+    let mut reply = doc.execute_gesture(request(&doc, json!([{"op":"rectangle","size":[1.,1.]}])));
+    assert!(reply.ok, "{reply:?}");
+    for name in ["Inner", "Outer"] {
+        let id = &reply.events[0].changes.created[0];
+        let steps = json!([{"op":"group_objects","ids":[id],"name":name}]);
+        reply = doc.execute_gesture(request(&doc, steps));
+        assert!(reply.ok, "{reply:?}");
+    }
+    let root = &reply.events[0].changes.created[0];
+    let copy = doc.execute_gesture(copies(&doc, root, &[3.]));
+    assert!(copy.ok, "{copy:?}");
+    let topics = &copy.events[0].changes.topics;
+    assert!(topics.contains(&Geometry));
+    assert!(topics.contains(&Topology));
+}
+
+#[test]
 fn copy_rows_follow_the_current_array_and_never_include_a_stationary_split() {
     use formo_api::ElementKind::{Edge, Face};
     let mut d = Document::default();

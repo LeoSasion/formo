@@ -10610,6 +10610,13 @@ class MainWindow(QMainWindow):
             raise ValueError(f"unknown save format {fmt!r}")
         path = Path(path)
         doc = self._doc
+        # Save As and the bridge must preserve the same one-tab-per-file
+        # rule as open_path, before touching the backup or recovery slot.
+        if any(other is not doc and other.same_file(path)
+               for other in self._documents):
+            raise ValueError(tr(
+                "“{name}” is open in another tab. Choose a different file.",
+                name=path.name))
         vp = doc.viewport
         if self.viewport.scene is not vp.scene:
             import logging

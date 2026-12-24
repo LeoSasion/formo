@@ -282,6 +282,41 @@ mod tests {
     }
 
     #[test]
+    fn save_as_cannot_replace_a_live_recovery_or_its_backup() -> io::Result<()> {
+        use crate::api::{self, Event, SaveReply};
+        use std::{sync::mpsc, time::Duration};
+
+        let folder = tempfile::tempdir()?;
+        let mut owner = ProjectStore::open_at(folder.path().join("data"))?;
+        owner.backup("active", "design.fm", None, b"in progress")?;
+        let path = owner.recovery_path("active")?;
+        let backup = path.with_extension("igz.bak");
+        fs::write(&backup, b"previous")?;
+        let (tx, rx) = mpsc::channel();
+        api::save_file(
+            "other.fm".into(),
+            Some(path.clone()),
+            b"unrelated project".to_vec(),
+            vec![],
+            true,
+            None,
+            None,
+            SaveReply {
+                sequence: 1,
+                tx,
+                ctx: Default::default(),
+            },
+        );
+        let reply = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(reply, Event::Saved(1, Err(_), None)));
+        assert_eq!(fs::read(&path)?, b"in progress");
+        assert_eq!(fs::read(&backup)?, b"previous");
+        owner.backup("active", "design.fm", None, b"next edit")?;
+        assert_eq!(fs::read(path)?, b"next edit");
+        Ok(())
+    }
+
+    #[test]
     fn live_backup_is_not_another_instances_recovery() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
         let mut owner = ProjectStore::open_at(folder.path().join("data"))?;

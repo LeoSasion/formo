@@ -79,6 +79,31 @@ def win(tmp_path, monkeypatch):
     _settle()
 
 
+def test_save_as_refuses_another_tabs_file_before_backup(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from views.documents import Document
+    from views.main_window import MainWindow
+
+    monkeypatch.setattr(autosave, "autosave_dir", lambda: tmp_path)
+    active, other = Document(), Document()
+    source = active.path = tmp_path / "source.fm"
+    target = other.path = tmp_path / "other.fm"
+    backup = tmp_path / "other.fm.bak"
+    slot = autosave.slot_for(target)
+    target.write_bytes(b"original")
+    backup.write_bytes(b"prior backup")
+    slot.write_bytes(b"unsaved changes")
+    window = SimpleNamespace(_doc=active, _documents=[active, other])
+
+    with pytest.raises(ValueError, match="other[.]fm"):
+        MainWindow.write_document(window, target, "auto")
+
+    assert (active.path, other.path) == (source, target)
+    assert target.read_bytes() == b"original"
+    assert backup.read_bytes() == b"prior backup"
+    assert slot.read_bytes() == b"unsaved changes"
+
+
 # ---- A view of an extension in front ---------------------------------------
 def test_save_writes_the_tab_and_not_the_view_in_front(win, tmp_path):
     path = tmp_path / "model.igz"

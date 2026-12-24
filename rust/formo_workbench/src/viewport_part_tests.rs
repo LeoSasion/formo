@@ -446,6 +446,43 @@ fn native_aids_layer_colors_and_hidden_ink_are_reversible_in_pixels() {
 }
 
 #[test]
+fn crossing_window_ignores_clipped_outlines_and_generated_triangle_corners() {
+    use crate::native::{Job, Projects};
+    let host = Projects::default();
+    let mut current = host.run(Job::New).unwrap();
+    for step in [
+        json!({"op":"rectangle","size":[2,1]}),
+        json!({"op":"edit_section","edit":{"kind":"place","plane":{"origin":[1,0,0],"normal":[1,0,0]}}}),
+    ] {
+        let request = serde_json::from_value(
+            json!({"version":1,"action":"apply","unit":"m","base":current.revision,"steps":[step]}),
+        )
+        .unwrap();
+        current = host.run(Job::Command { session: current.session, request }).unwrap();
+    }
+    let v = top(current.mesh.unwrap());
+    let g = &v.geometry;
+    assert_eq!(g.face_outlines.len(), 1);
+    let cursor = at(&v, 0., 0.5);
+    let window = |x| {
+        let area = Rect::from_center_size(at(&v, x, 0.5).pointer, Vec2::splat(20.));
+        let owners = g.box_select(cursor.frame, cursor.rect, area, true);
+        let parts = g.box_parts(cursor.frame, cursor.rect, area, true, &owners, false);
+        (owners, parts)
+    };
+    // The cut intersects the rendering diagonal at (1, 0.5), and the
+    // original edge at x=2 lies entirely on the discarded side.
+    for x in [1., 2.] {
+        let (owners, parts) = window(x);
+        assert!(owners.is_empty() && parts.is_none(), "x={x}");
+    }
+    let (owners, parts) = window(0.);
+    let part = selected(parts);
+    assert_eq!(owners, part.ids());
+    assert_eq!(part.counts(), [0, 1, 1]);
+}
+
+#[test]
 fn native_section_master_switch_preserves_cut_ink_local_color_and_model_hits() {
     use crate::native::{Job, Projects};
     let host = Projects::default();

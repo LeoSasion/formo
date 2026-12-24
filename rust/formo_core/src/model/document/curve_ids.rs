@@ -113,6 +113,10 @@ impl Document {
             || patch.removal.as_ref().is_some_and(|r| r.bind_curves)
             || patch.relocation.is_some() || patch.replacement.is_some()
             || patch.regroup.as_ref().is_some_and(|g| g.bind_curves)
+            // A private copy of an existing placement inserts a definition
+            // in file order, even when the copied mesh has no curves itself.
+            || !patch.forks.links.is_empty()
+            || !patch.member_forks.is_empty()
             || self.inserted_peers(patch).next().is_some()
             // Removing an entire loose member shifts ordinals just like a
             // reviewed child. Both paths validate the exact rows in prepare_removal.
@@ -137,7 +141,6 @@ impl Document {
                 || patch.family.is_some()
                 || !patch.definitions.is_empty()
                 || !patch.forks.is_empty()
-                || !patch.member_forks.is_empty()
                 || !patch.mounts.is_empty()
                 || hierarchy::walk(&patch.created)
                     .any(|row| row.mesh.as_ref().is_some_and(|m| m.has_rims()))

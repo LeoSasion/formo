@@ -434,6 +434,7 @@ impl Patch {
                     || self.edited.iter().any(|e| {
                         let (a, b) = (&e.before, &e.after);
                         a.translation != b.translation
+                            || a.instance_scale != b.instance_scale
                             || a.frame != b.frame
                             || a.rotation_z != b.rotation_z
                             || a.mirrored != b.mirrored

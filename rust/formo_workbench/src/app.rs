@@ -3921,33 +3921,25 @@ impl Workbench {
             })?;
             // Keyboard handling precedes both the object tree and viewport
             // selection in this frame. Don't edit last frame's objects.
-            let effective = if action == Action::RepeatLast {
-                self.last_repeatable
-            } else {
-                Some(action)
-            };
             if self.is_native()
-                && (action == Action::RepeatLast
-                    || matches!(
-                        effective,
-                        Some(Action::Cut | Action::Copy | Action::Paste | Action::PasteInPlace)
-                    ))
-                && input
-                    .events
-                    .iter()
-                    .any(|e| matches!(e, egui::Event::PointerButton { .. }))
-            {
-                return None;
-            }
-            if self.is_native()
-                && matches!(effective, Some(Action::MakeGroup | Action::Explode))
                 && input.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. }))
             {
-                self.error = Some(self.t(
-                    "Finish selecting, then group or ungroup again.",
-                    "请先完成选择，再执行建组或解组。",
-                ).into());
-                return None;
+                match action {
+                    Action::MakeGroup | Action::Explode => {
+                        self.error = Some(self.t(
+                            "Finish selecting, then group or ungroup again.",
+                            "请先完成选择，再执行建组或解组。",
+                        ).into());
+                        return None;
+                    }
+                    Action::RepeatLast | Action::Cut | Action::Copy | Action::Paste
+                    | Action::PasteInPlace | Action::Delete | Action::Hide | Action::Show
+                    | Action::Lock | Action::Unlock | Action::MakeComponent | Action::MakeUnique
+                    | Action::SplitComponent | Action::FlipAlong(_) | Action::ReverseFaces
+                    | Action::OrientFaces | Action::SoftenEdges | Action::HardenEdges
+                    | Action::FillLoops | Action::Solid(_) => return None,
+                    _ => {}
+                }
             }
             Some(action)
         });

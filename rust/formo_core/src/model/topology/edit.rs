@@ -540,6 +540,11 @@ pub(super) fn merge_faces(
     }) {
         return fail("non_planar", "Only coplanar faces may be merged.");
     }
+    // Opposite seam traversal also occurs when one face folds back over
+    // the other. Splicing those rings would subtract the overlapping area.
+    if normal.dot(plane(&mesh.points, b)?.1) <= 0. {
+        return fail("winding", "Merge faces on opposite sides of the seam.");
+    }
     let mut ring = a.clone();
     ring.extend_from_slice(&b[1..b.len() - 1]);
     let seed = mesh.faces[first][0][0];

@@ -92,6 +92,13 @@ impl Geometry {
         };
         for triangle in &self.triangles {
             if let Some(id) = triangle.object.as_deref() {
+                // Clipping can create triangle corners in the middle of a
+                // face. Crossing editable geometry requires an original
+                // visible edge, just as in box_parts.
+                #[cfg(not(target_arch = "wasm32"))]
+                if crossing && self.editable_sources.contains_key(id) {
+                    continue;
+                }
                 visit(id, &triangle.points, false);
             }
         }
@@ -104,6 +111,12 @@ impl Geometry {
             }
         }
         for (id, loops) in &self.face_outlines {
+            // Native drawing already supplied the clipped segments. Its
+            // full loops are for modeling and may extend beyond the cut.
+            #[cfg(not(target_arch = "wasm32"))]
+            if !self.pick_sources.is_empty() {
+                continue;
+            }
             if let Some(outline) = loops.first() {
                 for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
                     visit(id.as_str(), &[a.to_array(), b.to_array()], true);

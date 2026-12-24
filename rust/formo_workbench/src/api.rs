@@ -1133,11 +1133,13 @@ fn write_artifact(
     }
     use std::io::Write;
     let temp = stage_model(&path, |temp| temp.write_all(bytes))?;
-    // Windows requires the target handle to close before atomic replace.
-    // Keep the sibling lease through persist so another editor cannot
-    // validate the same old version in that interval.
-    #[cfg(windows)]
-    let _lease = if source.is_some_and(|s| same_file(&s.path, &path)) {
+    // Save As and exports can target a live recovery archive even without
+    // a source stamp. Respect its lease before writing the backup. Windows
+    // also needs the lease through the close-before-replace interval for
+    // every target. On Unix avoid persistent lock files for other exports.
+    let _lease = if cfg!(windows)
+        || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("igz"))
+    {
         Some(lease(&path)?)
     } else {
         None

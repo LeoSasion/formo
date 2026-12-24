@@ -1,0 +1,28 @@
+FORMO 组件缩略图 / Component thumbnails
+
+桌面组件目录中的八张 PNG 预览图由 FORMO 根据 Sweet Home 3D 家具库的模型渲染。
+源代码包中的 resources/components/ 目录包含模型、thumbs/ 下的预览图和
+SOURCES.md 中的来源记录。每张缩略图沿用下表所列的模型许可。
+
+FORMO rendered these eight PNG previews for the desktop component catalog
+from Sweet Home 3D furniture library models. The source archive includes
+the models under resources/components/, their previews under thumbs/ and
+the provenance record in SOURCES.md. Each preview uses the license listed
+for its source model below.
+
+模型库 / Catalog    https://ingetrazo.com/biblioteca
+生成脚本 / Rendering script    scripts/gen_component_thumbs.py
+
+文件名 / File      名称 / Name       作者 / Credit                 许可 / License
+sofa.png     沙发 Sofa      | Blend Swap                 | CC0 1.0
+banco.png    长椅 Bench     | Kator Legaz                | CC BY 4.0
+fuente.png   喷泉 Fountain  | Pndrdm & Emmanuel Puybaret | CC BY 4.0
+arbol.png    树 Tree        | Ola-Kristian Hoff          | Free Art License 1.3
+abedul.png   白桦树 Birch   | Ola-Kristian Hoff          | Free Art License 1.3
+chica.png    女性 Woman     | Reallusion                 | CC BY 4.0
+pickup.png   皮卡 Pickup    | Scopia                     | CC BY 4.0
+suv.png      SUV            | Scopia                     | CC BY 4.0
+
+CC0 1.0                 https://creativecommons.org/publicdomain/zero/1.0/
+CC BY 4.0               https://creativecommons.org/licenses/by/4.0/
+Free Art License 1.3    https://artlibre.org/licence/lal/en/
