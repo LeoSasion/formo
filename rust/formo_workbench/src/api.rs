@@ -1166,21 +1166,23 @@ fn write_artifact(
         return Ok((path, None));
     }
     let current = save_guard::current(source, &path)?;
-    let warning = if previous_backup && path.is_file() {
+    // Keep both leases through publication. Stage the old bytes now, but
+    // leave the prior backup untouched until the main replacement succeeds.
+    #[cfg(windows)]
+    let _backup_lease;
+    let pending_backup = if previous_backup && path.is_file() {
         let mut name = path.file_name().unwrap_or_default().to_os_string();
         name.push(".bak");
         let backup = path.with_file_name(name);
         #[cfg(windows)]
-        let _backup_lease = lease(&backup)?;
+        {
+            _backup_lease = lease(&backup)?;
+        }
         let staged = stage_backup(&path, &backup, current.as_ref().map(|h| h.as_file()));
         // Check after the potentially long copy. A conflicting binding is
         // fatal, unlike an ordinary failed copy.
         save_guard::check_backup(&backup, open_paths, source)?;
-        if let Some(handle) = &current {
-            save_guard::check_path(handle, &path)?;
-        }
-        staged.and_then(|temp| temp.persist(&backup).map_err(Into::into))
-            .err().map(|error| error.to_string())
+        Some((backup, staged))
     } else {
         None
     };
@@ -1190,6 +1192,10 @@ fn write_artifact(
     #[cfg(windows)]
     drop(current);
     temp.persist(&path)?;
+    let warning = pending_backup.and_then(|(backup, staged)| {
+        staged.and_then(|temp| temp.persist(backup).map_err(Into::into))
+            .err().map(|error| error.to_string())
+    });
     Ok((path, warning))
 }
 
@@ -1725,6 +1731,58 @@ mod tests {
             assert_eq!(fs::read(&backup)?, b"other project");
             assert!(same_file(&backup, &sibling));
         }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_primary_replacement_keeps_the_previous_backup() -> std::io::Result<()> {
+        use std::{fs, os::windows::fs::OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("plan.fm");
+        let backup = dir.path().join("plan.fm.bak");
+        fs::write(&path, b"project")?;
+        fs::write(&backup, b"prior")?;
+        let source = SourceFile { path: path.clone(), stamp: Some(FileStamp::of(b"project")) };
+        let save = || write_artifact(path.clone(), None, b"edit", &[], true, Some(&source));
+        // Permit reading, locking and staging the previous version, but deny
+        // the final rename of the project until this handle is closed.
+        let reader = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&path)?;
+        assert!(save().is_err());
+        assert_eq!(fs::read(&path)?, b"project");
+        assert_eq!(fs::read(&backup)?, b"prior");
+        drop(reader);
+        assert!(save()?.1.is_none());
+        assert_eq!(fs::read(&path)?, b"edit");
+        assert_eq!(fs::read(&backup)?, b"project");
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_backup_publication_warns_after_saving_the_project() -> std::io::Result<()> {
+        use std::{fs, os::windows::fs::OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("plan.fm");
+        let backup = dir.path().join("plan.fm.bak");
+        fs::write(&path, b"project")?;
+        fs::write(&backup, b"prior")?;
+        let _reader = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&backup)?;
+        let (saved, warning) = write_artifact(path.clone(), None, b"edit", &[], true, None)?;
+        assert_eq!(saved, path);
+        assert!(warning.is_some());
+        assert_eq!(fs::read(&path)?, b"edit");
+        assert_eq!(fs::read(&backup)?, b"prior");
         Ok(())
     }
 

@@ -351,7 +351,10 @@ fn plane_contours_measure_scaled_and_mirrored_occurrences_in_world_units() {
     };
     let check = |doc: &mut Document| {
         let reply = ok(doc, "query", json!([cut("graph"), cut("measures")]));
-        for row in reply["results"].as_array().unwrap() {
+        let results = reply["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+        for (row, kind) in results.iter().zip(["plane_sections", "plane_measures"]) {
+            assert_eq!(row["kind"], kind);
             for (plane, instance, length, area) in
                 [(0, 0, 4., 1.), (0, 1, 10., 6.), (1, 1, 10., 6.)]
             {

@@ -44,6 +44,28 @@ def test_invalid_prototype_refused_before_replacing_scene(tmp_path, slot, proto)
     assert scene.document_id == original
 
 
+@pytest.mark.parametrize("slot", ["groups", "kept_components"])
+@pytest.mark.parametrize("child", [
+    None, {"children": {}}, {"proto": 0}, {"xform": [1] * 16},
+    {"proto": 0, "xform": []}, {"proto": 0, "xform": [1] * 17},
+    {"proto": 0, "xform": "1" * 16}, {"axes": [1] * 15 + ["bad"]},
+    *({"proto": 0, "xform": [1] * 15 + [value]}
+      for value in (True, None, "1", 1e100, float("inf"), float("nan"))),
+])
+def test_invalid_nested_placement_keeps_active_document(tmp_path, slot, child):
+    path = tmp_path / "invalid.fm"
+    payload = {"protos": [{}], slot: [{"children": [child]}]}
+    path.write_text(json.dumps({"scene": payload}), encoding="utf8")
+    scene = Scene()
+    original = scene.document_id
+    group = Group(name="unsaved")
+    scene.groups.append(group)
+    with pytest.raises(ValueError):
+        igz.load_into(scene, path)
+    assert scene.document_id == original
+    assert len(scene.groups) == 1 and scene.groups[0] is group
+
+
 def test_overdeep_group_refused_instead_of_silently_losing_leaf(tmp_path):
     path = tmp_path / "nested.fm"
     group = {"name": "leaf"}
