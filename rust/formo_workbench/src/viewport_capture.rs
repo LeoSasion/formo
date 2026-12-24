@@ -94,6 +94,10 @@ impl CaptureSource {
         let scene = RenderScene {
             textures: self.geometry.textures.clone(),
             appearance: self.geometry.appearance,
+            // Selected edges keep their original custom dash and lettering slots.
+            line_patterns: self.geometry.line_patterns.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            line_words: self.geometry.line_words.clone(),
             triangles: self
                 .geometry
                 .triangles
@@ -137,6 +141,46 @@ impl CaptureSource {
             display
         };
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn framing_selection_preserves_custom_line_slots() {
+    let definition = Arc::new(formo_core::model::lin::Definition {
+        label: "Pipe".into(),
+        pattern: vec![6., -8., 2., -4.],
+        color: None,
+        text: Some("GAS".into()),
+        text_size: Some(2.5),
+        text_at: Some(1),
+    });
+    let id = "roof".to_owned();
+    let slot = 0x8000_0000;
+    let scene = RenderScene {
+        triangles: vec![Triangle {
+            points: [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            object: Some(id.clone()),
+            ..Default::default()
+        }],
+        edges: vec![Edge {
+            points: [[0., 0., 0.], [1., 0., 0.]],
+            object: Some(id.clone()),
+            custom_dash: [20_f32.to_bits(), slot],
+            ..Default::default()
+        }],
+        line_patterns: vec![[20.; 32]],
+        line_words: HashMap::from([(slot, definition)]),
+        ..Default::default()
+    };
+    let pose = HomeCamera {
+        target: [0.; 3], distance: 4., yaw: 0., pitch: 0.5, fov_deg: 40.,
+        perspective: true, roll_deg: 0., frame_aspect: None, lens: Default::default(),
+    };
+    let source = CaptureSource::saved(scene, pose, DisplayOptions::default());
+    let selection = source.frame_selection(&[id]).unwrap();
+    assert_eq!(selection.geometry.line_patterns, source.geometry.line_patterns);
+    assert_eq!(selection.geometry.line_words, source.geometry.line_words);
+    assert_eq!(selection.geometry.words.len(), 1);
 }
 
 impl Viewport {
