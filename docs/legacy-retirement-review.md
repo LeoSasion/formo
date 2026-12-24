@@ -1,6 +1,6 @@
 # Python 宿主退役专项审计
 
-[English](locales/en/legacy-retirement-review.md) · [逐行审查与窗口验收](m273-line-review.md)
+[English](locales/en/legacy-retirement-review.md) · [逐行审查与窗口验收](m273-line-review.md) · [M274 逐项对照](m274-retirement.md) · [待确认文件清单](python-retirement-inventory.md)
 
 **结论**　按工作流逐项退役。仍依赖旧图纸、测绘数据或扩展的项目继续保留原入口。原生端无法无损处理时，应在替换文档或写文件之前明确拒绝。
 

@@ -1,6 +1,6 @@
 # Python host retirement audit
 
-[简体中文](../../legacy-retirement-review.md) · [Line review and window acceptance](m273-line-review.md)
+[简体中文](../../legacy-retirement-review.md) · [Line review and window acceptance](m273-line-review.md) · [M274 workflow mapping](m274-retirement.md) · [Files pending review](python-retirement-inventory.md)
 
 **Decision** Retire one workflow at a time. Keep the existing entry point for projects that need legacy sheets, surveys or extensions. If native handling would lose data, refuse before replacing the document or writing the file.
 
