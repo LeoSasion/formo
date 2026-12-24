@@ -17811,6 +17811,65 @@ fn native_eraser_never_partially_applies_across_locked_tree_rows() {
 }
 
 #[test]
+fn native_eraser_rejects_a_locked_leader_before_an_editable_edge() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"rectangle","size":[4,4]},
+        {"op":"define_layer","name":"Notes"},
+        {"op":"activate_layer","name":"Notes"}
+    ]));
+    t.key(Key::X);
+    t.point([1., 1., 0.]);
+    t.point([2., 2., 0.]);
+    t.submit_text(Some("Notes"));
+    t.app.edit(&t.ctx, json!({"op":"layer_active","layer":"Layer 0"}));
+    t.step(vec![]);
+    t.app.edit(&t.ctx, json!({"op":"layer_lock","layer":"Notes","locked":true}));
+    t.step(vec![]);
+    let before = t.saved_scene();
+    t.key(Key::E);
+    let edge = t.app.viewport.replay_position([2., 0., 0.]).unwrap();
+    let line = t.app.viewport.replay_position([1.5, 1.5, 0.]).unwrap();
+    for start in [t.text_block(0), line] {
+        let mut events = InputTest::modified_block_events(start, edge, Modifiers::NONE);
+        let release = events.pop().unwrap();
+        let movement = events.pop().unwrap();
+        t.step(events);
+        t.step(vec![movement]);
+        assert!(t.app.dialog.is_none() && !t.app.annotation_modal());
+        t.process_input(vec![release]);
+        assert!(t.app.error.take().is_some());
+        assert!(t.app.dialog.is_none() && !t.app.annotation_modal());
+        assert_eq!(t.saved_scene(), before);
+    }
+    t.block_click(edge);
+    assert!(matches!(t.app.dialog, Some(actions::Dialog::Remove(_))));
+}
+
+#[test]
+fn native_eraser_rejects_a_locked_dimension_on_release_without_meshes() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"add_fixed_dimension","points":[[-2,0,0],[2,0,0]],"offset":[0,-1,0]},
+        {"op":"define_layer","name":"Locked"},
+        {"op":"activate_layer","name":"Locked"},
+        {"op":"add_fixed_dimension","points":[[-2,0,0],[2,0,0]],"offset":[0,1,0]},
+        {"op":"activate_layer","name":"Layer 0"},
+        {"op":"set_layer_state","name":"Locked","locked":true}
+    ]));
+    let before = t.saved_scene();
+    t.key(Key::E);
+    let [editable, locked] = [-1., 1.].map(|y| t.app.viewport.replay_position([0., y, 0.]).unwrap());
+    let mut events = InputTest::modified_block_events(editable, locked, Modifiers::NONE);
+    let release = events.split_off(2);
+    t.step(events);
+    t.process_input(release);
+    assert!(t.app.error.take().is_some());
+    assert!(t.app.dialog.is_none() && !t.app.annotation_modal());
+    assert_eq!(t.saved_scene(), before);
+    t.block_click(editable);
+    assert!(t.app.annotation_modal());
+}
+
+#[test]
 fn native_eraser_crosses_meshes_without_guessing_at_corners() {
     for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
         let mut t = InputTest::drawing(json!([

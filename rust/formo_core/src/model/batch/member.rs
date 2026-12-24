@@ -201,6 +201,16 @@ impl<'a, H: Host> Batch<'a, H> {
         path: &[String],
         usage: MemberUse,
     ) -> Result<hierarchy::Resolved<H::Group<'a>>> {
+        self.resolve_member_with_paint(root_id, path, usage)
+            .map(|(found, _)| found)
+    }
+
+    fn resolve_member_with_paint(
+        &mut self,
+        root_id: String,
+        path: &[String],
+        usage: MemberUse,
+    ) -> Result<(hierarchy::Resolved<H::Group<'a>>, bool)> {
         if path.is_empty() && usage != MemberUse::Parent || path.len() > hierarchy::MAX_DEPTH {
             return fail("limit", "Supply 1 to 32 child IDs.");
         }
@@ -212,6 +222,7 @@ impl<'a, H: Host> Batch<'a, H> {
             return Err(hierarchy::missing());
         }
         let host = self.host;
+        let mut ancestor_paint = root.material.is_some();
         let mut depth = 0;
         let mut remaining = self.scan_budget;
         let resolved = hierarchy::resolve(
@@ -232,6 +243,10 @@ impl<'a, H: Host> Batch<'a, H> {
                 ) {
                     let row =
                         node.describe(hierarchy::Pose::default(), hierarchy::Pose::default())?;
+                    // Use the staged root above and keep inherited paint off the leaf.
+                    if depth > 0 && depth < path.len() {
+                        ancestor_paint |= row.material.is_some();
+                    }
                     let private_leaf = usage == MemberUse::PrivateComponent && depth == path.len();
                     if row.component
                         && !private_leaf
@@ -271,7 +286,7 @@ impl<'a, H: Host> Batch<'a, H> {
         if path.len() == hierarchy::MAX_DEPTH && resolved.node.count()? > 0 {
             return fail("limit", "This group exceeds the supported nesting depth.");
         }
-        Ok(resolved)
+        Ok((resolved, ancestor_paint))
     }
 
     fn member_object(found: &hierarchy::Resolved<H::Group<'_>>) -> Result<Object> {
@@ -896,7 +911,8 @@ impl<'a, H: Host> Batch<'a, H> {
         };
         let expected = expected
             .ok_or_else(|| Failure::new("conflict", "Supply the observed occurrence handle."))?;
-        let found = self.resolve_member(root_id.clone(), &path, usage)?;
+        let (found, ancestor_paint) =
+            self.resolve_member_with_paint(root_id.clone(), &path, usage)?;
         let object = Self::member_object(&found)?;
         if object.child_count != 0 {
             return fail("placement", "Edit a leaf without children.");
@@ -1026,7 +1042,7 @@ impl<'a, H: Host> Batch<'a, H> {
         {
             return fail("scope", "Select an independent group member.");
         }
-        let (handle, change, topics) = super::super::topology::apply_tracked(
+        let (handle, change, topics) = super::super::topology::apply_for_placements(
             mesh,
             (&self.host.context().namespace, &object, Some(route)),
             None,
@@ -1035,6 +1051,7 @@ impl<'a, H: Host> Batch<'a, H> {
             self.scale,
             (&mut self.topology_left, &mut self.attribute_bytes),
             H::CURVE_BINDINGS.then_some(&mut self.patch.curve_retained),
+            ancestor_paint,
         )?;
         self.patch.attribute_topics.include(topics);
         found.world.placed(mesh.extent())?;

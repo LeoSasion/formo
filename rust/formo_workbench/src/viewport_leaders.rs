@@ -161,7 +161,8 @@ impl Geometry {
             self.text_labels
                 .iter()
                 .rev()
-                .filter(|l| l.editable)
+                // As for the text block, callers need the hit to reject
+                // the whole gesture if the leader is protected.
                 .find(|l| {
                     cursor
                         .nearest_on_segment([l.anchor, l.position].map(Vec3::from_array))

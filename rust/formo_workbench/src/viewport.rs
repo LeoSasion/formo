@@ -8272,6 +8272,11 @@ impl EraseStroke {
         clicked: bool,
     ) -> Vec<String> {
         let mode = self.mode;
+        // Native documents bind the dimension format even when there are
+        // only annotations and no mesh pick sources.
+        #[cfg(not(target_arch = "wasm32"))]
+        let native_stroke = !geometry.pick_sources.is_empty()
+            || (mode == EraseMode::Erase && geometry.dimension_format.is_some());
         let pick = |pointer| {
             let cursor = CursorProjection {
                 frame,
@@ -8301,7 +8306,7 @@ impl EraseStroke {
                 for step in first..=steps {
                     let point = start.lerp(pointer, step as f32 / steps as f32);
                     #[cfg(not(target_arch = "wasm32"))]
-                    if !geometry.pick_sources.is_empty() {
+                    if native_stroke {
                         let cursor = CursorProjection {
                             frame,
                             rect,
@@ -8312,12 +8317,16 @@ impl EraseStroke {
                         {
                             if label.editable {
                                 self.ids.insert(label.id.clone());
+                            } else {
+                                self.blocked = true;
                             }
                         } else if mode == EraseMode::Erase
                             && let Some(dim) = geometry.dimension_at(cursor, painter)
                         {
                             if dim.editable {
                                 self.ids.insert(dim.id.clone());
+                            } else {
+                                self.blocked = true;
                             }
                         } else if let Some(hit) = geometry.erase_edge(cursor, mode) {
                             match hit {
@@ -8379,7 +8388,7 @@ impl EraseStroke {
             return std::mem::take(&mut self.ids).into_iter().collect();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if !geometry.pick_sources.is_empty() {
+        if native_stroke {
             let hovered = pointer.filter(|_| !down).and_then(|pointer| {
                 geometry.erase_edge(
                     CursorProjection {
