@@ -17,6 +17,60 @@ fn apply(doc: &mut Document, steps: Value) -> Reply {
 }
 
 #[test]
+fn revoked_resource_grant_keeps_both_history_heads_available_for_retry() {
+    use formo_api::{Action, Request};
+    let mut doc = Document::default();
+    let edge = |y| json!({"op":"linework","points":[[0,y,0],[1000,y,0]]});
+    let mut states = vec![doc.export_fm()];
+    for steps in [
+        json!([edge(0)]),
+        json!([edge(500), {"op":"define_layer","name":"Survey"}]),
+        json!([edge(1000)]),
+    ] {
+        apply(&mut doc, steps);
+        states.push(doc.export_fm());
+    }
+    let restricted = Access {
+        resources: false,
+        ..Access::OWNER
+    };
+    for (action, next, needs_resources) in [
+        (Action::Undo, 2, false),
+        (Action::Undo, 1, true),
+        (Action::Undo, 0, false),
+        (Action::Redo, 1, false),
+        (Action::Redo, 2, true),
+        (Action::Redo, 3, false),
+    ] {
+        let mut request = Request::new(action);
+        request.base = Some(doc.status().revision);
+        let history = doc.history_state();
+        let before = doc.export_fm();
+        let denied = if needs_resources {
+            restricted
+        } else {
+            Access::READ
+        };
+        let rejected = doc.execute(denied, request.clone());
+        assert_eq!(rejected.error.unwrap().code, "permission");
+        assert!(rejected.events.is_empty());
+        assert_eq!(Some(doc.status().revision), request.base);
+        assert_eq!(doc.history_state(), history);
+        assert_eq!(doc.export_fm(), before);
+
+        let granted = if needs_resources {
+            Access::OWNER
+        } else {
+            restricted
+        };
+        let retry = doc.execute(granted, request);
+        assert!(retry.ok, "{:?}", retry.error);
+        assert_eq!(retry.events.len(), 1);
+        assert_eq!(doc.export_fm(), states[next]);
+    }
+}
+
+#[test]
 fn layer_rename_notifies_instance_dependencies_even_without_mesh_attributes() {
     let mut doc = Document::default();
     let seed = apply(

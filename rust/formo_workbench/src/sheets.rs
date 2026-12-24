@@ -109,6 +109,15 @@ struct SheetItem {
     problem: Option<String>,
 }
 
+impl SheetItem {
+    fn measurable(&self) -> bool {
+        self.kind == "frame"
+            && !self.hidden
+            && !self.perspective
+            && self.problem.as_deref() != Some("missing_scene")
+    }
+}
+
 #[derive(Clone, serde::Serialize, Deserialize)]
 struct TextStyle {
     family: String,
@@ -355,6 +364,13 @@ impl Sheets {
             .find(|item| self.selected.as_deref() == Some(&item.id))
     }
 
+    fn measurement_frame<'a>(&'a self, hit: Option<&'a SheetItem>) -> Option<&'a SheetItem> {
+        // A direct hit on an unusable frame cannot borrow another frame's scale.
+        hit.filter(|item| item.kind == "frame")
+            .or_else(|| self.selected())
+            .filter(|item| item.measurable())
+    }
+
     fn fit(&mut self) {
         self.zoom = 1.0;
         self.pan = Vec2::ZERO;
@@ -412,6 +428,11 @@ impl Workbench {
     pub(super) fn load_sheets(&mut self, sheets: Vec<SheetSummary>, replaced: bool) {
         let state = &mut self.sheets;
         state.invalidate_preview();
+        // Even if the frame and its bounds survived undo, its saved view
+        // may have changed. A pick or drag belongs to the old projection.
+        if state.first_point.is_some() || state.drag.is_some() {
+            state.tool(Tool::Select);
+        }
         if replaced {
             state.active = false;
             state.sheet = None;
@@ -525,6 +546,7 @@ impl Workbench {
             return;
         }
         let Some(url) = self.sheet_endpoint("sheet-export", &sheet.id) else {
+            self.sheet_export_unavailable();
             return;
         };
         let mut query = format!("{url}&format={}", format.extension());
@@ -547,18 +569,37 @@ impl Workbench {
             })
             .collect();
         let name = format!("{file_stem}.{}", format.extension());
+        api::fetch(api::Request::get(query), self.sheet_export_receiver(ctx, name, format));
+    }
+
+    fn sheet_export_unavailable(&mut self) {
+        self.sheets.notice = None;
+        self.error = Some(self.t(
+            "Sheet export requires the document service. No file was written.",
+            "图纸导出需要文档服务，未写入文件。",
+        ).into());
+    }
+
+    fn sheet_export_receiver(
+        &mut self,
+        ctx: &Context,
+        name: String,
+        format: Format,
+    ) -> impl FnOnce(Result<Vec<u8>, String>) + Send + 'static {
         self.sheets.exporting = true;
         self.sheets.notice = None;
         self.error = None;
         let sender = self.sheets.replies.0.clone();
         let ctx = ctx.clone();
-        api::fetch(api::Request::get(query), move |result| match result {
+        let protected = self.export_protected_paths();
+        move |result| match result {
             Ok(bytes) => api::save_artifact(
                 name,
                 None,
                 format.label(),
                 format.extension(),
                 bytes,
+                protected,
                 move |saved| {
                     let result = saved.map(|path| path.map(|path| path.display().to_string()));
                     if sender.send(Reply::Exported(result)).is_ok() {
@@ -571,7 +612,7 @@ impl Workbench {
                     ctx.request_repaint();
                 }
             }
-        });
+        }
     }
 
     pub(super) fn poll_sheets(&mut self, ctx: &Context) {
@@ -1275,25 +1316,15 @@ impl Workbench {
     }
 
     fn export_print_set(&mut self, ctx: &Context) {
-        let Some(url) = self.session_url("sheet-export-set") else { return };
+        let Some(url) = self.session_url("sheet-export-set") else {
+            self.sheet_export_unavailable();
+            return;
+        };
         let raster = u8::from(self.sheets.raster);
         let url = format!("{url}?lang={}&raster={raster}", self.t("en", "zh-CN"));
         let name = std::path::Path::new(&self.document_name).with_extension("pdf")
             .file_name().and_then(|part| part.to_str()).unwrap_or("FORMO.pdf").to_owned();
-        let sender = self.sheets.replies.0.clone();
-        let ctx = ctx.clone();
-        self.sheets.exporting = true;
-        self.sheets.notice = None;
-        let done = move |r| {
-            if sender.send(Reply::Exported(r)).is_ok() {
-                ctx.request_repaint();
-            }
-        };
-        api::fetch(api::Request::get(url), move |r| match r {
-            Ok(bytes) => api::save_artifact(name, None, "PDF", "pdf", bytes,
-                move |saved| done(saved.map(|path| path.map(|value| value.display().to_string())))),
-            Err(error) => done(Err(error)),
-        });
+        api::fetch(api::Request::get(url), self.sheet_export_receiver(ctx, name, Format::Pdf));
     }
 
     fn sheet_bottom(&mut self, ctx: &Context) {
@@ -1734,12 +1765,7 @@ impl Workbench {
 
     fn sheet_can_export(&self, sheet: &SheetSummary, format: Format) -> bool {
         if format == Format::Dxf {
-            return self.sheets.selected().is_some_and(|item| {
-                item.kind == "frame"
-                    && !item.hidden
-                    && !item.perspective
-                    && item.problem.as_deref() != Some("missing_scene")
-            });
+            return self.sheets.selected().is_some_and(SheetItem::measurable);
         }
         self.sheets.raster
             || !sheet
@@ -2378,14 +2404,7 @@ impl Workbench {
                         "sheet_add_dimension",
                         json!({"item":item,"points":[first,point]}),
                     );
-                } else if let Some(frame) = hit
-                    .filter(|item| item.kind == "frame" && !item.perspective)
-                    .or_else(|| {
-                        self.sheets
-                            .selected()
-                            .filter(|item| item.kind == "frame" && !item.perspective)
-                    })
-                {
+                } else if let Some(frame) = self.sheets.measurement_frame(hit) {
                     self.sheets.first_point = Some((frame.id.clone(), point));
                 } else {
                     self.sheets.notice = Some(
@@ -2909,6 +2928,82 @@ fn sheet_thumbnail([width, height]: [usize; 2], rgba: &[u8], limit: [usize; 2]) 
 #[cfg(test)]
 mod tests {
     use super::{SheetSummary, Sheets};
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn sheet_set_requires_service_and_page_failure_clears_prior_success() {
+        let ctx = super::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = super::Workbench::build(&cc, "native:".into()).unwrap();
+        app.native = Some(Default::default());
+        app.session = Some("project".into());
+        app.sheets.notice = Some("Exported".into());
+        app.export_print_set(&ctx);
+        assert!(!app.sheets.exporting && app.sheets.notice.is_none() && app.error.is_some());
+
+        // Simulate the document service failing before it can return a
+        // complete set. No save dialog or successful export may follow.
+        app.sheets.notice = Some("Exported".into());
+        let receive = app.sheet_export_receiver(&ctx, "set.pdf".into(), super::Format::Pdf);
+        receive(Err("page 2 failed".into()));
+        app.poll_sheets(&ctx);
+        assert_eq!(app.error.as_deref(), Some("page 2 failed"));
+        assert!(!app.sheets.exporting && app.sheets.notice.is_none());
+    }
+
+    #[test]
+    fn same_size_sheet_history_cancels_old_picks_drags_and_late_replies() {
+        use super::{Context, Drag, Pos2, Reply, Tool, Workbench};
+
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        let mut sheet: SheetSummary = serde_json::from_value(serde_json::json!({
+            "id":"sheet", "name":"A", "paper":"A3", "landscape":true,
+            "margin":10, "size":[420,297], "border":true,
+            "items":[{"id":"B","label":"B","kind":"frame","bounds":[5,5,80,40],
+                "origin":[5,5],"hidden":false,"locked":false,"source":"camera-1"}],
+            "paper_options":["A3"], "scales":[]
+        })).unwrap();
+        app.load_sheets(vec![sheet.clone()], true);
+        app.open_sheets();
+        app.sheets.selected = Some("B".into());
+        let key = (app.sheets.revision, sheet.id.clone(), app.chinese);
+        app.sheets.requested = Some(key.clone());
+        app.sheets.set_previews.insert(sheet.id.clone(), None);
+        app.sheets.tool(Tool::Dimension);
+        app.sheets.first_point = Some(("B".into(), [10., 12.]));
+        sheet.items[0].source = Some("camera-2".into());
+        app.load_sheets(vec![sheet.clone()], false);
+        assert!(app.sheets.tool == Tool::Select);
+        assert!(app.sheets.first_point.is_none());
+        assert_eq!(app.sheets.selected().unwrap().source.as_deref(), Some("camera-2"));
+        app.sheets.requested = Some((app.sheets.revision, sheet.id.clone(), app.chinese));
+        app.sheets.replies.0.send(Reply::Preview(key.clone(), Err("old".into()))).unwrap();
+        app.sheets.replies.0.send(Reply::SetPreview(key, Err("old".into()))).unwrap();
+        app.poll_sheets(&ctx);
+        assert!(app.sheets.preview_error.is_none());
+        assert!(app.sheets.set_previews.is_empty());
+        app.sheets.drag = Some(Drag {
+            item: sheet.items[0].clone(),
+            start: Pos2::ZERO,
+            corner: None,
+        });
+        sheet.items[0].source = Some("camera-1".into());
+        app.load_sheets(vec![sheet.clone()], false);
+        assert!(app.sheets.drag.is_none());
+        assert_eq!(app.sheets.measurement_frame(None).unwrap().id, "B");
+        let mut other = sheet.items[0].clone();
+        other.id = "C".into();
+        other.perspective = true;
+        assert!(app.sheets.measurement_frame(Some(&other)).is_none());
+        other.perspective = false;
+        other.problem = Some("missing_scene".into());
+        assert!(app.sheets.measurement_frame(Some(&other)).is_none());
+        sheet.items[0].hidden = true;
+        app.load_sheets(vec![sheet], false);
+        assert!(app.sheets.measurement_frame(None).is_none());
+    }
 
     #[test]
     fn sheet_thumbnail_preserves_single_pixel_lines() {

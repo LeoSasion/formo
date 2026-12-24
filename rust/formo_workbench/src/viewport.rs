@@ -4510,7 +4510,10 @@ impl Viewport {
             box_parts
         } else {boundary_pick};
         #[cfg(not(target_arch="wasm32"))]
-        let boundary_pick = if self.eraser.last.is_none() && !self.eraser.local.is_empty() {
+        let boundary_pick = if self.eraser.last.is_none() && std::mem::take(&mut self.eraser.blocked) {
+            self.eraser.local.clear();
+            Some(BoundaryPick::Blocked)
+        } else if self.eraser.last.is_none() && !self.eraser.local.is_empty() {
             let mut by_owner = std::collections::BTreeMap::<_, Vec<_>>::new();
             for (id, edge) in std::mem::take(&mut self.eraser.local) {
                 by_owner.entry(id).or_default().push(edge);
@@ -7325,8 +7328,10 @@ impl Geometry {
                 continue;
             }
             #[cfg(not(target_arch="wasm32"))]
-            let original=matches!(mode,EdgePick::Restore) && edge.source_edge.is_some() &&
-                edge.object.as_ref().is_some_and(|id|self.editable_sources.contains_key(id));
+            let original = matches!(mode, EdgePick::Restore)
+                && edge.source_edge.is_some()
+                && (edge.locked_owner.is_some()
+                    || edge.object.as_ref().is_some_and(|id| self.editable_sources.contains_key(id)));
             #[cfg(target_arch="wasm32")]
             let original=false;
             if matches!(mode, EdgePick::Bevel | EdgePick::Soften | EdgePick::Restore)
@@ -7459,14 +7464,26 @@ impl Geometry {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn erase_edge(&self, cursor: CursorProjection, mode: EraseMode) -> Option<(String, usize)> {
+    fn erase_edge(
+        &self,
+        cursor: CursorProjection,
+        mode: EraseMode,
+    ) -> Option<Result<(String, usize), ()>> {
         let mode = if mode == EraseMode::Restore {
             EdgePick::Restore
         } else {
             EdgePick::LocalEdge
         };
-        let edge = self.visible_local_edge(cursor, mode)?;
-        Some((edge.object.clone()?, usize::from(edge.source_edge?)))
+        let edge = self.visible_edge_hit(cursor, mode)?;
+        if edge.locked_owner.is_some() {
+            return Some(Err(()));
+        }
+        let id = edge.object.as_ref()?;
+        let index = usize::from(edge.source_edge?);
+        // A direct mesh can have a writable placement but a protected
+        // segment elsewhere in its definition. Never skip that hit and
+        // apply just the remainder of the stroke to neighbouring meshes.
+        Some(self.editable_sources.contains_key(id).then(|| (id.clone(), index)).ok_or(()))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -7487,6 +7504,14 @@ impl Geometry {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn visible_local_edge(&self, cursor: CursorProjection, mode: EdgePick) -> Option<&Edge> {
+        let edge = self.visible_edge_hit(cursor, mode)?;
+        self.editable_sources.get(edge.object.as_ref()?)?;
+        edge.source_edge?;
+        Some(edge)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn visible_edge_hit(&self, cursor: CursorProjection, mode: EdgePick) -> Option<&Edge> {
         let hits = self.edge_hits(cursor, mode);
         let hit = hits
             .iter()
@@ -7498,9 +7523,6 @@ impl Geometry {
         }) {
             return None;
         }
-        let id = hit.edge.object.as_ref()?;
-        self.editable_sources.get(id)?;
-        hit.edge.source_edge?;
         Some(hit.edge)
     }
 
@@ -8231,6 +8253,8 @@ struct EraseStroke {
     curves: BTreeSet<String>,
     #[cfg(not(target_arch="wasm32"))]
     local:BTreeSet<(String,usize)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    blocked: bool,
 }
 
 impl EraseStroke {
@@ -8277,7 +8301,7 @@ impl EraseStroke {
                 for step in first..=steps {
                     let point = start.lerp(pointer, step as f32 / steps as f32);
                     #[cfg(not(target_arch = "wasm32"))]
-                    if !geometry.editable_sources.is_empty() {
+                    if !geometry.pick_sources.is_empty() {
                         let cursor = CursorProjection {
                             frame,
                             rect,
@@ -8295,8 +8319,34 @@ impl EraseStroke {
                             if dim.editable {
                                 self.ids.insert(dim.id.clone());
                             }
-                        } else if let Some(key) = geometry.erase_edge(cursor, mode) {
-                            self.local.insert(key);
+                        } else if let Some(hit) = geometry.erase_edge(cursor, mode) {
+                            match hit {
+                                Err(()) => self.blocked = true,
+                                Ok(key) if !self.local.contains(&key) => {
+                                    let (id, index) = key;
+                                    let Some(source) = geometry.pick_sources.get(geometry.editable_sources[&id]) else {
+                                        self.blocked = true;
+                                        continue;
+                                    };
+                                    let edge = formo_api::Element {
+                                        kind: formo_api::ElementKind::Edge,
+                                        index,
+                                    };
+                                    // Use the same ordered curve as a single selection click.
+                                    // Each subsequent sample on this run is already staged.
+                                    if let Some(part) = source.selection(edge, 1)
+                                        && (mode != EraseMode::Soften
+                                            || part.edges.iter().all(|&i| source.visible_edge_softness(i).is_some()))
+                                    {
+                                        self.local.extend(
+                                            part.edges.into_iter().map(|i| (id.clone(), i)),
+                                        );
+                                    } else {
+                                        self.blocked = true;
+                                    }
+                                }
+                                Ok(_) => {}
+                            }
                         } else if mode == EraseMode::Erase
                             && let Some(hit) = geometry.guide_at(cursor, None, true)
                             && let Some(id) = &hit.guide.id
@@ -8322,10 +8372,14 @@ impl EraseStroke {
         if released {
             self.last = None;
             self.curves.clear();
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.blocked {
+                self.ids.clear();
+            }
             return std::mem::take(&mut self.ids).into_iter().collect();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if !geometry.editable_sources.is_empty() {
+        if !geometry.pick_sources.is_empty() {
             let hovered = pointer.filter(|_| !down).and_then(|pointer| {
                 geometry.erase_edge(
                     CursorProjection {
@@ -8334,7 +8388,7 @@ impl EraseStroke {
                         pointer,
                     },
                     mode,
-                )
+                ).and_then(Result::ok)
             });
             if mode == EraseMode::Erase {
                 let over = pointer
@@ -9947,7 +10001,7 @@ mod tests {
         let cursor = CursorProjection { frame, rect, pointer: pixel(35., 30.) };
         let hit = geometry.construction(cursor, ViewportTool::TerrainHeight).unwrap();
         assert_eq!(hit.source.edge.unwrap().source_edge, Some(0));
-        assert_eq!(geometry.erase_edge(cursor, EraseMode::Erase), Some(("contours".into(), 1)));
+        assert_eq!(geometry.erase_edge(cursor, EraseMode::Erase), Some(Ok(("contours".into(), 1))));
         assert_eq!(geometry.terrain_height_edge(cursor, hit), None);
         let cursor = CursorProjection { pointer: pixel(35., 33.), ..cursor };
         let hit = geometry.construction(cursor, ViewportTool::TerrainHeight).unwrap();

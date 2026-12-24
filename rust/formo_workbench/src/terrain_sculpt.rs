@@ -139,11 +139,16 @@ impl Workbench {
                 ] {
                     if chrome::menu_row(ui, self.t(en, zh), "", false, true).clicked() {
                         self.set_tool(crate::app::Tool::Select);
-                        if self.is_native(){
-                            let sources=self.terrain_sources();
-                            let guides=self.selected_guides.keys().copied().collect::<Vec<_>>();
-                            self.edit(ui.ctx(),json!({"op":op,"sources":sources,"guides":guides,"size":self.terrain.sculpt.cell}));
-                        }else{
+                        if self.is_native() {
+                            let sources = self.terrain_sources();
+                            let command = if op == "terrain_points" {
+                                let guides = self.selected_guides.keys().copied().collect::<Vec<_>>();
+                                json!({"op":op,"sources":sources,"guides":guides})
+                            } else {
+                                json!({"op":op,"sources":sources,"size":self.terrain.sculpt.cell})
+                            };
+                            self.edit(ui.ctx(), command);
+                        } else {
                             self.edit(ui.ctx(), json!({"op":op,"ids":self.selected,"size":0}));
                         }
                         ui.close();

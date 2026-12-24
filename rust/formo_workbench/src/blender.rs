@@ -316,12 +316,13 @@ impl Workbench {
             "PNG image"
         };
         let stem = crate::api::document_stem(&self.document_name);
+        let protected = self.export_protected_paths();
         let name = format!("{stem}-render.{kind}");
         let send = self.blender.send(ctx);
         api::fetch(
             api::Request::get(format!("{url}?kind={kind}")),
             move |result| match result {
-                Ok(bytes) => api::save_artifact(name, None, label, kind, bytes, move |result| {
+                Ok(bytes) => api::save_artifact(name, None, label, kind, bytes, protected, move |result| {
                     send(Reply::Saved(result))
                 }),
                 Err(error) => send(Reply::Saved(Err(error))),

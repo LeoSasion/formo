@@ -478,13 +478,14 @@ impl Workbench {
                     .and_then(|name| name.to_str())
                     .unwrap_or("FORMO")
             );
+            let protected = self.export_protected_paths();
             api::fetch(Request::get(url), move |response| {
                 let done = move |result| {
                     let _ = tx.send(Event::Saved(result));
                     ctx.request_repaint();
                 };
                 match response {
-                    Ok(bytes) => api::save_artifact(name, None, "ZIP", "zip", bytes, done),
+                    Ok(bytes) => api::save_artifact(name, None, "ZIP", "zip", bytes, protected, done),
                     Err(error) => done(Err(error)),
                 }
             });

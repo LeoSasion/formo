@@ -357,6 +357,7 @@ fn failure(error: Failure) -> String {
         "opening_exists" => return "请先推穿已有的内面，再画下一个矩形。".into(),
         "opening_gap" => return "窗洞之间须留出大于 0.1 毫米的净距，请调整尺寸或位置。".into(),
         "pull_depth" => return "请减小推拉距离，保留大于 0.1 毫米的厚度。只有支持贯通的分区可推至背面。".into(),
+        "duplicate_id" => return "对象 ID 重复，无法确定目标。原文档未变。".into(),
         "object_in_use" => return "尺寸或插件记录仍引用所选构件，原文档未变。".into(),
         "protected_record" => return "工程含未声明对象引用的插件数据，无法安全改变对象或路径。".into(),
         "protected_curve" => return "此次操作可能改变已有曲线编号，原文档未变。".into(),

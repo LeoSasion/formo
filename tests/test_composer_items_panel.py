@@ -264,6 +264,10 @@ for n in range(8):                          # the eye, and its deferred rebuild
                       else Qt.Checked)
     del row, rows
     pump()
+comp.close()
+win._saved_version = win.viewport.scene.version
+win.close()
+pump()
 print("survived", flush=True)
 sys.exit(0)
 """
@@ -276,18 +280,15 @@ def test_rebuilding_after_a_right_click_on_a_row_does_not_crash(tmp_path):
     import subprocess
     import sys
     from pathlib import Path
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", INGETRAZO_RUST="0",
-               PYTHONPATH=str(Path(__file__).resolve().parent.parent))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    root = str(Path(__file__).resolve().parent.parent)
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [root, env.get("PYTHONPATH")]))
     for var, sub in (("XDG_CONFIG_HOME", "c"), ("XDG_DATA_HOME", "d"),
                      ("XDG_CACHE_HOME", "k"), ("XDG_STATE_HOME", "s")):
         (tmp_path / sub).mkdir()
         env[var] = str(tmp_path / sub)
     run = subprocess.run(
         [sys.executable, "-c", _RIGHT_CLICK_THEN_EYES, str(tmp_path / "qs")],
-        env=env, capture_output=True, text=True, timeout=120)
-    # Windows: os._exit after «survived» can still die in shiboken's own
-    # teardown (0xC0000005, 3 runs in 10 on the 0.6.2 round, as in 0.6.1);
-    # the scenario already got through by then.
-    exit_ok = run.returncode == 0 or (
-        sys.platform == "win32" and run.returncode == 0xC0000005)
-    assert exit_ok and "survived" in run.stdout, run.stderr[-2000:]
+        env=env, capture_output=True, text=True, errors="replace", timeout=120)
+    assert run.returncode == 0, (run.returncode, run.stderr[-2000:])
+    assert "survived" in run.stdout, run.stderr[-2000:]

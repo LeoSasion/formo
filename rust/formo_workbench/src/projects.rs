@@ -125,6 +125,11 @@ impl Projects {
         self.started
     }
 
+    #[cfg(test)]
+    pub(super) fn expire_scheduled_backup(&mut self) {
+        *self.backup_at.as_mut().expect("dirty project scheduled recovery") = Instant::now();
+    }
+
     pub(super) fn schedule_backup(&mut self, preferences: super::document_preferences::SavePreferences) {
         if preferences.auto_recovery {
             self.backup_at.get_or_insert_with(|| {
@@ -195,6 +200,48 @@ impl Projects {
 mod recovery_tests {
     use super::*;
     use crate::app::document_preferences::SavePreferences;
+
+    #[test]
+    fn pdf_exports_preserve_active_inactive_and_opening_projects_even_under_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let cc = eframe::CreationContext::_new_kittest(Context::default());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        let active = dir.path().join("active.pdf");
+        let inactive = dir.path().join("inactive.fm");
+        let opening = dir.path().join("opening.pdf");
+        let alias = dir.path().join("alias.pdf");
+        for path in [&active, &inactive, &opening] {
+            std::fs::write(path, b"project").unwrap();
+        }
+        std::fs::hard_link(&inactive, &alias).unwrap();
+        app.document_path = Some(active.clone());
+        app.pending_open_path = Some(opening.clone());
+        app.projects.inactive.push(Project {
+            session: "other".into(),
+            name: "inactive.fm".into(),
+            path: Some(inactive),
+            recovery_key: None,
+            backup_epoch: 0,
+            dirty: false,
+            edits: DocumentEdits::loaded(0),
+            views: app.project_views(),
+            selection: vec![],
+        });
+        for target in [active, alias, opening] {
+            let (tx, rx) = mpsc::channel();
+            api::save_artifact(
+                "sheets.pdf".into(),
+                Some(target.clone()),
+                "PDF",
+                "pdf",
+                b"export".to_vec(),
+                app.export_protected_paths(),
+                move |result| tx.send(result).unwrap(),
+            );
+            assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().is_err());
+            assert_eq!(std::fs::read(target).unwrap(), b"project");
+        }
+    }
 
     #[test]
     fn native_recovery_and_manual_save_use_the_same_camera_and_layout() {
@@ -658,6 +705,9 @@ impl Workbench {
             self.finish_plugin_observers(Phase::Closed);
             self.discard_active_project();
             self.delete_project(&session);
+            self.reset_assistant(None);
+            self.solid_inspector = Default::default();
+            self.solid_tools.close();
             self.session = None;
             self.modeling.applied(None, None);
             self.document_path = None;

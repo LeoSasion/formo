@@ -44,7 +44,7 @@ impl super::Patch {
             flags.membership |= membership;
             flags.placement |= placement;
         };
-        if let Some(rename) = &self.layer_rename {
+        if let Some(rename) = &self.resource_rename {
             for id in &rename.definitions {
                 mark(id, true, false, false);
             }
@@ -178,6 +178,7 @@ impl super::Patch {
             || self.replacement.is_some()
             || self.attribute_topics.materials
             || !self.materials.is_empty()
+            || !changes.materials_removed.is_empty()
             || self.texture.is_some()
             || !self.colors.is_empty()
             || self.created.iter().any(|c| c.object.material.is_some());
@@ -186,7 +187,7 @@ impl super::Patch {
             || self.attribute_topics.layers
             || !self.layers.is_empty()
             || !self.layer_changes.is_empty()
-            || self.layer_rename.is_some()
+            || !changes.layers_removed.is_empty()
             || self.active_layer.is_some()
             || self.created.iter().any(|c| c.object.layer.is_some());
         for e in &self.edited {

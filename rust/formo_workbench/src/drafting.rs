@@ -1051,8 +1051,7 @@ impl Workbench {
                 return;
             }
         };
-        let mut protected = self.projects.inactive_paths();
-        protected.extend(self.document_path.clone());
+        let protected = self.export_protected_paths();
         #[cfg(feature = "qa-benchmark")]
         let path = ctx.data_mut(|d| d.remove_temp(egui::Id::new(format!("qa-{kind}-destination"))));
         #[cfg(not(feature = "qa-benchmark"))]

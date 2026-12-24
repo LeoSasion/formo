@@ -154,7 +154,12 @@ impl Default for Import {
 }
 
 enum Event {
-    Picked(String, Import, Result<Option<PickedFile>, String>),
+    Picked(
+        String,
+        Option<String>,
+        Import,
+        Result<Option<PickedFile>, String>,
+    ),
     Profile(u64, Result<Profile, String>),
     Csv(String, String, Result<Vec<u8>, String>),
     Saved(String, Result<Option<PathBuf>, String>),
@@ -213,19 +218,13 @@ impl Default for Terrain {
 
 impl Terrain {
     pub(super) fn apply(&mut self, snapshot: TerrainSnapshot, replaced: bool) {
-        self.interval_drag = None;
         if replaced {
-            self.selected = None;
-            self.selected_profile = None;
-            self.import = None;
-            self.placing = false;
-            self.sculpt = Default::default();
-            self.start = None;
-            self.picking = false;
-            self.saving = false;
-            self.fit_import = false;
-            self.message = None;
+            // Disconnect old pickers and exports even if the user switches
+            // back to the same session before a callback arrives.
+            *self = Self::default();
         }
+        self.interval_drag = None;
+        let previous_surface = self.selected.clone();
         let new_route = snapshot.profiles.iter().rev().find(|candidate| {
             !self
                 .snapshot
@@ -254,15 +253,21 @@ impl Terrain {
             self.selected = snapshot.surfaces.last().map(|surface| surface.id.clone());
         }
         self.snapshot = snapshot;
-        self.validate_profile();
+        self.validate_profile(previous_surface != self.selected);
         self.invalidate_profile();
     }
 
-    fn validate_profile(&mut self) {
+    fn validate_profile(&mut self, surface_changed: bool) {
         if !self.snapshot.profiles.iter().any(|item| {
             Some(&item.id) == self.selected_profile.as_ref()
                 && Some(&item.terrain_id) == self.selected.as_ref()
         }) {
+            // Deleting the active profile must not redirect export or a
+            // subsequent delete to a different route on the same terrain.
+            if !surface_changed {
+                self.selected_profile = None;
+                return;
+            }
             self.selected_profile = self
                 .snapshot
                 .profiles
@@ -292,6 +297,17 @@ fn deliver(tx: &Sender<Event>, ctx: &Context, event: Event) {
     if tx.send(event).is_ok() {
         ctx.request_repaint();
     }
+}
+
+#[test]
+fn replacing_terrain_disconnects_pending_survey_pickers() {
+    let mut terrain = Terrain::default();
+    let old = terrain.sender.clone();
+    terrain.picking = true;
+    terrain.apply(TerrainSnapshot::default(), true);
+    assert!(!terrain.picking);
+    let event = Event::Picked("project".into(), None, Import::default(), Ok(None));
+    assert!(old.send(event).is_err());
 }
 
 impl Workbench {
@@ -429,10 +445,14 @@ impl Workbench {
         }
         while let Ok(event) = self.terrain.receiver.try_recv() {
             match event {
-                Event::Picked(session, options, result)
+                Event::Picked(session, base, options, result)
                     if Some(&session) == self.session.as_ref() =>
                 {
                     self.terrain.picking = false;
+                    // The datum or north angle may have changed during file selection.
+                    if base.as_deref() != self.modeling.revision() {
+                        continue;
+                    }
                     match result {
                         Ok(Some(file)) => self.upload_terrain(ctx, options, file),
                         Ok(None) => {}
@@ -461,6 +481,7 @@ impl Workbench {
                                 "Terrain profile CSV",
                                 "csv",
                                 bytes,
+                                self.export_protected_paths(),
                                 move |result| deliver(&tx, &ctx, Event::Saved(session, result)),
                             );
                         }
@@ -572,10 +593,11 @@ impl Workbench {
         });
         if choose && let Some(session) = self.session.clone() {
             self.terrain.picking = true;
+            let base = self.modeling.revision().map(str::to_owned);
             let tx = self.terrain.sender.clone();
             let ctx = ctx.clone();
             api::pick_bytes("Survey points", &["csv", "txt"], move |result| {
-                deliver(&tx, &ctx, Event::Picked(session, options, result))
+                deliver(&tx, &ctx, Event::Picked(session, base, options, result))
             });
         } else if !cancel && !result.should_close() {
             self.terrain.import = Some(options);
@@ -655,7 +677,14 @@ impl Workbench {
 
     #[cfg(test)]
     pub(super) fn test_survey_file(&mut self, ctx: &Context, csv: &str, utm: bool) {
+        self.test_queue_survey_file(ctx, csv, utm);
+        self.poll_terrain(ctx);
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_queue_survey_file(&mut self, ctx: &Context, csv: &str, utm: bool) {
         self.panel = Panel::Terrain;
+        self.terrain.picking = true;
         let session = self.session.clone().unwrap();
         let input = PickedFile {
             name: "survey.csv".into(),
@@ -667,6 +696,7 @@ impl Workbench {
             ctx,
             Event::Picked(
                 session,
+                self.modeling.revision().map(str::to_owned),
                 Import {
                     utm,
                     ..Default::default()
@@ -674,7 +704,6 @@ impl Workbench {
                 Ok(Some(input)),
             ),
         );
-        self.poll_terrain(ctx);
     }
 
     #[cfg(test)]
@@ -732,7 +761,7 @@ impl Workbench {
                 });
                 if selected != self.terrain.selected {
                     self.terrain.selected = selected;
-                    self.terrain.validate_profile();
+                    self.terrain.validate_profile(true);
                     self.terrain.invalidate_profile();
                     self.cancel_terrain_placement();
                 }
@@ -1045,4 +1074,40 @@ fn elevation_axis(low: f64, high: f64) -> (f64, f64, f64) {
     let bottom = (low / step).floor() * step;
     let top = ((high / step).ceil() * step).max(bottom + step);
     (bottom, top, step)
+}
+
+#[test]
+fn removing_the_selected_profile_never_selects_its_neighbour() {
+    let snapshot = |ids: &[&str]| TerrainSnapshot {
+        surfaces: vec![Surface {
+            id: "hill".into(),
+            name: "Hill".into(),
+            source: String::new(),
+            points: 0,
+            show_contours: true,
+            spacing: 1.0,
+            visible: true,
+        }],
+        profiles: ids.iter().map(|&id| ProfileEntry {
+            id: id.into(),
+            name: id.into(),
+            terrain_id: "hill".into(),
+        }).collect(),
+        datum: None,
+    };
+    let mut terrain = Terrain::default();
+    terrain.apply(snapshot(&["A", "B", "C"]), true);
+    terrain.selected_profile = Some("B".into());
+    terrain.apply(snapshot(&["B", "C"]), false);
+    assert_eq!(terrain.selected_profile.as_deref(), Some("B"));
+    terrain.pending_profile = true;
+    let revision = terrain.revision;
+    terrain.apply(snapshot(&["C"]), false);
+    assert_ne!(terrain.revision, revision);
+    assert!(!terrain.pending_profile);
+    assert!(terrain.selected_profile.is_none());
+    terrain.apply(snapshot(&["C"]), false);
+    assert!(terrain.selected_profile.is_none());
+    terrain.apply(snapshot(&["B", "C"]), false);
+    assert_eq!(terrain.selected_profile.as_deref(), Some("B"));
 }

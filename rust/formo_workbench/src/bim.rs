@@ -172,13 +172,14 @@ impl Workbench {
         let description = if format == "ifc" { "IFC" } else { "CSV" };
         let ctx = ctx.clone();
         let send = self.bim.events.0.clone();
+        let protected = self.export_protected_paths();
         api::fetch(Request::get(url), move |data| {
             let finish = move |result| {
                 let _ = send.send(BimEvent::Saved(result));
                 ctx.request_repaint();
             };
             match data {
-                Ok(bytes) => api::save_artifact(title, None, description, format, bytes, finish),
+                Ok(bytes) => api::save_artifact(title, None, description, format, bytes, protected, finish),
                 Err(error) => finish(Err(error)),
             }
         });

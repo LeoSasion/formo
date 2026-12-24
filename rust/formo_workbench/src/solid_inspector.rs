@@ -168,6 +168,8 @@ impl SolidInspector {
     }
 
     fn choose(&mut self, row: Option<String>, index: usize, focus: bool) {
+        self.report = None;
+        self.waiting = false;
         self.selection = (row, index);
         self.revision = None;
         self.sequence += 1;
@@ -387,6 +389,8 @@ impl Workbench {
             return;
         };
         let enabled = !self.busy
+            && self.session.is_some()
+            && self.solid_inspector.revision.is_some()
             && !self.solid_inspector.waiting
             && self.solid_inspector.revision.as_deref() == self.modeling.revision();
         let any = report.rows.iter().any(|row| row.repairable);
@@ -516,4 +520,40 @@ fn refresh_cannot_offer_a_repair_from_an_old_report() {
             .is_none()
     );
     assert!(inspector.focus && inspector.report.is_none());
+}
+
+#[test]
+fn replacement_at_the_same_revision_discards_repair_targets_and_pending_replies() {
+    use crate::api::Update;
+    use crate::native::{Job, Projects};
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+    let projects = Projects::default();
+    app.native = Some(projects.clone());
+    app.apply_snapshot(projects.run(Job::New).unwrap(), Update::Opened, None);
+    let revision = app.modeling.revision().unwrap().to_owned();
+    let panel = &mut app.solid_inspector;
+    let seq = panel.begin_request(&revision);
+    let tx = panel.reply.0.clone();
+    let report = Report {
+        rows: vec![],
+        row: "A".into(),
+        index: 0,
+        issues: vec![Issue { kind: Kind::Stray, repairable: true, blocked: None }],
+        geometry: Geometry { bounds: None, segments: vec![], selection: vec!["A".into()] },
+    };
+    panel.finish_request((seq, Ok(report)), Some(&revision), false);
+    assert!(panel.report.is_some());
+    tx.send((seq, Err("queued error from A".into()))).unwrap();
+    let mut b = projects.run(Job::New).unwrap();
+    b.revision = Some(revision.clone());
+    app.apply_snapshot(b, Update::Opened, None);
+    assert!(app.solid_inspector.report.is_none());
+    assert_eq!(app.solid_inspector.selection, (None, 0));
+    assert_eq!(app.solid_inspector.begin_request(&revision), seq);
+    assert!(tx.send((seq, Err("old repair".into()))).is_err());
+    app.poll_solid_inspector(&ctx);
+    assert!(app.solid_inspector.waiting && app.solid_inspector.error.is_none());
+    assert!(app.selected.is_empty());
 }

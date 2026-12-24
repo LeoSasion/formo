@@ -193,6 +193,33 @@ fn local_survey_stations_reopen_resample_and_protect() {
 }
 
 #[test]
+fn profile_queries_follow_the_route_id_after_earlier_and_selected_deletions() {
+    let mut doc = Document::default();
+    let surface = edit(&mut doc, survey(LOCAL), true)["created"][0].clone();
+    let [a, b, c] = [10000, 30000, 50000].map(|y| {
+        add(
+            &mut doc,
+            json!({"kind":"add_profile","target":surface,"points":[[25000,y,0],[75000,y,0]]}),
+        )
+    });
+    let expected = doc.terrain_profile(&b).unwrap().csv();
+    let neighbour = doc.terrain_profile(&c).unwrap().csv();
+    assert_ne!(expected, neighbour);
+    let remove = |id: &str| json!([{"op":"terrain","edit":{"kind":"remove_profile","id":id}}]);
+    apply(&mut doc, remove(&a), "apply", true, true);
+    let mut doc = Document::from_fm(&doc.export_fm()).unwrap();
+    assert_eq!(doc.terrain_profile(&b).unwrap().csv(), expected);
+    apply(&mut doc, remove(&b), "apply", true, true);
+    assert!(doc.terrain_profile(&b).is_err());
+    apply(&mut doc, json!([]), "undo", false, true);
+    assert_eq!(doc.terrain_profile(&b).unwrap().csv(), expected);
+    apply(&mut doc, json!([]), "redo", true, true);
+    let doc = Document::from_fm(&doc.export_fm()).unwrap();
+    assert!(doc.terrain_profile(&b).is_err());
+    assert_eq!(doc.terrain_profile(&c).unwrap().csv(), neighbour);
+}
+
+#[test]
 fn utm_uses_first_anchor_and_preserves_vertical_reference() {
     let mut doc = Document::default();
     let mut source=survey("P1;8600000;500000;1250\nP2;8600000;500020;1260\nP3;8600020;500020;1260\nP4;8600020;500000;1250,0");

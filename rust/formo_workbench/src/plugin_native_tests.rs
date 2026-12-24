@@ -316,6 +316,57 @@ fn native_align_scopes() {
 }
 
 #[test]
+#[ignore = "requires formo_solids.wasm"]
+fn native_repair_checks_each_target_and_rolls_back_the_whole_batch() {
+    for locked in [true, false] {
+        let projects = Projects::default();
+        let (blank, endpoint) = native(&projects, Job::New);
+        let call = caller(endpoint.clone());
+        // Both graphs are cycles. Only the kernel can reject the crossing
+        // after staging the first repair, or enforce the second layer's lock.
+        let second = if locked {
+            json!([[2,0,0],[3,0,0],[3,1,0],[2,1,0],[2,0,0]])
+        } else {
+            json!([[2,0,0],[3,1,0],[3,0,0],[2,1,0],[2,0,0]])
+        };
+        let seed = call(
+            json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"linework","points":[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,0]]},
+                {"op":"define_layer","name":"Survey"},
+                {"op":"activate_layer","name":"Survey"},
+                {"op":"linework","points":second},
+                {"op":"activate_layer","name":"Layer 0"},
+                {"op":"set_layer_state","name":"Survey","locked":locked}
+            ]}),
+            &blank,
+        );
+        assert_eq!(seed["ok"], true, "{seed}");
+        let base = seed["revision"].as_str().unwrap();
+        let ids = seed["events"][0]["changes"]["created"].as_array().unwrap();
+        assert_eq!(ids.len(), 2);
+        let before = projects.save(endpoint.key(), base, None).unwrap();
+        for start in [1, 0] {
+            let result = call(
+                json!({"plugin":"formo.solid.fill","action":"apply","base":base,
+                       "arguments":{"ids":&ids[start..]}}),
+                base,
+            );
+            let code = if locked { "locked" } else { "polygon" };
+            assert_eq!(result["error"]["code"], code, "{result}");
+            assert_eq!(result["error"]["step"], 1 - start);
+            assert_eq!(result["revision"], base);
+            assert_eq!(result["events"], json!([]));
+            assert_eq!(projects.save(endpoint.key(), base, None).unwrap(), before);
+        }
+        let undo = call(json!({"version":1,"action":"undo"}), base);
+        let empty = projects.run(Job::Refresh(endpoint.key().into())).unwrap();
+        assert!(empty.objects.unwrap().is_empty() && !empty.can_undo && empty.can_redo);
+        let redo = call(json!({"version":1,"action":"redo"}), undo["revision"].as_str().unwrap());
+        assert_eq!(projects.save(endpoint.key(), redo["revision"].as_str().unwrap(), None).unwrap(), before);
+    }
+}
+
+#[test]
 #[ignore = "requires formo_solids.wasm and formo_inspector.wasm"]
 fn native_guest_authority_and_interleaved_edit() {
     use formo_api::Action;
@@ -653,6 +704,10 @@ fn native_plugin_suite() {
     run("plugins::native_tests::native_align_scopes", &["SOLIDS"]);
     run("plugins::native_tests::native_resize_opening", &["SOLIDS"]);
     run("plugins::native_tests::native_move_partition", &["SOLIDS"]);
+    run(
+        "plugins::native_tests::native_repair_checks_each_target_and_rolls_back_the_whole_batch",
+        &["SOLIDS"],
+    );
     run(
         "plugins::native_tests::service_receipt_lost_after_commit",
         &["WALL"],

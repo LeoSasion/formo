@@ -489,6 +489,12 @@ impl Library {
             exchange,
         }))
     }
+    pub(super) fn rename(&mut self, old: &str, new: &str) {
+        if let Some(tile) = self.0.remove(old) {
+            self.0.insert(new.to_owned(), tile);
+        }
+    }
+
     pub(super) fn swap(&mut self, change: &mut Change) {
         change.exchange = match change.exchange.take() {
             Some(next) => self.0.insert(change.name.clone(), next),

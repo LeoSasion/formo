@@ -427,6 +427,63 @@ fn complementary_material_fragments_are_one_part() {
 }
 
 #[test]
+fn joining_skins_must_keep_the_local_frame_of_inherited_texture() {
+    for shift in [0., 0.25] {
+        let mut recipe: Value = serde_json::from_str(include_str!("two-skins.json")).unwrap();
+        // The second skin inherits Birch from the assembly. Its world points
+        // still form exactly the same box in both cases.
+        for p in recipe[3]["mesh"]["points"].as_array_mut().unwrap() {
+            p[0] = json!(p[0].as_f64().unwrap() - shift);
+        }
+        recipe[5] = json!({"op":"translate","target":{"ref":"b"},"delta":[shift,0,0]});
+        if shift == 0. {
+            recipe.as_array_mut().unwrap().pop();
+        }
+        let (mut doc, id, members) = assembly(recipe);
+        apply(
+            &mut doc,
+            "apply",
+            json!([{"op":"set_material_texture","name":"Birch",
+                "image":{"pixels":[2,1],"metres":[0.8,0.4],"rgba":"/wAA/wAA//8="}}]),
+        );
+        apply(
+            &mut doc,
+            "apply",
+            json!([{"op":"paint","target":{"id":id},"material":"Birch"}]),
+        );
+        let before = saved(&doc);
+        let mut doc = Document::from_fm(&before).unwrap();
+        if shift == 0. {
+            let joined = reviewed(&mut doc, &id, false, &members);
+            assert!(joined.ok, "{joined:?}");
+            let mut cache = DrawingCache::default();
+            let drawing = doc.drawing(&mut cache).unwrap();
+            assert_eq!(drawing.items[1].material, Some("Birch"));
+            assert!(drawing.items[1].object.material.is_none());
+            saved(&doc);
+        } else {
+            let status = doc.status();
+            let review = doc.split_parts_review(&status.revision, &id, false);
+            assert_eq!(review.unwrap_err().code, "protected");
+            let r = doc.split_parts_reviewed(
+                Access {
+                    remove: true,
+                    ..Access::OWNER
+                },
+                &status.revision,
+                &id,
+                false,
+                &members,
+            );
+            assert!(!r.ok && r.events.is_empty());
+            assert_eq!(r.error.unwrap().code, "protected");
+            assert_eq!(status, doc.status());
+            assert_eq!(saved(&doc), before);
+        }
+    }
+}
+
+#[test]
 fn material_fragment_guard_rejects_gaps_conflicting_edges_and_layers() {
     for mode in ["gap", "edge", "layer", "locked", "stale"] {
         let mut recipe: Value = serde_json::from_str(include_str!("two-skins.json")).unwrap();

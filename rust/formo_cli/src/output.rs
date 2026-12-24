@@ -44,6 +44,27 @@ mod tests {
     use formo_core::model::Access;
 
     #[test]
+    fn incomplete_or_racing_exports_never_replace_another_file() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("assembly.step");
+        let failed = publish(&path, |file| {
+            file.write_all(b"partial")?;
+            Err::<(), _>(io::Error::other("export interrupted"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(dir.path().read_dir()?.count(), 0);
+        let raced = publish(&path, |file| {
+            file.write_all(b"complete")?;
+            File::create_new(&path)?.write_all(b"other output")
+        });
+        assert!(raced.is_err());
+        assert!(write_new(&path, b"retry").is_err());
+        assert_eq!(std::fs::read(&path)?, b"other output");
+        assert_eq!(dir.path().read_dir()?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn refuse_before_publication_and_retry_at_the_exact_limit() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("large.fm");

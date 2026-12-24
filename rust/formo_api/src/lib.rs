@@ -1052,6 +1052,11 @@ pub enum Step {
         name: String,
         rgb: [u8; 3],
     },
+    /// Rename one native palette entry and its references as the only step.
+    RenameMaterial {
+        name: String,
+        new_name: String,
+    },
     /// Add a visible, unlocked layer without changing the active layer.
     DefineLayer {
         name: String,
@@ -1640,6 +1645,7 @@ impl Step {
             } | Self::DefineMaterial { .. }
                 | Self::SetMaterialTexture { .. }
                 | Self::SetMaterialColor { .. }
+                | Self::RenameMaterial { .. }
                 | Self::DefineLayer { .. }
                 | Self::RenameLayer { .. }
                 | Self::SetLayerState { .. }

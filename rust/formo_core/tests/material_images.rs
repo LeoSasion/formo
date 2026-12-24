@@ -1802,6 +1802,151 @@ fn erasing_positioned_seams_requires_identical_sides_and_keeps_both_maps() {
 }
 
 #[test]
+fn material_rename_keeps_nested_instances_editable_as_one_definition() {
+    let mut doc = Document::default();
+    let created = apply(
+        &mut doc,
+        json!([
+            {"op":"define_material","name":"Brick","rgb":[160,70,30]},
+            {"op":"define_material","name":"Trim","rgb":[210,200,190]},
+            {"op":"build_mesh","as":"panel","attributes":{
+                "faces":[{"face":0,"material":"Trim","back_material":"Brick"}],
+                "edges":[{"edge":0,"material":"Brick"}]},
+                "mesh":{"points":[[0,0,0],[2000,0,0],[2000,2000,0],[0,2000,0]],"faces":[[[0,1,2,3]]]}} ,
+            {"op":"make_component","target":{"ref":"panel"}},
+            {"op":"paint","target":{"ref":"panel"},"material":"Brick"},
+            {"op":"place_assembly","name":"Room","children":[
+                {"op":"instance","target":{"ref":"panel"},"origin":[3000,0,0]},
+                {"op":"instance","target":{"ref":"panel"},"origin":[6000,0,0]}]}
+        ]),
+        "apply", false, true,
+    );
+    let ids = &created["events"][0]["changes"]["created"];
+    let before = doc.export_fm();
+    let file: Value = serde_json::from_slice(&before).unwrap();
+    let child = &file["scene"]["groups"][1]["children"][0]["uid"];
+    let path = [ids[1].as_str().unwrap().to_owned(), child.as_str().unwrap().to_owned()];
+    let shared = |d: &Document| {
+        d.capture_family_geometry(
+            &d.status().revision,
+            &path,
+            3,
+            &[formo_api::Element { kind: formo_api::ElementKind::Face, index: 0 }],
+        ).unwrap();
+    };
+    let rename = json!([{"op":"rename_material","name":"Brick","new_name":"Clay"}]);
+    apply(&mut doc, rename.clone(), "preview", false, true);
+    shared(&doc);
+    let reply = apply(&mut doc, rename, "apply", false, true);
+    let changes = &reply["events"][0]["changes"];
+    for id in ids.as_array().unwrap() {
+        assert!(changes["updated"].as_array().unwrap().contains(id));
+    }
+    assert_eq!(changes["definitions"].as_array().unwrap().len(), 2);
+    shared(&doc);
+    let after = doc.export_fm();
+    assert_eq!(String::from_utf8_lossy(&before).replace("\"Brick\"", "\"Clay\"").as_bytes(), after);
+    apply(&mut doc, json!([]), "undo", false, true);
+    assert_eq!(doc.export_fm(), before);
+    shared(&doc);
+    apply(&mut doc, json!([]), "redo", false, true);
+    assert_eq!(doc.export_fm(), after);
+    let mut reopened = Document::from_fm(&after).unwrap();
+    shared(&reopened);
+    let target = json!({"root_id":ids[1],"path":[child]});
+    let read = serde_json::from_value(json!({"version":1,"action":"query",
+        "steps":[{"op":"read_meshes","targets":[target]}]})).unwrap();
+    let result = reopened.execute(Access::READ, read);
+    assert!(result.ok, "{result:?}");
+    let handle = &json!(result.results)[0]["instances"][0]["handle"];
+    let edit = serde_json::from_value(json!({"version":1,"action":"apply",
+        "base":reopened.status().revision,"steps":[{
+            "op":"edit_topology","target":target,"expected":handle,
+            "scope":{"kind":"definition","expected":3},
+            "edit":{"kind":"set_attributes","attributes":{
+                "faces":[{"face":0,"material":"Clay","back_material":"Trim"}]}}
+        }]})).unwrap();
+    let r = reopened.execute_family_gesture(Access::OWNER, &path, edit);
+    assert!(r.ok, "{r:?}");
+    shared(&reopened);
+    let edited = reopened.export_fm();
+    let file: Value = serde_json::from_slice(&edited).unwrap();
+    assert_eq!(file["scene"]["protos"][0]["faces"][0]["mat"], "Clay");
+    assert_eq!(Document::from_fm(&edited).unwrap().export_fm(), edited);
+    apply(&mut reopened, json!([]), "undo", false, true);
+    assert_eq!(reopened.export_fm(), after);
+}
+
+#[test]
+fn renaming_a_textured_material_changes_only_its_key_across_history() {
+    let mut d = Document::default();
+    apply(
+        &mut d,
+        json!([
+            {"op":"define_material","name":"Brick","rgb":[34,45,56]},
+            {"op":"define_material","name":"Trim","rgb":[56,34,45]},
+            image("Brick", RED_BLUE)
+        ]),
+        "apply", false, true,
+    );
+    let id = apply(&mut d, json!([{"op":"build_mesh","mesh":{
+        "points":[[0,0,0],[1000,0,0],[2000,0,0],[0,1000,0],[1000,1000,0],[2000,1000,0]],
+        "faces":[[[0,1,4,3]],[[1,2,5,4]]]},
+        "attributes":{"edges":[{"edge":0,"material":"Brick"}],
+            "faces":[{"face":0,"material":"Brick","double_sided":true},
+                     {"face":1,"material":"Trim","back_material":"Brick"}]}}]),
+        "apply", false, true)["events"][0]["changes"]["created"][0].clone();
+    apply(&mut d, json!([{"op":"paint","target":{"id":id},"material":"Brick"}]),
+        "apply", false, true);
+    let u = json!([1., 0., 0., 0.25, 0., 2., 0., -0.1]);
+    let v = json!([0., 1., 0., 0.1, -1., 0., 0., 0.]);
+    for (back, uv) in [(false, u.clone()), (true, v.clone())] {
+        let step = position(&mut d, &id, back, uv);
+        apply(&mut d, step, "apply", false, true);
+    }
+    let old = d.export_fm();
+    let tile = d.textures().get("Brick").unwrap().id.clone();
+    let rename = json!({"op":"rename_material","name":"Brick","new_name":"Slate"});
+    let denied = serde_json::from_value(json!({"version":1,"action":"apply",
+        "base":d.status().revision,"steps":[rename]})).unwrap();
+    let result = d.execute(Access { resources: false, ..Access::OWNER }, denied);
+    assert_eq!(result.error.unwrap().code, "permission");
+    for bad in [
+        json!([{"op":"rename_material","name":"Brick","new_name":"Trim"}]),
+        json!([{"op":"rename_material","name":"Brick","new_name":" "}]),
+        json!([{"op":"rename_material","name":"Missing","new_name":"Slate"}]),
+        json!([rename, {"op":"set_material_color","name":"Trim","rgb":[1,2,3]}]),
+    ] {
+        apply(&mut d, bad, "apply", false, false);
+    }
+    apply(&mut d, json!([rename]), "preview", false, true);
+    let res = apply(&mut d, json!([rename]), "apply", false, true);
+    let changes = &res["events"][0]["changes"];
+    assert_eq!(changes["materials_removed"], json!(["Brick"]));
+    assert_eq!(changes["materials_added"], json!(["Slate"]));
+    assert_eq!(changes["updated"], json!([id]));
+    assert_eq!(d.textures().get("Slate").unwrap().id, tile);
+    let after = d.export_fm();
+    assert_eq!(String::from_utf8_lossy(&old).replace("\"Brick\"", "\"Slate\"").as_bytes(), after);
+    let undo = apply(&mut d, json!([]), "undo", false, true);
+    assert_eq!(undo["events"][0]["changes"]["materials_added"], json!(["Brick"]));
+    assert_eq!(d.export_fm(), old);
+    apply(&mut d, json!([]), "redo", false, true);
+    assert_eq!(d.export_fm(), after);
+    let mut d = Document::from_fm(&after).unwrap();
+    assert_eq!(d.export_fm(), after);
+    apply(&mut d, json!([{"op":"set_material_color","name":"Slate","rgb":[0,1,2]}]),
+        "apply", false, true);
+    let tinted = d.export_fm();
+    let file: Value = serde_json::from_slice(&tinted).unwrap();
+    let face = &file["scene"]["protos"][0]["faces"][0];
+    assert_eq!(face["front_uv"], u);
+    assert_eq!(face["back_uv"], v);
+    assert_eq!(d.textures().get("Slate").unwrap().metres, [0.8, 0.4]);
+    assert_eq!(Document::from_fm(&tinted).unwrap().export_fm(), tinted);
+}
+
+#[test]
 fn positioned_faces_are_revision_bound_protected_and_side_specific() {
     let mut d = Document::default();
     apply(

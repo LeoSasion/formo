@@ -300,6 +300,7 @@ impl Workbench {
             "CSV",
             "csv",
             report.materials_csv.as_bytes().to_vec(),
+            self.export_protected_paths(),
             move |result| {
                 let _ = send.send(Reply::Saved(result));
                 ctx.request_repaint();

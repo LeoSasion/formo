@@ -2200,6 +2200,70 @@ fn no_shift_of_native_rim_ids_or_implicit_detachment_from_an_instance() {
 }
 
 #[test]
+fn merged_panel_keeps_detached_wire_and_rejects_unrepresented_group_images() {
+    let mut doc = Document::default();
+    let created = ok(
+        &mut doc,
+        "apply",
+        json!([
+            {"op":"define_material","name":"Ink","rgb":[64,78,91]},
+            {"op":"build_mesh","mesh":{
+                "points":[[0,0,0],[1000,0,0],[1000,1000,0],[0,1000,0],[2000,0,0],[3000,0,0]],
+                "edges":[[0,1],[1,2],[2,3],[3,0],[0,2],[4,5]],
+                "faces":[[[0,1,2]],[[0,2,3]]]},
+                "attributes":{"edges":[{"edge":5,"material":"Ink"}]}}
+        ]),
+    );
+    let ids = &created["events"][0]["changes"]["created"];
+    let before = saved(&doc);
+    let read = ok(
+        &mut doc,
+        "query",
+        json!([{"op":"read_meshes","targets":[{"id":ids[0]}]}]),
+    );
+    ok(
+        &mut doc,
+        "apply",
+        json!([{"op":"edit_topology","target":{"id":ids[0]},
+                "expected":read["results"][0]["instances"][0]["handle"],
+                "edit":{"kind":"merge_faces","edge":4}}]),
+    );
+    let merged = saved(&doc);
+    ok(&mut doc, "undo", json!([]));
+    assert_eq!(saved(&doc), before);
+    ok(&mut doc, "redo", json!([]));
+    assert_eq!(saved(&doc), merged);
+    let joined = ok(&mut doc, "apply", group(ids.clone()));
+    let parent = &joined["results"][0]["parent"]["after"];
+    let grouped = String::from_utf8(saved(&doc)).unwrap();
+    // Change only the target record, keeping the valid native byte order.
+    for uid in [parent, &ids[0]] {
+        let needle = format!(r#""uid":{uid}"#);
+        let with_image = grouped.replacen(
+            &needle,
+            &format!(r#"{needle},"images":[{{"path":"textures/ref.png"}}]"#),
+            1,
+        );
+        assert_ne!(with_image, grouped);
+        let refused = Document::from_fm(with_image.as_bytes()).err().unwrap();
+        assert_eq!(refused.code, "unsupported_document");
+    }
+    let mut reopened = Document::from_fm(grouped.as_bytes()).unwrap();
+    ok(&mut reopened, "apply", ungroup(parent));
+    assert_eq!(saved(&reopened), merged);
+    let mut cache = Default::default();
+    let drawing = reopened.drawing(&mut cache).unwrap();
+    let def = &drawing.definitions[0];
+    assert_eq!((def.face_count(), def.edges().len()), (1, 5));
+    let edge = &def.attributes.unwrap().edges[0];
+    assert_eq!(edge.material.as_deref(), Some("Ink"));
+    assert_eq!(
+        def.edges()[edge.edge].map(|i| def.points()[i]),
+        [[2., 0., 0.], [3., 0., 0.]]
+    );
+}
+
+#[test]
 fn painted_split_face_and_free_edge_keep_attributes_and_blocked_layers() {
     let mut doc = Document::default();
     let reply = ok(

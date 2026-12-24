@@ -11429,6 +11429,57 @@ fn native_hide_local_wire_excludes_midpoint_inference_until_restored() {
 }
 
 #[test]
+fn native_hidden_first_face_does_not_renumber_the_visible_paint_target() {
+    let mut t = InputTest::new();
+    t.click(0.5, 0.5);
+    visibility_key(&mut t, false);
+    let hidden = t.saved_scene();
+    let first = &hidden["protos"][0]["faces"][0];
+    assert_eq!(first["hidden"], true);
+
+    // A warm project reuses the surface. Reopening starts a fresh drawing cache.
+    for reopen in [false, true] {
+        if reopen {
+            t.reopen();
+            t.view(crate::viewport::CubeFace::Top);
+        } else {
+            let session = t.app.session.clone().unwrap();
+            let snapshot = t
+                .app
+                .native
+                .as_ref()
+                .unwrap()
+                .run(Job::Refresh(session))
+                .unwrap();
+            t.app.apply_snapshot(snapshot, Update::GroupDisplay, None);
+            t.step(vec![]);
+        }
+        t.time += 0.8;
+        t.click(0.5, 0.5);
+        assert!(t.app.selected.is_empty());
+        t.click(1.5, 0.5);
+        assert_eq!(t.app.part_selection.as_ref().unwrap().faces, [1]);
+    }
+    t.app.test_material_image(&t.ctx, "Stripe", [1., 0.5]);
+    t.step(vec![]);
+    let painted = t.saved_scene();
+    let faces = &painted["protos"][0]["faces"];
+    assert_eq!(&faces[0], first);
+    assert_eq!(faces[1]["mat"], "Stripe");
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), hidden);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), painted);
+    t.view(crate::viewport::CubeFace::Top);
+    t.key(Key::B);
+    t.modified(1.5, 0.5, Modifiers::ALT);
+    assert_eq!(t.app.paint_material.as_deref(), Some("Stripe"));
+}
+
+#[test]
 fn native_hide_local_reveals_only_current_geometry_and_keeps_positioned_texture() {
     let mut t = InputTest::new();
     t.click(0.5, 0.5);
@@ -12075,6 +12126,74 @@ fn native_scene_thumbnail_pixels_match_recall_and_ignore_outdated_results() {
     t.app.undo(&t.ctx);
     t.step(vec![]);
     assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn native_rejects_legacy_sheet_anchors_before_replacing_the_active_document() {
+    let mut t = InputTest::new();
+    let original = t.saved_scene();
+    let session = t.app.session.clone();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    let clean = include_str!("../../formo_core/tests/fixtures/qt-scenes.fm");
+    assert!(formo_core::model::Document::from_fm(clean.as_bytes()).is_ok());
+    let sheet = json!([{
+        "name":"A-01", "paper":"A3", "landscape":true, "margin_mm":10,
+        "frames":[{"uid":"B","view_key":"scene:Saved","x_mm":20,"y_mm":20}],
+        "niveles":[{"anchor_uid":"B","a_world":[0,0,1]}],
+        "llamadas":[{"frame_uid":"B","text":"Level"}],
+        "perfiles":[{"path_index":1}]
+    }]);
+    let bytes = clean.replacen(
+        "\"scene\": {",
+        &format!("\"scene\": {{\"compositions\":{sheet},"),
+        1,
+    );
+    assert!(serde_json::from_str::<serde_json::Value>(&bytes).is_ok());
+    t.app.open_picked_project(
+        &t.ctx,
+        crate::api::PickedFile {
+            name: "sheet.fm".into(),
+            path: None,
+            bytes: bytes.into_bytes(),
+        },
+    );
+    t.wait_for_model();
+    assert!(t.app.error.take().is_some());
+    assert_eq!(t.app.session, session);
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.saved_scene(), original);
+}
+
+#[test]
+fn native_same_size_saved_view_history_refreshes_the_capture_camera() {
+    let mut t = InputTest::new();
+    let before = t.app.viewport.camera_pose();
+    t.app.edit(&t.ctx, json!({"op":"scene_add","name":"B","camera":before}));
+    t.step(vec![]);
+    let id = t.app.views[0].id.clone();
+    let check = |t: &InputTest, expected| {
+        assert_eq!(t.app.views[0].id, id);
+        assert_eq!(t.app.views[0].camera, Some(expected));
+        assert_eq!(t.thumbnail_source(&id).pose, expected);
+    };
+    check(&t, before);
+    let mut changed = before;
+    changed.target[0] += 0.2;
+    changed.distance *= 0.8;
+    t.app.edit(&t.ctx, json!({"op":"scene_update","id":id,"camera":changed}));
+    t.step(vec![]);
+    check(&t, changed);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    check(&t, before);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    check(&t, changed);
+    t.reopen();
+    check(&t, changed);
+    t.app.show_scene(&t.ctx, &id);
+    t.step(vec![]);
+    assert_eq!(t.app.viewport.camera_pose(), changed);
 }
 
 #[test]
@@ -17580,6 +17699,115 @@ fn expand_selection_uses_material_names_layers_and_component_identity() {
     assert_eq!(t.app.selected.len(), 2);
     t.app.run(&t.ctx, Action::ExpandSelection(Layer));
     assert_eq!(t.app.selected.len(), 3);
+}
+
+#[test]
+fn native_eraser_expands_the_arc_and_refuses_an_unpicked_locked_segment() {
+    let mut t = arc_copy_fixture();
+    t.app.edit(&t.ctx, json!({"op":"layer_add","name":"Trim"}));
+    t.step(vec![]);
+    let id = t.app.objects[0].id.clone();
+    t.app.edit(&t.ctx, json!({"op":"paint_elements","changes":{
+        (id):{"edges":[{"edge":6,"layer":"Trim"}]}
+    }}));
+    t.step(vec![]);
+    t.reopen();
+    t.view(crate::viewport::CubeFace::Top);
+    t.app.edit(&t.ctx, json!({"op":"layer_lock","layer":"Trim","locked":true}));
+    t.step(vec![]);
+    let before = t.saved_scene();
+    assert!(before["protos"][0]["edges"][6]["curve"].is_number());
+    assert_eq!(before["protos"][0]["edges"][6]["layer"], "Trim");
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    t.key(Key::E);
+    let pos = t.app.viewport.replay_position([1.81567, 0.11536, 0.]).unwrap();
+    let event = |pressed| Input::PointerButton {
+        pos, pressed, button: PointerButton::Primary, modifiers: Modifiers::NONE,
+    };
+    t.step(vec![Input::PointerMoved(pos), event(true)]);
+    t.process_input(vec![event(false)]);
+    assert!(t.app.error.take().is_some());
+    assert!(t.app.dialog.is_none());
+    assert_eq!(t.app.modeling.revision().unwrap(), revision);
+    assert_eq!(t.saved_scene(), before);
+
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    let unlocked = t.saved_scene();
+    t.key(Key::E);
+    t.click(1.81567, 0.11536);
+    let Some(actions::Dialog::Remove(mut pending)) = t.app.dialog.take() else {
+        panic!("expected whole-arc review")
+    };
+    assert_eq!(t.app.part_selection.as_ref().unwrap().edges, (6..14).collect::<Vec<_>>());
+    assert_eq!(t.saved_scene(), unlocked);
+    t.app.submit_removal(&t.ctx, &mut pending);
+    t.process_input(vec![]);
+    assert!(t.app.error.as_deref().is_some_and(|s| s.contains("attribute_conflict")));
+    assert_eq!(t.saved_scene(), unlocked);
+}
+
+#[test]
+fn native_eraser_removes_a_plain_arc_as_one_reviewed_edit() {
+    let mut t = arc_copy_fixture();
+    let before = t.saved_scene();
+    t.key(Key::E);
+    t.click(1.81567, 0.11536);
+    let Some(actions::Dialog::Remove(mut pending)) = t.app.dialog.take() else {
+        panic!("expected whole-arc review")
+    };
+    assert_eq!(t.app.part_selection.as_ref().unwrap().edges, (6..14).collect::<Vec<_>>());
+    assert_eq!(t.saved_scene(), before);
+    t.app.submit_removal(&t.ctx, &mut pending);
+    t.step(vec![]);
+    assert_eq!(t.edges().len(), 6);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn native_eraser_never_partially_applies_across_locked_tree_rows() {
+    for modifiers in [
+        Modifiers::NONE,
+        Modifiers::SHIFT,
+        Modifiers::CTRL,
+        Modifiers::CTRL | Modifiers::SHIFT,
+    ] {
+        let mut t = InputTest::drawing(json!([
+            {"op":"rectangle","size":[1,1]},
+            {"op":"define_layer","name":"Fixed"},
+            {"op":"activate_layer","name":"Fixed"},
+            {"op":"rectangle","size":[1,1],"origin":[2,0,0]},
+            {"op":"activate_layer","name":"Layer 0"},
+            {"op":"rectangle","size":[1,1],"origin":[4,0,0],"as":"pinned"},
+            {"op":"edit_objects","targets":[{"ref":"pinned"}],"edit":{"op":"set_locked","locked":true}}
+        ]));
+        if modifiers.ctrl && modifiers.shift {
+            t.key(Key::E);
+            t.modified(1., 0.5, Modifiers::SHIFT);
+            t.modified(2., 0.5, Modifiers::SHIFT);
+            t.key(Key::Space);
+        }
+        t.app.edit(&t.ctx, json!({"op":"layer_lock","layer":"Fixed","locked":true}));
+        t.step(vec![]);
+        let before = t.saved_scene();
+        t.app.run(&t.ctx, Action::SelectAll);
+        assert_eq!(t.app.selected, [t.app.objects[0].id.clone()]);
+        t.app.run(&t.ctx, Action::SelectNone);
+        t.key(Key::E);
+        let pos = |x| t.app.viewport.replay_position([x, 0.5, 0.]).unwrap();
+        let (a, b) = (pos(0.75), pos(2.25));
+        let event = |pos, pressed| Input::PointerButton {
+            pos, pressed, button: PointerButton::Primary, modifiers,
+        };
+        t.step(vec![Input::PointerMoved(a), event(a, true)]);
+        t.step(vec![Input::PointerMoved(b)]);
+        t.process_input(vec![event(b, false)]);
+        assert!(t.app.error.is_some());
+        assert!(t.app.dialog.is_none());
+        assert_eq!(t.saved_scene(), before);
+    }
 }
 
 #[test]
@@ -24205,6 +24433,68 @@ fn local_delete_hole_edge_heals_only_the_flat_loop_and_leaves_the_other_lines() 
 }
 
 #[test]
+fn delete_during_a_new_pick_never_reviews_the_previous_face() {
+    let mut t = InputTest::new();
+    t.click(0.5, 0.5);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().faces, [0]);
+    let before = t.saved_scene();
+    t.time += 0.8;
+    let mut events = t.pointer_events([1.5, 0.5, 0.], Modifiers::NONE);
+    let release = events.pop().unwrap();
+    t.step(events);
+    t.key(Key::Delete);
+    assert!(t.app.dialog.is_none());
+    t.step(vec![release]);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().faces, [1]);
+    assert_eq!(t.saved_scene(), before);
+    t.key(Key::Delete);
+    let Some(actions::Dialog::Remove(mut pending)) = t.app.dialog.take() else {
+        panic!("missing confirmation after release")
+    };
+    t.app.submit_removal(&t.ctx, &mut pending);
+    t.step(vec![]);
+    let after = t.saved_scene();
+    assert_eq!(after["protos"][0]["faces"].as_array().unwrap().len(), 1);
+    assert_eq!(after["protos"][0]["faces"][0], before["protos"][0]["faces"][0]);
+}
+
+#[test]
+fn delete_through_a_hole_keeps_the_other_face_with_the_same_outer_loop() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_material","name":"Clay","rgb":[160,80,40]},
+        {"op":"define_material","name":"Sand","rgb":[190,180,80]},
+        {"op":"build_mesh","as":"sheet","mesh":{
+            "points":[[0,0,0],[6,0,0],[6,4,0],[0,4,0],
+                      [1,1,0],[1,3,0],[2,3,0],[2,1,0],
+                      [4,1,0],[4,3,0],[5,3,0],[5,1,0]],
+            "faces":[[[0,1,2,3],[4,5,6,7]],[[0,1,2,3],[8,9,10,11]]]}},
+        {"op":"edit_topology","target":{"ref":"sheet"},"edit":{"kind":"set_attributes","attributes":{
+            "faces":[{"face":0,"material":"Clay","back_material":"Sand"},
+                     {"face":1,"material":"Sand","back_material":"Clay"}]}}}
+    ]));
+    let before = t.saved_scene();
+    t.click(1.5, 2.);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().faces, [1]);
+    t.key(Key::Delete);
+    let Some(actions::Dialog::Remove(mut pending)) = t.app.dialog.take() else {
+        panic!("missing confirmation")
+    };
+    t.app.submit_removal(&t.ctx, &mut pending);
+    t.step(vec![]);
+    let after = t.saved_scene();
+    assert_eq!(after["protos"][0]["faces"].as_array().unwrap().len(), 1);
+    assert_eq!(after["protos"][0]["faces"][0], before["protos"][0]["faces"][0]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+    t.reopen();
+    assert_eq!(t.saved_scene(), before);
+    t.view(crate::viewport::CubeFace::Top);
+    t.click(4.5, 2.);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().faces, [0]);
+}
+
+#[test]
 fn local_delete_requires_current_confirmation_and_only_dissolves_the_seam() {
     for x in [1., 2.5, 0.] {
         let mut t = InputTest::new();
@@ -27275,6 +27565,77 @@ fn scope_input_move_after_component_copy_keeps_the_picked_occurrence() {
 }
 
 #[test]
+fn component_history_keeps_project_guides_separate_at_the_undo_limit() {
+    for full in [false, true] {
+        let mut t = InputTest::drawing(json!([
+            {"op":"rectangle","as":"panel","size":[1,1]},
+            {"op":"make_component","target":{"ref":"panel"}},
+            {"op":"instance","target":{"ref":"panel"},"origin":[2,0,0]},
+            {"op":"add_dimension","target":{"ref":"panel"},"binding":{"kind":"span","axis":"x"},"offset":[0,0.2,0]}
+        ]));
+        t.app.native.as_ref().unwrap().set_undo_steps(2).unwrap();
+        if full {
+            t.app.edit(&t.ctx, json!({"op":"guide_point","point":[1.25,0.5,0]}));
+            t.step(vec![]);
+        } else {
+            t.reopen();
+            t.view(crate::viewport::CubeFace::Top);
+        }
+        assert_eq!(t.app.can_undo, full);
+        let before = t.saved_scene();
+        t.click(2.5, 0.5);
+        t.click(2.5, 0.5);
+        assert_eq!(t.app.edit_instances, Some(2));
+        t.click(2., 0.5);
+        t.key(Key::M);
+        t.enter("125mm,0,0");
+        for x in [0.125, 2.125] {
+            assert!(t.edges().iter().flatten().any(|p| p[0] == x));
+        }
+        let moved = t.saved_scene();
+        let dim = &moved["dimensions"][0];
+        assert_eq!(dim["a"][0], 0.125);
+        assert_eq!(dim["b"], before["dimensions"][0]["b"]);
+        for end in ["a", "b"] {
+            assert_eq!(
+                dim["anchors"][end]["path"],
+                json!([before["groups"][0]["uid"]])
+            );
+        }
+
+        // A project guide cannot be written into a shared definition.
+        assert!(!t.app.enabled(Action::Tool(Tool::GuidePoint), &t.ctx));
+        let guide = json!({"op":"guide_point","point":[1.5,0.5,0]});
+        t.app.edit(&t.ctx, guide.clone());
+        t.process_input(vec![]);
+        assert!(t.app.error.take().is_some());
+        assert_eq!(t.saved_scene(), moved);
+        t.app.run(&t.ctx, Action::LeaveGroup);
+        t.step(vec![]);
+        assert!(t.app.edit_path.is_empty());
+        t.app.edit(&t.ctx, guide);
+        t.step(vec![]);
+        let after = t.saved_scene();
+        assert_eq!(t.saved_guides().len(), usize::from(full) + 1);
+        for (action, expected) in [
+            (Action::Undo, &moved),
+            (Action::Undo, &before),
+            (Action::Redo, &moved),
+            (Action::Redo, &after),
+        ] {
+            t.app.run(&t.ctx, action);
+            t.step(vec![]);
+            assert_eq!(&t.saved_scene(), expected);
+            if expected == &before {
+                assert!(!t.app.can_undo);
+            }
+        }
+        t.reopen();
+        assert_eq!(t.saved_scene(), after);
+    }
+}
+
+#[test]
 fn scope_input_component_moves_its_definition_on_both_occurrences() {
     let mut t = InputTest::drawing(json!([
         {"op":"rectangle","as":"panel","size":[1,1]},
@@ -27388,6 +27749,48 @@ fn scope_input_window_selects_a_complete_leaf_as_editable_geometry() {
     assert_eq!(t.edges().len(), 12);
     assert_eq!(t.app.objects.len(), 1);
     assert_eq!(t.app.edit_path.len(), 1);
+}
+
+#[test]
+fn scoped_select_all_delete_preserves_hidden_locked_and_layer_protected_rows() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"rectangle","size":[1,1]},
+        {"op":"rectangle","size":[1,1],"origin":[2,0,0],"as":"hidden"},
+        {"op":"rectangle","size":[1,1],"origin":[4,0,0],"as":"pinned"},
+        {"op":"edit_objects","targets":[{"ref":"hidden"}],"edit":{"op":"set_hidden","hidden":true}},
+        {"op":"edit_objects","targets":[{"ref":"pinned"}],"edit":{"op":"set_locked","locked":true}},
+        {"op":"define_layer","name":"Fixed"},
+        {"op":"activate_layer","name":"Fixed"},
+        {"op":"rectangle","size":[1,1],"origin":[6,0,0]},
+        {"op":"activate_layer","name":"Layer 0"},
+        {"op":"set_layer_state","name":"Fixed","locked":true}
+    ]));
+    let before = t.saved_scene();
+    t.app.run(&t.ctx, Action::SelectAll);
+    assert_eq!(t.app.selected, [t.app.objects[0].id.clone()]);
+    t.key(Key::Delete);
+    let Some(actions::Dialog::Remove(mut pending)) = t.app.dialog.take() else {
+        panic!("expected deletion review")
+    };
+    assert_eq!(t.saved_scene(), before);
+    t.app.submit_removal(&t.ctx, &mut pending);
+    t.step(vec![]);
+    let after = t.saved_scene();
+    assert_eq!(after["groups"].as_array().unwrap().len(), 3);
+    for i in 0..3 {
+        let mut row = before["groups"][i + 1].clone();
+        row["proto"] = json!(i);
+        assert_eq!(after["groups"][i], row);
+        assert_eq!(after["protos"][i], before["protos"][i + 1]);
+    }
+    assert_eq!(after["layers"], before["layers"]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), after);
 }
 
 #[test]
@@ -28115,6 +28518,110 @@ fn refuse_tool_value(t: &mut InputTest, text: &str) {
 }
 
 #[test]
+fn staged_pull_save_and_recovery_reopen_only_committed_geometry() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut t = InputTest::drawing(json!([]));
+    t.app.projects = super::projects::Projects::with_store(
+        super::project_store::ProjectStore::open_at(temp.path().into()),
+    );
+    t.app.imports.save.auto_recovery = true;
+    t.app.edit(
+        &t.ctx,
+        json!({"op":"rectangle","start":[0,0,0],"end":[3,2,0],"normal":[0,0,1]}),
+    );
+    t.step(vec![]);
+    assert!(t.app.dirty);
+    let committed = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    t.app.run(&t.ctx, Action::Isometric);
+    t.app.viewport.fit();
+    t.step(vec![]);
+    t.key(Key::P);
+    t.point([1.5, 1., 0.]);
+    t.hover([1.5, 1., 0.5]);
+    check_status_value(&mut t, "0.50 m");
+    assert!(matches!(t.app.gesture, Gesture::Extrude { .. }));
+
+    // The first click has already been released. Exercise the real timer,
+    // worker and leased recovery write before Save retires this copy.
+    t.app.projects.expire_scheduled_backup();
+    let key = t.app.session.as_ref().unwrap();
+    let recovery = temp.path().join("recovery").join(format!("{key}.igz"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !recovery.exists() {
+        t.app.poll_project_recovery(&t.ctx);
+        assert!(t.app.error.is_none(), "{:?}", t.app.error);
+        assert!(std::time::Instant::now() < deadline, "missing recovery");
+        std::thread::yield_now();
+    }
+    let recovered = std::fs::read(&recovery).unwrap();
+    let file = temp.path().join("staged.fm");
+    t.app.run(&t.ctx, Action::Save);
+    // Supply the test destination in place of the OS dialog.
+    let Event::Downloaded(seq, Ok(bytes), None) = t
+        .app
+        .client
+        .1
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap()
+    else {
+        panic!("expected native save");
+    };
+    t.app
+        .client
+        .0
+        .send(Event::Downloaded(seq, Ok(bytes), Some(file.clone())))
+        .unwrap();
+    t.wait_for_model();
+    assert!(t.app.error.is_none(), "{:?}", t.app.error);
+    assert!(!t.app.dirty);
+    assert!(matches!(t.app.gesture, Gesture::Extrude { .. }));
+    t.key(Key::Escape);
+    assert!(matches!(t.app.gesture, Gesture::Idle));
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.saved_scene(), committed);
+    for bytes in [recovered, std::fs::read(file).unwrap()] {
+        let host = Projects::default();
+        let opened = host
+            .run(Job::Open {
+                name: "staged.fm".into(),
+                bytes,
+            })
+            .unwrap();
+        assert!(!opened.can_undo && !opened.can_redo);
+        let saved = host
+            .save(&opened.session, opened.revision.as_deref().unwrap(), None)
+            .unwrap();
+        let scene: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        for key in ["groups", "protos", "layers", "materials", "dimensions"] {
+            assert_eq!(scene["scene"][key], committed[key], "{key}");
+        }
+    }
+}
+
+#[test]
+fn retype_too_small_pull_keeps_the_original_undo_and_redo() {
+    let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[2,2]}]));
+    let before = t.saved_scene();
+    t.key(Key::P);
+    t.click(1., 1.);
+    t.enter("500mm");
+    let original = t.saved_scene();
+    let id = t.app.objects[0].id.clone();
+    refuse_profile_value(&mut t, "0.01mm");
+    assert!(t.app.can_undo && !t.app.can_redo);
+    assert_eq!(t.app.objects[0].id, id);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    assert_eq!(t.app.objects[0].id, id);
+    t.reopen();
+    assert_eq!(t.saved_scene(), original);
+}
+
+#[test]
 fn retype_pull_mouse_commit_reuses_the_original_pick_in_both_views() {
     for perspective in [false, true] {
         let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[3,2]}]));
@@ -28825,6 +29332,100 @@ impl InputTest {
     }
 }
 #[test]
+fn native_survey_import_owns_its_datum_dirty_prompt_and_project() {
+    let mut t = InputTest::drawing(json!([]));
+    let empty = t.saved_scene();
+    // A first station can establish a datum before the collinear surface fails.
+    let collinear = "A;8600000;500000;5\nB;8600000;500020;5\nC;8600000;500030;6";
+    t.app.test_survey_file(&t.ctx, collinear, true);
+    t.wait_for_model();
+    assert!(t.app.error.take().is_some());
+    assert_eq!(t.saved_scene(), empty);
+    assert!(!t.app.dirty && !t.app.can_undo);
+
+    let csv = "A;8600000;500000;5\nB;8600000;500020;5\nC;8600020;500030;6";
+    t.app.test_survey_file(&t.ctx, csv, true);
+    t.step(vec![]);
+    let imported = t.saved_scene();
+    assert!(t.app.dirty && t.app.can_undo && t.app.site.latlon().is_some());
+    t.app
+        .request_document_action(&t.ctx, DocumentAction::CloseProject);
+    assert!(matches!(
+        t.app.confirm.take(),
+        Some(DocumentAction::CloseProject)
+    ));
+
+    let source = t.app.session.clone().unwrap();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    t.app.create_project(&t.ctx, DocumentAction::New);
+    t.step(vec![]);
+    assert_ne!(t.app.session.as_ref(), Some(&source));
+    assert!(!t.app.dirty && t.app.site.latlon().is_none());
+    assert!(t.saved_scene().get("site").is_none());
+    t.reopen();
+    assert!(t.saved_scene().get("site").is_none());
+    let bytes = t
+        .app
+        .native
+        .as_ref()
+        .unwrap()
+        .save(&source, &revision, None)
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["scene"],
+        imported
+    );
+}
+
+#[test]
+fn native_survey_picker_cannot_commit_against_a_changed_datum() {
+    let mut t = InputTest::drawing(json!([]));
+    t.app.test_queue_survey_file(&t.ctx, "A,0,0,1\nB,0,1,1\nC,1,1,2", false);
+    t.app.edit(
+        &t.ctx,
+        json!({"op":"site_location","position":{"mode":"wgs84","values":[0.,3.]},"move_existing":false}),
+    );
+    t.step(vec![]);
+    let located = t.saved_scene();
+    assert_eq!(located["site"]["datum"]["zone"], 31);
+    t.app.poll_terrain(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), located);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert!(!t.app.dirty && !t.app.can_undo);
+}
+
+#[test]
+fn native_survey_rejects_photo_mesh_before_replacing_the_active_project() {
+    let mut t = InputTest::new();
+    let original = t.saved_scene();
+    let session = t.app.session.clone();
+    let mut qt: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../formo_core/tests/fixtures/qt-scenes.fm"
+    ))
+    .unwrap();
+    let clean = serde_json::to_vec(&qt).unwrap();
+    assert!(formo_core::model::Document::from_fm(&clean).is_ok());
+    qt["scene"]["photo_mesh"] = json!({
+        "geometry":"survey/mesh.npz", "visible":true, "layer":"Survey",
+        "materials":[{"name":"Atlas","start":0,"count":1,"atlas":"survey/0.png"}]
+    });
+    t.app.open_picked_project(
+        &t.ctx,
+        crate::api::PickedFile {
+            name: "survey.fm".into(),
+            path: None,
+            bytes: serde_json::to_vec(&qt).unwrap(),
+        },
+    );
+    t.wait_for_model();
+    assert!(t.app.error.take().is_some());
+    assert_eq!(t.app.session, session);
+    assert_eq!(t.saved_scene(), original);
+}
+
+#[test]
 fn native_survey_import_profile_history_and_reopen() {
     let mut t = InputTest::drawing(json!([]));
     let empty = t.saved_scene();
@@ -29090,6 +29691,41 @@ fn native_terrain_pick_stamp_drape_and_guide_height() {
     t.step(vec![]);
     t.reopen();
     assert_eq!(t.saved_scene(), stamped);
+}
+
+#[test]
+fn native_terrain_rejects_unsupported_rim_rebuild_without_changing_history() {
+    let mut t = InputTest::drawing(json!([{
+        "op":"linework","points":[[0,0,0],[1,0,0],[0,1,1]],"edges":[[0,1],[1,2]]
+    }]));
+    let before = t.saved_scene();
+    let source = t.app.objects[0].id.clone();
+    t.app.select([source.clone()], Modifiers::NONE);
+    t.terrain_menu("From points");
+    assert_eq!(t.app.objects.len(), 2);
+    let id = t.app.objects[1].id.clone();
+    let after = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    for command in [
+        json!({"op":"terrain_points","sources":[{"id":source,"elements":[]}],
+               "guides":[],"size":0.01}),
+        json!({"op":"terrain_settings","terrain_id":id,"max_side":0.01,"spacing":0.1}),
+        json!({"op":"terrain_settings","terrain_id":id,"spacing":0.1,"show_contours":"bad"}),
+    ] {
+        t.app.edit(&t.ctx, command);
+        t.wait_for_model();
+        assert!(t.app.error.take().is_some());
+        assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+        assert_eq!(t.saved_scene(), after);
+        assert!(t.app.can_undo && !t.app.can_redo);
+    }
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), after);
 }
 
 #[test]
