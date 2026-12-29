@@ -6,6 +6,31 @@
 
 下表中的路径相对 `rust/formo_workbench/src`。输入指无窗口 egui 事件。离屏指独立 GPU 像素验证。窗口回放在 Windows 原生窗口注入 egui 事件。普通窗口键鼠、窗口回放、离屏和无窗口结果分别记录。均为本地开发版。
 
+## M320 · 组内混选与嵌套组件复用
+
+- S3d。组内框选一条散边和一个可见子组，即使子组边线全部隐藏，仍可整体复制该子组。也可单击散面、Ctrl 加选子组后右击建组。U4o。两张长椅一起封组后再放第三张，三件仍共享定义。
+- S11a。旧 Qt 也限制在共享组件内部建组。补齐 Ctrl+G 的中英文反馈及只读分割检查，实际建组仍受限。见[桌面指南](rust-standalone.md)。内核 223 项、工作台 53 项通过。后台 DX12 增量验证包括 2 个新增和 16 个关联场景，均通过。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M320-20261226-205930/formo_workbench.exe`。本地检查点 `checkpoint/formo-M320-20261226-205930`。先核对期间改动，再查 Ctrl+G 在普通组和空选时的反馈。S11a 的共享容器属于内核扩展。普通鼠标、干净系统待验。日常只做增量，大类完成后全量。仅后台单客户端，禁止置顶抢焦点。未发布。
+
+## M319 · 框选隐藏边围成的面，跟随原组件定义
+
+- S3c。向右框住一个面，即使外边全部隐藏，也可只选面，再用 M 和 Ctrl 复制，不夹带框外散边。向左交叉仍按可见原边判断。组内复制和阵列保持编辑范围。
+- U4n。首件长椅设为唯一、编入组或替换后，内置卡片跟随仍在顶层的原定义。D16ac。插入部分旧模型时保留柔化边、精确 8 位正背面色和孔。见[桌面指南](rust-standalone.md)。内核 204 项、工作台无窗口 41 项、后台 DX12 增量 3 项新增和 17 项关联全部通过。22 份关联 FM 在相同起始视图、归一随机标识后与基线一致。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M319-20261226-204901/formo_workbench.exe`。本地检查点 `checkpoint/formo-M319-20261226-204901`。先核对期间改动，再查 S11 组件内局部封组与共享实例、U4i 仅剩嵌套实例时的放置。普通鼠标和干净系统待验。单客户端后台增量，禁止置顶和抢焦点，大类完成后全量。未发布。
+
+## M318 · 单击放置内置组件，保持原始朝向
+
+- U4l。单击内置长椅就能在视口放置。右击只选卡片，详情区仍可开始和取消放置。首件旋转 90° 后再次放置，保留共享定义、原始朝向、底面中心和活动层。单件缩放和整件涂装不带入。详见[桌面指南](rust-standalone.md)。
+- U4m。两辆车的部分面缺少独立贴图方向，仍只能预览。内核 9 组 199 项、工作台 28 项通过。后台 DX12 增量 17 个不同场景分批通过。另修复 D16ab 空组件列表取消模型预览。相同起始视图下 FM 比对一致。
+- 开发版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M318-20261226-203444/formo_workbench.exe`。本地检查点 `checkpoint/formo-M318-20261226-203444`。先核对期间改动。继续 U4i，首件设为唯一、编组和被替换后追踪原定义。普通鼠标和干净系统待验。仅后台单客户端，不置顶或抢焦点。日常增量、大类完成后全量。下一轮由主线程审查集成，三名开发在隔离工作区并行，一名测试独占后台回放队列。未发布。
+
+## M317 · 在视口放置内置长椅
+
+- U4i、U4k。打开组件面板的“内置组件”，选“长椅 → 插入到模型”。底面中心跟随鼠标。首次放置创建可编辑组件，再次放置复用当前项目仍有效的原定义。切换卡片或按 Esc 取消。重开后用“本文件”继续放置。详见[独立版指南](rust-standalone.md)。
+- 先复现插入后自动切回“本文件”导致下一次放错组件。修复后无窗口点击验证两份长椅共享定义，视角不变，撤销两次、重做两次及重开通过。内核 12 组 223 项通过。后台增量 E2E 分批覆盖 19 个场景（DX12，NVIDIA RTX PRO 6000 Blackwell Workstation Edition）。时间间隔过大和遗留的 SUV 筛选曾使回放失败，后台模拟输入现限制每帧时间步长，先清搜索再核对卡片，保留真实计时、焦点保护与失败记录。连续房间首轮超时，单独重跑通过。三轮合计 19 个不同场景通过。剔除未完成文件和通用 replay.fm 后，26 次 FM 比对一致。
+- 只开放长椅。保留原始边和柔化标记。非平面区域变成带柔化内部边的可编辑子面，颜色按原生 8 位 RGB 存储。树有自交面。其他 6 个组件仍有容量、面环或贴图限制。普通鼠标和干净系统待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M317-20261226-200323/formo_workbench.exe`。检查点 `checkpoint/formo-M317-20261226-200323`。先核对期间改动，接续 U4i 车辆模型的孔环、贴图坐标和邻接。持续保留单客户端与本次 Goal 的后台保护，无窗口优先，禁止置顶、激活或切换前台。日常增量、大类结束全量。未发布，Alpha 范围不变。
+
 ## M316 · 插入旧版建筑和朝向相机的图片
 
 - D16aa、D16x、D16z、U2h。开发版的[文件 → 插入模型](rust-standalone.md#插入模型)支持部分 Qt 0.x 格式 1 和 2。保留普通线面边界、简单组和内嵌直立图片。落点前显示实际图片，只有明确标记的初始人物会跳过。普通打开、恢复和保存入口不变。
@@ -284,6 +309,8 @@
 |S3|向右全包，向左交叉|tools/select.py on_box_select|原先只汇总整件。viewport_parts.rs 改按原始边与面环判定。box_direction 测同帧按下和释放。沿用 Qt 边界相交语义，框选可穿透可见图层，点选受遮挡限制|
 |S3a|先选单边，按 Ctrl 全包另一个散矩形和组件，Ctrl+Shift 减选，再 Shift 反向交叉框选。按 M、Ctrl 复制，输入 2x|400d6bda^ 的 tools/select.py on_box_select 按边面合并框选。保留 S3 框选方向|M241。此前完整散矩形仅传整件编号，误报不能混选。viewport.rs、viewport_parts.rs 在合并已有局部选区时沿用原始边面行。modified_box_ 另测 Shift 框选单边所属矩形，得到剩下三边和一面。box-extend 验证副本、阵列和实例引用。|
 |S3b|单击左侧矩形一条边，Ctrl 选右侧组件，检查两种轮廓模式|S1、S3a 的高亮必须准确表示 M 的作用范围|M244。原先局部遮罩正确，viewport.rs 的额外绘制却勾出整个左侧矩形。仅对整件添加轮廓。修复前 tree_filter_mixed_selection 和 mixed_edge_does_not_show 均失败，修复后检查合成帧像素和窗口截图，左侧只亮单边，组件整件高亮。|
+|S3c|向右框住有隐藏或柔化边的面，框外留一条同网格散边。M 加 Ctrl 复制，再到组内续排|S3、S17。按原外环全包选面，独立选边只收可见原边。向左交叉仍要求碰到可见原边|M319。viewport_parts.rs 先前由所选边反推面，会漏选。改为核对可见面的原始顶点，剖切三角形不算新边。box_hidden_boundary_、selection-boundary 检查局部范围、历史与重开。|
+|S3d|打开普通组，向右框住散边和轮廓全隐藏的子组，M 加 Ctrl 复制。或点散面再 Ctrl 加选子组，右键建组|沿用 S3c、S11。可见子组按整件，散几何保持局部。不能让隐藏轮廓缩小选区范围|M320。viewport_parts.rs 的 closed_rows 以前只读线段。现在合入可见面范围，不增加隐藏线。scope_input_mixed_hidden_rim_ 和 selection-nested-boundary 覆盖位置、历史与重开。|
 |S4|右键扩选、组和组件、删除保护|core/select_ops.py、tests/test_select_ops.py|右键已按局部拾取。actions.rs 恢复相连实体、轮廓边。context_select 测两相邻面排除内缝。外部点组和组件选整件，局部删除只提交确认时的原始行号，未操作用户模型|
 |M1|先选或空选按 M、轴锁、复制、取消|tools/move.py gather_targets 和 MoveTool|修复混选和面板 XYZ 误移整件。modeling_tools.rs、units.rs 共用联动提交。inspector_move_fields、fit_and_axis、ctrl_move、m_cancel 覆盖。用户偏好沿用预选点作基点，局部和整件均可 Ctrl 复制|
 |M1b|有无预选时 M 沿轴移动或复制点边面及整件，检查抬高、阵列间距和精确吸附|400d6bda^ 的 tools/move.py 中 MoveTool 的 prefers_vertical_drag、magnetic_axis_deg 和 screen_axis_px|M90。修复前视图抬高无效、俯视沿轴多偏 70 毫米。viewport_axis.rs 和 viewport.rs 按旧版 views/viewport/projection.py 及 tests/test_axis_inference_is_magnetic.py 区分离竖直方向 15° 的平面切换和移动的 15° 或 9 像素吸轴。m_magnet_ 覆盖俯视、前视、透视、等轴、Shift、Alt、方向键、精确点、复制间距、同帧拖面联动、尺寸绑定及组件隔离。连续建筑从后视图抬高线端点。见[指南](rust-standalone.md)。|
@@ -323,6 +350,7 @@
 |S9|双击封组后在组内选择、按 M 移边、Esc 退出|tools/select.py 的 begin_group_edit、[SketchUp 分组](https://help.sketchup.com/en/sketchup/grouping-geometry)及用户的隔离要求|已接入 app.rs、native/scope.rs 和 viewport_native.rs。双击或 Ctrl+Enter 逐层进入独立组，虚线外单击或空闲选择时 Esc 退出一层。scope_input 验证组外隔离、旋转父组、移动、画线分面、连续推拉、确认删除、双面材质、尺寸路径、撤销重做和 FM 重开。叶组件按实例总数编辑共享定义，见 M22。隐藏、锁定或受保护的实例会阻止进入，过期路径和越界命令拒绝。confirmed_definition_erase 验证单次事件及重做权限|
 |S10|组内选边面，M、Ctrl 复制，输入 3x、4/，确认后缩排|同一范围内编辑，组外不产生副本。复用 M2、M6|已接入 native/scope.rs 和 topology/join.rs。scope_input_copy 覆盖先选与空选、跨成员、贴边共边、阵列重排、共享定义、重开再移边。另测旋转父组、双面材质、尺寸路径。array_relayout 检验同一原边分两处、超限和冲突整体回滚。独立组内副本可接到同层其他成员。缩排不再接触时恢复原成员 ID。包围盒候选无法证明共边或共点时保守拒绝。曲线和隐藏边仍受保护。定位贴图见 S14 和 S16，柔化边见 S15|
 |S11|组内再编组，空白处新画几何，跨成员接触|同一范围内编辑，组外不产生新对象|独立组内已接入 native/scope.rs、batch/member.rs 和 document/member_join.rs。scope_input_regroup、scope_input_draw、scope_input_line_attaches 和 scope_input_move_flush 验证局部再封组、解组、画矩形连接两片、续线闭合、移边与整片贴合后共用边，退出后外层隔离。regroup 验证顺序、尺寸、曲线编号、插件引用、层级与失败回滚。嵌套叶组件见 M22，组件内再封组仍受限|
+|S11a|双击进入共享组件，单击一个面，按 Ctrl+G。检查中英文提示和原选区|400d6bda^ 的 views/main_window.py `_can_make_here` 和 core/history.py `GroupInContextCommand` 明确拒绝组件内建组。应解释限制并保留所有实例|M320。补齐 actions.rs 的快捷键反馈及禁用菜单说明。document/family.rs 和 batch/definition.rs 只读预检共享实例、原始元素、尺寸引用和分离后的两份网格。family_group_split、family_group_preflight、scope_input_group_inside_shared。仅验证分割，尚不能在共享定义中提交子组。|
 |S12|组内框选整片按 M 复制，三击后加选邻边按 Delete|沿用 S9 的编辑层级与具体删除确认|viewport_parts.rs、native_removal.rs。scope_input_window_selects 和 scope_input_delete_connected 验证整片保留元素选择、混删一次确认、撤销重做及重开。scoped_member_erasure 测尺寸保护、重复元素、事件及重做授权。清空整个组需退出后单独选组确认|
 |D5|独立组内空白位置画旋转矩形、圆、多边形、弧线、扇形和自由线|复用 D4 和下表原有轮廓工具|scope_input_new_profiles 走八种工具，核对组内成员数、历史及 FM 重开。圆和多边形重开后分别正反推拉，复用 profile::extrude 保留曲线。与原曲线相交、会改变已有曲线编号的操作受保护|
 |S13|组内重叠拾取与扩展编辑|按用户要求隔离，无法确定原始元素时不得移动整件|已修组外共面面片使组内边无法选中的问题。viewport_native.rs 用原始边两端及外部面的支承平面复核。scope_input_move_flush 覆盖共面，scope_input_nearer_exterior 验证前方遮挡仍阻止选取。嵌套叶组件见 M22。最后一个普通成员的删除见 M30|
@@ -548,6 +576,8 @@
 |D16x|将一个模型插入另一个模型时分辨初始人物与手动放置的人物，保留用户添加的图片|400d6bda^ 的 core/scale_figure.py::mark 与 core/insert.py::is_scale_figure 依据初始标记排除默认人物。早期 Qt 文件另有基于文件名的兼容逻辑|M313–315。文件菜单[插入模型](rust-standalone.md#插入模型)按源原点预览，单击插入一个独立组。FM 40 用 initial_figure 绑定初始对象，只跳过仍在顶层的原件。保留手动副本和无标记的旧图片。普通 Ctrl+C 不过滤。model_insert、native_model_insert、后台 model-insert 覆盖同图同位、撤销重做、重开、取消和剪贴板。磁盘文件见 D16z。旧 Qt 图片范围见 D16aa。|
 |D16y|插入带共享组件、图层和材质的模型，续排、改数、撤销。检查同名异色和不同贴图|400d6bda^ 的 core/insert.py::ensure_layers、merge_materials 和 tests/test_insert_document.py 要求缺少的资源随组加入。同名冲突时旧版重命名并改写材质引用|M313–314。document/clipboard、document/layer_rename、batch、textures 与组件放置共用原生事务。按需补充可写图层与材质。同名异色或不同贴图自动编号并重用，保留目标涂装。仅重映射新组内的对象、图片、边和双面材质。model_insert 检查共享网格、UV、编号占用、长中文名、续排、授权、回滚和重开。普通粘贴仍要求资源匹配。同名图层设置冲突继续拒绝。|
 |D16z|从磁盘直接插入项目，单组、多个组、含松散几何分别核对落点和嵌套层次|400d6bda^ 的 views/main_window.py::import_igz_path、tests/test_insert_document.py 和 tests/test_scale_figure_choice.py。单组原样放置，多组保留子件|M315。文件 → 插入模型支持列表和选择文件。projects、native、components、document/clipboard 共用放置路径。单个独立组保留变换、图层和子件，用文件名替换默认组名。多组或松散几何统一加一个外组。native_model_insert 和 model-file 覆盖取消、过期会话、文件校验、落点、撤销重做和重开。系统文件选择框待验。旧 Qt 图片与附件见 D16aa。|
+|D16ab|打开空的“本文件”组件面板。从另一项目或文件插入模型，移动预览、Esc，再放置|沿用 D16x、D16z。筛选只取消被过滤的组件卡片，插入模型不依赖当前组件列表|M318。203044 在 library-nested 后接 model-insert，面板每帧清空放置。components.rs 现在核对来源和卡片身份。native_model_insert 和 203300 的 model-insert、model-file、model-legacy 均覆盖该面板。系统文件选择框待验。|
+|D16ac|插入带孔且有柔化共边和正背面纯色的旧模型，另试同名图片和无法精确表达的颜色|D16aa、formats/igz.py。普通旧包按原精度读取，保留背面独立色和跟随正面两种语义|M319。legacy_insert.rs 复用原生材质与 BuildMesh。仅限精确 8 位 RGB。model_insert_legacy_colours、model-legacy-paint。路灯原包仍受格式和颜色限制。|
 |D16aa|插入旧建筑和含两张同名同位图片的旧包，检查预览、重开后继续移动及坏附件拒绝|formats/igz.py 的 PLAIN_FORMAT、CONTAINER_FORMAT、GEOMETRY_FORMAT 和 core/scale_figure.py 的初始标记。按插入范围读取几何，不迁移项目设置|M316。document/legacy_insert、resource_zip、native、components。仅插入支持一部分格式 1 和 2。Qt 原始建筑 39 边 19 面与源一致。model_insert、native_model_insert、model-legacy、model-picture 覆盖重开、M、撤销重做、带图预览与初始人物过滤。真实图片组单独取出 4 组通过，mesh 拒绝。15 份原件仍有 14 份拒绝。含共享原型、复杂材质、尺寸及保护数据另查。|
 |U3|B 涂装与 Alt 取色|新 UI 现有材质栏|brush_and_eyedropper 通过，正反面分别涂色，重开后两侧和相邻面独立。brush_uses_all 验证跨网格选面整批撤销|
 |V1|拖动阈值、指针丢失、切换视口|views/viewport/interaction.py|viewport.rs 的 transform_drag、viewport_uses_owned_gestures 和 view_grid.rs 的 split_snapshots、layout_preserves 覆盖。已禁止非活动窗格悬停递交局部拾取或拖动。普通窗口最小化恢复和跨窗格拖动见 V1b，按住鼠标切窗待验|
@@ -617,7 +647,12 @@
 |U4d|选顶层实例，右击另一个定义的卡片点“替换所选组件”。也可从选区菜单进入“替换组件”。试同名、整批、首个实例、原定义只剩嵌套副本|400d6bda^ 的 ReplaceComponentCommand、scripts/workbench_components.py 和 [SketchUp 替换组件](https://help.sketchup.com/en/sketchup/replacing-components)|M264。actions、components、native 和 formo_core 的 document/replacement、regroup/families。保留实例标识、位姿、整件涂装和图层。名称、图形和绘图轴取自替换来源。一次提交，重新分配两边的共享归属。混选、进入组内、受保护的实例或关联记录、目标绑定尺寸均不写入。旧剪贴板不能误用已转移的定义。library_replace、library-replace。|
 |U4g|替换最后一个实例，保存重开，单击 × 0 卡片，Esc 取消，再用轴原点吸附并放置，检查层、涂装、撤销和再次替换|core/kept_components.py、tests/test_workbench_components.py|M265。原生默认保留替换后无实例的叶定义，不提供丢弃选项。FM 31 将未放置定义写在 kept_components，引用实景之后的独立原型。保留定义级双面材质与绘图轴，不创建隐藏物体。首次放置使用活动层，之后仍为共享实例。空定义列表回到所需场景版本。普通删除和独立化不自动保留。library-kept、replace_last_instance。|
 |U4h|两种圆柱相互替换，保留旧定义，重开再换回。另加第三根圆柱后恢复首个定义|原曲线标识不可因写出顺序变化而重排|M266。curve_ids 和 fm 共用同一编号顺序。两个定义同时转移时先核对两边再改写。replace_two_curved 和 library-rims。无实例缩略图复用原生只读渲染，隐藏边或不可见图层不会泄露到卡片。|
-|U4i|打开内置预览，按名称或类别查找，再切回本文件|resources/components/SOURCES.md、core/component_categories.py、scripts/workbench_components.py|M267。原有 8 张图、4 个类别、中英文搜索、作者、许可和受限原因已接入 component_catalog.rs，预览不会更改文档。放置仍受内核和贴图导入限制，未标为通过。见下方几何检查。|
+|U4i|打开内置预览，按名称或类别查找，再切回本文件|resources/components/SOURCES.md、core/component_categories.py、scripts/workbench_components.py|M267。原有 8 张图、4 个类别、中英文搜索、作者、许可和受限原因已接入 component_catalog.rs，预览不会更改文档。M317 长椅可放置，另外 7 项仍为预览。树的原始环自交。其余保留容量、超差面和贴图检查。见下方几何记录。|
+|U4k|选内置长椅，取消后连续放两张，检查活动层、定义、撤销重做和重开|views/main_window.py 的 _start_place_shared 与 scripts/workbench_components.py 的 _position。按底面中心放置，复用同一项目内仍有效的顶层定义|M317。component_catalog、components、native、document/starter 与 document/clipboard。修复完成一次放置就跳回本文件而插错组件。starter_insert、library_starter、library-bench 验证原边、柔化、双面颜色、底面中心、共享和历史。重开后使用本文件继续共享。普通鼠标待验。|
+|U4l|单击内置长椅，放置，旋转首件，再次单击同一卡片放置。右击只选卡。切换筛选、按 Esc 取消|沿用 U4f 的[组件面板操作](https://help.sketchup.com/en/sketchup/inserting-components)。旧版 _start_place_shared 以原始姿态插入，不继承已有实例的旋转、单件缩放和整件涂装|M318。components.rs、native.rs、document/replacement.rs。原先多点一次按钮且第二件跟着首件转。starter_repeat 和 library_starter 覆盖预览、共享、历史、锁定与重开。本文件复制实例仍沿用 U4b。|
+|U4m|查找皮卡和 SUV，检查孔洞、图像附件和每面的贴图坐标|原包及 textures::validate、fm_input。贴图投影应有两条独立方向|M318。分别 9 和 4 个带洞面。原始 476 和 478 个贴图面中，52 和 8 个未通过方向独立性检查。已更正提示，保留只读预览。未通过整包放置。|
+|U4n|放两张长椅，将首件设为唯一、编组或换成别的组件。撤销重做，再从内置卡片放置|U4l。新件应继续共用原定义，禁止同名或复用 ID 误绑。关联仅在本次打开期间有效|M319。先复现设为唯一后误跟首件。document/replacement.rs 依据共享定义的移交记录跟随顶层实例，历史同步。无顶层继任者就解绑。首次解码移出项目锁，绑定时复核范围和版本。starter_binding、library_starter、library-bench-unique。|
+|U4o|把两张长椅一起封组，从内置卡片再放一张，撤销、重做和重开。另测原件独立化、父级保护与剩余实例接替|U4j、U4n。原定义仅剩组内实例时继续关联，父组或实例受限时拒绝，不能另起定义|M320。replacement.rs 根据原始实例的交接记录跟随嵌套定义，再放置后关联新顶层实例。starter_、library_starter_nested_only 和 library-bench-nested。FM 保留共享关系，卡片绑定仍限会话。|
 |U4j|顶层组件被换掉，原定义只在组内有副本。重开后从卡片放回顶层或替换，锁定父组再试|旧版 _document_definitions 遍历嵌套组件，沿用内核 embedded_copy_link 的全部实例和上级检查|M268。按原定义局部坐标放置，使用活动层。首个新顶层实例挂接原共享定义。替换目标仍限顶层。组及原有成员保留原位，父组隐藏或锁定则拒绝。见 replace_from_nested_only、library_nested_only 和 library-nested。|
 |U5a|选父组，查看直属零件、长度、宽度、厚度和材质。合并相同规格，复制中英文下料清单|core/parts.py、scripts/workbench_components.py 的 parts、tests/test_workbench_components.py 双梁用例|M269。Panel::Parts 经 Drawing::parts 读取直接成员的子树。沿用旧版体积减少超过 20% 时采用主轴包围盒、按毫米和主材质合并、按数字自然排序。按定义坐标计算正面净面积，未涂装时采用上级涂装。低于 0.5 mm 单列为表面，避免与 0.5 mm 板件混合。面板用毫米，复制沿用文档单位。见 parts_panel_twin_beams、parts_panel_bilingual、parts_tilted_beam。双梁使用已有组，拆分另见 U5c。|
 |U5b|从零件行进入所在组，选中一个成员，单独或全部隐藏、显示、撤销和重开|component_parts_visible、outliner_pick_group|M269。PartAction 重查版本和父组路径。选取只改变编辑范围和选择，显隐走一次 SetMemberVisibility。拒绝受保护的父级或成员、过期版本和错误的同名实例。见 parts-panel、parts_panel_locked_member、parts_panel_picks_one。|

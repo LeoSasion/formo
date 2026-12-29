@@ -14727,7 +14727,7 @@ fn library_starter_tabs_cancel_live_insertion_and_never_write() {
     let before = t.saved_scene();
     t.library_click("Leaf", 0);
     assert!(t.app.component_placement_active());
-    t.library_click("Built-in Preview", 0);
+    t.library_click("Built-in", 0);
     assert!(!t.app.component_placement_active());
     t.library_click("Bench", 0);
     let frame = t.library_frame(vec![]);
@@ -14740,12 +14740,319 @@ fn library_starter_tabs_cancel_live_insertion_and_never_write() {
         })
         .collect::<Vec<_>>();
     assert!(texts.iter().any(|s| s.contains("Kator Legaz")), "{texts:?}");
-    assert!(!texts.contains(&"Insert into Model"));
+    assert!(texts.contains(&"Cancel Placement"));
+    assert!(t.app.component_placement_active());
+    t.library_button("Bench", 0, PointerButton::Secondary);
+    assert!(!t.app.component_placement_active());
     t.app.chinese = true;
+    t.library_click("长椅", 0);
+    assert!(t.app.component_placement_active());
     t.library_click("沙发", 0);
+    assert!(!t.app.component_placement_active());
     t.library_click("本文件", 0);
     assert!(!t.app.component_placement_active());
     assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn library_starter_places_bench_and_reuses_the_live_definition() {
+    let (mut t, _, _) = tree_instance_fixture();
+    t.app.chinese = false;
+    let before = t.saved_scene();
+    let count = t.app.objects.len();
+    let pose = t.app.viewport.camera_pose();
+    t.library_click("Built-in", 0);
+    t.library_click("Bench", 0);
+    assert!(t.app.component_placement_active());
+    t.key(Key::Escape);
+    assert!(!t.app.component_placement_active());
+    t.library_click("Insert into Model", 0);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !t.app.model_insert_active() {
+        t.app.poll_components(&t.ctx);
+        assert!(t.app.error.is_none() && std::time::Instant::now() < deadline, "{:?}", t.app.error);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(t.saved_scene(), before);
+    t.hover([6., 0., 0.]);
+    t.click(6., 0.);
+    t.step(vec![]);
+    assert_eq!(t.app.objects.len(), count+1, "{:?}", t.app.error);
+    let first = t.saved_scene();
+    let bench = &first["groups"][count];
+    assert_eq!(bench["component"], true);
+    assert_eq!(bench["name"], "Bench");
+    let [lo, hi] = t.app.objects[count].bounds.unwrap();
+    assert!((lo[0]+hi[0]-12.).abs()<1e-4 && (lo[1]+hi[1]).abs()<1e-4 && lo[2].abs()<1e-4);
+    assert_eq!(pose, t.app.viewport.camera_pose());
+    t.library_click("Insert into Model", 0);
+    assert!(t.app.component_placement_active() && !t.app.model_insert_active());
+    t.click(8., 0.);
+    t.step(vec![]);
+    assert_eq!(t.app.objects.len(), count+2, "{:?}", t.app.error);
+    let both = t.saved_scene();
+    assert_eq!(both["groups"][count+1]["proto"], bench["proto"]);
+    assert_eq!(first["materials"], both["materials"]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert!(t.saved_scene() == first);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert!(t.saved_scene() == before);
+    for _ in 0..2 {
+        t.app.run(&t.ctx, Action::Redo);
+        t.step(vec![]);
+    }
+    t.reopen();
+    assert!(t.saved_scene() == both);
+}
+
+#[test]
+fn library_starter_repeat_uses_original_pose_after_rotating_the_first_instance() {
+    let (mut t, _, _) = tree_instance_fixture();
+    t.app.chinese = false;
+    let count = t.app.objects.len();
+    t.library_click("Built-in", 0);
+    t.library_click("Bench", 0);
+    assert!(t.app.component_placement_active(), "one click starts placement");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !t.app.model_insert_active() {
+        t.app.poll_components(&t.ctx);
+        assert!(t.app.error.is_none() && std::time::Instant::now() < deadline, "{:?}", t.app.error);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    t.click(6., 0.);
+    t.step(vec![]);
+    let id = t.app.objects[count].id.clone();
+    let pose = t.saved_scene()["groups"][count]["xform"].clone();
+    let request = serde_json::from_value(json!({
+        "version":1,"action":"apply","unit":"m","base":t.app.modeling.revision(),
+        "steps":[{"op":"rotate","target":{"id":id},"axis":"z","degrees":90,"pivot":[6,0,0]}]
+    })).unwrap();
+    t.app.submit_native(&t.ctx, request, Update::Edited {select_result:false, line:false});
+    t.step(vec![]);
+    let rotated = t.saved_scene();
+    assert_ne!(rotated["groups"][count]["xform"], pose);
+    t.library_click("Bench", 0);
+    assert!(t.app.component_placement_active(), "one click starts placement");
+    assert!(t.app.component_placement_active() && !t.app.model_insert_active());
+    t.click(8., 0.);
+    t.step(vec![]);
+    let both = t.saved_scene();
+    let next = &both["groups"][count + 1];
+    assert_eq!(next["proto"], rotated["groups"][count]["proto"]);
+    assert_eq!(both["groups"][count], rotated["groups"][count]);
+    assert_eq!(next["xform"].as_array().unwrap()[..12], pose.as_array().unwrap()[..12]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert!(t.saved_scene() == rotated);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert!(t.saved_scene() == both);
+}
+
+fn starter_pair() -> InputTest {
+    let mut t = InputTest::drawing(json!([
+        {"op":"rectangle","as":"site","name":"Site","size":[8,2]},
+        {"op":"make_component","target":{"ref":"site"}}
+    ]));
+    t.app.chinese = false;
+    t.library_click("Built-in", 0);
+    t.library_click("Bench", 0);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !t.app.model_insert_active() {
+        t.app.poll_components(&t.ctx);
+        assert!(t.app.error.is_none() && std::time::Instant::now() < deadline, "{:?}", t.app.error);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(t.app.tool_hint(false).contains("base center"));
+    t.click(0., 0.);
+    t.step(vec![]);
+    t.library_click("Bench", 0);
+    t.app.chinese = true;
+    assert!(t.app.tool_hint(false).contains("底面中心"));
+    t.app.chinese = false;
+    t.click(4., 0.);
+    t.step(vec![]);
+    let rows = &t.app.outliner_groups;
+    assert_eq!(rows.len(), 3);
+    assert!(rows[1].definition.is_some() && rows[1].definition == rows[2].definition);
+    t
+}
+
+#[test]
+fn library_starter_make_unique_follows_the_original_definition_and_history() {
+    for index in [1, 2] {
+        let mut t = starter_pair();
+        let before = t.saved_scene();
+        let original = t.app.objects[1].id.clone();
+        let kept = t.app.objects[3 - index].id.clone();
+        let split = t.app.objects[index].id.clone();
+        let owner = |t: &InputTest| t.app.native.as_ref().unwrap()
+            .starter_owner(t.app.session.as_ref().unwrap(), "banco");
+        t.app.select([split], Modifiers::NONE);
+        t.app.run(&t.ctx, Action::MakeUnique);
+        t.step(vec![]);
+        let unique = t.saved_scene();
+        assert_ne!(unique["groups"][1]["proto"], unique["groups"][2]["proto"]);
+        assert_eq!(owner(&t).as_ref(), Some(&kept), "detached occurrence {index}");
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert!(t.saved_scene() == before);
+        assert_eq!(owner(&t).as_ref(), Some(&original));
+        t.app.run(&t.ctx, Action::Redo);
+        t.step(vec![]);
+        assert!(t.saved_scene() == unique);
+        assert_eq!(owner(&t).as_ref(), Some(&kept));
+        t.library_click("Bench", 0);
+        assert!(t.app.component_placement_active() && !t.app.model_insert_active());
+        t.click(8., 0.);
+        t.step(vec![]);
+        let placed = t.saved_scene();
+        let groups = &placed["groups"];
+        assert_eq!(groups[3]["proto"], groups[3 - index]["proto"]);
+        assert_ne!(groups[3]["proto"], groups[index]["proto"]);
+        assert_eq!(placed["materials"], before["materials"]);
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert!(t.saved_scene() == unique);
+        t.app.run(&t.ctx, Action::Redo);
+        t.step(vec![]);
+        t.reopen();
+        assert!(t.saved_scene() == placed);
+        assert!(owner(&t).is_none(), "the built-in binding is session-local");
+    }
+}
+
+#[test]
+fn library_starter_replacement_or_grouping_follows_a_surviving_top_level_copy() {
+    for group in [false, true] {
+        let mut t = starter_pair();
+        let owner = |t: &InputTest| t.app.native.as_ref().unwrap()
+            .starter_owner(t.app.session.as_ref().unwrap(), "banco");
+        let site = t.app.objects[0].id.clone();
+        let first = t.app.objects[1].id.clone();
+        let peer = t.app.objects[2].id.clone();
+        let before = t.saved_scene();
+        if group {
+            t.app.select([site, first.clone()], Modifiers::NONE);
+            assert!(t.app.enabled(Action::MakeGroup, &t.ctx));
+            t.app.run(&t.ctx, Action::MakeGroup);
+            t.step(vec![]);
+        } else {
+            t.library_click("In This File", 0);
+            t.app.select([first.clone()], Modifiers::NONE);
+            t.library_button("Site", 0, PointerButton::Secondary);
+            t.library_click("Replace Selected", 0);
+            t.library_click("Built-in", 0);
+        }
+        let changed = t.saved_scene();
+        assert_eq!(owner(&t).as_ref(), Some(&peer), "group = {group}");
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert!(t.saved_scene() == before);
+        assert_eq!(owner(&t).as_ref(), Some(&first));
+        t.app.run(&t.ctx, Action::Redo);
+        t.step(vec![]);
+        assert!(t.saved_scene() == changed);
+        assert_eq!(owner(&t).as_ref(), Some(&peer));
+        t.library_click("Bench", 0);
+        assert!(t.app.component_placement_active() && !t.app.model_insert_active());
+        t.click(8., 0.);
+        t.step(vec![]);
+        let placed = t.saved_scene();
+        let check = |t: &InputTest| {
+            let rows = &t.app.outliner_groups;
+            let prototype = rows.iter().find(|r| r.id == peer).unwrap().definition.unwrap();
+            assert_eq!(rows.last().unwrap().definition, Some(prototype));
+            let moved = rows.iter().find(|r| r.id == first).unwrap();
+            assert_eq!(moved.definition == Some(prototype), group);
+        };
+        check(&t);
+        t.reopen();
+        assert!(t.saved_scene() == placed);
+        check(&t);
+    }
+}
+
+#[test]
+fn library_starter_nested_only_survives_group_and_rejoins_the_original_pair() {
+    let mut t = starter_pair();
+    let owner = |t: &InputTest| t.app.native.as_ref().unwrap()
+        .starter_owner(t.app.session.as_ref().unwrap(), "banco");
+    let first = t.app.objects[1].id.clone();
+    let second = t.app.objects[2].id.clone();
+    let original = t.saved_scene();
+    t.app.select([first.clone(), second.clone()], Modifiers::NONE);
+    t.app.run(&t.ctx, Action::MakeGroup);
+    t.step(vec![]);
+    let grouped = t.saved_scene();
+    assert_eq!(t.app.objects.len(), 2);
+    let nested = owner(&t).expect("the built-in card must still follow the nested family");
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(owner(&t), Some(first.clone()));
+    assert!(t.saved_scene() == original);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    assert_eq!(owner(&t).as_ref(), Some(&nested));
+    t.library_click("Bench", 0);
+    assert!(t.app.component_placement_active() && !t.app.model_insert_active(), "{:?}", t.app.error);
+    t.click(8., 0.);
+    t.step(vec![]);
+    let placed = t.saved_scene();
+    assert_eq!(t.app.objects.len(), 3, "{:?}", t.app.error);
+    let root = t.app.objects[2].id.clone();
+    assert_eq!(owner(&t).as_ref(), Some(&root));
+    assert!(placed["groups"][1] == grouped["groups"][1]);
+    assert_eq!(placed["materials"], grouped["materials"]);
+    let check = |t: &InputTest| {
+        let rows = &t.app.outliner_groups;
+        let by_id = |id: &String| rows.iter().find(|r| &r.id == id).unwrap().definition.unwrap();
+        assert_eq!(by_id(&root), by_id(&first));
+        assert_eq!(by_id(&root), by_id(&second));
+    };
+    check(&t);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(owner(&t).as_ref(), Some(&nested));
+    assert!(t.saved_scene() == grouped);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    assert_eq!(owner(&t).as_ref(), Some(&root));
+    check(&t);
+    t.reopen();
+    assert!(t.saved_scene() == placed);
+    assert!(owner(&t).is_none());
+    check(&t);
+}
+
+#[test]
+fn scope_input_group_inside_shared_component_keeps_selection_and_reports_limit() {
+    for chinese in [true, false] {
+        let mut t = InputTest::drawing(json!([
+            {"op":"rectangle","as":"panel","size":[1,1]},
+            {"op":"make_component","target":{"ref":"panel"}},
+            {"op":"instance","target":{"ref":"panel"},"origin":[2,0,0]}
+        ]));
+        t.app.chinese = chinese;
+        t.click(2.5, 0.5);
+        t.click(2.5, 0.5);
+        t.click(2.5, 0.5);
+        assert_eq!(t.app.edit_instances, Some(2));
+        let before = t.saved_scene();
+        let base = t.app.modeling.revision().unwrap().to_owned();
+        let path = t.app.python_console.edit_ids.clone();
+        assert!(!t.app.enabled(Action::MakeGroup, &t.ctx));
+        modified_tree_key(&mut t, Key::G, Modifiers::CTRL | Modifiers::COMMAND);
+        assert_eq!(t.app.modeling.revision(), Some(base.as_str()));
+        assert!(t.saved_scene() == before);
+        assert_eq!(t.app.python_console.edit_ids, path);
+        assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 0, 1]);
+        let message = t.app.error.as_deref().unwrap_or("");
+        assert!(message.contains(if chinese { "组件" } else { "component" }), "{message}");
+    }
 }
 
 #[test]
@@ -21723,6 +22030,7 @@ fn native_model_insert_file_cancel_error_replacement_and_placement() {
     for cancel in [true,false] {
         choose(&mut t,&bytes);
         poll(&mut t);
+        t.library_frame(vec![]);
         assert!(t.app.model_insert_active(),"{:?}",t.app.error);
         t.hover([1.,0.,0.]);
         assert_eq!(t.saved_scene(),before);
@@ -21811,7 +22119,8 @@ fn native_model_insert_preserves_clipboard_and_uses_source_origin() {
         assert!(t.app.enabled(Action::InsertModel,&t.ctx));
         t.app.run(&t.ctx,Action::InsertModel);
         t.modal_button(&name);
-        assert!(t.app.component_placement_active(),"{:?}",t.app.error);
+        t.library_frame(vec![]);
+        assert!(t.app.model_insert_active(),"{:?}",t.app.error);
         t.hover([0.5,0.,0.]);
         assert_eq!(t.saved_scene(),before);
         if cancel {
@@ -42040,4 +42349,158 @@ fn modifiers_preserve_local_membership_including_the_last_removal() {
         p[0] += 0.125;
     }
     assert_eq!(t.edges(), expected);
+}
+
+#[test]
+fn box_hidden_boundary_face_only_copies_without_the_distant_wire() {
+    let mut t = InputTest::drawing(json!([{"op":"build_mesh","mesh":{
+        "points":[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[2,0,0],[2,1,0]],
+        "edges":[[0,1],[1,2],[2,3],[3,0],[4,5]],"hidden":[0,1,2,3],
+        "faces":[[[0,1,2,3]]]
+    }}]));
+    let before = t.saved_scene();
+    let [a, b] =
+        [[-0.05, -0.05, 0.], [1.05, 1.05, 0.]].map(|p| t.app.viewport.replay_position(p).unwrap());
+    // Crossing still requires an original visible edge.
+    t.block_drag(b, a);
+    assert!(t.app.part_selection.is_none() && t.app.selected.is_empty());
+    t.block_drag(a, b);
+    let part = t.app.part_selection.as_ref().unwrap();
+    assert_eq!(part.counts(), [0, 0, 1]);
+    assert!(!part.whole && part.grip.segments.is_empty());
+    t.copy_move("0,2m,0");
+    let copied = t.saved_scene();
+    assert_eq!(hidden_edge_count(&copied), 8);
+    assert_eq!(t.edges().len(), 1);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), copied);
+}
+
+#[test]
+fn box_hidden_boundary_or_soft_seam_does_not_drop_the_enclosed_face() {
+    for modifier in [Modifiers::SHIFT, Modifiers::CTRL] {
+        let mut t = InputTest::new();
+        t.key(Key::E);
+        t.modified(1., 0.5, modifier);
+        t.key(Key::Space);
+        let before = t.saved_scene();
+        let [a, b] =
+            [[-0.1, -0.1, 0.], [1.1, 1.1, 0.]].map(|p| t.app.viewport.replay_position(p).unwrap());
+        t.block_drag(a, b);
+        let part = t.app.part_selection.as_ref().unwrap();
+        assert_eq!(part.counts(), [0, 3, 1]);
+        assert_eq!(part.faces, [0]);
+        assert!(!part.edges.contains(&0));
+        t.modified_block(a, b, Modifiers::CTRL | Modifiers::SHIFT);
+        assert!(t.app.part_selection.is_none() && t.app.selected.is_empty());
+        assert_eq!(t.saved_scene(), before);
+    }
+}
+
+#[test]
+fn box_hidden_boundary_inside_group_preserves_the_local_array() {
+    let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[1,1]}]));
+    t.key(Key::E);
+    t.modified(0.5, 0., Modifiers::SHIFT);
+    t.key(Key::Space);
+    for _ in 0..3 {
+        t.click(0.5, 0.5);
+    }
+    t.app.run(&t.ctx, Action::MakeGroup);
+    t.step(vec![]);
+    t.app.run(&t.ctx, Action::EnterGroup);
+    t.step(vec![]);
+    let [a, b] =
+        [[-0.05, -0.05, 0.], [1.05, 1.05, 0.]].map(|p| t.app.viewport.replay_position(p).unwrap());
+    t.block_drag(a, b);
+    let part = t.app.part_selection.as_ref().unwrap();
+    assert_eq!(part.counts(), [0, 3, 1]);
+    assert!(!part.whole);
+    t.copy_move("0,2m,0");
+    t.enter("2x");
+    assert_eq!(hidden_edge_count(&t.saved_scene()), 3);
+    assert_eq!(t.app.objects.len(), 1);
+}
+
+fn open_hidden_rim_child(hidden: &[usize]) -> InputTest {
+    let mut t = InputTest::drawing(json!([
+        {"op":"rectangle","size":[1,1]},
+        {"op":"build_mesh","mesh":{
+            "points":[[2,0,0],[3,0,0],[3,1,0],[2,1,0]],
+            "edges":[[0,1],[1,2],[2,3],[3,0]],"hidden":hidden,
+            "faces":[[[0,1,2,3]]]
+        }}
+    ]));
+    t.app.chinese = false;
+    for _ in 0..3 {
+        t.click(2.5, 0.5);
+    }
+    t.app.run(&t.ctx, Action::MakeGroup);
+    t.step(vec![]);
+    t.app.run(&t.ctx, Action::SelectAll);
+    t.app.run(&t.ctx, Action::MakeGroup);
+    t.step(vec![]);
+    t.app.run(&t.ctx, Action::EnterGroup);
+    t.step(vec![]);
+    assert_eq!(t.app.edit_path.len(), 1);
+    t.time += 0.8;
+    t
+}
+
+#[test]
+fn scope_input_mixed_hidden_rim_window_copies_only_the_loose_edge_and_child() {
+    let mut t = open_hidden_rim_child(&[0, 1, 2, 3]);
+    let before = t.saved_scene();
+    let path = t.app.edit_path.clone();
+    let [a, b] =
+        [[0.9, -0.05, 0.], [3.05, 1.05, 0.]].map(|p| t.app.viewport.replay_position(p).unwrap());
+    t.block_drag(a, b);
+    let p = t.app.part_selection.as_ref().unwrap();
+    assert_eq!(p.counts(), [0, 1, 0]);
+    assert_eq!(p.center, glam::Vec3::new(2., 0.5, 0.));
+    let child = p.parts().find(|row| row.closed()).unwrap();
+    assert!(child.grip.segments.is_empty());
+    t.copy_move("0,2m,0");
+    assert_eq!(t.app.edit_path, path);
+    assert_eq!(t.edges().len(), 5);
+    let after = t.saved_scene();
+    let rows = after["groups"][0]["children"].as_array().unwrap();
+    assert_eq!(rows.iter().filter(|r| r["children"].is_array()).count(), 2);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), after);
+}
+
+#[test]
+fn scope_input_mixed_hidden_rim_ctrl_regroups_the_visible_child() {
+    for hidden in [&[0, 1, 2][..], &[0, 1, 2, 3][..]] {
+        let mut t = open_hidden_rim_child(hidden);
+        let before = t.saved_scene();
+        let path = t.app.edit_path.clone();
+        t.click(0.5, 0.5);
+        t.modified(2.5, 0.5, Modifiers::CTRL);
+        let p = t.app.part_selection.as_ref().unwrap();
+        assert_eq!(p.counts(), [0, 0, 1]);
+        assert_eq!(p.center, glam::Vec3::new(1.5, 0.5, 0.));
+        let child = p.parts().find(|row| row.closed()).unwrap();
+        assert_eq!(child.grip.segments.len(), 4 - hidden.len());
+        let id = child.id.clone();
+        t.context_item([0.5, 0.5, 0.], "Make Group");
+        t.step(vec![]);
+        assert_eq!(t.app.edit_path, path);
+        assert!(t.app.outliner_groups.iter().any(|g| g.id == id && g.depth == 2));
+        assert_eq!(hidden_edge_count(&t.saved_scene()), hidden.len());
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(), before);
+    }
 }

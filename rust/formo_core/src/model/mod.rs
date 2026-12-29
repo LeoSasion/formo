@@ -42,7 +42,10 @@ mod topology;
 
 pub use control::RequestControl;
 pub use document::display;
-pub use document::{CopiedSelection, Document, GeometryClip, GroupRemovalReview, HiddenSelection, ProfileValue};
+pub use document::{
+    CopiedSelection, Document, GeometryClip, GroupRemovalReview, HiddenSelection, ProfileValue,
+    StarterModel,
+};
 
 /// Resolve sketch axes with the same conventions used to create a profile.
 /// The columns of the returned frame are U, V and the front normal.
@@ -246,6 +249,9 @@ struct LayerChange {
 
 #[derive(Clone, Debug, Default, Serialize)]
 struct Patch {
+    // Session-only catalog keys. No recipe, event or FM field is added.
+    #[serde(skip)]
+    previous_starters: Option<Box<std::collections::HashMap<&'static str, String>>>,
     #[serde(skip)]
     attribute_topics: attributes::Topics,
     #[serde(skip)]

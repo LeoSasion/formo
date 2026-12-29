@@ -8,7 +8,7 @@ mod clipboard;
 mod legacy_insert;
 pub(super) mod curve_ids;
 mod family;
-pub use clipboard::GeometryClip;
+pub use clipboard::{GeometryClip, StarterModel};
 pub(super) use family::{Family, FamilyLink};
 pub mod display;
 mod layer_rename;
@@ -58,6 +58,7 @@ struct HistoryEntry {
 pub struct Document {
     // Only the occurrence placed by the new-model template. Clones get fresh IDs.
     initial_figure: Option<String>,
+    starters: HashMap<&'static str, String>,
     ctx: Context,
     journal: super::Journal,
     projections: super::analysis::Reuse<std::sync::Weak<super::geometry::WireMesh>>,
@@ -98,6 +99,7 @@ impl Default for Document {
         let id = Uuid::new_v4().simple().to_string();
         Self {
             initial_figure: None,
+            starters: HashMap::new(),
             workbench: None,
             curves: Default::default(),
             view: display::FileView::default(),
@@ -462,6 +464,9 @@ impl Document {
     }
 
     fn forward(&mut self, patch: &mut Patch) {
+        if let Some(map) = &mut patch.previous_starters {
+            std::mem::swap(&mut self.starters, map);
+        }
         if let Some(delta) = &mut patch.curve_delta {
             delta.swap(&mut self.curves);
         }
@@ -592,6 +597,9 @@ impl Document {
     }
 
     fn backward(&mut self, patch: &mut Patch, count: usize) {
+        if let Some(map) = &mut patch.previous_starters {
+            std::mem::swap(&mut self.starters, map);
+        }
         if let Some(delta) = &mut patch.curve_delta {
             delta.swap(&mut self.curves);
         }
@@ -1673,7 +1681,8 @@ impl Host for Document {
 
     fn commit(&mut self, patch: Patch, mut receipt: super::Receipt) -> Result<Arc<Changes>> {
         let alternate_bound = self.fm_bound;
-        let patch = self.stage(patch, true)?;
+        let mut patch = self.stage(patch, true)?;
+        self.follow_starters(&mut patch);
         // Only the staged tree can distinguish retired IDs from reparented
         // descendants. Publish the final delta to both observers and history.
         if patch.scenes.is_some() {

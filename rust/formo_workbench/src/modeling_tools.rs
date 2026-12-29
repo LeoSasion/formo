@@ -3534,6 +3534,10 @@ impl Workbench {
         if let Some(hint) = self.hidden_motion_hint() {
             return hint.into();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(hint) = self.starter_hint() {
+            return hint.into();
+        }
         if self.paste_pending {
             return self
                 .t(

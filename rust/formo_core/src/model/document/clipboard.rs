@@ -8,6 +8,31 @@ use crate::model::{
 use formo_api::{Action, Element, EventEntry, EventOrigin, EventSource, Reply, Request, Unit};
 use std::{collections::{HashMap, HashSet}, sync::Arc};
 
+/// A validated, private source for a library card. Decoding and building its
+/// wire preview need no access to an open editing session.
+pub struct StarterModel {
+    source: Document,
+    name: String,
+    edges: Vec<[[f32; 3]; 2]>,
+}
+
+impl StarterModel {
+    pub fn decode(bytes: &[u8], name: String) -> Result<Self> {
+        let source = super::legacy_insert::starter::source(bytes, name.clone())?;
+        let wire = source.objects[0].mesh.as_ref().ok_or_else(hierarchy::missing)?.wire();
+        let edges = wire.edges.iter().map(|e| e.map(|i| wire.points[i].map(|v| v as f32))).collect();
+        Ok(Self { source, name, edges })
+    }
+
+    /// Resolve resources only after rechecking the original destination revision.
+    pub fn bind(self, dest: &Document, base: &str) -> Result<(GeometryClip, Vec<[[f32; 3]; 2]>)> {
+        dest.check_starter_scope(base)?;
+        let revision = self.source.ctx.revision();
+        let clip = dest.prepare_insert(base, &self.source, &revision, self.name, true)?;
+        Ok((clip, self.edges))
+    }
+}
+
 pub struct GeometryClip {
     resources: Option<Box<crate::model::ModelResources>>,
     id: uuid::Uuid,
@@ -136,6 +161,34 @@ impl Document {
         source_base: &str,
         name: String,
     ) -> Result<GeometryClip> {
+        self.prepare_insert(base, source, source_base, name, false)
+    }
+
+    /// Check a session-local library binding against the original owner.
+    /// Replacing the occurrence with a different family invalidates it.
+    pub fn is_root_definition(&self, id: &str) -> bool {
+        self.index.get(id).is_some_and(|&at| self.objects[at].source_id() == Some(id))
+    }
+
+    /// Prepare one bundled definition. The returned preview and pending
+    /// clip share the same local coordinates and bottom-centre anchor.
+    pub fn prepare_starter_insert(&self, base: &str, bytes: &[u8], name: String)
+        -> Result<(GeometryClip, Vec<[[f32; 3]; 2]>)>
+    {
+        self.check_starter_scope(base)?;
+        StarterModel::decode(bytes, name)?.bind(self, base)
+    }
+
+    fn check_starter_scope(&self, base: &str) -> Result<()> {
+        if self.ctx.revision() != base || self.ctx.editing_group {
+            return fail("conflict", "Leave group editing and choose the component again.");
+        }
+        Ok(())
+    }
+
+    fn prepare_insert(
+        &self, base: &str, source: &Document, source_base: &str, name: String, starter: bool,
+    ) -> Result<GeometryClip> {
         if self.ctx.revision() != base || source.ctx.revision() != source_base
             || self.ctx.document_id == source.ctx.document_id
         {
@@ -163,7 +216,7 @@ impl Document {
         }
         // An existing independent group already provides the isolation
         // boundary. Stamp its pose relative to the file origin just once.
-        let single = children.len() == 1 && children[0].container.is_some();
+        let single = children.len() == 1 && (children[0].container.is_some() || starter);
         let roots = if single {
             // Native Make Group uses a localized placeholder. Old projects
             // used a numbered one. Only replace these exact patterns.
@@ -211,6 +264,9 @@ impl Document {
         local.document = self.ctx.document_id.clone();
         local.state = self.history_state;
         self.bind_model_resources(source, &mut local, base, single)?;
+        if starter {
+            local.rows[0].object.layer = self.ctx.active_layer.clone();
+        }
         Ok(local)
     }
 

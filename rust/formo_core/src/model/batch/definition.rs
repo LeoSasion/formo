@@ -16,7 +16,7 @@ impl<H: Host> Batch<'_, H> {
         Ok(())
     }
 
-    pub(super) fn writable_family(
+    pub(in crate::model) fn writable_family(
         &mut self,
         target: Target,
         expected: usize,
@@ -46,6 +46,90 @@ impl<H: Host> Batch<'_, H> {
 
         self.check_embedded_source(&owner)?;
         Ok(members)
+    }
+
+    /// Plan two local meshes for a shared definition. Keep the picked
+    /// occurrence's pose, axes, layer and inherited paint off the new meshes.
+    /// The second mesh is absent for an explicit selection of the entire leaf.
+    pub(in crate::model) fn split_family_group(
+        &mut self,
+        picked: &Object,
+        mut mesh: Mesh,
+        poses: &[super::super::hierarchy::Pose],
+        painted: bool,
+        handle: &MeshHandle,
+        elements: &[formo_api::Element],
+    ) -> Result<(Mesh, Option<Mesh>)> {
+        self.writable_layer(self.active_layer())?;
+        if poses.iter().any(|pose| pose.orientation.stretch.is_some()) {
+            // FM currently permits an instance scale only on a leaf.
+            return fail(
+                "shared_geometry",
+                "Keep scaled component instances as leaves.",
+            );
+        }
+        if mesh.pictures().is_some() || mesh.has_rims() {
+            return fail(
+                "protected_mesh",
+                "Keep pictures and analytic curves in their definition.",
+            );
+        }
+        if mesh.has_hidden_elements()
+            || mesh.attributes().is_some_and(|attrs| {
+                attrs.faces.iter().any(|face| face.protected)
+                    || attrs.edges.iter().any(|edge| edge.protected)
+            })
+        {
+            return fail("locked", "Keep protected component geometry in place.");
+        }
+        let path = Some(handle.path.clone());
+        let subset = self.selection_subset(picked, mesh.clone(), path.clone(), handle, elements)?;
+        let (selected, remaining) = if let Some((selected, _)) = subset {
+            let vertices = mesh.local().vertices;
+            if vertices > self.segments_left as usize {
+                return fail("limit", GEOMETRY_LIMIT);
+            }
+            self.segments_left -= vertices as u32;
+            // Detach on the original rows. Every edge still incident to an
+            // unselected face must survive on the stationary side.
+            super::super::topology::apply_for_placements(
+                &mut mesh,
+                (&self.host.context().namespace, picked, path),
+                None,
+                Some(handle.clone()),
+                TopologyEdit::EraseElements {
+                    elements: elements.to_owned(),
+                    keep_shared: true,
+                },
+                self.scale,
+                (&mut self.topology_left, &mut self.attribute_bytes),
+                None,
+                painted,
+            )?;
+            (selected, Some(mesh))
+        } else {
+            (mesh, None)
+        };
+        // Each placement needs the new wrapper and its selected leaf.
+        // A surviving loose mesh is a sibling inside the same component.
+        if poses.len() > formo_api::MAX_CREATED / (2 + usize::from(remaining.is_some())) {
+            return fail("limit", "Group fewer component placements.");
+        }
+        for part in std::iter::once(&selected).chain(remaining.as_ref()) {
+            let extent = part.extent();
+            let vertices = part.local().vertices;
+            for pose in poses {
+                self.control.check()?;
+                if !pose.orientation.aligned() || pose.exact_origin.is_some() {
+                    self.topology_left = self
+                        .topology_left
+                        .checked_sub(vertices)
+                        .ok_or_else(|| Failure::new("limit", GEOMETRY_LIMIT))?;
+                }
+                pose.placed(extent.clone())?;
+            }
+        }
+        Ok((selected, remaining))
     }
 
     pub(super) fn change_axes(

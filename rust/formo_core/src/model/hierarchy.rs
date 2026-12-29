@@ -475,6 +475,17 @@ impl Handoff {
         owner
     }
 
+    // A committed split can leave the original definition entirely inside
+    // groups. Only apply() has verified and recorded that remaining handle.
+    pub fn surviving_definition<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        if self.previous != id {
+            return Some(id);
+        }
+        self.next
+            .as_deref()
+            .or_else(|| self.detached.as_ref().map(|e| e.id.as_str()))
+    }
+
     pub fn apply(&mut self, shared: &mut Shared, nested: &mut NestedMeshes) {
         if let Some(link) = shared.remove(&self.previous) {
             nested

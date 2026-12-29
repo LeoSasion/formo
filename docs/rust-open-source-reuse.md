@@ -2,6 +2,10 @@
 
 [迁移路线图](workbench-rust-migration.md) · [项目规则](../AGENTS.md) · [行为契约](../rust/RULES.md) · [已有计算入口](../benchmarks/results/workbench-rust-migration/kernel-map.md) · [关键调用与失败边界](rust-source-audit.md) · [实测证据](../benchmarks/results/reuse/README.md)
 
+## 内置组件的边界和原始绘制面
+
+M317 对照 Qt 的 PlaceGroupTool、core/triangulate.py 与原组件数据。直接 BuildMesh 会拒绝超出平面容差的多边形，统一从首点连线会穿过部分凹多边形。仅对内置资源中超差的面复用 facegeom::triangles、drawing_vector、triangulation::projected_triangles 和 earcut。analysis::intact 检查原环和内部边出现次数。沿直线回到首点的零面积扇尾只在原支承边上恢复分点。新对角线不得覆盖原边、其他面的分割或改变绕向。中心重定位用 precise_point，最终仍交给 BuildMesh。保留源文件和许可。无新依赖。
+
 ## 旧模型插入
 
 M316 的[旧版插入读取](../rust/formo_core/src/model/document/legacy_insert.rs)复用 resource_zip 的原始成员名、文件头、长度与 CRC 校验，只按用途传入不同的字节上限。旧 Qt 的环直接存坐标，原生 BuildMesh 允许补边。为避免在读取时补出原件没有的边，先用 linework::key 精确索引已有端点，逐段核对外圈和洞边，再交给同一 Batch。朝向图片使用已有图像解码、PlaceFaceMeImage、贴图预算和视口绘制。插入仍走 prepare_model_insert 与 paste_geometry。无新压缩、几何或图片依赖。

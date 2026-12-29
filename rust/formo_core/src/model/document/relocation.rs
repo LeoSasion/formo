@@ -23,7 +23,7 @@ pub(in crate::model) struct Relocation {
     pub material_change: bool,
     slots: Slots,
     replacements: Vec<Object>,
-    transfers: Vec<families::Transfer>,
+    pub(super) transfers: Vec<families::Transfer>,
 }
 
 struct Parent<'a> {

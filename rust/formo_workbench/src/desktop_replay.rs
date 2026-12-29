@@ -192,6 +192,7 @@ impl Suites {
                     | "model-insert"
                     | "model-file"
                     | "model-legacy"
+                    | "model-legacy-paint"
                     | "model-picture"
                     | "pane-fit"
                     | "brick-honeycomb"
@@ -247,6 +248,11 @@ impl Suites {
                     | "library-rims"
                     | "library-nested"
                     | "library-starter"
+                    | "library-bench"
+                    | "library-bench-unique"
+                    | "library-bench-nested"
+                    | "selection-boundary"
+                    | "selection-nested-boundary"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -304,6 +310,7 @@ struct Replay {
     done: mpsc::Sender<Result<(), String>>,
     suite_start: Instant,
     clipboard_checkpoint: Option<Instant>,
+    last_input_time: Option<f64>,
     old_save: Option<u64>,
     selection_edit: Option<Instant>,
     blocked: Option<mpsc::Sender<()>>,
@@ -1513,6 +1520,15 @@ impl Replay {
             self.app.objects.len(),
             self.app.edit_path.len()
         );
+        if matches!(phase, 119 | 123 | 127..=130 | 976 | 979) {
+            eprintln!(
+                "clipboard selection={} local={} has_clip={} definitions={:?}",
+                self.app.selected.len(),
+                self.app.local_selection(),
+                self.app.current_clip().is_some(),
+                self.app.outliner_groups.iter().map(|r| r.definition).collect::<Vec<_>>()
+            );
+        }
         match phase {
             0 | 35 | 38 | 57 | 60 | 84 | 109 | 112 | 135 | 152 | 179 | 182 | 198 | 201 | 210 | 218 | 221 | 226 | 234 | 237 | 252 | 255 | 264 | 273 | 276 | 289 | 292 | 300 | 308 | 311 | 316 | 332 | 335 | 365 | 381 | 400 | 427 | 430 | 465 | 483 | 486 | 527 | 530 | 564 | 567 | 654 | 657 | 674 | 686 | 689 | 712 | 715 | 736 | 763 | 766 | 780 | 792 | 795 | 818 | 821 | 839 | 842 | 860 | 863 | 881 | 884 | 913 | 916 | 950 | 960 | 963 | 983 | 986 | 1019 | 1022 | 1043 | 1046 | 1069 | 1072 | 1091 | 1094 | 1111 | 1114 | 1127 | 1130 | 1149 | 1163 | 1183 => {
                 if matches!(phase, 0 | 38 | 60 | 112 | 201 | 210 | 221 | 226 | 237 | 255 | 264 | 276 | 292 | 300 | 311 | 316 | 335 | 430 | 486 | 530 | 567 | 657 | 715 | 766 | 795 | 821 | 842 | 863 | 884 | 916 | 963 | 986 | 1022 | 1046 | 1072 | 1094 | 1114 | 1130 | 1163) {
@@ -3789,7 +3805,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 14111 {
+        while n == 0 && self.clipboard_phase < 14452 {
             let (name, end) = match self.clipboard_phase {
                 0..=1129 => ("clipboard", 1130),
                 1130..=1162 => ("scenes", 1163),
@@ -4009,7 +4025,13 @@ impl Replay {
                 13947..=13990 => ("model-insert", 13991),
                 13991..=14030 => ("model-file", 14031),
                 14031..=14070 => ("model-legacy", 14071),
-                _ => ("model-picture", 14111),
+                14071..=14110 => ("model-picture", 14111),
+                14111..=14173 => ("library-bench", 14174),
+                14174..=14242 => ("library-bench-unique", 14243),
+                14243..=14282 => ("model-legacy-paint", 14283),
+                14283..=14339 => ("selection-boundary", 14340),
+                14340..=14411 => ("library-bench-nested", 14412),
+                _ => ("selection-nested-boundary", 14452),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4109,6 +4131,18 @@ impl Replay {
                 "part-skins" => self.part_skins_cycle(ctx, raw, self.clipboard_phase - 11575)?,
                 "split-parts" => self.split_parts_cycle(ctx, raw, self.clipboard_phase - 11539)?,
                 "parts-panel" => self.parts_panel_cycle(ctx, raw, self.clipboard_phase - 11486)?,
+                "library-bench" | "library-bench-unique" | "library-bench-nested" => {
+                    let start = match name {
+                        "library-bench-unique" => 14174,
+                        "library-bench-nested" => 14340,
+                        _ => 14111,
+                    };
+                    if !self.library_bench_cycle(ctx, raw, self.clipboard_phase - start, name)? {
+                        return Ok(false);
+                    }
+                }
+                "selection-nested-boundary" => self.selection_nested_boundary_cycle(ctx, raw, self.clipboard_phase - 14412)?,
+                "selection-boundary" => self.selection_boundary_cycle(ctx, raw, self.clipboard_phase - 14283)?,
                 "library-starter" => self.library_starter_cycle(ctx, raw, self.clipboard_phase - 11458)?,
                 "library-nested" => self.library_nested_cycle(ctx, raw, self.clipboard_phase - 11410)?,
                 "library-hidden" => self.library_hidden_cycle(ctx, raw, self.clipboard_phase - 11269)?,
@@ -4152,7 +4186,7 @@ impl Replay {
                 "reference-explode" => self.reference_explode_cycle(ctx, raw, self.clipboard_phase - 13120)?,
                 "reference-multi" => self.reference_multi_cycle(ctx, raw, self.clipboard_phase - 13507, "reference-multi.fm")?,
                 "model-insert" => self.model_insert_cycle(ctx, raw, self.clipboard_phase - 13947)?,
-                "model-file" | "model-legacy" | "model-picture" => {
+                "model-file" | "model-legacy" | "model-legacy-paint" | "model-picture" => {
                     if !self.model_file_cycle(ctx, raw, self.clipboard_phase + 40 - end, name)? {
                         return Ok(false);
                     }
@@ -4531,6 +4565,7 @@ impl Replay {
                     | "model-insert"
                     | "model-file"
                     | "model-legacy"
+                    | "model-legacy-paint"
                     | "model-picture"
                     | "pane-fit"
                     | "brick-honeycomb"
@@ -4586,6 +4621,11 @@ impl Replay {
                     | "library-rims"
                     | "library-nested"
                     | "library-starter"
+                    | "library-bench"
+                    | "library-bench-unique"
+                    | "library-bench-nested"
+                    | "selection-boundary"
+                    | "selection-nested-boundary"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -4623,7 +4663,7 @@ impl Replay {
                 // clicks with idle frames that can outlast the double-click
                 // interval on a software adapter.
                 let continuous = (name == "line-lock" && raw.modifiers.shift)
-                    || (matches!(name, "weld-scope" | "weld-family" | "move-coordinates")
+                    || (matches!(name, "weld-scope" | "weld-family" | "move-coordinates" | "selection-nested-boundary")
                         && raw.events.iter().any(|e| matches!(e, Event::PointerButton { .. })));
                 self.skip = if continuous { 0 } else { 2 };
             }
@@ -5387,6 +5427,19 @@ impl App for Replay {
             .retain(|event| matches!(event, Event::Screenshot { .. }));
         raw.dropped_files.clear();
         raw.hovered_files.clear();
+        // A covered window may receive its next frame seconds later. Feed
+        // injected gestures a bounded frame delta, so an idle compositor
+        // cannot turn a scripted click into a hold. Keep the real focus
+        // check above and all watchdogs and measurements on wall time.
+        if self.background && let Some(now) = raw.time
+            && let Some(last) = self.last_input_time.replace(now)
+        {
+            let dt = (now - last).max(0.);
+            if dt > 0.25 {
+                eprintln!("background frame gap {dt:.3}s at phase {}", self.clipboard_phase);
+            }
+            raw.time = Some(ctx.input(|i| i.time) + dt.min(0.05));
+        }
         raw.focused = true;
         raw.modifiers = Modifiers::NONE;
         let outcome = match self.drive(ctx, raw) {
@@ -5498,6 +5551,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 done: tx,
                 suite_start: Instant::now(),
                 clipboard_checkpoint: None,
+                last_input_time: None,
                 old_save: None,
                 selection_edit: None,
                 blocked: None,

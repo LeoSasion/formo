@@ -315,3 +315,195 @@ fn image_after_summary_still_checks_each_scan_and_tree_quota() {
         assert_eq!(doc.export_fm(), bytes);
     }
 }
+
+// Two distinct parents, both linked to the first component. Making that
+// component unique leaves the original definition entirely inside groups.
+fn nested_starter() -> (Document, [[String; 2]; 2]) {
+    let mut doc = Document::default();
+    let made = apply(&mut doc, json!([fixture()[0], fixture()[1]]));
+    let owner = made["events"][0]["changes"]["created"][0].as_str().unwrap();
+    assert!(doc.bind_starter("column", owner));
+    let preview = doc.starter_instance_preview(owner).unwrap();
+    apply(
+        &mut doc,
+        json!([
+            {"op":"place_assembly","name":"A","origin":[12000,0,0],
+                "children":[{"op":"instance","target":{"id":owner},"origin":[2000,0,0]}]},
+            {"op":"place_assembly","name":"B","origin":[18000,0,0],
+                "children":[{"op":"instance","target":{"id":owner},"origin":[4000,0,0]}]}
+        ]),
+    );
+    let saved: Value = serde_json::from_slice(&snapshot(&doc)).unwrap();
+    let paths = [1, 2].map(|i: usize| {
+        let row = &saved["scene"]["groups"][i];
+        [
+            row["uid"].as_str().unwrap().to_owned(),
+            row["children"][0]["uid"].as_str().unwrap().to_owned(),
+        ]
+    });
+    apply(
+        &mut doc,
+        json!([
+            {"op":"rotate","target":{"id":paths[0][0]},"axis":"z","degrees":90,"pivot":[0,0,0]}
+        ]),
+    );
+    let before = snapshot(&doc);
+    apply(
+        &mut doc,
+        json!([{"op":"make_unique","target":{"id":owner}}]),
+    );
+    let nested = snapshot(&doc);
+    let anchor = paths[0][1].as_str();
+    assert_eq!(doc.starter_owner("column"), Some(anchor));
+    assert_eq!(doc.starter_instance_preview(anchor).unwrap(), preview);
+    replay(&mut doc, "undo", &before);
+    assert_eq!(doc.starter_owner("column"), Some(owner));
+    replay(&mut doc, "redo", &nested);
+    assert_eq!(doc.starter_owner("column"), Some(anchor));
+    (doc, paths)
+}
+
+#[test]
+fn starter_reuses_the_nested_family_and_rejects_a_locked_parent_or_peer() {
+    let (mut doc, paths) = nested_starter();
+    let anchor = paths[0][1].as_str();
+    let before = snapshot(&doc);
+    for path in &paths {
+        apply(
+            &mut doc,
+            json!([{"op":"edit_objects","targets":[{"id":path[0]}],
+            "edit":{"op":"set_locked","locked":true}}]),
+        );
+        let locked = snapshot(&doc);
+        let base = doc.status().revision;
+        assert_eq!(doc.starter_owner("column"), Some(anchor));
+        assert!(doc.starter_instance_preview(anchor).is_err());
+        let denied = doc.place_starter_instance(&base, anchor, [5., 6., 7.]);
+        assert!(!denied.ok && denied.events.is_empty());
+        assert_eq!(doc.status().revision, base);
+        assert_eq!(doc.export_fm(), locked);
+        replay(&mut doc, "undo", &before);
+    }
+    for starter in [true, false] {
+        let base = doc.status().revision;
+        let placed = if starter {
+            doc.place_starter_instance(&base, anchor, [5., 6., 7.])
+        } else {
+            doc.place_library_component(&base, anchor, [5., 6., 7.])
+        };
+        assert!(placed.ok && placed.events.len() == 1, "{placed:?}");
+        let owner = placed.events[0].changes.created[0].as_str();
+        assert_eq!(doc.starter_owner("column"), Some(owner));
+        assert!(doc.starter_instance_preview(anchor).is_err());
+        let after = snapshot(&doc);
+        let reopened = Document::from_fm(&after).unwrap();
+        assert!(reopened.starter_owner("column").is_none());
+        let saved: Value = serde_json::from_slice(&after).unwrap();
+        let rows = &saved["scene"]["groups"];
+        assert_eq!(rows[3]["proto"], rows[1]["children"][0]["proto"]);
+        assert_eq!(rows[3]["proto"], rows[2]["children"][0]["proto"]);
+        assert_ne!(rows[3]["proto"], rows[0]["proto"]);
+        assert_eq!(
+            rows[3]["xform"],
+            json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5., 6., 7., 1])
+        );
+        for model in [&doc, &reopened] {
+            model
+                .capture_family_geometry(
+                    &model.status().revision,
+                    &paths[0],
+                    3,
+                    &[formo_api::Element {
+                        kind: formo_api::ElementKind::Face,
+                        index: 0,
+                    }],
+                )
+                .unwrap();
+        }
+        apply(
+            &mut doc,
+            json!([{"op":"edit_objects","targets":[{"id":paths[1][0]}],
+            "edit":{"op":"set_locked","locked":true}}]),
+        );
+        assert!(doc.starter_instance_preview(owner).is_err());
+        assert!(
+            !doc.place_starter_instance(&doc.status().revision, owner, [0.; 3])
+                .ok
+        );
+        replay(&mut doc, "undo", &after);
+        replay(&mut doc, "undo", &before);
+        assert_eq!(doc.starter_owner("column"), Some(anchor));
+        replay(&mut doc, "redo", &after);
+        assert_eq!(doc.starter_owner("column"), Some(owner));
+        replay(&mut doc, "undo", &before);
+    }
+}
+
+#[test]
+fn starter_tracks_only_unchanged_members_after_a_private_edit_or_reviewed_removal() {
+    let (mut doc, paths) = nested_starter();
+    let before = snapshot(&doc);
+    for remove in [false, true] {
+        if remove {
+            let reviewed = Access {
+                remove: true,
+                ..Access::OWNER
+            };
+            let reply = doc.remove_reviewed_groups(
+                reviewed,
+                doc.status().revision,
+                vec![paths[0][0].clone()],
+                &paths[0][1..],
+            );
+            assert!(reply.ok && reply.events.len() == 1, "{reply:?}");
+        } else {
+            let target = json!({"root_id":paths[0][0],"path":[paths[0][1]]});
+            let read = run(
+                &mut doc,
+                "query",
+                json!([{"op":"read_meshes","targets":[target]}]),
+            );
+            assert!(read.ok, "{read:?}");
+            let handle = &json!(read.results)[0]["instances"][0]["handle"];
+            apply(
+                &mut doc,
+                json!([{"op":"edit_topology","target":target,"expected":handle,
+                "scope":{"kind":"instance"},"edit":{"kind":"split_edge","edge":0,"parameter":0.5}}]),
+            );
+        }
+        let transferred = snapshot(&doc);
+        let survivor = paths[1][1].as_str();
+        assert_eq!(doc.starter_owner("column"), Some(survivor));
+        replay(&mut doc, "undo", &before);
+        assert_eq!(doc.starter_owner("column"), Some(paths[0][1].as_str()));
+        if remove {
+            let base = doc.status().revision;
+            let denied = run(&mut doc, "redo", json!([]));
+            assert_eq!(denied.error.unwrap().code, "permission");
+            assert!(denied.events.is_empty());
+            assert_eq!(doc.status().revision, base);
+            assert_eq!(doc.export_fm(), before);
+            assert_eq!(doc.starter_owner("column"), Some(paths[0][1].as_str()));
+            let redo = json!({"version":1, "base":base, "action":"redo", "steps":[]});
+            let reply = doc.execute_json(
+                Access { remove: true, ..Access::OWNER },
+                &serde_json::to_vec(&redo).unwrap(),
+            );
+            assert!(reply.ok && reply.events.len() == 1, "{reply:?}");
+            assert_eq!(doc.export_fm(), transferred);
+        } else {
+            replay(&mut doc, "redo", &transferred);
+        }
+        assert_eq!(doc.starter_owner("column"), Some(survivor));
+        let placed = doc.place_starter_instance(&doc.status().revision, survivor, [3., 0., 0.]);
+        assert!(placed.ok && placed.events.len() == 1, "{placed:?}");
+        let saved: Value = serde_json::from_slice(&snapshot(&doc)).unwrap();
+        let rows = saved["scene"]["groups"].as_array().unwrap();
+        assert_eq!(
+            rows.last().unwrap()["proto"],
+            rows[rows.len() - 2]["children"][0]["proto"]
+        );
+        replay(&mut doc, "undo", &transferred);
+        replay(&mut doc, "undo", &before);
+    }
+}

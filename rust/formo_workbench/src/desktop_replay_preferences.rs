@@ -7754,6 +7754,8 @@ impl Replay {
         &mut self, ctx: &Context, raw: &mut RawInput, n: u16, suite: &str,
     ) -> Result<bool, String> {
         let (file, input, legacy) = match suite {
+            "model-legacy-paint" => ("model-legacy-paint.fm", "qt-painted.igz",
+                Some(include_bytes!("../../../examples/pestanas-prueba.igz").as_slice())),
             "model-legacy" => ("model-legacy.fm", "pestanas-prueba.igz",
                 Some(include_bytes!("../../../examples/pestanas-prueba.igz").as_slice())),
             "model-picture" => ("model-picture.fm", "qt-insert-picture.igz",
@@ -7772,9 +7774,22 @@ impl Replay {
         match n {
             0..=3 => self.reference_image_cycle(ctx,raw,n,file)?,
             4 if legacy.is_some() => {
-                let bytes = legacy.unwrap();
-                fs::File::create_new(&path).and_then(|mut f|f.write_all(bytes)).map_err(|e|e.to_string())?;
-                ctx.data_mut(|d|d.insert_temp(id.with("original"),bytes.to_vec()));
+                let mut bytes = legacy.unwrap().to_vec();
+                if suite == "model-legacy-paint" {
+                    // Keep the historical fixture immutable. Only augment a copy
+                    // in the replay's isolated folder with legacy attributes.
+                    let mut input: serde_json::Value =
+                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                    let scene = &mut input["scene"];
+                    scene["edges"][0]["soft"] = json!(true);
+                    scene["faces"][0]["color"] = json!([1., 0., 0.]);
+                    scene["faces"][0]["back"] = json!({"color":[0., 0., 1.]});
+                    scene["faces"][1]["color"] = json!([0., 1., 0.]);
+                    scene["faces"][1]["back"] = json!(true);
+                    bytes = serde_json::to_vec(&input).map_err(|e| e.to_string())?;
+                }
+                fs::File::create_new(&path).and_then(|mut f|f.write_all(&bytes)).map_err(|e|e.to_string())?;
+                ctx.data_mut(|d|d.insert_temp(id.with("original"),bytes));
                 if suite=="model-picture" {
                     self.app.run(ctx,Action::Standard(crate::viewport::CubeFace::Front));
                     self.app.run(ctx,Action::FitModel);
@@ -7827,6 +7842,7 @@ impl Replay {
                 "cancel file insertion without changing the target")?,
             21 => capture(match suite {
                 "model-legacy" => "legacy-preview.png",
+                "model-legacy-paint" => "legacy-paint-preview.png",
                 "model-picture" => "picture-preview.png",
                 _ => "file-preview.png",
             }),
@@ -7839,6 +7855,23 @@ impl Replay {
                     && scene["views"]==recall("before")?["views"],"file selection and views")?;
                 let child=&row["children"][0];
                 match suite {
+                    "model-legacy-paint" => {
+                        let index = child["proto"].as_u64().ok_or("missing painted prototype")?;
+                        let mesh = &scene["protos"][index as usize];
+                        let original = ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("original")))
+                            .ok_or("missing painted model")?;
+                        let mut expected: serde_json::Value =
+                            serde_json::from_slice(&original).map_err(|e| e.to_string())?;
+                        let faces = &mut expected["scene"]["faces"];
+                        faces[0]["mat"] = json!("FORMO #FF0000");
+                        faces[0]["back"]["mat"] = json!("FORMO #0000FF");
+                        faces[1]["mat"] = json!("FORMO #00FF00");
+                        check(row["name"] == "qt-painted" && row["xform"][12] == 1.
+                            && mesh["edges"] == expected["scene"]["edges"]
+                            && mesh["faces"] == expected["scene"]["faces"],
+                            "all original edges, soft flag, loops and both sides of Qt paint")?;
+                        capture("legacy-paint-placed.png");
+                    }
                     "model-legacy" => {
                         let index=child["proto"].as_u64().ok_or("missing legacy prototype")?;
                         let mesh=&scene["protos"][index as usize];
@@ -7885,12 +7918,13 @@ impl Replay {
                 }
                 let original = ctx.data(|d|d.get_temp::<Vec<u8>>(id.with("original"))).ok_or("original file")?;
                 check(fs::read(path).map_err(|e|e.to_string())?==original,"source file remained intact")?;
-                if suite=="model-legacy" {
+                if matches!(suite, "model-legacy" | "model-legacy-paint") {
                     self.app.run(ctx,Action::Isometric);
                     self.app.run(ctx,Action::FitModel);
                 }
             }
             37 if suite=="model-legacy" => capture("legacy-reopened.png"),
+            37 if suite=="model-legacy-paint" => capture("legacy-paint-reopened.png"),
             37 if suite=="model-picture" => {
                 let saved = recall("placed")?;
                 let outer = &saved["groups"][1];
@@ -7953,6 +7987,10 @@ impl Replay {
                 json!({"op":"define_material","name":"Inset","rgb":[175,65,35]})
             ])?,
             9 | 17 => {
+                // Keep the empty component catalog visible while placing a project.
+                if n == 9 {
+                    self.app.run(ctx,Action::ShowPanel(crate::app::Panel::Components));
+                }
                 check(self.app.enabled(Action::InsertModel,ctx),"insert an open project")?;
                 self.app.run(ctx,Action::InsertModel);
             }
@@ -7964,7 +8002,8 @@ impl Replay {
                 click(ctx,raw,n-if n<17 {11} else {19},"qa-model-source")?;
             }
             14 | 22 => {
-                check(self.app.model_insert_active(),"model placement active")?;
+                check(self.app.panel == crate::app::Panel::Components && self.app.inspector_visible(ctx)
+                    && self.app.model_insert_active(), "model placement with an empty component catalog")?;
                 self.pointer(raw,[1.,0.,0.],None)?;
             }
             15 => key(raw,Key::Escape,Modifiers::NONE),
@@ -11693,6 +11732,596 @@ impl Replay {
         Ok(())
     }
 
+    pub(super) fn selection_boundary_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        phase: u16,
+    ) -> Result<(), String> {
+        // The extra loose edge is outside the window but belongs to the same
+        // mesh. A whole-owner fallback would duplicate it with the panel.
+        let (file, n, all_hidden) = match phase {
+            0..=15 => ("selection-hidden-one.fm", phase, false),
+            16..=31 => ("selection-soft-one.fm", phase - 16, false),
+            _ => ("selection-hidden.fm", phase - 32, true),
+        };
+        let n = if !all_hidden && n >= 9 { n + 9 } else { n };
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let id = egui::Id::new(file);
+        let same_scene = |label: &str| -> Result<(), String> {
+            let expected = ctx
+                .data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing selection scene")?;
+            check(
+                self.stored_view_scene()? == expected,
+                "selection history and reopen",
+            )
+        };
+        eprintln!("{file} {n}");
+        match n {
+            0 => self.child_values_cycle(ctx, raw, 0, file)?,
+            1 => {
+                let mut mesh = json!({
+                    "points":[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[2,0,0],[2,1,0]],
+                    "edges":[[0,1],[1,2],[2,3],[3,0],[4,5]],"faces":[[[0,1,2,3]]]
+                });
+                if all_hidden {
+                    mesh["hidden"] = json!([0, 1, 2, 3]);
+                } else if phase < 16 {
+                    mesh["hidden"] = json!([0]);
+                } else {
+                    mesh["soft"] = json!([0]);
+                }
+                self.app.replay_recipe(ctx, json!({
+                    "version":1,"action":"apply","unit":"m","steps":[{"op":"build_mesh","mesh":mesh}]
+                }))?;
+            }
+            2 => {
+                self.app
+                    .run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+            }
+            3 => self.app.run(ctx, Action::FitModel),
+            4 => {
+                let scene = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(id.with("before"), scene));
+                self.pointer(raw, [-0.05, -0.05, 0.], None)?;
+            }
+            5 => self.pointer(raw, [-0.05, -0.05, 0.], Some(true))?,
+            6 => self.pointer(raw, [1.05, 1.05, 0.], None)?,
+            7 => self.pointer(raw, [1.05, 1.05, 0.], Some(false))?,
+            8 => {
+                check(
+                    self.app.local_selection()
+                        && self.app.part_selection.as_ref().is_some_and(|p| {
+                            p.partial()
+                                && p.faces == [0]
+                                && if all_hidden {
+                                    p.counts() == [0, 0, 1] && p.grip.segments.is_empty()
+                                } else {
+                                    p.counts() == [0, 3, 1]
+                                        && p.edges.iter().all(|e| (1..=3).contains(e))
+                                }
+                        }),
+                    "window selects the face with only its visible edges",
+                )?;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    self.path.with_file_name(file).with_extension("png"),
+                )));
+            }
+            9 => key(raw, Key::M, Modifiers::NONE),
+            10 => raw.modifiers = ctrl,
+            12 => raw.events.push(Event::Text("0,2m,0".into())),
+            13 => key(raw, Key::Enter, Modifiers::NONE),
+            14 => {
+                let scene = self.stored_view_scene()?;
+                let edges = scene["protos"]
+                    .as_array()
+                    .ok_or("missing protos")?
+                    .iter()
+                    .flat_map(|p| p["edges"].as_array().into_iter().flatten());
+                check(
+                    edges.clone().count() == 9
+                        && edges.filter(|e| e["hidden"] == true).count() == 8,
+                    "copy the panel without duplicating the separate wire",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("after"), scene));
+                key(raw, Key::Z, ctrl);
+            }
+            15 => {
+                same_scene("before")?;
+                key(raw, Key::Y, ctrl);
+            }
+            16 => same_scene("after")?,
+            17 => key(raw, Key::Space, Modifiers::NONE),
+            18 => key(raw, Key::S, ctrl),
+            20 | 24 => self.app.run(ctx, Action::CloseProject),
+            22 => self.child_values_cycle(ctx, raw, 46, file)?,
+            23 => same_scene(if all_hidden { "after" } else { "before" })?,
+            11 | 19 | 21 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn selection_nested_boundary_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "selection-nested-boundary.fm";
+        let id = egui::Id::new(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let same_scene = |label: &str| -> Result<(), String> {
+            let expected = ctx
+                .data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing nested selection scene")?;
+            check(
+                self.stored_view_scene()? == expected,
+                "mixed nested selection history and reopen",
+            )
+        };
+        eprintln!(
+            "{file} {n} depth={} selected={}",
+            self.app.edit_path.len(),
+            self.app.selected.len()
+        );
+        match n {
+            0 | 2 | 3 => self.nested_review_cycle(ctx, raw, n, file)?,
+            1 => self.app.replay_recipe(
+                ctx,
+                json!({"version":1,"action":"apply","unit":"m","steps":[
+                    {"op":"rectangle","size":[1,1]},
+                    {"op":"build_mesh","mesh":{
+                        "points":[[2,0,0],[3,0,0],[3,1,0],[2,1,0]],
+                        "edges":[[0,1],[1,2],[2,3],[3,0]],"hidden":[0,1,2,3],"faces":[[[0,1,2,3]]]
+                    }}
+                ]}),
+            )?,
+            // Triple click the right-hand panel, group it, then wrap both
+            // pieces and enter the parent through the normal selection path.
+            4..=12 => self.pointer(
+                raw,
+                [2.5, 0.5, 0.],
+                [None, Some(true), Some(false)][usize::from((n - 4) % 3)],
+            )?,
+            13 | 15 => key(raw, Key::G, ctrl),
+            14 => key(raw, Key::A, ctrl),
+            16 => self.app.run(ctx, Action::EnterGroup),
+            17 => {
+                check(
+                    self.app.edit_path.len() == 1,
+                    "enter parent of hidden-rim panel",
+                )?;
+                let scene = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(id.with("before"), scene));
+                self.pointer(raw, [0.9, -0.05, 0.], None)?;
+            }
+            18 => self.pointer(raw, [0.9, -0.05, 0.], Some(true))?,
+            19 => self.pointer(raw, [3.05, 1.05, 0.], None)?,
+            20 => self.pointer(raw, [3.05, 1.05, 0.], Some(false))?,
+            21 => {
+                check(
+                    self.app.selected.len() == 2
+                        && self.app.part_selection.as_ref().is_some_and(|p| {
+                            p.counts() == [0, 1, 0] && p.parts().filter(|r| r.closed()).count() == 1
+                        }),
+                    "window selects one loose edge and the subgroup with a visible face",
+                )?;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    self.path.with_file_name(file).with_extension("png"),
+                )));
+            }
+            22 => key(raw, Key::M, Modifiers::NONE),
+            23 => raw.modifiers = ctrl,
+            25 => raw.events.push(Event::Text("0,2m,0".into())),
+            26 => key(raw, Key::Enter, Modifiers::NONE),
+            27 => {
+                let scene = self.stored_view_scene()?;
+                let roots = scene["groups"].as_array().ok_or("missing parent")?;
+                let rows = roots
+                    .first()
+                    .and_then(|r| r["children"].as_array())
+                    .ok_or("missing children")?;
+                let mut panels = 0;
+                let mut loose_edges = 0;
+                let mut loose_faces = 0;
+                for row in rows {
+                    let panel = row["children"].is_array();
+                    let leaf = if panel { &row["children"][0] } else { row };
+                    let proto = leaf["proto"].as_u64().ok_or("missing child geometry")? as usize;
+                    let mesh = &scene["protos"][proto];
+                    let edges = mesh["edges"].as_array().ok_or("missing child edges")?;
+                    let faces = mesh["faces"].as_array().map_or(0, Vec::len);
+                    if panel {
+                        check(
+                            faces == 1
+                                && edges.len() == 4
+                                && edges.iter().all(|e| e["hidden"] == true),
+                            "all four child edges remain hidden",
+                        )?;
+                        panels += 1;
+                    } else {
+                        loose_edges += edges.len();
+                        loose_faces += faces;
+                    }
+                }
+                check(
+                    self.app.edit_path.len() == 1
+                        && roots.len() == 1
+                        && panels == 2
+                        && loose_edges == 5
+                        && loose_faces == 1,
+                    "both panels, one loose rectangle and one extra edge in the open parent",
+                )?;
+                let session = self.app.session.clone().ok_or("missing session")?;
+                let view = self
+                    .app
+                    .native
+                    .as_ref()
+                    .unwrap()
+                    .run(crate::native::Job::Refresh(session))
+                    .map_err(|e| format!("{e:?}"))?;
+                let mesh = view.mesh.ok_or("missing mesh")?;
+                check(
+                    mesh.edges.len() == 5
+                        && mesh.edges.iter().any(|e| {
+                            e.points.contains(&[1., 2., 0.]) && e.points.contains(&[1., 3., 0.])
+                        }),
+                    "copy only the picked right edge to its precise destination",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("after"), scene));
+                key(raw, Key::Z, ctrl);
+            }
+            28 => {
+                same_scene("before")?;
+                key(raw, Key::Y, ctrl);
+            }
+            29 => same_scene("after")?,
+            30 => key(raw, Key::Space, Modifiers::NONE),
+            31 if !self.app.edit_path.is_empty() => self.app.run(ctx, Action::LeaveGroup),
+            32 => key(raw, Key::S, ctrl),
+            34 | 39 => self.app.run(ctx, Action::CloseProject),
+            36 => self.child_values_cycle(ctx, raw, 46, file)?,
+            37 => same_scene("after")?,
+            24 | 31 | 33 | 35 | 38 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn library_bench_family_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        file: &str,
+        nested: bool,
+    ) -> Result<(), String> {
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let id = egui::Id::new(file);
+        // Add the second bench with Ctrl before grouping. Both branches
+        // otherwise use the same placement, history and reopen gestures.
+        let n = match n {
+            4..=6 if nested => {
+                self.pointer(
+                    raw,
+                    [3.7, -0.142, 0.332],
+                    [None, Some(true), Some(false)][usize::from(n - 4)],
+                )?;
+                raw.modifiers = ctrl;
+                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    *modifiers = ctrl;
+                }
+                return Ok(());
+            }
+            7.. if nested => n - 3,
+            _ => n,
+        };
+        let ids = || {
+            self.app
+                .objects
+                .iter()
+                .map(|o| o.id.clone())
+                .collect::<Vec<_>>()
+        };
+        let verify = |changed: bool, third: bool| -> Result<(), String> {
+            let rows = &self.app.outliner_groups;
+            let count = if third { 4 } else { 3 };
+            let original = ctx
+                .data(|d| d.get_temp::<Vec<String>>(id.with("pair")))
+                .ok_or("missing original bench IDs")?;
+            let actual = ids();
+            if nested && changed {
+                let scene = self.stored_view_scene()?;
+                let groups = &scene["groups"];
+                let wrapper = &groups[1];
+                let pair = wrapper["children"]
+                    .as_array()
+                    .ok_or("missing grouped benches")?;
+                let pose =
+                    |x: f64, y: f64| json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, 0., 1]);
+                check(
+                    actual.len() == 2 + usize::from(third)
+                        && rows.len() == count + 1
+                        && actual[0] == original[0]
+                        && !rows[1].component
+                        && rows[1].depth == 0
+                        && rows[2..4]
+                            .iter()
+                            .all(|r| r.depth == 1 && r.parent.as_ref() == Some(&rows[1].id))
+                        && rows[2].definition.is_some()
+                        && rows[2..].iter().all(|r| {
+                            r.component && r.definition == rows[2].definition && r.layer == "Garden"
+                        })
+                        && wrapper["xform"] == pose(0., 0.)
+                        && pair.len() == 2
+                        && pair[0]["uid"] == original[1]
+                        && pair[0]["xform"] == pose(0., 0.)
+                        && pair[1]["uid"] == original[2]
+                        && pair[1]["xform"] == pose(4., 0.)
+                        && (!third
+                            || (rows[4].depth == 0
+                                && rows[4].parent.is_none()
+                                && groups[2]["xform"] == pose(4., 2.)
+                                && groups[2]["proto"] == pair[0]["proto"])),
+                    "one bench definition at the two original child poses and the picked root",
+                )?;
+                if n == 5 {
+                    ctx.data_mut(|d| d.insert_temp(id.with("wrapper"), wrapper.clone()));
+                } else {
+                    check(
+                        ctx.data(|d| d.get_temp::<serde_json::Value>(id.with("wrapper")))
+                            .as_ref()
+                            == Some(wrapper),
+                        "unchanged wrapper after placement, history and reopen",
+                    )?;
+                }
+                return Ok(());
+            }
+            check(
+                actual.len() == count
+                    && rows.len() == count
+                    && actual.starts_with(&original)
+                    && rows[1..]
+                        .iter()
+                        .all(|r| r.definition.is_some() && r.layer == "Garden")
+                    && (rows[1].definition != rows[2].definition) == changed
+                    && (!third || rows[3].definition == rows[2].definition),
+                &format!(
+                    "bench family in {file} at {n}: {:?}",
+                    rows.iter().map(|r| r.definition).collect::<Vec<_>>()
+                ),
+            )?;
+            for (i, x, y) in [(1, 0., 0.), (2, 4., 0.), (3, 4., 2.)]
+                .into_iter()
+                .take(count - 1)
+            {
+                let [lo, hi] = self.app.objects[i].bounds.ok_or("missing bench bounds")?;
+                check(
+                    (lo[0] + hi[0] - 2. * x).abs() < 1e-4
+                        && (lo[1] + hi[1] - 2. * y).abs() < 1e-4
+                        && lo[2].abs() < 1e-4,
+                    "unchanged bench anchors after detaching the first occurrence",
+                )?;
+            }
+            Ok(())
+        };
+        eprintln!("{file} family {n} objects={}", self.app.objects.len());
+        match n {
+            0 => {
+                ctx.data_mut(|d| d.insert_temp(id.with("pair"), ids()));
+                verify(false, false)?;
+                self.app
+                    .run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            // Center of a seat slat, clear of the floor and the frame.
+            1..=3 => self.pointer(
+                raw,
+                [-0.3, -0.142, 0.332],
+                [None, Some(true), Some(false)][usize::from(n - 1)],
+            )?,
+            4 if nested => {
+                check(
+                    self.app.selected.len() == 2
+                        && self.app.objects[1..]
+                            .iter()
+                            .all(|o| self.app.selected.contains(&o.id))
+                        && self.app.enabled(Action::MakeGroup, ctx),
+                    "select both benches before grouping",
+                )?;
+                key(raw, Key::G, ctrl);
+            }
+            4 => {
+                check(
+                    self.app.selected == [self.app.objects[1].id.clone()]
+                        && self.app.enabled(Action::MakeUnique, ctx),
+                    "pick the original bench",
+                )?;
+                self.app.run(ctx, Action::MakeUnique);
+            }
+            5 | 9 => verify(true, false)?,
+            6 => key(raw, Key::Z, ctrl),
+            7 | 19 => {
+                verify(false, false)?;
+                key(raw, Key::Y, ctrl);
+            }
+            10..=12 => click(ctx, raw, n - 10, "qa-library-card-banco")?,
+            13..=15 => {
+                check(
+                    self.app.component_placement_active() && !self.app.model_insert_active(),
+                    "reuse the live family instead of importing a third definition",
+                )?;
+                self.pointer(
+                    raw,
+                    [4., 2., 0.],
+                    [None, Some(true), Some(false)][usize::from(n - 13)],
+                )?;
+            }
+            16 => {
+                verify(true, true)?;
+                ctx.data_mut(|d| d.insert_temp(id.with("three"), ids()));
+            }
+            17 => key(raw, Key::Z, ctrl),
+            18 | 20 => {
+                verify(true, false)?;
+                key(raw, if n == 18 { Key::Z } else { Key::Y }, ctrl);
+            }
+            21 | 27 => {
+                verify(true, true)?;
+                check(
+                    ctx.data(|d| d.get_temp::<Vec<String>>(id.with("three"))) == Some(ids()),
+                    "bench occurrence IDs after redo and reopen",
+                )?;
+            }
+            22 => key(raw, Key::S, ctrl),
+            24 | 29 => self.app.run(ctx, Action::CloseProject),
+            26 => self.child_values_cycle(ctx, raw, 46, file)?,
+            28 => ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(if nested {
+                    "bench-nested-reopened.png"
+                } else {
+                    "bench-unique-reopened.png"
+                }),
+            ))),
+            8 | 23 | 25 | 30 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn library_bench_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16, suite: &str,
+    ) -> Result<bool, String> {
+        let (file, prefix) = match suite {
+            "library-bench-nested" => ("library-bench-nested.fm", "bench-nested-"),
+            "library-bench-unique" => ("library-bench-unique.fm", "bench-unique-"),
+            _ => ("library-bench.fm", "bench-"),
+        };
+        // Share the input sequence through the second placement, including
+        // the async preview and the search reset. Keep separate models on disk.
+        if suite != "library-bench" && n >= 38 {
+            self.library_bench_family_cycle(ctx, raw, n - 38, file, suite == "library-bench-nested")?;
+            return Ok(true);
+        }
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let capture = |name: &str| {
+            let path = self.path.with_file_name(name.replacen("bench-", prefix, 1));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        // Another catalog scenario can leave a search filter in the shared panel.
+        let n = match n {
+            7..=12 => {
+                match n {
+                    7..=9 => click(ctx, raw, n - 7, "qa-library-search")?,
+                    10 => key(raw, Key::A, ctrl),
+                    11 => key(raw, Key::Backspace, Modifiers::NONE),
+                    _ => {}
+                }
+                return Ok(true);
+            }
+            13.. => n - 6,
+            _ => n,
+        };
+        let check_pair = || {
+            let rows = &self.app.outliner_groups;
+            check(rows.len() == 3 && rows[1].definition.is_some()
+                && rows[1].definition == rows[2].definition
+                && rows[1].layer == "Garden" && rows[2].layer == "Garden",
+                "the two benches share a definition on the active layer")?;
+            for (i, x) in [(1, 0.), (2, 4.)] {
+                let [lo, hi] = self.app.objects[i].bounds.ok_or("missing bench bounds")?;
+                check((lo[0]+hi[0]-2.*x).abs() < 1e-4 && (lo[1]+hi[1]).abs()<1e-4
+                    && lo[2].abs()<1e-4, "bench base centre at picked endpoint")?;
+            }
+            Ok::<_,String>(())
+        };
+        eprintln!("{file} {n} objects={}", self.app.objects.len());
+        match n {
+            0 | 2 => self.child_values_cycle(ctx, raw, n, file)?,
+            1 => self.app.replay_recipe(ctx,json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"rectangle","as":"site","size":[4,2]},
+                {"op":"make_component","target":{"ref":"site"}},
+                {"op":"define_layer","name":"Garden"},
+                {"op":"activate_layer","name":"Garden"}
+            ]}))?,
+            3 => {
+                self.child_values_cycle(ctx, raw, n, file)?;
+                self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Components));
+            }
+            4..=6 => click(ctx,raw,n-4,"qa-library-tab-builtin")?,
+            7..=9 => click(ctx,raw,n-7,"qa-library-card-banco")?,
+            10 => {
+                capture("bench-card.png");
+                let shown = ctx.data(|d| d.get_temp::<String>(egui::Id::new("qa-library-detail")));
+                check(shown.as_deref() == Some("banco"), "bench detail after clearing search")?;
+            }
+            11 => check(self.app.component_placement_active(), "one click starts bench placement")?,
+            17..=19 | 26..=28 => {
+                let start = if n<26 {17} else {26};
+                click(ctx,raw,n-start,"qa-starter-insert")?;
+            }
+            14 | 20 => {
+                check(self.app.component_placement_active(),"start placing the bench")?;
+                if !self.app.model_insert_active() { return Ok(false); }
+                self.pointer(raw,[0.;3],None)?;
+            }
+            15 => key(raw,Key::Escape,Modifiers::NONE),
+            16 => check(!self.app.component_placement_active() && self.app.objects.len()==1,
+                "cancel before committing the bench")?,
+            21 => capture("bench-preview.png"),
+            22..=24 | 29..=31 => {
+                let (start,x) = if n<29 {(22,0.)} else {(29,4.)};
+                self.pointer(raw,[x,0.,0.],[None,Some(true),Some(false)][usize::from(n-start)])?;
+            }
+            25 => check(self.app.objects.len()==2 && self.app.selected.len()==1,
+                "place one selected bench")?,
+            32 => { check_pair()?; key(raw,Key::Z,ctrl); }
+            33 => { check(self.app.objects.len()==2,"undo second bench")?; key(raw,Key::Z,ctrl); }
+            34 => { check(self.app.objects.len()==1,"undo first bench")?; key(raw,Key::Y,ctrl); }
+            35 => key(raw,Key::Y,ctrl),
+            36 => {
+                check_pair()?;
+                let id = self.app.objects[1].id.clone();
+                self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                    {"op":"rotate","target":{"id":id},"axis":"z","degrees":90,"pivot":[0,0,0]}
+                ]}))?;
+            }
+            37..=39 => click(ctx, raw, n - 37, "qa-library-card-banco")?,
+            40..=42 => {
+                check(self.app.component_placement_active(), "repeat from the active card")?;
+                self.pointer(raw, [4., 2., 0.], [None, Some(true), Some(false)][usize::from(n-40)])?;
+            }
+            43 => {
+                let rows = &self.app.outliner_groups;
+                check(rows.len() == 4 && rows[3].definition == rows[1].definition
+                    && rows[3].layer == "Garden", "same definition after a rotation")?;
+                for (i, x, y) in [(1, 0., 0.), (2, 4., 0.), (3, 4., 2.)] {
+                    let [lo, hi] = self.app.objects[i].bounds.ok_or("missing bench bounds")?;
+                    check((lo[0]+hi[0]-2.*x).abs()<1e-4 && (lo[1]+hi[1]-2.*y).abs()<1e-4
+                        && lo[2].abs()<1e-4 && ((hi[1]-lo[1] > hi[0]-lo[0]) == (i==1)),
+                        "only the rotated bench changes direction")?;
+                }
+                capture("bench-rotation.png");
+            }
+            45 | 46 => key(raw, Key::Z, ctrl),
+            47 => { check_pair()?; key(raw,Key::S,ctrl); }
+            49 | 55 => self.app.run(ctx,Action::CloseProject),
+            51 => self.child_values_cycle(ctx,raw,46,file)?,
+            52 => {
+                check_pair()?;
+                self.app.run(ctx,Action::Isometric);
+                self.app.run(ctx,Action::FitModel);
+            }
+            54 => capture("bench-reopened.png"),
+            _ => {}
+        }
+        Ok(true)
+    }
+
     pub(super) fn library_starter_cycle(
         &mut self,
         ctx: &Context,
@@ -11723,8 +12352,8 @@ impl Replay {
                 check(
                     shown.as_deref() == Some(if n == 13 { "banco" } else { "suv" })
                         && self.app.objects.len() == 3
-                        && !self.app.component_placement_active(),
-                    "catalog selection is preview only",
+                        && self.app.component_placement_active() == (n == 13),
+                    "only placeable cards start placement and browsing never writes",
                 )?;
                 if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
@@ -11887,7 +12516,13 @@ impl Replay {
                 }
             }
             11 | 21 | 28 => {}
-            12..=14 => click(ctx, raw, n - 12, "qa-library-context-replace")?,
+            12..=14 => {
+                click(ctx, raw, n - 12, "qa-library-context-replace")?;
+                if n == 13 {
+                    let shot = self.path.with_file_name(format!("{file}-replace.png"));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(shot)));
+                }
+            }
             15 | 19 => verify(true)?,
             16 => key(raw, Key::Z, ctrl),
             17 => verify(false)?,

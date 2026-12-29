@@ -1,29 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Read-only starter catalog. The original mesh packages stay outside
-//! the document until their attributes and topology can be represented.
+//! Local starter catalog. Only verified original packages are placeable.
 use super::Component;
 
 pub(super) enum Limit {
     Size,
-    Plane,
+    Ready,
+    Crossing,
     TexturedSize,
-    TexturedPlane,
+    TextureAxes,
 }
 
 impl Limit {
     pub(super) fn message(&self, chinese: bool) -> &'static str {
         match (self, chinese) {
+            (Self::Crossing, true) => "仅供预览。原模型有自交的面，无法保留有效边界。",
+            (Self::Crossing, false) => "Preview only. A source face crosses itself.",
             (Self::Size, true) => "仅供预览。模型超过单个网格的容量限制。",
-            (Self::Plane, true) => "仅供预览。部分面的顶点不在同一平面上。",
+            (Self::Ready, true) => "按底面中心放置。再次插入会共用当前项目中的定义。",
             (Self::TexturedSize, true) => "仅供预览。模型超出容量限制，且需要导入贴图。",
-            (Self::TexturedPlane, true) => "仅供预览。模型含非平面多边形和外部贴图。",
+            (Self::TextureAxes, true) => "仅供预览。部分面的贴图坐标退化，无法准确保留贴图。",
             (Self::Size, false) => "Preview only. This model exceeds the mesh size limit.",
-            (Self::Plane, false) => "Preview only. Some face vertices are off the face plane.",
+            (Self::Ready, false) => "Place by base center. Insert again to reuse the current definition.",
             (Self::TexturedSize, false) => {
                 "Preview only. This model exceeds size limits and requires texture import."
             }
-            (Self::TexturedPlane, false) => {
-                "Preview only. This model has nonplanar faces and texture attachments."
+            (Self::TextureAxes, false) => {
+                "Preview only. Some faces have degenerate texture coordinates."
             }
         }
     }
@@ -36,6 +38,15 @@ pub(super) struct Entry {
     pub credit: &'static str,
     pub thumb: &'static [u8],
     pub limit: Limit,
+}
+
+impl Entry {
+    pub(super) fn archive(&self) -> Option<&'static [u8]> {
+        match self.id {
+            "banco" => Some(include_bytes!("../../../resources/components/banco.igz")),
+            _ => None,
+        }
+    }
 }
 
 macro_rules! card {
@@ -74,7 +85,7 @@ pub(super) static ENTRIES: &[Entry] = &[
         "长椅",
         OUTDOOR,
         "Kator Legaz · CC BY 4.0",
-        Plane
+        Ready
     ),
     card!(
         "fuente",
@@ -90,7 +101,7 @@ pub(super) static ENTRIES: &[Entry] = &[
         "树",
         OUTDOOR,
         "Ola-Kristian Hoff · Free Art License 1.3",
-        Plane
+        Crossing
     ),
     card!(
         "abedul",
@@ -114,7 +125,7 @@ pub(super) static ENTRIES: &[Entry] = &[
         "皮卡",
         VEHICLES,
         "Scopia · CC BY 4.0",
-        TexturedPlane
+        TextureAxes
     ),
     card!(
         "suv",
@@ -122,7 +133,7 @@ pub(super) static ENTRIES: &[Entry] = &[
         "SUV",
         VEHICLES,
         "Scopia · CC BY 4.0",
-        TexturedPlane
+        TextureAxes
     ),
 ];
 

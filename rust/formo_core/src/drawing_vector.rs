@@ -41,7 +41,6 @@ impl V3 {
         self.0 * o.0 + self.1 * o.1 + self.2 * o.2
     }
     #[inline]
-    #[cfg(feature = "python")]
     pub(crate) fn cross(self, o: V3, h: Hypot) -> V3 {
         if h == Hypot::LibCxx {
             return V3(

@@ -193,7 +193,7 @@ struct NativePlacement {
 #[cfg(not(target_arch = "wasm32"))]
 enum NativeSource {
     Instance(String),
-    Definition(String),
+    Definition { id: String, starter: Option<&'static str> },
     Model {
         figures: Vec<(crate::native::InsertFigure, egui::TextureHandle)>,
         live: Option<(String, String)>,
@@ -218,6 +218,8 @@ struct PastePreview {
 }
 
 enum Response {
+    #[cfg(not(target_arch = "wasm32"))]
+    Starter(u64, Result<NativePlacement, String>),
     Catalog(Result<Catalog, String>),
     Thumbnail(ComponentKey, Result<egui::ColorImage, String>),
     Preview(ComponentKey, Result<RenderScene, String>),
@@ -309,6 +311,8 @@ pub(super) struct Components {
     #[cfg(not(target_arch = "wasm32"))]
     order: std::collections::VecDeque<ComponentKey>,
     placement: Option<Placement>,
+    #[cfg(not(target_arch = "wasm32"))]
+    starter_request: u64,
     paste_request: u64,
     paste: Option<PastePreview>,
     replacement: Option<Replacement>,
@@ -336,6 +340,8 @@ impl Default for Components {
             #[cfg(not(target_arch = "wasm32"))]
             order: Default::default(),
             placement: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            starter_request: 0,
             paste_request: 0,
             paste: None,
             replacement: None,
@@ -862,7 +868,7 @@ impl Workbench {
             key.source == Source::Builtin && matches!(thumbnail, Thumbnail::Image(_))
         });
         #[cfg(not(target_arch = "wasm32"))]
-        if state.placement.as_ref().is_some_and(|p| p.native.is_some()) {
+        if state.placement.as_ref().is_some_and(|p| p.native.is_some() || self.native.is_some()) {
             state.placement = None;
         }
         if replaced {
@@ -885,6 +891,20 @@ impl Workbench {
                 continue;
             }
             match response {
+                #[cfg(not(target_arch = "wasm32"))]
+                Response::Starter(request, result) => {
+                    if request == state.starter_request && state.placement.as_ref()
+                        .is_some_and(|p| p.component.source == Source::Builtin && p.native.is_none())
+                    {
+                        match result {
+                            Ok(preview) if self.session.as_ref()==Some(&preview.session)
+                                && self.modeling.revision()==Some(preview.revision.as_str()) =>
+                                state.placement.as_mut().unwrap().native = Some(preview),
+                            Ok(_) => state.placement = None,
+                            Err(e) => { state.placement = None; self.error = Some(e); }
+                        }
+                    }
+                }
                 Response::Catalog(result) => {
                     state.loading = false;
                     match result {
@@ -940,7 +960,11 @@ impl Workbench {
         if self.is_native() {
             let state = &mut self.components;
             if state.needs_refresh {
-                state.source = Source::Document;
+                // Keep the active built-in card across edits. Switching to the
+                // first document card here can place an unrelated component.
+                if state.catalog.is_none() {
+                    state.source = Source::Document;
+                }
                 let mut catalog = Catalog::native(&self.outliner_groups);
                 if let (Some(projects), Some(session), Some(revision)) =
                     (&self.native, &self.session, self.modeling.revision())
@@ -1106,7 +1130,7 @@ impl Workbench {
         };
         let preview = NativePlacement {
             source: if matches!(entry.insertion, Some(Insertion::Definition)) {
-                NativeSource::Definition(source)
+                NativeSource::Definition { id: source, starter: None }
             } else {
                 NativeSource::Instance(source)
             },
@@ -1181,13 +1205,14 @@ impl Workbench {
             self.submit_paste(ctx,command,clip,None,live);
             return;
         }
-        if let NativeSource::Definition(id) = preview.source {
+        if let NativeSource::Definition { id, starter } = preview.source {
             self.native_snapshot(
                 ctx,
                 crate::native::Job::PlaceDefinition {
                     session: preview.session,
                     base: preview.revision,
                     id,
+                    starter,
                     origin,
                 },
                 api::Update::Edited {
@@ -1404,6 +1429,54 @@ impl Workbench {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_starter(&mut self, ctx: &Context, data: &'static bundled::Entry) {
+        let (Some(host), Some(session), Some(base), Some(bytes)) = (
+            self.native.clone(), self.session.clone(), self.modeling.revision().map(str::to_owned), data.archive()
+        ) else { return };
+        if self.busy || !self.edit_path.is_empty() || self.edit_instances.is_some() { return; }
+        if let Some(owner) = host.starter_owner(&session, data.id) {
+            if let Some(mesh) = host.starter_instance_preview(&session, &base, data.id, &owner) {
+                self.set_tool(Tool::Select);
+                self.components.placement = Some(Placement {
+                    component: ComponentKey { source: Source::Builtin, id: data.id.into() },
+                    preview: None,
+                    native: Some(NativePlacement {
+                        source: NativeSource::Definition { id: owner, starter: Some(data.id) },
+                        session, revision: base, mesh, offset: [0.; 3],
+                    }),
+                });
+            } else {
+                self.error = Some(self.t("Check the original component and its layer.",
+                    "请检查原组件和所在图层的可见及锁定状态。").into());
+            }
+            return;
+        }
+        let chinese = self.chinese;
+        let name = data.name[usize::from(chinese)].to_owned();
+        self.set_tool(Tool::Select);
+        let state = &mut self.components;
+        state.starter_request = state.starter_request.wrapping_add(1);
+        let request = state.starter_request;
+        let generation = state.generation;
+        let send = state.messages.0.clone();
+        let ctx = ctx.clone();
+        state.placement = Some(Placement {
+            component: ComponentKey { source: Source::Builtin, id: data.id.into() },
+            preview: None,
+            native: None,
+        });
+        std::thread::spawn(move || {
+            let result = host.starter_preview(&session, &base, data.id, bytes, name, chinese)
+                .map(|model| NativePlacement {
+                    source: NativeSource::Model { live: None, clip: model.clip, figures: vec![] },
+                    session, revision: base, mesh: model.mesh, offset: [0.;3],
+                });
+            let _ = send.send((generation, Response::Starter(request, result)));
+            ctx.request_repaint();
+        });
+    }
+
     fn start_component_placement(&mut self, ctx: &Context, component: ComponentKey) {
         let Some(url) = self.component_url("component-preview", &component) else {
             return;
@@ -1418,6 +1491,19 @@ impl Workbench {
         self.components.request(ctx, url, |response| {
             Response::Preview(component, response.and_then(super::delivery::decode))
         });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn starter_hint(&self) -> Option<&'static str> {
+        let placement = self.components.placement.as_ref()?;
+        if !self.is_native() || placement.component.source != Source::Builtin {
+            return None;
+        }
+        Some(if placement.native.is_some() {
+            self.t("Click to place the base center. Esc cancels.", "单击放置组件底面中心。按 Esc 取消。")
+        } else {
+            self.t("Preparing component preview… Esc cancels.", "正在准备组件预览… 按 Esc 取消。")
+        })
     }
 
     pub(super) fn component_placement_active(&self) -> bool {
@@ -1438,7 +1524,7 @@ impl Workbench {
         };
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() {
-            if response.clicked {
+            if response.clicked && placement.native.is_some() {
                 self.commit_library_instance(ctx, response);
             }
             return true;
@@ -1556,7 +1642,7 @@ impl Workbench {
         let source_label = [
             self.t("In This File", "本文件"),
             if self.is_native() {
-                self.t("Built-in Preview", "内置预览")
+                self.t("Built-in", "内置组件")
             } else {
                 self.t("Built-in", "内置")
             },
@@ -1650,7 +1736,14 @@ impl Workbench {
             .iter()
             .any(|entry| self.components.selected.as_ref() == Some(&entry.id))
         {
-            self.cancel_component_placement();
+            // An empty catalog is redrawn every frame. It does not own a
+            // model being placed from another project or an imported file.
+            if self.components.placement.as_ref().is_some_and(|p| {
+                p.component.source == between
+                    && self.components.selected.as_ref() == Some(&p.component.id)
+            }) {
+                self.cancel_component_placement();
+            }
             self.components.selected = filtered.first().map(|entry| entry.id.clone());
         }
 
@@ -1768,7 +1861,7 @@ impl Workbench {
                     self.native_thumbnail(ui.ctx(), key.clone(), id);
                 }
                 if entry.thumbnail {
-                    self.component_thumbnail(ui.ctx(), key);
+                    self.component_thumbnail(ui.ctx(), key.clone());
                 }
                 if let Some(icon) = self.icons.image("tree_cube", 32.0) {
                     icon.tint(MUTED).paint_at(
@@ -1804,6 +1897,22 @@ impl Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && source == Source::Document {
             self.library_card_actions(&response, entry);
+            response.on_hover_text(name);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && source == Source::Builtin {
+            let already_placing = self.components.placement.as_ref()
+                .is_some_and(|p| p.component == key);
+            if !self.busy && (response.secondary_clicked() || (response.clicked() && !already_placing)) {
+                self.cancel_component_placement();
+                self.components.selected = Some(entry.id.clone());
+                if response.clicked()
+                    && let Some(data) = bundled::ENTRIES.iter().find(|e| e.id == entry.id)
+                {
+                    self.start_starter(ui.ctx(), data);
+                }
+            }
             response.on_hover_text(name);
             return;
         }
@@ -1878,6 +1987,21 @@ impl Workbench {
                     });
                     ui.label(RichText::new(data.credit).color(MUTED).size(12.0));
                     ui.add_space(6.);
+                    if data.archive().is_some() {
+                        let placing = self.component_placement_active();
+                        let label = if placing {
+                            self.t("Cancel Placement", "取消放置")
+                        } else {
+                            self.t("Insert into Model", "插入到模型")
+                        };
+                        let insert = ui.add_enabled(!self.busy && self.edit_path.is_empty()
+                            && self.edit_instances.is_none(), chrome::dialog_primary(label));
+                        #[cfg(any(test, feature = "qa-benchmark"))]
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-starter-insert"), insert.rect.center()));
+                        if insert.clicked() && !self.cancel_component_placement() {
+                            self.start_starter(ui.ctx(), data);
+                        }
+                    }
                     ui.label(data.limit.message(self.chinese));
                 }
                 return;

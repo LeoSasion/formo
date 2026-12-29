@@ -17,7 +17,7 @@ pub(in crate::model) struct Removal {
     slots: Slots,
     rows: Vec<Creation>,
     links: InstanceTransfers,
-    roots: Vec<super::regroup::families::Transfer>,
+    pub(super) roots: Vec<super::regroup::families::Transfer>,
 }
 
 /// Keep the first surviving embedded handle or release its mount when
@@ -836,6 +836,10 @@ impl Removal {
         )
     }
 
+    pub(super) fn surviving_definition<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        self.links.surviving_definition(id)
+    }
+
     pub(super) fn transfers_links(&self) -> bool {
         !self.roots.is_empty() || !self.links.relink.is_empty() || !self.links.released.is_empty()
     }
@@ -865,6 +869,18 @@ pub(super) fn surviving_instances<'a>(
 }
 
 impl InstanceTransfers {
+    pub(super) fn surviving_definition<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        if self.released.iter().any(|m| m.embedded.id == id) {
+            return None;
+        }
+        Some(
+            self.relink
+                .iter()
+                .find(|(from, _)| from.id == id)
+                .map_or(id, |(_, to)| to.id.as_str()),
+        )
+    }
+
     fn protect_instances(
         &mut self,
         doc: &Document,

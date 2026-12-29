@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Read-only geometry sources for Insert Model. Never use this conversion to
 //! open, recover or save an existing project. The original file stays intact.
+#[path = "starter.rs"]
+pub(super) mod starter;
 use super::Document;
 use crate::model::{
     batch::Batch,
     geometry::{precise_point, Point, DISPLAY_TOLERANCE_M},
     linework, resource_zip, RequestControl, Result, MAX_NATIVE_FILE_BYTES,
 };
-use formo_api::{Failure, MeshTopology, Step, TextureImage, Unit};
+use formo_api::{FaceAttributes, Failure, MeshAttributes, MeshTopology, Step, TextureImage, Unit};
 use serde::{de::IgnoredAny, Deserialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -77,6 +79,8 @@ struct Marker {
 struct Edge {
     a: Point,
     b: Point,
+    #[serde(default)]
+    soft: bool,
 }
 
 #[derive(Deserialize)]
@@ -86,6 +90,15 @@ struct Face {
     #[serde(default)]
     holes: Vec<Vec<Point>>,
     texture: Option<Picture>,
+    color: Option<[f64; 3]>,
+    back: Option<Back>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Back {
+    Mirror(bool),
+    Paint { color: Point },
 }
 
 #[derive(Deserialize)]
@@ -94,6 +107,89 @@ struct Picture {
     embed: String,
     sw: f64,
     sh: f64,
+}
+
+// Anonymous Qt colours become named native paints. Image names share this
+// namespace, but an image must never become the paint for an unrelated face.
+#[derive(Default)]
+struct Palette {
+    names: HashSet<String>,
+    colours: HashMap<[u8; 3], String>,
+}
+
+impl Palette {
+    fn reserve(&mut self, label: &str) -> Result<String> {
+        if self.names.len() >= formo_api::MAX_STEPS {
+            return Err(unsupported());
+        }
+        if self.names.insert(label.to_owned()) {
+            return Ok(label.to_owned());
+        }
+        for n in 2..=self.names.len() + 1 {
+            let suffix = format!(" ({n})");
+            let key = label.chars().take(120 - suffix.len()).collect::<String>() + &suffix;
+            if self.names.insert(key.clone()) {
+                return Ok(key);
+            }
+        }
+        Err(unsupported())
+    }
+
+    fn paint(&mut self, batch: &mut Batch<'_, Document>, rgb: [u8; 3]) -> Result<String> {
+        if let Some(name) = self.colours.get(&rgb) {
+            return Ok(name.clone());
+        }
+        let name = self.reserve(&format!(
+            "FORMO #{:02X}{:02X}{:02X}",
+            rgb[0], rgb[1], rgb[2]
+        ))?;
+        batch.step(
+            Step::DefineMaterial {
+                name: name.clone(),
+                rgb,
+            },
+            None,
+        )?;
+        self.colours.insert(rgb, name.clone());
+        Ok(name)
+    }
+
+    fn attributes(
+        &mut self,
+        batch: &mut Batch<'_, Document>,
+        faces: &[Face],
+    ) -> Result<MeshAttributes> {
+        // Ordinary insertions must preserve the exact channels. Only the
+        // bundled asset conversion has an explicit colour rounding contract.
+        let mut exact = |colour: Point| {
+            let rgb = crate::paint::rgb8(colour);
+            if crate::paint::normalized(rgb) != colour {
+                return Err(unsupported());
+            }
+            self.paint(batch, rgb)
+        };
+        let mut attrs = MeshAttributes::default();
+        for (face, row) in faces.iter().enumerate() {
+            if row.color.is_none() && row.back.is_none() {
+                continue;
+            }
+            let material = row.color.map(&mut exact).transpose()?;
+            let (back_material, double_sided) = match row.back {
+                None => (None, false),
+                Some(Back::Mirror(true)) if material.is_some() => (None, true),
+                Some(Back::Mirror(_)) => return Err(unsupported()),
+                Some(Back::Paint { color }) => (Some(exact(color)?), false),
+            };
+            attrs.faces.push(FaceAttributes {
+                face,
+                material,
+                back_material,
+                double_sided,
+                ..Default::default()
+            });
+        }
+        Ok(attrs)
+    }
 }
 
 fn topology(edges: &[Edge], faces: &[Face]) -> Result<MeshTopology> {
@@ -119,6 +215,9 @@ fn topology(edges: &[Edge], faces: &[Face]) -> Result<MeshTopology> {
         });
         if !intervals.insert(interval(a, b)) {
             return Err(unsupported());
+        }
+        if e.soft {
+            mesh.soft.push(mesh.edges.len());
         }
         mesh.edges.push([a, b]);
     }
@@ -274,7 +373,7 @@ impl Document {
         let mut initial = None;
         let mut ids = HashSet::new();
         let mut images = HashMap::<&str, TextureImage>::new();
-        let mut names = HashSet::new();
+        let mut palette = Palette::default();
         let mut labels = Vec::new();
         let mut remaining = crate::model::textures::MAX_BYTES;
         for (index, group) in groups.iter().enumerate() {
@@ -291,6 +390,15 @@ impl Document {
                 .clone()
                 .unwrap_or_else(|| format!("Group {}", index + 1));
             let step = if group.billboard {
+                // PlaceFaceMeImage cannot represent per-face paint or soft edges.
+                if !mesh.soft.is_empty()
+                    || group
+                        .faces
+                        .iter()
+                        .any(|f| f.color.is_some() || f.back.is_some())
+                {
+                    return Err(unsupported());
+                }
                 if group.ext.as_ref().is_some_and(|ext| ext.scale_figure)
                     && initial.replace(index).is_some()
                 {
@@ -337,14 +445,7 @@ impl Document {
                 remaining = remaining.checked_sub(size).ok_or_else(unsupported)?;
                 // Object names need not be unique, but texture keys must be.
                 let label = crate::model::batch::name(name)?;
-                let mut key = label.clone();
-                for n in 2.. {
-                    if names.insert(key.clone()) {
-                        break;
-                    }
-                    let suffix = format!(" ({n})");
-                    key = label.chars().take(120 - suffix.len()).collect::<String>() + &suffix;
-                }
+                let key = palette.reserve(&label)?;
                 labels.push((index, label));
                 Step::PlaceFaceMeImage {
                     name: key,
@@ -360,7 +461,7 @@ impl Document {
                     name: Some(name),
                     origin: [0.; 3],
                     mesh,
-                    attributes: Default::default(),
+                    attributes: palette.attributes(&mut batch, &group.faces)?,
                 }
             };
             batch.step(step, None)?;

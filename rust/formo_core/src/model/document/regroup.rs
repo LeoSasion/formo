@@ -18,7 +18,7 @@ pub(in crate::model) struct Regroup {
     pub grouping: bool,
     pub(super) nested: bool,
     pub(super) bind_curves: bool,
-    transfers: Vec<families::Transfer>,
+    pub(super) transfers: Vec<families::Transfer>,
     // Extracted children travel with the wrapper, never with the old root slots.
     pub extracted: Vec<Creation>,
     slots: Slots,

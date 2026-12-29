@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Switch definition membership without moving or recreating an occurrence.
 use super::super::{Access, GestureMode, RequestControl, data, hierarchy};
-use super::{Creation, Document, Result, fail, regroup::families};
+use super::{Creation, Document, Patch, Result, fail, regroup::families};
 use formo_api::{Action, EventEntry, EventOrigin, EventSource, Outcome, Reply, Request};
 use std::collections::{HashMap, HashSet};
 
@@ -17,7 +17,7 @@ pub(in crate::model) struct Replacement {
     pub updated: Vec<String>,
     slots: HashMap<String, Slot>,
     source: usize,
-    transfers: Vec<families::Transfer>,
+    pub(super) transfers: Vec<families::Transfer>,
     retained: Vec<Creation>,
     curve_templates: Vec<(String, String)>,
     stored: bool,
@@ -324,6 +324,157 @@ impl Document {
         Ok(png_base64)
     }
 
+    /// Session-only association, recorded on the same undo entry as the
+    /// initial insertion. The desktop supplies a key from its static catalog.
+    pub fn bind_starter(&mut self, key: &'static str, owner: &str) -> bool {
+        if key.is_empty()
+            || key.len() > 64
+            || self.starters.len() >= 8
+            || self.starters.contains_key(key)
+            || self.starters.values().any(|id| id == owner)
+            || !self.is_root_definition(owner)
+            || !self.redo.is_empty()
+        {
+            return false;
+        }
+        let Some(entry) = self.undo.back_mut() else {
+            return false;
+        };
+        if entry.receipt.applied != self.ctx.revision()
+            || !matches!(entry.output().created.as_slice(), [id] if id == owner)
+        {
+            return false;
+        }
+        entry
+            .patch
+            .previous_starters
+            .get_or_insert_with(|| Box::new(self.starters.clone()));
+        self.starters.insert(key, owner.to_owned());
+        true
+    }
+
+    /// Prefer a root owner, otherwise keep the first nested handle. Locked
+    /// placements still identify the family so the card cannot silently fork.
+    pub fn starter_owner(&self, key: &str) -> Option<&str> {
+        let owner = self.starters.get(key)?;
+        (self.is_root_definition(owner)
+            || self.nested.get(owner).is_some_and(|n| n.visible.is_none()))
+        .then_some(owner.as_str())
+    }
+
+    fn surviving_starter<'a>(&'a self, patch: &'a Patch, mut id: &'a str) -> Option<&'a str> {
+        let mut transfers = patch
+            .regroup
+            .iter()
+            .flat_map(|p| &p.transfers)
+            .chain(patch.relocation.iter().flat_map(|p| &p.transfers))
+            .chain(patch.replacement.iter().flat_map(|p| &p.transfers))
+            .chain(patch.removal.iter().flat_map(|p| &p.roots));
+        if let Some(plan) = transfers.find(|t| t.key() == id) {
+            if plan.unplaced() {
+                return None;
+            }
+            id = plan.successor();
+        }
+        if let Some(removal) = &patch.removal {
+            id = removal.surviving_definition(id)?;
+        }
+        if let Some(edit) = &patch.member_edit {
+            id = edit.transfers.surviving_definition(id)?;
+        }
+        for handoff in &patch.forks.handoffs {
+            id = handoff.surviving_definition(id)?;
+        }
+        if let Some((_, to)) = patch
+            .earlier_instances
+            .iter()
+            .find(|(from, _)| from.id == id)
+        {
+            id = &to.id;
+        }
+        id = patch.promotions.surviving_definition(id)?;
+        // Exposing a nested-only component adds a new root without retiring
+        // its embedded handle. The admitted registry records that exact pair.
+        if let Some(nested) = self.nested.get(id) {
+            let Some(root) = nested.visible.as_deref() else {
+                return Some(id);
+            };
+            self.shared.get(root).filter(|link| link.id == id)?;
+            id = root;
+        }
+        self.is_root_definition(id).then_some(id)
+    }
+
+    // Called after admission. Follow only proven handoffs. A replacement
+    // can give an old owner ID to a different family, even when the two
+    // components have identical names, geometry and transformation.
+    pub(super) fn follow_starters(&mut self, patch: &mut Patch) {
+        if self.starters.is_empty() {
+            return;
+        }
+        let mut updated = None;
+        for (&key, owner) in &self.starters {
+            let next = self.surviving_starter(patch, owner);
+            if next == Some(owner.as_str()) {
+                continue;
+            }
+            let map = updated.get_or_insert_with(|| self.starters.clone());
+            if let Some(id) = next {
+                map.insert(key, id.to_owned());
+            } else {
+                map.remove(key);
+            }
+        }
+        if let Some(next) = updated {
+            patch.previous_starters = Some(Box::new(std::mem::replace(&mut self.starters, next)));
+        }
+    }
+
+    // A bundled card always uses the definition's original coordinate frame,
+    // even if the first occurrence has since been rotated, scaled or painted.
+    fn live_starter(&self, id: &str) -> Result<(Option<hierarchy::Embedded>, Creation)> {
+        if self.ctx.editing_group || self.workbench.is_some() {
+            return Err(hierarchy::missing());
+        }
+        if self.nested.contains_key(id) {
+            let (anchor, row) = self.library_row(id)?;
+            if row
+                .mesh
+                .as_ref()
+                .ok_or_else(hierarchy::missing)?
+                .has_hidden_elements()
+            {
+                return fail("locked", "Check the component and its layers.");
+            }
+            return Ok((anchor, row));
+        }
+        if !self.is_root_definition(id) {
+            return Err(hierarchy::missing());
+        }
+        let row = &self.objects[self.index[id]];
+        let mesh = row.mesh.as_ref().ok_or_else(hierarchy::missing)?;
+        if !self.editable_leaf(&row.object, mesh) || mesh.has_hidden_elements() {
+            return fail("locked", "Check the component and its layers.");
+        }
+        if let Some(anchor) = self.shared.get(id) {
+            self.inspect_family(row, &anchor.id, None, &mut 65_536)?;
+        } else if self
+            .objects
+            .iter()
+            .any(|peer| peer.source_id() == Some(id) && !self.editable_leaf(&peer.object, mesh))
+        {
+            return fail("locked", "Check the component and its layers.");
+        }
+        let mut template = normalized(row.clone())?;
+        template.object.scale_factors = row.object.scale_factors.clone();
+        Ok((None, template))
+    }
+
+    pub fn starter_instance_preview(&self, id: &str) -> Result<Vec<[[f32; 3]; 2]>> {
+        let (_, row) = self.live_starter(id)?;
+        Ok(Self::preview_edges(&row, [0.; 3]))
+    }
+
     pub fn library_preview(&self, id: &str) -> Result<([f64; 3], Vec<[[f32; 3]; 2]>)> {
         let (_, row) = self.library_row(id)?;
         let offset = row
@@ -331,9 +482,12 @@ impl Document {
             .drawing_axes
             .as_deref()
             .map_or([0.; 3], |a| a.origin);
+        Ok((offset, Self::preview_edges(&row, offset)))
+    }
+
+    fn preview_edges(row: &Creation, offset: [f64; 3]) -> Vec<[[f32; 3]; 2]> {
         let mesh = row.mesh.as_ref().unwrap().wire();
-        let edges = mesh
-            .edges
+        mesh.edges
             .iter()
             .enumerate()
             .filter(|(i, _)| mesh.flags(*i) & 2 == 0)
@@ -342,12 +496,20 @@ impl Document {
                     std::array::from_fn(|i| (mesh.points[vertex][i] - offset[i]) as f32)
                 })
             })
-            .collect();
-        Ok((offset, edges))
+            .collect()
     }
 
     /// Place the first root of a stored or nested-only definition, in metres.
     pub fn place_library_component(&mut self, base: &str, id: &str, origin: [f64; 3]) -> Reply {
+        self.place_definition(base, id, origin, false)
+    }
+
+    /// Add an untransformed occurrence of a live starter definition.
+    pub fn place_starter_instance(&mut self, base: &str, id: &str, origin: [f64; 3]) -> Reply {
+        self.place_definition(base, id, origin, true)
+    }
+
+    fn place_definition(&mut self, base: &str, id: &str, origin: [f64; 3], starter: bool) -> Reply {
         let mut request = Request::new(Action::Apply);
         request.base = Some(base.to_owned());
         crate::model::dispatch_with(
@@ -362,8 +524,15 @@ impl Document {
             },
             GestureMode::ComponentLibrary,
             |doc, patch, results| {
-                let (embedded, mut row) = doc.library_row(id)?;
-                if let Some(anchor) = embedded {
+                let (embedded, mut row) = if starter {
+                    doc.live_starter(id)?
+                } else {
+                    doc.library_row(id)?
+                };
+                let repeat_root = starter && embedded.is_none();
+                if repeat_root {
+                    row.object.id = uuid::Uuid::new_v4().simple().to_string();
+                } else if let Some(anchor) = embedded {
                     let owner = uuid::Uuid::new_v4().simple().to_string();
                     row.object.id = owner.clone();
                     row.object.prototype_id = Some(owner.clone());
@@ -386,6 +555,10 @@ impl Document {
                     return fail("layer", "Choose a visible and unlocked layer.");
                 }
                 row.pose().placed(mesh.extent())?;
+                if repeat_root {
+                    // Keep the existing prototype as sole owner of the mesh.
+                    row.mesh = None;
+                }
                 results.push(Outcome::Object {
                     object: row.object.clone(),
                 });

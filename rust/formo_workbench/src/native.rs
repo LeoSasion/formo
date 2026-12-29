@@ -112,6 +112,7 @@ pub(crate) enum Job {
         session: String,
         base: String,
         id: String,
+        starter: Option<&'static str>,
         origin: [f64; 3],
     },
     SplitParts {
@@ -310,6 +311,8 @@ struct Project {
     // One observed editor result, never a grant or a copy of the mesh.
     last_edit: Option<(String, formo_api::MeshHandle)>,
     scope: scope::Scope,
+    // The document tracks committed definitions. Match pending previews by clip identity.
+    pending_starters: Vec<(&'static str, std::sync::Weak<formo_core::model::GeometryClip>)>,
 }
 
 // The current workbench uses flat pick and draw buffers. Count occurrences,
@@ -732,6 +735,45 @@ impl Projects {
         Self::prepare_insert(target, base, &original.document, Some(source), name, chinese)
     }
 
+    pub(crate) fn starter_owner(&self, session: &str, key: &str) -> Option<String> {
+        let projects = self.lock().ok()?;
+        let project = projects.get(session)?;
+        project.document.starter_owner(key).map(str::to_owned)
+    }
+
+    pub(crate) fn starter_instance_preview(
+        &self, session: &str, base: &str, key: &str, owner: &str,
+    ) -> Option<Vec<[[f32; 3]; 2]>> {
+        let projects = self.lock().ok()?;
+        let project = projects.get(session)?;
+        if project.document.starter_owner(key)? != owner
+            || !project.scope.ids.is_empty() || project.scope.family.is_some()
+            || project.document.status().revision != base
+        {
+            return None;
+        }
+        project.document.starter_instance_preview(owner).ok().filter(|e| !e.is_empty())
+    }
+
+    pub(crate) fn starter_preview(
+        &self, session: &str, base: &str, key: &'static str, bytes: &'static [u8],
+        name: String, chinese: bool,
+    ) -> Result<ModelPreview, String> {
+        // No open project is needed while validating and triangulating the archive.
+        let explain = |e: Failure| if chinese { failure(e) } else { e.message };
+        let starter = formo_core::model::StarterModel::decode(bytes, name).map_err(explain)?;
+        let mut projects = self.lock()?;
+        let project = projects.get_mut(session).ok_or("Closed project")?;
+        if !project.scope.ids.is_empty() || project.scope.family.is_some() {
+            return Err(if chinese { "请先退出组编辑。" } else { "Leave group editing first." }.into());
+        }
+        let (clip, mesh) = starter.bind(&project.document, base).map_err(explain)?;
+        let clip = Arc::new(clip);
+        project.pending_starters.retain(|(_, p)| p.strong_count() > 0);
+        project.pending_starters.push((key, Arc::downgrade(&clip)));
+        Ok(ModelPreview { figures: vec![], live: None, clip, mesh })
+    }
+
     /// Decode a read-only snapshot without registering a project, recovery
     /// owner, recent file or live source link. Do not hold the project lock
     /// while validating the file or preparing the drawing.
@@ -804,6 +846,37 @@ impl Projects {
             clip: Arc::new(clip),
             mesh: edges,
         })
+    }
+
+    // Only an explicit shortcut requests this read-only check. Disabled menu
+    // rows must not resolve a full component family on every frame.
+    pub(crate) fn check_family_group(
+        &self, session: &str, base: &str, path: &[String], expected: usize,
+        selection: formo_api::ElementSelection, chinese: bool,
+    ) -> Result<(), String> {
+        let stale = if chinese { "请在当前组件内重新选择。" } else { "Reselect in the open component." };
+        let mut projects = self.lock()?;
+        let project = projects.get_mut(session).ok_or(stale)?;
+        if path != project.scope.ids || project.scope.family != Some(expected)
+            || path.last() != Some(&selection.id)
+        {
+            return Err(stale.into());
+        }
+        let target = project.scope.target(&selection.id)?;
+        let handle = commands::observed_handle(project, Some(base), &target).map_err(|_| stale)?;
+        project.document.check_family_group(base, path, expected, &handle, &selection.elements)
+            .map_err(|err| {
+                if !chinese { return err.message; }
+                match err.code.as_str() {
+                    "conflict" | "definition_conflict" => stale,
+                    "dimension_in_use" => "选区所在的组件有绑定尺寸，无法安全拆分。",
+                    "locked" | "layer" => "请检查组件、上级组和图层是否隐藏或锁定。",
+                    "protected_mesh" | "curve" => "请保留组件中的图片和完整曲线。",
+                    "shared_geometry" => "请保留组件实例的缩放关系。",
+                    "limit" => "组件的嵌套深度或几何数量超过限制。",
+                    _ => "无法在保留组件几何和引用的同时拆分当前选区。",
+                }.into()
+            })
     }
 
     pub(crate) fn capture_geometry(
@@ -1006,6 +1079,7 @@ impl Projects {
                 session,
                 base,
                 id,
+                starter,
                 origin,
             } => {
                 let mut projects = self.lock()?;
@@ -1013,7 +1087,14 @@ impl Projects {
                 if !project.scope.ids.is_empty() || project.scope.family.is_some() {
                     return Err("编辑范围已改变，请重新选择。".into());
                 }
-                let reply = project.document.place_library_component(&base, &id, origin);
+                let reply = if let Some(key) = starter {
+                    if project.document.starter_owner(key) != Some(id.as_str()) {
+                        return Err("请重新选择内置组件。".into());
+                    }
+                    project.document.place_starter_instance(&base, &id, origin)
+                } else {
+                    project.document.place_library_component(&base, &id, origin)
+                };
                 if let Some(error) = reply.error {
                     return Err(failure(error));
                 }
@@ -1146,6 +1227,13 @@ impl Projects {
                         .map_or(&changes.created, |m| &m.created)
                         .clone()
                 };
+                if let [id] = selection.as_slice()
+                    && let Some((key, _)) = project.pending_starters.iter()
+                        .find(|(_, pending)| std::ptr::eq(pending.as_ptr(), Arc::as_ptr(&clip)))
+                    && project.document.bind_starter(*key, id)
+                {
+                    project.pending_starters.clear();
+                }
                 project.last_edit = None;
                 return project.snapshot(selection);
             }
@@ -1759,6 +1847,7 @@ impl Projects {
             document,
             home,
             last_edit: None,
+            pending_starters: Vec::new(),
         };
         let mut snapshot = project.snapshot(Vec::new())?;
         if snapshot.views_home["panes"][crate::app::PRIMARY_PANE].is_null() {

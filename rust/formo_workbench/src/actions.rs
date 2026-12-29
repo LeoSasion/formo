@@ -1467,8 +1467,39 @@ impl Workbench {
         )
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn family_group_hint(&self) -> &'static str {
+        self.t(
+            "Grouping inside a component is unavailable. Exit editing to group whole instances.",
+            "暂不支持在组件内部建组。要把整个实例建组，请先退出组件编辑。",
+        )
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn explain_family_group(&mut self) {
+        let (Some(host), Some(session), Some(base), Some(expected), Some(part)) = (
+            self.native.as_ref(), self.session.as_deref(), self.modeling.revision(),
+            self.edit_instances, self.part_selection.as_ref(),
+        ) else { return };
+        if self.busy || !part.others.is_empty() || part.closed() {
+            return;
+        }
+        let result = host.check_family_group(
+            session, base, &self.python_console.edit_ids, expected,
+            formo_api::ElementSelection {
+                id: part.id.clone(), expected: None, elements: part.elements(),
+            },
+            self.chinese,
+        );
+        self.error = Some(result.err().unwrap_or_else(|| self.family_group_hint().into()));
+    }
+
     pub(super) fn run(&mut self, ctx: &Context, action: Action) {
         if !self.enabled(action, ctx) {
+            #[cfg(not(target_arch = "wasm32"))]
+            if action == MakeGroup && self.edit_instances.is_some() {
+                self.explain_family_group();
+            }
             #[cfg(not(target_arch = "wasm32"))]
             if action == Copy && self.is_native() {
                 self.clip = None;
@@ -2090,6 +2121,11 @@ impl Workbench {
             _ => repeat.as_deref().unwrap_or_else(|| action.label(self)),
         };
         let item = chrome::menu_row(ui, title, &shortcut, checked, enabled);
+        #[cfg(not(target_arch = "wasm32"))]
+        if action == MakeGroup && !enabled && self.edit_instances.is_some() {
+            item.on_disabled_hover_text(self.family_group_hint());
+            return;
+        }
         #[cfg(any(test,feature="qa-benchmark"))]
         if action == TexturePosition && enabled {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-uv-open"), item.rect.center()));

@@ -9,6 +9,9 @@ mod datum;
 mod dimension_layout;
 mod drawing_vector;
 mod earcut;
+#[cfg(not(feature = "python"))]
+#[allow(dead_code, unused_imports)]
+mod facegeom;
 pub mod ifc_ids;
 mod index_order;
 mod intervals;

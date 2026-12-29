@@ -66,6 +66,64 @@ fn scale_figure_is_initial_content_and_retains_units_and_first_undo() {
 }
 
 #[test]
+fn starter_after_background_decode_rechecks_target_revision() {
+    let mut doc = Document::default();
+    let base = doc.status().revision;
+    let bytes = include_bytes!("../../../resources/components/banco.igz");
+    let decoded = formo_core::model::StarterModel::decode(bytes, "Bench".into()).unwrap();
+    apply(&mut doc, json!([{"op":"rectangle","size":[300,200]}]), "apply", false, true);
+    let state = doc.status();
+    let fm = doc.export_fm();
+    assert_eq!(decoded.bind(&doc, &base).err().unwrap().code, "conflict");
+    assert_eq!(doc.status(), state);
+    assert_eq!(doc.export_fm(), fm);
+}
+
+#[test]
+fn starter_insert_retains_shared_boundary_paint_and_history() {
+    let doc = Document::default();
+    let tree = include_bytes!("../../../resources/components/arbol.igz");
+    let rejected = doc.prepare_starter_insert(&doc.status().revision, tree, "Tree".into());
+    assert_eq!(rejected.err().unwrap().code, "polygon");
+    for (name, bytes, edge_count, face_count) in [
+        ("Bench", include_bytes!("../../../resources/components/banco.igz").as_slice(), 4011, 1361),
+    ] {
+        let mut dest = Document::default();
+        let original = dest.export_fm();
+        let base = dest.status().revision;
+        assert!(Document::from_insert_file(bytes, |_, _| None).is_err());
+        let (clip, edges) = dest.prepare_starter_insert(&base, bytes, name.into()).unwrap();
+        assert_eq!(edges.len(), edge_count);
+        assert_eq!(dest.export_fm(), original);
+        let reply = dest.paste_geometry_array(&base, &[], &clip, &[[2., 1., 0.], [4., 1., 0.]]);
+        assert!(reply.ok && reply.events.len() == 1, "{name} {:?}", reply.error);
+        let fm = dest.export_fm();
+        let saved: Value = serde_json::from_slice(&fm).unwrap();
+        let scene = &saved["scene"];
+        let first = &scene["groups"][0];
+        assert_eq!(first["name"], name);
+        assert_eq!(first["component"], true);
+        assert_eq!(first["proto"], scene["groups"][1]["proto"]);
+        assert_eq!(first["xform"][12], 2.);
+        let mesh = &scene["protos"][first["proto"].as_u64().unwrap() as usize];
+        assert_eq!(mesh["edges"].as_array().unwrap().len(), edge_count);
+        assert_eq!(mesh["faces"].as_array().unwrap().len(), face_count);
+        assert!(mesh["edges"].as_array().unwrap()[3703..].iter().all(|e| e["soft"]==true));
+        assert_eq!(mesh["edges"].as_array().unwrap()[..3703].iter().filter(|e| e["soft"]==true).count(),3563);
+        assert!(mesh["faces"].as_array().unwrap().iter().all(|f|
+            f["back"]==true && f["mat"].is_string() && f["color"].is_array()));
+        assert!(dest.is_root_definition(first["uid"].as_str().unwrap()));
+        assert!(!dest.is_root_definition(scene["groups"][1]["uid"].as_str().unwrap()));
+        assert_eq!(scene["materials"].as_array().unwrap().len(), 2);
+        assert_eq!(Document::from_fm(&fm).unwrap().export_fm(), fm);
+        apply(&mut dest,json!([]),"undo",false,true);
+        assert_eq!(dest.export_fm(),original);
+        apply(&mut dest,json!([]),"redo",false,true);
+        assert_eq!(dest.export_fm(),fm);
+    }
+}
+
+#[test]
 fn model_insert_legacy_archive_requires_exact_attachments_and_explicit_initial_marker() {
     use std::io::{Cursor, Read, Write};
     use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
@@ -134,6 +192,43 @@ fn model_insert_legacy_archive_requires_exact_attachments_and_explicit_initial_m
     apply(&mut dest, json!([]), "undo", false, true);
     assert_eq!(dest.export_fm(), before);
     assert!(Document::from_insert_file(input, |_, _| None).is_err());
+    // The second image's requested texture key matches an anonymous red
+    // paint. Both must remain available, whichever group is read first.
+    for image_first in [true, false] {
+        let mut mixed = file.clone();
+        mixed["scene"]["groups"][1]["name"] = json!("FORMO #FF0000");
+        let mut panel = json!({
+            "name":"Panel",
+            "edges":file["scene"]["groups"][1]["edges"],
+            "faces":[{"vertices":file["scene"]["groups"][1]["faces"][0]["vertices"],
+                "color":[1.,0.,0.]}]
+        });
+        panel["edges"][0]["soft"] = json!(true);
+        let panel_at = if image_first { 2 } else { 1 };
+        mixed["scene"]["groups"]
+            .as_array_mut()
+            .unwrap()
+            .insert(panel_at, panel);
+        let src = Document::from_insert_file(&archive(&mixed, &[key]), decode).unwrap();
+        let fm = src.export_fm();
+        assert_eq!(Document::from_fm(&fm).unwrap().export_fm(), fm);
+        let saved: Value = serde_json::from_slice(&fm).unwrap();
+        let scene = &saved["scene"];
+        let paint = &scene["protos"][scene["groups"][panel_at]["proto"].as_u64().unwrap() as usize]
+            ["faces"][0];
+        let image = &scene["groups"][3 - panel_at]["picture"];
+        assert_eq!(paint["color"], json!([1., 0., 0.]));
+        assert!(paint["mat"].is_string() && image["material"].is_string());
+        assert_ne!(paint["mat"], image["material"]);
+    }
+    for (field, value) in [("color", json!([1., 0., 0.])), ("back", json!(true))] {
+        let mut bad = file.clone();
+        bad["scene"]["groups"][0]["faces"][0][field] = value;
+        assert!(Document::from_insert_file(&archive(&bad, &[key]), decode).is_err());
+    }
+    let mut bad = file.clone();
+    bad["scene"]["groups"][0]["edges"][0]["soft"] = json!(true);
+    assert!(Document::from_insert_file(&archive(&bad, &[key]), decode).is_err());
     for names in [vec![], vec![key, "extra"], vec!["textures/missing.png"]] {
         assert!(Document::from_insert_file(&archive(&file, &names), decode).is_err());
     }
@@ -234,6 +329,96 @@ fn model_insert_reads_the_old_loose_scene_only_as_geometry_and_keeps_every_bound
     let mut bad = original;
     bad["scene"]["faces"][0]["vertices"][0][0] = json!(0.000001);
     assert!(Document::from_insert_file(&serde_json::to_vec(&bad).unwrap(), |_, _| None).is_err());
+}
+
+#[test]
+fn model_insert_legacy_colours_keep_hole_shared_soft_edge_and_two_sides() {
+    // Qt format 1 stores ordered edge endpoints and face loops independently.
+    let outer = [[0, 0, 0], [4, 0, 0], [4, 4, 0], [0, 4, 0]];
+    let hole = [[1, 1, 0], [1, 2, 0], [2, 2, 0], [2, 1, 0]];
+    let next = [[4, 0, 0], [5, 0, 0], [5, 4, 0], [4, 4, 0]];
+    let mut edges = Vec::new();
+    for (ring, count) in [(&outer, 4), (&hole, 4), (&next, 3)] {
+        for i in 0..count {
+            edges.push(json!({"a":ring[i],"b":ring[(i+1)%4]}));
+        }
+    }
+    edges[1]["soft"] = json!(true);
+    let file = json!({"igz_format":1,"app_version":"0.6.0","scene":{
+        "edges":edges,"faces":[
+            {"vertices":outer,"holes":[hole],"color":[1.,0.,0.],"back":{"color":[0.,0.,1.]}},
+            {"vertices":next,"color":[1.,0.,0.],"back":true}
+        ]
+    }});
+    let input = serde_json::to_vec(&file).unwrap();
+    let source = Document::from_insert_file(&input, |_, _| None).unwrap();
+    let original = source.export_fm();
+    assert_eq!(Document::from_fm(&original).unwrap().export_fm(), original);
+    let mut dest = Document::default();
+    apply(
+        &mut dest,
+        json!([
+            {"op":"define_material","name":"FORMO #FF0000","rgb":[10,20,30]}
+        ]),
+        "apply",
+        false,
+        true,
+    );
+    let before = dest.export_fm();
+    let base = dest.status().revision;
+    let clip = dest
+        .prepare_model_insert(&base, &source, &source.status().revision, "Panel".into())
+        .unwrap();
+    assert_eq!(dest.export_fm(), before);
+    let reply = dest.paste_geometry(&base, &[], &clip, [3., 0., 0.]);
+    assert!(reply.ok && reply.events.len() == 1, "{reply:?}");
+    let inserted = dest.export_fm();
+    let saved: Value = serde_json::from_slice(&inserted).unwrap();
+    let scene = &saved["scene"];
+    assert_eq!(scene["materials"].as_array().unwrap().len(), 3);
+    let child = &scene["groups"][0]["children"][0];
+    let mesh = &scene["protos"][child["proto"].as_u64().unwrap() as usize];
+    assert_eq!(mesh["edges"].as_array().unwrap().len(), 11);
+    assert_eq!(mesh["edges"][1]["soft"], true);
+    let faces = &mesh["faces"];
+    assert_eq!(faces[0]["holes"][0].as_array().unwrap().len(), 4);
+    assert_eq!(faces[0]["mat"], "FORMO #FF0000 (2)");
+    assert_eq!(faces[0]["back"]["mat"], "FORMO #0000FF");
+    assert_eq!(faces[0]["back"]["color"][2].as_f64(), Some(1.));
+    assert_eq!(faces[1]["mat"], faces[0]["mat"]);
+    assert_eq!(faces[1]["back"], true);
+    assert_eq!(Document::from_fm(&inserted).unwrap().export_fm(), inserted);
+    apply(&mut dest, json!([]), "undo", false, true);
+    assert_eq!(dest.export_fm(), before);
+    apply(&mut dest, json!([]), "redo", false, true);
+    assert_eq!(dest.export_fm(), inserted);
+    assert_eq!(source.export_fm(), original);
+
+    for (key, value) in [
+        ("color", json!([1.01, 0., 0.])),
+        ("color", json!([0.1, 0., 0.])),
+        ("back", json!(false)),
+        ("back", json!({"color":[0., 0., 0.99]})),
+        ("back", json!({"color":[0., 0., 1.],"mat":"Protected"})),
+        (
+            "back",
+            json!({"color":[0., 0., 1.],"texture":{"embed":"textures/test.png"}}),
+        ),
+        ("mat", json!("Protected")),
+        ("layer", json!("Locked")),
+    ] {
+        let mut bad = file.clone();
+        bad["scene"]["faces"][1][key] = value;
+        assert!(
+            Document::from_insert_file(&serde_json::to_vec(&bad).unwrap(), |_, _| None).is_err(),
+            "{key}"
+        );
+    }
+    let mut missing = file;
+    missing["scene"]["edges"].as_array_mut().unwrap().remove(4);
+    assert!(
+        Document::from_insert_file(&serde_json::to_vec(&missing).unwrap(), |_, _| None).is_err()
+    );
 }
 
 #[test]

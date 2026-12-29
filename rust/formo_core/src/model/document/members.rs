@@ -19,6 +19,17 @@ struct Promotion {
     next: Option<Embedded>,
 }
 
+impl Promotions {
+    // A fork keeps the old placement ID for its new private geometry.
+    // The previous family can only continue at an unedited peer.
+    pub(super) fn surviving_definition<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        match self.moved.get(id) {
+            Some(change) => change.next.as_ref().map(|e| e.id.as_str()),
+            None => Some(id),
+        }
+    }
+}
+
 impl Document {
     pub(super) fn prepare_members(&self, patch: &mut Patch) {
         let forks = &patch.member_forks;
