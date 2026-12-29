@@ -731,6 +731,34 @@ impl Workbench {
         }
     }
 
+    // Route even the first frame through TextEdit. Suffixes, cursor keys,
+    // corrections and Enter must keep their order, without tool shortcuts.
+    pub(in crate::app) fn take_value_input(
+        &mut self,
+        input: &mut egui::InputState,
+    ) -> Option<Vec<egui::Event>> {
+        if input.key_pressed(Key::Escape) {
+            return None;
+        }
+        let start = input.events.iter().position(|event| {
+            matches!(event, egui::Event::Text(text) if text.starts_with(|ch: char| {
+                ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.')
+                    || self.is_native() && ch == '='
+                    || self.tool == Tool::Zoom && ch == ','
+                    || self.is_native() && self.tool == Tool::Move && matches!(ch, '[' | '<' | '［' | '＜')
+                    || self.array_seed.is_some() && matches!(ch, 'x' | 'X' | '*' | '/' | '×')
+            }))
+        })?;
+        self.value_label()?;
+        if self.value_invalid {
+            self.value_text.clear();
+            self.value_invalid = false;
+            self.error = None;
+        }
+        self.value_focus = true;
+        Some(input.events.split_off(start))
+    }
+
     pub(in crate::app) fn value_control(
         &mut self,
         ui: &mut Ui,
@@ -744,6 +772,10 @@ impl Workbench {
             let label = ui.add(
                 egui::Label::new(RichText::new(label).size(16.0).color(colors.muted)).truncate(),
             );
+            let starting = std::mem::take(&mut self.value_focus);
+            if starting && !self.value_invalid {
+                ui.memory_mut(|m| m.request_focus(Self::value_field_id()));
+            }
             let response = ui
                 .add_enabled_ui(!self.busy, |ui| {
                     let hint = if self.confirmed_value.is_some() {
@@ -816,25 +848,20 @@ impl Workbench {
                     state.store(ui.ctx(), response.id);
                 }
             };
-            let starting = std::mem::take(&mut self.value_focus);
-            let lost_focus = response.lost_focus();
-            let enter = ui.input(|input| {
-                if !input.key_pressed(Key::Enter) {
-                    return false;
-                }
-                if !starting {
-                    return lost_focus;
-                }
-                // keyboard() already collected the first frame's text. Only
-                // an Enter following that text can submit the new value.
-                !self.value_invalid && input.raw.events.iter().rev().find_map(|event| match event {
-                    egui::Event::Text(_) => Some(false),
-                    egui::Event::Key { key: Key::Enter, pressed: true, .. } => Some(true),
-                    _ => None,
-                }) == Some(true)
-            });
-            if starting && !enter {
-                focus(self.value_invalid, &self.value_text);
+            // Focus acquired and surrendered in a single frame does not
+            // count as lost_focus() against the previous frame.
+            let enter = ui.input(|input| input.key_pressed(Key::Enter))
+                && (response.lost_focus() || starting && !self.value_invalid && !response.has_focus());
+            if starting && self.value_invalid {
+                focus(true, &self.value_text);
+            }
+            // egui schedules arrow navigation from the raw input before
+            // keyboard() routes axis locks and before the new field gets
+            // its cursor filter. Keep those keys from also focusing Apply.
+            if response.has_focus() && (starting || ui.input(|i| {
+                i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowRight)
+            })) {
+                ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             }
             if response.lost_focus()
                 && ui.input(|i| i.key_pressed(Key::Escape))

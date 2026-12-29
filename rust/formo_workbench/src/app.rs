@@ -4867,18 +4867,21 @@ impl Workbench {
             ctx.input(|i| {
                 // A sample starts on mouse down. Releasing Alt before the
                 // button must never turn that click into a paint operation.
-                if let Some(alt) = i.events.iter().rev().find_map(|event| match event {
+                let press = i.events.iter().rev().find_map(|event| match event {
                     egui::Event::PointerButton {
                         button: egui::PointerButton::Primary, pressed: true, modifiers, ..
                     } => Some(modifiers.alt),
                     _ => None,
-                }) {
+                });
+                if let Some(alt) = press {
                     self.paint_sample_press = alt;
                 } else if !i.pointer.primary_down() && !i.pointer.primary_released() {
                     self.paint_sample_press = false;
                 }
+                // A plain press may already follow the tap in this frame.
+                // single_release rejects an actual Alt+button chord.
                 if alt_tap.single_release(alt_press, i.modifiers, &i.events, true)
-                    && !i.pointer.any_down() && !i.pointer.any_released()
+                    && (press == Some(false) || !i.pointer.any_down() && !i.pointer.any_released())
                 {
                     self.paint_sample_armed = !self.paint_sample_armed;
                 }
@@ -4961,6 +4964,9 @@ impl Workbench {
             } else {
                 self.control_tap = Default::default();
             }
+            // An arrow before the first digit still locks a model axis.
+            // Arrows after that digit move the measurement cursor instead.
+            let value_input = self.take_value_input(input);
             if self.tool.has_plane() && !popup_open && input.focused
                 && !self.tools_open && self.annotation_viewport_tool().is_none()
                 && !self.paste_pending && !self.component_placement_active()
@@ -5038,6 +5044,12 @@ impl Workbench {
                 }
                 self.shift_down = input.modifiers.shift;
             }
+            if let Some(events) = value_input {
+                // An earlier Enter must not submit or discard this value.
+                input.events.retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Key { .. }));
+                input.events.extend(events);
+                return None;
+            }
             // Leave Escape for egui to close its popup. Consuming it here
             // leaves an invisible click target over the next viewport pick.
             if popup_open && input.key_pressed(Key::Escape) {
@@ -5057,6 +5069,12 @@ impl Workbench {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if !self.reference_selection().is_empty() && matches!(self.gesture, Gesture::Idle) {
+                    if self.alternate_mode && matches!(self.tool, Tool::Move | Tool::Rotate) {
+                        self.clear_single_use_mode();
+                        self.viewport.cancel_model_press();
+                        self.error = None;
+                        return None;
+                    }
                     self.reference_image.selected.clear();
                     return None;
                 }
@@ -5201,39 +5219,6 @@ impl Workbench {
                 }
                 return None;
             }
-            if self.value_label().is_some() {
-                // A complete measurement can arrive before the field is painted.
-                // Once it starts, suffixes (including the array 'x') belong to
-                // the same field and must not trigger tool shortcuts.
-                let mut typing = false;
-                input.events.retain(|event| {
-                    if let egui::Event::Text(text) = event
-                        && (typing || text.starts_with(|ch: char| {
-                            ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.')
-                                || self.is_native() && ch == '='
-                                || self.tool == Tool::Zoom && ch == ','
-                                || self.is_native() && self.tool == Tool::Move
-                                    && matches!(ch, '[' | '<' | '［' | '＜')
-                                || self.array_seed.is_some() && matches!(ch, 'x'|'X'|'*'|'/'|'×')
-                        }))
-                    {
-                        typing = true;
-                        // A correction can arrive before the field has regained focus.
-                        if self.value_invalid {
-                            self.value_text.clear();
-                            self.value_invalid = false;
-                            self.error = None;
-                        }
-                        self.value_text.push_str(text);
-                        self.value_focus = true;
-                        return false;
-                    }
-                    true
-                });
-                if typing {
-                    return None;
-                }
-            }
             let action = self.shortcuts.consume(input, os, |action| {
                 action != Action::Search && action.visible(self)
             })?;
@@ -5266,6 +5251,11 @@ impl Workbench {
             }
             Some(action)
         });
+        // Enter belongs to the measurement being opened this frame.
+        // A tool-level Enter would apply its previous settings instead.
+        if self.value_focus && action.is_none() {
+            return;
+        }
         if self.join_segments.open
             && !popup_open
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Enter))

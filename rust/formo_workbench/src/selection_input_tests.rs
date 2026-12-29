@@ -65,6 +65,8 @@ mod rotated_border;
 mod rotated_axes;
 #[path = "selection_input_tests/rotated_alt.rs"]
 mod rotated_alt;
+#[path = "selection_input_tests/review_inputs.rs"]
+mod review_inputs;
 #[path = "selection_input_tests/review_panels.rs"]
 mod review_panels;
 

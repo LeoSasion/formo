@@ -155,10 +155,27 @@ pub(super) struct RotationSelection {
     part: std::sync::Arc<crate::viewport::PartSelection>,
 }
 
+/// A drawing support is temporary, and must never become a preselection
+/// for the next tool if the user cancels or interrupts the drawing.
+#[cfg(not(target_arch = "wasm32"))]
+struct DrawingSupport {
+    id: String,
+    index: usize,
+    rows: super::actions::RowTargets,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DrawingSupport {
+    fn capture(app: &Workbench, id: String, index: usize) -> Box<Self> {
+        Box::new(Self { id, index, rows: super::actions::RowTargets::capture(app) })
+    }
+}
+
 /// A border snap can also be used as a reference for a separate rectangle.
 /// Resolve the choice from the final drawing plane and center mode.
 pub(super) struct RectangleBinding {
-    source: Option<LocalEdit>,
+    #[cfg(not(target_arch = "wasm32"))]
+    source: Option<Box<DrawingSupport>>,
     support: [f64; 3],
     inward: Option<Vec3>,
 }
@@ -170,6 +187,7 @@ impl RectangleBinding {
         a.cross(b).length_squared() < 1e-24
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn on_border(&self, start: crate::viewport::PlaneAnchor, center: bool) -> bool {
         self.inward.is_some() && !center && self.on_support(start)
     }
@@ -442,17 +460,21 @@ impl Gesture {
         }
     }
 
-    fn matches_selection(&self, selected: &[String]) -> bool {
+    fn matches_selection(&self, app: &Workbench) -> bool {
+        let selected = app.selected.as_slice();
         match self {
             Self::MoveGuide { .. } => selected.is_empty(),
+            // The support was picked on a visible face. An unchanged hidden
+            // outliner row belongs to the saved selection, never to the edit.
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Drawing(
                 _,
                 Some(RectangleBinding {
                     source: Some(source),
                     ..
                 }),
-            )
-            | Self::ChangeAxes { source, .. }
+            ) => source.rows.same_drawing_selection(app),
+            Self::ChangeAxes { source, .. }
             | Self::Scale {
                 source: Some(source),
                 ..
@@ -1335,16 +1357,15 @@ impl Workbench {
                                 return;
                             }
                             PartitionTarget::Face { id, face, support } => {
-                                if let Some(source) = self.bind_pick(&id, face) {
-                                    self.gesture = Gesture::Drawing(anchor, Some(RectangleBinding {
-                                        source: Some(source), inward: None,
-                                        support,
-                                    }));
-                                }
+                                self.error = None;
+                                self.gesture = Gesture::Drawing(anchor, Some(RectangleBinding {
+                                    source: Some(DrawingSupport::capture(self, id, face)),
+                                    inward: None, support,
+                                }));
                                 return;
                             }
                             PartitionTarget::Border { owner, support, inward } => {
-                                let source = owner.and_then(|(id, face)| self.bind_pick(&id, face));
+                                let source = owner.map(|(id, face)| DrawingSupport::capture(self, id, face));
                                 self.error = None;
                                 self.gesture = Gesture::Drawing(anchor, Some(RectangleBinding {
                                     source, support, inward: Some(inward),
@@ -1979,8 +2000,7 @@ impl Workbench {
                 self.error = Some(hint.into());
                 return;
             }
-            if let Gesture::Drawing(_, Some(RectangleBinding { source: Some(source), .. }))
-                | Gesture::Extrude { source: Some(source), .. }
+            if let Gesture::Extrude { source: Some(source), .. }
                 | Gesture::Offset { source: Some(source), .. }
                 | Gesture::Scale { source: Some(source), .. }
                 | Gesture::MoveLinked { source, .. }
@@ -2011,7 +2031,7 @@ impl Workbench {
             {
                 source.id == part.id && part.matches(&self.selected)
             } else {
-                self.gesture.matches_selection(&self.selected)
+                self.gesture.matches_selection(self)
             };
             if self.is_native() && !matches {
                 self.cancel_native_line();
@@ -2199,7 +2219,7 @@ impl Workbench {
             return;
         }
         if let Gesture::Cut { session, base, .. } = &self.gesture
-            && (!self.gesture.matches_selection(&self.selected)
+            && (!self.gesture.matches_selection(self)
                 || self.session.as_ref() != Some(session)
                 || self.modeling.revision() != Some(base.as_str()))
         {
@@ -2349,7 +2369,7 @@ impl Workbench {
     // Pending points are local to the gesture. Only closing it submits a
     // command. Typed lengths and pointer input use the same validation.
     fn stroke_point(&mut self, ctx: &Context, point: ConstructionPoint) {
-        let current = self.gesture.matches_selection(&self.selected);
+        let current = self.gesture.matches_selection(self);
         let Gesture::Inset { source, points, .. } = &mut self.gesture else {
             return;
         };
@@ -2700,7 +2720,7 @@ impl Workbench {
                 Some(RectangleBinding { source: None, support, inward: None })
             }
             PartitionTarget::Face { id, face, support } if self.edit_path.is_empty() => {
-                let Some(source) = self.bind_pick(&id, face) else { return };
+                let source = DrawingSupport::capture(self, id, face);
                 Some(RectangleBinding { source: Some(source), support, inward: None })
             }
             // A guide can use a read-only reference. Switching back to a
@@ -2722,9 +2742,16 @@ impl Workbench {
     // The free-disk segment setting survives tool and document switches.
     // Restrict it only while cutting the actual picked support.
     fn drawing_surface_circle(&self) -> bool {
-        self.tool == Tool::Circle && !self.alternate_mode && self.is_native()
-            && matches!(&self.gesture, Gesture::Drawing(start, Some(binding))
-                if binding.source.is_some() && binding.on_support(*start))
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.tool == Tool::Circle && !self.alternate_mode && self.is_native()
+                && matches!(&self.gesture, Gesture::Drawing(start, Some(binding))
+                    if binding.source.is_some() && binding.on_support(*start))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2896,7 +2923,8 @@ impl Workbench {
 
     pub(super) fn sketch_click(&mut self, ctx: &Context, point: ConstructionPoint) {
         let Some(mode) = self.tool.sketch_mode() else { return };
-        let native=self.is_native();
+        #[cfg(not(target_arch = "wasm32"))]
+        let native = self.is_native();
         let measuring=self.alternate_mode;
         let segments = self.radial_sides();
         let Gesture::Sketch { start, second } = &mut self.gesture else {
@@ -4308,6 +4336,7 @@ impl Workbench {
             (Tool::Freehand, _) => ("Drag to sketch a curve. Return to the start to close it.", "拖动绘制自由线，回到起点闭合。"),
             (Tool::Rectangle, Gesture::Drawing(..)) if self.plane.rectangle == crate::viewport::RectangleLock::Square =>
                 ("Click the opposite corner. ↓ unlocks.", "单击对角，按 ↓ 解锁。"),
+            #[cfg(not(target_arch = "wasm32"))]
             (Tool::Rectangle, Gesture::Drawing(start, Some(binding))) if binding.on_border(*start, self.alternate_mode) => {
                 if binding.source.is_some() {
                     ("Draw into the face to divide it or outwards for a separate rectangle.", "向面内画可分区，向面外画可新建独立矩形。")
