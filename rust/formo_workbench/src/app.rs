@@ -1308,7 +1308,14 @@ impl Workbench {
                                 self.show_instance_counts(ctx, elsewhere, skipped);
                             }
                             if changed && self.tool==input_tool && let Some((_,label,text))=submitted {
-                                self.confirmed_value=Some((label,text));
+                                // Zero means automatic grid spacing or an unrestricted rim.
+                                #[cfg(not(target_arch = "wasm32"))]
+                                let (label, text) = if matches!(self.recent_terrain_build(), Some((_, _, 0.))) {
+                                    self.sculpt_value().unwrap_or((label, text))
+                                } else {
+                                    (label, text)
+                                };
+                                self.confirmed_value = Some((label, text));
                             }
                             #[cfg(not(target_arch = "wasm32"))]
                             if let Some((_, clip)) = cut
@@ -1691,7 +1698,10 @@ impl Workbench {
         self.load_sheets(snapshot.sheets, replaced);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if native_edit || replaced {
+            // A completed Set height gesture already dropped all references.
+            let ready_for_height = matches!(update, Update::Edited { .. })
+                && matches!(self.terrain_viewport_tool(), Some(crate::viewport::ViewportTool::TerrainHeight));
+            if replaced || native_edit && !ready_for_height {
                 self.cancel_terrain_placement();
             }
             self.terrain.apply(snapshot.terrain, replaced);
@@ -1913,7 +1923,17 @@ impl Workbench {
         // Display, layer activation and layer rename preserve occurrence indices.
         // A changed clipping volume may remove the exact face under the cursor.
         let aids = self.viewport.modeling_aids();
-        let retain_parts = snapshot.preserves_parts
+        let preserves_parts = snapshot.preserves_parts;
+        // A build and its immediate corrections write only the new terrain group.
+        // Source wires and guide rows keep their original indices.
+        #[cfg(not(target_arch = "wasm32"))]
+        let preserves_parts = preserves_parts || (
+            native_edit && self.edit_path.is_empty()
+            && matches!(update, Update::Edited { select_result: false, .. })
+            && matches!(self.pending_gesture,
+                Some(Gesture::ProfileCommitted(DrawnProfile::Terrain { .. }, _)))
+        );
+        let retain_parts = preserves_parts
             && !replaced
             && !changed_context
             && old_aids.show_section_cuts == aids.show_section_cuts;
@@ -1940,7 +1960,7 @@ impl Workbench {
         {
             self.part_selection = None;
             self.selected_guides.clear();
-        } else if snapshot.preserves_parts && !aids.show_guides {
+        } else if preserves_parts && !aids.show_guides {
             self.selected_guides.clear();
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -2217,6 +2237,8 @@ impl Workbench {
                     DrawnProfile::Scale(_) => (Tool::Scale, None),
                     #[cfg(not(target_arch = "wasm32"))]
                     DrawnProfile::Motion { tool, .. } => (*tool, None),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    DrawnProfile::Terrain { .. } => (Tool::Select, None),
                     DrawnProfile::Segment(_) => (Tool::Line, None),
                     DrawnProfile::Circle(_) => (Tool::Circle, Some(&mut self.circle_sides)),
                     DrawnProfile::Polygon(_) => (Tool::Polygon, Some(&mut self.polygon_sides)),
@@ -2481,6 +2503,8 @@ impl Workbench {
     }
 
     fn begin_selection_change(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.end_terrain_build();
         if matches!(self.tool, Tool::Scale | Tool::Move | Tool::Rotate) {
             self.last_drawing = None;
         }
@@ -3856,7 +3880,7 @@ impl Workbench {
                     return None;
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                if self.cancel_terrain_placement() {
+                if self.cancel_terrain_step() {
                     return None;
                 }
                 if matches!(self.tool, Tool::Zoom | Tool::ZoomWindow)

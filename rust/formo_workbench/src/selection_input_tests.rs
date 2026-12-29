@@ -29630,7 +29630,12 @@ impl InputTest {
                 },
             )
         };
-        for item in ["Shape terrain…", label] {
+        let menu = if matches!(self.app.terrain_viewport_tool(), Some(crate::viewport::ViewportTool::TerrainHeight)) {
+            "Set height"
+        } else {
+            "Shape terrain…"
+        };
+        for item in [menu, label] {
             frame(self, vec![]);
             let output = frame(self, vec![]);
             let pos = output
@@ -29840,6 +29845,61 @@ fn native_survey_import_profile_history_and_reopen() {
     assert_eq!(t.saved_scene(), traced);
 }
 #[test]
+fn native_survey_switching_location_units_cannot_relocate_the_project() {
+    let mut t = InputTest::drawing(json!([]));
+    t.app.chinese = false;
+    let origin = json!({"mode":"utm","zone":31,"northern":true,
+        "values":[500001.123456,4500022.654321],"altitude":123.45});
+    t.app.edit(&t.ctx, json!({"op":"site_location","position":origin,"move_existing":false}));
+    t.step(vec![]);
+    let before = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    t.app.run(&t.ctx, Action::SiteLocation);
+    for _ in 0..3 { t.step(vec![]); }
+    t.menu_item("UTM");
+    t.menu_item("WGS 84");
+    t.menu_item("Apply");
+    assert!(!t.app.site_modal());
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.saved_scene(), before);
+
+    // A real field edit after a display change must invalidate the source.
+    t.app.open_site(site::Purpose::Point);
+    for _ in 0..3 { t.step(vec![]); }
+    t.menu_item("Local metres");
+    t.menu_item("UTM");
+    t.menu_item("123.45");
+    let select = Modifiers::CTRL | Modifiers::COMMAND;
+    t.step([true, false].map(|pressed| Input::Key {
+        key: Key::A, physical_key: Some(Key::A), pressed, repeat: false, modifiers: select,
+    }).to_vec());
+    t.step(vec![Input::Text("124.45".into())]);
+    t.menu_item("Apply");
+    let marked = t.saved_scene();
+    assert_eq!(marked["site"]["markers"][0]["position"], json!([0., 0., 1.]));
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn native_survey_missing_conversion_does_not_invent_a_local_origin() {
+    let mut t = InputTest::drawing(json!([]));
+    t.app.chinese = false;
+    let before = t.saved_scene();
+    t.app.open_site(site::Purpose::Point);
+    for _ in 0..3 { t.step(vec![]); }
+    t.menu_item("Local metres");
+    t.menu_item("WGS 84");
+    t.menu_item("WGS 84");
+    t.menu_item("Local metres");
+    t.menu_item("Apply");
+    assert!(t.app.site_modal());
+    assert_eq!(t.saved_scene(), before);
+    t.key(Key::Escape);
+}
+
+#[test]
 fn native_survey_location_manual_point_and_mixed_path() {
     let mut t = InputTest::drawing(json!([]));
     assert!(t.app.enabled(Action::SiteLocation, &t.ctx));
@@ -29890,6 +29950,100 @@ fn native_survey_location_manual_point_and_mixed_path() {
 }
 
 #[test]
+fn native_survey_trace_uses_released_position_and_live_length() {
+    let mut t = InputTest::drawing(json!([]));
+    t.app.chinese = false;
+    t.view(crate::viewport::CubeFace::Top);
+    t.key(Key::Y);
+    let mut first = t.pointer_events([0.; 3], Modifiers::NONE);
+    first.push(Input::PointerMoved(t.app.viewport.replay_position([-1., 0., 0.]).unwrap()));
+    t.step(first);
+    t.hover([2., 0., 0.]);
+    assert_eq!(t.app.value_label(), Some(("Length", t.app.units.length(2.))));
+    let mut end = t.pointer_events([2., 0., 0.], Modifiers::NONE);
+    end.push(Input::PointerGone);
+    t.step(end);
+    t.key(Key::Enter);
+    let scene = t.saved_scene();
+    let points = scene["site"]["routes"][0]["points"].as_array().unwrap();
+    assert_eq!(points.len(), 2);
+    assert!(points[0][0].as_f64().unwrap().abs() < 1e-5);
+    assert!((points[1][0].as_f64().unwrap() - 2.).abs() < 1e-5);
+}
+
+fn survey_trace_fixture() -> InputTest {
+    let mut t = InputTest::drawing(json!([]));
+    t.app.edit(&t.ctx, json!({"op":"site_path","points":[
+        {"mode":"local","values":[0.,0.,0.]},
+        {"mode":"local","values":[1.,0.,0.5]},
+        {"mode":"local","values":[2.,0.,0.]}
+    ],"closed":false,"name":"Track"}));
+    t.step(vec![]);
+    t.key(Key::Y);
+    t
+}
+
+#[test]
+fn native_survey_trace_fast_drag_keeps_node_height_and_identity() {
+    for batched in [true, false] {
+        let mut t = survey_trace_fixture();
+        let before = t.saved_scene();
+        let a = t.app.viewport.replay_position([1., 0., 0.5]).unwrap();
+        let b = t.app.viewport.replay_position([1., 1., 0.5]).unwrap();
+        let mut events = InputTest::modified_block_events(a, b, Modifiers::NONE);
+        events.push(Input::PointerMoved(t.app.viewport.replay_position([-1., 0., 0.]).unwrap()));
+        if !batched {
+            t.step(events.drain(..2).collect());
+            t.step(events.drain(..1).collect());
+            assert_eq!(t.saved_scene(), before);
+        }
+        t.step(events);
+        let after = t.saved_scene();
+        let mut expected = before.clone();
+        let node = &after["site"]["routes"][0]["points"][1];
+        for (i, v) in [1., 1., 0.5].into_iter().enumerate() {
+            assert!((node[i].as_f64().unwrap() - v).abs() < 1e-5, "{batched} {node}");
+        }
+        expected["site"]["routes"][0]["points"][1] = node.clone();
+        assert_eq!(after, expected);
+        t.key(Key::Escape);
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(), before);
+        t.app.run(&t.ctx, Action::Redo);
+        t.step(vec![]);
+        t.reopen();
+        assert_eq!(t.saved_scene(), after);
+    }
+}
+
+#[test]
+fn native_survey_trace_interruption_cancels_node_grab_before_next_click() {
+    for gap in [true, false] {
+        let mut t = survey_trace_fixture();
+        let before = t.saved_scene();
+        let a = t.app.viewport.replay_position([1., 0., 0.5]).unwrap();
+        let b = t.app.viewport.replay_position([1., 1., 0.5]).unwrap();
+        let mut events = InputTest::modified_block_events(a, b, Modifiers::NONE);
+        t.step(events.drain(..2).collect());
+        t.step(events.drain(..1).collect());
+        let mut loss = if gap {
+            vec![Input::PointerGone]
+        } else {
+            vec![Input::WindowFocused(false), Input::WindowFocused(true)]
+        };
+        loss.push(Input::PointerMoved(b));
+        loss.extend(events);
+        t.step(loss);
+        assert_eq!(t.saved_scene(), before);
+        t.point([-1., 0., 0.]);
+        assert!(t.app.path_started());
+        t.key(Key::Escape);
+        assert_eq!(t.saved_scene(), before);
+    }
+}
+
+#[test]
 fn native_survey_trace_open_close_and_move() {
     let mut t = InputTest::drawing(json!([]));
     t.key(Key::Y);
@@ -29930,6 +30084,297 @@ fn native_survey_trace_open_close_and_move() {
     t.reopen();
     assert_eq!(t.saved_scene(), closed);
 }
+#[test]
+fn native_terrain_grid_and_brush_follow_release_through_late_motion() {
+    let mut t = InputTest::drawing(json!([]));
+    t.terrain_menu("Create grid");
+    t.enter("500mm");
+    t.point([0.; 3]);
+    let mut corner = t.pointer_events([3., 2., 0.], Modifiers::NONE);
+    corner.push(Input::PointerMoved(t.app.viewport.replay_position([2., 1., 0.]).unwrap()));
+    t.step(corner);
+    let flat = t.saved_scene();
+    assert!(t.edges().iter().flatten().any(|p| (p[0] - 3.).abs() < 1e-4 && (p[1] - 2.).abs() < 1e-4));
+    t.view(crate::viewport::CubeFace::Top);
+    t.terrain_menu("Deform ground");
+    t.enter("1m");
+    let mut hit = t.pointer_events([1.5, 1., 0.], Modifiers::NONE);
+    hit.push(Input::PointerMoved(t.app.viewport.replay_position([0.5, 1., 0.]).unwrap()));
+    t.step(hit);
+    t.view(crate::viewport::CubeFace::Front);
+    let mut lift = t.pointer_events([1.5, 1., 0.6], Modifiers::NONE);
+    lift.push(Input::PointerGone);
+    t.step(lift);
+    let hill = t.saved_scene();
+    assert!(t.edges().iter().flatten().any(|p| (p[0] - 1.5).abs() < 1e-4
+        && (p[1] - 1.).abs() < 1e-4 && (p[2] - 0.6).abs() < 1e-4));
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), flat);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), hill);
+}
+
+#[test]
+fn native_terrain_height_repeats_for_contours_and_guides_without_reusing_a_pick() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"linework","points":[[0,0,0],[1,0,0],[2,0,0],[0,2,1],[2,2,1]],"edges":[[0,1],[1,2],[3,4]]},
+        {"op":"add_guide","point":[1,1,0.25]}
+    ]));
+    t.view(crate::viewport::CubeFace::Top);
+    let original = t.saved_scene();
+    t.terrain_menu("Set height");
+    t.point([0.5, 0., 0.]);
+    t.enter("750mm");
+    let first = t.saved_scene();
+    assert_ne!(first, original);
+    assert!(matches!(t.app.terrain_viewport_tool(), Some(crate::viewport::ViewportTool::TerrainHeight)));
+    assert!(t.app.sculpt_value().is_none());
+    t.point([1., 2., 1.]);
+    t.key(Key::Escape);
+    assert_eq!(t.saved_scene(), first);
+    assert!(matches!(t.app.terrain_viewport_tool(), Some(crate::viewport::ViewportTool::TerrainHeight)));
+    t.point([1., 1., 0.25]);
+    t.enter("1500mm");
+    let second = t.saved_scene();
+    assert_ne!(second, first);
+    assert_eq!(second["protos"], first["protos"]);
+    t.point([1., 2., 1.]);
+    t.enter("-250mm");
+    let third = t.saved_scene();
+    assert_eq!(t.edges().iter().flatten().filter(|p| p[2] == -0.25).count(), 2);
+    assert_eq!(t.edges().iter().flatten().filter(|p| p[2] == 0.75).count(), 4);
+    t.key(Key::Escape);
+    assert!(t.app.terrain_viewport_tool().is_none());
+    for expected in [&second, &first, &original] {
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(&t.saved_scene(), expected);
+    }
+    for expected in [&first, &second, &third] {
+        t.app.run(&t.ctx, Action::Redo);
+        t.step(vec![]);
+        assert_eq!(&t.saved_scene(), expected);
+    }
+    t.reopen();
+    assert_eq!(t.saved_scene(), third);
+}
+
+#[test]
+fn native_terrain_height_previews_only_the_picked_chain_and_its_current_elevation() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"linework","points":[[0,0,0],[1,0,0],[2,0,0],[0,2,1],[2,2,1]],"edges":[[1,2],[3,4],[1,0]]}
+    ]));
+    t.view(crate::viewport::CubeFace::Front);
+    let before = t.saved_scene();
+    t.terrain_menu("Set height");
+    t.point([0.5, 0., 0.]);
+    let pos = |p| t.app.viewport.replay_position(p).unwrap();
+    let cursor = pos([0.5, 0., 0.5]);
+    let left = pos([0., 0., 0.5]);
+    let middle = pos([1., 0., 0.5]);
+    let right = pos([2., 0., 0.5]);
+    let out = t.process_input(vec![Input::PointerMoved(cursor)]);
+    let has = |a: egui::Pos2, b: egui::Pos2| out.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::LineSegment {points: [p,q], ..}
+            if (p.distance(a) < 0.1 && q.distance(b) < 0.1)
+                || (p.distance(b) < 0.1 && q.distance(a) < 0.1))
+    });
+    assert!(has(left, middle) && has(middle, right), "preview both adjacent edges");
+    assert!(!has(left, right), "leave disconnected edge at its original level");
+    assert_eq!(t.saved_scene(), before);
+    t.point([0.5, 0., 0.5]);
+    let edges = t.edges();
+    assert_eq!(edges.iter().flatten().filter(|p| (p[2]-0.5).abs()<1e-5).count(), 4);
+    assert_eq!(edges.iter().flatten().filter(|p| p[2]==1.).count(), 2);
+    t.key(Key::Space);
+    assert!(t.app.terrain_viewport_tool().is_none());
+}
+
+#[test]
+fn native_terrain_height_plan_retains_each_connected_stroke_without_a_vertical_pick() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"linework","points":[[0,0,1],[1,0,1],[1,1,1],[0,2,1],[1,2,1]],"edges":[[0,1],[1,2],[3,4]]}
+    ]));
+    t.view(crate::viewport::CubeFace::Top);
+    t.terrain_menu("Set height");
+    t.point([0.5, 0., 1.]);
+    let strokes = |t: &mut InputTest| {
+        let pixel = |p| t.app.viewport.replay_position(p).unwrap();
+        let a = pixel([0.,0.,1.]);
+        let b = pixel([1.,0.,1.]);
+        let c = pixel([1.,1.,1.]);
+        let out = t.process_input(vec![Input::PointerMoved(c)]);
+        out.shapes.iter().filter(|s| matches!(&s.shape,
+            egui::Shape::LineSegment { points: [u,v], stroke }
+            if stroke.width == 1.5 && ((u.distance(a) < 0.1 && v.distance(b) < 0.1)
+                || (u.distance(b) < 0.1 && v.distance(c) < 0.1))
+        )).count()
+    };
+    assert_eq!(strokes(&mut t), 2);
+    t.key(Key::Escape);
+    assert_eq!(strokes(&mut t), 0);
+}
+
+#[test]
+fn native_terrain_stamp_cancel_clears_the_retry_hint() {
+    let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[2,2]}]));
+    t.view(crate::viewport::CubeFace::Top);
+    t.terrain_menu("Stamp platform");
+    t.point([1., 1., 0.]);
+    t.process_input(t.pointer_events([1., 1., 0.], Modifiers::NONE));
+    t.process_input(vec![Input::Key {
+        key: Key::Escape, physical_key: Some(Key::Escape), pressed: true,
+        modifiers: Modifiers::NONE, repeat: false,
+    }]);
+    assert!(t.app.terrain_hint().is_none());
+    assert!(t.app.error.is_none(), "stale hint after Esc: {:?}", t.app.error);
+}
+
+#[test]
+fn native_terrain_height_keeps_the_contour_under_release() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"linework","points":[[0,0,0],[1,0,0],[2,0,0],[0,3,2],[2,3,2]],"edges":[[0,1],[1,2],[3,4]]}
+    ]));
+    t.view(crate::viewport::CubeFace::Top);
+    let before = t.saved_scene();
+    t.terrain_menu("Set height");
+    let mut hit = t.pointer_events([0.5, 0., 0.], Modifiers::NONE);
+    hit.push(Input::PointerMoved(t.app.viewport.replay_position([1., 3., 2.]).unwrap()));
+    t.step(hit);
+    t.enter("750mm");
+    let edges = t.edges();
+    assert_eq!(edges.iter().flatten().filter(|p| p[2] == 0.75).count(), 4);
+    assert_eq!(edges.iter().flatten().filter(|p| p[2] == 2.).count(), 2);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn native_terrain_click_then_motion_over_cube_does_not_turn_the_camera() {
+    let mut t = InputTest::drawing(json!([]));
+    t.terrain_menu("Create grid");
+    let camera = t.app.viewport.camera_pose();
+    let cube = egui::pos2(874., 42.);
+    assert!(t.app.viewport.cube_at(cube));
+    let mut events = t.pointer_events([0.; 3], Modifiers::NONE);
+    events.push(Input::PointerMoved(cube));
+    t.step(events);
+    assert_eq!(t.app.viewport.camera_pose(), camera);
+    t.enter("3m × 2m");
+    assert_eq!(t.app.objects.len(), 1);
+}
+
+#[test]
+fn native_terrain_live_values_and_top_view_keep_the_active_brush() {
+    let mut t = InputTest::drawing(json!([]));
+    t.terrain_menu("Create grid");
+    t.enter("500mm");
+    t.point([0.; 3]);
+    t.hover([-3., 2., 0.]);
+    let len = |t: &InputTest, n| t.app.units.length(n);
+    assert_eq!(t.app.value_label().unwrap().1, format!("{} × {}", len(&t, -3.), len(&t, 2.)));
+    t.enter("3m × 2m");
+    let flat = t.saved_scene();
+    t.view(crate::viewport::CubeFace::Top);
+    t.terrain_menu("Deform ground");
+    t.enter("1m");
+    t.point([1.5, 1., 0.]);
+    let center = t.app.viewport.replay_position([1.5, 1., 0.]).unwrap();
+    let edge = t.app.viewport.replay_position([2.5, 1., 0.]).unwrap();
+    let output = t.process_input(t.pointer_events([1., 1., 0.], Modifiers::NONE));
+    assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Path(path)
+        if path.closed && path.points.len() == 64
+            && path.points.iter().all(|p| (p.distance(center) - edge.distance(center)).abs() < 0.1)
+    )), "keep the radius at the original pick while waiting for a rise");
+    assert!(t.app.value_label().unwrap().1.is_empty());
+    assert_eq!(t.saved_scene(), flat);
+    assert!(matches!(t.app.terrain_viewport_tool(), Some(crate::viewport::ViewportTool::TerrainLift(_))));
+    assert!(t.app.tool_hint(false).contains("Orbit"));
+    t.view(crate::viewport::CubeFace::Front);
+    t.hover([1.5, 1., 0.6]);
+    assert_eq!(t.app.value_label(), Some(("Rise", len(&t, 0.6))));
+    t.hover([1.5, 1., -0.25]);
+    assert_eq!(t.app.value_label(), Some(("Rise", len(&t, -0.25))));
+    assert_eq!(t.saved_scene(), flat);
+    t.key(Key::Escape);
+    assert!(t.app.terrain_viewport_tool().is_none());
+    assert_eq!(t.saved_scene(), flat);
+}
+
+#[test]
+fn native_terrain_stamp_retries_invalid_footprint_and_ground_without_losing_slope() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"rectangle","origin":[1.25,1.25,3],"size":[1.5,1.5]},
+        {"op":"rectangle","as":"solid","origin":[3.1,0.25,1],"size":[0.6,0.6]},
+        {"op":"extrude","target":{"ref":"solid"},"height":1},
+        {"op":"build_mesh","mesh":{"points":[[0.2,2.8,1],[0.8,2.8,1],[0.8,3.8,2],[0.2,3.8,2]],
+            "faces":[[[0,1,2,3]]]}},
+        {"op":"linework","points":[[0,0,0],[4,0,0]],"edges":[[0,1]]}
+    ]));
+    t.view(crate::viewport::CubeFace::Top);
+    t.terrain_menu("Create grid");
+    t.point([0., 0., 0.]);
+    t.enter("4m × 4m");
+    t.view(crate::viewport::CubeFace::Top);
+    let original = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    t.terrain_menu("Stamp platform");
+    t.enter("750mm");
+    let slope = t.app.sculpt_value().unwrap();
+    for point in [[3.4, 0.55, 2.], [0.5, 3.3, 1.5]] {
+        t.process_input(t.pointer_events(point, Modifiers::NONE));
+        assert!(t.app.error.is_none());
+        assert!(t.app.tool_hint(false).contains("horizontal face"));
+        assert_eq!(t.app.sculpt_value(), Some(slope.clone()));
+    }
+    let face = [2., 2., 3.];
+    t.point(face);
+    assert!(t.app.tool_hint(false).contains("ground"));
+    t.process_input(t.pointer_events(face, Modifiers::NONE));
+    assert!(t.app.error.is_none());
+    assert!(t.app.tool_hint(false).contains("outside the footprint"));
+    assert_eq!(t.app.sculpt_value(), Some(slope));
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.saved_scene(), original);
+    t.point([3.2, 3.2, 0.]);
+    t.enter("1500mm");
+    assert_ne!(t.saved_scene(), original);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), original);
+}
+
+#[test]
+fn native_terrain_top_cannot_stamp_a_default_level_and_typing_still_works() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"rectangle","origin":[1.25,1.25,3],"size":[1.5,1.5]},
+        {"op":"linework","points":[[0,0,0],[4,0,0]],"edges":[[0,1]]}
+    ]));
+    t.terrain_menu("Create grid");
+    t.point([0., 0., 0.]);
+    t.enter("4m × 4m");
+    t.view(crate::viewport::CubeFace::Top);
+    let before = t.saved_scene();
+    t.terrain_menu("Stamp platform");
+    t.enter("750mm");
+    let mut face = t.pointer_events([2., 2., 3.], Modifiers::NONE);
+    face.push(Input::PointerMoved(t.app.viewport.replay_position([0.6, 3.2, 0.]).unwrap()));
+    t.step(face);
+    t.point([0.6, 3.2, 0.]);
+    t.point([1., 3., 0.]);
+    assert!(matches!(t.app.terrain_viewport_tool(), Some(crate::viewport::ViewportTool::TerrainLift(_))));
+    assert_eq!(t.saved_scene(), before);
+    t.enter("1.5m");
+    assert!(t.edges().iter().flatten().any(|p| (p[2] - 1.5).abs() < 0.0001));
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+}
+
 #[test]
 fn native_terrain_grid_brush_cancel_and_reopen() {
     let mut t = InputTest::drawing(json!([]));
@@ -30025,7 +30470,9 @@ fn native_terrain_pick_stamp_drape_and_guide_height() {
     t.point([2., 0.5, 4.]);
     assert!(t.app.part_selection.as_ref().is_some_and(|p| p.partial()));
     t.terrain_menu("Drape edges");
-    t.point([0.6, 3.2, 0.]);
+    let mut ground = t.pointer_events([0.6, 3.2, 0.], Modifiers::NONE);
+    ground.push(Input::PointerMoved(t.app.viewport.replay_position([2., 2., 3.]).unwrap()));
+    t.step(ground);
     let cut = t.saved_scene();
     assert_ne!(cut, flat);
     t.reopen();
@@ -30085,6 +30532,86 @@ fn native_terrain_rejects_unsupported_rim_rebuild_without_changing_history() {
     t.step(vec![]);
     t.reopen();
     assert_eq!(t.saved_scene(), after);
+}
+
+#[test]
+fn native_terrain_build_reuses_only_the_selected_edge_and_guide() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"linework","points":[[0,0,0],[1,0,0],[2,0,0]],"edges":[[0,1],[1,2]]},
+        {"op":"add_guide","point":[0.5,0.5,1]},
+        {"op":"add_guide","point":[1.5,1,2]}
+    ]));
+    t.view(crate::viewport::CubeFace::Top);
+    let original = t.saved_scene();
+    t.point([0.5, 0., 0.]);
+    t.modified(0.5, 0.5, Modifiers::CTRL);
+    assert_eq!(t.app.selected_guides.len(), 1);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().edges.len(), 1);
+    t.terrain_menu("From points");
+    let first = t.saved_scene();
+    assert_eq!(first["protos"][2]["faces"].as_array().unwrap().len(), 1);
+    t.enter("10m");
+    assert_eq!(t.saved_scene(), first);
+    assert_eq!(t.app.selected_guides.len(), 1);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().edges.len(), 1);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), original);
+}
+
+#[test]
+fn native_terrain_build_values_revise_once_and_disarm() {
+    for contours in [false, true] {
+        let mut t = InputTest::drawing(json!([{
+            "op":"linework","points":[[0,0,0],[1,0,0],[0,1,1],[1,1,1],[4,0.5,1]],
+            "edges":[[0,1],[2,3],[3,4]]
+        }]));
+        let before = t.saved_scene();
+        let source = t.app.objects[0].id.clone();
+        t.app.select([source.clone()], Modifiers::NONE);
+        t.terrain_menu(if contours { "From contours" } else { "From points" });
+        let initial = t.saved_scene();
+        let id = t.app.objects[1].id.clone();
+        assert_eq!(t.app.sculpt_value().unwrap().0, if contours { "Cell" } else { "Longest side" });
+        let revision = t.app.modeling.revision().unwrap().to_owned();
+        t.step(vec![Input::Text("1mm".into())]);
+        t.process_input([true, false].map(|pressed| Input::Key {
+            key: Key::Enter, physical_key: Some(Key::Enter), pressed, repeat: false,
+            modifiers: Modifiers::NONE,
+        }).into());
+        assert!(t.app.error.take().is_some());
+        assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+        assert_eq!(t.saved_scene(), initial);
+        assert!(t.app.sculpt_value().is_some());
+        t.enter(if contours { "250mm" } else { "1m" });
+        let revised = t.saved_scene();
+        assert_ne!(initial, revised);
+        assert_eq!(t.app.objects[1].id, id);
+        assert!(t.app.selected.contains(&source));
+        t.enter("0");
+        check_status_value(&mut t, if contours { "Automatic" } else { "No limit" });
+        if !contours {
+            assert_eq!(t.saved_scene(), initial);
+        }
+        t.enter(if contours { "25cm" } else { "1000mm" });
+        assert_eq!(t.saved_scene(), revised);
+        if contours {
+            t.key(Key::Escape);
+        } else {
+            t.app.select([id], Modifiers::NONE);
+        }
+        assert!(t.app.sculpt_value().is_none());
+        assert!(t.app.confirmed_value.is_none());
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(), before);
+        t.app.run(&t.ctx, Action::Redo);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(), revised);
+        t.reopen();
+        assert_eq!(t.saved_scene(), revised);
+        assert!(t.app.sculpt_value().is_none());
+    }
 }
 
 #[test]

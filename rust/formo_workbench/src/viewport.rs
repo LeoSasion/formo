@@ -743,6 +743,8 @@ pub struct ViewportResponse {
     pub(crate) boundary_pick: Option<BoundaryPick>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) terrain_edge: Option<(String, usize)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) path_pointer: Option<geopath::PathPointer>,
     pub(crate) transform_released: bool,
     pub object: Option<String>,
     pub box_hits: Option<Vec<String>>,
@@ -2784,12 +2786,6 @@ impl Viewport {
         }
         let navigation =
             navigation.filter(|_| primary_down || middle_down || release_delta.is_some());
-        let interaction = response
-            .interact_pointer_pos()
-            .or_else(|| response.hover_pos());
-        let cube_frame = self.camera.cube_frame(frame);
-        let cube_face =
-            interaction.and_then(|point| cube.and_then(|cube| cube.hit(cube_frame, point)));
         // Escape/focus loss can precede an egui click event for the button still held down.
         if press_origin.is_some_and(|(button, _)| button == egui::PointerButton::Primary) {
             // The press itself can share a frame with focus or pointer loss.
@@ -2806,6 +2802,20 @@ impl Viewport {
             && !ignore_release && !cube_dragged
             && (!restarted || released.is_some())
             && response.clicked_by(egui::PointerButton::Primary);
+        let primary_release =
+            released.filter(|(button, _)| *button == egui::PointerButton::Primary);
+        // A click belongs to the release, even if the pointer already moved
+        // across a seam or over the view cube in the same input frame.
+        let click_position = primary_release.map(|(_, pos)| pos)
+            .or_else(|| response.interact_pointer_pos());
+        let interaction = if primary_clicked {
+            click_position
+        } else {
+            response.interact_pointer_pos().or_else(|| response.hover_pos())
+        };
+        let cube_frame = self.camera.cube_frame(frame);
+        let cube_face =
+            interaction.and_then(|point| cube.and_then(|cube| cube.hit(cube_frame, point)));
         if let Some(side) = cube_face.filter(|_| primary_clicked && !self.locked) {
             let height = self.camera.height(rect, bounds);
             self.camera.look_at(side);
@@ -2940,8 +2950,6 @@ impl Viewport {
                 tool,
                 ViewportTool::Orbit | ViewportTool::Pan | ViewportTool::Erase(_)
             );
-        let primary_release =
-            released.filter(|(button, _)| *button == egui::PointerButton::Primary);
         let drag_end = primary_release.map(|(_, end)| end).or(interaction);
         // The initial drag defines a plane normal. A later drag sweeps
         // the object from its reference arm instead.
@@ -2950,7 +2958,11 @@ impl Viewport {
                 && !ignore_release && navigation.is_none() && rect.contains(start)
                 && !cube.is_some_and(|cube| cube.hit(cube_frame, start).is_some())
         });
-        let transform_drag = transforming
+        #[cfg(not(target_arch = "wasm32"))]
+        let tracing = matches!(tool, ViewportTool::GeoPath) && owns_pointer && !middle_active;
+        #[cfg(target_arch = "wasm32")]
+        let tracing = false;
+        let model_drag = (transforming || tracing)
             && focused
             && positioned
             && !ignore_release
@@ -2963,6 +2975,7 @@ impl Viewport {
                         || start.distance(end)
                             > ui.ctx().options(|o| o.input_options.max_click_dist))
             });
+        let transform_drag = transforming && model_drag;
         #[cfg(not(target_arch = "wasm32"))]
         let pick_boundary = |cursor| {
             (!copy).then(|| self.geometry.boundary_pick(cursor, selection)).flatten().or_else(|| {
@@ -3131,35 +3144,8 @@ impl Viewport {
             None
         } else if dial_press.is_some() || transform_drag {
             drag_end.map(|end| end.clamp(rect.min, rect.max))
-        } else if clicked
-            && matches!(
-                tool,
-                ViewportTool::Select
-                    | ViewportTool::Solid { .. }
-                    | ViewportTool::Offset { .. }
-                    | ViewportTool::Extrude { .. }
-                    | ViewportTool::Line { .. }
-                    | ViewportTool::Rectangle(_)
-                    | ViewportTool::Move(_)
-                    | ViewportTool::MoveBoundary(_)
-                    | ViewportTool::Tape { .. }
-                    | ViewportTool::TapeGuide { .. }
-                    | ViewportTool::GuidePoint
-                    | ViewportTool::Sketch { .. }
-                    | ViewportTool::Circle(_)
-                    | ViewportTool::GuideCircle(_)
-                    | ViewportTool::Polygon { .. }
-                    | ViewportTool::Arc { .. }
-                    | ViewportTool::Rotate { .. }
-            )
-        {
-            // Later motion in this frame can already be off the endpoint
-            // or across a shared seam. Use the actual release position.
-            primary_release
-                .map(|(_, pos)| pos)
-                .or_else(|| response.interact_pointer_pos())
         } else if clicked {
-            response.interact_pointer_pos()
+            click_position
         } else {
             response
                 .hover_pos()
@@ -4611,6 +4597,19 @@ impl Viewport {
                 (id, grabbed)
             })),
             boundary_pick,
+            #[cfg(not(target_arch="wasm32"))]
+            path_pointer: if matches!(tool, ViewportTool::GeoPath) && focused && !ignore_release
+                && !middle_active && navigation.is_none() && cube_face.is_none()
+            {
+                let pixel = if model_drag { drag_end } else { pointer };
+                pixel.filter(|p| rect.contains(*p)).map(|pixel| geopath::PathPointer {
+                    pixel,
+                    drag_from: press_point.filter(|_| model_drag),
+                    dropped: model_drag && primary_release.is_some(),
+                })
+            } else {
+                None
+            },
             #[cfg(not(target_arch="wasm32"))]
             terrain_edge: projection.filter(|_| clicked && matches!(tool, ViewportTool::TerrainHeight))
                 .and_then(|cursor| self.geometry.terrain_height_edge(cursor, construction?)),
@@ -6785,10 +6784,11 @@ impl Geometry {
         #[cfg(not(target_arch = "wasm32"))]
         if let ViewportTool::TerrainLift(anchor) = tool {
             let p = Vec3::from(anchor);
-            let height = cursor.ray().axis_distance(p, Vec3::Z).unwrap_or_default();
+            let normal = terrain::lift_normal(cursor.frame.eye)?;
+            let point = cursor.ray().plane(p, normal)?;
             return Some(ConstructionHit {
                 source: Default::default(),
-                point: ConstructionPoint { position: (p + height*Vec3::Z).to_array(), normal: Vec3::Z.to_array() },
+                point: ConstructionPoint { position: p.with_z(point.z).to_array(), normal: Vec3::Z.to_array() },
                 inference: None, object: None, edge: None, region: None,
             });
         }
@@ -9988,6 +9988,30 @@ mod tests {
         let (at, pixel) = cursor.nearest_on_segment(points).unwrap();
         assert!(frame.screen(rect, at).unwrap().distance(pixel) < 0.001);
         assert!(at.distance(points[0].midpoint(points[1])) > 0.01);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn terrain_lift_reads_one_vertical_plane_across_the_perspective_view() {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 500.));
+        let mut camera = Camera::default();
+        let geometry = Geometry::new(RenderScene::default());
+        let pick = |frame: Frame, point: Vec3| {
+            let pointer = frame.screen(rect, point).unwrap();
+            geometry.construction(CursorProjection { frame, rect, pointer }, ViewportTool::TerrainLift([0.; 3]))
+                .map(|hit| hit.point.position)
+        };
+        let frame = camera.frame(rect, Bounds::default());
+        assert!(frame.perspective);
+        for side in [-2., 0., 2.] {
+            let hit = pick(frame, frame.right * side + Vec3::Z * 0.75).unwrap();
+            assert!((Vec3::from(hit) - Vec3::Z * 0.75).length() < 1e-5, "{hit:?}");
+        }
+        for face in [CubeFace::Top, CubeFace::Bottom] {
+            camera.look_at(face);
+            let frame = camera.frame(rect, Bounds::default());
+            assert!(pick(frame, Vec3::X).is_none());
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

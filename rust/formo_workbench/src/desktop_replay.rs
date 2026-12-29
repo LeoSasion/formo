@@ -168,6 +168,10 @@ impl Suites {
                     | "annotation-values"
                     | "leader-ime"
                     | "solid-text"
+                    | "terrain-brush"
+                    | "site-trace"
+                    | "terrain-contour"
+                    | "terrain-build"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -3750,7 +3754,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 11810 {
+        while n == 0 && self.clipboard_phase < 12177 {
             let (name, end) = match self.clipboard_phase {
                 0..=1129 => ("clipboard", 1130),
                 1130..=1162 => ("scenes", 1163),
@@ -3945,7 +3949,11 @@ impl Replay {
                 11615..=11680 => ("brick-scale", 11681),
                 11681..=11696 => ("pointer-return", 11697),
                 11697..=11757 => ("leader-ime", 11758),
-                _ => ("solid-text", 11810),
+                11758..=11809 => ("solid-text", 11810),
+                11810..=11896 => ("terrain-brush", 11897),
+                11897..=11958 => ("site-trace", 11959),
+                11959..=12062 => ("terrain-contour", 12063),
+                _ => ("terrain-build", 12177),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4080,6 +4088,14 @@ impl Replay {
                 | "brick-perforated" | "brick-precast" => {
                     let steps = if name == "brick-honeycomb" { 71 } else { 79 };
                     self.brick_detail_cycle(ctx, raw, name, self.clipboard_phase - (end - steps))?
+                }
+                "terrain-build" => self.terrain_build_cycle(ctx, raw, self.clipboard_phase - 12063)?,
+                "terrain-contour" => self.terrain_contour_cycle(ctx, raw, self.clipboard_phase - 11959)?,
+                "site-trace" => self.site_trace_cycle(ctx, raw, self.clipboard_phase - 11897)?,
+                "terrain-brush" => {
+                    if !self.terrain_cycle(ctx, raw, self.clipboard_phase - 11810)? {
+                        return Ok(false);
+                    }
                 }
                 "solid-text" => {
                     if !self.solid_text_cycle(ctx, raw, self.clipboard_phase - 11758)? {
@@ -4407,6 +4423,10 @@ impl Replay {
                     | "annotation-values"
                     | "leader-ime"
                     | "solid-text"
+                    | "terrain-brush"
+                    | "site-trace"
+                    | "terrain-contour"
+                    | "terrain-build"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"

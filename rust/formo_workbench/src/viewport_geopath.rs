@@ -1,6 +1,12 @@
 //! Site tracing uses the base-map plane. Mesh hits only supply an elevation.
 use super::*;
 
+pub(crate) struct PathPointer {
+    pub(crate) pixel: Pos2,
+    pub(crate) drag_from: Option<Pos2>,
+    pub(crate) dropped: bool,
+}
+
 impl Viewport {
     pub(crate) fn path_pixel(&self, point: Vec3) -> Option<Pos2> {
         self.camera
@@ -8,12 +14,12 @@ impl Viewport {
             .screen(self.last_rect, point)
     }
 
-    pub(crate) fn path_ground(&self, at: Pos2) -> Option<Vec3> {
+    pub(crate) fn path_point(&self, at: Pos2, z: f32) -> Option<Vec3> {
         if !self.last_rect.contains(at) {
             return None;
         }
         let frame = self.camera.frame(self.last_rect, self.geometry.bounds);
-        frame.ray(self.last_rect, at).ground().map(Vec3::from)
+        frame.ray(self.last_rect, at).plane(Vec3::Z * z, Vec3::Z).map(|p| p.with_z(z))
     }
 
     pub(crate) fn path_elevation(

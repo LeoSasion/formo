@@ -6,6 +6,56 @@
 
 下表中的路径相对 `rust/formo_workbench/src`。输入指无窗口 egui 事件。离屏指独立 GPU 像素验证。窗口回放在 Windows 原生窗口注入 egui 事件。普通窗口键鼠、窗口回放、离屏和无窗口结果分别记录。均为本地开发版。
 
+## M292–294 · 建面后修订格距和外缘
+
+试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M294-20261226-114436/formo_workbench.exe`。同目录 terrain-source.fm 可全选后在地形菜单分别建面。terrain-rim.fm、terrain-cells.fm 和 terrain-mixed.fm 是窗口回放保存的结果。
+
+- M292。对照 400d6bda^ 的 tools/terrain.py 中 _BuildTool.on_value 与 core/terrain_build.py 的 peel_long_rim。此前菜单仅支持首次生成。现在使用原始选择、修订和原生单步历史，不再用先撤销再重建的方式。独立组与子网格 ID 保持，数值修改发出一次更新，全部改值随建面一次撤销。原始散线与辅助点不修改。负值、过密、会剥空外缘、保存精度超限、过期或错误范围均拒绝。FM 重开后不会沿用旧手势。
+- 保留原生差异。初始等高线格距仍取网格工具设置。输入 0 时按较长跨度的 1/50 取自动格距，下限 0.1 m，旧 Qt 使用 1/100。测点输入 0 表示完整外缘。旧 points 未扩展参数，原始 size 等未支持字段仍拒绝。新增工作台专用 points_with_rim。只沿新暴露的超长 XY 边收紧，保留内部对角线，仍需单一、连续、无洞的向上三角网。
+- M293。测试先复现一条散线与一个辅助点生成地形后选区消失。只在新建和即刻修订独立地形时保留输入选区。M294。普通窗口输入 0 后原显示为 0 m。先用 check_status_value 复现，再改为自动或不限。结束输入清除读数。
+- 普通 Windows 窗口。os-input-20261226-114056 在独立副本用 F3、Ctrl+A 和地形菜单创建测点地形，输入 1m 保存，再输入 0，撤销后从等高线建面，输入 .25、Esc、保存。上一版与当前版分别为 2 面、104 面，统一随机 ID 后与 113636 回放的两个 scene 一致。114440 在 M294 验证自动、不限及一步撤销恢复已保存状态，文件哈希未变。普通窗口未单测混合选区。均为 DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，114440 第二次启动尝试恢复。
+- 增量 E2E。qa-20261226-113636 通过最初 72 步，113731 通过 14 套，涉及两种建面、等高线操作、笔刷、地理路径、辅助点、绘制和变换数值、焊接粘贴、保存历史、连续房间。对照 113636、M291、M290 和 M273，跳过通用 replay.fm，统一随机 ID 后 18 份 FM 一致。114350 的 terrain-build 扩至 114 步并通过，含实际拾取一条边和 Ctrl 加选辅助点、状态栏零值、重做和重开。均为同一 DX12 独显。
+- 无窗口。工作台 1214 项通过、52 默认忽略。内核库及 terrain_tools、site_survey、redraw、members 共 104 项通过，formo_api 6 项通过。WebAssembly 库检查通过，保留 set_scene 未使用警告。CLI 对独立目录 32 份 FM 只读查询成功，文件哈希不变。
+- M294 的完整内核测试 789 项通过，7 默认忽略。全量窗口回放 qa-20261226-114537 已启动，检查点创建时未结束。
+- 本地检查点 `checkpoint/formo-M294-20261226-114436`。下一项核对 D16 的 B 工具、点按 Alt、持续取样和视口光标。先检查分支、工作区和期间变更，按受影响场景选测，大类完成做全量。保留 D13 旧字组、D11aa 出图比例等未决项。
+
+## M289–291 · 连续设高、平台拾取和单边投影
+
+试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M291-20261225-020607/formo_workbench.exe`。同目录 terrain-pad.fm、terrain-drape.fm、terrain-stamp.fm、terrain-repeat.fm 对应普通窗口的初始、投影、建平台和重开后再次设高。terrain-contour.fm 为独立回放样本。
+
+- M289。对照 400d6bda^ 的 TerrainHeightTool。设高后原来退回选择，且鼠标预览只显示拾取点和高差线。先复现两个失败用例。现按原始边在 PickSource 上取相连范围，按剖切裁剪预览，排除同一对象的孤立支线。提交或取消点选都丢弃旧目标，保留设高工具。空闲时 Esc 退出。两次操作分开撤销。
+- M290。误点立体块、斜面或重复点同一轮廓曾让流程提前进入下一步。现在按世界坐标的原面角点、边数与可编辑性预检，保留坡宽和当前步骤。平台仍用绝对高程，内核照常复查。
+- 普通窗口 os-input-20261225-014824。用 CLI 在 terrain-first.fm 副本加独立轮廓、三段折线与辅助点。M288 窗口将三段由 0.9 m 设为 1 m，F3 地形菜单投影第一段。FM 增加 7 个顶点，仅在该段的平面范围。按 0.3 m 坡宽建平台，撤销、重做、保存，核对四角为 0.7 m。M290 的 020131 重开副本，连续设高到 2 m 和 1 m，退出并保存。地形、原始轮廓、线段和辅助点平面坐标不变。
+- M291。普通窗口发现顶视图无竖向读数时预览漏画相连线，取消平台后还提示点选地形。新增 height_plan_retains 与 stamp_cancel_clears，修复前分别读到 0 条预览线和遗留提示。现先绘制原高程轮廓，再判断能否测高。无效拾取用当前工具的中英文提示，取消即清除。文档错误仍由工作台处理。
+- 普通窗口 os-input-20261225-020632。重开 terrain-repeat.fm 副本，选中间一段，确认顶视图三段均高亮，含转角。第一次 Esc 回到等待设高，第二次退出。重复点轮廓后面板和状态栏都提示改点地形，Esc 后恢复选择提示。撤销不可用，文件哈希未变。三次普通窗口均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。误点立体块、斜面与正面鼠标改变高度仅由无窗口测试验证。
+- 增量窗口回放。新增 104 步 terrain-contour，只用配方准备轮廓、折线和辅助点。通过菜单、键鼠验证连续设高、Esc、建网格、单边投影、平台、历史、两次重开和续改。qa-20261225-015607 与 015646 在重开比较时失败，定位为测试快照未捕获当前视图。015646 重开后的 views 与磁盘一致。改用与实际保存一致的 capture_native_view 后完整场景比较通过。015738 单套通过，015935 共 12 套（terrain-contour、terrain-brush、site-trace、pointer-return、focus-return、pane-fit、guide-array、weld-paste、copy-values、scale-values、save-history、room）通过，含连续建筑。M291 反馈修复后 020546 选跑 7 套（terrain-contour、terrain-brush、site-trace、pointer-return、pane-fit、section-motion、save-history）通过。两次分别 15 和 9 份 FM 归一随机 ID 后一致，排除 replay.fm。沿用 M288 基线，新增 terrain-contour 对照 015738。均为上述 NVIDIA 独显，015607、015646、015738、020546 的 DX12 分别在第 4、3、2、13 次尝试后恢复，原因未定位。
+- 最终工作台 1212 项通过、52 默认忽略。M290 内核 terrain_tools 和 site_survey 共 11 项通过。独立调试构建和 WASM 检查通过，保留 set_scene 既有警告。CLI 只读核对 28 份 FM，哈希未变。未做全量 E2E、发行或干净系统验收。
+- 接续。先核对工作区与本地检查点 `checkpoint/formo-M291-20261225-020607` 的差异及期间新要求，再查 D14 等高线建面、测点建面与选区输入。保留 D15、旧 Qt 字组等未决项。单客户端，日常增量，功能大类完成后全量。
+
+## M287–288 · 测量文件、项目原点与路径节点
+
+试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M288-20261225-013833/formo_workbench.exe`。同目录含空白 survey-start.fm、四点 survey.csv、普通窗口保存的 survey-route.fm 和回放保存的 site-trace.fm。基于 aa8d41f8 工作区，沿用 formo_core 原有测量命令、历史与 FM 格式。
+
+- M287。先复现同帧松手后移开导致落点改变、快速拖放丢失和中断后遗留节点抓取。视口把有效按下和松手位置传给路径工具，失焦、捕获中断或 Esc 取消抓取。新路径在本地 Z=0 绘制，长度框显示当前段长度。移动已有节点时按原高程求交，修复透视下预览与提交不同。native_survey_trace_* 覆盖 0.5 m 高节点、连续点击、历史和重开。
+- M288。原来切换到 WGS 84 后直接应用会要求迁移原点。另一个用例只改 UTM 测点高程，东、北坐标却偏移约 0.46 和 0.32 mm。原生输入框保留可回读精度，只有实际修改坐标、分区或半球才放弃原值。无有效转换时不填零。核实只改高程 1 m 后本地坐标为 [0,0,1]，未改值应用后修订号不变。
+- 普通 Windows 窗口 os-input-20261225-013844。系统文件选择框读入 18S 四点 CSV，撤销、重做、保存。项目位置从 UTM 切到 WGS 84 直接应用仍显示已保存。Y 画三点，回车，拖动中点后保存。014521 重开独立副本，再用两次单击移动中点，撤销、重做并保存。对比两份 FM，仅该点 X、Y 改变。路径 ID、高程、原点 [500001.123456, 8600000.654321, 1250.125]、四个测点和地形均未变。
+- 增量窗口回放 qa-20261225-013309 的 site-trace 62 步，覆盖 2 m 键入、同帧拖放、取消、历史、两次重开及继续闭合另一条路径。014305 共 11 套（site-trace、terrain-brush、pointer-return、focus-return、pane-fit、copy-values、motion-values、scale-values、rotation、save-history、room）通过，含连续建筑。排除复用的 replay.fm，归一随机 ID 后 18 份 FM 一致。基线为 qa-20261224-163025，pointer-return 对照 focus-return，地形对照 010746 和 012612，路径对照 013309。上述普通窗口和回放均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。013309 与 014521 分别在第 12 和第 5 次尝试恢复 DX12，原因未定位。
+- 工作台 1207 项通过、52 默认忽略，内核 site_survey 5 项和 terrain_tools 6 项通过。独立调试构建、WASM 检查通过，保留既有 set_scene 警告。CLI 只读查询 23 份 FM，哈希未变。未做全量 E2E、干净系统或发行验收。普通窗口未测非零高程透视拖动、只改高程与无效转换。
+- 检查点 `checkpoint/formo-M288-20261225-013833`，验证根目录下 `checkpoint-M288-20261225-013833/` 保留原始文件与哈希。接续先核对分支、暂存区、工作区、未跟踪文件及期间新要求。继续 D14 平台、投影和设高普通窗口，保留旧 Qt 字组兼容性等前批未决项。单客户端，日常增量，大类完成再全量。
+
+## M283–286 · 地形拾取、高差与纵断面
+
+试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M286-20261225-012502/formo_workbench.exe`。terrain-first.fm 为 600 mm 的山峰，terrain-brush.fm 为再降 100 mm 的结果。terrain-profile.fm 是普通窗口抬高山坡后跨山取点保存的样本。沿用 aa8d41f8 工作区与 formo_core 原有地形事务，未改发行范围。
+
+- M283。选择一条等高线后在同帧移到另一条，旧版给第二条线设高。网格对角点也会随松手后的移动改变。移到视图方块会丢失网格首点。三个用例修复前均失败。viewport.rs 在判定方块和建模工具前统一取有效主键松手位置，保留失焦与拖动分支。覆盖起伏中心、松手后离窗、投影、平台轮廓、设高及相邻线隔离。
+- M284。沿 tools/terrain.py 的 _vertical_plane 复用视口射线与平面求交。透视横移原来把 750 mm 读成约 787 mm，修复后同一竖直面三处读数一致。正俯视或仰视不提交推测高度，保留选点，提示环绕或键入。原生沿用起伏相对高差、设高和平台绝对高程，区别于旧 Qt 平台的轮廓相对升高。数值框与预览按文档单位显示带符号的长宽或高度。预览和取消不写历史。
+- M284 普通窗口 os-input-20261225-011422。F3 搜索地形，正面设置 1 m 半径，两次单击抬高，撤销重做、保存。35 个点中 11 个改变，峰顶由 0.600 m 到约 0.796 m。顶视图第二击未写入，Esc 取消。沿两边的中点绘制 3 m 剖面并保存，文件对照确认原地形 UID 不变、增加剖面未改网格。
+- M285。实测顶视图选好中心后笔刷会消失，补测 64 段圆周和空高差后修复。os-input-20261225-011852 重开，普通窗口确认中心点与一米圆圈，Esc 后通过系统另存为导出 track285.csv。两次普通窗口均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。普通窗口尚未逐项实测设高、平台和投影。
+- M286。3 m 剖面在 0、1、2、3 m 的导出高程分别为 0、0.410、0.385、0 m。1.5 m 处峰顶未采样。georef/profile.py 和[现行约定](formo-api.md#测量文件定位和纵断面)相同，间距取 1 m 和总长的 1/256 中较大者。保留 CSV 采样规则。图表标记所有有效站点，含两处空值之间的孤立站点。悬停读数与 CSV 同为三位小数。terrain_profile_marks_isolated_samples_without_bridging_gaps 修复前无标记，修复后检查三个点和唯一连续段。
+- 增量窗口回放。qa-20261225-010746 独显 67 步 terrain-brush。011154 独显 70 步及相关场景共 16 套（terrain-brush、solid-text、pointer-return、pane-fit、section-motion、box-motion、box-switch、dimension-pull、annotation-values、weld-paste、guide-array、scale-values、copy-values、rotation、room、save-history）通过，含连续建筑和相邻墙洞口。22 份 FM 归一临时 ID 后与基线一致，地形对照 010746、文字对照 004414、pointer-return 对照 12 月 24 日全量的 focus-return。011816 笔刷反馈单套复测，1 份一致。M286 扩为 87 步，加入正常剖面入口、两端拾取、末击后移开、重开和对照 CSV。012328 软件回放初次断言错误，重开后半径恢复默认 3 m，原网格证实端点已降低 50 mm。改为核对四个站点。012504 软件及 012612 独显通过，2 份 FM 一致。软件为 DX12 Microsoft Basic Render Driver，独显均为上述 NVIDIA。
+- 普通窗口 os-input-20261225-012627 独显。重开 terrain-profile.fm 副本看到四个采样点、长度、有效点数与一米处联动标记，源文件与副本哈希一致。截图未捕获三位小数悬浮文字。工作台 1202 通过、52 默认忽略。内核 terrain_tools 6 项和 site_survey 5 项通过。独立构建与 WASM 检查通过，保留 set_scene 既有警告。CLI 只读检查 20 份 FM，哈希未变。未做全量 E2E 或干净系统验收。
+- 接续。核对工作区与单客户端状态，继续 D15 的测量文件导入、项目定位、路径绘制与节点移动。D14 平台、投影、设高普通窗口及旧 Qt 字组兼容性单列。保留前批未验证项，日常增量，功能大类结束再全量。
+
 ## M281–282 · 立体文字贴面与组内入口
 
 试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M282-20261225-005316/formo_workbench.exe`。同目录 solid-text-first.fm 为右墙单字 I，solid-text.fm 为整行改成 O8墙 后的结果，solid-text-wall.fm 为另加一行 FORMO · 方墨 的普通窗口样本。见 D13、D13a、D13b 和[操作说明](rust-standalone.md)。开发版基于 aa8d41f8 与本地变更，Alpha 范围不变。
@@ -295,9 +345,17 @@
 |D13|立体文字预览、贴面放置和再编辑|core/text3d.py、scripts/workbench_solid_text.py、tests/test_text3d_letters.py 和 solid_text.rs|“绘制”菜单与右键沿用原编辑器，原生后台读取字体，工作台和内核共用轮廓预览与提交。native_lettering、lettering 和连续建筑覆盖中英文、带孔和多笔画、平面与挤出、贴墙、逐字封组、改字确认、尺寸和材质保护、历史与 FM 8 重开。M281–282 普通窗口贴面、改字预览和取消已验，提交替换见回放。旧 Qt 格式 1 样本拒绝，复杂混排待验。详见[操作说明](rust-standalone.md)|
 |D13a|在面上松手后立即移动或离开窗口|预览与提交共用原落点和支承，保留 V1a 事件顺序|M281 修复按帧末位置重新拾取。viewport.rs、viewport_rotation.rs 和 solid_text.rs。native_lettering_uses_release 与 solid-text 通过|
 |D13b|双击进字组，右键单字，选退出组并编辑立体文字|Qt test_edit_3d_text_reaches_the_container_from_a_letter_inside。仅外层确认替换，单字已改则禁止|M282 已恢复。actions.rs、app.rs、solid_text.rs。原范围、选区和版本校验通过才打开。普通窗口预览取消、52 步回放确认和文字保护测试见顶部|
-|D14|地形网格、起伏、创建平台、投影边线、等高线建面、测量点建面和设置高程|tools/terrain.py、scripts/workbench_terrain.py、terrain_sculpt.rs、viewport_terrain.rs 和 tests/test_workbench_terrain.py|“地形”面板已接入内核。native_terrain、terrain_tools 与连续建筑验证两点击、格距与高差、取消、起伏、投影、平台、辅助点与相连散线高程、两种建面、显示线、层锁、材质、尺寸、历史与 FM 9 重开。对照 SketchUp 的[起伏](https://help.sketchup.com/en/sketchup/sculpting-and-fine-tuning-terrain)和[平台及投影](https://help.sketchup.com/en/sketchup/placing-models-and-objects-your-terrain)。当前平台只接受独立水平面，投影限完全落在地形内，等高线建面沿用网格格距。详细[限制](rust-standalone.md)。普通窗口手感待验，逐点预览见 D14b|
+|D14|地形网格、起伏、创建平台、投影边线、等高线建面、测量点建面和设置高程|tools/terrain.py、scripts/workbench_terrain.py、terrain_sculpt.rs、viewport_terrain.rs 和 tests/test_workbench_terrain.py|“地形”面板已接入内核。native_terrain、terrain_tools 与连续建筑验证两点击、格距与高差、取消、起伏、投影、平台、辅助点与相连散线高程、两种建面、显示线、层锁、材质、尺寸、历史与 FM 9 重开。对照 SketchUp 的[起伏](https://help.sketchup.com/en/sketchup/sculpting-and-fine-tuning-terrain)和[平台及投影](https://help.sketchup.com/en/sketchup/placing-models-and-objects-your-terrain)。当前平台只接受独立水平面，投影限完全落在地形内，等高线建面沿用网格格距。详细[限制](rust-standalone.md)。网格与起伏见 D14a–c，平台、单边投影和连续设高见 D14d–e|
+|D14a|点击地面或等高线后立刻移到别处或方块|V1a 松手位置和对象须一致|M283 viewport.rs 统一主键松手。native_terrain_grid_and_brush、native_terrain_height_keeps、native_terrain_click_then 和 terrain-brush 窗口回放通过。投影和平台轮廓补测同帧移开|
 |D14b|起伏点地面后上下移动，Esc 或点第二次|core/terrain_mesh.py 的 deform_preview 绘制每条受影响的边。原生此前只绘制两个圆和高差线|viewport_terrain.rs 用地形子网格的 PickSource，还原顶点高差并按剖切平面裁剪。预览和提交复用 terrain.rs 的余弦权重与存储检查。native_terrain_grid、grid_brush_history、downward_brush、continuous_room 覆盖半径中点、取消、正负方向、逐边对比、剖切、历史与重开。限可编辑地形组，最多 8192 条原始边|
-|D15|测量文件导入、地理定位、地形纵断面及地理路径|scripts/workbench_terrain.py、scripts/workbench_site.py、georef/profile.py、tools/geopath.py|地形面板、site.rs、site_trace.rs、terrain.rs 已接入 formo_core。native_survey、site_survey 与 continuous_room 覆盖模拟文件选择、原测点、局部与 UTM 高程、离线转换、两点击剖面、CSV 内容、Y 绘制与移动节点、E 确认与取消、历史、引用保护和 FM 10 重开。仅测试内存模型，系统文件框和实窗待验。地名搜索与地图抓取不在离线范围。见[操作](rust-standalone.md#导入测量点定位与绘制纵断面)|
+|D14c|俯视点笔刷中心，第二击，环绕或输入高差|旧 Qt _vertical_plane 和原生绝对高程约定|M284–285 terrain_sculpt.rs、viewport_terrain.rs。等待确认仍有中心点、半径，俯仰视不误提交，输入框显示实时数值。透视横移、顶视、取消、普通窗口起伏与 FM 重开通过|
+|D14d|设高点选散线，移动预览，输入高程后接着改辅助点。选线后 Esc，再按 Esc|400d6bda^ 的 tools/terrain.py 中 TerrainHeightTool.rubber_band_lines 和 on_value|M289。terrain_sculpt.rs、viewport_terrain.rs 和 app.rs 复用 PickSource.all_connected，保留原边顺序与剖切。完成或放弃点选后清空目标，保留工具。native_terrain_height_previews、native_terrain_height_repeats 和 terrain-contour 检查分离支线、撤销重做、重开及继续设高|
+|D14e|单选一条散线投影，点平台轮廓、输入坡宽、点地面。试点立体块、斜面和已选轮廓|Qt TerrainStampTool.on_click 分开判定轮廓与地形。原生 batch/terrain.rs 要求独立水平单面|M290。先前误选后仍进入高程步骤。现在按原面角点、边数和可编辑范围预检，误点保留当前步骤，提交由内核复查。native_terrain_stamp_retries、terrain-contour 和下述普通窗口记录。保留绝对高程和投影须完全在地形内的限制|
+|D14f|选散线或混合边和辅助点建面，输入长度、0、再次改值、Esc、撤销重做、重开|旧 _BuildTool.on_value、peel_long_rim 与原生修订约束|M292–294。terrain_sculpt.rs、document/redraw.rs、model/terrain.rs。直接修订格距与外缘长度，保留源选区。内核和窗口证据见上，普通窗口混合点选待验。|
+|D15|测量文件导入、地理定位、地形纵断面及地理路径|scripts/workbench_terrain.py、scripts/workbench_site.py、georef/profile.py、tools/geopath.py|地形面板、site.rs、site_trace.rs、terrain.rs 已接入 formo_core。native_survey、site_survey 与 continuous_room 覆盖模拟文件选择、原测点、局部与 UTM 高程、离线转换、两点击剖面、CSV 内容、Y 绘制与移动节点、E 确认与取消、历史、引用保护和 FM 10 重开。绘制和导出剖面见 D15a。普通窗口导入、定位和路径编辑见 D15b–c。地名搜索与地图抓取不在离线范围。见[操作](rust-standalone.md#导入测量点定位与绘制纵断面)|
+|D15a|跨山取两点，保存重开，导出 CSV|georef/profile.py 和 formo_core 的 survey.rs 按站点采样|M286 terrain.rs 显示有效点与采样提示，孤立点可见，不跨空值连线。普通窗口 3 m 剖面和另存为，terrain-brush 比较重开前后路线 ID 和 CSV。站点之间可能漏峰|
+|D15b|Y 点取后立刻移开，输入长度，回车或点首点。快速拖动已有节点或失焦后重新点取|tools/geopath.py 与 survey.rs 的 move_node 仅修改平面位置|M287 viewport.rs、site_trace.rs、viewport_geopath.rs。使用松手坐标与节点原高程，长度跟随指针。native_survey_trace、site-trace 和普通窗口验证。透视非零高程与同帧拖动见无窗口测试|
+|D15c|导入 UTM 测点，切换 WGS 84 后直接应用。添加测点时只改高程|scripts/workbench_site.py 和原生 site_location 的原点保护|M288 site.rs 保留未修改的坐标来源，转换不可用时留空。native_survey_switching_location、native_survey_missing_conversion 和普通窗口 18S 导入。只改高程的精度由无窗口测试核验|
 |D16|B 逐面贴图、Alt 取样、定位纹理和 UV|tools/paint.py、tools/texture_position.py、tests/test_workbench_texture_axes.py|已恢复材质库图片、局部选面正面涂装、B 按面侧涂装、Alt 取样及 FM 11。对照 [SketchUp 涂装](https://help.sketchup.com/en/sketchup/applying-materials)。native_texture、material_images 和 continuous_room 验证原生贴图正反面、邻面、定宽高、M 复制、2x 阵列、封组、确认删除、历史与重开。DX12 离屏检查前后侧及图片替换。定位、边线和默认材质见 D16b、D16c|
 |D16b|右键面 → 纹理 → 定位，拖图钉、取消、确认与重开|tools/texture_position.py、texture_position.rs、viewport_texture_position.rs 和 [SketchUp 纹理定位](https://help.sketchup.com/en/sketchup/positioning-textures)|已接入原生右键。native_texture_position.rs 绑定会话、修订、面、侧别和编辑路径。红钉移动，绿钉转动缩放，蓝钉错切，黄钉同 Qt 仅显示。native_texture_context、native_texture_position_from_second_instance、native_texture_copy_array、material_images 和 continuous_room 覆盖正反面、预览、分级 Esc、Enter、恢复平铺、实例同步、复制阵列、封组、确认删除和 FM 12 重开。DX12 验证提交后条纹平移。继承涂装、外部 UV 和改变支撑面的编辑仍受保护|
 |D16c|B → 默认材质或仅边线，Alt 取样后点选|tools/paint.py 的 _edge_under、_on_edge_click 和 current_is_default|已修取到默认材质后无法清除涂装。新材质栏用“仅边线”代替旧版按材质显示边的拾取开关。viewport.rs 复用可见边拾取，角点歧义时不写入。brush_edges_only、brush_default_sample 和 brush_default_keeps 验证跨网格预选、还原一侧、封闭组件实例隔离和历史重开|

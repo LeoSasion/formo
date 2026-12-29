@@ -7601,6 +7601,566 @@ impl Replay {
         Ok(())
     }
 
+    fn stored_groups(&self) -> Result<serde_json::Value, String> {
+        let bytes = self.app.native.as_ref().unwrap().save(
+            self.app.session.as_deref().unwrap(),
+            self.app.modeling.revision().unwrap(),
+            None,
+        )?;
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        Ok(file["scene"]["groups"].take())
+    }
+
+    pub(super) fn site_trace_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "site-trace.fm";
+        let path = self.path.with_file_name(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let routes = || -> Result<serde_json::Value, String> {
+            let bytes = self.app.native.as_ref().unwrap().save(
+                self.app.session.as_deref().unwrap(),
+                self.app.modeling.revision().unwrap(),
+                None,
+            )?;
+            let mut fm: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            Ok(fm["scene"]["site"]["routes"].take())
+        };
+        let saved = egui::Id::new("qa-site-route");
+        let recall = || ctx.data(|d| d.get_temp::<serde_json::Value>(saved)).ok_or("missing path");
+        let a = [0.; 3];
+        let b = [2., 0., 0.];
+        let c = [2., 1., 0.];
+        let moved = [1., -1., 0.];
+        let near = |p: &serde_json::Value, expected: [f32; 3]| {
+            expected.into_iter().enumerate().all(|(i, v)|
+                p[i].as_f64().is_some_and(|x| (x - f64::from(v)).abs() < 1e-5))
+        };
+        match n {
+            0 | 35 | 59 => {
+                if n == 0 {
+                    fs::File::create_new(&path)
+                        .and_then(|mut f| f.write_all(&Document::default().export_fm()))
+                        .map_err(|e| e.to_string())?;
+                }
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: file.into(),
+                    bytes: fs::read(&path).map_err(|e| e.to_string())?,
+                    path: Some(path),
+                });
+            }
+            1 | 36 => self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top)),
+            2 | 37 => {
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 | 38 => key(raw, Key::Y, Modifiers::NONE),
+            4..=6 => {
+                check(self.app.tracing_path(), "Y activates path tracing")?;
+                self.pointer(raw, a, button(n - 4))?;
+                if n == 6 { self.pointer(raw, moved, None)?; }
+            }
+            7 => self.pointer(raw, b, None)?,
+            8 => raw.events.push(Event::Text("2m".into())),
+            9 | 13 => key(raw, Key::Enter, Modifiers::NONE),
+            10..=12 => {
+                self.pointer(raw, c, button(n - 10))?;
+                if n == 12 { raw.events.push(Event::PointerGone); }
+            }
+            14 => {
+                let paths = routes()?;
+                let points = &paths[0]["points"];
+                check(paths[0]["closed"] == false && near(&points[0], a)
+                    && near(&points[1], b) && near(&points[2], c), &format!("open path {paths}"))?;
+                ctx.data_mut(|d| d.insert_temp(saved, paths));
+            }
+            15..=16 | 21..=22 => self.pointer(raw, b, button(n - if n < 20 { 15 } else { 21 }))?,
+            17 | 23 => self.pointer(raw, moved, None)?,
+            18 => key(raw, Key::Escape, Modifiers::NONE),
+            19 | 24 => {
+                if n == 24 { raw.events.push(Event::PointerGone); }
+                self.pointer(raw, moved, Some(false))?;
+            }
+            20 | 25 => check(routes()? == recall()?, "cancel path drag without history")?,
+            26 => {
+                self.pointer(raw, b, Some(true))?;
+                self.pointer(raw, moved, Some(false))?;
+                self.pointer(raw, a, None)?;
+            }
+            27 | 30 => {
+                let paths = routes()?;
+                let mut expected = recall()?;
+                let node = &paths[0]["points"][1];
+                check(near(node, moved), &format!("drop at release {node}"))?;
+                expected[0]["points"][1] = node.clone();
+                check(paths == expected, "only the original node moved")?;
+                if n == 30 {
+                    ctx.data_mut(|d| d.insert_temp(saved, paths));
+                    key(raw, Key::S, ctrl);
+                } else {
+                    key(raw, Key::Escape, Modifiers::NONE);
+                }
+            }
+            28 => key(raw, Key::Z, ctrl),
+            29 => {
+                check(routes()? == recall()?, "undo one node drag")?;
+                key(raw, Key::Y, ctrl);
+            }
+            33 | 57 | 61 => {
+                check(!self.app.dirty, "saved trace before close")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            39 => check(routes()? == recall()?, "reopen the edited path")?,
+            40..=42 | 49..=51 => self.pointer(raw, [-1., 0., 0.], button(n - if n < 43 { 40 } else { 49 }))?,
+            43..=45 => self.pointer(raw, [-2., 0., 0.], button(n - 43))?,
+            46..=48 => self.pointer(raw, [-1., 1., 0.], button(n - 46))?,
+            52 => {
+                let paths = routes()?;
+                check(paths[0] == recall()?[0] && paths[1]["closed"] == true
+                    && paths[1]["points"].as_array().is_some_and(|p| p.len() == 3),
+                    "close the next route at its first point")?;
+                ctx.data_mut(|d| d.insert_temp(saved, paths));
+                key(raw, Key::Escape, Modifiers::NONE);
+            }
+            53 => key(raw, Key::S, ctrl),
+            60 => check(routes()? == recall()?, "preserve both routes")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn terrain_build_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let contours = (36..72).contains(&n);
+        let mixed = n >= 72;
+        // The third run picks one edge and one guide instead of selecting everything.
+        if (76..82).contains(&n) {
+            let add = n >= 79;
+            let point = if add { [0.5, 0.5, 1.] } else { [0.5, 0., 0.] };
+            self.pointer(raw, point, [None, Some(true), Some(false)][usize::from((n - 76) % 3)])?;
+            if add {
+                raw.modifiers = Modifiers::CTRL | Modifiers::COMMAND;
+                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    *modifiers = raw.modifiers;
+                }
+            }
+            return Ok(());
+        }
+        let n = if n >= 82 { n - 78 } else { n % 36 };
+        let file = if mixed { "terrain-mixed.fm" } else if contours { "terrain-cells.fm" } else { "terrain-rim.fm" };
+        let path = self.path.with_file_name(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let scene = || -> Result<serde_json::Value, String> {
+            let bytes = self.app.native.as_ref().unwrap().save(
+                self.app.session.as_deref().unwrap(),
+                self.app.modeling.revision().unwrap(),
+                Some(&self.app.capture_native_view()),
+            )?;
+            let mut fm: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            Ok(fm["scene"].take())
+        };
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing terrain build snapshot");
+        match n {
+            0 | 32 => {
+                if n == 0 {
+                    fs::File::create_new(&path)
+                        .and_then(|mut f| f.write_all(&Document::default().export_fm()))
+                        .map_err(|e| e.to_string())?;
+                }
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: file.into(),
+                    bytes: fs::read(&path).map_err(|e| e.to_string())?,
+                    path: Some(path),
+                });
+            }
+            1 if mixed => self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"linework","points":[[0,0,0],[1,0,0],[2,0,0]],"edges":[[0,1],[1,2]]},
+                {"op":"add_guide","point":[0.5,0.5,1]},
+                {"op":"add_guide","point":[1.5,1,2]}
+            ]}))?,
+            1 => self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"linework","points":[[0,0,0],[1,0,0],[0,1,1],[1,1,1],[4,0.5,1]],
+                 "edges":[[0,1],[2,3],[3,4]]}
+            ]}))?,
+            2 => self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Terrain)),
+            3 if mixed => {
+                self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 => {
+                self.app.run(ctx, Action::FitModel);
+                key(raw, Key::A, ctrl);
+            }
+            4 => {
+                let original = scene()?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("source"), original));
+            }
+            5..=7 => click(ctx, raw, n - 5, "qa-terrain-menu")?,
+            9..=11 => click(ctx, raw, n - 9,
+                if contours { "terrain_contours" } else { "terrain_points" })?,
+            12 => {
+                let first = scene()?;
+                check(first["groups"][1]["terrain"].is_object(), "build from selected wire")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("first"), first));
+            }
+            13 | 19 => raw.events.push(Event::Text(if contours { "250mm" } else { "1m" }.into())),
+            14 | 17 | 20 => key(raw, Key::Enter, Modifiers::NONE),
+            15 => {
+                let changed = scene()?;
+                let first = recall("first")?;
+                let mesh = &changed["protos"][2];
+                check(changed["groups"][1]["uid"] == first["groups"][1]["uid"]
+                    && changed["groups"][1]["children"] == first["groups"][1]["children"]
+                    && changed["protos"][0] == first["protos"][0]
+                    && (mixed || *mesh != first["protos"][2])
+                    && (contours || mesh["faces"].as_array().is_some_and(|f| f.len() == if mixed { 1 } else { 2 })),
+                    "rebuild only the terrain mesh, retaining source and identities")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("changed"), changed));
+            }
+            16 => raw.events.push(Event::Text("0".into())),
+            18 => {
+                let reset = scene()?;
+                let shown = ctx.data(|d| d.get_temp::<String>(egui::Id::new("qa-confirmed-value")));
+                let zero = if contours { self.app.t("Automatic", "自动") } else { self.app.t("No limit", "不限") };
+                check(shown.as_deref() == Some(zero), "display the meaning of zero")?;
+                check((mixed || reset != recall("changed")?) && (contours || reset == recall("first")?),
+                    "reset grid or remove the rim limit")?;
+            }
+            21 => {
+                check(scene()? == recall("changed")?, "repeat terrain correction")?;
+                if mixed {
+                    check(self.app.selected_guides.len() == 1
+                        && self.app.part_selection.as_ref().is_some_and(|p| p.edges.len() == 1),
+                        "preserve source edge and guide selection")?;
+                }
+                key(raw, Key::Escape, Modifiers::NONE);
+            }
+            22 => {
+                check(self.app.sculpt_value().is_none(), "finish terrain correction")?;
+                key(raw, Key::Z, ctrl);
+            }
+            23 => {
+                check(scene()? == recall("source")?, "one undo restores source")?;
+                key(raw, Key::Y, ctrl);
+            }
+            24 => {
+                check(scene()? == recall("changed")?, "redo revised terrain")?;
+                key(raw, Key::S, ctrl);
+            }
+            28 | 35 => {
+                check(!self.app.dirty, "save before closing terrain")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            33 => check(scene()? == recall("changed")? && self.app.sculpt_value().is_none(),
+                "reopen terrain without a pending input")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn terrain_contour_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "terrain-contour.fm";
+        let path = self.path.with_file_name(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let scene = || -> Result<serde_json::Value, String> {
+            let bytes = self.app.native.as_ref().unwrap().save(
+                self.app.session.as_deref().unwrap(),
+                self.app.modeling.revision().unwrap(),
+                Some(&self.app.capture_native_view()),
+            )?;
+            let mut fm: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            Ok(fm["scene"].take())
+        };
+        let saved = egui::Id::new("qa-terrain-contour");
+        let recall = || ctx.data(|d| d.get_temp::<serde_json::Value>(saved)).ok_or("missing contour");
+        let on_line = [2., 0.5, 4.];
+        let guide = [3.5, 3.5, 1.];
+        let ground = [0.6, 3.2, 0.];
+        let footprint = [2., 2., 3.];
+        match n {
+            0 | 82 | 101 => {
+                if n == 0 {
+                    fs::File::create_new(&path)
+                        .and_then(|mut f| f.write_all(&Document::default().export_fm()))
+                        .map_err(|e| e.to_string())?;
+                }
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: file.into(),
+                    bytes: fs::read(&path).map_err(|e| e.to_string())?,
+                    path: Some(path),
+                });
+            }
+            // Only the independent footprint, source edges and guide are fixtures.
+            1 => self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"rectangle","origin":[1.25,1.25,3],"size":[1.5,1.5]},
+                {"op":"linework","points":[[0.25,0.5,4],[3.75,0.5,4],[4.5,4.5,4]],"edges":[[0,1],[1,2]]},
+                {"op":"add_guide","point":[3.5,3.5,1]}
+            ]}))?,
+            2 | 83 => {
+                if n == 83 { check(scene()? == recall()?, "reopen stamped terrain")?; }
+                self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Terrain));
+                if n == 2 { key(raw, Key::Num1, ctrl); }
+            }
+            3 => {
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            4..=6 | 26..=28 | 46..=48 | 58..=60 | 85..=87 => {
+                let start = [4, 26, 46, 58, 85].into_iter().rfind(|&k| n >= k).unwrap();
+                click(ctx, raw, n - start, "qa-terrain-menu")?;
+            }
+            8..=10 | 89..=91 => click(ctx, raw, n - if n < 11 { 8 } else { 89 }, "qa-terrain-height")?,
+            11..=13 => {
+                self.pointer(raw, on_line, button(n - 11))?;
+                if n == 13 { self.pointer(raw, guide, None)?; }
+            }
+            14 => raw.events.push(Event::Text("3500mm".into())),
+            15 | 24 | 37 | 69 | 74 | 96 => key(raw, Key::Enter, Modifiers::NONE),
+            16..=18 | 20..=22 => self.pointer(raw, guide, button(n - if n < 19 { 16 } else { 20 }))?,
+            19 => key(raw, Key::Escape, Modifiers::NONE),
+            23 => raw.events.push(Event::Text("2m".into())),
+            25 => {
+                let model = scene()?;
+                let wires = model["protos"][1]["edges"].as_array().ok_or("missing wire")?;
+                check(wires.len() == 2 && wires.iter().all(|e| e["a"][2] == 3.5 && e["b"][2] == 3.5)
+                    && model["guides"][0]["point"][2] == 2.0, "repeat height after Esc")?;
+            }
+            30..=32 => click(ctx, raw, n - 30, "qa-terrain-grid")?,
+            33..=35 => self.pointer(raw, [0.; 3], button(n - 33))?,
+            36 => raw.events.push(Event::Text("4m × 4m".into())),
+            38 => {
+                check(self.stored_groups()?[2]["terrain"].is_object(), "create grid under source")?;
+                key(raw, Key::Space, Modifiers::NONE);
+            }
+            40..=42 => self.pointer(raw, [2., 0.5, 3.5], button(n - 40))?,
+            43 => {
+                let model = scene()?;
+                ctx.data_mut(|d| d.insert_temp(saved, model));
+            }
+            50..=52 => click(ctx, raw, n - 50, "qa-terrain-drape")?,
+            53..=55 | 70..=72 => self.pointer(raw, ground, button(n - if n < 56 { 53 } else { 70 }))?,
+            56 => {
+                let model = scene()?;
+                let original = recall()?;
+                check(model["protos"][1] == original["protos"][1]
+                    && model["protos"][3] != original["protos"][3],
+                    "drape just the selected edge, leaving the outside edge intact")?;
+                ctx.data_mut(|d| d.insert_temp(saved, model));
+            }
+            62..=64 => click(ctx, raw, n - 62, "qa-terrain-stamp")?,
+            65..=67 => self.pointer(raw, footprint, button(n - 65))?,
+            68 => raw.events.push(Event::Text("750mm".into())),
+            73 => raw.events.push(Event::Text("1.5m".into())),
+            75 => {
+                let model = scene()?;
+                check(model["protos"][3]["edges"].as_array().is_some_and(|edges|
+                    edges.iter().any(|e| e["a"][2] == 1.5)), "stamp a 1.5 m platform")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("stamp"), model));
+                key(raw, Key::Z, ctrl);
+            }
+            76 => {
+                check(scene()? == recall()?, "undo only the stamp")?;
+                key(raw, Key::Y, ctrl);
+            }
+            77 | 97 => {
+                let model = scene()?;
+                if n == 97 {
+                    let mut expected = recall()?;
+                    expected["guides"][0]["point"][2] = json!(1.25);
+                    check(model == expected, "after reopen move only the guide")?;
+                } else {
+                    check(ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with("stamp"))).as_ref()
+                        == Some(&model), "redo platform")?;
+                }
+                ctx.data_mut(|d| d.insert_temp(saved, model));
+                key(raw, Key::S, ctrl);
+            }
+            80 | 99 | 103 => {
+                check(!self.app.dirty, "save before closing terrain")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            92..=94 => self.pointer(raw, [3.5, 3.5, 2.], button(n - 92))?,
+            95 => raw.events.push(Event::Text("1250mm".into())),
+            102 => check(scene()? == recall()?, "preserve the terrain, source and guide")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn terrain_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<bool, String> {
+        use crate::viewport::CubeFace;
+        let file = if n < 67 { "terrain-brush.fm" } else { "terrain-route.fm" };
+        let path = self.path.with_file_name(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let flat = egui::Id::new("qa-terrain-flat");
+        let hill = egui::Id::new("qa-terrain-hill");
+        let recall = |id| ctx.data(|d| d.get_temp::<serde_json::Value>(id)).ok_or("missing terrain snapshot");
+        match n {
+            0 | 44 | 67 | 83 => {
+                if n == 67 {
+                    let hill = fs::read(self.path.with_file_name("terrain-brush.fm")).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&path)
+                        .and_then(|mut f| f.write_all(&hill))
+                        .map_err(|e| e.to_string())?;
+                }
+                if n == 0 {
+                    fs::File::create_new(&path)
+                        .and_then(|mut f| f.write_all(&Document::default().export_fm()))
+                        .map_err(|e| e.to_string())?;
+                }
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: file.into(),
+                    bytes: fs::read(&path).map_err(|e| e.to_string())?,
+                    path: Some(path),
+                });
+            }
+            1 | 45 => {
+                if n == 45 {
+                    check(self.stored_groups()? == recall(hill)?, "reopen the raised grid")?;
+                }
+                self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Terrain));
+                self.app.run(ctx, Action::Standard(CubeFace::Top));
+            }
+            2 | 19 | 46 => {
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3..=5 | 20..=22 | 47..=49 => {
+                click(ctx, raw, n - if n < 6 { 3 } else if n < 23 { 20 } else { 47 }, "qa-terrain-menu")?;
+            }
+            7..=9 => click(ctx, raw, n - 7, "qa-terrain-grid")?,
+            24..=26 | 51..=53 => click(ctx, raw, n - if n < 27 { 24 } else { 51 }, "qa-terrain-deform")?,
+            10 => raw.events.push(Event::Text("500mm".into())),
+            11 | 28 | 61 => key(raw, Key::Enter, Modifiers::NONE),
+            12..=14 => self.pointer(raw, [0.; 3], button(n - 12))?,
+            15..=17 => {
+                self.pointer(raw, [3., 2., 0.], button(n - 15))?;
+                if n == 17 {
+                    self.pointer(raw, [2., 1., 0.], None)?;
+                }
+            }
+            18 => {
+                let groups = self.stored_groups()?;
+                check(groups[0]["terrain"].is_object(), "create a terrain group")?;
+                let b = self.app.objects[0].bounds.ok_or("no grid bounds")?;
+                check((b[1][0] - 3.).abs() < 1e-4 && (b[1][1] - 2.).abs() < 1e-4,
+                    &format!("use the released corner: {b:?}"))?;
+                ctx.data_mut(|d| d.insert_temp(flat, groups));
+            }
+            27 => raw.events.push(Event::Text("1m".into())),
+            29..=31 | 54..=56 => {
+                let (start, z) = if n < 32 { (29, 0.) } else { (54, 0.6) };
+                self.pointer(raw, [1.5, 1., z], button(n - start))?;
+                if n == 31 {
+                    self.pointer(raw, [0.5, 1., 0.], None)?;
+                }
+            }
+            32 => self.app.run(ctx, Action::Standard(CubeFace::Front)),
+            33 => self.app.run(ctx, Action::FitModel),
+            34..=36 => {
+                self.pointer(raw, [1.5, 1., 0.6], button(n - 34))?;
+                if n == 36 {
+                    raw.events.push(Event::PointerGone);
+                }
+            }
+            37 | 62 => {
+                let host = self.app.native.as_ref().unwrap();
+                let doc = host.run(crate::native::Job::Refresh(self.app.session.clone().unwrap()))?;
+                let mesh = doc.mesh.ok_or("missing terrain geometry")?;
+                let z = if n == 37 { 0.6 } else { 0.5 };
+                check(mesh.edges.iter().flat_map(|e| e.points).any(|[x,y,h]|
+                    (x-1.5).abs() < 1e-4 && (y-1.).abs() < 1e-4 && (h-z).abs() < 1e-4),
+                    "lift the released point and continue on the same hill")?;
+                let groups = self.stored_groups()?;
+                ctx.data_mut(|d| d.insert_temp(hill, groups));
+                key(raw, if n == 37 { Key::Z } else { Key::S }, ctrl);
+            }
+            38 => {
+                check(self.stored_groups()? == recall(flat)?, "undo just the brush")?;
+                key(raw, Key::Y, ctrl);
+            }
+            39 => {
+                check(self.stored_groups()? == recall(hill)?, "redo the hill")?;
+                key(raw, Key::S, ctrl);
+            }
+            42 | 65 | 81 | 86 => {
+                check(!self.app.dirty, "save before closing terrain")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            57..=59 => self.pointer(raw, [1., 1., 0.3], button(n - 57))?,
+            60 => {
+                check(!self.app.dirty && self.stored_groups()? == recall(hill)?,
+                    "a top-view click cannot resolve the rise")?;
+                raw.events.push(Event::Text("-100mm".into()));
+            }
+            68 => check(self.stored_groups()? == recall(hill)?, "reopen the second brush edit")?,
+            69 => self.app.run(ctx, Action::Standard(CubeFace::Top)),
+            70 => {
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            71 => self.app.run(ctx, Action::TerrainProfile),
+            72..=74 => self.pointer(raw, [0., 1., 0.], button(n - 72))?,
+            75..=77 => {
+                self.pointer(raw, [3., 1., 0.], button(n - 75))?;
+                if n == 77 {
+                    self.pointer(raw, [2., 1., 0.25], None)?;
+                }
+            }
+            78 | 85 => {
+                let Some((id, bytes)) = self.app.test_profile() else { return Ok(false) };
+                let csv = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+                let data = csv.lines().filter(|line| !line.starts_with('#')).skip(1).collect::<Vec<_>>();
+                // Reopening resets the brush radius to 3 m. The second
+                // stroke lowers both endpoints by 50 mm as well as the peak.
+                check(data == [
+                    "0.000,0.000,1.000,-0.050",
+                    "1.000,1.000,1.000,0.207",
+                    "2.000,2.000,1.000,0.207",
+                    "3.000,3.000,1.000,-0.050",
+                ], &format!("profile stations: {data:?}"))?;
+                let key_id = egui::Id::new("qa-terrain-route");
+                let sampled = (id.to_owned(), bytes.to_vec());
+                if n == 78 {
+                    ctx.data_mut(|d| d.insert_temp(key_id, sampled));
+                    key(raw, Key::S, ctrl);
+                } else {
+                    check(ctx.data(|d| d.get_temp(key_id)) == Some(sampled), "same profile and CSV after reopen")?;
+                }
+            }
+            84 => self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Terrain)),
+            _ => {}
+        }
+        Ok(true)
+    }
+
     // The editor prepares outlines asynchronously. Only proceed once the
     // actual dialog controls are visible and the new preview can be accepted.
     pub(super) fn solid_text_cycle(
@@ -7613,16 +8173,7 @@ impl Replay {
         let path = self.path.with_file_name(file);
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let button = |i| [None, Some(true), Some(false)][usize::from(i)];
-        let snapshot = || -> Result<serde_json::Value, String> {
-            let bytes = self.app.native.as_ref().unwrap().save(
-                self.app.session.as_deref().unwrap(),
-                self.app.modeling.revision().unwrap(),
-                None,
-            )?;
-            let mut file: serde_json::Value =
-                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            Ok(file["scene"]["groups"].take())
-        };
+        let snapshot = || self.stored_groups();
         let original = egui::Id::new("qa-sign-original");
         let updated = egui::Id::new("qa-sign-updated");
         let recall = |id| ctx.data(|d| d.get_temp::<serde_json::Value>(id)).ok_or("missing saved sign");

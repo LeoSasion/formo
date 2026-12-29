@@ -9,7 +9,7 @@ use eframe::egui::{
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Gesture, Workbench, actions::Panel};
+use super::{DrawnProfile, Gesture, Workbench, actions::Panel};
 use crate::{
     api::{self, PickedFile, Request, Update},
     chrome::{self, INK, LINE, MUTED, PAPER},
@@ -332,7 +332,7 @@ impl Workbench {
 
     pub(super) fn cancel_terrain_placement(&mut self) -> bool {
         self.terrain.start = None;
-        let active = self.terrain.sculpt.cancel();
+        let active = self.terrain.sculpt.cancel() | self.end_terrain_build();
         std::mem::take(&mut self.terrain.placing) || active
     }
 
@@ -347,9 +347,26 @@ impl Workbench {
     }
 
     pub(super) fn terrain_hint(&self) -> Option<&'static str> {
+        if let Some((_, contours, _)) = self.recent_terrain_build() {
+            return Some(if contours {
+                self.t("Type a cell size, or 0 for automatic spacing. Esc finishes.",
+                    "输入格距，0 为自动。按 Esc 结束。")
+            } else {
+                self.t("Type the longest rim edge in plan, or 0 for no limit. Esc finishes.",
+                    "输入外缘最长边的水平长度，0 为不限。按 Esc 结束。")
+            });
+        }
         if self.panel == Panel::Terrain
             && let Some(message) = self.terrain.sculpt.hint(self.chinese)
         {
+            if matches!(self.terrain.sculpt.tool(), Some(ViewportTool::TerrainLift(_)))
+                && !self.viewport.terrain_lift_available()
+            {
+                return Some(self.t(
+                    "Orbit to see the height, or type a value.",
+                    "请环绕到能看到高度的角度，或直接输入数值。",
+                ));
+            }
             return Some(message);
         }
         (self.terrain.placing && self.panel == Panel::Terrain).then(|| {
@@ -706,7 +723,7 @@ impl Workbench {
         );
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "qa-benchmark"))]
     pub(super) fn test_profile(&self) -> Option<(&str, &[u8])> {
         let p = self.terrain.profile.as_ref()?;
         Some((&p.id, p.csv.as_deref()?))
@@ -942,6 +959,18 @@ impl Workbench {
                         if self.chinese { "长度" } else { "Length" },
                         profile.length
                     ));
+                    let valid = profile.samples.iter().filter(|s| s.elevation.is_some()).count();
+                    let count = if self.chinese {
+                        format!("{valid} 个有效采样点")
+                    } else if valid == 1 {
+                        "1 valid sample".to_owned()
+                    } else {
+                        format!("{valid} valid samples")
+                    };
+                    ui.label(RichText::new(count).color(MUTED)).on_hover_text(self.t(
+                        "Dots show sampled elevations. The line can miss peaks or dips between samples.",
+                        "圆点表示采样高程。连线可能略过采样点之间的峰谷。",
+                    ));
                     if !profile.complete {
                         ui.label(RichText::new(missing).color(MUTED));
                     }
@@ -1041,6 +1070,15 @@ fn profile_plot(ui: &mut Ui, profile: &Profile, empty: &str) -> Option<usize> {
         [chart.left_bottom(), chart.right_bottom()],
         Stroke::new(1.0_f32, INK),
     );
+    // A valid sample between two gaps has no line segment of its own.
+    // Mark every measured station, keeping dense plots legible.
+    let pitch = chart.width() / profile.samples.len().max(1) as f32;
+    let radius = (pitch * 0.28).clamp(0.85, 2.5);
+    for sample in &profile.samples {
+        if let Some(z) = sample.elevation {
+            painter.circle_filled(pos(sample.station, z), radius, chrome::MARKER);
+        }
+    }
     let cursor = response
         .hover_pos()
         .filter(|pointer| chart.contains(*pointer))?;
@@ -1058,8 +1096,8 @@ fn profile_plot(ui: &mut Ui, profile: &Profile, empty: &str) -> Option<usize> {
     let sample = &profile.samples[index];
     let z = sample.elevation?;
     let marker = pos(sample.station, z);
-    painter.circle_filled(marker, 3.5, Color32::from_rgb(179, 63, 24));
-    response.on_hover_text(format!("{:.2} m / {z:.2} m", sample.station));
+    painter.circle_filled(marker, 4., chrome::MARKER);
+    response.on_hover_text(format!("{:.3} m / {z:.3} m", sample.station));
     Some(index)
 }
 
@@ -1074,6 +1112,43 @@ fn elevation_axis(low: f64, high: f64) -> (f64, f64, f64) {
     let bottom = (low / step).floor() * step;
     let top = ((high / step).ceil() * step).max(bottom + step);
     (bottom, top, step)
+}
+
+#[test]
+fn terrain_profile_marks_isolated_samples_without_bridging_gaps() {
+    let profile = Profile {
+        id: "route".into(),
+        name: "A".into(),
+        length: 3.,
+        complete: false,
+        survey: false,
+        samples: [Some(0.6), None, Some(0.3), Some(0.)]
+            .into_iter()
+            .enumerate()
+            .map(|(n, elevation)| Sample { station: n as f64, elevation, point: None })
+            .collect(),
+        csv: None,
+    };
+    let ctx = Context::default();
+    let output = ctx.run(egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 220.))),
+        ..Default::default()
+    }, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            assert_eq!(profile_plot(ui, &profile, "empty"), None);
+        });
+    });
+    let dots: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+        Shape::Circle(c) if c.fill == chrome::MARKER => Some(c.center),
+        _ => None,
+    }).collect();
+    assert_eq!(dots.len(), 3);
+    assert!((dots[1].x - dots[0].x - 2. * (dots[2].x - dots[1].x)).abs() < 0.01);
+    let runs: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
+        Shape::Path(path) if !path.closed => Some(path.points.as_slice()),
+        _ => None,
+    }).collect();
+    assert_eq!(runs, [&dots[1..]]);
 }
 
 #[test]

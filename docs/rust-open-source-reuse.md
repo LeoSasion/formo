@@ -48,6 +48,8 @@ M80 复用 formo_core 的 Drawing、Focus 已解析的实例范围、原有边�
 
 ## 三角网地形
 
+M292 对照旧版 core/terrain_build.py 的 peel_long_rim。已有三角剖分给出完整外包面，按全部边长过滤会误删内部对角线。复用现有有向边、平面距离和 check_plan。对测量点生成的三角网按反向边找邻面，从外缘逐层处理超长边。保留测点顺序，压缩新曲面上未用的顶点，入库前按实际存储坐标复核。仍限 2048 个合并测点，无新依赖。
+
 [地形内核](../rust/formo_core/src/model/terrain.rs)与旧 Python 接口共用 [Bowyer–Watson 三角剖分](../rust/formo_core/src/terrain_triangulation.rs)、余弦权重和水平剖切。现有剖切只生成显示线，无法在网格中留下分割和引用。[平台与投影](../rust/formo_core/src/model/topology/edit/imprint.rs)复用拓扑边拆分、面属性继承、点在多边形内判定和有序历史，在三角面内插入端点并切分相交边。直接重剖整个点集可能改变无关分割。这里保留原始边、逐段核对投影连通性，并在存储前后检查平面覆盖。
 
 网格起伏沿用三层余弦插值，使用有种子的本地数列，未追求 NumPy 逐样本一致。等高线建面沿用固定节点与红黑超松弛迭代，在原生网格上限内直接求解并检查收敛。没有新增依赖。

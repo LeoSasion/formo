@@ -1626,7 +1626,7 @@ fn dispatch_with<H: Host>(
             topology |= matches!(
                 &step,
                 Step::EditTopology { .. } | Step::Extrude { .. } | Step::FillProfile { .. }
-                    | Step::Terrain{edit:formo_api::TerrainEdit::Grid{..}|formo_api::TerrainEdit::ImportSurvey{..}|formo_api::TerrainEdit::Points{..}|formo_api::TerrainEdit::Contours{..}|formo_api::TerrainEdit::Drape{..}|formo_api::TerrainEdit::Stamp{..}|formo_api::TerrainEdit::Deform{..}|formo_api::TerrainEdit::EdgeHeight{..}} | Step::SolidText{..} | Step::SolidTools { .. } | Step::PlaceMember{..} | Step::CopyElements{..} | Step::GroupElements{..} | Step::ComponentElements{..} | Step::GroupMembers{..} | Step::UngroupMember{..}
+                    | Step::Terrain{edit:formo_api::TerrainEdit::Grid{..}|formo_api::TerrainEdit::ImportSurvey{..}|formo_api::TerrainEdit::Points{..}|formo_api::TerrainEdit::PointsWithRim{..}|formo_api::TerrainEdit::Contours{..}|formo_api::TerrainEdit::Drape{..}|formo_api::TerrainEdit::Stamp{..}|formo_api::TerrainEdit::Deform{..}|formo_api::TerrainEdit::EdgeHeight{..}} | Step::SolidText{..} | Step::SolidTools { .. } | Step::PlaceMember{..} | Step::CopyElements{..} | Step::GroupElements{..} | Step::ComponentElements{..} | Step::GroupMembers{..} | Step::UngroupMember{..}
             );
             if let Some(owner) = step.data_owner().filter(|_| step.writes()) {
                 record_writes.insert(owner.to_owned(), index);

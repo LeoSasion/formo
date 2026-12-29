@@ -991,6 +991,8 @@ impl Workbench {
         if !focused {
             // Restore split positions before auto-fitting cameras for this frame.
             self.cancel_divider_drag();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.interrupt_trace();
             self.view_grid.pointer = None;
             self.cancel_native_line();
             if !self.busy {

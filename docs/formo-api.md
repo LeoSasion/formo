@@ -1711,6 +1711,7 @@ formo run examples/model/repeat-slab.json --open slab.fm --output floors.fm
 |deform|target、start、radius、height。世界 XY 距离按余弦权重衰减，height 为高差。原生预览通过 PickSource::terrain_brush 读取同一放置下受影响的原边，输入为米，裁剪使用工作台绘图快照的 cuts，最终提交重新校验|
 |stamp、drape|target 和独立的 footprint 或 sources。平台使用绝对 height 和坡宽 slope。投影仅硬化实际切线。保留原始来源，裂分时保留双面涂装并迁移顶点尺寸|
 |points、contours|sources 为外层网格选择列表，elements 为空表示整件。前者另传 guides 辅助点序号，后者传格距 cell|
+|points_with_rim|同 points，另传非负的 max_side，按请求单位限制外缘的 XY 长度。0 表示不限。只从外缘逐层移去有超长外边的三角面，内部对角线不单独触发移除。剩余地形须连续且无孔，按存储精度复核。旧读端拒绝新命令，原 points 的含义不变|
 |guide_height、edge_height|index 或 target 与 edge，加绝对 height。只修改指定辅助点或无面线网中相连且水平的线链|
 |display|target 和 show_contours 或 spacing。间距为 0.001 至 1000000 米，显示线不改变原始边编号|
 

@@ -12,6 +12,10 @@ use formo_api::{
 
 #[derive(Clone, Debug)]
 pub enum ProfileValue {
+    /// Replacement terrain grid spacing in metres. Zero restores automatic spacing.
+    ContourCell(f64),
+    /// Longest exposed survey edge in plan, in metres. Zero removes the limit.
+    SurveyRim(f64),
     /// Total travel in metres from the original pick, along its original direction.
     Move {
         id: String,
@@ -66,6 +70,7 @@ pub enum ProfileValue {
 
 #[derive(Clone)]
 pub(super) enum Drawing {
+    Terrain(std::sync::Arc<formo_api::TerrainEdit>),
     Scale {
         id: String,
         anchor: [f64; 3],
@@ -208,6 +213,14 @@ pub(super) fn original(request: &Request) -> Option<Box<Drawing>> {
         _ => return None,
     };
     let drawing = match *step {
+        Step::Terrain { ref edit }
+            if request.steps.len() == 1
+                && matches!(
+                    edit,
+                    formo_api::TerrainEdit::Contours { .. }
+                        | formo_api::TerrainEdit::Points { .. }
+                        | formo_api::TerrainEdit::PointsWithRim { .. }
+                ) => Drawing::Terrain(std::sync::Arc::new(edit.clone())),
         Step::Scale {
             target: formo_api::Target::Id { ref id },
             anchor,
@@ -814,7 +827,29 @@ impl Document {
         let mut request = Request::new(Action::Apply);
         request.base = Some(base.to_owned());
         let mut close_loop = None;
+        let mut terrain_child = None;
         let step = match drawing {
+            Drawing::Terrain(original) => {
+                use formo_api::TerrainEdit::{Contours, Points, PointsWithRim};
+                if !path.is_empty() || created(&previous).is_none() {
+                    return Err(conflict());
+                }
+                let root = &self.objects[*self.index.get(id).ok_or_else(conflict)?];
+                let group = root.container.as_ref().filter(|g| g.terrain.is_some()).ok_or_else(conflict)?;
+                let [surface] = group.children.as_slice() else {
+                    return Err(conflict());
+                };
+                terrain_child = Some(surface.object.id.clone());
+                let edit = match (original.as_ref(), value) {
+                    (Contours { sources, .. }, ProfileValue::ContourCell(cell))
+                        if cell.is_finite() && cell >= 0. => Contours { sources: sources.clone(), cell },
+                    (Points { sources, guides } | PointsWithRim { sources, guides, .. },
+                        ProfileValue::SurveyRim(max_side)) if max_side.is_finite() && max_side >= 0. =>
+                        PointsWithRim { sources: sources.clone(), guides: guides.clone(), max_side },
+                    _ => return Err(conflict()),
+                };
+                Step::Terrain { edit }
+            }
             Drawing::Scale {
                 id: original,
                 anchor,
@@ -1239,6 +1274,18 @@ impl Document {
                 },
                 mode,
                 |doc, patch, results| {
+                    // The redraw already reuses the root. Keep its single surface's
+                    // identity too, before validation and publication of the patch.
+                    if let Some(child_id) = terrain_child {
+                        let [root] = patch.created.as_mut_slice() else { return Err(conflict()); };
+                        if root.object.id != id {
+                            return Err(conflict());
+                        }
+                        let group = root.container.as_mut().filter(|g| g.terrain.is_some()).ok_or_else(conflict)?;
+                        let [surface] = group.children.as_mut_slice() else { return Err(conflict()); };
+                        surface.object.id = child_id;
+                        return Ok(true);
+                    }
                     // The submitted profile is now a prism in the viewport.
                     // Check the original flat bounds and frame before publishing.
                     if let Some((root, members, height)) = profile_check {

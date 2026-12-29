@@ -357,7 +357,7 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn commit_revision(
+    pub(in crate::app) fn commit_revision(
         &mut self,
         ctx: &Context,
         base: String,
@@ -367,7 +367,7 @@ impl Workbench {
         value: formo_core::model::ProfileValue,
     ) -> bool {
         // Revising a local edge must not select its entire owner.
-        let select_result = !matches!(profile, DrawnProfile::Motion { .. });
+        let select_result = !matches!(profile, DrawnProfile::Motion { .. } | DrawnProfile::Terrain { .. });
         self.pending_gesture = Some(Gesture::ProfileCommitted(profile, sides));
         self.native_snapshot(
             ctx,
@@ -502,10 +502,10 @@ impl Workbench {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.tracing_path() && self.path_started() {
-            return Some((self.t("Length", "长度"), self.units.length(1.0)));
+            return Some((self.t("Length", "长度"), self.trace_readout()));
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.terrain_viewport_tool().is_some() {
+        if self.terrain_viewport_tool().is_some() || self.recent_terrain_build().is_some() {
             return self.sculpt_value();
         }
         if self.north.active {

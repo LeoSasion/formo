@@ -220,6 +220,8 @@ pub(super) enum DrawnProfile {
     #[cfg(not(target_arch = "wasm32"))]
     Scale(Box<ScaleInput>),
     #[cfg(not(target_arch = "wasm32"))]
+    Terrain { contours: bool, size: f64 },
+    #[cfg(not(target_arch = "wasm32"))]
     Motion {
         ids: Vec<String>,
         tool: Tool,

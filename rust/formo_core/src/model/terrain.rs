@@ -165,7 +165,69 @@ pub(super) struct Surface {
 }
 
 impl Surface {
-    pub fn mesh(self, origin: Point) -> Result<Mesh> {
+    /// Peel only across long *exposed* edges in plan. The directed boundary
+    /// of each upward triangle finds its neighbour without rescanning the TIN.
+    /// A long internal diagonal alone never opens a hole.
+    pub(super) fn limit_rim(mut self, max_side: f64) -> Result<Self> {
+        if !max_side.is_finite() || max_side < 0. {
+            return fail("terrain", "Use a non-negative maximum plan length.");
+        }
+        if max_side == 0. {
+            return Ok(self);
+        }
+        let mut owner = HashMap::new();
+        for (i, triangle) in self.triangles.iter().enumerate() {
+            for edge in boundary(triangle) {
+                if owner.insert(edge, i).is_some() {
+                    return fail("terrain", "Ambiguous terrain triangle adjacency.");
+                }
+            }
+        }
+        let long = |a: usize, b: usize| length(self.points[a], self.points[b]) > max_side;
+        let mut removed = vec![false; self.triangles.len()];
+        let mut exposed = Vec::new();
+        for (&[a, b], &i) in &owner {
+            if !removed[i] && !owner.contains_key(&[b, a]) && long(a, b) {
+                removed[i] = true;
+                exposed.push(i);
+            }
+        }
+        while let Some(i) = exposed.pop() {
+            for [a, b] in boundary(&self.triangles[i]) {
+                if let Some(&j) = owner.get(&[b, a]) {
+                    if !removed[j] && long(a, b) {
+                        removed[j] = true;
+                        exposed.push(j);
+                    }
+                }
+            }
+        }
+        let mut keep = removed.iter();
+        self.triangles.retain(|_| !*keep.next().unwrap());
+        if self.triangles.is_empty() {
+            return fail("terrain", "Increase the longest side to retain terrain triangles.");
+        }
+        // Preserve the original station order. Only the new surface is
+        // compacted. The original observations and source wires stay intact.
+        let mut remap = vec![usize::MAX; self.points.len()];
+        for &v in self.triangles.iter().flatten() {
+            remap[v] = 0;
+        }
+        let mut points = Vec::new();
+        for (i, p) in self.points.into_iter().enumerate() {
+            if remap[i] == 0 {
+                remap[i] = points.len();
+                points.push(p);
+            }
+        }
+        for v in self.triangles.iter_mut().flatten() {
+            *v = remap[*v];
+        }
+        self.points = points;
+        Ok(self)
+    }
+
+    pub fn mesh(self, origin: Point, max_side: f64) -> Result<Mesh> {
         let mut edges = vec![];
         let mut soft = vec![];
         let mut seen = HashMap::new();
@@ -199,8 +261,28 @@ impl Surface {
             hidden: vec![],
             curved: vec![],
         };
-        check_plan(&graph)?;
+        check_plan_with_rim(&graph, max_side)?;
         Mesh::explicit(graph, 1., &mut Vec::new())
+    }
+}
+
+#[test]
+fn rim_peeling_follows_newly_exposed_edges_in_either_order() {
+    let points = vec![
+        [0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.],
+        [3., 0., 0.], [2., 1., 0.],
+    ];
+    // The second triangle in the extension has only short outside edges.
+    // Its diagonal becomes exposed only after removing the first triangle.
+    for reverse in [false, true] {
+        let mut triangles = vec![[0, 1, 2], [0, 2, 3], [1, 4, 5], [1, 5, 2]];
+        if reverse {
+            triangles.reverse();
+        }
+        let ground = Surface { points: points.clone(), triangles }.limit_rim(1.).unwrap();
+        assert_eq!(ground.points, points[..4]);
+        assert_eq!(ground.triangles.len(), 2);
+        assert!(ground.mesh([0.; 3], 1.).is_ok());
     }
 }
 
@@ -208,6 +290,10 @@ impl Surface {
 // boundary is a simple loop, its winding number bounds the covering degree by
 // one. Preserving XY then preserves clearance during the entire vertical lift.
 pub(super) fn check_plan(g: &MeshTopology) -> Result<()> {
+    check_plan_with_rim(g, 0.)
+}
+
+fn check_plan_with_rim(g: &MeshTopology, max_side: f64) -> Result<()> {
     let bad = || {
         formo_api::Failure::new(
             "terrain",
@@ -239,6 +325,9 @@ pub(super) fn check_plan(g: &MeshTopology) -> Result<()> {
             (true, false) => (a, b),
             (false, true) => (b, a),
         };
+        if max_side > 0. && length(g.points[u], g.points[v]) > max_side {
+            return fail("terrain", "The stored terrain exceeds the longest side in plan.");
+        }
         if next.insert(u, v).is_some() {
             return Err(bad());
         }

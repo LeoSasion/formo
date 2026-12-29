@@ -1,5 +1,30 @@
 # Rust 迁移阶段审查
 
+## M292–294 建面与数值修订
+
+- 对照旧 Qt 的 _BuildTool、peel_long_rim 和原生 terrain.rs。复用三角剖分、原编辑事务、存储精度与平面检查。新增 points_with_rim 限单条工作台命令，原 points 不变。修订以原始输入重建，保留地形组与子网格标识、源线与辅助点。未改 FM 格式或 Alpha 范围。按存储精度重新检查外缘，拒绝不连通、穿孔或过密的结果。英文说明见[操作指南](locales/en/rust-standalone.md)与[检查表](locales/en/desktop-interaction-audit.md)。
+- 工作台 1214 项通过，52 默认忽略。内核库及修订、组成员、地形、测量共 104 项通过，API 6 项通过。增量 E2E 14 套，18 份 FM 对照一致。混合选择和零值修订后新增 114 步复测通过。普通窗口对照测点和等高线结果，含保存后继续改值，验证中文提示与撤销，详见[检查表](desktop-interaction-audit.md)。
+- M294 无默认特性内核全量 789 项通过、7 默认忽略。窗口全量 qa-20261226-114537 在此检查点创建时仍在运行。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M294-20261226-114436/formo_workbench.exe`，SHA-256 `CA9B23B8DA56BB8F0D32D472C65BC2F718EE803AC5A8772B8E15509F0979BDE6`。32 份 FM 只读检查通过。本地 `checkpoint/formo-M294-20261226-114436` 基于 aa8d41f8，快照和校验单在 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M294-20261226-114436/`。接续先核对期间改动，再查 D16 材质取样、B 与 Alt 手势。保留单客户端、增量选测和大类全量策略。未推送或发布。
+
+## M289–291 连续设高、单边投影与平台选取
+
+- 对照 400d6bda^ 的 tools/terrain.py 与 formo_core 的 batch/terrain.rs。拾取后按原始边求相连线，沿用三击选择的 PickSource 及剖切。放弃目标或完成设高立即清除拾取，保留空闲工具。平台预检独立水平单面，误点可重试。保留原命令、提交校验和单一历史，未改内核和文件格式。
+- 普通窗口核对三段连续设高、单边投影、建平台、撤销重做、重开续改、顶视图反馈和 Esc。新增 terrain-contour 104 步。工作台 1212 项通过，52 默认忽略。内核专项 11 项通过。增量回放 12 套和 7 套，15 和 9 份 FM 对照一致。保留 DX12 启动重试记录。详见[检查表](desktop-interaction-audit.md)。
+- 试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M291-20261225-020607/formo_workbench.exe`，SHA-256 `F9279A835ED04FD30555105884FEC025A1A804FD12FDA8DF4A3237EFC4D5AA0B`。CLI 只读核验 28 个样本。本地 `checkpoint/formo-M291-20261225-020607` 基于 aa8d41f8，原始文件和校验单在 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M291-20261225-020607/`。恢复时先检查期间改动，再接续 D14 建面输入。单客户端、增量 E2E、大类完成再全量。未扩大 Alpha 范围，未发布或推送。
+
+## M287–288 测量坐标与路径节点
+
+- 按 tools/geopath.py 和 scripts/workbench_site.py 对照原生 site.rs、site_trace.rs、viewport.rs 和 formo_core 的 survey.rs。抓取使用有效按下与松手位置，拖动投影到节点原高程。沿用 site_path_move 和原坐标转换，显示切换不修改原点或历史。没有新依赖、内核或存储格式变更。
+- 工作台 1207 项通过、52 默认忽略，内核测量和地形 11 项通过。普通窗口验证系统选择文件、导入、坐标切换、绘制、拖动、重开继续移动及历史。增量 11 套窗口回放和 18 份 FM 对照通过。两次 DX12 启动重试后恢复，原因未定位。分层证据和待验项见[检查表](desktop-interaction-audit.md)。
+- 试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M288-20261225-013833/formo_workbench.exe`，SHA-256 `A09BD437282E44A8F103E64998D128F73F50F28CFA3DCF19AC5358374655CEBA`。CLI 只读核验 23 个 FM。检查点 `checkpoint/formo-M288-20261225-013833` 基于 aa8d41f8。接续先核实工作区变化，再做 D14 平台、投影和设高普通窗口。维持单客户端、增量选跑和大类全量规则。未扩大 Alpha 范围，未推送或发布。
+
+## M283–286 地形拾取与剖面采样显示
+
+- 复核工具切换、视图方块与视口主键单击。统一使用有效松手位置，保留跨帧捕获、失焦、取消及右键处理。起伏、设高和平台复用原拾取与竖直平面求交，正俯仰视不提交高度。保持 formo_core、文档历史、可见性和锁定检查不变。菜单定位仅用于 qa-benchmark。
+- 沿用 survey.rs 的站点规则及同一份剖面和 CSV 数据。3 m 短剖面会漏掉半米处的峰谷，现标出全部有效点。窗口回放由 67 步增到 87 步。独显 16 套、22 份 FM 一致，新增剖面单套另经软件和独显验证。工作台 1202 项通过、52 忽略，内核地形和测量 11 项通过。普通窗口完成起伏、历史、保存、重开、剖面绘制与 CSV 另存。详细证据与限制见[检查表](desktop-interaction-audit.md)。
+- 试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M286-20261225-012502/formo_workbench.exe`，SHA-256 `8E08FDB1AD40D81F12F22655497B0D1D30D63997659FA89DCBF1216A2B2B4421`。20 个 FM 样例经只读 CLI 验证。先复核工作区，再接续 D15 测量文件与地理路径。保留 D14 普通窗口待验项。适用增量选跑和大类全量规则。未改 Alpha 范围，未推送或发布。
+
 ## M281–282 立体文字的落点、贴面和改字
 
 - 对照 core/text3d.py、formats/igz.py、tests/test_text3d_letters.py。原生放置从同一个拾取结果取得精确锚点与支承法线。进入字组后右键可退出并改整行，经原生 ChangeScope 成功应答和外层状态复核再打开编辑器。没有在组内写整行或放宽替换权限。formo_core 原有字体轮廓、替换、尺寸保护与历史路径保留。

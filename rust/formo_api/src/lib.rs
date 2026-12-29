@@ -609,6 +609,13 @@ pub enum TerrainEdit {
         sources: Vec<ElementSelection>,
         guides: Vec<usize>,
     },
+    /// Like Points, with an explicit plan-length limit on exposed rim edges.
+    /// Zero keeps the entire hull. Older readers reject the new command.
+    PointsWithRim {
+        sources: Vec<ElementSelection>,
+        guides: Vec<usize>,
+        max_side: f64,
+    },
     Contours {
         sources: Vec<ElementSelection>,
         cell: f64,
