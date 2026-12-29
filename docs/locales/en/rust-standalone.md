@@ -16,6 +16,16 @@ The regression suite covers complex junctions and linked vertex, edge and face e
 | M5–M6 | The standalone desktop runs Rust SDK commands, observers and interactive tools on its open document. The built-in material dialog supports opaque colors. Expand file coverage, texture editing, recovery and packaging. |
 | M7–M8 | Audit integrated dependencies before retiring the last transitional host. Continue BIM and specialist integrations. Leave advanced curves and surfaces until last. |
 
+## Working in the development build
+
+- On an existing face, set a circle centre with C or a first corner with R. Esc keeps the previous selection. If it was empty, M can now move the geometry under the pointer directly. A grouped picture blocks picks on edges behind it. Tracing edges on its plane remain selectable.
+- After a Move copy, type 2, Backspace, 3, x and Enter to make three copies. Arrow keys lock an axis before the first digit. Left and Right move the cursor while editing a value. In Paint, tap Alt and click a face to sample it. If a loose image cannot be copied, the first Esc disarms copying and keeps the image selected.
+- Make a component from a partial selection with G and recall a saved scene. The extracted geometry inherits its source visibility. If a scene hides only some of the sources and joining them would lose that distinction, the entire edit is refused. Check the visibility in each scene. Loose wires disconnected from all faces on a drilled panel can still move. Circular rims and their supporting faces stay protected.
+- Model insertion requires matching styles for named layers and matching project colours for their line types. This colour check also applies when importing a missing layer. Ordinary clipboard copies use the destination style. After changing a built-in bench array, clicking its card again still places an instance of the same component.
+- In a short window, scroll the group context menu to reach its last commands. Cancelling an IME composition in a label or layer folder name keeps the committed text. Custom figure images and heights are checked before saving. If an existing preference refers to a missing image or an imprecise placement, a new project uses Engineer for that document and shows a notice. The original preference is preserved.
+
+The [interaction audit](desktop-interaction-audit.md) records the evidence for these development changes. The Alpha release scope is unchanged.
+
 ## Verify a standalone candidate
 
 The original M4 baseline is `dist/FORMO-Rust-64afef6f.zip`. The [test record](../../rust-stage-review.md#m4-windows-x64-独立候选包) lists its full revision and SHA-256. Five runs of the extracted desktop on an isolated developer machine covered the sample, recovery from rejected input, a private column edit, plugin permissions and reopening the result without plugins. Clean-system acceptance is still open. Later features are separate.

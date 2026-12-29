@@ -25,6 +25,26 @@
 
 [门窗](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021831/log.txt) · [阵列](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021717/log.txt) · [家具与续作](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021754/log.txt) · [屋顶](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021739/log.txt) · [柜门](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023100/log.txt) · [带孔板](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023130/log.txt)
 
+## 2026-12-30 · 未提交改动复核
+
+以 `aa8d41f8` 和[审查时的 342 个文件](D:/formo-validation-9e7c13bc/review-20261229-1354/files.csv)为起点。[原报告](D:/formo-validation-9e7c13bc/review-20261229-1354/review.md)列出 28 行问题，另列一项跨副本构建风险。这次修复沿用八项验收范围。下表按用户操作合并相关问题，逐项结果见[本地验证记录](D:/formo-validation-9e7c13bc/fixes-20261230-0349/checks.md)。
+
+常规回归通过 1,181 项内核、1,851 项工作台及 63 项其余工作区测试。另有 32 项离屏检查通过，包含 DX12 独显与软件适配器。独立 CLI 将同一连通房间重开后把落地门从 1,000 改到 950 毫米。原生命令与插件各提交一次，输出 FM 逐字节一致。
+
+Windows 后台全量回放完成 346 个具名套件和最终建模流程。后续增量首轮完成 12 项，组件替换受上个套件的搜索词影响而中断。回放已通过输入框清空搜索，并校验文档卡片重绘。跳过长椅前置步骤，重跑相关两项和未执行的两项，4 项通过。以上是工作台模拟输入。未进行真人鼠标、系统输入法、干净系统或非 Windows 实机验收。Web 仅做编译检查。
+
+|场景与操作|修复结果与边界|入口和证据|
+|---|---|---|
+|在面上按 C 或 R 起笔，Esc 后对另一块板按 M。再选结构树中的隐藏对象，在可见板上画图|临时支承不改原选择。支承仍须可见、可编辑。原选区、文档、修订和编辑范围改变时拒绝过期操作|[输入用例](../rust/formo_workbench/src/selection_input_tests/review_inputs.rs)检查局部选择、隐藏行、命名场景和重开|
+|M 复制后连续输入 2、退格、3x、回车。用 B 轻按 Alt，松开时点击面|同帧按顺序编辑，结果为 3 份副本。取样不写模型。散图复制被拒后第一次 Esc 先退出复制|[原始 11 项工作台复测](D:/formo-validation-9e7c13bc/fixes-20261230-0349/review-wb-r4-probes.log)|
+|封组底图挡住后方边，双窗格缩放，转至右视图播放、导出|选取和 M 遵守深度，共面描图线仍可选。缩放预览跨窗格共享世界坐标。播放和 PNG 按相机及剖切面绘制朝向相机的图片|[视口输入与离屏用例](../rust/formo_workbench/src/selection_input_tests/review_inputs.rs)|
+|同名图层与目录混选，撤销后点眼睛或锁。取消标注、目录候选。短窗口右击组|只操作实际点击的行与有效多选。候选仅显示，重新点击输入框同帧收到候选也不写入。菜单可滚到底，再打开时从顶部开始|[面板用例](../rust/formo_workbench/src/selection_input_tests/review_panels.rs)覆盖中英文和切换焦点|
+|局部 G，组内解组焊接，圆孔旁移动散线|根级和组内局部组件继承已保存的显隐。无法保留不同显隐的合并在写入前拒绝。圆孔保护只给与所有面断开的线网放行移动|[场景](../rust/formo_core/tests/ungroup_many_scene.rs)和[圆孔](../rust/formo_core/tests/circle_panel.rs)|
+|缩放旋转图片实例并解组，插入成组底图、替换过人物的项目，重排内置长椅|保留缩放后的世界坐标和新增贴图。替换后不会跳过同 ID 的板或树。重排保留图册绑定，旧 Qt 项目能重复放置已绑定的原生长椅。撤销重做只报告资源净变化|[图片实例](../rust/formo_core/tests/mixed_ungroup_picture.rs)和[插入及历史](../rust/formo_core/tests/material_images.rs)|
+|插入同名虚线图层、导入普通层模板、扩展读取多组解组|插入前及每次放置核对线型颜色，冲突时拒绝。模板提交和历史事件包含 DocumentData。扩展未声明支持多父变化时先要求重新同步|[图层传递](../rust/formo_core/tests/layer_folder_transfer.rs)、[模板](../rust/formo_core/tests/layer_template.rs)和[插件协议](formo-plugin-api.md)|
+|自定义人物尺寸超出精度，深色人物卡片，独立地形缩放|保存前应用内核精度检查，旧无效设置仅本次回退并提示。卡片文字区跟随主题。缩放已写入三角面的独立地形可复制、经确认剪切，测绘绑定仍受保护|[人物](../rust/formo_workbench/src/scale_figure.rs)与[地形](../rust/formo_core/tests/terrain.rs)|
+|跨工作树切换与回放防误报|共享 D 盘缓存用本地源码根目录识别副本。回放指定后台时，非 Windows 提前拒绝。删边、删角按端点比对，右键取消旋转后复核实际 M 手势及目标|[A/B/B/A 构建](D:/formo-validation-9e7c13bc/fixes-20261230-0349/checkout-guard/summary.log)、[删边检查](../rust/formo_workbench/src/selection_input_tests/endpoint_review.rs)和[手势检查](../rust/formo_workbench/src/selection_input_tests/context_transform.rs)。非 Windows 分支仅静态核对|
+
 ## 工作台主题与布局复核
 
 - 2026-12-29 将首页建议版合入开发工作台。打开空白项目，切换中英文、工具栏文字和深浅主题，依次核对 1280 × 720 和 1920 × 1080 的[整窗截图](D:/formo-validation-9e7c13bc/home-layout-20261229-1308/index.html)。三枚工作区按钮紧随文件名，选中项保留淡填充和上横线。左栏图标分别为 35 和 45 px，方格大小不变。建模右栏四个页签按两种字重分配宽度。新文件显示本地化的未命名标题和未保存状态，磁盘上的同名文件保留原名。
