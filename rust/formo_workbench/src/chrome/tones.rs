@@ -199,7 +199,7 @@ mod tests {
                             assert_ne!(p.active, palette(false).active);
                         }
                         for bg in [p.paper, p.panel, p.field, p.hover, p.line, p.active] {
-                            for fg in [p.ink, p.muted, p.marker] {
+                            for fg in [p.ink, p.muted, p.marker, p.error, p.warning] {
                                 let a = luminance(fg) + 0.05;
                                 let b = luminance(bg) + 0.05;
                                 let ratio = if dark { a / b } else { b / a };

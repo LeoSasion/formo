@@ -106,13 +106,14 @@ impl Viewport {
                     .clamp(pixel + Vec2::new(0.0, if pointer.y > pixel.y { -90.0 } else { 90.0 }));
                 let label = Rect::from_center_size(at, size);
                 if !label.expand(28.0).contains(pointer) {
-                    painter.rect_filled(label, 2, PANEL);
+                    let colors = crate::chrome::context_colors(painter.ctx());
+                    painter.rect_filled(label, 2, colors.panel);
                     painter.text(
                         at,
                         egui::Align2::CENTER_CENTER,
                         format!("{degrees:.1}°"),
                         egui::FontId::proportional(15.0),
-                        INK,
+                        colors.ink,
                     );
                 }
             }

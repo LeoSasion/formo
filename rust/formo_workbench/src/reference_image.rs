@@ -691,14 +691,14 @@ impl Workbench {
                     Some(changed.then_some(formo_api::Step::ResizeReferenceImage { material, width }))
                 });
                 if value.is_none() {
-                    ui.colored_label(chrome::colors(ui).marker, self.t("Check the width and image precision.", "请检查宽度和图片精度。"));
+                    ui.colored_label(chrome::colors(ui).error, self.t("Check the width and image precision.", "请检查宽度和图片精度。"));
                 }
                 value
             }
             Property::Opacity => {
                 let value = percent_value(text);
                 if value.is_none() {
-                    ui.colored_label(chrome::colors(ui).marker, self.t("Enter 5 to 100%.", "请输入 5 至 100 之间的整数。"));
+                    ui.colored_label(chrome::colors(ui).error, self.t("Enter 5 to 100%.", "请输入 5 至 100 之间的整数。"));
                 }
                 value.map(|percent| (percent != pick.opacity).then_some(formo_api::Step::SetReferenceOpacity { material, percent }))
             }

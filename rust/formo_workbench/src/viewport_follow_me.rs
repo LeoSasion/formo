@@ -90,6 +90,8 @@ impl Viewport {
         let rect = self.last_rect;
         let frame = self.camera.frame(rect, self.geometry.bounds);
         let painter = painter.with_clip_rect(rect);
+        let inks = ModelingInk::read(painter.ctx());
+        let profile_stroke = inks.preview(2.0, None);
         #[cfg(not(target_arch = "wasm32"))]
         if !self.geometry.pick_sources.is_empty()
             && let Some((index, id)) =
@@ -99,47 +101,59 @@ impl Viewport {
                 .and_then(|p| p.follow_rings(index.parse().ok()?))
         {
             for ring in rings {
-                draw_path(
+                draw_preview_path(
                     &painter,
                     frame,
                     rect,
                     ring.into_iter()
                         .map(|p| Vec3::from_array(p.map(|x| x as f32))),
                     true,
-                    Stroke::new(2_f32, MARKER),
+                    profile_stroke,
                 );
             }
         }
         if let Some(rings) = profile.and_then(|id| self.geometry.face_outlines.get(id)) {
             for ring in rings {
-                draw_path(
+                draw_preview_path(
                     &painter,
                     frame,
                     rect,
                     ring.iter().copied(),
                     true,
-                    Stroke::new(2.0_f32, MARKER),
+                    profile_stroke,
                 );
             }
         }
+        // Keep intermediate sections fainter than the profile and the chosen path.
+        let section = inks.accent.unwrap_or(Color32::from_rgb(177, 81, 34));
+        let section_stroke = theme::PreviewStroke {
+            line: Stroke::new(1.15_f32, section.gamma_multiply_u8(130)),
+            backing: inks
+                .dark
+                .then(|| Stroke::new(2.9_f32, Color32::from_black_alpha(100))),
+        };
         for ring in loops {
-            draw_path(
+            draw_preview_path(
                 &painter,
                 frame,
                 rect,
                 ring.iter().copied().map(Vec3::from_array),
                 true,
-                Stroke::new(1.15_f32, Color32::from_rgba_unmultiplied(177, 81, 34, 130)),
+                section_stroke,
             );
         }
         if path.len() >= 2 {
-            draw_path(
+            let mut route = inks.preview(3.0, None);
+            if inks.accent.is_none() {
+                route.line.color = Color32::from_rgb(208, 61, 34);
+            }
+            draw_preview_path(
                 &painter,
                 frame,
                 rect,
                 path.iter().copied().map(Vec3::from_array),
                 closed,
-                Stroke::new(3.0_f32, Color32::from_rgb(208, 61, 34)),
+                route,
             );
         }
     }

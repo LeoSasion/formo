@@ -6,6 +6,8 @@ mod workspace;
 pub(crate) use workspace::{InterfaceTheme, fit_workspace, layout_width};
 mod palette;
 mod tones;
+mod controls;
+pub(crate) use controls::{dialog_primary, section, section_at_height, text_tab};
 pub(crate) use tones::Accent;
 pub(crate) use palette::{apply_appearance, colors, context_colors, modeling_accent, system_swatch};
 use palette::palette;
@@ -271,34 +273,7 @@ fn workbench_style(visuals: egui::Visuals, colors: &palette::Palette) -> egui::S
     style.visuals.extreme_bg_color = colors.field;
     style.visuals.selection.bg_fill = colors.active;
     style.visuals.selection.stroke = Stroke::new(1.0_f32, colors.marker);
-    style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, colors.line);
-    for widget in [
-        &mut style.visuals.widgets.inactive,
-        &mut style.visuals.widgets.hovered,
-        &mut style.visuals.widgets.active,
-    ] {
-        widget.corner_radius = 2.into();
-        widget.expansion = 0.0;
-    }
-    style.visuals.widgets.active.weak_bg_fill = colors.line;
-    style.visuals.widgets.active.bg_stroke = Stroke::NONE;
-    if style.visuals.dark_mode {
-        style.visuals.window_stroke.color = colors.line;
-        style.visuals.weak_text_color = Some(colors.muted);
-        let widgets = &mut style.visuals.widgets;
-        for (widget, fill) in [
-            (&mut widgets.noninteractive, colors.paper),
-            (&mut widgets.inactive, colors.hover),
-            (&mut widgets.hovered, colors.line),
-            (&mut widgets.active, colors.active),
-            (&mut widgets.open, colors.panel),
-        ] {
-            widget.bg_fill = fill;
-            widget.weak_bg_fill = fill;
-        }
-        widgets.hovered.bg_stroke.color = colors.field_edge;
-        widgets.open.bg_stroke.color = colors.line;
-    }
+    controls::apply_visuals(&mut style.visuals, colors);
     style.spacing.item_spacing = Vec2::new(8.0, 7.0);
     style.spacing.interact_size.y = 28.0;
     style.text_styles.insert(
@@ -400,6 +375,7 @@ impl Icons {
             "tree-document",
             "tree_cube",
             "chevron_left",
+            "chevron_up",
             "chevron_down",
             "plus",
             "layers_panel",
@@ -480,11 +456,10 @@ pub(crate) fn strip(ctx: &Context) -> egui::Frame {
     egui::Frame::new().fill(context_colors(ctx).paper)
 }
 
-const DIALOG_INSET: i8 = 24;
 const DIALOG_BUTTON_HEIGHT: f32 = 40.0;
-const MENU_ROW_HEIGHT: f32 = 36.0;
-const MENU_ROW_GAP: f32 = 2.0;
-const SELECTION_LABEL_INSET: f32 = 15.0;
+pub(crate) const MENU_ROW_HEIGHT: f32 = 38.0;
+const MENU_ROW_GAP: f32 = 4.0;
+pub(crate) const SELECTION_LABEL_INSET: f32 = 16.0;
 const SIDEBAR_TAB_FONT_SIZE: f32 = 14.0;
 const RAIL_ARROW_HEIGHT: f32 = 24.0;
 
@@ -634,9 +609,19 @@ pub(crate) fn tool_rail(
     );
 }
 
+fn dialog_inset(ctx: &Context) -> i8 {
+    let bounds = ctx.content_rect();
+    if bounds.height() < 760. || bounds.width() < 840. { 24 } else { 30 }
+}
+
 pub(crate) fn dialog_width(ctx: &Context, max_content_width: f32) -> f32 {
-    (ctx.content_rect().width() - 2.0 * f32::from(DIALOG_INSET) - 32.0)
+    (ctx.content_rect().width() - 2.0 * f32::from(dialog_inset(ctx)) - 32.0)
         .clamp(1.0, max_content_width)
+}
+
+// Reserve the title, footer and window clearance before sizing a scrolling body.
+pub(crate) fn dialog_body_height(ctx: &Context) -> f32 {
+    (ctx.content_rect().height() - 2. * f32::from(dialog_inset(ctx)) - 156.).max(120.)
 }
 
 pub(crate) fn modal<T>(
@@ -644,7 +629,7 @@ pub(crate) fn modal<T>(
     id: &'static str,
     contents: impl FnOnce(&mut egui::Ui) -> T,
 ) -> egui::containers::modal::ModalResponse<T> {
-    modal_inset(ctx, id, DIALOG_INSET, contents)
+    modal_inset(ctx, id, dialog_inset(ctx), contents)
 }
 
 // Keep the reviewed pick visible when there is room beside it. Anchor to
@@ -658,7 +643,8 @@ pub(crate) fn action_modal<T>(
         return modal(ctx, "workbench action", contents);
     };
     let bounds = ctx.content_rect();
-    let space = dialog_width(ctx, 416.) + 2. * f32::from(DIALOG_INSET) + 32.;
+    let inset = dialog_inset(ctx);
+    let space = dialog_width(ctx, 416.) + 2. * f32::from(inset) + 32.;
     let id = egui::Id::new("hover removal review");
     let area = egui::Modal::default_area(id);
     let area = if bounds.right() - point.x >= space && point.x <= bounds.center().x {
@@ -671,7 +657,7 @@ pub(crate) fn action_modal<T>(
     let modal = egui::Modal::new(id)
         .area(area)
         .backdrop_color(Color32::from_black_alpha(24));
-    show_modal(ctx, modal, DIALOG_INSET, contents)
+    show_modal(ctx, modal, inset, contents)
 }
 
 pub(crate) fn modal_inset<T>(
@@ -727,8 +713,8 @@ fn show_modal<T>(
         style
             .text_styles
             .insert(egui::TextStyle::Heading, medium(24.0));
-        style.spacing.item_spacing = Vec2::new(12.0, 9.0);
-        style.spacing.interact_size.y = 34.0;
+        style.spacing.item_spacing = Vec2::new(12.0, 10.0);
+        style.spacing.interact_size.y = 36.0;
         style.spacing.button_padding = Vec2::new(10.0, 4.0);
         paper_controls(style);
         contents(ui)
@@ -746,12 +732,11 @@ pub(crate) fn paper_controls(style: &mut egui::Style) {
 
 pub(crate) fn dialog_title(ui: &mut egui::Ui, title: &str) {
     ui.heading(title);
-    ui.add_space(11.0);
+    ui.add_space(14.0);
 }
 
 pub(crate) fn dialog_footer<T>(ui: &mut egui::Ui, actions: impl FnOnce(&mut egui::Ui) -> T) -> T {
-    ui.add_space(6.0);
-    ui.separator();
+    ui.add_space(11.0);
     dialog_actions(ui, actions)
 }
 
@@ -763,16 +748,6 @@ pub(crate) fn dialog_actions<T>(ui: &mut egui::Ui, actions: impl FnOnce(&mut egu
         actions,
     )
     .inner
-}
-
-pub(crate) fn dialog_primary(label: &str) -> egui::Button<'_> {
-    egui::Button::new(
-        egui::RichText::new(label)
-            .font(medium(16.0))
-            .color(Color32::WHITE),
-    )
-    .fill(INK)
-    .min_size(Vec2::new(104.0, DIALOG_BUTTON_HEIGHT))
 }
 
 pub(crate) fn dialog_secondary(label: &str) -> egui::Button<'_> {
@@ -795,10 +770,10 @@ pub(crate) fn menu_style(style: &mut egui::Style) {
             .text_styles
             .insert(role, egui::FontId::proportional(16.0));
     }
-    style.spacing.menu_margin = egui::Margin::same(9);
+    style.spacing.menu_margin = egui::Margin::same(12);
     style.spacing.interact_size.y = MENU_ROW_HEIGHT;
     style.spacing.item_spacing = Vec2::new(10.0, MENU_ROW_GAP);
-    style.spacing.button_padding = Vec2::new(10.0, 3.0);
+    style.spacing.button_padding = Vec2::new(14.0, 4.0);
     let line = style.visuals.widgets.noninteractive.bg_stroke.color;
     style.visuals.selection.stroke = Stroke::new(1.0_f32, style.visuals.text_color());
     for widget in [
@@ -812,12 +787,12 @@ pub(crate) fn menu_style(style: &mut egui::Style) {
 }
 
 pub(crate) fn menu(response: &egui::Response) -> egui::Popup<'_> {
-    egui::Popup::menu(response).width(224.0).style(menu_style)
+    egui::Popup::menu(response).width(232.0).style(menu_style)
 }
 
 pub(crate) fn context_menu(response: &egui::Response) -> egui::Popup<'_> {
     egui::Popup::context_menu(response)
-        .width(224.0)
+        .width(232.0)
         .style(menu_style)
 }
 
@@ -849,7 +824,11 @@ pub(crate) fn combo_option<T: PartialEq>(
 
 pub(crate) fn menu_list_height(max_height: f32) -> f32 {
     let pitch = MENU_ROW_HEIGHT + MENU_ROW_GAP;
-    (max_height / pitch).floor().max(1.0) * pitch - MENU_ROW_GAP
+    menu_rows_height(((max_height + MENU_ROW_GAP) / pitch).floor().max(1.) as usize)
+}
+
+pub(crate) fn menu_rows_height(count: usize) -> f32 {
+    MENU_ROW_HEIGHT * count as f32 + MENU_ROW_GAP * count.saturating_sub(1) as f32
 }
 
 #[path = "color_controls.rs"]
@@ -895,7 +874,7 @@ pub(crate) fn menu_row(
     ui.spacing_mut().button_padding = padding;
     ui.painter().set(
         background,
-        control_background(&response, response.rect, selected),
+        list_row_background(&response, selected),
     );
     response.widget_info(|| {
         egui::WidgetInfo::selected(
@@ -906,6 +885,25 @@ pub(crate) fn menu_row(
         )
     });
     response
+}
+
+/// Keep list selections legible without repeating the large toolbar accent.
+pub(crate) fn list_row_background(response: &egui::Response, selected: bool) -> egui::Shape {
+    let rect = response.rect;
+    let idle = control_background(response, rect, false);
+    if !selected {
+        return idle;
+    }
+    let c = context_colors(&response.ctx);
+    let mark = egui::Rect::from_center_size(
+        rect.left_center() + Vec2::X,
+        Vec2::new(2., (rect.height() - 14.).max(2.)),
+    );
+    egui::Shape::Vec(vec![
+        egui::Shape::rect_filled(rect, 2, c.paper.lerp_to_gamma(c.active, 0.42)),
+        idle,
+        egui::Shape::rect_filled(mark, 0, c.marker),
+    ])
 }
 
 pub(crate) fn control_background(
@@ -933,7 +931,9 @@ fn marked_background(
     use egui::{Shape, StrokeKind};
     let colors = context_colors(&response.ctx);
     let pressed = response.is_pointer_button_down_on() && response.contains_pointer();
-    let fill = if response.enabled() && pressed {
+    let fill = if selected && response.enabled() && pressed {
+        colors.active.lerp_to_gamma(colors.ink, 0.10)
+    } else if response.enabled() && pressed {
         colors.line
     } else if selected {
         colors.active
@@ -944,7 +944,7 @@ fn marked_background(
             Shape::rect_stroke(
                 rect.shrink(1.0),
                 0,
-                Stroke::new(1.0_f32, colors.ink),
+                Stroke::new(1.0_f32, colors.marker),
                 StrokeKind::Inside,
             )
         } else {
@@ -952,7 +952,7 @@ fn marked_background(
         };
     };
     let mut shapes = vec![Shape::rect_filled(rect, 0, fill)];
-    if selected && !pressed {
+    if selected {
         shapes.push(Shape::rect_filled(
             egui::Rect::from_min_size(rect.min, marker_size),
             0,
@@ -963,7 +963,7 @@ fn marked_background(
         shapes.push(Shape::rect_stroke(
             rect.shrink(1.0),
             0,
-            Stroke::new(1.0_f32, colors.ink),
+            Stroke::new(1.0_f32, colors.marker),
             StrokeKind::Inside,
         ));
     }

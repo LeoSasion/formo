@@ -740,14 +740,16 @@ impl Workbench {
         let apply_text = self.t("Apply", "应用");
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let name = label;
-            let label =
-                ui.add(egui::Label::new(RichText::new(label).size(16.0).color(crate::chrome::colors(ui).muted)).truncate());
+            let colors = crate::chrome::colors(ui);
+            let label = ui.add(
+                egui::Label::new(RichText::new(label).size(16.0).color(colors.muted)).truncate(),
+            );
             let response = ui
                 .add_enabled_ui(!self.busy, |ui| {
                     let hint = if self.confirmed_value.is_some() {
-                        RichText::new(placeholder).color(crate::chrome::colors(ui).ink)
+                        RichText::new(placeholder).color(colors.ink)
                     } else {
-                        RichText::new(placeholder)
+                        RichText::new(placeholder).color(colors.muted)
                     };
                     ui.add_sized(
                         [130.0, 34.0],
@@ -791,7 +793,7 @@ impl Workbench {
                 ui.painter().rect_stroke(
                     response.rect,
                     2,
-                    (1.0_f32, crate::chrome::MARKER),
+                    (1.0_f32, ui.visuals().error_fg_color),
                     egui::StrokeKind::Inside,
                 );
             }

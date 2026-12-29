@@ -1553,16 +1553,6 @@ impl Workbench {
             self.view_grid.hidden[slot].as_ref().unwrap()
         };
         let camera = pane.standard_view();
-        let action = camera.map_or(
-            if pane.two_point() {
-                Action::TwoPoint
-            } else if pane.perspective() {
-                Action::Perspective
-            } else {
-                Action::Parallel
-            },
-            Action::Standard,
-        );
         let label = camera.map_or_else(
             || {
                 if pane.two_point() {
@@ -1615,24 +1605,15 @@ impl Workbench {
         if response.clicked() {
             self.activate_pane(slot);
         }
-        egui::Popup::menu(&response).show(|menu| {
-            for option in [Action::Perspective, Action::TwoPoint, Action::Parallel]
-                .into_iter()
-                .chain(CubeFace::ALL.into_iter().map(Action::Standard))
-            {
-                if menu
-                    .add_enabled(
-                        self.enabled(option, menu.ctx()),
-                        egui::Button::new(option.label(self)).selected(option == action),
-                    )
-                    .clicked()
-                {
-                    self.run(menu.ctx(), option);
-                    menu.close();
-                }
+        chrome::menu(&response).width(self.command_menu_width()).show(|menu| {
+            for option in [Action::Perspective, Action::TwoPoint, Action::Parallel] {
+                self.menu_item(menu, option);
             }
             menu.separator();
+            self.standard_views(menu);
+            menu.separator();
             menu.menu_button(self.t("Face style", "面样式"), |menu| {
+                menu.set_width(228.);
                 for (style, en, zh) in [
                     (FaceMode::Textures, "Shaded with textures", "纹理着色"),
                     (FaceMode::Shaded, "Shaded", "着色"),
@@ -1640,10 +1621,7 @@ impl Workbench {
                     (FaceMode::Monochrome, "Monochrome", "单色"),
                     (FaceMode::Wireframe, "Wireframe", "线框"),
                 ] {
-                    if menu
-                        .selectable_label(self.viewport.face_mode() == style, self.t(en, zh))
-                        .clicked()
-                    {
+                    if chrome::menu_row(menu, self.t(en, zh), "", self.viewport.face_mode() == style, true).clicked() {
                         self.edit(
                             menu.ctx(),
                             json!({"op":"appearance_set", "style":{"face_mode":style}}),
@@ -1653,16 +1631,7 @@ impl Workbench {
                 }
             });
             for option in [Action::LockView, Action::ExpandView] {
-                let button = egui::Button::new(option.label(self))
-                    .selected(option == Action::LockView && self.viewport.locked);
-                if menu
-                    .add_enabled(self.enabled(option, menu.ctx()), button)
-                    .on_hover_text(self.shortcuts.label(option, menu.ctx()))
-                    .clicked()
-                {
-                    self.run(menu.ctx(), option);
-                    menu.close();
-                }
+                self.menu_item(menu, option);
             }
         });
     }

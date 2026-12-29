@@ -349,7 +349,7 @@ impl Workbench {
                     }
                 }
                 if let Some(error) = &editor.error {
-                    ui.colored_label(chrome::colors(ui).marker, error);
+                    ui.colored_label(ui.visuals().error_fg_color, error);
                 }
                 let ready = editor
                     .prepared
@@ -375,7 +375,13 @@ impl Workbench {
                         _ => true,
                     };
                 if self.is_native() && editor.target.is_some() {
-                    ui.label(self.t("Replacing the letters removes the previous letter groups. The sign stays in place.","替换会移除原有逐字子组，保留整组位置。"));
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        self.t(
+                            "Replacing the letters removes the previous letter groups. The sign stays in place.",
+                            "替换会移除原有逐字子组，保留整组位置。",
+                        ),
+                    );
                 }
                 chrome::dialog_footer(ui, |ui| {
                     let label = if self.is_native() && editor.target.is_some() {

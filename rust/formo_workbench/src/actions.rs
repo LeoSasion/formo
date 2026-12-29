@@ -2022,8 +2022,8 @@ impl Workbench {
         self.context_rows(ui, current, false, rows);
     }
 
-    fn command_menu_width(&self) -> f32 {
-        if self.chinese { 310.0 } else { 362.0 }
+    pub(super) fn command_menu_width(&self) -> f32 {
+        if self.chinese { 320.0 } else { 376.0 }
     }
 
     // Keep the preceding command and popup margins clear of the scrollable rows.
@@ -2827,6 +2827,7 @@ impl Workbench {
         let checked = match action {
             ToggleSectionBox => self.active_section_box().is_some(),
             LockView => self.viewport.locked,
+            Standard(side) => self.viewport.standard_view() == Some(side),
             #[cfg(not(target_arch = "wasm32"))]
             Walkthrough(mode) => self.walkthrough.active(mode),
             Perspective => self.viewport.perspective() && !self.viewport.two_point(),
@@ -2949,8 +2950,27 @@ impl Workbench {
         });
     }
 
+    /// Keep opposite faces together, without a second fly-out. All seven
+    /// entries still use the command's usual permissions and shortcut label.
+    pub(super) fn standard_views(&mut self, ui: &mut Ui) {
+        use CubeFace::*;
+        ui.columns(2, |cols| {
+            cols[0].horizontal(|ui| {
+                ui.set_height(chrome::MENU_ROW_HEIGHT);
+                ui.add_space(chrome::SELECTION_LABEL_INSET);
+                ui.label(egui::RichText::new(self.t("Standard Views", "标准视图"))
+                    .font(chrome::medium(15.)).color(chrome::colors(ui).muted));
+            });
+            self.menu_item(&mut cols[1], Isometric);
+            for (left, right) in [(Top, Bottom), (Front, Back), (Right, Left)] {
+                self.menu_item(&mut cols[0], Standard(left));
+                self.menu_item(&mut cols[1], Standard(right));
+            }
+        });
+    }
+
     pub(super) fn main_menu(&mut self, ui: &mut Ui) {
-        ui.set_min_width(216.0);
+        ui.set_min_width(224.0);
         for ((en, zh), group) in [
             (("File", "文件"), FILE),
             (("Edit", "编辑"), EDIT),
@@ -2962,19 +2982,17 @@ impl Workbench {
         ] {
             ui.menu_button(self.t(en, zh), |ui| {
                 ui.set_width(self.command_menu_width());
+                let height = chrome::menu_list_height(
+                    (ui.ctx().content_rect().height() - 190.0).clamp(196., 760.),
+                );
+                ui.set_max_height(height);
                 egui::ScrollArea::vertical()
                     .id_salt(("main-menu", en))
                     .auto_shrink([false, true])
-                    .max_height(chrome::menu_list_height(ui.ctx().content_rect().height() - 48.0))
+                    .max_height(height)
                     .show(ui, |ui| {
                         if group == CAMERA {
-                            ui.menu_button(self.t("Standard Views", "标准视图"), |ui| {
-                                ui.set_width(218.0);
-                                self.menu_item(ui, Isometric);
-                                for side in CubeFace::ALL {
-                                    self.menu_item(ui, Standard(side));
-                                }
-                            });
+                            self.standard_views(ui);
                             ui.separator();
                         }
                         for &action in group {
@@ -3773,18 +3791,10 @@ impl Workbench {
                     chrome::menu_style(ui.style_mut());
                     for (action, label, shortcut, enabled) in candidates {
                         let cursor = typing && choice == Some(action);
-                        let row = chrome::menu_row(ui, label, &shortcut, false, enabled);
+                        let row = chrome::menu_row(ui, label, &shortcut, cursor, enabled);
                         #[cfg(not(target_arch = "wasm32"))]
                         if !enabled && matches!(action, MakeUnique | Explode) {
                             self.explain_disabled(action, &row);
-                        }
-                        if cursor {
-                            ui.painter().rect_stroke(
-                                row.rect.shrink(1.0),
-                                0,
-                                (1.0_f32, chrome::colors(ui).line),
-                                egui::StrokeKind::Inside,
-                            );
                         }
                         if row.gained_focus() || cursor && (step != 0 || query_changed) {
                             row.scroll_to_me(None);
@@ -3944,7 +3954,7 @@ impl Workbench {
                 let valid = !name.is_empty() && !duplicate && !unchanged && !invalid_name;
                 if !valid && !just_opened && !unchanged {
                     ui.colored_label(
-                        chrome::colors(ui).marker,
+                        chrome::colors(ui).error,
                         if invalid_name {
                             self.t("Use up to 120 printable characters.", "名称最多可用 120 个可打印字符。")
                         } else if duplicate {

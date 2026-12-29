@@ -620,15 +620,17 @@ impl Workbench {
                     egui::Order::Foreground,
                     egui::Id::new("file-drop"),
                 ));
+                let c = chrome::context_colors(ctx);
+                let [r, g, b, _] = c.panel.to_array();
                 paint.rect_filled(
                     area,
                     2.0,
-                    egui::Color32::from_rgba_unmultiplied(246, 245, 242, 244),
+                    egui::Color32::from_rgba_unmultiplied(r, g, b, 244),
                 );
                 paint.rect_stroke(
                     area,
                     2.0,
-                    egui::Stroke::new(1.0_f32, if invalid { chrome::context_colors(ctx).marker } else { chrome::context_colors(ctx).ink }),
+                    egui::Stroke::new(1.0_f32, if invalid { c.error } else { c.marker }),
                     egui::StrokeKind::Inside,
                 );
                 paint.text(
@@ -636,7 +638,7 @@ impl Workbench {
                     egui::Align2::CENTER_CENTER,
                     label,
                     egui::FontId::new(22.0, chrome::heading_family()),
-                    chrome::context_colors(ctx).ink,
+                    if invalid { c.error } else { c.ink },
                 );
                 if !names.is_empty() {
                     paint.with_clip_rect(area.shrink(10.0)).text(
@@ -644,7 +646,7 @@ impl Workbench {
                         egui::Align2::CENTER_CENTER,
                         names.join(", "),
                         egui::FontId::proportional(16.0),
-                        chrome::context_colors(ctx).muted,
+                        c.muted,
                     );
                 }
             }
@@ -929,8 +931,7 @@ impl Workbench {
                     .clicked();
             });
         });
-        ui.add_space(5.);
-        ui.separator();
+        ui.add_space(14.);
         close
     }
 
@@ -946,9 +947,9 @@ impl Workbench {
             (p.interface_theme, p.window_temperature_kelvin, p.accent)
         };
         let before = appearance(draft.navigation);
-        let modal = chrome::modal_inset(ctx, "import_preferences", 25, |ui| {
-            let width = (ctx.content_rect().width() - 112.0).clamp(1.0, 780.0);
-            let height = (ctx.content_rect().height() - 215.0).clamp(80.0, 468.0);
+        let modal = chrome::modal(ctx, "import_preferences", |ui| {
+            let width = chrome::dialog_width(ctx, 780.0);
+            let height = chrome::dialog_body_height(ctx).min(512.0);
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.horizontal(|ui| {
@@ -977,7 +978,7 @@ impl Workbench {
             };
             let category = label(page);
             let tabs = |ui: &mut Ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().item_spacing.y = 5.0;
                 ui.spacing_mut().interact_size.y = 41.0;
                 // No shortcut column here. Keep all of “Save and history” in 164 px.
                 ui.spacing_mut().icon_spacing = 0.0;
@@ -1029,16 +1030,13 @@ impl Workbench {
             };
             let mut categories = body;
             if columns {
-                let (list, gap, padding) = if width >= 680.0 {
-                    (176.0, 17.0, 29.0)
+                let (list, gap) = if width >= 680.0 {
+                    (176.0, 46.0)
                 } else {
-                    (164.0, 10.0, 23.0)
+                    (164.0, 33.0)
                 };
                 categories.set_width(list);
-                let rule = categories.right() + gap;
-                ui.painter()
-                    .vline(rule, body.y_range(), (1.0, chrome::colors(ui).line));
-                body.min.x = rule + padding;
+                body.min.x = categories.right() + gap;
                 let mut column = ui.new_child(egui::UiBuilder::new().max_rect(categories));
                 egui::ScrollArea::vertical()
                     .id_salt("preference-categories")
@@ -1054,7 +1052,7 @@ impl Workbench {
                     .show_ui(&mut picker, tabs);
             }
             let mut panel = ui.new_child(egui::UiBuilder::new().max_rect(body));
-            panel.spacing_mut().item_spacing.y = 9.0;
+            panel.spacing_mut().item_spacing.y = 12.0;
             egui::ScrollArea::vertical()
                 .id_salt(("preference-panel", page as u8))
                 .auto_shrink([false, false])
@@ -1106,24 +1104,11 @@ impl Workbench {
                         }
                     }
                 });
-            ui.add_space(24.0);
-            ui.painter().hline(
-                ui.max_rect().x_range(),
-                ui.next_widget_position().y,
-                (1.0, chrome::colors(ui).line),
-            );
-            ui.add_space(6.0);
-            chrome::dialog_actions(ui, |ui| {
-                let colors = chrome::colors(ui);
+            ui.add_space(10.);
+            chrome::dialog_footer(ui, |ui| {
                 let button = ui.add_enabled(
                     !self.busy,
-                    egui::Button::new(
-                        RichText::new(self.t("Save", "保存"))
-                            .font(chrome::medium(16.0))
-                            .color(colors.paper),
-                    )
-                    .fill(colors.ink)
-                    .min_size(Vec2::new(100.0, 40.0)),
+                    chrome::dialog_primary(self.t("Save", "保存")).min_size(Vec2::new(100.0, 40.0)),
                 );
                 #[cfg(feature = "qa-benchmark")]
                 ctx.data_mut(|d| {
@@ -1208,7 +1193,7 @@ impl Workbench {
                 self.import_file_list(ui, files.iter().map(|file| file.name.as_str()));
                 if !ready {
                     ui.colored_label(
-                        chrome::colors(ui).marker,
+                        chrome::colors(ui).warning,
                         self.t(
                             "Select one model file and its related assets.",
                             "请选择一个模型文件及关联素材。",
@@ -1449,5 +1434,58 @@ mod tests {
         assert!(app.busy);
         assert!(app.imports.failure.is_none());
         assert!(app.imports.file_names.is_empty());
+    }
+
+    #[test]
+    fn file_hover_uses_the_current_panel_and_distinguishes_invalid_files_without_opening() {
+        use crate::viewport::NavigationPreferences;
+        use egui::{HoveredFile, Pos2, RawInput, Rect, Shape};
+
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
+        let area = screen.shrink2(Vec2::new(30., 91.));
+        let session = app.session.clone();
+        for theme in [chrome::InterfaceTheme::Dark, chrome::InterfaceTheme::Light] {
+            chrome::apply_appearance(
+                &ctx,
+                NavigationPreferences {
+                    interface_theme: theme,
+                    accent: chrome::Accent::Blue,
+                    window_temperature_kelvin: 4500,
+                    ..Default::default()
+                },
+            );
+            for (file, invalid) in [("Plan.fm", false), ("Plan.txt", true)] {
+                let raw = RawInput {
+                    screen_rect: Some(screen),
+                    hovered_files: vec![HoveredFile {
+                        path: Some(file.into()),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                };
+                let frame = ctx.run(raw, |ctx| app.accept_file_drop(ctx));
+                let c = chrome::context_colors(&ctx);
+                let [r, g, b, _] = c.panel.to_array();
+                let veil = egui::Color32::from_rgba_unmultiplied(r, g, b, 244);
+                let edge = if invalid { c.error } else { c.marker };
+                let title = if invalid { c.error } else { c.ink };
+                let shapes = &frame.shapes;
+                assert!(shapes.iter().any(
+                    |s| matches!(&s.shape, Shape::Rect(v) if v.rect == area && v.fill == veil)
+                ));
+                assert!(shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(v) if v.rect == area && v.stroke.color == edge)));
+                assert!(
+                    shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, Shape::Text(t) if t.fallback_color == title))
+                );
+                assert!(shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == file && t.fallback_color == c.muted)));
+                assert!(!app.busy && app.imports.failure.is_none() && app.imports.staged.is_none());
+                assert_eq!(app.session, session);
+            }
+        }
     }
 }

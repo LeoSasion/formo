@@ -74,6 +74,7 @@ impl Viewport {
             return None;
         }
         let axes = cage.frame.frame.transposed().0.map(DVec3::from_array);
+        let colors = crate::chrome::context_colors(painter.ctx());
         let mut hot = None;
         let mut nearest = 9.;
         for i in 0..3 {
@@ -126,21 +127,18 @@ impl Viewport {
                         }
                         for d in [egui::vec2(4., 0.), egui::vec2(0., 4.)] {
                             let line = [pixel - d, pixel + d];
-                            painter.line_segment(
-                                line,
-                                egui::Stroke::new(3.5_f32, crate::chrome::PANEL),
-                            );
-                            painter.line_segment(
-                                line,
-                                egui::Stroke::new(1.8_f32, crate::chrome::MARKER),
-                            );
+                            painter.line_segment(line, Stroke::new(3.5_f32, colors.panel));
+                            painter.line_segment(line, Stroke::new(1.8_f32, colors.marker));
                         }
                     }
                 }
             }
         }
         let (pixel, grip) = hot?;
-        painter.circle_stroke(pixel, 7., egui::Stroke::new(1.5_f32, crate::chrome::MARKER));
+        if dark_workspace(painter.ctx()) {
+            painter.circle_stroke(pixel, 7., Stroke::new(3.25_f32, colors.panel));
+        }
+        painter.circle_stroke(pixel, 7., Stroke::new(1.5_f32, colors.marker));
         Some(grip)
     }
 }

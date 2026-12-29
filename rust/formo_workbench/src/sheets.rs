@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::{Action, Workbench};
 use crate::{
     api,
-    chrome::{self, INK, LINE, MARKER, MUTED, PAPER},
+    chrome::{self, LINE, MARKER, MUTED, PAPER},
 };
 
 #[derive(Clone, Deserialize)]
@@ -1690,13 +1690,7 @@ impl Workbench {
                             let enabled = !self.busy && !self.sheets.exporting;
                             let pdf = ui.add_enabled(
                                 enabled && self.sheet_can_export(sheet, Format::Pdf),
-                                egui::Button::new(
-                                    RichText::new(self.t("Export PDF", "导出 PDF"))
-                                        .font(chrome::medium(17.0))
-                                        .color(Color32::WHITE),
-                                )
-                                .fill(INK)
-                                .min_size(size),
+                                chrome::dialog_primary(self.t("Export PDF", "导出 PDF")).min_size(size),
                             );
                             if pdf.clicked() {
                                 self.export_sheet(ctx, Format::Pdf);
@@ -2035,11 +2029,13 @@ impl Workbench {
             if narrow {
                 ui.add_space(6.0);
                 ui.separator();
-                egui::CollapsingHeader::new(
-                    RichText::new(self.t("Position", "位置")).font(chrome::medium(18.0)),
-                )
-                .id_salt("sheet-view-position")
-                .show_unindented(ui, position_fields);
+                chrome::section(
+                    ui,
+                    egui::Id::new("sheet-view-position"),
+                    self.t("Position", "位置"),
+                    false,
+                    position_fields,
+                );
             }
             if item.problem.as_deref() == Some("raster") {
                 vector = ui

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::{Action, Workbench};
 use crate::{
     api::{self, AnimationPlan, SavedRender, SceneAnimation, Update},
-    chrome::{self, CANVAS, INK},
+    chrome::{self, CANVAS},
     viewport::{CaptureFrame, CaptureSource},
 };
 
@@ -949,12 +949,11 @@ impl Workbench {
                 if ui
                     .add_enabled(
                         self.enabled(action, ui.ctx()),
-                        egui::Button::new(
-                            RichText::new(if self.is_native() { self.t("Export Animation…", "导出动画…") } else { self.t("Export Video…", "导出视频…") })
-                                .color(egui::Color32::WHITE),
-                        )
-                        .fill(INK)
-                        .min_size(Vec2::new(118.0, 42.0)),
+                        chrome::dialog_primary(if self.is_native() {
+                            self.t("Export Animation…", "导出动画…")
+                        } else {
+                            self.t("Export Video…", "导出视频…")
+                        }).min_size(Vec2::new(118.0, 42.0)),
                     )
                     .clicked()
                 {

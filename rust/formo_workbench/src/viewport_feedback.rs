@@ -185,7 +185,17 @@ fn caption(
     let Some(area) = place(painter.clip_rect().shrink(4.0), desired, obstacles) else {
         return Rect::NOTHING;
     };
-    painter.rect_filled(area, 2, if typed { colors.active } else { colors.panel });
+    if typed {
+        crate::chrome::accent(painter, area);
+    } else {
+        painter.rect(
+            area,
+            2,
+            colors.panel,
+            egui::Stroke::new(1.0_f32, colors.line),
+            egui::StrokeKind::Inside,
+        );
+    }
     painter.galley(area.min + Vec2::new(6.0, 3.0), text, color);
     area.expand(2.0)
 }
@@ -693,11 +703,22 @@ mod tests {
                 assert_eq!(ink, endpoint);
             }
             assert_eq!(labels.next(), Some(palette.ink));
-            for fill in [palette.panel, palette.active] {
-                assert!(output.shapes.iter().any(|s| {
-                    matches!(&s.shape, egui::Shape::Rect(r) if r.fill == fill)
-                }));
-            }
+            let mut rects = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) => Some(r),
+                _ => None,
+            });
+            assert!(
+                rects
+                    .clone()
+                    .any(|r| r.fill == palette.panel && r.stroke.color == palette.line)
+            );
+            let typed = rects.clone().find(|r| r.fill == palette.active).unwrap();
+            assert!(rects.any(|r| {
+                r.fill == palette.marker
+                    && r.rect.min == typed.rect.min
+                    && r.rect.height() == typed.rect.height()
+                    && r.rect.width() < typed.rect.width()
+            }));
         }
     }
 

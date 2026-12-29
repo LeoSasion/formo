@@ -145,7 +145,7 @@ impl Workbench {
         } else {
             "圆弧"
         };
-        ui.label(RichText::new(self.t("Geometry", "几何属性")).strong());
+        ui.label(RichText::new(self.t("Geometry", "几何属性")).font(chrome::medium(16.0)));
         field_row(ui, self.t("Type", "类型"), |ui| {
             ui.label(self.t(en, zh));
         });
@@ -201,7 +201,7 @@ impl Workbench {
             ui.label(self.units.length(curve.radius));
         });
         ui.separator();
-        ui.label(RichText::new(self.t("Assignment", "归属")).strong());
+        ui.label(RichText::new(self.t("Assignment", "归属")).font(chrome::medium(16.0)));
         let mut layer = if curve.layers.len() == 1 {
             Some(curve.layers[0].as_str())
         } else {

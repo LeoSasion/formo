@@ -87,6 +87,8 @@ mod panel_tasks;
 mod roof_task;
 #[path = "desktop_replay_appearance.rs"]
 mod appearance;
+#[path = "desktop_replay_ui_states.rs"]
+mod ui_states;
 #[path = "desktop_replay_room.rs"]
 mod room;
 #[path = "desktop_replay_rotation.rs"]
@@ -145,6 +147,7 @@ impl Suites {
                 "clipboard"
                     | "clipboard-linked-wrapper"
                     | "clipboard-root-paste"
+                    | "clipboard-member-rotation"
                     | "clipboard-child-wrap"
                     | "scenes"
                     | "qt-scenes"
@@ -452,6 +455,7 @@ impl Suites {
                     | "furniture-task"
                     | "roof-task"
                     | "appearance"
+                    | "ui-states"
                     | "release-copy"
                     | "parts-panel"
                     | "split-parts"
@@ -613,6 +617,23 @@ impl Replay {
         }
         check(part.can_extrude() == (height == 0.), "wrong profile role")?;
         Ok(b)
+    }
+
+    // An unsnapped click in empty space goes through a floating-point screen
+    // projection. Measure that part in pixels, then check edits against the
+    // exact coordinates actually picked and stored.
+    fn check_unsnapped_pick(
+        &self,
+        ctx: &Context,
+        expected: [f32; 3],
+        actual: [f32; 3],
+    ) -> Result<(), String> {
+        let screen = |p| self.app.viewport.replay_position(p).ok_or("pick offscreen");
+        let pixels = screen(actual)?.distance(screen(expected)?) * ctx.pixels_per_point();
+        check(
+            pixels < 0.01 && (actual[2] - expected[2]).abs() < 1e-6,
+            &format!("expected pick {expected:?}, got {actual:?} ({pixels} px)"),
+        )
     }
 
     fn check_drawing_frame(&mut self, ctx: &Context, second: [f32; 3]) -> Result<(), String> {
@@ -3827,21 +3848,47 @@ impl Replay {
                 )?;
                 self.app.run(ctx, Action::CloseProject);
             }
-            521 => check(
-                !self.app.alternate_mode && self.app.edit_path.len() == 1,
-                "rotate the original child",
-            )?,
+            521 => {
+                check(
+                    !self.app.alternate_mode && self.app.edit_path.len() == 1,
+                    "rotate the original child",
+                )?;
+                let Gesture::Rotate { center, arm: Some(arm), .. } = &self.app.gesture else {
+                    return Err("rotation requires a picked center and reference arm".into());
+                };
+                check(
+                    center.position == [0.; 3] && center.normal == [0., 0., 1.] && *arm == [1., 0., 0.],
+                    "rotate about the picked origin from the X axis",
+                )?;
+                let mut objects = self.app.objects.iter().collect::<Vec<_>>();
+                objects.sort_by(|a,b| a.bounds.partial_cmp(&b.bounds).unwrap_or(std::cmp::Ordering::Equal));
+                check(objects.len() == 2, "expected the loose face and original child")?;
+                let mut turned = Vec::new();
+                for (object, x) in objects.iter().zip([0., 2.]) {
+                    let [lo, hi] = object.bounds.ok_or("missing member bounds")?;
+                    self.check_unsnapped_pick(ctx, [x, 0., 0.], lo)?;
+                    self.check_unsnapped_pick(ctx, [x + 1., 1., 0.], hi)?;
+                    turned.push((object.id.clone(), [
+                        [-hi[1], lo[0], lo[2]],
+                        [-lo[1], hi[0], hi[2]],
+                    ]));
+                }
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-turned-members"), turned));
+            }
             522 => raw.events.push(Event::Text("90°".into())),
             523 => key(raw, Key::Enter, Modifiers::NONE),
             524 | 628 => {
+                let expected = ctx.data_mut(|d| {
+                    d.remove_temp::<Vec<(String, [[f32; 3]; 2])>>(egui::Id::new("qa-turned-members"))
+                }).ok_or("missing original member bounds")?;
                 check(
                     self.app.objects.len() == 2
-                        && self
-                            .app
-                            .objects
-                            .iter()
-                            .any(|o| o.bounds.is_some_and(|[lo, hi]| lo[1] == 2. && hi[1] == 3.)),
-                    "rotate the loose face and original child together",
+                        && !self.app.value_invalid
+                        && expected.iter().all(|(id, bounds)| {
+                            self.app.objects.iter().any(|o| o.id == *id && o.bounds == Some(*bounds))
+                        }),
+                    &format!("rotate the loose face and original child together at {phase}, expected={expected:?}, actual={:?}",
+                        self.app.objects.iter().map(|o| (&o.id, o.bounds)).collect::<Vec<_>>()),
                 )?;
                 key(raw, if phase == 628 { Key::Z } else { Key::S }, ctrl);
             }
@@ -4115,7 +4162,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 21613 + appearance::STEPS {
+        while n == 0 && self.clipboard_phase < ui_states::END {
             let (name, end) = match self.clipboard_phase {
                 // These selectors jump only to isolated project boundaries.
                 // An unfiltered run or an explicit clipboard request always
@@ -4123,6 +4170,10 @@ impl Replay {
                 0..=137 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-root-paste") => {
                     self.clipboard_phase = self.clipboard_phase.max(112);
                     ("clipboard-root-paste", 138)
+                }
+                0..=656 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-member-rotation") => {
+                    self.clipboard_phase = self.clipboard_phase.max(567);
+                    ("clipboard-member-rotation", 657)
                 }
                 0..=962 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-linked-wrapper") => {
                     self.clipboard_phase = self.clipboard_phase.max(916);
@@ -4471,7 +4522,8 @@ impl Replay {
                 21334..=21434 => ("array-task", 21435),
                 21435..=21529 => ("furniture-task", 21530),
                 21530..=21612 => ("roof-task", 21613),
-                _ => ("appearance", 21613 + appearance::STEPS),
+                21613..ui_states::START => ("appearance", ui_states::START),
+                _ => ("ui-states", ui_states::END),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4524,7 +4576,9 @@ impl Replay {
                     self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4317, name)?
                 }
                 "layer-hatch" => {
-                    self.layer_hatch_cycle(ctx, raw, self.clipboard_phase - 5752, "layer-hatch.fm")?
+                    let n = self.clipboard_phase - 5752;
+                    self.layer_hatch_cycle(ctx, raw, n, "layer-hatch.fm")?;
+                    self.reveal_hatch_fields(ctx, raw, n)?;
                 }
                 "wall-brick" => {
                     self.wall_brick_cycle(ctx, raw, self.clipboard_phase - 6044, "wall-brick.fm")?
@@ -4682,6 +4736,7 @@ impl Replay {
                     }
                 }
                 "appearance" => self.appearance_cycle(ctx, raw, self.clipboard_phase - 21613)?,
+                "ui-states" => self.ui_states_cycle(ctx, raw, self.clipboard_phase - ui_states::START)?,
                 "roof-task" => {
                     if !self.roof_task_cycle(ctx, raw, self.clipboard_phase - 21530)? {
                         return Ok(false);
@@ -4904,7 +4959,11 @@ impl Replay {
                     let start = if name == "annotation-values" { 6855 } else { 11697 };
                     self.annotation_values_cycle(ctx, raw, self.clipboard_phase - start, name)?
                 }
-                "brick-mixed" => self.brick_mixed_cycle(ctx,raw,self.clipboard_phase-6438)?,
+                "brick-mixed" => {
+                    if !self.brick_mixed_cycle(ctx, raw, self.clipboard_phase - 6438)? {
+                        return Ok(false);
+                    }
+                }
                 "brick-bonds" => self.brick_bonds_cycle(ctx, raw, self.clipboard_phase - 6223)?,
                 "brick-size" => self.brick_size_cycle(ctx, raw, self.clipboard_phase - 5928)?,
                 "scale-values" => self.scale_values_cycle(ctx, raw, self.clipboard_phase - 5703, name)?,
@@ -5436,6 +5495,7 @@ impl Replay {
                     | "furniture-task"
                     | "roof-task"
                     | "appearance"
+                    | "ui-states"
                     | "release-copy"
                     | "parts-panel"
                     | "split-parts"
@@ -6376,6 +6436,9 @@ impl App for Replay {
             self.step_screenshots.extend(raw.events.iter().cloned());
         }
         let result = self.drive(ctx, raw);
+        if self.stage == 0 {
+            ui_states::hold_file_hover(raw, self.clipboard_phase);
+        }
         if phase != self.clipboard_phase || self.stage != 0 {
             self.step_screenshots.clear();
         }
@@ -6395,6 +6458,9 @@ impl App for Replay {
             return;
         }
         self.app.update(ctx, frame);
+        if (ui_states::START..ui_states::END).contains(&self.clipboard_phase) {
+            ui_states::observe(ctx);
+        }
         // Inspect only the front dialog, after painting and before egui drains
         // its shapes. A matching name in the outliner must not count as a review.
         if self.app.dialog.is_some()
@@ -6462,6 +6528,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             Some("light") => crate::chrome::InterfaceTheme::Light,
             Some("dark") => crate::chrome::InterfaceTheme::Dark,
             _ => return Err(Error::other("Expected light or dark").into()),
+        };
+        navigation.chinese = match parts.next() {
+            None => true,
+            Some("en") => false,
+            _ => return Err(Error::other("Expected optional en locale").into()),
         };
         if parts.next().is_some() {
             return Err(Error::other("Unexpected QA layout argument").into());

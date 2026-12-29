@@ -447,7 +447,7 @@ impl Workbench {
                     });
             }
             if let Some(error) = &dialog.error {
-                ui.label(RichText::new(error).color(chrome::colors(ui).marker));
+                ui.label(RichText::new(error).color(chrome::colors(ui).error));
             }
             chrome::dialog_footer(ui, |ui| {
                 let ready = dialog.source().is_some()
@@ -597,8 +597,6 @@ impl Workbench {
 
     fn delivery_fields(&self, ui: &mut Ui, dialog: &mut ExportDialog, format: &str) {
         ui.spacing_mut().item_spacing.y = 12.0;
-        ui.visuals_mut().widgets.inactive.bg_stroke =
-            egui::Stroke::new(1.0_f32, Color32::from_gray(155));
         egui::Grid::new("delivery fields")
             .min_col_width(80.0)
             .spacing([12.0, 12.0])

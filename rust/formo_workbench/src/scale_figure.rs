@@ -309,7 +309,7 @@ impl Gallery {
             }
         });
         if let Some(error) = &self.error {
-            ui.colored_label(chrome::colors(ui).marker, error);
+            ui.colored_label(chrome::colors(ui).error, error);
         }
         clicked
     }
@@ -570,7 +570,7 @@ impl Editor {
             }
         });
         if let Some(e) = &self.error {
-            ui.colored_label(chrome::colors(ui).marker, e);
+            ui.colored_label(chrome::colors(ui).error, e);
         } else {
             ui.weak(t(
                 "Applies to new documents only. Custom images are copied locally.",

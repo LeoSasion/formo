@@ -149,12 +149,10 @@ pub(super) fn preference_checkbox(ui: &mut Ui, checked: &mut bool, label: &str) 
 
 impl Workbench {
     pub(super) fn general_preferences_panel(&self, ui: &mut Ui, draft: &mut NavigationPreferences) {
-        ui.spacing_mut().item_spacing.y = 5.0;
+        ui.spacing_mut().item_spacing.y = 9.0;
         ui.spacing_mut().interact_size.y = 38.0;
         self.appearance_preferences(ui, draft);
-        ui.add_space(7.0);
-        ui.separator();
-        ui.add_space(4.0);
+        ui.add_space(19.0);
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(self.t("Interface and navigation", "界面与导航"))

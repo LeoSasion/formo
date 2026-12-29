@@ -242,7 +242,7 @@ impl Workbench {
     pub(super) fn solid_inspector_panel(&mut self, ui: &mut Ui) {
         self.panel_heading(ui, self.t("Solid Inspector", "实体诊断"));
         if let Some(error) = &self.solid_inspector.error {
-            ui.label(RichText::new(error).color(chrome::colors(ui).marker));
+            ui.label(RichText::new(error).color(chrome::colors(ui).error));
         }
         if self.solid_inspector.waiting {
             ui.horizontal(|ui| {

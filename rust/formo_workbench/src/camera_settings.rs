@@ -161,7 +161,7 @@ impl Workbench {
         );
         egui::TopBottomPanel::bottom("camera_actions")
             .show_separator_line(false)
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 16)))
+            .frame(egui::Frame::new().inner_margin(super::inspector::panel_margin(ui, 16)))
             .show_inside(ui, |ui| {
                 ui.horizontal(|ui| {
                     reset = ui
@@ -182,7 +182,7 @@ impl Workbench {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(20, 14))
+                    .inner_margin(super::inspector::panel_margin(ui, 20))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 10.0;
                         ui.label(

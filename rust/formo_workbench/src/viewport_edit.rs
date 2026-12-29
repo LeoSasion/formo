@@ -1,5 +1,5 @@
 use super::{Bounds, CursorProjection, Frame, Geometry, Mat3, ModelAxis, Ray, ScaleGrip, Vec3, clip_segment};
-use crate::chrome::{INK, MARKER, PANEL};
+use crate::chrome::{MARKER, context_colors};
 use eframe::egui::{self, Color32, Rect, Stroke, StrokeKind, Vec2};
 use std::collections::{BTreeMap, HashSet};
 
@@ -32,9 +32,15 @@ pub(super) fn draw_scope(painter: &egui::Painter, viewport: Rect, area: Rect) {
         area.left_bottom(),
         area.left_top(),
     ];
-    let stroke = Stroke::new(1.0_f32, crate::chrome::MUTED.gamma_multiply(0.8));
+    let colors = context_colors(painter.ctx());
+    let stroke = Stroke::new(1.0_f32, colors.muted.gamma_multiply(0.8));
+    let dark = super::dark_workspace(painter.ctx());
     for pair in corners.windows(2) {
         if let Some(segment) = clip_segment(viewport, pair[0], pair[1]) {
+            if dark {
+                let backing = Stroke::new(2.75_f32, Color32::from_black_alpha(184));
+                painter.extend(egui::Shape::dashed_line(&segment, backing, 4.0, 4.0));
+            }
             painter.extend(egui::Shape::dashed_line(&segment, stroke, 4.0, 4.0));
         }
     }
@@ -472,6 +478,8 @@ pub(super) fn scale_cage(
         }
     };
     let vertices = bounds.corners().map(|p| transform(axes * p));
+    let colors = context_colors(painter.ctx());
+    let dark = super::dark_workspace(painter.ctx());
     for i in 0..8 {
         for bit in [1, 2, 4] {
             let j = i ^ bit;
@@ -481,6 +489,12 @@ pub(super) fn scale_cage(
                     frame.screen(rect, vertices[j]),
                 )
             {
+                if dark {
+                    painter.line_segment(
+                        [a, b],
+                        Stroke::new(2.75_f32, Color32::from_black_alpha(184)),
+                    );
+                }
                 painter.line_segment([a, b], Stroke::new(1.0_f32, marker));
             }
         }
@@ -489,8 +503,13 @@ pub(super) fn scale_cage(
         if let Some(pos) = frame.screen(rect, transform(Vec3::from_array(handle.handle))) {
             let grip = Rect::from_center_size(pos, Vec2::splat(9.0));
             let active = hovered.is_some_and(|hover| hover.handle == handle.handle);
-            painter.rect_filled(grip, 0, if active { marker } else { PANEL });
-            painter.rect_stroke(grip, 0, Stroke::new(1.0_f32, INK), StrokeKind::Inside);
+            let edge = if active && dark {
+                colors.panel
+            } else {
+                colors.ink
+            };
+            painter.rect_filled(grip, 0, if active { marker } else { colors.panel });
+            painter.rect_stroke(grip, 0, Stroke::new(1.0_f32, edge), StrokeKind::Inside);
         }
     }
 }

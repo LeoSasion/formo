@@ -382,9 +382,9 @@ impl Workbench {
             self.panel_heading(ui, self.t("Layers", "图层"));
             return;
         }
-        ui.add_space(5.);
+        ui.add_space(8.);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(self.t("Layers", "图层")).font(chrome::medium(19.)));
+            ui.label(RichText::new(self.t("Layers", "图层")).font(chrome::medium(20.)));
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 let add = self.icon_button(
                     ui,
@@ -422,7 +422,7 @@ impl Workbench {
                 }
             });
         });
-        ui.add_space(4.);
+        ui.add_space(12.);
     }
 
     pub(super) fn start_folder_editor(&mut self, rename: Option<String>, parent: Option<String>) {
@@ -461,11 +461,13 @@ impl Workbench {
         } else {
             self.t("New folder", "新建目录")
         };
-        if let Some(parent) = &editor.parent {
-            ui.label(format!("{label}  /  {parent}"));
-        } else {
-            ui.label(label);
-        }
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(label).font(chrome::medium(16.0)));
+            if let Some(parent) = &editor.parent {
+                let path = RichText::new(format!("  /  {parent}")).color(chrome::colors(ui).muted);
+                ui.add(egui::Label::new(path).truncate()).on_hover_text(parent);
+            }
+        });
         let input = ui.add(
             egui::TextEdit::singleline(&mut editor.value)
                 .id_salt("layer-folder-editor")
@@ -490,15 +492,20 @@ impl Workbench {
         let duplicate = self.layer_folders.iter().any(|f| f.name == name);
         let valid = !name.is_empty() && !duplicate && !name.chars().any(char::is_control);
         if duplicate && editor.rename.as_deref() != Some(name) {
-            ui.weak(self.t("Folder name in use", "目录名已使用"));
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                self.t("Folder name in use", "目录名已使用"),
+            );
         }
         let mut save = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let mut cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
         ui.horizontal(|ui| {
-            save |= ui
-                .add_enabled(valid, egui::Button::new(self.t("Save", "保存")))
+            let size = Vec2::new(76.0, 28.0);
+            let apply = chrome::dialog_primary(self.t("Save", "保存")).min_size(size);
+            save |= ui.add_enabled(valid, apply).clicked();
+            cancel |= ui
+                .add(chrome::dialog_secondary(self.t("Cancel", "取消")).min_size(size))
                 .clicked();
-            cancel |= ui.button(self.t("Cancel", "取消")).clicked();
         });
         if cancel {
             return;

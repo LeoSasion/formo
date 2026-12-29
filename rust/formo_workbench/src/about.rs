@@ -403,14 +403,14 @@ impl Workbench {
                 }
                 "failed" => {
                     ui.colored_label(
-                        chrome::colors(ui).marker,
+                        chrome::colors(ui).error,
                         update.error.as_deref().unwrap_or("Update check failed"),
                     );
                 }
                 _ => {}
             },
             Some(Err(error)) => {
-                ui.colored_label(chrome::colors(ui).marker, error);
+                ui.colored_label(chrome::colors(ui).error, error);
             }
             None => {}
         }

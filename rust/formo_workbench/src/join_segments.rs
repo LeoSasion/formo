@@ -4,7 +4,7 @@ use eframe::egui::{self, Align, Color32, Context, RichText, Ui, Vec2};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Tool, Workbench, inspector::field_row};
+use super::{Tool, Workbench};
 use crate::{api, chrome};
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -175,7 +175,7 @@ impl Workbench {
             .frame(
                 egui::Frame::new()
                     .fill(chrome::colors(ui).panel)
-                    .inner_margin(egui::Margin::symmetric(16, 10)),
+                    .inner_margin(super::inspector::panel_margin(ui, 16)),
             )
             .show_inside(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -188,7 +188,7 @@ impl Workbench {
                         .clicked();
                     cancel = ui
                         .add(
-                            egui::Button::new(self.t("Cancel", "取消"))
+                            chrome::dialog_secondary(self.t("Cancel", "取消"))
                                 .min_size(Vec2::new(82.0, 36.0)),
                         )
                         .clicked();
@@ -199,33 +199,47 @@ impl Workbench {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::same(20))
+                    .inner_margin(super::inspector::panel_margin(ui, 20))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 7.0;
-                        ui.label(RichText::new(self.t("Join segments", "合并线段")).size(22.0));
+                        let muted = chrome::colors(ui).muted;
                         ui.label(
-                            RichText::new(if self.join_segments.ids.is_empty() {
-                                self.t("Active edit context", "当前编辑上下文")
-                            } else {
-                                self.t("Selection preview", "选区预演")
-                            })
-                            .color(chrome::colors(ui).muted),
+                            RichText::new(self.t("Join segments", "合并线段"))
+                                .font(chrome::medium(19.0)),
                         );
+                        let scope = if self.join_segments.ids.is_empty() {
+                            self.t("Active edit context", "当前编辑上下文")
+                        } else {
+                            self.t("Selection preview", "选区预演")
+                        };
+                        ui.colored_label(muted, scope);
                         if self.join_segments.pending {
-                            ui.label(self.t("Checking collinear segments…", "正在检查共线线段…"));
+                            ui.colored_label(
+                                muted,
+                                self.t("Checking collinear segments…", "正在检查共线线段…"),
+                            );
                             return;
                         }
-                        ui.label(RichText::new(self.t("Preview", "预演")).size(17.0));
+                        if let Some(error) = &self.error {
+                            ui.colored_label(ui.visuals().error_fg_color, error);
+                            if self.join_segments.preview.is_none() {
+                                return;
+                            }
+                        }
+                        ui.label(
+                            RichText::new(self.t("Preview", "预演")).font(chrome::medium(16.0)),
+                        );
                         for (title, total) in [
                             (self.t("Points to remove", "移除点数"), removed),
                             (self.t("Points to keep", "保留点数"), kept),
                         ] {
-                            field_row(ui, title, |ui| {
-                                ui.label(total.to_string());
-                            });
+                            count_row(ui, None, title, total);
                         }
                         ui.separator();
-                        ui.label(RichText::new(self.t("Reasons to keep", "保留原因")).size(17.0));
+                        ui.label(
+                            RichText::new(self.t("Reasons to keep", "保留原因"))
+                                .font(chrome::medium(16.0)),
+                        );
                         for (reason, en, zh) in [
                             (Reason::Kink, "Corner", "转角"),
                             (Reason::Branch, "Branch", "分支"),
@@ -236,14 +250,12 @@ impl Workbench {
                             ),
                             (Reason::Curve, "Part of a curve", "属于曲线"),
                         ] {
-                            let title = self.t(en, zh);
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("●").color(reason.color()));
-                                ui.label(title);
-                                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(self.join_segments.count(reason).to_string());
-                                });
-                            });
+                            count_row(
+                                ui,
+                                Some(reason.color()),
+                                self.t(en, zh),
+                                self.join_segments.count(reason),
+                            );
                         }
                         let hint = if removed != 0 {
                             self.t(
@@ -253,10 +265,9 @@ impl Workbench {
                         } else {
                             self.t("No collinear segments to join.", "没有可合并的共线线段。")
                         };
-                        ui.label(
-                            RichText::new(self.error.as_deref().unwrap_or(hint))
-                                .color(chrome::colors(ui).muted),
-                        );
+                        if self.error.is_none() {
+                            ui.colored_label(muted, hint);
+                        }
                     });
             });
         if cancel {
@@ -266,4 +277,18 @@ impl Workbench {
             self.apply_join_segments(ui.ctx());
         }
     }
+}
+
+fn count_row(ui: &mut Ui, dot: Option<Color32>, title: &str, total: usize) {
+    ui.horizontal(|ui| {
+        if let Some(color) = dot {
+            ui.colored_label(color, "●");
+        }
+        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(total.to_string()).font(chrome::medium(16.0)));
+            ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+                ui.add(egui::Label::new(title).wrap());
+            });
+        });
+    });
 }

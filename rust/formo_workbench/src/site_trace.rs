@@ -1,7 +1,6 @@
 //! Local XY path drawing. Keep uncommitted nodes and node drags out of the model.
 use super::*;
 use crate::app::Tool;
-use crate::chrome::{MARKER, PAPER};
 use crate::viewport::{CubeFace, HomeCamera, View, ViewportResponse};
 use glam::Vec3;
 
@@ -221,11 +220,12 @@ impl Workbench {
             nearest
         };
         let p = ui.painter();
+        let colors = chrome::colors(ui);
         if trace.nodes.is_empty() && trace.grab.is_none() {
             let source = pointer.drag_from.unwrap_or(pixel);
             if let Some((i, j)) = pick(source) {
                 if let Some(at) = self.viewport.path_pixel(overlays.paths[i].points[j].into()) {
-                    p.circle_stroke(at, 6.5, Stroke::new(2.0_f32, MARKER));
+                    p.circle_stroke(at, 6.5, Stroke::new(2.0_f32, colors.marker));
                 }
                 if response.clicked || pointer.drag_from.is_some() {
                     trace.grab = Some((i, j));
@@ -307,11 +307,11 @@ impl Workbench {
             }
             if let Some(at) = self.viewport.path_pixel(point) {
                 if let Some(last) = self.viewport.path_pixel(a) {
-                    p.line_segment([last, at], Stroke::new(1.75_f32, MARKER));
+                    p.line_segment([last, at], Stroke::new(1.75_f32, colors.marker));
                     anchor = last.lerp(at, 0.5);
                 }
                 if close {
-                    p.circle_stroke(at, 7.0, Stroke::new(2.0_f32, MARKER));
+                    p.circle_stroke(at, 7.0, Stroke::new(2.0_f32, colors.marker));
                     label.push(self.t("Close", "闭合").to_owned());
                 }
             }
@@ -320,7 +320,7 @@ impl Workbench {
         }
         if !label.is_empty() {
             let galley =
-                p.layout_no_wrap(label.join("  ·  "), FontId::proportional(14.0), chrome::INK);
+                p.layout_no_wrap(label.join("  ·  "), FontId::proportional(14.0), colors.ink);
             let size = galley.size() + Vec2::new(12.0, 6.0);
             let available = p.clip_rect().shrink2(size * 0.5 + Vec2::splat(4.0));
             if available.is_positive() {
@@ -329,8 +329,8 @@ impl Workbench {
                     at = available.clamp(pixel + Vec2::new(0.0, 40.0));
                 }
                 let area = Rect::from_center_size(at, size);
-                p.rect_filled(area, 2, PAPER);
-                p.galley(area.min + Vec2::new(6.0, 3.0), galley, chrome::INK);
+                p.rect_filled(area, 2, colors.panel);
+                p.galley(area.min + Vec2::new(6.0, 3.0), galley, colors.ink);
             }
         }
     }
@@ -351,8 +351,12 @@ impl Workbench {
             }
         }
         if !points.is_empty() {
-            self.viewport
-                .draw_site_marks(ui.painter(), [(points.as_slice(), closed, "", None)], None);
+            self.viewport.draw_site_marks(
+                ui.painter(),
+                [(points.as_slice(), closed, "", None)],
+                None,
+                Some(chrome::colors(ui).marker),
+            );
         }
     }
 }

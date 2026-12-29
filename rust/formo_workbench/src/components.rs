@@ -9,7 +9,7 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Align2, Color32, Context, FontId, Layout, Rect, RichText, Stroke, Ui, Vec2,
+    self, Align, Align2, Color32, Context, FontId, Layout, Rect, RichText, Ui, Vec2,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -17,7 +17,7 @@ use serde_json::json;
 use super::{Action, Panel, Tool, Workbench, actions::{NameTarget, RowTargets}};
 use crate::{
     api,
-    chrome::{self, INK},
+    chrome,
     viewport::{RenderScene, ViewportResponse},
 };
 
@@ -1059,7 +1059,7 @@ impl Workbench {
         let report = match self.components.parts_result.as_ref().unwrap() {
             Ok(report) => report,
             Err(error) => {
-                ui.colored_label(chrome::colors(ui).marker, error);
+                ui.colored_label(ui.visuals().error_fg_color, error);
                 return;
             }
         };
@@ -1149,7 +1149,7 @@ impl Workbench {
         }
         if count > 0 {
             ui.separator();
-            ui.label(RichText::new(self.t("Cut list", "下料清单")).size(17.0));
+            ui.label(RichText::new(self.t("Cut list", "下料清单")).font(chrome::medium(16.0)));
             let colors = chrome::colors(ui);
             let mut line = |size: &str, material: &str, qty: &str, color| {
                 ui.horizontal(|ui| {
@@ -2017,7 +2017,7 @@ impl Workbench {
 
     pub(super) fn component_library(&mut self, ui: &mut Ui) {
         self.refresh_component_library(ui.ctx());
-        ui.add_space(10.0);
+        ui.spacing_mut().item_spacing = Vec2::splat(10.0);
         ui.horizontal(|ui| {
             let back = self.t("Back to Structure", "返回结构");
             if self.icon_button(ui, "chevron_left", back, true).clicked() {
@@ -2029,33 +2029,21 @@ impl Workbench {
             } else {
                 self.t("Components", "组件")
             };
-            ui.label(RichText::new(title).font(FontId::new(22.0, chrome::heading_family())));
+            ui.label(RichText::new(title).font(chrome::medium(19.0)));
         });
-        ui.add_space(7.0);
+        ui.add_space(6.0);
         let placeholder = self.t("Search components…", "搜索组件…");
-        egui::Frame::new()
-            .fill(SEARCH_BACKGROUND)
-            .stroke(Stroke::new(1.0_f32, chrome::colors(ui).line))
-            .corner_radius(4)
-            .inner_margin(egui::Margin::symmetric(8, 3))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(icon) = self.icons.image("search", 15.0) {
-                        ui.add(icon);
-                    }
-                    let _search = ui.add(
-                        egui::TextEdit::singleline(&mut self.components.search)
-                            .desired_width(ui.available_width())
-                            .hint_text(placeholder)
-                            .frame(false),
-                    );
-                    #[cfg(any(test, feature = "qa-benchmark"))]
-                    ui.ctx().data_mut(|d| {
-                        d.insert_temp(egui::Id::new("qa-library-search"), _search.rect.center())
-                    });
-                });
-            });
-        ui.add_space(12.0);
+        let _search = super::inspector::search_input(
+            ui,
+            egui::TextEdit::singleline(&mut self.components.search),
+            placeholder,
+            Vec2::new(ui.available_width(), 36.0),
+            self.icons.image("search", 15.0),
+        );
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new("qa-library-search"), _search.rect.center())
+        });
         let source_label = [
             self.t("In This File", "本文件"),
             if self.is_native() {
@@ -2066,6 +2054,7 @@ impl Workbench {
         ];
         let mut between = self.components.source;
         if self.components.replacement.is_none() {
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let width = ui.available_width() / 2.0;
@@ -2073,7 +2062,8 @@ impl Workbench {
                     .into_iter()
                     .zip(source_label)
                 {
-                    let tab = component_tab(ui, label, between == choice, width);
+                    let tab =
+                        chrome::text_tab(ui, label, between == choice, Vec2::new(width, 36.0));
                     #[cfg(any(test, feature = "qa-benchmark"))]
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(
@@ -2109,19 +2099,18 @@ impl Workbench {
             })
             .collect();
         if !categories.is_empty() {
-            ui.add_space(16.0);
+            ui.add_space(6.0);
             let all = self.t("All", "全部");
             let category = self.t("Category", "类别");
             ui.horizontal(|ui| {
-                ui.label(RichText::new(category).strong());
-                ui.add_space(14.0);
+                ui.label(RichText::new(category).color(chrome::colors(ui).muted));
+                let current = categories
+                    .get(&self.components.category)
+                    .map_or(all, String::as_str);
                 chrome::combo_box("component-category")
-                    .selected_text(
-                        categories
-                            .get(&self.components.category)
-                            .map_or(all, String::as_str),
-                    )
-                    .width(116.0)
+                    .selected_text(current)
+                    .width(ui.available_width())
+                    .truncate()
                     .show_ui(ui, |ui| {
                         chrome::combo_option(ui, &mut self.components.category, String::new(), all);
                         for (key, label) in &categories {
@@ -2132,12 +2121,12 @@ impl Workbench {
                                 label,
                             );
                         }
-                    });
+                    })
+                    .response
+                    .on_hover_text(current);
             });
-            ui.add_space(5.0);
         }
-        ui.separator();
-        ui.add_space(7.0);
+        ui.add_space(8.0);
         let query = self.components.search.trim().to_lowercase();
         let filtered = entries
             .iter()
@@ -2168,8 +2157,23 @@ impl Workbench {
             self.components.selected = filtered.first().map(|entry| entry.id.clone());
         }
 
-        let footer = if self.is_native() { 138.0 } else { 119.0 };
-        let body_height = (ui.available_height() - footer).max(75.0);
+        // Keep the actions in the same scroll area on short panels, including
+        // when an empty replacement list still needs a reachable Cancel button.
+        let footer = if filtered.is_empty() && self.components.replacement.is_none() {
+            0.0
+        } else if self.is_native() && between == Source::Builtin {
+            184.0
+        } else if ui.available_width() < 300.0 || self.components.replacement.is_some() {
+            162.0
+        } else {
+            116.0
+        };
+        let scroll_actions = ui.available_height() < footer + 112.0;
+        let body_height = if scroll_actions {
+            ui.available_height().max(0.0)
+        } else {
+            ui.available_height() - footer
+        };
         egui::ScrollArea::vertical()
             .id_salt((
                 "component-cards",
@@ -2185,7 +2189,7 @@ impl Workbench {
                     if self.components.loading {
                         ui.spinner();
                     } else if let Some(error) = &self.components.error {
-                        ui.colored_label(Color32::DARK_RED, error);
+                        ui.colored_label(ui.visuals().error_fg_color, error);
                         if ui.button(self.t("Retry", "重试")).clicked() {
                             self.components.needs_refresh = true;
                             ui.ctx().request_repaint();
@@ -2205,9 +2209,8 @@ impl Workbench {
                         };
                         ui.label(RichText::new(message).color(chrome::colors(ui).muted));
                     }
-                    return;
                 }
-                let gap = 11.0;
+                let gap = 14.0;
                 let width = (ui.available_width() - gap) / 2.0;
                 for row in filtered.chunks(2) {
                     ui.horizontal(|ui| {
@@ -2216,15 +2219,14 @@ impl Workbench {
                             self.component_card(ui, between, entry, width);
                         }
                     });
-                    ui.add_space(8.0);
+                }
+                if scroll_actions {
+                    self.component_footer(ui, between, &filtered);
                 }
             });
-        ui.separator();
-        let selected = filtered
-            .iter()
-            .copied()
-            .find(|entry| Some(&entry.id) == self.components.selected.as_ref());
-        self.component_footer(ui, between, selected);
+        if !scroll_actions {
+            self.component_footer(ui, between, &filtered);
+        }
     }
 
     fn component_card(&mut self, ui: &mut Ui, source: Source, entry: &Component, width: f32) {
@@ -2263,13 +2265,7 @@ impl Workbench {
         if ui.is_rect_visible(response.rect) {
             let image = response.rect.with_max_y(response.rect.top() + height);
             let caption = response.rect.with_min_y(image.bottom());
-            ui.painter().rect(
-                image,
-                4,
-                SEARCH_BACKGROUND,
-                Stroke::new(1.0_f32, chrome::colors(ui).line),
-                egui::StrokeKind::Inside,
-            );
+            ui.painter().rect_filled(image, 0, chrome::colors(ui).paper);
             if let Some(Thumbnail::Image(texture)) = self.components.thumbnails.get(&key) {
                 let area = image.shrink(5.0);
                 let picture = texture.size_vec2();
@@ -2295,29 +2291,30 @@ impl Workbench {
                     );
                 }
             }
+            chrome::paint_control(ui, &response, caption, active);
+            let mut label = caption.shrink2(Vec2::new(8.0, 0.0));
             if self.is_native() && source == Source::Document {
-                ui.painter().text(
-                    image.right_top() + egui::vec2(-6., 5.),
-                    Align2::RIGHT_TOP,
+                let count = ui.painter().text(
+                    label.right_center(),
+                    Align2::RIGHT_CENTER,
                     format!("× {}", entry.instances.len()),
                     FontId::proportional(13.0),
                     chrome::colors(ui).muted,
                 );
+                label.set_right((count.left() - 4.0).max(label.left()));
             }
-            if active {
-                chrome::accent(ui.painter(), caption);
-            } else if response.hovered() || response.has_focus() {
-                ui.painter().rect_filled(caption, 0, chrome::colors(ui).line);
-            }
-            ui.painter()
-                .with_clip_rect(caption.shrink2(Vec2::new(6.0, 0.0)))
-                .text(
-                    caption.center(),
-                    Align2::CENTER_CENTER,
-                    name,
-                    FontId::proportional(15.0),
-                    chrome::colors(ui).ink,
-                );
+            let ink = chrome::colors(ui).ink;
+            let mut job = egui::text::LayoutJob::simple(
+                name.to_owned(),
+                FontId::proportional(15.0),
+                ink,
+                label.width(),
+            );
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let text = ui.painter().layout_job(job);
+            let start = label.center() - text.size() * 0.5;
+            ui.painter().with_clip_rect(label).galley(start, text, ink);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && source == Source::Document {
@@ -2348,8 +2345,15 @@ impl Workbench {
         response.on_hover_text(name);
     }
 
-    fn component_footer(&mut self, ui: &mut Ui, source: Source, selected: Option<&Component>) {
-        ui.add_space(12.0);
+    fn component_footer(&mut self, ui: &mut Ui, source: Source, entries: &[&Component]) {
+        let selected = entries
+            .iter()
+            .copied()
+            .find(|entry| Some(&entry.id) == self.components.selected.as_ref());
+        if selected.is_none() && self.components.replacement.is_none() {
+            return;
+        }
+        ui.add_space(8.0);
         if self.components.replacement.is_some() {
             let keep_label = self.t(
                 "Keep previous definitions in file",
@@ -2371,7 +2375,7 @@ impl Workbench {
                     self.t("Keep previous definitions in this file.", "原组件定义会保留在本文件中。")
                 };
                 ui.label(message);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let apply = ui.add_enabled(
                         selected.is_some_and(|e| self.can_replace_with(e)),
                         chrome::dialog_primary(apply_label),
@@ -2415,13 +2419,12 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() && source == Source::Builtin {
                 if let Some(data) = bundled::ENTRIES.iter().find(|e| e.id == entry.id) {
-                    ui.label(RichText::new(entry.name(self.chinese)).strong().size(16.0));
+                    ui.label(RichText::new(entry.name(self.chinese)).font(chrome::medium(16.0)));
                     #[cfg(any(test, feature = "qa-benchmark"))]
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(egui::Id::new("qa-library-detail"), entry.id.clone())
                     });
                     ui.label(RichText::new(data.credit).color(chrome::colors(ui).muted).size(12.0));
-                    ui.add_space(6.);
                     if data.archive().is_some() {
                         let placing = self.component_placement_active();
                         let label = if placing {
@@ -2437,7 +2440,11 @@ impl Workbench {
                             self.start_starter(ui.ctx(), data);
                         }
                     }
-                    ui.label(data.limit.message(self.chinese));
+                    ui.label(
+                        RichText::new(data.limit.message(self.chinese))
+                            .size(14.0)
+                            .color(chrome::colors(ui).muted),
+                    );
                 }
                 return;
             }
@@ -2451,42 +2458,46 @@ impl Workbench {
             };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                ui.label(RichText::new(kind).color(chrome::colors(ui).muted));
-                let name = RichText::new(entry.name(self.chinese)).strong().size(16.0);
-                ui.add(egui::Label::new(name).truncate());
+                ui.label(
+                    RichText::new(kind)
+                        .size(14.0)
+                        .color(chrome::colors(ui).muted),
+                );
+                let name = entry.name(self.chinese);
+                ui.add(egui::Label::new(RichText::new(name).font(chrome::medium(16.0))).truncate())
+                    .on_hover_text(name);
             });
-            ui.add_space(14.0);
-            ui.separator();
-            ui.add_space(8.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                #[cfg(not(target_arch = "wasm32"))]
-                if self.is_native() {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    self.library_buttons(ui, entry);
-                    return;
-                }
-                let label = if placing {
-                    self.t("Cancel Placement", "取消放置")
-                } else {
-                    self.t("Insert into Model", "插入到模型")
-                };
-                let button = egui::Button::new(RichText::new(label).color(Color32::WHITE))
-                    .fill(INK)
-                    .min_size(Vec2::new(140.0, 40.0));
-                if ui.add_enabled(!self.busy, button).clicked() {
-                    if placing {
-                        self.cancel_component_placement();
-                    } else {
-                        self.start_component_placement(
-                            ui.ctx(),
-                            ComponentKey {
-                                source,
-                                id: entry.id.clone(),
-                            },
-                        );
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), 40.0),
+                Layout::right_to_left(Align::Center).with_main_wrap(true),
+                |ui| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.is_native() {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        self.library_buttons(ui, entry);
+                        return;
                     }
-                }
-            });
+                    let label = if placing {
+                        self.t("Cancel Placement", "取消放置")
+                    } else {
+                        self.t("Insert into Model", "插入到模型")
+                    };
+                    let button = chrome::dialog_primary(label).min_size(Vec2::new(140.0, 40.0));
+                    if ui.add_enabled(!self.busy, button).clicked() {
+                        if placing {
+                            self.cancel_component_placement();
+                        } else {
+                            self.start_component_placement(
+                                ui.ctx(),
+                                ComponentKey {
+                                    source,
+                                    id: entry.id.clone(),
+                                },
+                            );
+                        }
+                    }
+                },
+            );
         }
     }
 }
@@ -2501,35 +2512,6 @@ fn part_size(size: [f64; 3], chinese: bool) -> String {
         fields[2] = if chinese { "表面" } else { "surface" }.into();
     }
     fields.join(" × ")
-}
-
-const SEARCH_BACKGROUND: Color32 = Color32::from_rgb(250, 249, 247);
-
-fn component_tab(ui: &mut Ui, label: &str, selected: bool, width: f32) -> egui::Response {
-    let tab = ui.add(
-        egui::Button::new("")
-            .frame(false)
-            .min_size(Vec2::new(width, 34.0)),
-    );
-    tab.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
-    });
-    ui.painter().rect(
-        tab.rect,
-        3,
-        chrome::colors(ui).paper,
-        Stroke::new(1.0_f32, chrome::colors(ui).line),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().add(chrome::horizontal_control_background(&tab, tab.rect, selected));
-    ui.painter().text(
-        tab.rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(15.0),
-        chrome::colors(ui).ink,
-    );
-    tab
 }
 
 pub(super) fn png_thumbnail(bytes: Vec<u8>) -> Result<egui::ColorImage, String> {

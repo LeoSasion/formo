@@ -73,7 +73,8 @@ impl Viewport {
         let p = painter.with_clip_rect(rect);
         let b = Vec3::from(end.map(|v| v as f32));
         let a = start.map_or(b, |p| Vec3::from(p.map(|v| v as f32)));
-        let stroke = Stroke::new(1.5_f32, MARKER);
+        let marker = crate::chrome::context_colors(painter.ctx()).marker;
+        let stroke = Stroke::new(1.5_f32, marker);
         let ring = |center| radial_points(center, Vec3::X * size as f32, Vec3::Y * size as f32, 64);
         // In plan there is no vertical cursor reading. Keep the picked
         // geometry visible at its stored elevation until a rise is known.
@@ -120,7 +121,7 @@ impl Viewport {
                 let h = end[1] - origin[1];
                 let u = Vec3::X * w as f32;
                 let v = Vec3::Y * h as f32;
-                let grid = Stroke::new(1.0_f32, MARKER.gamma_multiply(0.55));
+                let grid = Stroke::new(1.0_f32, marker.gamma_multiply(0.55));
                 for (span, cross, extent) in [(u, v, w), (v, u, h)] {
                     let n = formo_core::model::terrain::cells(extent, size);
                     for i in (1..n).step_by(n.div_ceil(50)) {
@@ -137,7 +138,7 @@ impl Viewport {
                     && let Some(slot) = object.and_then(|id| brush.slots.get(id))
                     && let Some(source) = self.geometry.pick_sources.get(*slot)
                 {
-                    let ink = Stroke::new(1_f32, MARKER.gamma_multiply(0.72));
+                    let ink = Stroke::new(1_f32, marker.gamma_multiply(0.72));
                     source.terrain_brush(origin, size, end[2] - origin[2], &brush.cuts, |line| {
                         if let [Some(u), Some(v)] = line.map(|q| frame.screen(rect, Vec3::from(q)))
                         {
@@ -154,7 +155,7 @@ impl Viewport {
                         rect,
                         ring(b),
                         true,
-                        Stroke::new(1.0_f32, MARKER.gamma_multiply(0.55)),
+                        Stroke::new(1.0_f32, marker.gamma_multiply(0.55)),
                     );
                     length(end[2] - origin[2])
                 } else {

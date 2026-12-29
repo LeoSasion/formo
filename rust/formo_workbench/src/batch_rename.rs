@@ -272,7 +272,7 @@ impl Workbench {
             .any(|((_, name), new)| name != new);
         if invalid && changed {
             ui.colored_label(
-                chrome::colors(ui).marker,
+                chrome::colors(ui).error,
                 if self.chinese {
                     format!("每个新名称须包含 1 至 {limit} 个可打印字符。")
                 } else {

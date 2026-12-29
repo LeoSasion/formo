@@ -138,7 +138,7 @@ impl Workbench {
         }
         let button = chrome::combo_box("outliner-filter")
             .width(width)
-            .height(chrome::menu_list_height(340.))
+            .height(chrome::menu_rows_height(9))
             .selected_text(label)
             .show_ui(ui, |ui| {
                 ui.set_min_width(158.);

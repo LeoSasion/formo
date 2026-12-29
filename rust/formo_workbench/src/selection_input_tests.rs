@@ -14607,6 +14607,36 @@ fn tree_child_fixture() -> (InputTest, Vec<String>, String) {
 }
 
 #[test]
+fn structure_keeps_group_controls_and_eyedropper_in_the_visible_panel() {
+    // Allow for the workbench strips above and below a 1500 × 880 window.
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500., 660.));
+    let render = |t: &mut InputTest| {
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        t.ctx.run(input, |ctx| t.app.inspector(ctx))
+    };
+    let (mut t, _, _) = tree_child_fixture();
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Structure));
+    assert!(!t.app.edit_path.is_empty());
+    let before = t.saved_scene();
+    render(&mut t);
+    render(&mut t);
+    for id in &t.app.selected {
+        let key = egui::Id::new(format!("qa-tree-paint-{id}"));
+        let point = t.ctx.data(|d| d.get_temp::<egui::Pos2>(key)).unwrap();
+        assert!(screen.shrink(12.).contains(point), "{point:?} outside {screen:?}");
+    }
+    t.app.set_tool(Tool::Paint);
+    render(&mut t);
+    let frame = render(&mut t);
+    let sample = frame.shapes.iter().find(|s| {
+        matches!(&s.shape, egui::Shape::Text(t) if matches!(t.galley.text(), "Eyedropper" | "吸管"))
+    }).expect("Paint should expose the sampler");
+    assert!(sample.clip_rect.intersect(screen).contains_rect(sample.shape.visual_bounding_rect()));
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
 fn tree_child_stale_dialog_and_partial_owner_cannot_rename_or_lock() {
     let (mut t, ids, _) = tree_child_fixture();
     let before = t.saved_scene();

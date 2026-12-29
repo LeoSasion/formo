@@ -114,15 +114,9 @@ impl Workbench {
         layer: &Layer,
         targets: &StyleTargets,
     ) {
-        if ui.available_width() >= 342. {
-            ui.columns(2, |cols| {
-                self.layer_pen_field(&mut cols[0], layer, targets, LayerPen::Normal, true);
-                self.layer_pen_field(&mut cols[1], layer, targets, LayerPen::Cut, true);
-            });
-        } else {
-            for pen in [LayerPen::Normal, LayerPen::Cut] {
-                self.layer_pen_field(ui, layer, targets, pen, false);
-            }
+        for pen in [LayerPen::Normal, LayerPen::Cut] {
+            ui.add_space(7.);
+            self.layer_pen_field(ui, layer, targets, pen);
         }
     }
 
@@ -132,29 +126,20 @@ impl Workbench {
         layer: &Layer,
         targets: &StyleTargets,
         pen: LayerPen,
-        paired: bool,
     ) {
         let name = key(pen);
         let prefix = format!("qa-layer-pen-{name}");
         let (width, mixed) = targets.pen(layer, pen);
         let (label, hint) = match pen {
             LayerPen::Normal => (
-                if paired {
-                    self.t("Paper", "纸面线宽")
-                } else {
-                    self.t("Paper width", "纸面线宽")
-                },
+                self.t("Paper width", "纸面线宽"),
                 self.t(
                     "Paper line width in mm. Model edges keep their screen width.",
                     "纸面线宽，单位毫米。建模视口的普通边线宽度保持不变。",
                 ),
             ),
             LayerPen::Cut => (
-                if paired {
-                    self.t("Cut", "剖切线宽")
-                } else {
-                    self.t("Cut width", "剖切线宽")
-                },
+                self.t("Cut width", "剖切线宽"),
                 self.t(
                     "Section cut width in mm. Affects model cut lines only with layer hatches.",
                     "剖切线宽，单位毫米。仅按图层填充时影响视口剖切线。",
@@ -175,7 +160,7 @@ impl Workbench {
             .into()
         };
         field_row(ui, label, |ui| {
-            ui.spacing_mut().item_spacing.x = 2.;
+            ui.spacing_mut().item_spacing.x = 8.;
             let original = width
                 .filter(|_| !mixed)
                 .map(|v| v.to_string())
@@ -186,7 +171,7 @@ impl Workbench {
                 self.t("Sheet", "随图纸")
             };
             let (input, submitted) =
-                targets.number(ui, name, original, hint, if paired { 49. } else { 72. });
+                targets.number(ui, name, original, hint, 72.);
             qa(ui, &prefix, &input);
             #[cfg(any(test, feature = "qa-benchmark"))]
             ui.ctx().data_mut(|d| {
@@ -217,7 +202,7 @@ impl Workbench {
             }
             ui.add_enabled_ui(targets.enabled, |ui| {
                 let picker = chrome::combo_box(targets.binding.with(("pen", name)))
-                    .width(if paired { 50. } else { 64. })
+                    .width(64.)
                     .height(chrome::menu_list_height(352.))
                     .selected_text("mm")
                     .show_ui(ui, |ui| self.pen_presets(ui, layer, targets, pen, &prefix));

@@ -101,7 +101,7 @@ impl Workbench {
                 WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), selected, label)
             });
             let fill = if selected {
-                colors.active
+                colors.paper.lerp_to_gamma(colors.active, 0.42)
             } else if response.hovered() {
                 colors.hover
             } else {

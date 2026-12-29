@@ -562,9 +562,8 @@ impl Workbench {
         let mut export = None;
         let mut error = None;
         ui.push_id((&layer.name, "layer-drafting"), |ui| {
-            ui.add_space(10.0);
-            ui.separator();
-            let title = RichText::new(self.t("Layer drafting", "图层表达")).size(19.0).strong();
+            ui.add_space(22.0);
+            let title = RichText::new(self.t("Layer drafting", "图层表达")).font(chrome::medium(19.));
             if !native {
                 ui.label(title.clone());
                 ui.label(RichText::new(&layer.name).color(chrome::colors(ui).muted));
@@ -572,10 +571,11 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             if native {
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.y = 8.;
                     ui.label(title);
                     ui.add_space(10.);
                     let editor = ui.add_enabled(!self.busy && layer.visible && !layer.locked,
-                        egui::Button::new(self.t("Edit line type…", "编辑线型…")));
+                        egui::Button::new(self.t("Edit line type…", "编辑线型…")).frame_when_inactive(false));
                     #[cfg(feature = "qa-benchmark")]
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-edit-lin"),editor.rect.center()));
                     edit_line = editor.clicked();
@@ -587,16 +587,17 @@ impl Workbench {
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-model-linetypes"), toggle.rect.center()));
                     if toggle.changed() { display_lines = Some(visible); }
                 });
-                ui.add_space(4.);
+                ui.add_space(10.);
                 ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.;
+                    ui.spacing_mut().item_spacing = egui::vec2(6., 8.);
+                    ui.spacing_mut().interact_size.y = 30.;
                     for (kind, open, save) in [
                         ("lin", self.t("Import LIN…", "导入 LIN…"), self.t("Export LIN…", "导出 LIN…")),
                         ("pat", self.t("Import PAT…", "导入 PAT…"), self.t("Export PAT…", "导出 PAT…")),
                     ] {
                         let available = kind == "pat" || !self.drafting.library.lines.is_empty();
-                        let load = ui.add_enabled(!self.busy, egui::Button::new(open));
-                        let write = ui.add_enabled(!self.busy && available, egui::Button::new(save));
+                        let load = ui.add_enabled(!self.busy, egui::Button::new(open).frame_when_inactive(false));
+                        let write = ui.add_enabled(!self.busy && available, egui::Button::new(save).frame_when_inactive(false));
                         #[cfg(feature = "qa-benchmark")]
                         ui.ctx().data_mut(|d| {
                             for (action, button) in [("import", &load), ("export", &write)] {
@@ -621,7 +622,7 @@ impl Workbench {
                     }
                 }
             }
-            ui.add_space(5.0);
+            ui.add_space(11.0);
             if !native {
                 ui.label(RichText::new(self.t("Line type and width", "线型与线宽")).strong());
             }

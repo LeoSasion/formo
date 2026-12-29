@@ -199,7 +199,7 @@ impl Workbench {
                 self.extension_catalog(ui, width, &mut action);
             }
             if let Some(error) = &self.extensions.error {
-                ui.label(RichText::new(error).color(chrome::colors(ui).marker));
+                ui.label(RichText::new(error).color(chrome::colors(ui).error));
             }
             if self.extensions.waiting {
                 ui.spinner();

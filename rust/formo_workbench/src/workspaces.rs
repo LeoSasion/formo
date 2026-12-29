@@ -360,7 +360,7 @@ impl Workbench {
                             ui.spinner();
                         }
                         if let Some(error) = &self.workspaces.error {
-                            ui.label(RichText::new(error).color(chrome::colors(ui).marker));
+                            ui.label(RichText::new(error).color(chrome::colors(ui).error));
                         }
                     });
                 chrome::dialog_actions(ui, |ui| {

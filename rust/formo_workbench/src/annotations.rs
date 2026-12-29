@@ -2229,7 +2229,7 @@ impl Workbench {
                         ));
                     } else {
                         ui.colored_label(
-                            chrome::colors(ui).marker,
+                            chrome::colors(ui).error,
                             self.t(
                                 "Use a length of at least 0.1 mm and six hex digits for the color.",
                                 "请输入至少 0.1 毫米的长度和六位十六进制颜色。",
@@ -2566,13 +2566,7 @@ impl Workbench {
     }
 
     pub(super) fn annotations_panel(&mut self, ui: &mut Ui) {
-        ui.add_space(12.0);
-        ui.label(
-            RichText::new(self.t("Section & Annotations", "剖面与标注"))
-                .strong()
-                .size(17.0),
-        );
-        ui.add_space(8.0);
+        self.panel_heading(ui, self.t("Section & Annotations", "剖面与标注"));
         let scoped = self.is_native() && !self.edit_path.is_empty();
         if scoped {
             ui.label(self.t(
@@ -2582,12 +2576,14 @@ impl Workbench {
         }
         ui.add_enabled_ui(self.session.is_some() && !self.busy && !scoped, |ui| {
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(8.);
+                ui.spacing_mut().interact_size.y = 34.;
                 for (tool, label) in [
                     (AnnotationTool::Section, self.t("Section Plane", "剖面")),
                     (AnnotationTool::Dimension, self.t("Dimension", "尺寸")),
                     (AnnotationTool::Text, self.t("Leader Text", "文字标注")),
                 ] {
-                    if ui.button(label).clicked() {
+                    if ui.add(egui::Button::new(label).frame_when_inactive(false)).clicked() {
                         self.start_annotation(tool, ui.ctx());
                     }
                 }
@@ -2595,7 +2591,7 @@ impl Workbench {
                     self.add_section_box(ui.ctx());
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(16.0);
             if self.is_native() {
                 let mut changes = serde_json::Map::new();
                 self.section_fill_controls(ui, &mut changes);

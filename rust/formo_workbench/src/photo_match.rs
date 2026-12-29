@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::{Panel, Workbench};
 use crate::{
     api,
-    chrome::{self, CANVAS, INK},
+    chrome::{self, CANVAS},
     viewport::HomeCamera,
 };
 
@@ -621,7 +621,7 @@ impl Workbench {
                 ui.spinner();
             }
             if let Some(error) = &self.photo_match.error {
-                ui.colored_label(Color32::DARK_RED, error);
+                ui.colored_label(ui.visuals().error_fg_color, error);
             }
             let label =
                 if self.views.iter().any(|view| {
@@ -764,7 +764,7 @@ impl Workbench {
                 .map(|error| photo_fit_error(chinese, error))
         });
         if let Some(error) = error {
-            ui.colored_label(Color32::DARK_RED, error);
+            ui.colored_label(ui.visuals().error_fg_color, error);
         } else if self.photo_match.committing || self.photo_match.loading {
             ui.spinner();
         }
@@ -777,12 +777,8 @@ impl Workbench {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let save = ui.add_enabled(
                         can_save,
-                        egui::Button::new(
-                            RichText::new(self.t("Save as Scene", "保存为场景"))
-                                .color(Color32::WHITE),
-                        )
-                        .fill(INK)
-                        .min_size(Vec2::new(138.0, 41.0)),
+                        chrome::dialog_primary(self.t("Save as Scene", "保存为场景"))
+                            .min_size(Vec2::new(138.0, 41.0)),
                     );
                     if save.clicked() {
                         self.apply_photo_draft(ui.ctx());
@@ -790,7 +786,7 @@ impl Workbench {
                     if ui
                         .add_enabled(
                             !self.busy,
-                            egui::Button::new(self.t("Cancel", "取消")).frame(false),
+                            chrome::dialog_secondary(self.t("Cancel", "取消")),
                         )
                         .clicked()
                     {

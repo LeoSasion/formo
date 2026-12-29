@@ -58,7 +58,7 @@ use crate::{
         appearance::{AppearanceRender, FaceMode},
         units::LengthFormat,
     },
-    chrome::{CANVAS, DARK_CANVAS, INK, MARKER, PANEL},
+    chrome::{CANVAS, DARK_CANVAS, INK, MARKER},
     sketch::{FreehandStroke, InferenceOptions, SketchMode},
 };
 
@@ -2291,7 +2291,8 @@ impl Viewport {
         let rect = self.last_rect;
         let frame = self.camera.frame(rect, self.geometry.bounds);
         let painter = painter.with_clip_rect(rect);
-        let color = Color32::from_rgb(173, 59, 24);
+        let colors = crate::chrome::context_colors(painter.ctx());
+        let color = colors.marker;
         let stroke = Stroke::new(2.0_f32, color);
         for pair in points.windows(2) {
             if let [Some(a), Some(b)] = pair {
@@ -2311,7 +2312,7 @@ impl Viewport {
                     && let Some(pixel) = frame.screen(rect, Vec3::from_array(*point))
                 {
                     painter.circle_filled(pixel, 4.0, color);
-                    draw_note(&painter, pixel - Vec2::new(0.0, 16.0), label);
+                    draw_note_with_colors(&painter, pixel - Vec2::new(0.0, 16.0), label, colors.ink, colors.panel);
                 }
             }
         }
@@ -2319,7 +2320,7 @@ impl Viewport {
             && let Some(pixel) = frame.screen(rect, Vec3::from_array(point))
         {
             painter.circle_filled(pixel, 5.0, color);
-            painter.circle_stroke(pixel, 5.0, Stroke::new(1.0_f32, Color32::WHITE));
+            painter.circle_stroke(pixel, 5.0, Stroke::new(1.0_f32, colors.paper));
         }
     }
 
@@ -2616,19 +2617,20 @@ impl Viewport {
         let frame = self.camera.frame(rect, self.geometry.bounds);
         let painter = painter.with_clip_rect(rect);
         let mut anchor = None;
+        let colors = crate::chrome::context_colors(painter.ctx());
         for segment in segments {
             let [a, b] = segment.map(Vec3::from_array);
-            draw_path(&painter, frame, rect, [a, b], false, Stroke::new(3.0_f32, MARKER));
+            draw_path(&painter, frame, rect, [a, b], false, Stroke::new(3.0_f32, colors.marker));
             if anchor.is_none() {
                 anchor = frame.screen(rect, a.lerp(b, 0.5)).filter(|point| rect.contains(*point));
             }
         }
         if let Some(point) = anchor {
-            painter.circle_filled(point, 4.0, Color32::WHITE);
-            painter.circle_stroke(point, 4.0, Stroke::new(1.5_f32, MARKER));
+            painter.circle_filled(point, 4.0, colors.paper);
+            painter.circle_stroke(point, 4.0, Stroke::new(1.5_f32, colors.marker));
             let note = point + Vec2::new(36.0, -30.0);
-            painter.line_segment([point, note], Stroke::new(1.0_f32, INK));
-            draw_note(&painter, note, label);
+            painter.line_segment([point, note], Stroke::new(1.0_f32, colors.ink));
+            draw_note_with_colors(&painter, note, label, colors.ink, colors.panel);
         }
     }
 
@@ -2642,11 +2644,14 @@ impl Viewport {
         painter: &egui::Painter,
         marks: impl IntoIterator<Item = (&'a [[f32; 3]], bool, &'a str, Option<&'a str>)>,
         pointer: Option<Pos2>,
+        preview_ink: Option<Color32>,
     ) -> bool {
         let mut hit = false;
         let rect = self.last_rect;
         let frame = self.camera.frame(rect, self.geometry.bounds);
         let painter = painter.with_clip_rect(rect);
+        let colors = crate::chrome::context_colors(painter.ctx());
+        let normal = preview_ink.unwrap_or(Color32::from_rgb(42, 102, 116));
         for (positions, closed, label, id) in marks {
             // Site overlays draw above the model regardless of depth.
             if !hit && let Some(pointer) = pointer {
@@ -2660,7 +2665,7 @@ impl Viewport {
             let marked = id.is_some_and(|id| {
                 self.eraser.ids.contains(id) || self.eraser.hovered_path.as_deref() == Some(id)
             });
-            let ink = if marked { ERASER_INK } else { Color32::from_rgb(42, 102, 116) };
+            let ink = if marked { ERASER_INK } else { normal };
             let stroke = Stroke::new(if marked { 2.0_f32 } else { 1.5 }, ink);
             for segment in positions.windows(2) {
                 draw_path(&painter, frame, rect, segment.iter().copied().map(Vec3::from_array), false, stroke);
@@ -2678,7 +2683,9 @@ impl Viewport {
                 && let Some(at) = positions.first().and_then(|p| frame.screen(rect, Vec3::from_array(*p)))
                 && rect.contains(at)
             {
-                let note = draw_note(&painter, at + Vec2::new(8.0, -11.0), label);
+                let note = draw_note_with_colors(
+                    &painter, at + Vec2::new(8.0, -11.0), label, colors.ink, colors.panel,
+                );
                 hit |= pointer.is_some_and(|p| note.contains(p));
             }
         }
@@ -4290,7 +4297,7 @@ impl Viewport {
             && matches!(tool, ViewportTool::Move(Some(_)) | ViewportTool::MoveBoundary(_) | ViewportTool::Rotate { .. })
             && let Some(m) = guide_matrix
         {
-            self.preview_dimensions(&painter, frame, rect, selection, part.map(Arc::as_ref), tool, m);
+            self.preview_dimensions(&painter, frame, rect, selection, part.map(Arc::as_ref), tool, m, marker);
         }
         // A locked frame still consumes the hit above a loose face, but
         // must not display a move or rotation grip.
@@ -4310,7 +4317,7 @@ impl Viewport {
                 && matches!(tool, ViewportTool::Move(Some(_)) | ViewportTool::MoveBoundary(_))
                 && let Some(translation) = guide_matrix
             {
-                label.preview_offset(&painter, frame, rect, translation.w_axis.truncate());
+                label.preview_offset(&painter, frame, rect, translation.w_axis.truncate(), marker);
             }
             let ink = selected_ink;
             draw_path(
@@ -4471,7 +4478,7 @@ impl Viewport {
                 if let Some(snap) = latest.and_then(|sample| sample.snapped)
                     .and_then(|point| frame.screen(rect, point))
                 {
-                    painter.circle_stroke(snap, 5.0, Stroke::new(1.5_f32, MARKER));
+                    painter.circle_stroke(snap, 5.0, Stroke::new(1.5_f32, marker));
                 }
                 Some(TexturePointer { press, latest, release: primary_release.is_some(), down: primary_down, free })
             } else {
@@ -4501,18 +4508,19 @@ impl Viewport {
                 }
             }
             if let Some(pixel) = pivot.and_then(|p| frame.screen(rect, Vec3::from_array(p))) {
-                painter.circle(pixel, 5.0, PANEL, Stroke::new(1.5_f32, MARKER));
+                let colors = crate::chrome::colors(ui);
+                painter.circle(pixel, 5.0, colors.panel, Stroke::new(1.5_f32, marker));
                 let leader = pixel - Vec2::new(0.0, 25.0);
                 painter.line_segment(
                     [pixel - Vec2::new(0.0, 5.0), leader],
-                    Stroke::new(1.0_f32, MARKER),
+                    Stroke::new(1.0_f32, marker),
                 );
                 painter.text(
                     leader - Vec2::new(5.0, 0.0),
                     egui::Align2::RIGHT_CENTER,
                     if self.chinese { "基点" } else { "Pivot" },
                     egui::FontId::proportional(14.0),
-                    INK,
+                    colors.ink,
                 );
             }
         }
@@ -4554,10 +4562,10 @@ impl Viewport {
                 }
             } else if let Some(pixel) = pointer {
                 let at = solid_feedback_rect(rect, pixel, Vec2::splat(18.0), first_badge).center();
-                painter.circle(at, 8.0, PANEL, Stroke::new(1.0_f32, MARKER));
+                painter.circle(at, 8.0, crate::chrome::colors(ui).panel, Stroke::new(1.0_f32, marker));
                 for dy in [-3., 3.] {
                     let diagonal = Vec2::new(3., dy);
-                    painter.line_segment([at - diagonal, at + diagonal], Stroke::new(1.4_f32, MARKER));
+                    painter.line_segment([at - diagonal, at + diagonal], Stroke::new(1.4_f32, marker));
                 }
             }
         }
@@ -4711,6 +4719,7 @@ impl Viewport {
                     Stroke::new(1.1_f32, marker.gamma_multiply(0.65)),
                 );
             }
+            let handle_fill = crate::chrome::colors(ui).panel;
             for target in targets.iter().chain(hovered.iter()) {
                 let service = || {
                     self.geometry
@@ -4744,7 +4753,7 @@ impl Viewport {
                     if target.end.is_none_or(|end| end == index)
                         && let Some(pixel) = frame.screen(rect, point)
                     {
-                        painter.circle(pixel, 3.25, PANEL, Stroke::new(1.0_f32, marker));
+                        painter.circle(pixel, 3.25, handle_fill, Stroke::new(1.0_f32, marker));
                     }
                 }
             }
@@ -5205,7 +5214,7 @@ impl Viewport {
                                 || selection.is_empty() && selected_guides.is_empty())
                     })
                     .and_then(|cursor| self.leader_action(
-                        &painter, tool, cursor, press_point, clicked, transform_drag, transform_released,
+                        &painter, tool, cursor, press_point, clicked, transform_drag, transform_released, marker,
                     )),
             annotation_edge: construction
                 .filter(|sample| matches!(sample.inference, Some(Inference::Edge)))
@@ -5911,6 +5920,7 @@ fn draw_camera_frame(painter: &egui::Painter, canvas: Rect, aspect: f32) -> Rect
     let Some(frame) = camera_frame_rect(canvas, aspect) else {
         return canvas;
     };
+    let colors = crate::chrome::context_colors(painter.ctx());
     let shade = Color32::from_black_alpha(28);
     for [left, top, right, bottom] in [
         [canvas.left(), canvas.top(), canvas.right(), frame.top()],
@@ -5932,7 +5942,7 @@ fn draw_camera_frame(painter: &egui::Painter, canvas: Rect, aspect: f32) -> Rect
     painter.rect_stroke(
         frame,
         0,
-        Stroke::new(1.0_f32, crate::chrome::MUTED),
+        Stroke::new(1.0_f32, colors.muted),
         egui::StrokeKind::Inside,
     );
     if let Some(label) = crate::app::camera_settings::frame_label(aspect) {
@@ -5941,7 +5951,7 @@ fn draw_camera_frame(painter: &egui::Painter, canvas: Rect, aspect: f32) -> Rect
             egui::Align2::LEFT_TOP,
             label,
             egui::FontId::proportional(13.0),
-            INK,
+            colors.ink,
         );
     }
     frame
@@ -6518,11 +6528,21 @@ fn draw_guide_cross(painter: &egui::Painter, pixel: Pos2, stroke: Stroke) {
 
 fn draw_note(painter: &egui::Painter, point: Pos2, text: &str) -> Rect {
     let colors = crate::chrome::context_colors(painter.ctx());
-    let text = painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(13.0), colors.ink);
+    draw_note_with_colors(painter, point, text, colors.ink, colors.panel)
+}
+
+fn draw_note_with_colors(
+    painter: &egui::Painter,
+    point: Pos2,
+    text: &str,
+    ink: Color32,
+    panel: Color32,
+) -> Rect {
+    let text = painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(13.0), ink);
     let top = point + Vec2::new(10.0, -text.size().y - 4.0);
     let rect = Rect::from_min_size(top, text.size()).expand(3.0);
-    painter.rect_filled(rect, 2, colors.panel);
-    painter.galley(top, text, colors.ink);
+    painter.rect_filled(rect, 2, panel);
+    painter.galley(top, text, ink);
     rect
 }
 
@@ -6606,17 +6626,18 @@ fn draw_solid_pick(
     avoid: Option<Rect>,
 ) -> Rect {
     let font = egui::FontId::proportional(14.0);
-    let label = painter.layout_no_wrap(label.to_owned(), font.clone(), INK);
+    let colors = crate::chrome::context_colors(painter.ctx());
+    let label = painter.layout_no_wrap(label.to_owned(), font.clone(), colors.ink);
     let size = Vec2::new(label.size().x + 36.0, 24.0);
     let area = solid_feedback_rect(painter.clip_rect(), point, size, avoid);
     let marker = Rect::from_min_size(area.min, Vec2::splat(24.0));
     let center = marker.center();
-    let stroke = if picked { MARKER } else { crate::chrome::MUTED };
-    painter.rect_filled(area, 0.0, PANEL);
+    let stroke = if picked { colors.marker } else { colors.muted };
+    painter.rect_filled(area, 2.0, colors.panel);
     painter.rect_stroke(marker, 0.0, Stroke::new(1.0_f32, stroke), egui::StrokeKind::Inside);
-    painter.text(center, egui::Align2::CENTER_CENTER, step, font, INK);
+    painter.text(center, egui::Align2::CENTER_CENTER, step, font, colors.ink);
     let label_origin = marker.right_center() + Vec2::new(6.0, -label.size().y * 0.5);
-    painter.galley(label_origin, label, INK);
+    painter.galley(label_origin, label, colors.ink);
     area
 }
 

@@ -325,8 +325,68 @@ fn compact_outliner(ui: &Ui) -> bool {
     ui.available_width() < 340.0
 }
 
+// Use the same text edges in the sidebar header, scrolling body and pinned actions.
+pub(super) fn panel_margin(ui: &Ui, vertical: i8) -> egui::Margin {
+    let inset = if compact_outliner(ui) { 18 } else { 24 };
+    egui::Margin {
+        left: inset + 1,
+        right: inset,
+        top: vertical,
+        bottom: vertical,
+    }
+}
+
 fn short_outliner(ui: &Ui) -> bool {
     ui.ctx().content_rect().height() < 700.0
+}
+
+pub(super) fn search_input(
+    ui: &mut Ui,
+    input: egui::TextEdit<'_>,
+    hint: &str,
+    size: Vec2,
+    icon: Option<egui::Image<'_>>,
+) -> egui::Response {
+    let colors = chrome::colors(ui);
+    let response = ui
+        .scope(|ui| {
+            let widgets = &mut ui.visuals_mut().widgets;
+            for style in [
+                &mut widgets.inactive,
+                &mut widgets.hovered,
+                &mut widgets.active,
+            ] {
+                style.bg_stroke = Stroke::new(1.0_f32, colors.field_edge);
+                style.corner_radius = 2.into();
+            }
+            let input = if icon.is_some() {
+                input.margin(egui::Margin {
+                    left: 35,
+                    right: 6,
+                    top: 4,
+                    bottom: 4,
+                })
+            } else {
+                input
+            };
+            ui.add_sized(
+                size,
+                input
+                    .min_size(size)
+                    .hint_text(RichText::new(hint).color(colors.muted))
+                    .font(FontId::proportional(15.0))
+                    .background_color(colors.field)
+                    .desired_width(size.x),
+            )
+        })
+        .inner;
+    if let Some(icon) = icon
+        && let Some(size) = icon.size()
+    {
+        let center = response.rect.left_center() + Vec2::new(15.0, 0.0);
+        icon.paint_at(ui, Rect::from_center_size(center, size));
+    }
+    response
 }
 
 pub(super) fn settings_header(
@@ -336,14 +396,15 @@ pub(super) fn settings_header(
     close_icon: Option<egui::Image<'static>>,
     close: &mut bool,
 ) {
+    let margin = panel_margin(ui, 0);
     ui.allocate_ui_with_layout(
         Vec2::new(ui.available_width(), chrome::VIEW_STRIP_HEIGHT - 1.0),
         egui::Layout::left_to_right(Align::Center),
         |ui| {
-            ui.add_space(20.0);
-            ui.label(RichText::new(title).font(chrome::medium(17.0)).color(chrome::colors(ui).ink));
+            ui.add_space(f32::from(margin.left));
+            ui.label(RichText::new(title).font(chrome::medium(18.0)).color(chrome::colors(ui).ink));
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(10.0);
+                ui.add_space(f32::from(margin.right) - 6.);
                 if let Some(icon) = close_icon {
                     let response = ui.add(
                         egui::Button::image(icon.alt_text(close_label))
@@ -377,7 +438,7 @@ fn settings_style(ui: &mut Ui) {
 pub(super) fn field_row(ui: &mut Ui, label: &str, field: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         let label_width = (ui.available_width() * 0.38).min(122.0);
-        let height = 35.0;
+        let height = 38.0;
         ui.allocate_ui_with_layout(
             Vec2::new(label_width, height),
             egui::Layout::left_to_right(Align::Center),
@@ -404,36 +465,8 @@ pub(super) fn field_row(ui: &mut Ui, label: &str, field: impl FnOnce(&mut Ui)) {
 }
 
 pub(super) fn settings_section(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui)) {
-    ui.separator();
-    let state = ui.id().with(title);
-    let mut open = ui
-        .data(|data| data.get_temp::<bool>(state))
-        .unwrap_or(false);
-    let (_, area) = ui.allocate_space(Vec2::new(ui.available_width(), 32.0));
-    let response = ui.interact(area, state, Sense::click());
-    if response.clicked() {
-        open = !open;
-        ui.data_mut(|data| data.insert_temp(state, open));
-    }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, true, open, title)
-    });
-    chrome::paint_control(ui, &response, area, false);
-    ui.painter().text(
-        area.left_center(),
-        Align2::LEFT_CENTER,
-        title,
-        chrome::medium(16.0),
-        chrome::colors(ui).ink,
-    );
-    chevron(
-        ui.painter(),
-        area.right_center() - Vec2::new(5.0, 0.0),
-        open,
-    );
-    if open {
-        contents(ui);
-    }
+    ui.add_space(6.);
+    chrome::section(ui, title, title, false, contents);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -620,12 +653,7 @@ impl Workbench {
                 }
                 if matches!(self.panel, Panel::Components | Panel::Styles) {
                     egui::Frame::new()
-                        .inner_margin(egui::Margin {
-                            left: 20,
-                            right: 16,
-                            top: 0,
-                            bottom: 12,
-                        })
+                        .inner_margin(panel_margin(ui, 18))
                         .show(ui, |ui| match self.panel {
                             Panel::Styles => self.styles_panel(ui),
                             _ => self.component_library(ui),
@@ -634,62 +662,52 @@ impl Workbench {
                 }
                 if self.panel == Panel::Scenes && !self.animation_panel_open() {
                     egui::TopBottomPanel::bottom("scene_browser_actions")
-                        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)))
+                        .frame(egui::Frame::new().inner_margin(panel_margin(ui, 12)))
                         .show_inside(ui, |ui| self.scene_browser_footer(ui));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.panel == Panel::SolidInspector {
                     egui::TopBottomPanel::bottom("solid_inspector_actions")
-                        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)))
+                        .frame(egui::Frame::new().inner_margin(panel_margin(ui, 12)))
                         .show_inside(ui, |ui| self.solid_inspector_footer(ui));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.panel == Panel::Blender {
                     egui::TopBottomPanel::bottom("blender_actions")
-                        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)))
+                        .frame(egui::Frame::new().inner_margin(panel_margin(ui, 12)))
                         .show_inside(ui, |ui| self.blender_footer(ui));
                 }
+                let painting = self.panel == Panel::Structure
+                    && self.is_native()
+                    && self.tool == Tool::Paint;
                 let _body = egui::ScrollArea::vertical()
-                    .id_salt(("inspector_body", self.panel as u8))
+                    .id_salt(("inspector_body", self.panel as u8, painting))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let margin = if self.panel == Panel::Structure {
-                            let inset = if compact_outliner(ui) { 15 } else { 20 };
-                            egui::Margin {
-                                left: inset + 1,
-                                right: inset,
-                                top: 0,
-                                bottom: 12,
-                            }
-                        } else {
-                            egui::Margin {
-                                left: 20,
-                                right: 16,
-                                top: 0,
-                                bottom: 12,
-                            }
-                        };
+                        let mut margin = panel_margin(ui, 20);
+                        margin.top = if self.panel == Panel::Structure { 16 } else { 8 };
                         egui::Frame::new()
                             .inner_margin(margin)
                             .show(ui, |ui| match self.panel {
                                 Panel::Structure => {
+                                    // The eyedropper must remain in reach even with a
+                                    // long outliner. Restore the tree scroll on exit.
+                                    if painting {
+                                        ui.push_id("brush", |ui| self.materials(ui));
+                                        ui.add_space(18.);
+                                    }
                                     #[cfg(not(target_arch = "wasm32"))]
                                     if self.is_native() {
                                         self.native_building(ui);
                                     }
                                     let short = short_outliner(ui);
-                                    let compact = compact_outliner(ui);
                                     self.outliner(ui);
-                                    ui.add_space(if short { 2.0 } else { 10.0 });
+                                    ui.add_space(if short { 6.0 } else { 16.0 });
                                     self.entity_info(ui);
-                                    ui.add_space(if short {
-                                        0.0
-                                    } else if compact {
-                                        4.0
-                                    } else {
-                                        17.0
-                                    });
-                                    self.materials(ui);
+                                    if !painting {
+                                        ui.add_space(if short { 6. } else { 16. });
+                                        self.materials(ui);
+                                    }
                                 }
                                 Panel::Layers => self.layers_panel(ui),
                                 Panel::Scenes => self.scene_browser_panel(ui),
@@ -862,8 +880,8 @@ impl Workbench {
 
     pub(super) fn panel_heading(&self, ui: &mut Ui, label: &str) {
         ui.add_space(10.0);
-        ui.label(RichText::new(label).font(chrome::medium(19.0)));
-        ui.add_space(9.0);
+        ui.label(RichText::new(label).font(chrome::medium(20.0)));
+        ui.add_space(16.0);
     }
 
     pub(super) fn edit_layer_rows(&mut self, ctx: &Context, command: serde_json::Value) {
@@ -979,45 +997,44 @@ impl Workbench {
         let mut reset = false;
         let button = chrome::combo_box("layer-filter")
             .width(width)
-            .height(chrome::menu_list_height(430.))
+            .height(chrome::menu_rows_height(6))
             .selected_text(label)
             .show_ui(ui, |ui| {
-                ui.set_min_width(182.);
-                for state in [
-                    LayerState::All,
-                    LayerState::Visible,
-                    LayerState::Hidden,
-                    LayerState::Locked,
-                    LayerState::Unprinted,
-                    LayerState::Selection,
-                    LayerState::Used,
-                    LayerState::Unused,
-                ] {
-                    let option = chrome::combo_option(ui, &mut filter.state, state, title(state));
-                    #[cfg(any(test, feature = "qa-benchmark"))]
-                    layer_folders::qa(ui, &format!("qa-layer-filter-{state:?}").to_ascii_lowercase(), &option);
-                    if option.clicked() {
-                        ui.close();
+                // Keep both actions visible even if the popup is height-limited.
+                use LayerState::*;
+                ui.set_width(if self.chinese { 242. } else { 322. });
+                ui.columns(2, |columns| {
+                    for pair in [[All, Selection], [Visible, Hidden], [Used, Unused], [Locked, Unprinted]] {
+                        for (col, state) in columns.iter_mut().zip(pair) {
+                            let option = chrome::combo_option(col, &mut filter.state, state, title(state));
+                            #[cfg(any(test, feature = "qa-benchmark"))]
+                            layer_folders::qa(col, &format!("qa-layer-filter-{state:?}").to_ascii_lowercase(), &option);
+                            if option.clicked() {
+                                col.close();
+                            }
+                        }
                     }
-                }
-                ui.separator();
-                let invert = chrome::menu_row(
-                    ui, self.t("Invert filter", "反向筛选"), "", filter.inverted, true,
-                );
-                layer_folders::qa(ui, "qa-layer-filter-invert", &invert);
-                if invert.clicked() {
-                    filter.inverted = !filter.inverted;
-                    ui.close();
-                }
-                let clear = chrome::menu_row(
-                    ui, self.t("Reset filters", "清空筛选"), "", false, true,
-                );
-                layer_folders::qa(ui, "qa-layer-filter-reset", &clear);
-                if clear.clicked() {
-                    filter = LayerFilter::default();
-                    reset = true;
-                    ui.close();
-                }
+                });
+                ui.add_space(10.);
+                ui.columns(2, |columns| {
+                    let invert = chrome::menu_row(
+                        &mut columns[0], self.t("Invert filter", "反向筛选"), "", filter.inverted, true,
+                    );
+                    layer_folders::qa(&columns[0], "qa-layer-filter-invert", &invert);
+                    if invert.clicked() {
+                        filter.inverted = !filter.inverted;
+                        columns[0].close();
+                    }
+                    let clear = chrome::menu_row(
+                        &mut columns[1], self.t("Reset filters", "清空筛选"), "", false, true,
+                    );
+                    layer_folders::qa(&columns[1], "qa-layer-filter-reset", &clear);
+                    if clear.clicked() {
+                        filter = LayerFilter::default();
+                        reset = true;
+                        columns[1].close();
+                    }
+                });
             })
             .response;
         layer_folders::qa(ui, "qa-layer-filter", &button);
@@ -1042,12 +1059,14 @@ impl Workbench {
         } else {
             0.
         };
-        let input = ui.add_sized(
-            [(ui.available_width() - controls - menu).max(42.), 29.0],
+        let width = (ui.available_width() - controls - menu).max(42.);
+        let input = search_input(
+            ui,
             egui::TextEdit::singleline(&mut self.layer_search)
-                .id(egui::Id::new(("layer-search", &self.session)))
-                .hint_text(hint)
-                .background_color(chrome::colors(ui).field),
+                .id(egui::Id::new(("layer-search", &self.session))),
+            hint,
+            Vec2::new(width, 29.0),
+            None,
         );
         layer_folders::qa(ui, "qa-layer-search", &input);
         let changed = input.changed();
@@ -1074,6 +1093,7 @@ impl Workbench {
                 ui.spacing_mut().item_spacing.x = 5.;
                 self.layer_search_bar(ui, 0.);
             });
+            ui.add_space(8.);
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
@@ -1153,7 +1173,7 @@ impl Workbench {
                 self.run(ui.ctx(), action);
             }
         });
-        ui.add_space(7.0);
+        ui.add_space(12.0);
         self.layer_folder_editor(ui);
         let search = self.layer_search.trim().to_owned();
         let mut reveal = false;
@@ -1522,6 +1542,7 @@ impl Workbench {
         }
         let target = self.layer_rows.focus.as_ref().unwrap_or(&self.active_layer);
         if !self.filtering_layers() || names.contains(&target.as_str()) {
+            ui.add_space(14.);
             self.layer_properties(ui);
         }
     }
@@ -1569,6 +1590,7 @@ impl Workbench {
         let mut rgb = [r, g, b];
         let mut change = false;
         let mut automatic = false;
+        ui.add_space(6.);
         field_row(ui, self.t("Color", "颜色"), |ui| {
             ui.add_enabled_ui(
                 !self.busy && (!native || layer.visible && !layer.locked),
@@ -1598,6 +1620,7 @@ impl Workbench {
         } else if self.edit_path.is_empty() {
             #[cfg(not(target_arch = "wasm32"))]
             let targets = self.layer_style_targets(&layer);
+            ui.add_space(7.);
             field_row(ui, self.t("Transparency", "透明度"), |ui| {
                 let compact = ui.available_width() < 194.;
                 ui.spacing_mut().item_spacing.x = if compact { 3. } else { 8. };
@@ -1880,42 +1903,23 @@ impl Workbench {
         }
 
         let hint = self.t("Search objects…", "搜索对象…");
+        ui.add_space(6.);
         let search_response = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.;
             let filter_width = if self.chinese { 82. } else { 124. };
             let width = if self.is_native() {
                 (width - filter_width - ui.spacing().item_spacing.x).max(1.)
             } else {
                 width
             };
-            let response = ui.scope(|ui| {
-                let colors = chrome::colors(ui);
-                let widgets = &mut ui.visuals_mut().widgets;
-                for style in [
-                    &mut widgets.inactive,
-                    &mut widgets.hovered,
-                    &mut widgets.active,
-                ] {
-                    style.bg_stroke = Stroke::new(1.0_f32, colors.field_edge);
-                    style.corner_radius = 2.into();
-                }
-                ui.add_sized(
-                    [width, 32.0],
-                    egui::TextEdit::singleline(&mut self.search)
-                        .id(egui::Id::new(("outliner-search", &self.session)))
-                        .min_size(egui::vec2(width, 32.0))
-                        .hint_text(RichText::new(hint).color(chrome::colors(ui).muted))
-                        .font(FontId::proportional(15.0))
-                        .background_color(chrome::colors(ui).field)
-                        .margin(egui::Margin {
-                            left: 35,
-                            right: 6,
-                            top: 4,
-                            bottom: 4,
-                        })
-                        .desired_width(width),
-                )
-            })
-            .inner;
+            let response = search_input(
+                ui,
+                egui::TextEdit::singleline(&mut self.search)
+                    .id(egui::Id::new(("outliner-search", &self.session))),
+                hint,
+                Vec2::new(width, 32.0),
+                self.icons.image("search", 16.0),
+            );
             if self.is_native() {
                 ui.spacing_mut().interact_size.y = 32.;
                 self.outliner_filter_menu(ui, filter_width);
@@ -1931,10 +1935,6 @@ impl Workbench {
             search_response.request_focus();
             search_response.scroll_to_me(Some(Align::TOP));
         }
-        if let Some(icon) = self.icons.image("search", 16.0) {
-            let center = search_response.rect.left_center() + Vec2::new(15.0, 0.0);
-            icon.paint_at(ui, Rect::from_center_size(center, Vec2::splat(16.0)));
-        }
         if self.document_name.is_empty() {
             return;
         }
@@ -1943,7 +1943,7 @@ impl Workbench {
         let mut expanded = ui
             .data(|data| data.get_temp::<bool>(root_state))
             .unwrap_or(true);
-        ui.add_space(if compact { 4.0 } else { 5.0 });
+        ui.add_space(if compact { 8.0 } else { 10.0 });
         let (_, root_rect) = ui.allocate_space(egui::vec2(width, row_height));
         let root = ui.interact(root_rect, ui.id().with("document_root"), Sense::click());
         #[cfg(any(test, feature = "qa-benchmark"))]
@@ -3815,6 +3815,10 @@ impl Workbench {
         }
         if self.is_native() && show_palette {
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(12., 8.);
+                ui.spacing_mut().interact_size.y = 34.;
+                ui.spacing_mut().button_padding.x = 9.;
+                ui.spacing_mut().icon_spacing = 8.;
                 let edges = self.t("Edges only", "仅边线");
                 if ui
                     .selectable_label(
@@ -3851,9 +3855,11 @@ impl Workbench {
                     self.set_tool(Tool::Paint);
                 }
             });
+            ui.add_space(14.);
         }
         if self.materials.is_empty() {
             ui.label(RichText::new(self.t("No document materials", "文档没有材质")).color(chrome::colors(ui).muted));
+            ui.add_space(8.);
             self.menu_item(ui, Action::MaterialLibrary);
             return;
         }
@@ -3932,6 +3938,69 @@ fn outliner_display_name(name: &str) -> std::borrow::Cow<'_, str> {
         }
     }
     std::borrow::Cow::Borrowed(name)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn inspector_search_preserves_focus_id_size_and_theme() {
+    let ctx = Context::default();
+    let id = egui::Id::new(("outliner-search", "document"));
+    let mut query = String::new();
+    for theme in [egui::ThemePreference::Dark, egui::ThemePreference::Light] {
+        ctx.set_theme(theme);
+        let size = Vec2::new(142.0, 32.0);
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let field = search_input(
+                    ui,
+                    egui::TextEdit::singleline(&mut query).id(id),
+                    "Search objects…",
+                    size,
+                    Some(egui::Image::new((egui::TextureId::default(), Vec2::splat(16.0)))),
+                );
+                assert_eq!(field.id, id);
+                assert_eq!(field.rect.size(), size);
+            });
+        });
+        let colors = chrome::context_colors(&ctx);
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect)
+                if rect.rect.size() == size
+                    && rect.fill == colors.field
+                    && rect.stroke.color == colors.field_edge)
+        }));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn camera_sections_keep_independent_state_and_full_width() {
+    use egui::collapsing_header::CollapsingState;
+
+    let ctx = Context::default();
+    chrome::setup(&ctx);
+    let title = "Angle, roll and shift";
+    for first in [true, false] {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.set_width(262.0);
+                let width = ui.available_width();
+                if first {
+                    let id = ui.make_persistent_id(title);
+                    CollapsingState::load_with_default_open(ctx, id, true).store(ctx);
+                }
+                let mut open = Vec::new();
+                for section in ["Position", title, "Clipping"] {
+                    settings_section(ui, section, |ui| {
+                        assert_eq!(ui.available_width(), width);
+                        open.push(section);
+                        ui.label("Horizontal shift");
+                    });
+                }
+                assert_eq!(open, [title]);
+            });
+        });
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -4320,26 +4389,28 @@ fn section_heading(
         egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, true, expanded, title)
     });
     chrome::paint_control(ui, &response, toggle, false);
-    chevron(
-        ui.painter(),
-        area.left_center() + Vec2::new(9.0, 0.0),
-        expanded,
-    );
-    ui.painter().text(
-        area.left_center() + Vec2::new(26.0, 0.0),
+    chevron(ui.painter(), toggle.right_center() - Vec2::new(11., 0.), expanded);
+    let heading = ui.painter().text(
+        toggle.left_center(),
         Align2::LEFT_CENTER,
         title,
         chrome::medium(if compact { 18.0 } else { 20.0 }),
         chrome::colors(ui).ink,
     );
     if let Some(detail) = detail {
-        ui.painter().text(
-            area.right_center() - Vec2::new(3.0, 0.0),
-            Align2::RIGHT_CENTER,
-            detail,
+        let mut text = egui::text::LayoutJob::simple_singleline(
+            detail.to_owned(),
             FontId::proportional(if compact { 14.0 } else { 15.0 }),
             chrome::colors(ui).muted,
         );
+        text.wrap.max_width = (toggle.right() - heading.right() - 38.).max(1.);
+        text.wrap.max_rows = 1;
+        let galley = ui.painter().layout_job(text);
+        if galley.elided {
+            response.on_hover_text(detail);
+        }
+        let at = toggle.right_center() - Vec2::new(26. + galley.size().x, galley.size().y * 0.5);
+        ui.painter().galley(at, galley, chrome::colors(ui).muted);
     }
     (expanded, area)
 }

@@ -69,6 +69,11 @@ fn scroll_to_option(ctx: &Context, raw: &mut RawInput, menu: &str, pattern: &str
         .ok_or("missing option")?;
     let steps = ((center.y - row.y) / 7.).round() as i32;
     eprintln!("scroll {pattern} from {row:?} toward {center:?} in {steps} steps");
+    wheel_steps(raw, steps);
+    Ok(())
+}
+
+fn wheel_steps(raw: &mut RawInput, steps: i32) {
     for _ in 0..steps.unsigned_abs().min(384) {
         raw.events.push(Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
@@ -76,6 +81,13 @@ fn scroll_to_option(ctx: &Context, raw: &mut RawInput, menu: &str, pattern: &str
             modifiers: Modifiers::NONE,
         });
     }
+}
+
+// Inspector scroll survives a project switch. Leave the header accessible to
+// the next suite, using the same pointer and wheel path as a user.
+fn scroll_layers_to_top(ctx: &Context, raw: &mut RawInput) -> Result<(), String> {
+    click(ctx, raw, 0, "qa-hatch-type")?;
+    wheel_steps(raw, (ctx.content_rect().height() / 7.).ceil() as i32);
     Ok(())
 }
 
@@ -13285,7 +13297,10 @@ impl Replay {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         eprintln!("{name} {n}");
         match n {
-            0..=6 => self.layer_hatch_cycle(ctx, raw, n, file)?,
+            0..=6 => {
+                self.layer_hatch_cycle(ctx, raw, n, file)?;
+                self.reveal_hatch_fields(ctx, raw, n)?;
+            }
             7..=16 | 18..=27 => {
                 let (phase, pattern) = if n < 18 {
                     (n - 7, first)
@@ -13368,6 +13383,9 @@ impl Replay {
                 }
             }
             _ => unreachable!(),
+        }
+        if n == 40 {
+            scroll_layers_to_top(ctx, raw)?;
         }
         Ok(())
     }
@@ -13461,32 +13479,42 @@ impl Replay {
         ctx: &Context,
         raw: &mut RawInput,
         n: u16,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         const FILE: &str = "brick-mixed.fm";
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         eprintln!("brick-mixed {n}");
+        // The number of rows in the popup depends on its available height.
+        // Move into the popup, wheel to the real row and still require a
+        // visible click target before testing either bond.
+        if matches!(n, 11 | 50 | 80) {
+            let pattern = if n == 50 { "brick_dutch" } else { "brick_flemish" };
+            let row = egui::Id::new(format!("qa-hatch-{pattern}"));
+            let scroll = egui::Id::new((FILE, "scroll", n));
+            let phase = ctx.data(|d| d.get_temp::<u8>(scroll)).unwrap_or(0);
+            // egui applies the scroll offset at the end of the pass. Wait for
+            // the next layout before using a row's position or sending input.
+            if phase == 1 || (phase == 0 && ctx.data(|d| d.get_temp::<egui::Pos2>(row)).is_none()) {
+                if phase == 0 {
+                    scroll_to_hatch(ctx, raw, pattern)?;
+                }
+                ctx.data_mut(|d| d.insert_temp(scroll, phase + 1));
+                ctx.request_repaint();
+                return Ok(false);
+            }
+            ctx.data_mut(|d| d.remove::<u8>(scroll));
+        }
         match n {
-            0..=10 | 14 | 16..=21 | 23..=43 | 45..=47 | 53 => {
+            0..=9 | 14 | 16..=21 | 23..=43 | 45..=47 | 53 => {
                 self.brick_english_cycle(ctx, raw, n, FILE)?
             }
+            10 | 49 | 79 => click(ctx, raw, 0, "qa-hatch-menu")?,
             11..=13 => click(ctx, raw, n - 11, "qa-hatch-brick_flemish")?,
-            48 => click(ctx, raw, 0, "qa-hatch-brick_bond")?,
-            49 => {
-                // Scroll one row with precise touchpad deltas. The last row
-                // may be clipped even though its upper edge is on screen.
-                for _ in 0..6 {
-                    raw.events.push(Event::MouseWheel {
-                        unit: egui::MouseWheelUnit::Point,
-                        delta: egui::vec2(0., -7.),
-                        modifiers: Modifiers::NONE,
-                    });
-                }
-            }
+            48 => {}
             50..=52 => click(ctx, raw, n - 50, "qa-hatch-brick_dutch")?,
             55 => key(raw, Key::Z, ctrl),
             57 => key(raw, Key::Y, ctrl),
             59 | 84 => key(raw, Key::S, ctrl),
-            60 | 61 | 65 | 68 | 71 | 74 | 79 | 85 => {}
+            60 | 61 | 65 | 68 | 71 | 74 | 85 => {}
             62 | 86 => self.wall_brick_cycle(ctx, raw, 35, FILE)?,
             63..=64 | 66..=67 | 70 | 72..=73 => self.brick_english_cycle(ctx, raw, n + 20, FILE)?,
             76..=78 => click(ctx, raw, n - 76, "qa-hatch-type")?,
@@ -13524,7 +13552,7 @@ impl Replay {
             }
             _ => unreachable!(),
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn brick_english_cycle(
@@ -13958,7 +13986,10 @@ impl Replay {
             check(!self.app.drafting.modal(), "brick dialog closed")?;
         }
         match n {
-            0..=10 => self.layer_hatch_cycle(ctx, raw, n, "brick-size.fm")?,
+            0..=10 => {
+                self.layer_hatch_cycle(ctx, raw, n, "brick-size.fm")?;
+                self.reveal_hatch_fields(ctx, raw, n)?;
+            }
             11..=13 => click(ctx, raw, n - 11, "brick-edit")?,
             36..=38 => click(ctx, raw, n - 36, "brick-edit")?,
             61..=63 => click(ctx, raw, n - 61, "brick-edit")?,
@@ -14045,6 +14076,9 @@ impl Replay {
                 }
             }
             _ => unreachable!(),
+        }
+        if n == 96 {
+            scroll_layers_to_top(ctx, raw)?;
         }
         Ok(())
     }
@@ -14182,18 +14216,36 @@ impl Replay {
             }
             _=>unreachable!()
         }
+        Ok(())
+    }
+
+    // Some other suites only reuse the layer setup and need the top rows.
+    pub(super) fn reveal_hatch_fields(
+        &self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        // Reveal angle and scale initially, and the offset row after reopening.
+        // Move first so the wheel reaches the inspector, not the viewport.
+        if matches!(n, 5 | 6 | 154 | 155) {
+            let picker = ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-hatch-type")))
+                .ok_or("missing hatch selector")?;
+            let target = ctx.content_rect().bottom() - if n >= 154 { 300. } else { 215. };
+            if picker.y > target {
+                raw.events.push(Event::PointerMoved(egui::pos2(picker.x, target)));
+                if matches!(n, 6 | 155) {
+                    wheel_steps(raw, ((target - picker.y) / 7.).floor() as i32);
+                }
+            }
+        }
         // The print row can put the second swatch below the inspector clip.
         // Wheel over the hatch picker before looking up visible swatches.
-        if matches!(n, 58 | 118 | 172) {
+        if n == 172 {
+            scroll_layers_to_top(ctx, raw)?;
+        } else if matches!(n, 58 | 96 | 118) {
             click(ctx, raw, 0, "qa-hatch-type")?;
-            let (steps, dy) = if n == 172 { (24, 7.) } else { (12, -7.) };
-            for _ in 0..steps {
-                raw.events.push(Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: egui::vec2(0., dy),
-                    modifiers: Modifiers::NONE,
-                });
-            }
+            wheel_steps(raw, if n == 96 { 24 } else { -32 });
         }
         Ok(())
     }
@@ -15502,6 +15554,10 @@ impl Replay {
                 let before = self.stored_view_scene()?;
                 check(before["reference_images"][0]["material"]=="West" && before["reference_images"][1]["material"]=="East",
                     "place both pictures with pointer input")?;
+                for i in 0..2 {
+                    let width = before["reference_images"][i]["u"][0].as_f64().ok_or("placed picture width")?;
+                    check((width - 1.).abs() < 1e-6, "place a one metre picture")?;
+                }
                 ctx.data_mut(|d| d.insert_temp(saved.with("before"),before));
             }
             26..=28 | 44..=46 | 63..=65 => {
@@ -15611,23 +15667,25 @@ impl Replay {
                 raw.events.push(Event::Text("0.75".into()));
             }
             113 | 116 | 135 => key(raw,Key::Enter,plain),
-            115 => {
-                check(self.stored_view_scene()?["reference_images"][0]["u"][0]==0.75,"first multi-scale factor")?;
-                raw.events.push(Event::Text("0.5".into()));
-            }
-            118 => {
+            115 | 118 => {
+                // Both typed factors act on the actual pointer-placed spans, including subpixel rounding.
+                let factor = if n == 115 { 0.75 } else { 0.5 };
                 let scaled = self.stored_view_scene()?;
                 let mut expected = recall("released")?;
                 let fixed = expected["reference_images"][0]["origin"][0].as_f64().ok_or("original fixed grip")?;
                 for row in expected["reference_images"].as_array_mut().ok_or("released pictures")? {
                     let x = row["origin"][0].as_f64().ok_or("picture x")?;
-                    row["origin"][0] = json!(fixed+(x-fixed)*0.5);
-                    row["u"][0] = json!(row["u"][0].as_f64().ok_or("width")?*0.5);
+                    row["origin"][0] = json!(fixed+(x-fixed)*factor);
+                    row["u"][0] = json!(row["u"][0].as_f64().ok_or("width")?*factor);
                 }
                 check(scaled==expected && self.app.reference_selection().len()==2,
-                    "retype relative to the shared original bounds")?;
-                ctx.data_mut(|d| d.insert_temp(saved.with("scaled"),scaled));
-                key(raw,Key::Q,plain);
+                    &format!("scale both pictures by {factor} from the original shared bounds"))?;
+                if n == 115 {
+                    raw.events.push(Event::Text("0.5".into()));
+                } else {
+                    ctx.data_mut(|d| d.insert_temp(saved.with("scaled"),scaled));
+                    key(raw,Key::Q,plain);
+                }
             }
             119 => key(raw,Key::ArrowUp,plain),
             120..=122 => self.pointer(raw,[1.5,1.,0.],button(n-120))?,
@@ -16407,6 +16465,8 @@ impl Replay {
                 self.app.run(ctx,Action::Standard(CubeFace::Front));
                 self.app.run(ctx,Action::FitModel);
             }
+            // Keep the rotate tool's cursor off the blue texture sample after refitting the view.
+            119 => raw.events.push(Event::PointerGone),
             120 => {
                 let front = self.stored_view_scene()?;
                 let mut expected = recall("upright")?;
@@ -29147,6 +29207,7 @@ impl Replay {
     ) -> Result<(), String> {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let path = self.path.with_file_name("line-lock.fm");
+        let line_start = egui::Id::new("qa-line-lock-start");
         let button = |n: u16| [None, Some(true), Some(false)][usize::from(n)];
         eprintln!("line-lock {n} dirty={}", self.app.dirty);
         match n {
@@ -29201,10 +29262,17 @@ impl Replay {
                 self.pointer(raw, [0., -2., 0.], Some(true))?;
                 self.pointer(raw, [0., -2., 0.], Some(false))?;
             }
-            29 => check(
-                self.app.has_multiple_views() && self.app.gesture.drawing_line(),
-                "first click in reordered panes",
-            )?,
+            29 => {
+                let super::Gesture::Line { points, .. } = &self.app.gesture else {
+                    return Err("line tool lost the first click in reordered panes".into());
+                };
+                let [start] = points.as_slice() else {
+                    return Err("expected one picked line origin".into());
+                };
+                check(self.app.has_multiple_views(), "first click in reordered panes")?;
+                self.check_unsnapped_pick(ctx, [0., -2., 0.], start.position)?;
+                ctx.data_mut(|d| d.insert_temp(line_start, start.position));
+            }
             30 => self.pointer(raw, [2., -1.94, 0.], None)?,
             31 => {
                 // Press and release in the same frame so Shift is still held
@@ -29267,9 +29335,11 @@ impl Replay {
                     let y = file["scene"]["groups"][2]["xform"][13]
                         .as_f64()
                         .ok_or("missing line placement")?;
+                    let start = ctx.data_mut(|d| d.remove_temp::<[f32; 3]>(line_start))
+                        .ok_or("missing picked line origin")?;
                     check(
                         file["scene"]["views"]["layout"] == "two"
-                            && (y + 2.).abs() < 1e-6
+                            && (y - f64::from(start[1])).abs() < 1e-6
                             && edge["a"][1] == edge["b"][1]
                             && (edge["b"][0].as_f64().unwrap_or(f64::NAN) - 2.).abs() < 1e-5,
                         "held inference after reopen",

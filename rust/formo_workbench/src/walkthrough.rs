@@ -367,14 +367,15 @@ impl Workbench {
                     ui.ctx().request_repaint_after(Duration::from_millis(16));
                 }
                 let painter = ui.painter().with_clip_rect(rect);
-                let stroke = Stroke::new(1.4_f32, chrome::INK);
+                let colors = chrome::colors(ui);
+                let stroke = Stroke::new(1.4_f32, colors.ink);
                 for direction in [Vec2::X, Vec2::Y] {
                     painter.line_segment(
                         [drag.start - direction * 9.0, drag.start + direction * 9.0],
                         stroke,
                     );
                 }
-                painter.circle_stroke(drag.start, 4.0, Stroke::new(1.0_f32, chrome::PAPER));
+                painter.circle_stroke(drag.start, 4.0, Stroke::new(1.0_f32, colors.paper));
             }
             _ => {}
         }
@@ -446,11 +447,12 @@ impl Workbench {
             return;
         };
         let mut close = false;
+        let colors = chrome::colors(ui);
         egui::TopBottomPanel::bottom("walkthrough_footer")
             .frame(
                 egui::Frame::new()
-                    .fill(chrome::colors(ui).panel)
-                    .inner_margin(egui::Margin::symmetric(16, 10)),
+                    .fill(colors.panel)
+                    .inner_margin(super::inspector::panel_margin(ui, 16)),
             )
             .show_inside(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -469,14 +471,14 @@ impl Workbench {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::same(20))
+                    .inner_margin(super::inspector::panel_margin(ui, 20))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 7.0;
                         ui.label(
                             RichText::new(self.t("Viewport navigation", "视口导航")).size(22.0),
                         );
                         let (en, zh) = mode.label();
-                        ui.label(RichText::new(self.t(en, zh)).color(chrome::colors(ui).muted));
+                        ui.label(RichText::new(self.t(en, zh)).color(colors.muted));
                         ui.label(RichText::new(self.t("Navigation mode", "导航模式")).size(17.0));
                         let columns = if ui.available_width() >= 292.0 { 2 } else { 1 };
                         let width =
@@ -547,7 +549,7 @@ impl Workbench {
                         );
                         if let Some(hint) = self.walkthrough_hint() {
                             ui.separator();
-                            ui.label(RichText::new(hint).color(chrome::colors(ui).muted));
+                            ui.label(RichText::new(hint).color(colors.muted));
                             if mode == Mode::Walk {
                                 ui.label(self.t(
                                     "Ctrl runs · Shift strafes or rises · Alt passes walls",

@@ -649,7 +649,7 @@ impl Workbench {
                         ui.spinner();
                     }
                     if let Some(error) = &draft.error {
-                        ui.label(RichText::new(error).color(chrome::colors(ui).marker));
+                        ui.label(RichText::new(error).color(chrome::colors(ui).error));
                     }
                 });
             chrome::dialog_actions(ui, |ui| {
@@ -1162,7 +1162,7 @@ impl Workbench {
                         path.eraser_id.as_deref(),
                     ))
                 });
-            let hit = self.viewport.draw_site_marks(ui.painter(), points.chain(paths), pointer);
+            let hit = self.viewport.draw_site_marks(ui.painter(), points.chain(paths), pointer, None);
             if self.tracing_path() {
                 self.draw_trace(ui, overlays);
             }

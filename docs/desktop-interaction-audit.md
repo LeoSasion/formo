@@ -25,6 +25,18 @@
 
 [门窗](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021831/log.txt) · [阵列](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021717/log.txt) · [家具与续作](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021754/log.txt) · [屋顶](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021739/log.txt) · [柜门](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023100/log.txt) · [带孔板](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023130/log.txt)
 
+## 工作台主题与布局复核
+
+- 2026-12-29 在上次工作台改动的基础上，统一菜单、对话框和右栏的留白。检查[材质库](D:/formo-validation-9e7c13bc/whitespace-20261229-0252/before-after.html#new-color)和[建筑构件](D:/formo-validation-9e7c13bc/whitespace-20261229-0252/before-after.html#top)。1920 宽窗口中，材质库约从 1032 × 454 收为 868 × 522 px。位置和尺寸共用三列，测试含长数值编辑。已有模型、组内和涂装默认收起构件，B 将材质和吸管移到顶部。检查分组、图层筛选及跨项目滚动后能否继续操作。
+- 本轮工作台库测试通过 1824 项，忽略 59 项。[后台增量回放](D:/formo-validation-9e7c13bc/whitespace-20261229-0252/ui-checks.md)跨开发构建通过 61 个相关套件，另测四档 `ui-states`，含 1280 中文。Windows DX12 下四档俯视截图的顶栏、左栏、视口和底栏与上版对应区域逐像素相同。本轮未重跑全部桌面套件，普通鼠标实测仍待验。
+- 在开发版用 `FORMO_QA_SUITES=ui-states` 选跑 82 步。用独立空白工程切换菜单和顶部视图，模拟将 FM 和不支持的文件悬停在窗口上，不实际打开。检查工具栏设置、显示、样式、水印、组件、材质、快捷键、单位和偏好设置。点**新建纯色**后直接输入名称。打开相机设置，点击**关闭**，核对文档修订、对象、工具和面板。每次使用新的隔离目录并保持 `FORMO_QA_BACKGROUND=1`。
+- 原生开发版用 `sequence` 检查场景动画导出表单、预览、取消、重开及输出。通用导出图像命令沿用原有平台限制。
+- `FORMO_QA_LAYOUT` 分别取 `1920x1080,icons,dark`、`1920x1080,labels,light` 和 `1280x720,icons,light,en`。三档均在 Windows DX12、NVIDIA RTX PRO 6000 后台回放通过，覆盖 16 个状态，共 48 张[界面截图](D:/formo-validation-9e7c13bc/minimal-ui-20261228-2023/ui-review.html)。这是开发机模拟输入，普通桌面键鼠和系统拖放待验。
+- 2026-12-28 的 347 个默认桌面套件均有[逐套通过记录](D:/formo-validation-9e7c13bc/minimal-ui-20261228-2023/suite-evidence.csv)。跨开发构建分段覆盖，其中 20 项在三个中断批次中先行通过。修正后单独复测失败项、受影响套件及三档界面。详见[本机验证记录](D:/formo-validation-9e7c13bc/minimal-ui-20261228-2023/ui-checks.md)。
+- 与改动前的配色验收图逐像素对照，1280 和 1920 的纯图标栏、顶栏工具、品牌区、视图栏、检查器页签和窗口按钮一致。无窗口测试另查 760、1280、1680、1920 下的视口边界、视图栏、工具格和图标尺寸。
+- 分屏画线和组内旋转回放将空白点击的投影误差与几何精度分开。先核对投影相差低于 0.01 个物理像素，再按实际拾取点检查保存后的锁定方向和起点。剪贴板可用 `clipboard-member-rotation` 单独复测第 567–656 步，按原对象身份精确核对散面和子件旋转后的全部包围盒坐标。
+- 参考图回放 `reference-turn` 在正视图取色前移走模拟光标，避免旋转刻度盖住画面。用 `reference-multi` 检查两张图的初始宽度，再按实际放置尺寸和同一固定点，依次核对输入 0.75、改输 0.5 后的完整场景、选区及撤销。
+
 ## M401 · 再炸开最后一个组件外壳，原地修正圆的段数
 
 - 所有副本已炸开且子件仍完整、同序、同源时，单独选中最后一个外层，按 Ctrl+Shift+G。取出的子件继续联动。多壳首件、显隐变化、锁定和受引用的摆放仍受保护。

@@ -217,10 +217,11 @@ impl Dial {
         (self.origin + direction * planar.length(), sweep)
     }
 
-    fn color(&self) -> Color32 {
-        AXES.into_iter()
-            .find(|axis| axis.direction().dot(self.normal).abs() > 0.999)
-            .map_or(INK, ModelAxis::color)
+    fn colors(&self, ctx: &egui::Context) -> (Color32, Color32) {
+        let axis = AXES
+            .into_iter()
+            .find(|axis| axis.direction().dot(self.normal).abs() > 0.999);
+        plane::plane_ink(ctx, axis)
     }
 
     fn sector(
@@ -371,12 +372,12 @@ pub(super) fn paint(
     let Some((center, depth)) = frame.project(rect, dial.origin) else {
         return handles_arms;
     };
-    let color = dial.color();
+    let (color, backing) = dial.colors(painter.ctx());
     let r = radius(frame, rect, depth);
     let at = |direction: Vec3, fraction: f32| {
         frame.screen(rect, dial.origin + direction * (fraction * r))
     };
-    let halo = Color32::from_white_alpha(176);
+    let halo = backing.gamma_multiply_u8(176);
     let rim = radial_points(dial.origin, dial.u * r, dial.v * r, 72)
         .map(|p| frame.screen(rect, p))
         .collect::<Option<Vec<_>>>();
@@ -387,7 +388,7 @@ pub(super) fn paint(
         ));
         painter.add(egui::Shape::convex_polygon(
             rim,
-            Color32::from_white_alpha(38),
+            backing.gamma_multiply_u8(38),
             Stroke::new(1.25_f32, color),
         ));
         for i in 0..24 {
@@ -436,7 +437,7 @@ pub(super) fn paint(
             painter.extend(egui::Shape::dashed_line(&[center, end], stroke, 5.0, 3.0));
         }
     }
-    painter.circle(center, 2.75, color, Stroke::new(1.1_f32, Color32::WHITE));
+    painter.circle(center, 2.75, color, Stroke::new(1.1_f32, backing));
     handles_arms
 }
 
@@ -448,6 +449,8 @@ pub(super) fn paint_texture(
     rect: Rect,
     draft: TexturePreview<'_>,
     start: Vec3,
+    note_ink: Color32,
+    note_panel: Color32,
 ) {
     let origin = draft.pins[0];
     let point = ConstructionPoint {
@@ -498,7 +501,13 @@ pub(super) fn paint_texture(
         }
     }
     if let Some(pin) = frame.screen(rect, draft.pins[1]) {
-        draw_note(painter, pin, &format!("{:.1}°", sweep.to_degrees()));
+        draw_note_with_colors(
+            painter,
+            pin,
+            &format!("{:.1}°", sweep.to_degrees()),
+            note_ink,
+            note_panel,
+        );
     }
 }
 
@@ -539,6 +548,57 @@ mod tests {
     }
 
     #[test]
+    fn dial_theme_keeps_axis_colors_and_contrasts_oblique_planes() {
+        let ctx = egui::Context::default();
+        let rect = canvas();
+        let frame = Camera::default().frame(rect, Bounds::default());
+        let tool = ViewportTool::Rotate {
+            center: None,
+            arm: None,
+        };
+        let center_mark = |theme: egui::Theme, normal: Vec3| {
+            ctx.set_theme(theme);
+            let hover = ConstructionPoint {
+                normal: normal.into(),
+                ..point(Vec3::ZERO)
+            };
+            let out = ctx.run(Default::default(), |ctx| {
+                assert!(paint(
+                    &ctx.debug_painter(),
+                    frame,
+                    rect,
+                    tool,
+                    Some(hover),
+                    None,
+                    None
+                ));
+            });
+            out.shapes
+                .into_iter()
+                .find_map(|s| match s.shape {
+                    egui::Shape::Circle(c) => Some((c.center, c.radius, c.fill, c.stroke.color)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        for normal in [Vec3::Z, Vec3::ONE.normalize()] {
+            let light = center_mark(egui::Theme::Light, normal);
+            let dark = center_mark(egui::Theme::Dark, normal);
+            if normal == Vec3::Z {
+                assert_eq!(light, dark);
+                assert_eq!((dark.2, dark.3), (ModelAxis::Z.color(), Color32::WHITE));
+            } else {
+                assert_eq!((light.0, light.1), (dark.0, dark.1));
+                assert_eq!((light.2, light.3), (INK, Color32::WHITE));
+                assert_eq!(
+                    (dark.2, dark.3),
+                    (crate::chrome::context_colors(&ctx).ink, Color32::BLACK)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn full_turns_do_not_change_a_typed_rotation_preview() {
         let center = point(Vec3::new(1.5, 1., 0.));
         for degrees in [30., -30., 90., -90., 12.5] {
@@ -550,6 +610,8 @@ mod tests {
 
     #[test]
     fn ticks_follow_arm_and_keep_exact_inferences_on_oblique_faces() {
+        let ctx = egui::Context::default();
+        ctx.set_theme(egui::Theme::Light);
         let rect = canvas();
         let frame = Camera::default().frame(rect, Bounds::default());
         let center = ConstructionPoint {
@@ -571,7 +633,7 @@ mod tests {
         ];
         for tool in tools {
             let dial = Dial::new(tool, None, None).unwrap();
-            assert_eq!(dial.color(), INK);
+            assert_eq!(dial.colors(&ctx), (INK, Color32::WHITE));
             assert_eq!(dial.u, Vec3::Z);
             for sign in [-1.0, 1.0] {
                 let p = point(dial.direction((sign * 37.142_f32).to_radians()) * 2.0);
@@ -611,7 +673,10 @@ mod tests {
         assert!(dial.constrain(near, false).0.distance(Vec3::Y) < 1e-6);
         let free = dial.direction(43.0_f32.to_radians());
         assert_eq!(dial.constrain(free, true).0, free);
-        assert_eq!(dial.color(), ModelAxis::Z.color());
+        assert_eq!(
+            dial.colors(&egui::Context::default()),
+            (ModelAxis::Z.color(), Color32::WHITE)
+        );
     }
 
     #[test]

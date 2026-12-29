@@ -27,16 +27,11 @@ impl Workbench {
     pub(in crate::app) fn styles_panel(&mut self, ui: &mut Ui) {
         let style = ui.style_mut();
         chrome::paper_controls(style);
-        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        style.spacing.item_spacing = egui::vec2(10.0, 10.0);
         style.spacing.interact_size.y = 36.0;
         for role in [egui::TextStyle::Body, egui::TextStyle::Button] {
             style.text_styles.insert(role, FontId::proportional(16.0));
         }
-        ui.add_space(14.0);
-        ui.label(
-            RichText::new(self.t("Styles", "样式"))
-                .font(FontId::new(22.0, chrome::heading_family())),
-        );
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && self.appearance.catalog.is_none() {
             self.request_appearance_catalog(ui.ctx());
@@ -50,7 +45,7 @@ impl Workbench {
         #[cfg(target_arch = "wasm32")]
         let current = Some(self.appearance.document.name.clone());
         ui.horizontal(|ui| {
-            ui.colored_label(chrome::colors(ui).muted, self.t("Current style", "当前样式"));
+            ui.label(RichText::new(self.t("Styles", "样式")).font(chrome::medium(19.0)));
             let name = match current.as_deref() {
                 Some(name) => Self::style_name(name, self.chinese),
                 None if self.appearance.document.style == Style::default()
@@ -60,9 +55,15 @@ impl Workbench {
                 }
                 None => self.t("Custom", "自定义"),
             };
-            ui.add(egui::Label::new(name).truncate())
-                .on_hover_text(name);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let text = RichText::new(name)
+                    .size(14.0)
+                    .color(chrome::colors(ui).muted);
+                ui.add(egui::Label::new(text).truncate())
+                    .on_hover_text(format!("{} · {name}", self.t("Current style", "当前样式")));
+            });
         });
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let size = egui::vec2(ui.available_width() / 3.0, 36.0);
@@ -72,23 +73,14 @@ impl Workbench {
                 (StylePage::Mix, self.t("Mix", "混合")),
             ] {
                 let active = self.appearance.page == page;
-                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-                super::style_selection(ui, rect, &response, active, text);
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    text,
-                    FontId::proportional(16.0),
-                    chrome::colors(ui).ink,
-                );
-                if response.clicked() {
+                if chrome::text_tab(ui, text, active, size).clicked() {
                     self.appearance.page = page;
                 }
             }
         });
-        ui.separator();
+        ui.add_space(6.0);
         if let Some(error) = &self.appearance.catalog_error {
-            ui.label(error);
+            ui.colored_label(ui.visuals().error_fg_color, error);
             if ui.button(self.t("Reload styles", "重新载入样式")).clicked() {
                 self.request_appearance_catalog(ui.ctx());
             }
@@ -129,7 +121,7 @@ impl Workbench {
                 chrome::combo_option(ui, &mut self.appearance.my_styles, false, builtin);
                 chrome::combo_option(ui, &mut self.appearance.my_styles, true, user);
             });
-        ui.add_space(4.0);
+        ui.add_space(6.0);
         let collection = if self.appearance.my_styles {
             "user"
         } else {
@@ -355,16 +347,6 @@ pub(super) fn preset_card(
     });
     style_preview(ui.painter(), sample, preset, watermarks);
     super::style_selection(ui, caption, &response, selected, label);
-    let galley = egui::WidgetText::from(RichText::new(label).size(15.0)).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Truncate),
-        (width - 6.0).max(1.0),
-        egui::TextStyle::Body,
-    );
-    let position = egui::Align2::CENTER_CENTER
-        .anchor_size(caption.center(), galley.size())
-        .min;
-    ui.painter().galley(position, galley, chrome::colors(ui).ink);
     response.on_hover_text(label)
 }
 

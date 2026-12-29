@@ -253,9 +253,9 @@ impl Workbench {
             chrome::combo_box("vector-source")
                 .selected_text(source)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut dialog.scene, None, current);
+                    chrome::combo_option(ui, &mut dialog.scene, None, current);
                     for view in &self.views {
-                        ui.selectable_value(&mut dialog.scene, Some(view.id.clone()), &view.name);
+                        chrome::combo_option(ui, &mut dialog.scene, Some(view.id.clone()), &view.name);
                     }
                 });
         });

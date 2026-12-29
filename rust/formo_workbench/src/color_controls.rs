@@ -214,7 +214,7 @@ pub(crate) fn color_edit(
                 });
                 if !valid {
                     ui.colored_label(
-                        colors(ui).marker,
+                        colors(ui).error,
                         t("Enter six hexadecimal digits.", "请输入六位十六进制颜色。"),
                     );
                 }

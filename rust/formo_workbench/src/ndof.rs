@@ -480,7 +480,7 @@ impl Workbench {
                                         "Could not complete the settings request.",
                                         "无法完成设置操作。",
                                     ))
-                                    .color(chrome::colors(ui).marker),
+                                    .color(chrome::colors(ui).error),
                                 );
                                 ui.label(RichText::new(error).size(14.0));
                             }
@@ -874,7 +874,7 @@ impl Workbench {
                         "Choose a different name (1–80 characters).",
                         "请选择其他名称（1–80 个字符）。",
                     ))
-                    .color(chrome::colors(ui).marker),
+                    .color(chrome::colors(ui).error),
                 );
             } else if draft.named.contains_key(name) {
                 ui.label(

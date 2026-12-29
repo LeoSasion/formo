@@ -139,6 +139,20 @@ pub(super) fn square(
     })
 }
 
+// Principal planes retain their axis colours over a white stroke. Only the
+// neutral oblique-plane outline and its contrasting backing swap in dark mode.
+pub(super) fn plane_ink(ctx: &egui::Context, axis: Option<ModelAxis>) -> (Color32, Color32) {
+    if let Some(axis) = axis {
+        return (axis.color(), Color32::WHITE);
+    }
+    let backing = if dark_workspace(ctx) {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
+    (crate::chrome::context_colors(ctx).ink, backing)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn hover(
     painter: &egui::Painter,
@@ -163,12 +177,17 @@ pub(super) fn hover(
             hit.object.and_then(|id| geometry.face_boundaries(id, None))
         };
         if let Some(boundaries) = boundaries {
+            let backing = if dark_workspace(painter.ctx()) {
+                Some(Color32::from_black_alpha(184))
+            } else {
+                pull.then(|| Color32::from_white_alpha(210))
+            };
             for boundary in boundaries {
                 let outline = |stroke| {
                     draw_path(painter, frame, rect, boundary.iter().copied(), true, stroke)
                 };
-                if pull {
-                    outline(Stroke::new(4.5_f32, Color32::from_white_alpha(210)));
+                if let Some(color) = backing {
+                    outline(Stroke::new(if pull { 4.5_f32 } else { 3.45_f32 }, color));
                 }
                 outline(Stroke::new(if pull { 2.3_f32 } else { 1.7 }, marker));
             }
@@ -198,12 +217,12 @@ pub(super) fn hover(
     } * (22.0 * world_px);
     let v = n.cross(u);
     let axes = [ModelAxis::X, ModelAxis::Y, ModelAxis::Z];
-    let ink = axes
+    let axis = axes
         .into_iter()
-        .find(|a| geometry.drawing_direction(*a).as_vec3().dot(n).abs() > 0.999)
-        .map_or(INK, ModelAxis::color);
+        .find(|a| geometry.drawing_direction(*a).as_vec3().dot(n).abs() > 0.999);
+    let (ink, backing) = plane_ink(painter.ctx(), axis);
     let stroke = Stroke::new(1.45_f32, ink);
-    let halo = Stroke::new(3.0_f32, Color32::from_white_alpha(184));
+    let halo = Stroke::new(3.0_f32, backing.gamma_multiply_u8(184));
     let outline = |points: Vec<Vec3>, closed| {
         for style in [halo, stroke] {
             draw_path(painter, frame, rect, points.iter().copied(), closed, style)

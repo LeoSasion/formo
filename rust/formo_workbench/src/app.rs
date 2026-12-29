@@ -3661,6 +3661,8 @@ impl Workbench {
                 };
                 #[cfg(windows)]
                 let brand_right = brand_menu.rect.left();
+                #[cfg(feature = "qa-benchmark")]
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-main-menu"), brand_menu.rect.center()));
                 chrome::menu(&brand_menu)
                     .anchor(Rect::from_min_max(
                         brand_menu.rect.min,
@@ -4183,7 +4185,7 @@ impl Workbench {
                     let (text, color) = self
                         .error
                         .as_ref()
-                        .map_or((hint.as_str(), chrome::colors(ui).ink), |error| (error.as_str(), chrome::colors(ui).marker));
+                        .map_or((hint.as_str(), chrome::colors(ui).ink), |error| (error.as_str(), chrome::colors(ui).error));
                     let hint_width =
                         (ui.available_width() - controls_width - ui.spacing().item_spacing.x)
                             .max(0.0);
@@ -4489,27 +4491,44 @@ impl Workbench {
             ui.add_space((center.height() * 0.35 - 25.0).max(0.0));
             if self.busy {
                 ui.heading(self.t("Opening FORMO…", "正在打开 FORMO…"));
-                ui.label(self.t("Connecting to the modeling service.", "正在连接建模服务。"));
+                if !self.is_native() {
+                    ui.label(self.t("Connecting to the modeling service.", "正在连接建模服务。"));
+                }
                 ui.spinner();
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() || self.projects.started() && self.error.is_none() {
                 if let Some(error) = &self.error {
-                    ui.add(egui::Label::new(error).selectable(true).wrap());
+                    let message = RichText::new(error).color(chrome::colors(ui).error);
+                    ui.add(egui::Label::new(message).selectable(true).wrap());
                 }
                 ui.heading(self.t("Open a project", "打开项目"));
                 ui.label(self.t(
                     "Open a FORMO project or create a model.",
                     "打开已有的 FORMO 工程，或新建模型。",
                 ));
-                ui.horizontal_centered(|ui| {
-                    for action in [Action::Open, Action::New] {
-                        if ui.button(action.label(self)).clicked() {
-                            self.run(ui.ctx(), action);
+                ui.add_space(9.0);
+                let size = Vec2::new(112.0, 40.0);
+                let width = 2.0 * size.x + ui.spacing().item_spacing.x;
+                ui.allocate_ui_with_layout(
+                    Vec2::new(width.min(ui.available_width()), size.y),
+                    Layout::left_to_right(Align::Center).with_main_wrap(true),
+                    |ui| {
+                        if ui
+                            .add(chrome::dialog_primary(Action::Open.label(self)).min_size(size))
+                            .clicked()
+                        {
+                            self.run(ui.ctx(), Action::Open);
                         }
-                    }
-                });
+                        if ui
+                            .add(chrome::dialog_secondary(Action::New.label(self)).min_size(size))
+                            .clicked()
+                        {
+                            self.run(ui.ctx(), Action::New);
+                        }
+                    },
+                );
                 return;
             }
             ui.heading(self.t(
@@ -4520,13 +4539,23 @@ impl Workbench {
                 "Check the service connection, then try again.",
                 "检查服务连接后重试。",
             ));
-            if ui.button(self.t("Reconnect", "重新连接")).clicked() {
+            if ui
+                .add(chrome::dialog_primary(self.t("Reconnect", "重新连接")))
+                .clicked()
+            {
                 self.connect(ui.ctx());
             }
             if let Some(error) = &self.error {
-                ui.collapsing(self.t("Error details", "错误详情"), |ui| {
-                    ui.add(egui::Label::new(error).selectable(true).wrap());
-                });
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width().min(420.), 34.),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        chrome::section(ui, "connection-error", self.t("Error details", "错误详情"), false, |ui| {
+                            let message = RichText::new(error).color(chrome::colors(ui).error);
+                            ui.add(egui::Label::new(message).selectable(true).wrap());
+                        });
+                    },
+                );
             }
         });
     }
@@ -5358,6 +5387,14 @@ fn toolbar_geometry_in_the_native_workbench_tracks_labels_and_window_size() {
         (760., 640., true, 70., 35.),
     ] {
         app.imports.navigation.sidebar_labels = labels;
+        app.imports.navigation.interface_theme = if labels || width == 1680. {
+            chrome::InterfaceTheme::Light
+        } else {
+            chrome::InterfaceTheme::Dark
+        };
+        app.imports.navigation.accent = chrome::Accent::Blue;
+        app.imports.navigation.window_temperature_kelvin = 4500;
+        chrome::apply_appearance(&ctx, app.imports.navigation);
         let mut output = egui::FullOutput::default();
         for _ in 0..4 {
             let raw = egui::RawInput {
@@ -5368,6 +5405,26 @@ fn toolbar_geometry_in_the_native_workbench_tracks_labels_and_window_size() {
             };
             output = ctx.run(raw, |ctx| app.update(ctx, &mut frame));
         }
+        // The central panel and view strip are the real edges of the canvas.
+        // This catches a growing inspector, an extra toolbar row or a new inset.
+        let scale = ctx.zoom_factor();
+        let left = if labels && width >= 820. { 132. } else { 108. };
+        let right = if width < 820. { 0. } else if width / scale < 1450. { 302. } else { 402. };
+        let bounds = Rect::from_min_max(
+            egui::pos2(left, 126.),
+            egui::pos2(width / scale - right, height / scale - 48.),
+        );
+        let palette = chrome::context_colors(&ctx);
+        for (fill, expected) in [
+            (palette.canvas, bounds),
+            (palette.panel, Rect::from_min_size(bounds.min, Vec2::new(bounds.width(), 47.))),
+        ] {
+            assert!(output.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Rect(r) if r.fill == fill
+                    && (r.rect.min - expected.min).abs().max_elem() <= 1.0
+                    && (r.rect.max - expected.max).abs().max_elem() <= 1.0)
+            }), "workbench at {width} × {height}, labels {labels}, expected {expected:?}");
+        }
         let image = app.icons.image("select", 48.).unwrap();
         let egui::ImageSource::Texture(texture) = image.source(&ctx) else {
             panic!("missing select texture");
@@ -5376,7 +5433,6 @@ fn toolbar_geometry_in_the_native_workbench_tracks_labels_and_window_size() {
             .find(|s| s.shape.texture_id() == texture.id)
             .unwrap_or_else(|| panic!("selection tool at {width}"))
             .shape.visual_bounding_rect();
-        let scale = ctx.zoom_factor();
         // The SVG has a 20-unit drawing inside a 24-unit box.
         assert!((icon_rect.width() * scale * 20. / 24. - icon).abs() < 0.9);
         assert!(output.shapes.iter().any(|s| {

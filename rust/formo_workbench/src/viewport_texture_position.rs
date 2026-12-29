@@ -74,6 +74,10 @@ impl Geometry {
 }
 
 pub(super) fn draw(painter: &egui::Painter, frame: Frame, rect: Rect, draft: TexturePreview<'_>) {
+    let colors = crate::chrome::context_colors(painter.ctx());
+    let grid = Stroke::new(0.9_f32, colors.ink.gamma_multiply(0.65));
+    let backing =
+        dark_workspace(painter.ctx()).then(|| Stroke::new(2.5_f32, Color32::from_black_alpha(130)));
     for (first, second) in [
         (draft.axes[0], draft.axes[1]),
         (draft.axes[1], draft.axes[0]),
@@ -82,23 +86,25 @@ pub(super) fn draw(painter: &egui::Painter, frame: Frame, rect: Rect, draft: Tex
             let start = draft.origin + first * line as f32 - second;
             let end = start + second * 3.0;
             if let (Some(a), Some(b)) = (frame.screen(rect, start), frame.screen(rect, end)) {
-                let stroke = Stroke::new(0.9_f32, INK.gamma_multiply(0.65));
                 let points = if line == 0 || line == 1 {
                     Some([a.lerp(b, 1.0 / 3.0), a.lerp(b, 2.0 / 3.0)])
                 } else {
                     None
                 };
-                if a.distance(b) <= rect.width().hypot(rect.height()) * 3.0 {
-                    painter.extend(egui::Shape::dashed_line(&[a, b], stroke, 4.0, 5.0));
-                }
-                if let Some(points) = points {
-                    painter.line_segment(points, stroke);
+                let visible = a.distance(b) <= rect.width().hypot(rect.height()) * 3.0;
+                for stroke in backing.into_iter().chain([grid]) {
+                    if visible {
+                        painter.extend(egui::Shape::dashed_line(&[a, b], stroke, 4.0, 5.0));
+                    }
+                    if let Some(points) = points {
+                        painter.line_segment(points, stroke);
+                    }
                 }
             }
         }
     }
     if let Some(start) = draft.rotation_start {
-        dial::paint_texture(painter, frame, rect, draft, start);
+        dial::paint_texture(painter, frame, rect, draft, start, colors.ink, colors.panel);
     }
     for (index, point) in draft.pins.into_iter().enumerate() {
         if let Some(pixel) = frame.screen(rect, point) {

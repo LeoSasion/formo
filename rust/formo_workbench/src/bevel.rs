@@ -315,22 +315,23 @@ impl Bevel {
                 self.dragging = None;
             }
             let painter = ui.painter().with_clip_rect(box_rect);
-            painter.rect_filled(box_rect, 0, chrome::colors(ui).paper);
+            let colors = chrome::colors(ui);
+            painter.rect_filled(box_rect, 0, colors.paper);
             painter.rect_stroke(
                 box_rect,
                 0,
-                Stroke::new(1.0_f32, chrome::colors(ui).line),
+                Stroke::new(1.0_f32, colors.line),
                 egui::StrokeKind::Inside,
             );
             for i in 1..4 {
                 let k = i as f32 / 4.0;
                 painter.line_segment(
                     [screen(k, 0.0), screen(k, 1.0)],
-                    Stroke::new(0.75_f32, chrome::colors(ui).line),
+                    Stroke::new(0.75_f32, colors.line),
                 );
                 painter.line_segment(
                     [screen(0.0, k), screen(1.0, k)],
-                    Stroke::new(0.75_f32, chrome::colors(ui).line),
+                    Stroke::new(0.75_f32, colors.line),
                 );
             }
             // Triangles cover each piece to the interior corner, as in the section preview.
@@ -345,25 +346,24 @@ impl Bevel {
             };
             let mut fill = egui::Mesh::default();
             let interior = screen(0.0, 0.0);
-            let wash = egui::Color32::from_rgb(235, 230, 221);
             for edge in section.windows(2) {
                 let index = fill.vertices.len() as u32;
                 for p in [interior, edge[0], edge[1]] {
-                    fill.colored_vertex(p, wash);
+                    fill.colored_vertex(p, colors.active);
                 }
                 fill.add_triangle(index, index + 1, index + 2);
             }
             painter.add(egui::Shape::mesh(fill));
-            painter.add(egui::Shape::line(section, Stroke::new(2.0_f32, chrome::colors(ui).ink)));
+            painter.add(egui::Shape::line(section, Stroke::new(2.0_f32, colors.ink)));
             for (i, &(x, y, smooth)) in self.points.iter().enumerate() {
                 let p = screen(x, y);
                 let color = if Some(i) == self.active_point {
-                    chrome::colors(ui).marker
+                    colors.marker
                 } else {
-                    chrome::colors(ui).ink
+                    colors.ink
                 };
                 if smooth {
-                    painter.circle(p, 4.0, chrome::colors(ui).panel, Stroke::new(1.5_f32, color));
+                    painter.circle(p, 4.0, colors.panel, Stroke::new(1.5_f32, color));
                 } else {
                     painter.rect_filled(Rect::from_center_size(p, Vec2::splat(6.0)), 0, color);
                 }
@@ -524,13 +524,12 @@ impl Workbench {
         );
         egui::TopBottomPanel::bottom("bevel_actions")
             .show_separator_line(false)
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 16)))
+            .frame(egui::Frame::new().inner_margin(super::inspector::panel_margin(ui, 16)))
             .show_inside(ui, |ui| {
                 ui.horizontal(|ui| {
                     cancel |= ui
                         .add(
-                            egui::Button::new(t("Cancel", "取消"))
-                                .frame_when_inactive(false)
+                            chrome::dialog_secondary(t("Cancel", "取消"))
                                 .min_size(Vec2::new(54.0, 38.0)),
                         )
                         .clicked();
@@ -550,7 +549,7 @@ impl Workbench {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(20, 18))
+                    .inner_margin(super::inspector::panel_margin(ui, 20))
                     .show(ui, |ui| {
                         let b = &mut self.bevel;
                         ui.spacing_mut().item_spacing.y = 9.0;
@@ -638,8 +637,7 @@ impl Workbench {
                         ui.add_space(7.0);
                         ui.label(
                             RichText::new(t("Section profile", "截面轮廓"))
-                                .size(19.0)
-                                .strong(),
+                                .font(chrome::medium(16.0)),
                         );
                         let profiles = b.profile_options();
                         let previous_shape = b.shape;
@@ -663,7 +661,7 @@ impl Workbench {
                             option_row(ui, t("Corners", "转角"), &mut b.corners, &CORNERS, chinese);
                         }
                         if let Some(error) = &b.preview.error {
-                            ui.label(RichText::new(error).color(chrome::colors(ui).marker));
+                            ui.colored_label(ui.visuals().error_fg_color, error);
                         }
                     });
             });
@@ -724,6 +722,41 @@ fn option_row(
                 }
             });
     });
+}
+
+#[test]
+fn custom_bevel_preview_uses_theme_fill_without_moving_control_points() {
+    let ctx = egui::Context::default();
+    chrome::setup(&ctx);
+    let mut bevel = Bevel {
+        active_point: Some(1),
+        ..Default::default()
+    };
+    let mut positions = None;
+    for theme in [chrome::InterfaceTheme::Light, chrome::InterfaceTheme::Dark] {
+        theme.apply(&ctx);
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| bevel.editor(ui, false, false));
+        });
+        let colors = chrome::context_colors(&ctx);
+        let vertices = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Mesh(mesh) => Some(&mesh.vertices),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(vertices.len(), (bevel.points.len() - 1) * 3);
+        assert!(vertices.iter().all(|v| v.color == colors.active));
+        assert!(output.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Circle(c) if c.stroke.color == colors.marker)
+        }));
+        let points = vertices.iter().map(|v| v.pos).collect::<Vec<_>>();
+        if let Some(previous) = positions.replace(points.clone()) {
+            assert_eq!(points, previous);
+        }
+    }
 }
 
 #[test]

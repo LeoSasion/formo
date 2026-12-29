@@ -245,7 +245,7 @@ impl Workbench {
                             }
                         }
                     },
-                    Some(Err(error)) => { ui.colored_label(chrome::colors(ui).marker, error); }
+                    Some(Err(error)) => { ui.colored_label(chrome::colors(ui).error, error); }
                     None => { ui.spinner(); }
                 }
             });

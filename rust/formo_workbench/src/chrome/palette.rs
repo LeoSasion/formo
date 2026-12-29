@@ -29,6 +29,9 @@ pub(crate) struct Palette {
     pub active: Color32,
     pub marker: Color32,
     pub hover: Color32,
+    // Keep errors and cautions distinct from the user's selection colour.
+    pub error: Color32,
+    pub warning: Color32,
 }
 
 const LIGHT: Palette = Palette {
@@ -44,6 +47,8 @@ const LIGHT: Palette = Palette {
     active: ACTIVE,
     marker: MARKER,
     hover: Color32::from_rgb(236, 233, 228),
+    error: Color32::from_rgb(158, 39, 46),
+    warning: Color32::from_rgb(128, 73, 9),
 };
 
 const DARK: Palette = Palette {
@@ -59,6 +64,8 @@ const DARK: Palette = Palette {
     active: Color32::from_gray(51),
     marker: Color32::from_rgb(255, 160, 107),
     hover: Color32::from_gray(40),
+    error: Color32::from_rgb(255, 151, 146),
+    warning: Color32::from_rgb(246, 195, 117),
 };
 
 pub(super) fn palette(dark: bool) -> &'static Palette {
