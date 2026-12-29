@@ -21,6 +21,7 @@ pub(in crate::model) struct Replacement {
     pub(super) transfers: Vec<families::Transfer>,
     retained: Vec<Creation>,
     curve_templates: Vec<(String, String)>,
+    retired_figure: Option<String>,
     stored: bool,
 }
 
@@ -152,6 +153,7 @@ impl Replacement {
             transfers,
             retained,
             curve_templates,
+            retired_figure: None,
             stored,
         })
     }
@@ -181,6 +183,14 @@ impl Replacement {
             )
     }
     pub(super) fn apply(&mut self, doc: &mut Document, forward: bool) {
+        // A replaced occurrence keeps its ID, even if the new mesh is also
+        // a camera-facing picture. The template marker belongs to the old
+        // content. Swap it back on admission failure or undo.
+        if self.retired_figure.is_some()
+            || doc.initial_figure.as_ref().is_some_and(|id| self.slots.contains_key(id))
+        {
+            std::mem::swap(&mut doc.initial_figure, &mut self.retired_figure);
+        }
         if forward {
             doc.kept.extend(self.retained.iter().cloned());
         } else {
@@ -485,7 +495,12 @@ impl Document {
     // A bundled card always uses the definition's original coordinate frame,
     // even if the first occurrence has since been rotated, scaled or painted.
     fn live_starter(&self, id: &str) -> Result<(Option<hierarchy::Embedded>, Creation)> {
-        if self.ctx.editing_group || self.workbench.is_some() {
+        // A legacy project can contain a newly placed native card. Only
+        // the exact bound root may repeat there, never an imported Qt row.
+        if self.ctx.editing_group
+            || self.workbench.is_some() && (!self.is_root_definition(id)
+                || !self.starters.values().any(|owner| owner == id))
+        {
             return Err(hierarchy::missing());
         }
         if self.nested.contains_key(id) {

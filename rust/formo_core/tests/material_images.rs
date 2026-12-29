@@ -80,6 +80,61 @@ fn starter_after_background_decode_rechecks_target_revision() {
 }
 
 #[test]
+fn starter_binding_survives_confirmed_relayout_history_and_qt_repeats() {
+    for legacy in [false, true] {
+        let mut doc = if legacy {
+            Document::from_fm(include_bytes!("fixtures/qt-scenes.fm")).unwrap()
+        } else {
+            Document::default()
+        };
+        let base = doc.status().revision;
+        let (clip, _) = doc.prepare_starter_insert(
+            &base, include_bytes!("../../../resources/components/banco.igz"), "Bench".into()
+        ).unwrap();
+        let first = doc.paste_geometry(&base, &[], &clip, [1., 1., 0.]);
+        assert!(first.ok, "{first:?}");
+        let old = &first.events[0].changes.created[0];
+        if legacy {
+            assert!(doc.starter_instance_preview(old).is_err());
+        }
+        assert!(doc.bind_starter("banco", old));
+        assert!(!doc.starter_instance_preview(old).unwrap().is_empty());
+        let before = doc.export_fm();
+        let layout = |doc: &mut Document, remove, distance| {
+            doc.replace_paste_array(
+                Access { remove, ..Access::OWNER }, &first.revision, 1, &first.revision,
+                &[], &clip, &[[distance, 1., 0.], [4., 1., 0.]],
+            )
+        };
+        for denied in [layout(&mut doc, false, 2.), layout(&mut doc, true, 1e100)] {
+            assert!(!denied.ok && denied.events.is_empty());
+            assert_eq!(doc.starter_owner("banco"), Some(old.as_str()));
+            assert_eq!(doc.export_fm(), before);
+        }
+        let changed = layout(&mut doc, true, 2.);
+        assert!(changed.ok && changed.events.len() == 1, "{changed:?}");
+        let owner = doc.starter_owner("banco").unwrap().to_owned();
+        assert_ne!(owner, *old);
+        assert_eq!(changed.events[0].changes.created[0], owner);
+        let after = doc.export_fm();
+        apply(&mut doc, json!([]), "undo", false, true);
+        assert_eq!(doc.starter_owner("banco"), Some(old.as_str()));
+        assert_eq!(doc.export_fm(), before);
+        apply(&mut doc, json!([]), "redo", true, true);
+        assert_eq!(doc.starter_owner("banco"), Some(owner.as_str()));
+        assert_eq!(doc.export_fm(), after);
+        let repeat = doc.place_starter_instance(&doc.status().revision, &owner, [6., 1., 0.]);
+        assert!(repeat.ok, "{repeat:?}");
+        let reopened = Document::from_fm(&doc.export_fm()).unwrap();
+        let model: Value = serde_json::from_slice(&reopened.export_fm()).unwrap();
+        let groups = model["scene"]["groups"].as_array().unwrap();
+        let benches = &groups[groups.len() - 3..];
+        assert!(benches[0]["proto"].is_number());
+        assert!(benches.iter().all(|g| g["proto"] == benches[0]["proto"]));
+    }
+}
+
+#[test]
 fn starter_insert_retains_shared_boundary_paint_and_history() {
     let doc = Document::default();
     let tree = include_bytes!("../../../resources/components/arbol.igz");
@@ -683,6 +738,8 @@ fn model_insert_rebuilds_shared_members_and_checks_resources_and_layers() {
     let seed = prepare(&source,&array).unwrap();
     let first = array.paste_geometry(&array.status().revision,&[],&seed,[2.,0.,0.]);
     assert!(first.ok);
+    assert_eq!(first.events[0].changes.layers_added, ["Stone"]);
+    assert_eq!(first.events[0].changes.materials_added, ["Brick"]);
     let second = array.paste_geometry(&first.revision,&[],&seed,[4.,0.,0.]);
     assert!(second.ok,"{second:?}");
     let two = array.export_fm();
@@ -701,11 +758,16 @@ fn model_insert_rebuilds_shared_members_and_checks_resources_and_layers() {
     assert_eq!(after["scene"]["groups"].as_array().unwrap().len(),1);
     assert_eq!(after["scene"]["material_images"],inserted["scene"]["material_images"]);
     assert_eq!(after["scene"]["layers"],inserted["scene"]["layers"]);
-    apply(&mut array,json!([]),"undo",false,true);
+    let undo = apply(&mut array,json!([]),"undo",false,true);
     assert_eq!(array.export_fm(),two);
     apply(&mut array,json!([]),"redo",false,false);
-    apply(&mut array,json!([]),"redo",true,true);
+    let redo = apply(&mut array,json!([]),"redo",true,true);
     assert_eq!(array.export_fm(),one);
+    for event in [json!(result.events[0]), undo["events"][0].clone(), redo["events"][0].clone()] {
+        let c: formo_api::Changes = serde_json::from_value(event["changes"].clone()).unwrap();
+        assert!(c.layers_added.is_empty() && c.layers_removed.is_empty());
+        assert!(c.materials_added.is_empty() && c.materials_removed.is_empty());
+    }
     apply(&mut dest,resources,"apply",false,true);
     let clip = prepare(&source,&dest).unwrap();
     assert!(clip.creates_definitions());
@@ -736,6 +798,133 @@ fn model_insert_rebuilds_shared_members_and_checks_resources_and_layers() {
     apply(&mut source,json!([{"op":"add_dimension","target":{"id":id},
         "binding":{"kind":"span","axis":"x"},"offset":[0,200,0]}]),"apply",false,true);
     assert!(prepare(&source,&Document::from_fm(&saved).unwrap()).is_err());
+}
+
+#[test]
+fn model_insert_preserves_new_picture_tiles_and_protects_an_existing_group() {
+    for multi in [false, true] {
+        let mut src = Document::default();
+        for (name, x) in [("Survey", 0), ("East", 2500)].into_iter().take(if multi { 2 } else { 1 }) {
+            apply(&mut src, json!([{
+                "op":"place_reference_image","name":name,"origin":[x,0,0],
+                "u":[1000,0,0],"v":[0,500,0],
+                "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":RED_BLUE}
+            }]), "apply", false, true);
+        }
+        let (group, key) = if multi {
+            (json!({"op":"group_reference_images","materials":["Survey","East"]}), "pictures")
+        } else {
+            (json!({"op":"group_reference_image","material":"Survey"}), "picture")
+        };
+        apply(&mut src, json!([group]), "apply", false, true);
+        let original: Value = serde_json::from_slice(&src.export_fm()).unwrap();
+        let mut dst = Document::default();
+        let empty = dst.export_fm();
+        let base = dst.status().revision;
+        let clip = dst.prepare_model_insert(&base, &src, &src.status().revision, "Test".into()).unwrap();
+        let paste = dst.paste_geometry(&base, &[], &clip, [2., 0., 0.]);
+        assert!(paste.ok, "{paste:?}");
+        let once = dst.export_fm();
+        let saved: Value = serde_json::from_slice(&once).unwrap();
+        assert_eq!(saved["scene"]["material_images"], original["scene"]["material_images"]);
+        assert_eq!(saved["scene"]["groups"][0]["children"][0][key], original["scene"]["groups"][0][key]);
+        assert!(!original["scene"]["groups"][0][key].is_null());
+        assert_eq!(Document::from_fm(&once).unwrap().export_fm(), once);
+        apply(&mut dst, json!([image("Survey", "/wAAfwAA/wA=")]), "apply", false, false);
+        apply(&mut dst, json!([]), "undo", false, true);
+        assert_eq!(dst.export_fm(), empty);
+        apply(&mut dst, json!([]), "redo", false, true);
+        assert_eq!(dst.export_fm(), once);
+    }
+}
+
+#[test]
+fn live_project_inserts_the_geometry_that_replaced_its_scale_figure() {
+    let mut src = Document::with_scale_figure(None, "Engineer".into(), formo_api::TextureImage {
+        pixels: [2, 1], metres: [2., 1.], rgba: RED_BLUE.into(),
+    }, [0.; 3]).unwrap();
+    let id = src.initial_figure().unwrap().to_owned();
+    apply(&mut src, json!([{"op":"make_component","target":{"id":id}}]), "apply", false, true);
+    let rect = apply(&mut src, json!([
+        {"op":"rectangle","name":"Panel","as":"p","size":[1000,500],"origin":[2000,0,0]},
+        {"op":"make_component","target":{"ref":"p"}}
+    ]), "apply", false, true);
+    let panel = rect["events"][0]["changes"]["created"][0].as_str().unwrap();
+    assert!(src.replace_components(&src.status().revision, &[id.clone()], panel).ok);
+    let reopened = Document::from_fm(&src.export_fm()).unwrap();
+    for doc in [&src, &reopened] {
+        assert!(doc.initial_figure().is_none());
+        let mut dst = Document::default();
+        let base = dst.status().revision;
+        let clip = dst.prepare_model_insert(&base, doc, &doc.status().revision, "Room".into()).unwrap();
+        assert!(dst.paste_geometry(&base, &[], &clip, [0.; 3]).ok);
+        let scene: Value = serde_json::from_slice(&dst.export_fm()).unwrap();
+        assert_eq!(scene["scene"]["groups"][0]["children"].as_array().unwrap().len(), 2);
+    }
+    apply(&mut src, json!([]), "undo", false, true);
+    assert_eq!(src.initial_figure(), Some(id.as_str()));
+    apply(&mut src, json!([]), "redo", true, true);
+    assert!(src.initial_figure().is_none());
+}
+
+#[test]
+fn model_insert_keeps_both_trees_when_a_face_me_component_replaces_the_figure() {
+    const TREE: &str = "AAAA/wAA//8=";
+    let mut src = Document::with_scale_figure(
+        None,
+        "Engineer".into(),
+        formo_api::TextureImage {
+            pixels: [2, 1],
+            metres: [2., 1.],
+            rgba: RED_BLUE.into(),
+        },
+        [0.; 3],
+    ).unwrap();
+    let figure = src.initial_figure().unwrap().to_owned();
+    apply(&mut src, json!([{"op":"make_component","target":{"id":figure}}]), "apply", false, true);
+    let placed = apply(&mut src, json!([{
+        "op":"place_face_me_image","name":"Tree","origin":[3000,0,0],
+        "image":{"pixels":[2,1],"metres":[2,1],"rgba":TREE}
+    }]), "apply", false, true);
+    let tree = placed["events"][0]["changes"]["created"][0].as_str().unwrap();
+    apply(&mut src, json!([{"op":"make_component","target":{"id":tree}}]), "apply", false, true);
+
+    let check_insert = |source: &Document, expected: usize| {
+        let reopened = Document::from_fm(&source.export_fm()).unwrap();
+        for doc in [source, &reopened] {
+            let mut dst = Document::default();
+            let base = dst.status().revision;
+            let clip = dst.prepare_model_insert(&base, doc, &doc.status().revision, "Room".into()).unwrap();
+            let result = dst.paste_geometry(&base, &[], &clip, [0.; 3]);
+            assert!(result.ok && result.events.len() == 1, "{result:?}");
+            let fm: Value = serde_json::from_slice(&dst.export_fm()).unwrap();
+            let children = fm["scene"]["groups"][0]["children"].as_array().unwrap();
+            assert_eq!(children.len(), expected);
+            assert_eq!(children[0]["picture"]["face_me"], true);
+            assert_eq!(children[0]["picture"]["material"], "Tree");
+            assert!(fm["scene"]["material_images"].as_array().unwrap().iter()
+                .any(|pair| pair[0] == "Tree" && pair[1]["rgba"] == TREE));
+            if expected == 2 {
+                assert!(doc.initial_figure().is_none());
+                assert!(children[0]["proto"].is_number());
+                assert_eq!(children[0]["proto"], children[1]["proto"]);
+                assert_ne!(children[0]["xform"], children[1]["xform"]);
+            } else {
+                assert_eq!(doc.initial_figure(), Some(figure.as_str()));
+            }
+        }
+    };
+    let before = src.export_fm();
+    let replaced = src.replace_components(&src.status().revision, std::slice::from_ref(&figure), tree);
+    assert!(replaced.ok && replaced.events.len() == 1, "{replaced:?}");
+    let after = src.export_fm();
+    check_insert(&src, 2);
+    apply(&mut src, json!([]), "undo", false, true);
+    assert_eq!(src.export_fm(), before);
+    check_insert(&src, 1);
+    apply(&mut src, json!([]), "redo", true, true);
+    assert_eq!(src.export_fm(), after);
+    check_insert(&src, 2);
 }
 
 #[test]

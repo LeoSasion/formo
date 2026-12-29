@@ -189,7 +189,11 @@ impl Document {
     /// Only a standalone root may be left out of an inserted model. A
     /// nested figure travels with its group. History can restore the root.
     pub fn initial_figure(&self) -> Option<&str> {
-        self.initial_figure.as_deref().filter(|id| self.index.contains_key(*id))
+        // Replacing a component can reuse its occurrence ID for a different
+        // definition. Only skip an actual template picture, just as FM does.
+        self.initial_figure.as_deref().filter(|id| {
+            matches!(self.pictures(id), Some([picture]) if picture.face_me)
+        })
     }
 
     pub const DEFAULT_UNDO_LIMIT: u16 = 200;
@@ -1177,16 +1181,23 @@ impl Document {
             }
             if !patch.texture_changes.is_empty() {
                 let names: std::collections::HashSet<_> = patch.texture_changes.iter().map(|c| &c.name).collect();
-                // A new face-me placement introduces both its own material and
-                // its pixels. Existing groups must never lose or replace a tile.
+                // A new picture may bring its own material and pixels. Existing
+                // groups must never lose or replace a tile in the same edit.
                 let (old, added) = self.objects.split_at(self.objects.len() - count);
                 if super::hierarchy::walk(old).chain(&self.kept)
                     .filter_map(|o| o.mesh.as_ref()?.pictures()).flatten()
                     .any(|p| names.contains(&p.material))
                     || super::hierarchy::walk(added).filter_map(|o| o.mesh.as_ref()?.pictures()).flatten()
-                        .any(|p| names.contains(&p.material) && !(p.face_me
-                            && patch.materials.iter().any(|m| m.name == p.material)
-                            && self.textures.get(&p.material).is_some_and(|tile| p.valid_figure(tile.metres, tile.pixels))))
+                        .any(|p| names.contains(&p.material) && !(
+                            patch.materials.iter().any(|m| m.name == p.material)
+                            && self.textures.get(&p.material).is_some_and(|tile| {
+                                if p.face_me {
+                                    p.valid_figure(tile.metres, tile.pixels)
+                                } else {
+                                    p.valid_for_tile(tile)
+                                }
+                            })
+                        ))
                 {
                     return fail("reference_image", "Keep the grouped picture texture intact.");
                 }

@@ -1176,6 +1176,18 @@ impl Document {
             old.push(Arc::clone(entry.output()));
             previous.push((entry.patch.clone(), Arc::clone(entry.output())));
         }
+        // Withdrawal also undoes the first card's session binding. The exact
+        // clipboard series was checked above. Only a bound owner introduced by
+        // this series may transfer its key, never an earlier source or peer.
+        let starter = if matches!(series.sources.as_slice(),
+            [Source::Clipboard(_, path, _)] if path.is_empty())
+        {
+            old.first().and_then(|out| out.created.first()).and_then(|first| {
+                self.starters.iter().find_map(|(&key, id)| (id == first).then_some(key))
+            })
+        } else {
+            None
+        };
         let mut batch = Box::new(Copies {
             series,
             original_bound: initial.original_bound,
@@ -1220,6 +1232,22 @@ impl Document {
                 } else {
                     doc.join_loose(patch, results, None)?
                 };
+                if let Some(key) = starter {
+                    let owner = patch.created.first().ok_or_else(conflict)?;
+                    let id = &owner.object.id;
+                    if doc.starters.contains_key(key)
+                        || owner.mesh.is_none()
+                        || patch.created.len() != batch.series.positions
+                        || !patch.created.iter().all(|row| row.source_id() == Some(id.as_str()))
+                    {
+                        return Err(conflict());
+                    }
+                    // The normal forward/backward swaps carry the map through
+                    // admission, rollback, undo, redo and subsequent relayouts.
+                    let mut next = doc.starters.clone();
+                    next.insert(key, id.clone());
+                    patch.previous_starters = Some(Box::new(next));
+                }
                 patch.replaced_copies = old;
                 Ok(topology)
             },
@@ -1282,6 +1310,19 @@ fn transition_ids<'a>(
 
 pub(in crate::model) fn transition(old: &[Arc<Changes>], new: &Changes) -> Result<Changes> {
     let mut net = new.clone();
+    // Both layouts use the same frozen import. Recreating its resources
+    // after withdrawal is internal to replay, not an addition users observe.
+    // Refuse a divergent resource set instead of dropping a layer or paint.
+    if !old.iter().flat_map(|e| &e.layers_added).eq(&new.layers_added)
+        || !old.iter().flat_map(|e| &e.materials_added).eq(&new.materials_added)
+    {
+        return fail("conflict", "Keep the original array's imported layers and materials.");
+    }
+    if !net.layers_added.is_empty() {
+        net.layer_folders_changed = false;
+        net.layers_added.clear();
+    }
+    net.materials_added.clear();
     transition_ids(
         old.iter().map(|e| (&e.created, &e.updated, &e.removed)),
         &mut net.created,
