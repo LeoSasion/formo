@@ -130,12 +130,14 @@ pub(super) fn check_independent(root: &super::Creation, site: &super::survey::Bo
         || root.object.child_count != 1
         || surface.object.child_count != 0
         || surface.container.is_some()
+        // Whole-group scaling already resized the stored triangles and
+        // placements. Only the root records those absolute grip values.
+        || surface.object.scale_factors.is_some()
         || [root, surface].iter().any(|row| {
             let o = &row.object;
             o.translation.is_none()
                 || o.prototype_id.is_some()
                 || o.instance_scale.is_some()
-                || o.scale_factors.is_some()
                 || !o.editable
                 || o.hidden
                 || o.locked

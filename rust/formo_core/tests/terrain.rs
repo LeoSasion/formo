@@ -129,6 +129,59 @@ fn painted_grid() -> (Document, String) {
 }
 
 #[test]
+fn terrain_group_baked_scale_survives_sculpt_copy_and_reviewed_cut() {
+    let (mut doc, id) = painted_grid();
+    let scale = json!([{"op":"scale_exact","target":{"id":id},"factors":[2,1,1],"anchor":[0,0,0]}]);
+    apply(&mut doc, scale);
+    let mut doc = Document::from_fm(&doc.export_fm()).unwrap();
+    edit(
+        &mut doc,
+        json!({"kind":"deform","target":id,
+            "start":[4000,2000,1000],"radius":900,"height":150}),
+    );
+    let saved = doc.export_fm();
+    let old = scene(&saved);
+    let root = &old["groups"][0];
+    assert_eq!(root["scale_factors"], json!([2., 1., 1.]));
+    assert!(root["children"][0]["scale_factors"].is_null());
+    let mut motion = duplicate(&id);
+    motion[1]["edit"]["delta"] = json!([10000, 0, 0]);
+    apply(&mut doc, motion);
+    let copy = scene(&doc.export_fm());
+    assert_eq!(copy["groups"][1]["scale_factors"], root["scale_factors"]);
+    let proto = |row: &Value| row["children"][0]["proto"].as_u64().unwrap() as usize;
+    let duplicate = proto(&copy["groups"][1]);
+    assert_ne!(duplicate, proto(root));
+    assert_eq!(copy["protos"][duplicate], old["protos"][proto(root)]);
+    history(&mut doc, Action::Undo, &saved);
+
+    let base = doc.status().revision;
+    let clip = doc
+        .capture_geometry(&base, &[], vec![(id.clone(), vec![])])
+        .unwrap();
+    rejected(&mut doc, |d| {
+        d.remove_reviewed_groups(Access::OWNER, base.clone(), vec![id.clone()], &[])
+    });
+    committed(doc.remove_reviewed_groups(CONFIRMED, base, vec![id.clone()], &[]));
+    let cut = doc.export_fm();
+    committed(doc.paste_geometry(&doc.status().revision, &[], &clip, [0.; 3]));
+    let after = doc.export_fm();
+    let pasted = scene(&Document::from_fm(&after).unwrap().export_fm());
+    assert_ne!(pasted["groups"][0]["uid"], id.as_str());
+    for key in ["terrain", "scale_factors", "xform", "material", "layer"] {
+        assert_eq!(pasted["groups"][0][key], root[key]);
+    }
+    assert_eq!(pasted["protos"], old["protos"]);
+    history(&mut doc, Action::Undo, &cut);
+    history(&mut doc, Action::Undo, &saved);
+    apply(
+        &mut doc,
+        json!([{"op":"set_layer_state","name":"Hills","locked":true}]),
+    );
+    protected(&mut doc, &id);
+}
+
+#[test]
 fn terrain_group_duplicate_cut_in_place_and_deform_after_reopening() {
     let (mut doc, id) = painted_grid();
     let before = doc.export_fm();
