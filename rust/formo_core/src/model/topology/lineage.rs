@@ -621,13 +621,23 @@ pub(in crate::model) fn apply_for_placements(
     let cut_circle = closed && matches!(&edit,
         Mutation::Edit(TopologyEdit::PullFace { face, keep_base: false, .. })
         if super::circular::panel(&mesh.wire()) == Some(*face));
-    if closed && !painting && !cut_circle {
+    let linked_move = matches!(
+        &edit,
+        Mutation::Edit(
+            TopologyEdit::MoveElement { .. }
+                | TopologyEdit::MoveElements { .. }
+                | TopologyEdit::MoveWithFolds { .. }
+                | TopologyEdit::MoveConnected { .. }
+        )
+    );
+    if closed && !painting && !cut_circle && !linked_move {
         return fail("curve", "Keep the circular rims and their connecting faces intact.");
     }
-    if (inset_circle || cut_circle) && tracking.is_none() {
+    let circle_edit = inset_circle || cut_circle || (closed && linked_move);
+    if circle_edit && tracking.is_none() {
         return fail("unsupported_host", "Use a document that preserves circular edge bindings.");
     }
-    if (inset_circle || cut_circle)
+    if circle_edit
         && (expected.is_none()
             || scope.1.prototype_id.is_some()
             || detached_from.is_some()
@@ -751,14 +761,7 @@ pub(in crate::model) fn apply_for_placements(
                 || arc_copy
                 || arc_face.is_some()
                 || rounding.is_some()
-                || matches!(
-                    &edit,
-                    Mutation::Edit(
-                        TopologyEdit::MoveElement { .. }
-                            | TopologyEdit::MoveElements { .. } | TopologyEdit::MoveWithFolds { .. }
-                            | TopologyEdit::MoveConnected { .. }
-                    )
-                ));
+                || linked_move);
     if mesh.has_rims()
         && !editing_path
         && !(mesh.section_circle().is_none()

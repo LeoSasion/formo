@@ -492,6 +492,7 @@ pub(super) fn shifted(
     mesh: &mut formo_api::MeshTopology,
     elements: &[Element],
     connected: bool,
+    wires_only: bool,
     delta: Point,
     attrs: &mut MeshAttributes,
     folds: bool,
@@ -503,16 +504,29 @@ pub(super) fn shifted(
         .enumerate()
         .filter_map(|(i, yes)| yes.then_some(i))
         .collect();
-    let vertices = if connected {
+    let vertices = if connected || wires_only {
         let rings = mesh
             .faces
             .iter()
             .flat_map(|face| face[1..].iter().map(|ring| [face[0][0], ring[0]]));
-        connected_vertices(mesh.points.len(), &mesh.edges, rings, &vertices)
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, yes)| yes.then_some(i))
-            .collect()
+        let island = connected_vertices(mesh.points.len(), &mesh.edges, rings, &vertices);
+        // Every loop, including each hole, belongs to its face's island.
+        // A wire touching even one support vertex is not independent.
+        if wires_only && mesh.faces.iter().any(|f| island[f[0][0]]) {
+            return fail(
+                "curve",
+                "Keep the circular rims and their connecting faces intact.",
+            );
+        }
+        if connected {
+            island
+                .into_iter()
+                .enumerate()
+                .filter_map(|(i, yes)| yes.then_some(i))
+                .collect()
+        } else {
+            vertices
+        }
     } else {
         vertices
     };

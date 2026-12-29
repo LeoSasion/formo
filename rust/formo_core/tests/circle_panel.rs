@@ -146,56 +146,108 @@ fn circle_panel_rejects_non_circles_contacts_and_unbound_edits() {
     run(&mut doc, "apply", json!([valid]), false);
 }
 
+fn prism_with_wire(x: f64) -> (Document, Value, Value) {
+    let mut doc = Document::default();
+    // A triangular prism with support first, opposite face last and
+    // a loose edge that either misses or crosses the requested sweep.
+    run(
+        &mut doc,
+        "apply",
+        json!([{"op":"build_mesh","mesh":{
+            "points":[[0,0,0],[6,0,0],[0,6,0],[0,0,1],[6,0,1],[0,6,1],
+                      [x,1.3,0.5],[x,1.7,0.5]],
+            "edges":[[6,7]],
+            "faces":[[[3,4,5]],[[0,1,4,3]],[[1,2,5,4]],[[2,0,3,5]],[[2,1,0]]]
+        }}]),
+        true,
+    );
+    let mut cache = DrawingCache::default();
+    let draw = doc.drawing(&mut cache).unwrap();
+    let item = &draw.items[0];
+    let target = json!({"id":item.object.id});
+    let center = [1.5, 1.5, 1.];
+    let ring = circle_edit(
+        &item.world,
+        0,
+        center,
+        [0., 0., -1.],
+        [1.8, 1.5, 1.],
+        Some(0.5),
+        17,
+    )
+    .unwrap();
+    let edit = bound(&mut doc, &target, &json!(ring));
+    (doc, target, edit)
+}
+
+fn cut_prism(mut doc: Document, target: &Value) -> Document {
+    let edit = bound(
+        &mut doc,
+        target,
+        &json!({"kind":"pull_face","face":5,"distance":-1.}),
+    );
+    run(&mut doc, "apply", json!([edit]), true);
+    let bytes = doc.export_fm();
+    let reopened = Document::from_fm(&bytes).unwrap();
+    assert_eq!(reopened.export_fm(), bytes);
+    let file: Value = serde_json::from_slice(&bytes).unwrap();
+    let body = &file["scene"]["protos"][0];
+    assert_eq!(body["faces"].as_array().unwrap().len(), 5 + 17);
+    assert_eq!(body["edges"].as_array().unwrap().len(), 10 + 3 * 17);
+    reopened
+}
+
 #[test]
 fn circle_panel_uses_directed_incidence_and_rechecks_an_interior_wire() {
-    for blocked in [false, true] {
-        let mut doc = Document::default();
-        // A triangular prism with support first, opposite face last and
-        // a loose edge that either misses or crosses the requested sweep.
-        let x = if blocked { 1.5 } else { 3. };
-        run(
-            &mut doc,
-            "apply",
-            json!([{"op":"build_mesh","mesh":{
-                "points":[[0,0,0],[6,0,0],[0,6,0],[0,0,1],[6,0,1],[0,6,1],
-                          [x,1.3,0.5],[x,1.7,0.5]],
-                "edges":[[6,7]],
-                "faces":[[[3,4,5]],[[0,1,4,3]],[[1,2,5,4]],[[2,0,3,5]],[[2,1,0]]]
-            }}]),
-            true,
-        );
-        let mut cache = DrawingCache::default();
-        let draw = doc.drawing(&mut cache).unwrap();
-        let item = &draw.items[0];
-        let target = json!({"id":item.object.id});
-        let center = [1.5, 1.5, 1.];
-        let ring = circle_edit(
-            &item.world,
-            0,
-            center,
-            [0., 0., -1.],
-            [1.8, 1.5, 1.],
-            Some(0.5),
-            17,
-        )
-        .unwrap();
-        let edit = bound(&mut doc, &target, &json!(ring));
-        run(&mut doc, "apply", json!([edit]), !blocked);
-        if blocked {
-            continue;
-        }
-        let mut doc = Document::from_fm(&doc.export_fm()).unwrap();
-        let edit = bound(
-            &mut doc,
-            &target,
-            &json!({"kind":"pull_face","face":5,"distance":-1.}),
-        );
-        run(&mut doc, "apply", json!([edit]), true);
-        let bytes = doc.export_fm();
-        assert_eq!(Document::from_fm(&bytes).unwrap().export_fm(), bytes);
-        let file: Value = serde_json::from_slice(&bytes).unwrap();
-        let body = &file["scene"]["protos"][0];
-        assert_eq!(body["faces"].as_array().unwrap().len(), 5 + 17);
-        assert_eq!(body["edges"].as_array().unwrap().len(), 10 + 3 * 17);
+    let (mut doc, _, blocked) = prism_with_wire(1.5);
+    run(&mut doc, "apply", json!([blocked]), false);
+    let (mut doc, target, valid) = prism_with_wire(3.);
+    run(&mut doc, "apply", json!([valid]), true);
+    cut_prism(Document::from_fm(&doc.export_fm()).unwrap(), &target);
+}
+
+#[test]
+fn circle_panel_external_wire_can_move_before_and_after_cut() {
+    let (mut doc, target, valid) = prism_with_wire(9.);
+    run(&mut doc, "apply", json!([valid]), true);
+    let mut doc = Document::from_fm(&doc.export_fm()).unwrap();
+    move_external_wire(&mut doc, &target);
+    let mut doc = cut_prism(doc, &target);
+    move_external_wire(&mut doc, &target);
+}
+
+fn move_external_wire(doc: &mut Document, target: &Value) {
+    let before = doc.export_fm();
+    let body =
+        |data: &[u8]| serde_json::from_slice::<Value>(data).unwrap()["scene"]["protos"][0].take();
+    let mut expected = body(&before);
+    let edge = |index, dx| {
+        json!({"kind":"move_element","element":{"kind":"edge","index":index},
+        "delta":[dx,0,0]})
+    };
+    // Crossing the plate, moving a support, or moving a rim must all fail.
+    for edit in [edge(0, -10.), edge(1, 0.25), edge(10, 0.25)] {
+        let op = bound(doc, target, &edit);
+        run(doc, "apply", json!([op]), false);
     }
+    let step = bound(doc, target, &edge(0, 0.25));
+    let req = serde_json::from_value(json!({"version":1,"action":"apply","unit":"m",
+        "base":doc.status().revision,"steps":[step]}))
+    .unwrap();
+    let moved = doc.execute_gesture(req);
+    assert!(moved.ok && moved.events.len() == 1, "{moved:?}");
+    let after = doc.export_fm();
+    let reopened = Document::from_fm(&after).unwrap();
+    assert_eq!(reopened.export_fm(), after);
+    for end in ["a", "b"] {
+        let x = &mut expected["edges"][0][end][0];
+        *x = json!(x.as_f64().unwrap() + 0.25);
+    }
+    let actual = body(&after);
+    assert_eq!(actual["edges"], expected["edges"]);
+    assert_eq!(actual["faces"], expected["faces"]);
+    run(doc, "undo", json!([]), true);
+    assert_eq!(doc.export_fm(), before);
+    run(doc, "redo", json!([]), true);
+    assert_eq!(doc.export_fm(), after);
 }

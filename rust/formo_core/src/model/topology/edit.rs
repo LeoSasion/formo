@@ -1207,8 +1207,9 @@ pub(super) fn apply(
                 | TopologyEdit::MoveWithFolds { elements, delta } => (elements, false, delta),
                 _ => unreachable!(),
             };
+            let wires_only = roles.is_some_and(|r| super::circular::closed(&mesh.edges, r));
             super::linked::shifted(
-                mesh, &elements, connected, delta.map(|x| x * scale),
+                mesh, &elements, connected, wires_only, delta.map(|x| x * scale),
                 attrs, folds, retained, deformation,
             )
         }
