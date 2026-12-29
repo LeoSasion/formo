@@ -297,6 +297,9 @@ pub(crate) struct Snapshot {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub native_watermarks: Option<Box<[formo_api::WatermarkBundle; 4]>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub scale_figure_fallback: bool,
     #[serde(default)]
     pub curve_history: bool,
     #[serde(
@@ -603,7 +606,6 @@ pub(crate) struct ModelingApi {
 }
 
 impl ModelingApi {
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn document_id(&self) -> Option<&str> {
         self.document_id.as_deref()
     }

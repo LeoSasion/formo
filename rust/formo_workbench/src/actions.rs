@@ -126,6 +126,7 @@ pub(super) struct RowTargets {
     project_rows: crate::native::ReviewedRows,
     #[cfg(not(target_arch = "wasm32"))]
     pictures: Vec<super::reference_image::SelectedReference>,
+    #[cfg(not(target_arch = "wasm32"))]
     plane: Option<u64>,
     #[cfg(not(target_arch = "wasm32"))]
     parts: Option<std::sync::Arc<crate::viewport::PartSelection>>,
@@ -144,6 +145,7 @@ impl RowTargets {
             project_rows: app.selected_project_rows(),
             #[cfg(not(target_arch = "wasm32"))]
             pictures: app.reference_selection().to_vec(),
+            #[cfg(not(target_arch = "wasm32"))]
             plane: app.annotations.selected_plane,
             #[cfg(not(target_arch = "wasm32"))]
             parts: app.part_selection.clone().filter(|p| p.partial()),
@@ -2016,19 +2018,13 @@ impl Workbench {
         true
     }
 
-    pub(super) fn member_menu_rows(
-        &mut self, ui: &mut Ui, current: bool, rows: impl FnOnce(&mut Self, &mut Ui, bool, bool),
-    ) {
-        self.context_rows(ui, current, false, rows);
-    }
-
     pub(super) fn command_menu_width(&self) -> f32 {
         if self.chinese { 320.0 } else { 376.0 }
     }
 
     // Keep the preceding command and popup margins clear of the scrollable rows.
-    fn context_rows(
-        &mut self, ui: &mut Ui, current: bool, scroll: bool, rows: impl FnOnce(&mut Self, &mut Ui, bool, bool),
+    pub(super) fn member_menu_rows(
+        &mut self, ui: &mut Ui, current: bool, rows: impl FnOnce(&mut Self, &mut Ui, bool, bool),
     ) {
         #[cfg(not(target_arch = "wasm32"))]
         let explain = current && (self.edit_path.is_empty() || !self.enabled(MakeUnique, ui.ctx()))
@@ -2045,21 +2041,20 @@ impl Workbench {
         };
         #[cfg(target_arch = "wasm32")]
         let (explain, explain_explode) = { let _ = current; (false, false) };
-        if explain || explain_explode || scroll {
-            // Locked image actions and Repeat Last can precede these rows.
-            // Setting the height on their parent resets the layout cursor
-            // to the top of the popup and overlaps those buttons.
-            let header = ui.min_rect().height().max(48.);
-            let height = chrome::menu_list_height(ui.ctx().content_rect().height() - header - 48.);
-            ui.scope(|ui| {
-                ui.set_max_height(height);
-                egui::ScrollArea::vertical()
-                    .max_height(height)
-                    .show(ui, |ui| rows(self, ui, explain, explain_explode));
-            });
-            return;
-        }
-        rows(self, ui, false, false);
+        // Locked image actions and Repeat Last can precede these rows.
+        // Set the height on a child so the popup cursor stays below them.
+        // Short menus shrink to their contents without showing a scrollbar.
+        let header = ui.min_rect().height();
+        let height = chrome::menu_list_height(ui.ctx().content_rect().height() - header - 48.);
+        ui.scope(|ui| {
+            ui.set_max_height(height);
+            let mut list = egui::ScrollArea::vertical().max_height(height);
+            // The viewport reuses one popup ID for different picks.
+            if ui.input(|i| i.pointer.secondary_clicked()) {
+                list = list.vertical_scroll_offset(0.);
+            }
+            list.show(ui, |ui| rows(self, ui, explain, explain_explode));
+        });
     }
 
     pub(super) fn run(&mut self, ctx: &Context, action: Action) {
@@ -3441,10 +3436,7 @@ impl Workbench {
             if self.last_repeatable.is_some() {
                 self.menu_item(ui, RepeatLast);
             }
-            let scroll = align || self.is_native()
-                && self.part_selection.as_ref().is_some_and(|p| p.parts().any(|p| p.faces.len() > 1))
-                && (self.enabled(SoftenEdges, ui.ctx()) || self.enabled(HardenEdges, ui.ctx()));
-            self.context_rows(ui, true, scroll, |app, ui, explain_unique, explain_explode| {
+            self.member_menu_rows(ui, true, |app, ui, explain_unique, explain_explode| {
                 if !app.selected_guides.is_empty()
                     || app.is_native() && app.selected.is_empty() && app.has_selected_annotations()
                 {

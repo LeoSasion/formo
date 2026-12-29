@@ -1172,12 +1172,15 @@ impl Projects {
     }
 
     pub(crate) fn run(&self, job: Job) -> Result<Snapshot, String> {
+        let mut scale_figure_fallback = false;
         let (name, mut document, source) = match job {
             Job::New => {
                 let figure = self.figure();
                 let units = self.new_document_units();
                 let document = if figure.enabled {
-                    figure.new_document(units)?
+                    let (document, fallback) = figure.new_document(units)?;
+                    scale_figure_fallback = fallback;
+                    document
                 } else {
                     units.map(Document::with_units).transpose().map_err(failure)?.unwrap_or_default()
                 };
@@ -2185,6 +2188,7 @@ impl Projects {
             pending_starters: Vec::new(),
         };
         let mut snapshot = project.snapshot(Vec::new())?;
+        snapshot.scale_figure_fallback = scale_figure_fallback;
         if snapshot.views_home["panes"][crate::app::PRIMARY_PANE].is_null() {
             snapshot.pane_style = project
                 .document

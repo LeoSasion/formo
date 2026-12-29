@@ -21,6 +21,7 @@ struct FolderEditor {
     rename: Option<String>,
     parent: Option<String>,
     value: String,
+    preedit: Option<String>,
     focus: bool,
 }
 
@@ -442,6 +443,7 @@ impl Workbench {
             rename,
             parent,
             value,
+            preedit: None,
             focus: true,
         });
     }
@@ -468,11 +470,13 @@ impl Workbench {
                 ui.add(egui::Label::new(path).truncate()).on_hover_text(parent);
             }
         });
-        let input = ui.add(
-            egui::TextEdit::singleline(&mut editor.value)
-                .id_salt("layer-folder-editor")
-                .char_limit(120)
-                .desired_width(f32::INFINITY),
+        let field = egui::TextEdit::singleline(&mut editor.value)
+            .char_limit(120)
+            .desired_width(f32::INFINITY);
+        let id = ui.make_persistent_id("layer-folder-editor");
+        let uninterrupted = ui.input(|i| self.uninterrupted_input(i));
+        let (input, pending) = crate::app::annotations::composed_text_input(
+            ui, id, field, &mut editor.preedit, uninterrupted,
         );
         qa(ui, "qa-folder-input", &input);
         if std::mem::take(&mut editor.focus) {
@@ -490,7 +494,7 @@ impl Workbench {
         }
         let name = editor.value.trim();
         let duplicate = self.layer_folders.iter().any(|f| f.name == name);
-        let valid = !name.is_empty() && !duplicate && !name.chars().any(char::is_control);
+        let valid = !pending && !name.is_empty() && !duplicate && !name.chars().any(char::is_control);
         if duplicate && editor.rename.as_deref() != Some(name) {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
@@ -715,9 +719,6 @@ impl Workbench {
                 );
             });
             if eye.clicked() || lock.clicked() {
-                if !selected {
-                    self.layer_rows.single_folder(name);
-                }
                 self.layer_tree_switch(
                     ui.ctx(),
                     item,
@@ -777,14 +778,23 @@ impl Workbench {
         visible: Option<bool>,
         locked: Option<bool>,
     ) {
-        if self.layer_rows.folders.selected.is_empty() {
+        // A folder and a layer may share a name. Expand the batch only if
+        // the clicked row itself belongs to it, including its row type.
+        if !self.layer_rows.selected_row(item) {
+            if item.layer.is_none() {
+                self.layer_rows.single_folder(&item.name);
+            } else if item.name != self.active_layer || !self.layer_rows.uses_drawing_layer() {
+                self.layer_rows.single(&item.name);
+            }
+        }
+        if item.layer.is_some() && self.layer_rows.folders.selected.is_empty() {
             let command = if let Some(on) = visible {
                 json!({"op":"layer_visible","layer":item.name,"visible":on})
             } else {
                 json!({"op":"layer_lock","layer":item.name,"locked":locked})
             };
             self.edit_layer_rows(ctx, command);
-        } else if self.layer_rows.folders.selected.len() == 1 && self.layer_rows.names.is_empty() {
+        } else if item.layer.is_none() && self.layer_rows.folders.selected.len() == 1 && self.layer_rows.names.is_empty() {
             self.edit_folder(
                 ctx,
                 json!({"kind":"state","name":item.name,"visible":visible,"locked":locked}),

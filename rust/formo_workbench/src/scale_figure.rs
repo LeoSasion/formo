@@ -3,7 +3,7 @@
 use super::{Workbench, materials, project_store};
 use crate::{api, chrome};
 use eframe::egui::{self, Context, RichText, TextureHandle, Ui};
-use formo_core::model::textures::Tile;
+use formo_core::model::{Document, textures::Tile};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -14,6 +14,7 @@ use std::{
 
 const ENGINEER: &str = "ingeniero";
 const CUSTOM: &str = "custom";
+const ORIGIN: [f64; 3] = [-0.65, -0.60, 0.];
 
 #[derive(Deserialize)]
 struct Person {
@@ -72,6 +73,17 @@ struct Custom {
 }
 
 impl Custom {
+    fn document(
+        &self,
+        bytes: &[u8],
+        units: Option<formo_api::DocumentUnits>,
+    ) -> Result<Document, String> {
+        let tile = materials::load_image_tile(bytes, true)?;
+        let image = texture(&tile, size(tile.pixels, f64::from(self.mm) / 1000.));
+        Document::with_scale_figure(units, self.name.clone(), image, ORIGIN)
+            .map_err(|error| error.message)
+    }
+
     fn path(&self, dir: &Path) -> PathBuf {
         let key: String = self.digest.iter().map(|b| format!("{b:02x}")).collect();
         dir.join("figures").join(key)
@@ -130,17 +142,7 @@ impl Defaults {
             })
     }
 
-    fn resolve(&self, dir: Option<&Path>) -> Result<(String, formo_api::TextureImage), String> {
-        if self.pick == CUSTOM
-            && let Some(c) = &self.custom
-            && let Some(bytes) = dir.and_then(|path| c.read(path).ok())
-            && let Ok(tile) = materials::load_image_tile(&bytes, true)
-        {
-            return Ok((
-                c.name.clone(),
-                texture(&tile, size(tile.pixels, f64::from(c.mm) / 1000.)),
-            ));
-        }
+    fn bundled(&self) -> Result<(String, formo_api::TextureImage), String> {
         let person = people()
             .iter()
             .find(|p| p.key == self.pick)
@@ -156,13 +158,31 @@ impl Defaults {
     pub(crate) fn new_document(
         &self,
         units: Option<formo_api::DocumentUnits>,
-    ) -> Result<formo_core::model::Document, String> {
+    ) -> Result<(Document, bool), String> {
         let dir = (self.pick == CUSTOM)
             .then(project_store::data_folder)
             .and_then(Result::ok);
-        let (name, image) = self.resolve(dir.as_deref())?;
-        formo_core::model::Document::with_scale_figure(units, name, image, [-0.65, -0.60, 0.])
-            .map_err(|error| error.message)
+        self.document_in(dir.as_deref(), units)
+    }
+
+    fn document_in(
+        &self,
+        dir: Option<&Path>,
+        units: Option<formo_api::DocumentUnits>,
+    ) -> Result<(Document, bool), String> {
+        // Old preferences can point to a missing image or dimensions that
+        // cannot be stored precisely. Never rewrite the user's choice here.
+        if self.pick == CUSTOM
+            && let (Some(custom), Some(dir)) = (&self.custom, dir)
+            && let Ok(bytes) = custom.read(dir)
+            && let Ok(document) = custom.document(&bytes, units.clone())
+        {
+            return Ok((document, false));
+        }
+        let (name, image) = self.bundled()?;
+        let document = Document::with_scale_figure(units, name, image, ORIGIN)
+            .map_err(|error| error.message)?;
+        Ok((document, self.pick == CUSTOM))
     }
 }
 
@@ -244,22 +264,25 @@ impl Gallery {
                 let (rect, row) =
                     ui.allocate_exact_size(egui::vec2(width, 145.), egui::Sense::click());
                 let on = selected == Some(person.key);
+                let colors = chrome::colors(ui);
                 let fill = if on {
-                    chrome::colors(ui).active
+                    colors.active
                 } else if row.hovered() {
-                    chrome::colors(ui).paper
+                    colors.hover
                 } else {
-                    egui::Color32::WHITE
+                    colors.paper
                 };
                 ui.painter().rect(
                     rect,
                     4.,
                     fill,
-                    (1., if on { chrome::colors(ui).marker } else { chrome::colors(ui).line }),
+                    (1., if on { colors.marker } else { colors.line }),
                     egui::StrokeKind::Inside,
                 );
                 let center = rect.center_top() + egui::vec2(0., 51.);
                 if let Some((tile, handle)) = self.ready.get(person.key) {
+                    let thumbnail = rect.shrink(2.).with_max_y(rect.top() + 99.);
+                    ui.painter().rect_filled(thumbnail, 2., egui::Color32::WHITE);
                     let h = 89. * person.height as f32 / 1.78;
                     let w = h * tile.pixels[0] as f32 / tile.pixels[1] as f32;
                     ui.painter().image(
@@ -380,6 +403,83 @@ fn decode_custom(file: api::PickedFile) -> CustomReply {
 mod tests {
     use super::*;
 
+    fn figure_group(document: &Document) -> serde_json::Value {
+        let fm: serde_json::Value = serde_json::from_slice(&document.export_fm()).unwrap();
+        fm["scene"]["groups"][0].clone()
+    }
+
+    #[test]
+    fn scale_figure_precision_rejection_precedes_save_and_old_settings_fall_back() {
+        use image::ImageEncoder;
+        let dir = tempfile::tempdir().unwrap();
+        for width in [2, 2048] {
+            let mut bytes = Vec::new();
+            image::codecs::png::PngEncoder::new(&mut bytes)
+                .write_image(&vec![255; width * 4], width as u32, 1, image::ExtendedColorType::Rgba8)
+                .unwrap();
+            let mut editor = Editor::default();
+            editor.accept_custom(&Context::default(), decode_custom(api::PickedFile {
+                name: "Person.png".into(),
+                bytes: bytes.clone(),
+                path: None,
+            }));
+            let custom = editor.defaults.custom.as_mut().unwrap();
+            custom.mm = 2001;
+            let path = custom.path(dir.path());
+            let fallback = width == 2048;
+            assert_eq!(editor.save(dir.path()).is_err(), fallback);
+            assert_eq!(path.exists(), !fallback);
+            if fallback {
+                // Simulate a local copy saved before validation was added.
+                editor.defaults.custom.as_ref().unwrap().store(dir.path(), &bytes).unwrap();
+            }
+            let original = editor.defaults.clone();
+            let reopened = Editor::new(original.clone());
+            assert_eq!(reopened.save(dir.path()).is_err(), fallback);
+            let units: formo_api::DocumentUnits = serde_json::from_str(
+                r#"{"length":"mm","precision":1}"#,
+            ).unwrap();
+            let (doc, warned) = reopened.defaults.document_in(Some(dir.path()), Some(units.clone())).unwrap();
+            assert_eq!(warned, fallback);
+            assert_eq!(doc.scenes().document_units, Some(units.clone()));
+            assert_eq!(figure_group(&doc)["name"], if fallback { "Engineer" } else { "Person" });
+            let mut invalid = units;
+            invalid.length = "unsupported".into();
+            assert!(reopened.defaults.document_in(Some(dir.path()), Some(invalid)).is_err());
+            assert_eq!(reopened.defaults, original);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn scale_figure_dark_card_uses_paper_behind_the_caption_only() {
+        let ctx = Context::default();
+        chrome::setup(&ctx);
+        chrome::InterfaceTheme::Dark.apply(&ctx);
+        let mut gallery = Gallery::default();
+        let (_, rx) = mpsc::channel();
+        gallery.loading = Some(rx);
+        let tile = materials::load_tile(&Workbench::test_stripe_png()).unwrap();
+        let handle = materials::tile_handle(&ctx, &tile);
+        gallery.ready.insert(ENGINEER, (tile, handle));
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                gallery.show(ui, None, false, None);
+            });
+        });
+        let caption = output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Engineer" =>
+                Some(text.pos + text.galley.size() * 0.5),
+            _ => None,
+        }).unwrap();
+        let background = |pos| output.shapes.iter().rev().find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.rect.contains(pos) => Some(r.fill),
+            _ => None,
+        });
+        assert_eq!(background(caption), Some(chrome::context_colors(&ctx).paper));
+        assert_eq!(background(caption - egui::vec2(0., 60.)), Some(egui::Color32::WHITE));
+    }
+
     #[test]
     fn scale_figure_catalogue_has_the_real_heights_and_keeps_pixels() {
         assert_eq!(people().len(), 5);
@@ -389,7 +489,7 @@ mod tests {
                 pick: person.key.into(),
                 custom: None,
             };
-            let (name, image) = prefs.resolve(None).unwrap();
+            let (name, image) = prefs.bundled().unwrap();
             assert_eq!(name, person.name);
             assert_eq!(image.metres[1], expected);
             assert!(Tile::from_image(image).unwrap().alpha);
@@ -416,16 +516,18 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
         editor.defaults.pick = CUSTOM.into();
         editor.defaults.custom.as_mut().unwrap().mm = 1800;
-        assert_eq!(
-            editor.defaults.resolve(Some(dir.path())).unwrap().0,
-            "Engineer"
-        );
+        let (missing, fallback) = editor.defaults.document_in(Some(dir.path()), None).unwrap();
+        assert!(fallback);
+        assert_eq!(figure_group(&missing)["name"], "Engineer");
         let defaults = editor.save(dir.path()).unwrap();
         let again = editor.save(dir.path()).unwrap();
         assert_eq!(defaults, again);
-        let (name, tile) = defaults.resolve(Some(dir.path())).unwrap();
-        assert_eq!(name, "My cutout");
-        assert_eq!(tile.metres, [3.6, 1.8]);
+        let (doc, fallback) = defaults.document_in(Some(dir.path()), None).unwrap();
+        assert!(!fallback);
+        let group = figure_group(&doc);
+        assert_eq!(group["name"], "My cutout");
+        assert_eq!(group["picture"]["u"][0], 3.6);
+        assert_eq!(group["picture"]["v"][2], 1.8);
         assert_eq!(
             std::fs::read_dir(dir.path().join("figures"))
                 .unwrap()
@@ -460,10 +562,22 @@ impl Editor {
         if !defaults.valid() || self.picking.is_some() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        if defaults.pick == CUSTOM
-            && let (Some(custom), Some(bytes)) = (&defaults.custom, &self.pending)
-        {
-            custom.store(dir, bytes)?;
+        if defaults.pick == CUSTOM && (defaults.enabled || self.pending.is_some()) {
+            let custom = defaults.custom.as_ref().ok_or(io::ErrorKind::InvalidInput)?;
+            let stored;
+            let bytes = if let Some(bytes) = &self.pending {
+                bytes
+            } else {
+                stored = custom.read(dir)?;
+                &stored
+            };
+            // Use the same placement and precision checks as New before
+            // writing either the image or the preferences, even after a
+            // height-only edit to a previously saved image.
+            custom.document(bytes, None).map_err(io::Error::other)?;
+            if self.pending.is_some() {
+                custom.store(dir, bytes)?;
+            }
         }
         Ok(defaults)
     }

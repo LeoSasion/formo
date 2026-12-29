@@ -83,6 +83,12 @@ impl LayerRows {
         }
     }
 
+    // Undo may remove the anchor without removing other selected rows.
+    fn uses_drawing_layer(&self) -> bool {
+        self.names.is_empty() && self.folders.selected.is_empty()
+            && self.anchor.is_none() && self.folders.anchor.is_none()
+    }
+
     fn single(&mut self, name: &str) {
         self.folders.clear_selection();
         self.names.clear();
@@ -1223,7 +1229,7 @@ impl Workbench {
             ui.push_id(&layer.name, |ui| {
                 let current = self.active_layer == layer.name;
                 let selected = self.layer_rows.names.contains(&layer.name)
-                    || (self.layer_rows.anchor.is_none() && self.layer_rows.folders.anchor.is_none() && current);
+                    || (current && self.layer_rows.uses_drawing_layer());
                 let native = self.is_native();
                 let tree = !self.layer_folders.is_empty();
                 let draggable = tree && self.folder_writable() && layer.name != formo_api::DEFAULT_LAYER;
@@ -1349,9 +1355,6 @@ impl Workbench {
                     )
                     .clicked()
                 {
-                    if !selected {
-                        self.layer_rows.single(&layer.name);
-                    }
                     self.layer_tree_switch(ui.ctx(), item, &rows, Some(!layer.visible), None);
                 }
                 let lock = if layer.locked {
@@ -1373,9 +1376,6 @@ impl Workbench {
                     )
                     .clicked()
                 {
-                    if !selected {
-                        self.layer_rows.single(&layer.name);
-                    }
                     self.layer_tree_switch(ui.ctx(), item, &rows, None, Some(!layer.locked));
                 }
                 let options = self.row_icon(
@@ -1412,8 +1412,7 @@ impl Workbench {
                         self.layer_rows.keyboard_row = Some(row.id);
                     }
                     if native
-                        && self.layer_rows.anchor.is_none()
-                        && self.layer_rows.folders.anchor.is_none()
+                        && self.layer_rows.uses_drawing_layer()
                         && (mods.command || mods.ctrl || mods.shift)
                         && names.contains(&self.active_layer.as_str())
                     {

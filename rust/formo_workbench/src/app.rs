@@ -1580,7 +1580,18 @@ impl Workbench {
                             {
                                 self.release_search_focus(ctx);
                             }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let scale_figure_fallback = snapshot.scale_figure_fallback;
                             self.apply_snapshot(snapshot, update, render);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if scale_figure_fallback {
+                                let notice = self.t(
+                                    "Custom figure unavailable. Using Engineer for this document. Check the image and height in Preferences.",
+                                    "自定义人物不可用，本次新建改用工程师。请在偏好设置中检查图片和高度。",
+                                );
+                                self.command_notice = Some((ctx.input(|i| i.time) + 8., notice.into()));
+                                ctx.request_repaint_after(std::time::Duration::from_secs(8));
+                            }
                             #[cfg(not(target_arch = "wasm32"))]
                             if let Some(((added, updated), bricks_changed)) = template {
                                 self.layer_template_imported(ctx, added, updated, bricks_changed);

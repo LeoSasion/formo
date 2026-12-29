@@ -454,57 +454,91 @@ enum Dialog {
     },
 }
 
-// egui writes an unconfirmed IME candidate into the edit buffer. Keep
-// that buffer local to the dialog until the user confirms the candidate.
-fn annotation_text_input(
-    ui: &mut egui::Ui,
-    text: &mut String,
+// egui inserts Preedit into the text and its undo history. Keep the candidate
+// visual only. A single repaint may include multiple commits and the next
+// composition, so feed confirmed text to TextEdit in event order.
+pub(super) fn composed_text_input(
+    ui: &mut Ui,
+    id: egui::Id,
+    field: egui::TextEdit<'_>,
     preedit: &mut Option<String>,
-    hint: &str,
     uninterrupted: bool,
 ) -> (egui::Response, bool) {
     use egui::{Event, ImeEvent};
     let mut pending = !uninterrupted || preedit.is_some();
-    let mut commit = false;
-    let mut discard = false;
-    let mut escape = false;
-    ui.input_mut(|input| {
-        for event in &input.events {
-            match event {
+    // TextEdit can acquire focus inside show() and immediately process the
+    // same frame's IME events. Use egui's hit target before filtering them.
+    // Reading the response also releases this field on a click elsewhere.
+    let pressed = ui.input(|i| i.pointer.any_pressed());
+    let taking_focus = (pressed || ui.input(|i| i.pointer.any_click()))
+        && ui.ctx().read_response(id).is_some_and(|r| {
+            r.interact_pointer_pos().is_some()
+                && (r.clicked_by(egui::PointerButton::Primary)
+                    || pressed && r.sense.senses_drag() && r.hovered())
+        });
+    if taking_focus || ui.memory(|m| m.has_focus(id)) {
+        ui.input_mut(|input| {
+            pending |= input.events.iter().any(|e| {
+                matches!(e, Event::Ime(ImeEvent::Preedit(_) | ImeEvent::Commit(_)))
+            });
+            input.events.retain_mut(|event| match event {
                 Event::Ime(ImeEvent::Preedit(mark)) => {
-                    pending = true;
-                    preedit.get_or_insert_with(|| text.clone());
-                    discard = mark.is_empty();
+                    *preedit = (!mark.is_empty()).then(|| std::mem::take(mark));
+                    false
                 }
                 Event::Ime(ImeEvent::Commit(value)) => {
-                    pending = true;
-                    commit = !value.is_empty();
-                    discard = !commit;
+                    *preedit = None;
+                    if !uninterrupted || value.is_empty() {
+                        return false;
+                    }
+                    *event = Event::Text(std::mem::take(value));
+                    true
                 }
-                Event::Ime(ImeEvent::Disabled) => discard = true,
-                _ => {}
-            }
-        }
-        if pending {
-            // The key used to select or dismiss a candidate belongs to the IME.
-            escape = input.key_pressed(Key::Escape);
-            input.events.retain(|event| {
-                !matches!(event, Event::Key { key: Key::Enter | Key::Escape, .. })
+                Event::Ime(ImeEvent::Disabled) => {
+                    *preedit = None;
+                    false
+                }
+                Event::Ime(ImeEvent::Enabled) => false,
+                Event::Key { key: Key::Escape, pressed: true, .. } if pending => {
+                    *preedit = None;
+                    false
+                }
+                // Enter/Escape may arrive on either side of the associated
+                // commit. Editing keys belong to the candidate only while
+                // it exists at this point in the event stream.
+                Event::Key { key: Key::Enter | Key::Escape, .. } if pending => false,
+                Event::Key { key: Key::Backspace | Key::ArrowUp | Key::ArrowDown |
+                    Key::ArrowLeft | Key::ArrowRight, .. } if preedit.is_some() => false,
+                _ => true,
             });
-        }
-    });
-    let response = chrome::multiline_text(ui, preedit.as_mut().unwrap_or(text), hint);
-    if commit && uninterrupted {
-        if let Some(confirmed) = preedit.take() {
-            *text = confirmed;
-        }
-    } else if discard || !uninterrupted || response.lost_focus() || escape {
+        });
+    }
+    let output = field.id(id).show(ui);
+    // Keep Escape with the editor. Otherwise egui clears focus before the
+    // workbench dispatches shortcuts and the viewport sees the key first.
+    if output.response.has_focus() {
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter {
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            escape: true,
+            ..Default::default()
+        }));
+    }
+    if !uninterrupted || !output.response.has_focus() {
         *preedit = None;
+    } else if let (Some(mark), Some(range)) = (preedit.as_ref(), output.cursor_range) {
+        let cursor = output.galley.pos_from_cursor(range.sorted_cursors()[0]);
+        let clip = output.text_clip_rect;
+        let painter = ui.painter().with_clip_rect(clip);
+        let color = chrome::colors(ui).ink;
+        let galley = painter.layout_no_wrap(mark.clone(), egui::TextStyle::Body.resolve(ui.style()), color);
+        let mut pos = output.galley_pos + cursor.min.to_vec2();
+        pos.x = pos.x.min(clip.right() - galley.size().x).max(clip.left());
+        let rect = egui::Rect::from_min_size(pos, galley.size());
+        painter.rect_filled(rect, 0., chrome::colors(ui).active);
+        painter.galley(pos, galley, color);
     }
-    if escape && uninterrupted {
-        response.request_focus();
-    }
-    (response, pending)
+    (output.response, pending)
 }
 
 impl Annotations {
@@ -946,8 +980,9 @@ impl Workbench {
             _ => false,
         }
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn selected_section_layer(&self) -> Option<(u64, String)> {
-        #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && self.edit_path.is_empty() {
             let id = self.annotations.selected_plane?;
             let section = self.annotations.snapshot.sections.iter().find(|s| s.uid == id && s.editable)?;
@@ -2285,9 +2320,12 @@ impl Workbench {
                         ui.label(RichText::new(format!("<> = {measured}")).color(chrome::colors(ui).muted));
                     }
                     if !*automatic {
-                        let (input, pending) = annotation_text_input(
-                            ui, text, preedit, self.t("Enter text…", "输入文字…"),
-                            ctx.input(|i| self.uninterrupted_input(i)),
+                        let field = chrome::dialog_input(egui::TextEdit::multiline(text)
+                            .desired_rows(3).hint_text(self.t("Enter text…", "输入文字…")))
+                            .desired_width(ui.available_width());
+                        let id = ui.make_persistent_id("annotation-text");
+                        let (input, pending) = composed_text_input(
+                            ui, id, field, preedit, ctx.input(|i| self.uninterrupted_input(i)),
                         );
                         editing_candidate = pending;
                         if std::mem::take(&mut self.annotations.focus_leader_text) {

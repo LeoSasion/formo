@@ -7,7 +7,9 @@ pub(crate) use workspace::{InterfaceTheme, fit_workspace, layout_width};
 mod palette;
 mod tones;
 mod controls;
-pub(crate) use controls::{dialog_primary, section, section_at_height, text_tab};
+pub(crate) use controls::{dialog_primary, section, text_tab};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use controls::section_at_height;
 pub(crate) use tones::Accent;
 pub(crate) use palette::{apply_appearance, colors, context_colors, modeling_accent, system_swatch};
 use palette::palette;
