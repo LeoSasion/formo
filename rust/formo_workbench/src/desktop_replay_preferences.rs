@@ -23489,10 +23489,12 @@ impl Replay {
         ctx: &Context,
         raw: &mut RawInput,
         n: u16,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         use crate::app::actions::{Dialog, NameTarget};
+        use std::time::Instant;
         let file = "member-layer.fm";
         let saved = egui::Id::new(file);
+        let sample = saved.with(("marker-pixels", &self.app.session));
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let default = formo_api::DEFAULT_LAYER;
         let button = |i: u16| [None, Some(true), Some(false)][usize::from(i)];
@@ -23513,6 +23515,34 @@ impl Replay {
             self.app.part_selection.as_ref().map(|p| p.counts()),
             self.app.error
         );
+        let names = [default, "Trim", "Panels"];
+        // Resolving the new selection may scroll the layer list. Wait for
+        // its actual screen coordinates to settle before taking either shot.
+        if matches!(n, 33 | 61) {
+            let mut points = [egui::Pos2::ZERO; 3];
+            let scale = ctx.pixels_per_point();
+            for (point, name) in points.iter_mut().zip(names) {
+                let key = egui::Id::new(format!("qa-layer-marker-{name}"));
+                *point = ctx.data(|d| d.get_temp::<egui::Pos2>(key))
+                    .ok_or("missing layer marker position")? * scale;
+            }
+            let now = ctx.input(|i| i.time);
+            let (elapsed, stable) = ctx.data_mut(|d| {
+                let (start, last, since) = d.get_temp_mut_or_insert_with(sample.with(n),
+                    || (Instant::now(), points, now));
+                if *last != points {
+                    *last = points;
+                    *since = now;
+                }
+                (start.elapsed(), now - *since)
+            });
+            check(elapsed.as_secs() < 10, "member layer markers did not settle")?;
+            if stable < 0.1 {
+                ctx.request_repaint();
+                return Ok(false);
+            }
+            ctx.data_mut(|d| d.insert_temp(sample, points));
+        }
         for event in &self.step_screenshots {
             let Event::Screenshot {
                 image, user_data, ..
@@ -23532,12 +23562,11 @@ impl Replay {
                 Some("member-layer-Trim.png") => "Trim",
                 _ => continue,
             };
-            for name in [default, "Trim", "Panels"] {
-                let key = egui::Id::new(format!("qa-layer-marker-{name}"));
-                let p = ctx
-                    .data(|d| d.get_temp::<egui::Pos2>(key))
-                    .ok_or("missing layer marker position")?
-                    * ctx.pixels_per_point();
+            check(matches!((n, target), (34, "Panels") | (62, "Trim")),
+                "unexpected member layer screenshot")?;
+            let points = ctx.data(|d| d.get_temp::<[egui::Pos2; 3]>(sample))
+                .ok_or("missing member layer screenshot coordinates")?;
+            for (name, p) in names.into_iter().zip(points) {
                 let (x, y) = (p.x as usize, p.y as usize);
                 check(
                     x < image.size[0] && y < image.size[1],
@@ -23548,7 +23577,7 @@ impl Replay {
                     c.r().abs_diff(183) <= 4 && c.g().abs_diff(46) <= 4 && c.b().abs_diff(7) <= 4;
                 check(
                     ink == (name == target),
-                    &format!("expected marker on {target}, {name} pixel {c:?}"),
+                    &format!("expected marker on {target}, {name} pixel ({x},{y}) {c:?}"),
                 )?;
             }
             ctx.data_mut(|d| d.insert_temp(saved.with(target), true));
@@ -23728,7 +23757,9 @@ impl Replay {
                         "only the selected member attributes and requested layer may change",
                     )?;
                     ctx.data_mut(|d| {
-                        d.insert_temp(saved.with(if edge { "edge" } else { "pair" }), scene)
+                        d.insert_temp(saved.with(if edge { "edge" } else { "pair" }), scene);
+                        d.remove::<bool>(saved.with(target));
+                        d.insert_temp(sample.with("sent"), Instant::now());
                     });
                     capture(target);
                 } else {
@@ -23764,7 +23795,19 @@ impl Replay {
                 raw.events.push(Event::Text("Panels".into()));
             }
             32 => key(raw, Key::Enter, Modifiers::NONE),
-            34 | 62 => key(raw, Key::Z, ctrl),
+            34 | 62 => {
+                // The readback may arrive several frames later. Keep this
+                // phase and the original document until every pixel passes.
+                let target = if n == 34 { "Panels" } else { "Trim" };
+                let sent = ctx.data(|d| d.get_temp::<Instant>(sample.with("sent")))
+                    .ok_or("missing member layer capture request")?;
+                check(sent.elapsed().as_secs() < 10, "member layer screenshot timed out")?;
+                if ctx.data(|d| d.get_temp::<bool>(saved.with(target))) != Some(true) {
+                    ctx.request_repaint();
+                    return Ok(false);
+                }
+                key(raw, Key::Z, ctrl);
+            }
             36 | 64 => key(raw, Key::Y, ctrl),
             38 | 66 => self.app.run(ctx, Action::LeaveGroup),
             39 | 67 => key(raw, Key::S, ctrl),
@@ -23795,7 +23838,7 @@ impl Replay {
             25 | 30 | 40 | 42 | 57 | 68 | 70 => {}
             _ => unreachable!(),
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn tree_layer_cycle(
@@ -24765,8 +24808,9 @@ impl Replay {
         ctx: &Context,
         raw: &mut RawInput,
         n: u16,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let file = "tree-filter.fm";
+        let probe = egui::Id::new(("qa-tree-filter-click", &self.app.session));
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let plain = Modifiers::NONE;
         let selected = |mixed: bool| {
@@ -24795,7 +24839,68 @@ impl Replay {
                 "filter respects mixed movement and hidden objects",
             )
         };
-        eprintln!("{file} {n}");
+        if (17..=21).contains(&n) {
+            // The outer inspector scrolls the search box to the top. Consume
+            // fresh row data on every pass, including while this is settling.
+            let (target, row, body, list) = ctx.data_mut(|d| {
+                let row = probe.with("row");
+                let body = probe.with("body");
+                let list = probe.with("list");
+                let sample = (
+                    d.get_temp::<String>(probe),
+                    d.get_temp::<(egui::Rect, egui::Rect)>(row),
+                    d.get_temp::<f32>(body),
+                    d.get_temp::<f32>(list),
+                );
+                d.remove::<(egui::Rect, egui::Rect)>(row);
+                d.remove::<f32>(body);
+                d.remove::<f32>(list);
+                sample
+            });
+            let search_focus = ctx.memory(|m| m.has_focus(
+                egui::Id::new(("outliner-search", &self.app.session))));
+            let pick = self.app.part_selection.as_ref().map(|p|
+                (p.counts(), p.parts().filter(|part| part.closed()).count()));
+            eprintln!("{file} {n} target={target:?} row={row:?} body_y={body:?} list_y={list:?} search_focus={search_focus} selected={:?} parts={pick:?}", self.app.selected);
+            let (Some(target), Some((rect, hit)), Some(body), Some(list)) = (target, row, body, list) else {
+                return Err(format!("{file} {n}: filtered row disappeared"));
+            };
+            check(self.app.objects.get(1).is_some_and(|o| o.id == target),
+                "filtered component changed")?;
+            let center = rect.center();
+            if n == 18 {
+                let now = ctx.input(|i| i.time);
+                let sample = (rect, hit, body, list);
+                let (elapsed, stable) = ctx.data_mut(|d| {
+                    let (start, last, since) = d.get_temp_mut_or_insert_with(probe.with("wait"),
+                        || (std::time::Instant::now(), sample, now));
+                    if *last != sample {
+                        *last = sample;
+                        *since = now;
+                    }
+                    (start.elapsed(), now - *since)
+                });
+                check(elapsed.as_secs() < 10, "filtered row did not settle within 10 seconds")?;
+                if stable < 0.1 || !hit.contains(center) {
+                    ctx.request_repaint();
+                    return Ok(false);
+                }
+                ctx.data_mut(|d| d.insert_temp(probe.with("point"), center));
+            }
+            if (18..=20).contains(&n) {
+                let pos = ctx.data(|d| d.get_temp::<egui::Pos2>(probe.with("point")))
+                    .ok_or("missing filtered row click position")?;
+                check(hit.contains(pos), "filtered row moved off the click point")?;
+                eprintln!("{file} {n} ctrl pointer={pos:?}");
+                raw.modifiers = ctrl;
+                click_at(raw, n - 18, pos);
+                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    *modifiers = ctrl;
+                }
+            }
+        } else {
+            eprintln!("{file} {n}");
+        }
         match n {
             0 | 2 => self.child_values_cycle(ctx, raw, n, file)?,
             1 => self.tree_move_cycle(ctx, raw, 1)?,
@@ -24819,6 +24924,7 @@ impl Replay {
                     self.app.outliner_filter.kind == crate::app::outliner_filter::Kind::Components,
                     "component filter",
                 )?;
+                ctx.data_mut(|d| d.insert_temp(probe, self.app.objects[1].id.clone()));
                 self.app.run(ctx, Action::FindObject);
             }
             16 => raw.events.push(Event::Text("Pa?el".into())),
@@ -24833,16 +24939,11 @@ impl Replay {
                     "filtered list",
                 )?;
             }
-            18..=20 => {
-                let id = &self.app.objects[1].id;
-                click(ctx, raw, n - 18, &format!("qa-tree-row-{id}"))?;
-                raw.modifiers = ctrl;
-                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
-                    *modifiers = ctrl;
-                }
-            }
+            18..=20 => {}
             21 => {
+                ctx.data_mut(|d| d.remove::<String>(probe));
                 selected(true)?;
+                check(self.app.selected.contains(&self.app.objects[1].id), "select the filtered component")?;
                 capture("tree-filter-result.png");
             }
             22 => key(raw, Key::M, plain),
@@ -24864,7 +24965,7 @@ impl Replay {
             }
             _ => unreachable!(),
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn tree_range_cycle(

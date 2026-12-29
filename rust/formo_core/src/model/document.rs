@@ -5,6 +5,7 @@ pub(super) mod array;
 pub use array::CopiedSelection;
 mod assembly;
 mod clipboard;
+mod container_candidates;
 mod legacy_insert;
 pub(super) mod curve_ids;
 mod family;
@@ -1344,16 +1345,21 @@ impl Host for Document {
         Relocation::plan(self, path, ids, destination, check)
     }
 
+    fn container_family(&self, id: &str) -> Result<Vec<&Creation>> {
+        self.check_container_family(id)
+    }
+
     fn plan_regroup(
         &self,
         path: Vec<String>,
         root: Object,
         ids: Option<Vec<String>>,
+        parts: Vec<Creation>,
         allow_groups: bool,
-        multi: bool,
+        multi_budget: Option<&std::cell::Cell<usize>>,
         check: impl FnMut(&Object, &super::Mesh) -> Result<()>,
     ) -> Result<Regroup> {
-        Regroup::plan(self, path, root, ids, allow_groups, multi, check)
+        Regroup::plan(self, path, root, ids, parts, allow_groups, multi_budget, check)
     }
 
     fn solid_plan(

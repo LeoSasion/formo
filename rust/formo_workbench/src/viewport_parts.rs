@@ -68,6 +68,12 @@ impl PartSelection {
         self.parts().any(|part| !part.whole)
     }
 
+    // A complete loose mesh still moves as a whole. Compacting it to an
+    // owner ID during selection would lose explicitly selected vertices.
+    pub(crate) fn requires_element_rows(&self) -> bool {
+        self.parts().any(|part| !part.whole || !part.vertices.is_empty())
+    }
+
     pub(crate) fn counts(&self) -> [usize; 3] {
         self.parts().fold([0; 3], |[v, e, f], p| {
             [v + p.vertices.len(), e + p.edges.len(), f + p.faces.len()]
@@ -527,7 +533,7 @@ impl Geometry {
     ) -> Option<BoundaryPick> {
         if pick.is_none()
             && (mods.ctrl || mods.shift)
-            && previous.is_some_and(PartSelection::partial)
+            && previous.is_some_and(PartSelection::requires_element_rows)
             && !hits.is_empty()
         {
             let Some(added) = self.closed_rows(hits.iter().map(String::as_str)) else {
@@ -550,7 +556,7 @@ impl Geometry {
             return pick;
         }
         let Some(Selected(mut next)) = pick else {
-            return if previous.is_some_and(|p| p.partial()) && pick.is_none() {
+            return if previous.is_some_and(PartSelection::requires_element_rows) && pick.is_none() {
                 Some(IncompatibleParts)
             } else {
                 pick

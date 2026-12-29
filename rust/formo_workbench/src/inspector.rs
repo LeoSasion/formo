@@ -651,7 +651,7 @@ impl Workbench {
                         .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)))
                         .show_inside(ui, |ui| self.blender_footer(ui));
                 }
-                egui::ScrollArea::vertical()
+                let _body = egui::ScrollArea::vertical()
                     .id_salt(("inspector_body", self.panel as u8))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -714,6 +714,15 @@ impl Workbench {
                                 Panel::PhotoMatch => self.photo_match_panel(ui),
                             });
                     });
+                #[cfg(feature = "qa-benchmark")]
+                if self.panel == Panel::Structure {
+                    let probe = egui::Id::new(("qa-tree-filter-click", &self.session));
+                    ui.ctx().data_mut(|d| {
+                        if d.get_temp::<String>(probe).is_some() {
+                            d.insert_temp(probe.with("body"), _body.state.offset.y);
+                        }
+                    });
+                }
             });
     }
 
@@ -1996,7 +2005,11 @@ impl Workbench {
             return;
         }
         let search = self.search.trim().to_lowercase();
-        egui::ScrollArea::vertical()
+        #[cfg(feature = "qa-benchmark")]
+        let probe = egui::Id::new(("qa-tree-filter-click", &self.session));
+        #[cfg(feature = "qa-benchmark")]
+        let probed = ui.ctx().data(|d| d.get_temp::<String>(probe));
+        let _rows = egui::ScrollArea::vertical()
             .id_salt("object_rows")
             .max_height(217.0)
             .auto_shrink([false, true])
@@ -2166,6 +2179,16 @@ impl Workbench {
                             ui.ctx().data_mut(|d| d.insert_temp(
                                 egui::Id::new(format!("qa-tree-row-{id}")), row.rect.center(),
                             ));
+                        }
+                        #[cfg(feature = "qa-benchmark")]
+                        if probed.as_ref() == Some(&id) {
+                            ui.ctx().data_mut(|d| d.insert_temp(
+                                probe.with("row"), (row.rect, row.interact_rect),
+                            ));
+                            if row.clicked() || ui.input(|i| i.pointer.primary_released()) {
+                                eprintln!("tree-filter release id={id} clicked={} ctrl={} hovered={}",
+                                    row.clicked(), row_modifiers.ctrl, row.contains_pointer());
+                            }
                         }
                         if group {
                             if draggable && row.drag_started_by(egui::PointerButton::Primary) {
@@ -2386,7 +2409,9 @@ impl Workbench {
                             {
                                 row.request_focus();
                                 self.outliner_row = Some((row.id, id.clone()));
-                                if !self.local_selection() {
+                                if !self.local_selection()
+                                    && !self.part_selection.as_ref().is_some_and(|p| p.requires_element_rows())
+                                {
                                     self.outliner_anchor = Some(id.clone());
                                 }
                             }
@@ -2453,6 +2478,10 @@ impl Workbench {
                     );
                 }
             });
+        #[cfg(feature = "qa-benchmark")]
+        if probed.is_some() {
+            ui.ctx().data_mut(|d| d.insert_temp(probe.with("list"), _rows.state.offset.y));
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2521,6 +2550,7 @@ impl Workbench {
             return false;
         };
         if self.local_selection()
+            || self.part_selection.as_ref().is_some_and(|p| p.requires_element_rows())
             || !self.selected_guides.is_empty()
             || !self.annotations.selected_labels.is_empty()
             || !self.annotations.selected_dimensions.is_empty()
@@ -2701,7 +2731,7 @@ impl Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native()
             && (modifiers.ctrl || modifiers.shift)
-            && let Some(parts) = self.part_selection.as_deref().filter(|p| p.partial())
+            && let Some(parts) = self.part_selection.as_deref().filter(|p| p.requires_element_rows())
         {
             use crate::viewport::BoundaryPick;
             if hidden || !self.hidden_selection.is_empty() {

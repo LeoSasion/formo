@@ -233,9 +233,17 @@ impl Document {
                 .steps
                 .iter()
                 .all(|s| matches!(s, Step::Ungroup { .. }));
+        // The legacy container has no public leaf prototype. Only the
+        // native, revision-bound single command may split the entire tree.
+        let unique_container = request.action == Action::Apply
+            && request.base.is_some()
+            && matches!(request.steps.as_slice(),
+                [Step::MakeUnique { target: formo_api::Target::Id { id } }]
+                if self.index.get(id).is_some_and(|&i| self.objects[i].container.is_some()));
         let eligible = request.action == Action::Apply
             && (matches!(request.steps.last(), Some(Step::PlaceMember { .. }))
                 || linked
+                || unique_container
                 || regroup
                 || linked_placements
                 || matches!(model,
@@ -278,7 +286,7 @@ impl Document {
                             ..
                         }]
                 ));
-        if previous_motion.is_some() && (regroup || array || scoped) {
+        if previous_motion.is_some() && (regroup || array || scoped || unique_container) {
             return self.ctx.reply().failed(formo_api::Failure::new(
                 "conflict",
                 "Please select the original moving elements again.",
@@ -299,6 +307,8 @@ impl Document {
                     super::redraw::motion_mode(changes)
                 } else if array {
                     super::super::GestureMode::GroupCopies
+                } else if unique_container {
+                    super::super::GestureMode::UniqueContainer
                 } else if regroup {
                     super::super::GestureMode::Regroup
                 } else {
@@ -691,15 +701,15 @@ impl Document {
                 let Some(mut plan) = plan else {
                     continue;
                 };
+                // Once these meshes join, one UID cannot represent two
+                // different scene masks, even when lifting only one group.
+                if lifted && self.scenes.views.iter().any(|view| view.hidden(&owner) != view.hidden(o)) {
+                    return fail(
+                        "protected",
+                        "A saved scene shows only one side of this shared edge.",
+                    );
+                }
                 if multi {
-                    // A scene can hide just one of two loose meshes. After
-                    // welding, its single owner cannot express that distinction.
-                    if self.scenes.views.iter().any(|view| view.hidden(&owner) != view.hidden(o)) {
-                        return fail(
-                            "protected",
-                            "A saved scene shows only one side of this shared edge.",
-                        );
-                    }
                     if !Regroup::can_weld(&next) || !Regroup::can_weld(other) {
                         return fail(
                             "protected",

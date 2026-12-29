@@ -61,6 +61,18 @@ mod rotated_axes;
 mod rotated_placed;
 #[path = "desktop_replay_rotated_alt.rs"]
 mod rotated_alt;
+#[path = "desktop_replay_mixed_many.rs"]
+mod mixed_many;
+#[path = "desktop_replay_mixed_corner.rs"]
+mod mixed_corner;
+#[path = "desktop_replay_mixed_instance.rs"]
+mod mixed_instance;
+#[path = "desktop_replay_mixed_families.rs"]
+mod mixed_families;
+#[path = "desktop_replay_mixed_nested.rs"]
+mod mixed_nested;
+#[path = "desktop_replay_unique_shell.rs"]
+mod unique_shell;
 #[path = "desktop_replay_inset.rs"]
 mod inset;
 #[path = "desktop_replay_preferences.rs"]
@@ -416,6 +428,14 @@ impl Suites {
                     | "rotated-axes"
                     | "rotated-placed"
                     | "rotated-alt"
+                    | "mixed-many"
+                    | "mixed-corner"
+                    | "mixed-instance"
+                    | "mixed-families"
+                    | "mixed-nested"
+                    | "unique-shell"
+                    | "release-shell"
+                    | "wrap-shell"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -507,6 +527,18 @@ struct Replay {
 }
 
 impl Replay {
+    // Screenshots include the current frame's input. Hold this phase for
+    // one frame so the next shortcut cannot change the state being recorded.
+    fn before_shortcut(ctx: &Context, id: egui::Id, capture: impl FnOnce()) -> bool {
+        if ctx.data_mut(|d| d.remove_temp::<bool>(id)).is_some() {
+            return false;
+        }
+        ctx.data_mut(|d| d.insert_temp(id, true));
+        capture();
+        ctx.request_repaint();
+        true
+    }
+
     // Hold the same short-lived project lock as a backup. The real editor
     // or guest may prepare a request, but cannot publish it until released.
     fn hold_project(&mut self) -> Result<(), String> {
@@ -4068,7 +4100,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 20799 {
+        while n == 0 && self.clipboard_phase < 21156 {
             let (name, end) = match self.clipboard_phase {
                 // These selectors jump only to isolated project boundaries.
                 // An unfiltered run or an explicit clipboard request always
@@ -4409,7 +4441,15 @@ impl Replay {
                 20622..=20667 => ("rotated-border", 20668),
                 20668..=20723 => ("rotated-axes", 20724),
                 20724..=20755 => ("rotated-placed", 20756),
-                _ => ("rotated-alt", 20799),
+                20756..=20798 => ("rotated-alt", 20799),
+                20799..=20832 => ("mixed-many", 20833),
+                20833..=20866 => ("mixed-corner", 20867),
+                20867..=20913 => ("mixed-instance", 20914),
+                20914..=20960 => ("mixed-families", 20961),
+                20961..=21015 => ("mixed-nested", 21016),
+                21016..=21051 => ("unique-shell", 21052),
+                21052..=21104 => ("release-shell", 21105),
+                _ => ("wrap-shell", 21156),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4536,7 +4576,11 @@ impl Replay {
                 "box-extend" => self.box_extend_cycle(ctx, raw, self.clipboard_phase - 10443)?,
                 "tree-keys" => self.tree_keys_cycle(ctx, raw, self.clipboard_phase - 10480)?,
                 "tree-range" => self.tree_range_cycle(ctx, raw, self.clipboard_phase - 10521)?,
-                "tree-filter" => self.tree_filter_cycle(ctx, raw, self.clipboard_phase - 10548)?,
+                "tree-filter" => {
+                    if !self.tree_filter_cycle(ctx, raw, self.clipboard_phase - 10548)? {
+                        return Ok(false);
+                    }
+                }
                 "tree-order" => self.tree_order_cycle(ctx, raw, self.clipboard_phase - 10584)?,
                 "tree-branch" => self.tree_branch_cycle(ctx, raw, self.clipboard_phase - 10628)?,
                 "tree-lock" => self.tree_lock_cycle(ctx, raw, self.clipboard_phase - 10683)?,
@@ -4590,6 +4634,50 @@ impl Replay {
                 "rotated-axes" => self.rotated_axes_cycle(ctx, raw, self.clipboard_phase - 20668)?,
                 "rotated-placed" => self.rotated_placed_cycle(ctx, raw, self.clipboard_phase - 20724)?,
                 "rotated-alt" => self.rotated_alt_cycle(ctx, raw, self.clipboard_phase - 20756)?,
+                "mixed-many" => {
+                    if !self.mixed_many_cycle(ctx, raw, self.clipboard_phase - 20799)? {
+                        return Ok(false);
+                    }
+                }
+                "wrap-shell" => {
+                    if !self.wrap_shell_cycle(ctx, raw, self.clipboard_phase - 21105)? {
+                        return Ok(false);
+                    }
+                }
+                "release-shell" => {
+                    if !self.release_shell_cycle(ctx, raw, self.clipboard_phase - 21052)? {
+                        return Ok(false);
+                    }
+                }
+                "unique-shell" => {
+                    if !self.unique_shell_cycle(ctx, raw, self.clipboard_phase - 21016)? {
+                        return Ok(false);
+                    }
+                }
+                "mixed-nested" => {
+                    if !self.mixed_nested_cycle(ctx, raw, self.clipboard_phase - 20961)? {
+                        return Ok(false);
+                    }
+                }
+                "mixed-families" => {
+                    if !self.mixed_instance_cycle(
+                        ctx, raw, self.clipboard_phase - 20914, mixed_families::Left::Instance,
+                    )? {
+                        return Ok(false);
+                    }
+                }
+                "mixed-instance" => {
+                    if !self.mixed_instance_cycle(
+                        ctx, raw, self.clipboard_phase - 20867, mixed_families::Left::Sheet,
+                    )? {
+                        return Ok(false);
+                    }
+                }
+                "mixed-corner" => {
+                    if !self.mixed_corner_cycle(ctx, raw, self.clipboard_phase - 20833)? {
+                        return Ok(false);
+                    }
+                }
                 "weld-history" => self.welded_history_cycle(ctx, raw, self.clipboard_phase - 14922)?,
                 "guide-history-array" | "guide-history-weld" | "guide-history-delete" => {
                     self.guide_history_cycle(ctx, raw, self.clipboard_phase + 34 - end, name)?;
@@ -4623,7 +4711,11 @@ impl Replay {
                 "reference-layer" => self.reference_layer_cycle(ctx, raw, self.clipboard_phase - 17854)?,
                 "section-layer" => self.section_layer_cycle(ctx, raw, self.clipboard_phase - 17948)?,
                 "layer-membership" => self.layer_membership_cycle(ctx, raw, self.clipboard_phase - 18040)?,
-                "member-layer" => self.member_layer_cycle(ctx, raw, self.clipboard_phase - 18129)?,
+                "member-layer" => {
+                    if !self.member_layer_cycle(ctx, raw, self.clipboard_phase - 18129)? {
+                        return Ok(false);
+                    }
+                }
                 "qt-sections" => self.qt_sections_cycle(ctx, raw, self.clipboard_phase - 18203)?,
                 "layer-folders" => self.layer_folders_cycle(ctx, raw, self.clipboard_phase - 18230)?,
                 "layer-filter" => self.layer_filter_cycle(ctx, raw, self.clipboard_phase - 18318)?,
@@ -5261,6 +5353,14 @@ impl Replay {
                     | "rotated-axes"
                     | "rotated-placed"
                     | "rotated-alt"
+                    | "mixed-many"
+                    | "mixed-corner"
+                    | "mixed-instance"
+                    | "mixed-families"
+                    | "mixed-nested"
+                    | "unique-shell"
+                    | "release-shell"
+                    | "wrap-shell"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"

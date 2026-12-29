@@ -146,10 +146,8 @@ impl super::Patch {
     /// occurrences still contributes just one hint per topic.
     pub(super) fn topics(&self, changes: &Changes, topology: bool) -> Vec<EventTopic> {
         use EventTopic::*;
-        let unique_member = self
-            .member_property
-            .as_ref()
-            .is_some_and(|p| p.unique_id().is_some());
+        let unique_member = self.container_fork.is_some()
+            || self.member_property.as_ref().is_some_and(|p| p.unique_id().is_some());
         let new_geometry = self.member_edit.is_some()
             || self.piece_swap.is_some()
             || super::hierarchy::walk(&self.created).any(|row| row.mesh.is_some())

@@ -49229,7 +49229,7 @@ fn component_from_edit_menu(t: &mut InputTest, command: &str) {
             // The submenu initially shows ten rows. Scroll over the list
             // and let the wheel motion settle before reading the target.
             let over = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text() == "Copy Geometry Only" =>
+                egui::Shape::Text(text) if matches!(text.galley.text(), "Copy" | "Copy Geometry Only") =>
                     Some(text.pos + text.galley.size() * 0.5),
                 _ => None,
             }).unwrap();

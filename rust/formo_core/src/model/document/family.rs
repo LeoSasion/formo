@@ -309,10 +309,17 @@ impl Document {
         remaining: &mut usize,
     ) -> Result<&Mesh> {
         let source = row.source_id().ok_or_else(conflict)?;
-        let stored = self.nested.get(source).ok_or_else(conflict)?;
         if checked.insert(source.to_owned()) {
             self.inspect_family(row, source, None, remaining)?;
         }
+        self.check_occurrence_pose(row, world)
+    }
+
+    // The caller must also inspect the family on the original tree. A batch
+    // of root lifts shares that check across all selected parents.
+    pub(super) fn check_occurrence_pose(&self, row: &Creation, world: Pose) -> Result<&Mesh> {
+        let source = row.source_id().ok_or_else(conflict)?;
+        let stored = self.nested.get(source).ok_or_else(conflict)?;
         if !self.editable_leaf(&row.object, &stored.mesh) {
             return fail(
                 "locked",

@@ -4567,7 +4567,7 @@ impl Viewport {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         let mods = ui.input(|i| i.modifiers);
-                        let combining = (mods.ctrl || mods.shift) && part.is_some_and(|p| p.partial());
+                        let combining = (mods.ctrl || mods.shift) && part.is_some_and(|p| p.requires_element_rows());
                         let pick = self.geometry.box_parts(frame, rect, area, crossing, &owners, combining);
                         box_guides=self.geometry.box_guides(frame,rect,area,crossing);
                         box_leaders = self.geometry.box_leaders(frame, rect, area, crossing);

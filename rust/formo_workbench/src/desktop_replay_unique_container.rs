@@ -148,6 +148,12 @@ impl Replay {
                 remember("before", scene);
             }
             4..=6 | 8..=10 | 12..=14 | 30..=32 | 33..=35 | 37..=39 => {
+                if n == 8 {
+                    check(
+                        state()? == recall("blocked-explode")? && !self.app.busy,
+                        "Ctrl+Shift+G preserves the component container and selection",
+                    )?;
+                }
                 let (start, x) = match n {
                     4..=6 => (4, 4.5),
                     8..=10 => (8, 2.5),
@@ -175,12 +181,17 @@ impl Replay {
                     }
                 }
             }
-            7 => check(
-                self.app.selected.len() == 1
-                    && recall("before")?["groups"][2]["uid"] == self.app.selected[0]
-                    && !self.app.enabled(Action::MakeUnique, ctx),
-                "the container alone cannot be detached",
-            )?,
+            7 => {
+                check(
+                    self.app.selected.len() == 1
+                        && recall("before")?["groups"][2]["uid"] == self.app.selected[0]
+                        && !self.app.enabled(Action::MakeUnique, ctx)
+                        && !self.app.enabled(Action::Explode, ctx),
+                    "the component container cannot be detached or exploded",
+                )?;
+                remember("blocked-explode", state()?);
+                key(raw, Key::G, ctrl | Modifiers::SHIFT);
+            }
             11 => {
                 let original = recall("before")?;
                 check(

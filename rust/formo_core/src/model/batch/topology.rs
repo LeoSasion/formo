@@ -419,6 +419,13 @@ impl<H: Host> Batch<'_, H> {
                 false,
             )?;
             if self.regroup_containers {
+                // The extracted member gets a new UID. A scene that masks the
+                // original object would otherwise reveal just the moved part.
+                if self.host.scenes().is_some_and(|book| {
+                    book.views.iter().any(|view| view.hidden(&object))
+                }) {
+                    return fail("placement", "Keep the original object hidden in its saved scenes.");
+                }
                 self.remember_root_parts(object.id.clone(), part.elements);
             }
             let child = self.child_id()?;

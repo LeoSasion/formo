@@ -52,7 +52,15 @@ pub(crate) struct OutlinerGroup {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub member_unique: bool,
-    /// A direct child that cannot be released by a multi-group gesture.
+    /// A root component whose complete hierarchy can be detached on its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub container_unique: bool,
+    /// A private component shell whose direct children can become roots.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub container_explode: bool,
+    /// A protected child or complete loose companion in a multi-group gesture.
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub release_blocked: bool,

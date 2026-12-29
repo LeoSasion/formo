@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Several root wrappers share one contact pass and one history entry.
-use super::{data, fail, Creation, Document, Mesh, Regroup, Result};
+use super::{data, fail, families, Creation, Document, Mesh, Regroup, Result};
 use crate::model::{Edit, Patch};
 use formo_api::Outcome;
 use std::collections::{HashMap, HashSet};
 
 impl Regroup {
-    fn protected(mesh: &Mesh) -> bool {
+    pub(super) fn protected(mesh: &Mesh) -> bool {
         mesh.has_hidden_elements()
             || mesh.attributes().is_some_and(|a| {
                 a.edges.iter().any(|e| e.protected) || a.faces.iter().any(|f| f.protected)
@@ -23,15 +23,13 @@ impl Regroup {
             return fail("placement", "Select independent ordinary groups.");
         }
         for row in group.children() {
-            let Some(mesh) = row
-                .mesh
-                .as_ref()
-                .filter(|_| row.container.is_none() && row.source_id().is_none())
-            else {
-                return fail(
-                    "placement",
-                    "Explode nested groups or instances separately.",
-                );
+            // Regroup::plan checks every descendant in its composed pose
+            // and resolves component meshes from the original definition.
+            if row.container.is_some() || row.source_id().is_some() {
+                continue;
+            }
+            let Some(mesh) = row.mesh.as_ref() else {
+                return fail("placement", "Select independent ordinary groups.");
             };
             if !doc.loose(&row.object, mesh) || Self::protected(mesh) {
                 return fail(
@@ -61,7 +59,7 @@ impl Regroup {
             first.apply(doc, forward);
             return;
         }
-        let mut plans: Vec<_> = std::iter::once(first)
+        let mut plans: Vec<_> = std::iter::once(&mut *first)
             .chain(&mut patch.additional_regroups)
             .collect();
         plans.sort_unstable_by_key(|g| g.slots.0[0]);
@@ -69,8 +67,11 @@ impl Regroup {
             plans.reverse();
         }
         for plan in plans {
-            plan.apply(doc, forward);
+            plan.apply_placements(doc, forward);
         }
+        // Intermediate layouts can have no valid definition owner. Publish
+        // the new handles only once, after every placement is in its slot.
+        families::apply(doc, &first.transfers, forward);
     }
 
     pub(in crate::model::document) fn join_many(
@@ -78,8 +79,14 @@ impl Regroup {
         patch: &mut Patch,
         results: &mut Vec<Outcome>,
     ) -> Result<bool> {
-        let roots = patch.regroups().map(|g| g.root.id.as_str()).collect();
+        let mut indices: Vec<_> = patch.regroups().map(|g| g.slots.0[0]).collect();
+        indices.sort_unstable();
+        let mut roots = patch.regroups().map(|g| g.root.id.as_str()).collect();
+        let transfers = families::lift_many(doc, &indices, &mut roots)?;
         data::check_relocation(doc, &doc.plugin_data, &roots)?;
+        // Keep the shared plan on the first request for journal, curve and
+        // starter tracking. The choice of holder never chooses a mesh owner.
+        patch.regroup.as_mut().expect("first group").transfers = transfers;
         let mut members = patch
             .regroups()
             .flat_map(|g| g.members.iter().cloned())
@@ -97,6 +104,11 @@ impl Regroup {
         members.sort_unstable_by_key(|id| std::cmp::Reverse(doc.index[id]));
         for id in members {
             let member = &doc.objects[doc.index[&id]].object;
+            // A lifted subgroup remains closed, even where a descendant
+            // touches a newly released panel.
+            if member.child_count != 0 || member.prototype_id.is_some() {
+                continue;
+            }
             patch.edited.push(Edit {
                 before: member.clone(),
                 after: member.clone(),

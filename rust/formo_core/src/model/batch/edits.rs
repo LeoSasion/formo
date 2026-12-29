@@ -410,7 +410,7 @@ impl<H: Host> Batch<'_, H> {
 
     pub(super) fn ungroup(&mut self, id: String) -> Result<Outcome> {
         let root = self.writable(formo_api::Target::Id { id })?;
-        if self.multi_ungroup {
+        if self.multi_ungroup_budget.is_some() {
             let mut count = root.child_count;
             for plan in self.patch.regroups() {
                 if plan.root.id == root.id {
@@ -432,12 +432,13 @@ impl<H: Host> Batch<'_, H> {
         ids: Option<Vec<String>>,
         parts: Vec<crate::model::Creation>,
     ) -> Result<Outcome> {
-        let mut plan = self.host.plan_regroup(
+        let plan = self.host.plan_regroup(
             path,
             root,
             ids,
+            parts,
             self.regroup_containers,
-            self.multi_ungroup,
+            self.multi_ungroup_budget.as_ref(),
             |item, mesh| {
                 self.control.check()?;
                 if !self.allowed(&item.into()) {
@@ -449,14 +450,13 @@ impl<H: Host> Batch<'_, H> {
                 self.check_mesh_labels(mesh)
             },
         )?;
-        plan.extracted = parts;
         let result = Outcome::Reparented {
             parent: plan.parent_change(),
             ids: plan.members.clone(),
         };
         self.patch.attribute_topics.layers |= plan.root.layer.is_some();
         self.patch.attribute_topics.materials |= plan.root.material.is_some();
-        if self.multi_ungroup && self.patch.regroup.is_some() {
+        if self.multi_ungroup_budget.is_some() && self.patch.regroup.is_some() {
             self.patch.additional_regroups.push(plan);
         } else {
             self.patch.regroup = Some(Box::new(plan));

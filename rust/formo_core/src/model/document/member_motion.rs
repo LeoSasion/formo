@@ -421,7 +421,7 @@ impl Document {
                     after,
                     route.len(),
                     &budget,
-                    &mut linked,
+                    super::regroup::BranchFamilies::CheckNow(&mut linked),
                     |o, mesh| {
                         if !self.editable_leaf(o, mesh) {
                             return fail("locked", "Keep protected descendants in place.");

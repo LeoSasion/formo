@@ -2,6 +2,8 @@
 //! Move objects between the root list and a single container.
 pub(super) mod families;
 mod many;
+#[cfg(test)]
+mod mixed_many_tests;
 use super::super::{
     data,
     hierarchy::{self, Container, Pose},
@@ -19,6 +21,7 @@ pub(in crate::model) struct Regroup {
     pub grouping: bool,
     native: bool,
     multi: bool,
+    released_component: bool,
     pub(super) nested: bool,
     pub(super) bind_curves: bool,
     pub(super) transfers: Vec<families::Transfer>,
@@ -74,21 +77,40 @@ pub(super) fn rim_order(doc: &Document) -> Vec<(String, usize)> {
     order
 }
 
+pub(super) enum BranchFamilies<'a> {
+    CheckNow(&'a mut HashSet<String>),
+    // Validate poses now. Inspect peers and plan definition transfers once
+    // against the combined file order in families::lift_many.
+    MultiLift,
+}
+
 pub(super) fn measure_branch(
     doc: &Document,
     c: &Creation,
     world: Pose,
     depth: usize,
     budget: &std::cell::Cell<usize>,
-    linked: &mut HashSet<String>,
+    mut families: BranchFamilies<'_>,
     mut check: impl FnMut(&Object, &Mesh) -> Result<()>,
 ) -> Result<()> {
     hierarchy::measure(c, world, depth, budget, |row, pose| {
         let o = &row.object;
         if row.source_id().is_some() && row.container.is_none() {
-            let mut remaining = budget.get();
-            let mesh = doc.check_occurrence(row, pose, linked, &mut remaining)?;
-            budget.set(remaining);
+            let mesh = match &mut families {
+                BranchFamilies::MultiLift => {
+                    let mesh = doc.check_occurrence_pose(row, pose)?;
+                    if mesh.pictures().is_some() || mesh.has_hidden_elements() {
+                        return fail("locked", "Keep hidden geometry and pictures in place.");
+                    }
+                    mesh
+                }
+                BranchFamilies::CheckNow(linked) => {
+                    let mut remaining = budget.get();
+                    let mesh = doc.check_occurrence(row, pose, linked, &mut remaining)?;
+                    budget.set(remaining);
+                    mesh
+                }
+            };
             if mesh.attributes().is_some_and(|a| {
                 a.faces.iter().any(|f| f.protected || f.hidden)
                     || a.edges.iter().any(|e| e.protected)
@@ -123,6 +145,11 @@ pub(super) fn measure_branch(
                 Ok(None)
             }
             (None, Some(mesh)) => {
+                if matches!(families, BranchFamilies::MultiLift)
+                    && (!doc.loose(o, mesh) || Regroup::protected(mesh))
+                {
+                    return fail("locked", "Keep hidden, locked or protected members in place.");
+                }
                 check(o, mesh)?;
                 Ok(Some(mesh.extent()))
             }
@@ -225,6 +252,18 @@ impl RegroupPick {
 }
 
 impl Document {
+    /// Snapshot hint for multi-group release. Unknown dependencies block
+    /// the whole gesture. The transaction rechecks the affected roots.
+    pub fn protected_release_roots(&self) -> Option<HashSet<String>> {
+        let mut roots = HashSet::new();
+        data::visit_relocation_roots(self, &self.plugin_data, |id| {
+            roots.insert(id);
+            Ok(())
+        })
+        .ok()?;
+        Some(roots)
+    }
+
     /// Top-level workbench gesture. Guides stay outside the affected wrapper.
     /// Their storage indices are meaningful only in this transaction's history.
     pub fn execute_regroup_gesture(
@@ -258,7 +297,7 @@ impl Document {
         )
     }
 
-    /// Explode one ordinary group while retaining the loose selection for undo.
+    /// Explode ordinary root groups or one member group, retaining loose rows for undo.
     /// On apply and redo the usual release and weld receipts select the result.
     pub fn execute_ungroup_gesture(
         &mut self,
@@ -278,44 +317,81 @@ impl Document {
         geometry: &super::CopiedSelection,
     ) -> Result<()> {
         use formo_api::Step;
-        let (id, path): (_, &[String]) = match request.steps.as_slice() {
-            [Step::Ungroup { id }] => (id, &[]),
-            [Step::UngroupMember { id, path }]
-                if !path.is_empty() && path.len() <= hierarchy::MAX_DEPTH => (id, path),
-            _ => return fail("selection", "Select one ordinary group to explode."),
-        };
         if request.action != formo_api::Action::Apply
             || request.operation_id.is_some()
             || self.ctx.editing_group
             || request.base.as_deref() != Some(self.ctx.revision().as_str())
         {
-            return fail("conflict", "Select the current group and loose geometry again.");
+            return fail(
+                "conflict",
+                "Select the current group and loose geometry again.",
+            );
         }
-        if geometry.whole.as_slice() != std::slice::from_ref(id) || geometry.parts.is_empty() {
-            return fail("selection", "Select one group with loose faces or edges.");
+        let steps = request.steps.as_slice();
+        if !(1..=MAX_GROUP_MEMBERS).contains(&steps.len())
+            || steps.len() != geometry.whole.len()
+            || geometry.parts.is_empty()
+        {
+            return fail("selection", "Select groups with loose faces or edges.");
         }
+        let path: &[String] = match steps {
+            [Step::UngroupMember { id, path }]
+                if !path.is_empty()
+                    && path.len() <= hierarchy::MAX_DEPTH
+                    && id == &geometry.whole[0] =>
+            {
+                path
+            }
+            _ if steps
+                .iter()
+                .zip(&geometry.whole)
+                .all(|(step, selected)| matches!(step, Step::Ungroup { id } if id == selected)) =>
+            {
+                &[]
+            }
+            _ => return fail("selection", "Select the ordinary groups to explode again."),
+        };
         let siblings = (!path.is_empty())
             .then(|| Self::sibling_index(self.pick_siblings(path)?))
             .transpose()?;
-        let group = self.pick_row(id, siblings.as_ref())?;
-        if group.container.as_ref().is_none_or(|c| {
-            c.source.is_some() || c.text.is_some() || c.terrain.is_some() || c.children.is_empty()
-        }) {
-            return fail("selection", "Select an ordinary group.");
-        }
-        // Section cuts can hide a picture from the viewport. Check the
-        // original leaves, including images stored in a shared definition.
-        for row in hierarchy::walk(group.children()) {
-            let mesh = row.mesh.as_ref().or_else(|| {
-                row.source_id().and_then(|id| self.nested.get(id)).map(|record| &record.mesh)
-            });
-            if mesh.is_some_and(|mesh| mesh.pictures().is_some()) {
-                return fail("selection", "Select the group containing pictures separately.");
-            }
-        }
         self.check_geometry_pick(geometry, None, siblings.as_ref())?;
-        if geometry.parts.values().flatten().any(|e| e.kind == formo_api::ElementKind::Vertex) {
-            return fail("selection", "Deselect individual vertices before exploding a group.");
+        if geometry
+            .parts
+            .values()
+            .flatten()
+            .any(|e| e.kind == formo_api::ElementKind::Vertex)
+        {
+            return fail(
+                "selection",
+                "Deselect individual vertices before exploding a group.",
+            );
+        }
+        // Validate distinct owners before traversing their disjoint subtrees.
+        for id in &geometry.whole {
+            let group = self.pick_row(id, siblings.as_ref())?;
+            if group.container.as_ref().is_none_or(|c| {
+                c.source.is_some()
+                    || c.text.is_some()
+                    || c.terrain.is_some()
+                    || c.children.is_empty()
+            }) {
+                return fail("selection", "Select an ordinary group.");
+            }
+            // Section cuts can hide a picture from the viewport. Check the
+            // original leaves, including images stored in a shared definition.
+            for row in hierarchy::walk(group.children()) {
+                let mesh = row.mesh.as_ref().or_else(|| {
+                    row.source_id()
+                        .and_then(|id| self.nested.get(id))
+                        .map(|record| &record.mesh)
+                });
+                if mesh.is_some_and(|mesh| mesh.pictures().is_some()) {
+                    return fail(
+                        "selection",
+                        "Select the group containing pictures separately.",
+                    );
+                }
+            }
         }
         Ok(())
     }
@@ -1236,6 +1312,14 @@ impl Document {
         path: &[String],
     ) -> Option<(super::CopiedSelection, Vec<usize>, Vec<usize>, Vec<usize>)> {
         let entry = self.live_history_entry(event)?;
+        if let Some(fork) = &entry.patch.container_fork {
+            if !path.is_empty() {
+                return None;
+            }
+            let mut selected = super::CopiedSelection::default();
+            selected.whole.push(fork.target.clone());
+            return Some((selected, Vec::new(), Vec::new(), Vec::new()));
+        }
         if let Some(property) = &entry.patch.member_property {
             if property.path != path {
                 return None;
@@ -1297,8 +1381,8 @@ impl Document {
                 if request.base.as_deref() != Some(self.ctx.revision().as_str()) {
                     return fail("conflict", "Select the current group and companion rows again.");
                 }
-                if !self.is_container(id) {
-                    return fail("placement", "Select a top-level group to dissolve.");
+                if !self.is_container(id) || self.objects[self.index[id]].source_id().is_some() {
+                    return fail("placement", "Select an ordinary top-level group with companions.");
                 }
                 // The native plan owns the original wrapper and the lift/weld
                 // mapping. Never treat the wrapper as an in-place promotion.
@@ -1391,9 +1475,11 @@ impl Document {
                     return Some(rows);
                 }
                 PickKind::Ungroup(original) => {
-                    let plan = patch.regroup.as_ref()?;
-                    if !plan.native || plan.grouping || plan.path != path
-                        || original.whole.as_slice() != std::slice::from_ref(&plan.root.id)
+                    if patch.regroup.is_none()
+                        || patch
+                            .regroups()
+                            .any(|g| !g.native || g.grouping || g.path != path)
+                        || !patch.regroups().map(|g| &g.root.id).eq(&original.whole)
                     {
                         return None;
                     }
@@ -1487,11 +1573,13 @@ impl Regroup {
         path: Vec<String>,
         mut root: Object,
         ids: Option<Vec<String>>,
+        parts: Vec<Creation>,
         allow_groups: bool,
-        multi: bool,
+        multi_budget: Option<&std::cell::Cell<usize>>,
         mut check: impl FnMut(&Object, &Mesh) -> Result<()>,
     ) -> Result<Self> {
         let grouping = ids.is_some();
+        let multi = multi_budget.is_some();
         if multi && (!allow_groups || grouping || !path.is_empty()) {
             return fail("scope", "Select independent groups at the document root.");
         }
@@ -1535,14 +1623,54 @@ impl Regroup {
             root = rows[position(&root.id)?].object.clone();
         }
 
+        // A shell UID can also be the first placement of a shared definition.
+        // Resolve the complete family before using the private release path.
+        let released_component = if allow_groups && !multi && !grouping && path.is_empty() {
+            let picked = &rows[position(&root.id)?];
+            picked.container.is_some() && picked.source_id().is_some()
+        } else {
+            false
+        };
+        if released_component {
+            doc.check_container_release(&root.id)?;
+        }
+        // Only a native, single root wrapper can carry a complete private
+        // component subtree. Keep nested editing and multi-lift unchanged.
+        let wraps_component = if allow_groups && !multi && path.is_empty() && !released_component {
+            if let Some(ids) = &ids {
+                let whole = ids
+                    .iter()
+                    .filter_map(|id| doc.index.get(id).map(|&i| &rows[i]));
+                doc.check_shell_wrapper(&root, whole.chain(&parts))?
+            } else {
+                doc.check_shell_wrapper(&root, rows[position(&root.id)?].children().iter())?
+            }
+        } else {
+            false
+        };
+
         let mut nested = false;
         let mut linked = HashSet::new();
         let mut remaining = 65_536;
-        let budget = std::cell::Cell::new(65_536);
+        let local_budget = std::cell::Cell::new(65_536);
+        let budget = multi_budget.unwrap_or(&local_budget);
         let mut lifted = Vec::new();
         let mut members = Vec::new();
         let mut validate = |c: &Creation, parent: Option<Pose>| -> Result<()> {
             let occurrence = c.container.is_none() && c.source_id().is_some();
+            if wraps_component && (c.container.is_none() || c.source_id().is_none()) {
+                let Some(mesh) = c.mesh.as_ref().filter(|mesh| {
+                    c.container.is_none() && doc.loose(&c.object, mesh) && !Self::protected(mesh)
+                }) else {
+                    return fail(
+                        "placement",
+                        "Select only editable loose geometry with this component.",
+                    );
+                };
+                if let Some(parent) = parent {
+                    parent.child(c.pose())?.placed(mesh.extent())?;
+                }
+            }
             if allow_groups && (c.container.is_some() || occurrence) {
                 nested = true;
                 // An extra identity wrapper may change depth and curve order,
@@ -1579,7 +1707,28 @@ impl Regroup {
                     pose
                 };
                 let depth = path.len() + usize::from(grouping);
-                if occurrence {
+                if wraps_component {
+                    // Both before and after, each leaf belongs to this same
+                    // private shell. Its embedded mesh never needs a transfer.
+                    hierarchy::measure(c, world, depth, budget, |row, pose| {
+                        if row.container.is_some() {
+                            return Ok(None);
+                        }
+                        let delta = world.orientation.apply(row.pose().origin);
+                        if pose.exact_origin.is_some_and(|exact| exact != pose.origin)
+                            || (0..3)
+                                .any(|i| !super::display::placement_fits(world.origin[i], delta[i]))
+                        {
+                            return fail(
+                                "precision",
+                                "Keep the component leaves at their exact world placement.",
+                            );
+                        }
+                        let mesh = doc.check_occurrence_pose(row, pose)?;
+                        check(&row.object, mesh)?;
+                        Ok(Some(mesh.extent()))
+                    })?;
+                } else if occurrence {
                     if depth > hierarchy::MAX_DEPTH {
                         return fail("limit", "Reduce the group nesting depth.");
                     }
@@ -1603,9 +1752,21 @@ impl Regroup {
                             mesh.verify_radial(world.origin, world.orientation)?;
                         }
                         mesh
+                    } else if released_component {
+                        // The shell and each of its leaves have one proven use.
+                        // Keep the leaf as a closed instance in the new scope.
+                        linked.insert(c.source_id().ok_or_else(hierarchy::missing)?.to_owned());
+                        doc.check_occurrence_pose(c, world)?
+                    } else if multi {
+                        // join_many checks all original peers once per source
+                        // and resolves the combined file order before any lift.
+                        doc.check_occurrence_pose(c, world)?
                     } else {
                         doc.check_occurrence(c, world, &mut linked, &mut remaining)?
                     };
+                    if multi && (mesh.pictures().is_some() || mesh.has_hidden_elements()) {
+                        return fail("locked", "Keep hidden geometry and pictures in place.");
+                    }
                     if mesh.attributes().is_some_and(|a| {
                         a.faces.iter().any(|f| f.protected || f.hidden)
                             || a.edges.iter().any(|e| e.protected)
@@ -1614,7 +1775,12 @@ impl Regroup {
                     }
                     check(&c.object, mesh)?;
                 } else {
-                    measure_branch(doc, c, world, depth, &budget, &mut linked, &mut check)?;
+                    let families = if multi {
+                        BranchFamilies::MultiLift
+                    } else {
+                        BranchFamilies::CheckNow(&mut linked)
+                    };
+                    measure_branch(doc, c, world, depth, budget, families, &mut check)?;
                 }
             } else {
                 let Some(mesh) = c.mesh.as_ref().filter(|_| {
@@ -1673,6 +1839,11 @@ impl Regroup {
                     })?;
                     positions.push(at);
                 }
+                if wraps_component {
+                    for part in &parts {
+                        validate(part, None)?;
+                    }
+                }
                 positions.sort_unstable();
                 positions
             }
@@ -1680,7 +1851,7 @@ impl Regroup {
                 let first = position(&root.id)?;
                 let group = &rows[first];
                 if group.mesh.is_some()
-                    || group.source_id().is_some()
+                    || (group.source_id().is_some() && !released_component)
                     || group.children().is_empty()
                 {
                     return fail(
@@ -1723,6 +1894,7 @@ impl Regroup {
         } else {
             Vec::new()
         };
+        // Multi-release checks the union of wrappers and affected peers.
         if !multi {
             data::check_relocation(doc, &doc.plugin_data, &selected)?;
         }
@@ -1756,8 +1928,9 @@ impl Regroup {
             grouping,
             native: allow_groups,
             multi,
+            released_component,
             nested,
-            extracted: Vec::new(),
+            extracted: parts,
             slots,
             wrapper: None,
             weld: Default::default(),
@@ -1770,7 +1943,10 @@ impl Regroup {
     }
 
     pub(in crate::model) fn affected_definitions(&self) -> impl Iterator<Item = &str> {
-        self.transfers.iter().flat_map(families::Transfer::visible)
+        self.transfers
+            .iter()
+            .flat_map(families::Transfer::visible)
+            .chain(self.released_component.then_some(self.root.id.as_str()))
     }
 
     pub fn parent_change(&self) -> ParentChange {
@@ -1849,6 +2025,11 @@ impl Regroup {
     }
 
     pub(super) fn apply(&mut self, doc: &mut Document, forward: bool) {
+        self.apply_placements(doc, forward);
+        families::apply(doc, &self.transfers, forward);
+    }
+
+    fn apply_placements(&mut self, doc: &mut Document, forward: bool) {
         if let Some((root, tail)) = self.path.split_first() {
             let mut parent = &mut doc.objects[doc.index[root]];
             for id in tail {
@@ -1882,7 +2063,6 @@ impl Regroup {
                 self.weld.apply(rows, true);
             }
             parent.object.child_count = rows.len();
-            families::apply(doc, &self.transfers, forward);
             return;
         }
         let first = self.slots.0[0];
@@ -1896,6 +2076,5 @@ impl Regroup {
             self.slots.restore(doc, children);
         }
         self.slots.reindex(doc);
-        families::apply(doc,&self.transfers,forward);
     }
 }

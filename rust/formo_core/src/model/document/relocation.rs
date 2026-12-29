@@ -222,7 +222,7 @@ impl Relocation {
                     world,
                     destination.len(),
                     &budget,
-                    &mut linked,
+                    regroup::BranchFamilies::CheckNow(&mut linked),
                     |o, m| {
                         if m.attributes().is_some_and(|a| {
                             a.faces.iter().any(|f| f.protected || f.hidden)

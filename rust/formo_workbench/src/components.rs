@@ -404,19 +404,135 @@ impl Workbench {
             .collect()
     }
 
-    // Root Make Unique forks a mesh definition, not a hierarchy. Use the
-    // actual child links, since a component can also carry its own mesh.
-    // Reject the entire pick instead of silently detaching just its leaves.
+    // A hierarchy must be the entire pick. Count companions before filtering
+    // by component type, including guides and annotations outside the tree.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn single_root_container(&self, id: &str) -> bool {
+        self.edit_path.is_empty() && matches!(self.selected.as_slice(), [only] if only == id)
+            && self.hidden_selection.is_empty() && self.selected_guides.is_empty()
+            && !self.has_selected_annotations() && self.annotations.selected_plane.is_none()
+            && self.reference_image.selected.is_empty() && self.edit_instances.is_none()
+            && self.python_console.edit_ids.is_empty() && self.idle_context_pick()
+            && !self.preview_active() && !self.scene_transition_active()
+            && self.part_selection.as_ref().is_none_or(|p| p.closed() && p.matches(&self.selected))
+    }
+
+    // Only explicit picks of a component hierarchy use this gate. Keep a
+    // selected ordinary group opaque, even when a component lives inside it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn container_group_check(&self) -> Option<Result<(), &'static str>> {
+        if self.hidden_selection.is_empty() && self.selected.iter().all(|id|
+            self.layer_owner(id).is_some_and(|owner| owner.placement.is_some()))
+        {
+            return None;
+        }
+        let selected = super::id_membership(
+            self.selected.iter().chain(&self.hidden_selection), self.outliner_groups.len(),
+        );
+        // The native snapshot is parent-first, before outliner sorting. A
+        // component can have a mesh of its own as well as child placements.
+        let root = self.outliner_groups.windows(2).find_map(|pair| {
+            let row = &pair[0];
+            (row.component && pair[1].parent.as_ref() == Some(&row.id) && selected(&row.id))
+                .then_some(row)
+        })?;
+        Some(self.check_container_companions(root))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_container_companions(&self, root: &api::OutlinerGroup) -> Result<(), &'static str> {
+        let selection = self.t(
+            "Select one independent top-level component with children and loose edges or faces only.",
+            "请在顶层选择一个已独立的含子件组件，只搭配散边或面建组。",
+        );
+        if !self.edit_path.is_empty() || !self.python_console.edit_ids.is_empty()
+            || self.edit_instances.is_some() || !self.mixed_geometry_only()
+        {
+            return Err(selection);
+        }
+        if root.container_unique {
+            return Err(self.t(
+                "Make this shared component unique before grouping it with loose geometry.",
+                "请先将此共享组件独立化，再与散几何建组。",
+            ));
+        }
+        if self.selected.len() > formo_api::MAX_GROUP_MEMBERS {
+            return Err(self.t("Select fewer objects to group.", "选中的对象过多，请减少选择后再建组。"));
+        }
+        let protected = self.t(
+            "Check the component, loose geometry, layers and saved scenes for restrictions.",
+            "请检查组件、散几何、图层和已保存的场景是否受限。",
+        );
+        if !root.container_explode || self.modeling.revision().is_none()
+            || self.modeling.document_id().is_none() || !self.idle_context_pick()
+            || self.scene_transition_active() || self.terrain_viewport_tool().is_some()
+            || self.solid_text_placement()
+        {
+            return Err(protected);
+        }
+        let mut pending: HashSet<_> = self.selected.iter().collect();
+        if pending.len() != self.selected.len() || !pending.remove(&root.id) {
+            return Err(selection);
+        }
+        let mut budget = 131_072usize;
+        if let Some(pick) = &self.part_selection {
+            for p in pick.parts() {
+                if !p.vertices.is_empty() {
+                    return Err(self.t(
+                        "Deselect explicit vertices before grouping with this component.",
+                        "请先取消单独选中的顶点，再与此组件建组。",
+                    ));
+                }
+                if p.whole && !p.closed() && self.viewport.copy_source(&p.id)
+                    .is_none_or(|s| !s.selection_covers_mesh(p.edges.len(), p.faces.len()))
+                {
+                    return Err(protected);
+                }
+                budget = budget.checked_sub(p.edges.len() + p.faces.len()).ok_or_else(|| {
+                    self.t(
+                        "Select at most 131,072 loose edges and faces in total.",
+                        "伴选的散边和面总数不能超过 131,072。",
+                    )
+                })?;
+            }
+        }
+        // The same occurrence check used to enter a mixed pick rejects a
+        // second closed owner, stale rows and mismatched element selections.
+        if self.mixed_group_target() != Some(root.id.as_str()) {
+            return Err(selection);
+        }
+        for row in &self.outliner_groups {
+            if !pending.remove(&row.id) {
+                continue;
+            }
+            if row.depth != 0 || row.parent.is_some() || row.component || row.picture
+                || row.billboard || row.solid_text || row.protected_text || row.release_blocked
+            {
+                return Err(protected);
+            }
+        }
+        if pending.is_empty() { Ok(()) } else { Err(selection) }
+    }
+
     pub(super) fn unique_targets(&self) -> Result<Vec<String>, &'static str> {
         let targets = self.component_targets();
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && self.edit_path.is_empty() && !targets.is_empty() {
             let selected = super::id_membership(targets.iter(), self.outliner_groups.len());
             if self.outliner_groups.iter().any(|row| row.parent.as_ref().is_some_and(&selected)) {
-                return Err(self.t(
-                    "Make Unique does not support components with children. Deselect those components first.",
-                    "暂不支持独立化含子件的组件。请先取消选择这些组件。",
-                ));
+                // Do not detach just the leaves of an unsupported mixed pick.
+                if targets.len() != 1 || !self.single_root_container(&targets[0]) {
+                    return Err(self.t(
+                        "Select one component with children by itself to make it unique.",
+                        "请单独选择一个含子件的组件再独立化。",
+                    ));
+                }
+                if !self.outliner_groups.iter().any(|row| row.id == targets[0] && row.container_unique) {
+                    return Err(self.t(
+                        "This component with children cannot be made unique. Select an editable shared component.",
+                        "此含子件的组件无法独立化。请选择可编辑的共享组件。",
+                    ));
+                }
             }
         }
         Ok(targets)
@@ -600,7 +716,8 @@ impl Workbench {
         let mut candidates = HashMap::new();
         for row in &self.outliner_groups {
             *taken.entry(row.name.clone()).or_default() += 1;
-            if row.component && row.depth == self.edit_path.len()
+            // A hierarchy detach is a single step and preserves all names.
+            if row.component && !row.container_unique && row.depth == self.edit_path.len()
                 && (row.depth == 0
                     || row.member_unique && row.parent.as_ref() == self.python_console.edit_ids.last())
             {

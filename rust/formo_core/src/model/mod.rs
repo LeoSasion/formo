@@ -343,6 +343,8 @@ struct Patch {
     #[serde(skip)]
     member_forks: std::collections::BTreeMap<String, hierarchy::MemberFork>,
     #[serde(skip)]
+    container_fork: Option<Box<hierarchy::ContainerFork>>,
+    #[serde(skip)]
     promotions: document::members::Promotions,
     // Final shared definitions, including forks created after a resize.
     // Native history swaps them after the ownership links are in place.
@@ -495,6 +497,10 @@ impl Patch {
                     .cloned(),
             );
         }
+        if let Some(fork) = &self.container_fork {
+            updated.push(fork.target.clone());
+            updated.extend(fork.reassigned.iter().filter(|id| **id != fork.target).cloned());
+        }
         if !self.scene_visibility.roots.is_empty() {
             let explicit: std::collections::HashSet<_> =
                 self.edited.iter().map(|e| &e.after.id).collect();
@@ -535,6 +541,10 @@ impl Patch {
             }).or_else(|| self.member_property.as_ref().map(|p| formo_api::MemberChange {
                 path: p.path.clone(),
                 updated: p.values.keys().cloned().collect(),
+                ..Default::default()
+            })).or_else(|| self.container_fork.as_ref().map(|fork| formo_api::MemberChange {
+                path: vec![fork.target.clone()],
+                updated: self.member_paths.keys().cloned().collect(),
                 ..Default::default()
             })),
             created: self.created.iter().map(|c| c.object.id.clone()).collect(),
@@ -775,6 +785,9 @@ trait Host {
     fn journal(&self) -> &Journal;
     fn journal_mut(&mut self) -> &mut Journal;
     fn object(&self, id: &str) -> Result<Option<Object>>;
+    fn container_family(&self, _id: &str) -> Result<Vec<&Creation>> {
+        fail("unsupported_host", "A component tree requires a native document.")
+    }
     fn plan_relocation(
         &self,
         _path: Vec<String>,
@@ -789,8 +802,9 @@ trait Host {
         _path: Vec<String>,
         _root: Object,
         _ids: Option<Vec<String>>,
+        _parts: Vec<Creation>,
         _allow_groups: bool,
-        _multi: bool,
+        _multi_budget: Option<&std::cell::Cell<usize>>,
         _check: impl FnMut(&Object, &Mesh) -> Result<()>,
     ) -> Result<document::Regroup> {
         fail("unsupported_host", "Regrouping requires a native document.")
@@ -1065,6 +1079,7 @@ enum GestureMode<'a> {
     GroupCopies,
     // Issued only after verifying an ordered, complete pick in one group.
     UniqueMembers,
+    UniqueContainer,
     Redraw(&'a Changes),
     RedrawWeld(&'a Arc<Changes>),
     RedrawMotion(&'a Changes),
@@ -1859,7 +1874,9 @@ fn dispatch_with<H: Host>(
         }
         batch.copy_groups = matches!(mode, GestureMode::GroupCopies);
         batch.regroup_containers = matches!(mode, GestureMode::Regroup);
-        batch.multi_ungroup = multi_ungroup;
+        batch.unique_container = matches!(mode, GestureMode::UniqueContainer);
+        // All selected wrappers share one descendant traversal limit.
+        batch.multi_ungroup_budget = multi_ungroup.then(|| std::cell::Cell::new(65_536));
         if let GestureMode::ConfirmedRemoval(members) = mode {
             batch.remove_groups = Some(members.to_vec());
         }

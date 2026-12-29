@@ -1501,6 +1501,9 @@ pub struct Item<'a> {
     pub material: Option<&'a str>,
     pub visible: bool,
     pub editable: bool,
+    /// True for a special or noneditable container and all its descendants.
+    /// Other branches of the same root do not inherit this restriction.
+    pub protected_container: bool,
     /// A group may have both local geometry and children.
     pub component: bool,
     pub definition: Option<usize>,
@@ -1921,6 +1924,11 @@ impl<'a> Tree<'a> {
                 .as_ref()
                 .and_then(|c| c.terrain)
                 .or_else(|| ancestor.and_then(|a| a.terrain)),
+            protected_container: ancestor.is_some_and(|p| p.protected_container)
+                || node.container.as_ref().is_some_and(|c| {
+                    !object.editable || node.mesh.is_some() || c.source.is_some()
+                        || c.terrain.is_some() || c.text.is_some()
+                }),
             component: node.source_id().is_some(),
             definition,
             bounds,

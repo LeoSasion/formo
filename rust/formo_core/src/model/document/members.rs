@@ -76,6 +76,16 @@ impl Document {
     }
 
     pub(super) fn publish_members(&mut self, patch: &Patch, forward: bool) {
+        if let Some(fork) = &patch.container_fork {
+            // When the original owner splits, the next root in FM order
+            // keeps the shared definition. Otherwise only the target changes.
+            let source = if forward { &fork.reassigned[0] } else { &fork.before };
+            for id in &fork.reassigned {
+                let root = &mut self.objects[self.index[id]];
+                let shell = root.container.as_mut().expect("validated component shell");
+                shell.source = Some(source.clone());
+            }
+        }
         if patch.member_forks.is_empty() {
             return;
         }

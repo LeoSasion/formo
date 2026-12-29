@@ -27,6 +27,27 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use uuid::Uuid;
 
+pub(super) const FORK_BUDGET: usize = 131_072;
+
+fn charge_definition(left: &mut usize, m: &Measurement, count: usize) -> Result<()> {
+    let cost = m.vertices.saturating_add(m.edges).saturating_add(m.faces);
+    *left = left.checked_sub(cost.saturating_mul(count))
+        .ok_or_else(|| Failure::new("limit", "Split or copy fewer definitions per batch."))?;
+    Ok(())
+}
+
+// Making an existing placement private preserves its attributes. Charge the
+// copied definition without reporting paint or layer edits.
+pub(super) fn charge_private_leaf(mesh: &Mesh, forks: &mut usize, bytes: &mut usize) -> Result<()> {
+    let local = mesh.local();
+    charge_definition(forks, &local, 1)?;
+    if let Some(attrs) = mesh.attributes() {
+        let cost = super::attributes::check_mapped(attrs, local.edges, local.faces)?;
+        super::attributes::charge(bytes, cost)?;
+    }
+    Ok(())
+}
+
 const GEOMETRY_LIMIT: &str =
     "Use at most 8192 cylinder segments, profile corners and mesh or wire items per batch.";
 const DEFAULT_LAYER_REQUIRED: &str = "The default layer of the mesh must be visible and unlocked.";
@@ -140,7 +161,8 @@ pub(super) struct Batch<'a, H> {
     pub(super) copy_groups: bool,
     checked_terrain: std::collections::HashSet<String>,
     pub(super) regroup_containers: bool,
-    pub(super) multi_ungroup: bool,
+    pub(super) unique_container: bool,
+    pub(super) multi_ungroup_budget: Option<std::cell::Cell<usize>>,
     pub(super) remember_component_parts: bool,
     pub(super) remove_groups: Option<Vec<String>>,
     pub(super) edit_family: bool,
@@ -239,7 +261,8 @@ impl<'a, H: Host> Batch<'a, H> {
             copy_groups: false,
             checked_terrain: Default::default(),
             regroup_containers: false,
-            multi_ungroup: false,
+            unique_container: false,
+            multi_ungroup_budget: None,
             remember_component_parts: false,
             remove_groups: None,
             edit_family: false,
@@ -270,7 +293,7 @@ impl<'a, H: Host> Batch<'a, H> {
             edit_budget: formo_api::MAX_OBJECT_EDITS,
             summary_budget: formo_api::MAX_OBJECT_EDITS,
             next_image: None,
-            fork_budget: 131_072,
+            fork_budget: FORK_BUDGET,
             segments_left: 8192,
             exported: false,
             analysis: Default::default(),
@@ -611,12 +634,7 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn charge_copies(&mut self, m: &Measurement, count: usize) -> Result<()> {
-        let cost = m.vertices.saturating_add(m.edges).saturating_add(m.faces);
-        self.fork_budget = self
-            .fork_budget
-            .checked_sub(cost.saturating_mul(count))
-            .ok_or_else(|| Failure::new("limit", "Split or copy fewer definitions per batch."))?;
-        Ok(())
+        charge_definition(&mut self.fork_budget, m, count)
     }
 
     fn charge_mesh_copy(&mut self, mesh: &Mesh) -> Result<()> {
@@ -696,6 +714,9 @@ impl<'a, H: Host> Batch<'a, H> {
     /// requires a family scan. Later placements are already addressable
     /// through their definition and can detach in constant document time.
     fn make_unique(&mut self, target: Target) -> Result<Outcome> {
+        if self.unique_container {
+            return self.detach_container(target);
+        }
         let before = self.component(target)?;
         Ok(Outcome::Object {
             object: self.detach(before)?,

@@ -427,6 +427,23 @@ pub(super) struct MemberFork {
     pub visible: Option<String>,
 }
 
+/// The shell holds no geometry. Its source lives on the container rather
+/// than in the leaf mesh table. Retain only the UIDs whose source changes.
+#[derive(Clone, Debug)]
+pub(super) struct ContainerFork {
+    pub target: String,
+    pub before: String,
+    pub reassigned: Vec<String>,
+}
+
+impl ContainerFork {
+    pub(super) fn edits(first: bool, roots: usize, leaves: usize) -> usize {
+        // Promoting the next owner changes every other link in the family.
+        let affected = if first { roots } else { 1 };
+        affected.saturating_mul(leaves.saturating_add(1))
+    }
+}
+
 pub(super) struct MemberSource {
     pub embedded: String,
     pub visible: Option<String>,

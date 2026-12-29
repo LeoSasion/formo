@@ -405,6 +405,57 @@ fn loose_join_does_not_change_explicit_recipe_semantics() {
 }
 
 #[test]
+fn mixed_many_native_request_preserves_redo_after_bad_binding_or_stale_replay() {
+    let h = Projects::default();
+    let mut s = h.run(Job::New).unwrap();
+    let mut groups = Vec::new();
+    for x in [0., 4.] {
+        s = ui_command(&h, &s, rect(x, 0., 1., 1.)).unwrap();
+        let face = s.selection[0].clone();
+        s = ui_command(&h, &s, json!({"op":"make_group","ids":[face],"name":"G"})).unwrap();
+        groups.push(s.selection[0].clone());
+    }
+    s = ui_command(&h, &s, rect(8., 0., 1., 1.)).unwrap();
+    let loose = s.selection[0].clone();
+    let before = save(&h, &s).unwrap();
+    let rows = |path: Vec<String>| RetainedRows::Ungroup {
+        path,
+        geometry: formo_core::model::CopiedSelection {
+            whole: groups.clone(),
+            parts: [(loose.clone(), vec![formo_api::Element {
+                kind: formo_api::ElementKind::Edge, index: 0,
+            }])].into(),
+        },
+        hits: vec![],
+    };
+    let send = |request, rows| h.run(Job::EditWithRetainedRows {
+        session: s.session.clone(), request, rows,
+    });
+    let mut request = command(&json!({"op":"explode","ids":groups}), s.objects.as_deref().unwrap()).unwrap();
+    request.base = s.revision.clone();
+    let mut reversed = request.clone();
+    reversed.steps.reverse();
+    assert!(send(reversed, rows(vec![])).is_err());
+    let mut incomplete = request.clone();
+    incomplete.steps.pop();
+    assert!(send(incomplete, rows(vec![])).is_err());
+    assert!(send(request.clone(), rows(vec![groups[0].clone()])).is_err());
+    assert!(send(request.clone(), RetainedRows::Rotation { dimensions: vec![], labels: vec![] }).is_err());
+    assert_eq!(save(&h, &s).unwrap(), before);
+    let flat = send(request.clone(), rows(vec![])).unwrap();
+    let after = save(&h, &flat).unwrap();
+    assert_ne!(before, after);
+    let undo = ui_command(&h, &flat, json!({"op":"undo"})).unwrap();
+    let restored = &undo.history_selection.as_ref().unwrap().geometry;
+    assert_eq!(restored.whole, groups);
+    assert_eq!(restored.parts[&loose].len(), 1);
+    assert!(send(request, rows(vec![])).is_err());
+    assert_eq!(save(&h, &undo).unwrap(), before);
+    let redo = ui_command(&h, &undo, json!({"op":"redo"})).unwrap();
+    assert_eq!(save(&h, &redo).unwrap(), after);
+}
+
+#[test]
 fn loose_explode_joins_visible_neighbors_and_undo_restores_the_group() {
     let h = Projects::default();
     let new = h.run(Job::New).unwrap();

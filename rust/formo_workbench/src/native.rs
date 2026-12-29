@@ -121,6 +121,11 @@ pub(crate) enum LayerSelection {
 
 pub(crate) enum RetainedRows {
     Regroup(ReviewedRows),
+    GroupParts {
+        path: Vec<String>,
+        rows: Option<ReviewedRows>,
+        hits: crate::api::SelectionHits,
+    },
     Unique { geometry: formo_core::model::CopiedSelection, rows: ReviewedRows },
     UniqueMember { path: Vec<String>, geometry: formo_core::model::CopiedSelection },
     Ungroup {
@@ -1636,7 +1641,8 @@ impl Projects {
             }
             Job::EditWithRetainedRows { session, request, rows } => {
                 let path = match &rows {
-                    RetainedRows::UniqueMember { path, .. }
+                    RetainedRows::GroupParts { path, .. }
+                    | RetainedRows::UniqueMember { path, .. }
                     | RetainedRows::Ungroup { path, .. }
                     | RetainedRows::Lock { path, .. } => path.clone(),
                     _ => Vec::new(),
@@ -2245,7 +2251,8 @@ impl Projects {
         }
         let many_ungroup = request.steps.len() > 1
             && request.steps.iter().any(|s| matches!(s, formo_api::Step::Ungroup { .. }));
-        if many_ungroup && (remove || retained.is_some() || !path.is_empty()
+        if many_ungroup && (remove || !path.is_empty()
+            || !matches!(&retained, None | Some(RetainedRows::Ungroup { .. }))
             || project.scope.family.is_some() || request.action != formo_api::Action::Apply
             || request.operation_id.is_some() || request.steps.len() > formo_api::MAX_GROUP_MEMBERS
             || request.base.as_deref() != Some(project.document.status().revision.as_str())
@@ -2260,15 +2267,39 @@ impl Projects {
                 return Err("编辑范围已改变，请重新选择。".into());
             }
             Some(project.bind_unique_members(&mut request, geometry)?)
+        } else if let Some(RetainedRows::GroupParts { path: observed, rows, hits }) = &retained {
+            // Bind pointer hints to the exact owners before bind_scoped
+            // folds the cuts into GroupMembers. Hints never supply geometry.
+            let invalid = || "请重新选择当前编辑范围内要建组的几何。".to_owned();
+            let Some(formo_api::Step::GroupElements { whole, selections, .. }) = request.steps.first()
+                else { return Err(invalid()) };
+            if remove || observed.as_slice() != path || project.scope.family.is_some()
+                || !path.is_empty() && rows.is_some() || request.action != formo_api::Action::Apply
+                || request.operation_id.is_some() || request.steps.len() != 1 + selections.len()
+                || request.base.as_deref() != Some(project.document.status().revision.as_str())
+                || selections.is_empty() || hits.len() > formo_api::MAX_GROUP_MEMBERS
+                || hits.len() != whole.len() + selections.len()
+            {
+                return Err(invalid());
+            }
+            let mut pending: HashMap<_, _> = hits.iter().map(|(id, hit)| (id, hit.is_some())).collect();
+            if !whole.iter().all(|id| pending.remove(id).is_some())
+                || !selections.iter().all(|s| pending.remove(&s.id) == Some(true))
+            {
+                return Err(invalid());
+            }
+            None
         } else if let Some(RetainedRows::Ungroup { path: observed, geometry, .. }) = &retained {
-            // Only the current ordinary parent can bind this unscoped step.
-            // Never forward a pre-bound member request or a family gesture.
+            // Resolve only unbound steps, in the same order as the closed
+            // occurrences. A scoped gesture can still release just one group.
             if remove || observed.as_slice() != path || project.scope.family.is_some()
                 || request.action != formo_api::Action::Apply
-                || !matches!(request.steps.as_slice(), [formo_api::Step::Ungroup { id }]
-                    if geometry.whole.as_slice() == std::slice::from_ref(id))
+                || request.steps.is_empty() || request.steps.len() != geometry.whole.len()
+                || !request.steps.iter().zip(&geometry.whole).all(|(step, target)| {
+                    matches!(step, formo_api::Step::Ungroup { id } if id == target)
+                })
             {
-                return Err("请选择当前编辑范围内的一个普通组。".into());
+                return Err("请重新选择当前编辑范围内要炸开的普通组。".into());
             }
             None
         } else if let Some(RetainedRows::Lock { path: observed, geometry, .. }) = &retained {
@@ -2477,6 +2508,16 @@ impl Projects {
                 Some(RetainedRows::Lock { geometry, hits, .. }) => {
                     original_hits = Some((hits, true));
                     project.document.execute_lock_gesture(request, geometry)
+                }
+                Some(RetainedRows::GroupParts { hits, rows, .. }) => {
+                    original_hits = Some((hits, false));
+                    if let Some(rows) = rows {
+                        project.document.execute_regroup_gesture_with_annotations(
+                            request, rows.guides, rows.dimensions, rows.labels,
+                        )
+                    } else {
+                        project.document.execute_gesture(request)
+                    }
                 }
                 Some(RetainedRows::Regroup(rows)) => project.document.execute_regroup_gesture_with_annotations(
                     request, rows.guides, rows.dimensions, rows.labels,
@@ -3224,19 +3265,41 @@ impl Project {
             drawing.layers.iter().filter(|l| l.writable())
                 .map(|l| l.name.as_str()).collect::<std::collections::HashSet<_>>()
         });
+        // A snapshot is shared by all subsequent picks. Check declared
+        // references only when a multi-group release is possible at the root.
+        let multi_release = focus.depth == 0 && drawing.items.iter()
+            .filter(|item| item.depth == 0 && !item.component && item.object.child_count > 0)
+            .nth(1).is_some();
+        let protected_roots = multi_release.then(|| self.document.protected_release_roots()).flatten();
+        // Resolve shared hierarchies once per snapshot, only when the tree
+        // actually contains a selectable top-level component with children.
+        let container_edits = std::cell::LazyCell::new(|| self.document.container_edit_candidates());
+        let mut root_index = 0;
+        let mut root_protected = false;
         let mut release_blocked = HashMap::new();
         let mut families = HashMap::new();
-        let mut direct_components = Vec::new();
+        let mut component_rows = Vec::new();
         for (at, item) in drawing.items.iter().enumerate() {
             let obj = item.object;
             let layer = obj.layer.as_deref().unwrap_or(DEFAULT_LAYER);
-            if focus.depth > 0 && focus.family.is_none()
+            if multi_release && item.depth == 0 {
+                root_index = at;
+                root_protected = protected_roots.as_ref().is_none_or(|ids| ids.contains(item.root));
+            }
+            if focus.family.is_none() && (multi_release || focus.depth > 0)
                 && let Some(index) = item.definition.filter(|_| item.component)
             {
                 let (count, editable, checked) = families.entry(index).or_insert((0usize, true, false));
                 *count += 1;
                 *editable &= item.editable && item.terrain.is_none() && obj.child_count == 0;
-                if *editable && item.depth == focus.depth && focus.rows.contains(&at) {
+                if focus.depth == 0 {
+                    // A leaf can stay inside a subgroup. Check every peer's
+                    // own ancestor path, including peers outside the selection.
+                    *editable &= obj.editable && !item.protected_container && !root_protected;
+                    if item.depth > 0 {
+                        component_rows.push((at, index));
+                    }
+                } else if *editable && item.depth == focus.depth && focus.rows.contains(&at) {
                     // Check mesh layers once, and only for definitions in scope.
                     if !*checked {
                         let mesh = &drawing.definitions[index];
@@ -3244,7 +3307,7 @@ impl Project {
                             && mesh.editable_layers(|name| writable.contains(name));
                         *checked = true;
                     }
-                    direct_components.push((at, index));
+                    component_rows.push((at, index));
                 }
             }
             if item.depth == 0
@@ -3270,27 +3333,38 @@ impl Project {
                 } else {
                     None
                 };
+            // Check each mesh once. Single releases still consult only
+            // direct loose children. A complete root companion also needs
+            // its own check when selected without explicit element hits.
+            let direct = !item.component && (item.depth == focus.depth + 1
+                || item.depth == 0 && focus.depth == 0);
+            let blocked_leaf = (direct || multi_release && item.depth > 0)
+                && focus.rows.contains(&at) && obj.child_count == 0 && focus.family.is_none()
+                && (!item.editable || !obj.editable || item.terrain.is_some()
+                    || item.definition.is_none_or(|i| *release_blocked.entry(i).or_insert_with(|| {
+                        let mesh = &drawing.definitions[i];
+                        mesh.pictures.is_some() || !writable.contains(DEFAULT_LAYER)
+                            || !mesh.editable_layers(|name| writable.contains(name))
+                            || mesh.has_hidden_elements()
+                            || mesh.attributes.is_some_and(|a| {
+                                a.edges.iter().any(|e| e.protected)
+                                    || a.faces.iter().any(|f| f.protected)
+                            })
+                    })));
+            let (container_unique, container_explode) = if focus.depth == 0 && item.depth == 0
+                && item.component && obj.child_count > 0 && item.visible && item.editable
+            {
+                let (unique, explode) = &*container_edits;
+                (unique.contains(&obj.id), explode.contains(&obj.id))
+            } else {
+                (false, false)
+            };
             groups.push(OutlinerGroup {
                 definition: item.definition.filter(|_| item.component),
                 member_unique: false,
-                // Closed groups expose no loose pick sources. Check each direct
-                // loose definition once in this snapshot, never in a menu frame.
-                // editable_leaf also requires Layer 0 for fully tagged meshes.
-                // An inner group or component remains closed when its parent
-                // is released. Multi-group explode checks those separately.
-                release_blocked: item.depth == focus.depth + 1 && focus.rows.contains(&at)
-                    && !item.component && obj.child_count == 0 && focus.family.is_none()
-                    && (!item.editable || !obj.editable || item.terrain.is_some()
-                        || item.definition.is_none_or(|i| *release_blocked.entry(i).or_insert_with(|| {
-                            let mesh = &drawing.definitions[i];
-                            mesh.pictures.is_some() || !writable.contains(DEFAULT_LAYER)
-                                || !mesh.editable_layers(|name| writable.contains(name))
-                                || mesh.has_hidden_elements()
-                                || mesh.attributes.is_some_and(|a| {
-                                    a.edges.iter().any(|e| e.protected)
-                                        || a.faces.iter().any(|f| f.protected)
-                                })
-                        }))),
+                container_unique,
+                container_explode,
+                release_blocked: direct && blocked_leaf,
                 // RenderSelection renders the complete definition. Never
                 // reveal hidden subelements in a thumbnail. Test each
                 // definition once, irrespective of its occurrence count.
@@ -3336,6 +3410,12 @@ impl Project {
                 layer: layer.into(),
                 material: obj.material.clone(),
             });
+            // Keep stricter descendant and plugin gates on the outer group.
+            // The single-wrapper gesture never uses its own release flag.
+            if multi_release && (item.depth > 0 || obj.child_count > 0) {
+                groups[root_index].release_blocked |= root_protected || item.protected_container
+                    || !item.editable || !obj.editable || item.terrain.is_some() || blocked_leaf;
+            }
             if focus.rows.contains(&at) && item.depth == focus.depth {
                 let loose = !item.component || focus.family.is_some();
                 let leaf = item
@@ -3380,9 +3460,13 @@ impl Project {
                 });
             }
         }
-        for (row, definition) in direct_components {
+        for (row, definition) in component_rows {
             let (count, editable, _) = families[&definition];
-            groups[row].member_unique = editable && count > 1;
+            if focus.depth == 0 {
+                groups[row].release_blocked |= !editable || count > formo_api::MAX_OBJECT_EDITS;
+            } else {
+                groups[row].member_unique = editable && count > 1;
+            }
         }
         let (mut scene, annotations) =
             self.render_drawing(&drawing, self.document.sections(), &dimensions, &focus);

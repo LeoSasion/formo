@@ -815,6 +815,8 @@ impl Action {
             Explode if app.current_reference().is_some() => ("Explode Image", "炸开图片"),
             #[cfg(not(target_arch = "wasm32"))]
             Explode if app.is_native() && app.multiple_closed_owners() => ("Explode Groups", "炸开多个组"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Explode if app.is_native() && app.selected_container().is_some_and(|row| row.component) => ("Explode Component", "炸开组件"),
             Explode => ("Explode Group", "炸开组"),
             EnterGroup
                 if app.is_native()
@@ -1255,6 +1257,12 @@ impl Workbench {
             };
         }
         #[cfg(not(target_arch = "wasm32"))]
+        if action == MakeGroup && self.is_native()
+            && let Some(check) = self.container_group_check()
+        {
+            return check.is_ok();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && !self.edit_path.is_empty() {
             use super::Tool as T;
             if action == MakeComponent {
@@ -1338,8 +1346,15 @@ impl Workbench {
             return false;
         }
         #[cfg(not(target_arch = "wasm32"))]
+        if action == Explode && self.is_native()
+            && let Some(row) = self.selected_container().filter(|row| row.component)
+        {
+            // Never dispatch a companion image or annotation in place of the shell.
+            return self.component_explode_hint(row).is_none();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if action == Explode && self.is_native() && self.needs_ungroup_rows() {
-            return self.mixed_ungroup_target().is_some() || self.can_ungroup_many();
+            return self.ungroup_targets().is_some();
         }
         #[cfg(not(target_arch = "wasm32"))]
         if action == Lock && self.is_native() && !self.selected.is_empty() && !_outliner_lock {
@@ -1642,9 +1657,7 @@ impl Workbench {
             Explode if self.is_native() => {
                 self.hidden_selection.is_empty()
                     && self.selected.len() == 1
-                    && (self.picture_to_release().is_some() || self.outliner_groups.iter().any(|g| {
-                        g.parent.as_deref() == Some(self.selected[0].as_str())
-                    }))
+                    && (self.picture_to_release().is_some() || self.selected_container().is_some_and(|row| !row.component))
             }
             MakeGroup => {
                 self.can_group
@@ -1820,6 +1833,9 @@ impl Workbench {
         if !self.is_native() || self.busy || self.session.is_none() || self.sheets_active() {
             return None;
         }
+        if let Some(check) = self.container_group_check() {
+            return check.err();
+        }
         Some(if self.edit_instances.is_some() {
             self.family_group_hint()
         } else if !self.hidden_selection.is_empty() {
@@ -1933,12 +1949,45 @@ impl Workbench {
         ))
     }
 
+    // A child link distinguishes a container from a leaf even when a legacy
+    // component also has geometry of its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn selected_container(&self) -> Option<&crate::api::OutlinerGroup> {
+        let [id] = self.selected.as_slice() else { return None };
+        let row = self.outliner_groups.iter().find(|row| &row.id == id)?;
+        self.outliner_groups.iter().any(|g| g.parent.as_ref() == Some(id)).then_some(row)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn component_explode_hint(&self, row: &crate::api::OutlinerGroup) -> Option<&'static str> {
+        if !self.single_root_container(&row.id) || self.needs_ungroup_rows() {
+            return Some(self.t(
+                "Exit editing and select one whole top-level component by itself.",
+                "请退出编辑，单独选中一个完整的顶层组件。",
+            ));
+        }
+        if row.container_unique {
+            return Some(self.t(
+                "A shared component cannot be exploded directly. Make it unique first.",
+                "共享组件不能直接炸开，请先独立化。",
+            ));
+        }
+        (!row.container_explode).then(|| self.t(
+            "This component cannot be exploded. Check its contents, layers and saved scenes.",
+            "此组件无法炸开。请检查其内容、图层和已保存的场景。",
+        ))
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn disabled_hint(&self, action: Action) -> Option<&'static str> {
         match action {
             MakeGroup => self.group_block_hint(),
             MakeComponent => self.component_container_hint(),
             MakeUnique => self.unique_hint(),
+            Explode if self.is_native() && !self.busy && self.selected.len() == 1 && self.idle_context_pick() => {
+                self.selected_container().filter(|row| row.component)
+                    .and_then(|row| self.component_explode_hint(row))
+            }
             Explode if self.is_native() && !self.busy && self.selected.len() > 1 && self.idle_context_pick() => {
                 self.check_ungroup_many().err()
             }
@@ -1980,7 +2029,9 @@ impl Workbench {
         let explain = current && (self.edit_path.is_empty() || !self.enabled(MakeUnique, ui.ctx()))
             && self.disabled_hint(MakeUnique).is_some();
         #[cfg(not(target_arch = "wasm32"))]
-        let explain_explode = if current && self.is_native() && self.multiple_closed_owners() {
+        let explain_explode = if current && self.is_native()
+            && (self.multiple_closed_owners() || self.selected_container().is_some_and(|row| row.component))
+        {
             // Fit the plural label and Ctrl+Shift+G in both viewport and outliner popups.
             ui.set_min_width(self.command_menu_width());
             self.disabled_hint(Explode).is_some()
@@ -2328,10 +2379,8 @@ impl Workbench {
             MakeGroup if !self.reference_selection().is_empty() => self.group_reference(ctx, None),
             #[cfg(not(target_arch = "wasm32"))]
             Explode if self.is_native() && self.needs_ungroup_rows() => {
-                if let Some(id) = self.mixed_ungroup_target() {
-                    self.edit(ctx, json!({"op":"explode", "ids":[id]}));
-                } else if self.can_ungroup_many() {
-                    self.edit(ctx, json!({"op":"explode", "ids":self.selected}));
+                if let Some(ids) = self.ungroup_targets() {
+                    self.edit(ctx, json!({"op":"explode", "ids":ids}));
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]

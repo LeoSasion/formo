@@ -869,6 +869,55 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(Outcome::Object { object })
     }
 
+    /// Split the empty Qt root definition and every component leaf in the
+    /// same patch. The ordinary member editor remains closed to this scope.
+    pub(super) fn detach_container(&mut self, target: Target) -> Result<Outcome> {
+        use crate::model::{hierarchy::ContainerFork, GeometryChange};
+        let object = self.writable(target)?;
+        let roots = self.host.container_family(&object.id)?;
+        let owner = roots[0];
+        let selected = roots.iter().find(|row| row.object.id == object.id)
+            .ok_or_else(hierarchy::missing)?;
+        let first = owner.object.id == object.id;
+        let reassigned: Vec<_> = if first {
+            roots[1..].iter().map(|row| row.object.id.clone()).collect()
+        } else {
+            vec![object.id.clone()]
+        };
+        self.reserve_edits(ContainerFork::edits(first, roots.len(), selected.children().len()))?;
+        for row in &roots {
+            self.control.check()?;
+            if !self.allowed(&(&row.object).into())
+                || row.children().iter().any(|c| !self.allowed(&(&c.object).into()))
+            {
+                return fail("locked", "Keep all protected component placements in place.");
+            }
+        }
+        for (leaf, holder) in selected.children().iter().zip(owner.children()) {
+            let id = &leaf.object.id;
+            let mesh = holder.mesh.as_ref().ok_or_else(hierarchy::missing)?;
+            self.check_mesh_labels(mesh)?;
+            super::charge_private_leaf(mesh, &mut self.fork_budget, &mut self.attribute_bytes)?;
+            self.patch.member_paths.insert(id.clone(), vec![object.id.clone(), id.clone()]);
+            self.patch.member_forks.insert(id.clone(), hierarchy::MemberFork {
+                embedded: holder.object.id.clone(),
+                visible: None,
+            });
+            self.patch.geometry.insert(id.clone(), GeometryChange {
+                before: mesh.clone(),
+                after: mesh.clone(),
+            });
+        }
+        self.nested_sources.insert(owner.object.id.clone());
+        self.nested_sources.insert(reassigned[0].clone());
+        self.patch.container_fork = Some(Box::new(ContainerFork {
+            target: object.id.clone(),
+            before: owner.object.id.clone(),
+            reassigned,
+        }));
+        Ok(Outcome::Object { object })
+    }
+
     pub(super) fn make_unique_member(
         &mut self,
         path: Vec<String>,

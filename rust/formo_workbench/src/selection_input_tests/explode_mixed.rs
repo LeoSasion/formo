@@ -126,21 +126,21 @@ fn member_explode_mixed_rejects_a_component_or_an_explicit_vertex() {
     refused(&mut t);
 }
 
+fn annotated_wrapper() -> InputTest {
+    let mut t = clipboard_annotated_panels();
+    for _ in 0..3 {
+        t.click(3.5, 0.5);
+    }
+    regroup_shortcut(&mut t, Key::G, false);
+    assert!(t.app.enabled(Action::Explode, &t.ctx));
+    t.time += 0.8;
+    t
+}
+
 #[test]
-fn member_explode_mixed_never_ignores_another_group_component_or_annotation() {
-    for extra in ["group", "component", "annotation"] {
-        let mut t = clipboard_annotated_panels();
-        for _ in 0..3 {
-            t.click(3.5, 0.5);
-        }
-        regroup_shortcut(&mut t, Key::G, false);
-        assert!(t.app.enabled(Action::Explode, &t.ctx));
-        if extra == "group" {
-            t.click(7.5, 0.5);
-            regroup_shortcut(&mut t, Key::G, false);
-            assert!(t.app.enabled(Action::Explode, &t.ctx));
-        }
-        t.time += 0.8;
+fn member_explode_mixed_never_ignores_a_direct_component_or_annotation() {
+    for extra in ["component", "annotation"] {
+        let mut t = annotated_wrapper();
         t.click(3.5, 0.5);
         t.modified(2., 1., Modifiers::CTRL);
         assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 1, 0]);
@@ -161,11 +161,137 @@ fn member_explode_mixed_never_ignores_another_group_component_or_annotation() {
                     .len(),
                 2
             );
-            assert_eq!(
-                t.app.component_targets().len(),
-                usize::from(extra == "component")
-            );
+            assert_eq!(t.app.component_targets().len(), 1);
             refused(&mut t);
         }
     }
+}
+
+#[test]
+fn mixed_instance_release_keeps_the_leaf_shared_and_the_companion_outside() {
+    for reverse in [false, true] {
+        let mut t = annotated_wrapper();
+        t.click(7.5, 0.5);
+        let instance = t.app.selected[0].clone();
+        regroup_shortcut(&mut t, Key::G, false);
+        assert!(t.app.enabled(Action::Explode, &t.ctx));
+        let family: Vec<_> = t
+            .app
+            .outliner_groups
+            .iter()
+            .filter(|r| r.component)
+            .collect();
+        assert_eq!(family.len(), 2);
+        let peer = family
+            .iter()
+            .find(|r| r.parent.is_none())
+            .unwrap()
+            .id
+            .clone();
+        let child = family.iter().find(|r| r.parent.is_some()).unwrap();
+        assert_eq!(child.id, instance);
+        assert!(family[0].definition.is_some() && family[0].definition == family[1].definition);
+        t.time += 0.8;
+        let (first, last) = if reverse { (7.5, 3.5) } else { (3.5, 7.5) };
+        t.click(first, 0.5);
+        t.modified(2., 1., Modifiers::CTRL);
+        t.modified(last, 0.5, Modifiers::CTRL);
+        let pick = t.app.part_selection.as_ref().unwrap();
+        assert_eq!(pick.counts(), [0, 1, 0]);
+        assert_eq!(pick.split_owners().0.len(), 2);
+        assert!(t.app.component_targets().is_empty());
+        let grouped = t.saved_scene();
+        super::explode_complete::release_two(&mut t, reverse.then_some([2., 1., 0.]));
+        assert_eq!(t.app.component_targets(), [instance.clone()]);
+        let check = |t: &InputTest| {
+            let scene = t.saved_scene();
+            check_clipboard_annotation_rows(&grouped, &scene);
+            let roots = scene["groups"].as_array().unwrap();
+            let [a, b] = [&instance, &peer].map(|id| {
+                let row = roots.iter().find(|r| r["uid"] == id.as_str()).unwrap();
+                assert_eq!(row["component"], true);
+                row["proto"].as_u64().unwrap()
+            });
+            assert_eq!(a, b);
+            let rows: Vec<_> = t
+                .app
+                .outliner_groups
+                .iter()
+                .filter(|r| r.component)
+                .collect();
+            assert_eq!(rows.len(), 2);
+            assert!(rows.iter().all(|row| row.parent.is_none()));
+            assert!(rows[0].definition.is_some() && rows[0].definition == rows[1].definition);
+        };
+        check(&t);
+        let mut expected = t.edges();
+        assert_eq!(expected.len(), 16);
+        t.key(Key::M);
+        if matches!(t.app.gesture, Gesture::Idle) {
+            t.click(7.5, 0.5);
+        }
+        t.enter("0,125mm,0");
+        for p in expected.iter_mut().flatten() {
+            if (3.0..=4.0).contains(&p[0]) || p[0] >= 7. {
+                p[1] += 0.125;
+            }
+        }
+        assert_eq!(t.edges(), expected);
+        check(&t);
+        let moved = t.saved_scene();
+        t.reopen();
+        assert_eq!(t.saved_scene(), moved);
+        assert_eq!(t.edges(), expected);
+        check(&t);
+    }
+}
+
+#[test]
+fn mixed_many_local_menu_and_shortcut_restore_exact_companion_for_move() {
+    for face in [false, true] {
+        let mut t = super::explode_complete::two_groups_and_sheet();
+        let x = if face { 0.5 } else { 0. };
+        let (first, last) = if face { (x, 4.5) } else { (4.5, x) };
+        t.click(first, 0.5);
+        t.modified(2.5, 0.5, Modifiers::CTRL);
+        t.modified(last, 0.5, Modifiers::CTRL);
+        let original = t.app.part_selection.clone().unwrap();
+        assert_eq!(original.counts(), if face { [0, 0, 1] } else { [0, 1, 0] });
+        let (whole, parts) = original.split_owners();
+        assert_eq!(whole.len(), 2);
+        assert_eq!(parts.len(), 1);
+        let mut expected = t.edges();
+        super::explode_complete::release_two(&mut t, (!face).then_some([x, 0.5, 0.]));
+        // Undo again, this time using the restored grip to move both wrappers
+        // and only the original loose row. The opposite edge must stay fixed.
+        regroup_shortcut(&mut t, Key::Z, false);
+        let restored = t.app.part_selection.as_ref().unwrap();
+        assert_eq!(restored.split_owners(), (whole, parts));
+        assert_eq!(restored.grip.anchor.position, original.grip.anchor.position);
+        t.key(Key::M);
+        t.enter("125mm,0,0");
+        for p in expected.iter_mut().flatten() {
+            if face || p[0] != 1. {
+                p[0] += 0.125;
+            }
+        }
+        assert_eq!(t.edges(), expected);
+        let moved = t.saved_scene();
+        t.reopen();
+        assert_eq!(t.saved_scene(), moved);
+        assert_eq!(t.edges(), expected);
+    }
+}
+
+#[test]
+fn mixed_many_explicit_vertex_still_blocks_both_groups() {
+    let mut t = super::explode_complete::two_groups_and_sheet();
+    t.click(2.5, 0.5);
+    t.modified(4.5, 0.5, Modifiers::CTRL);
+    t.modified(0., 0.5, Modifiers::CTRL);
+    t.modified(0., 1., Modifiers::CTRL);
+    let pick = t.app.part_selection.as_ref().unwrap();
+    assert_eq!(pick.split_owners().0.len(), 2);
+    assert_eq!(pick.counts(), [1, 1, 0]);
+    refused(&mut t);
 }
