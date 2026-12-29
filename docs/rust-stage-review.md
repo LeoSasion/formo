@@ -1,10 +1,22 @@
 # Rust 迁移阶段审查
 
+## M296 纹理图钉和后台回放
+
+- 对照 17036a73。修正红钉吸附、绿钉释放、提钉取消和失焦中断，恢复定位中右键命令，继续由原生面侧绑定提交。无窗口工作台 1223 通过、52 忽略，内核材质 21 项和 connected_room 通过。CLI 查询 34 份样本未改写。
+- Windows 后台增量 qa-20261226-121718，DX12 · NVIDIA RTX PRO 6000 Blackwell Workstation Edition，9 套通过，11 份 FM 归一对照一致。核对 121313、121654 的应用截图，回放注入前未收到系统焦点。普通键鼠、最小化和锁屏未验。未执行大类全量，未改变 Alpha 范围。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M296-20261226-121857/formo_workbench.exe`，SHA-256 `D1CCC43FF3D4EC9C174212DEA64061C0E3B4B96BB8C253DB321A18284B7C3E73`。本地 `checkpoint/formo-M296-20261226-121857`，快照在 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M296-20261226-121857/`。先核对期间变更，再查 D16g 原生参考图的保存、放置和遮挡。继续单客户端增量验证，大类完成后全量。
+
+## M295 材质吸管
+
+- 恢复轻按 Alt 或面板按钮单次吸取面和边线材质。按住 Alt 仍可连续取样，鼠标按下后先松 Alt 不会意外涂刷。沿用原生工作台光标与涂装事务，未改模型协议。见[检查表](desktop-interaction-audit.md)及[英文记录](locales/en/desktop-interaction-audit.md)。D16g 独立参考图片尚无原生放置与采样路径。
+- M294 地形和测量大类的全量回放已完成。M295 吸管增量回放 11 套通过，15 份 FM 归一对照一致。工作台 1218 项通过，52 默认忽略。普通窗口验证轻按 Alt、面板按钮、取样、邻面涂刷、Esc、撤销重做和保存。CLI 只读查询 33 个样本，connected_room 通过。
+- 试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M295-20261226-115453/formo_workbench.exe`，SHA-256 `9F5915CA9DA4567A8B497A00D87A03715FCFF5FF99008107CD0D0C0AB864C751`。本地分支 `checkpoint/formo-M295-20261226-115453`，快照和校验单在 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M295-20261226-115453/`。基线 aa8d41f8。先核对期间变化，接续 D16b 纹理定位，单客户端，受影响路径增量，大类完成再全量。未改变 Alpha 范围，未发布或推送。
+
 ## M292–294 建面与数值修订
 
 - 对照旧 Qt 的 _BuildTool、peel_long_rim 和原生 terrain.rs。复用三角剖分、原编辑事务、存储精度与平面检查。新增 points_with_rim 限单条工作台命令，原 points 不变。修订以原始输入重建，保留地形组与子网格标识、源线与辅助点。未改 FM 格式或 Alpha 范围。按存储精度重新检查外缘，拒绝不连通、穿孔或过密的结果。英文说明见[操作指南](locales/en/rust-standalone.md)与[检查表](locales/en/desktop-interaction-audit.md)。
 - 工作台 1214 项通过，52 默认忽略。内核库及修订、组成员、地形、测量共 104 项通过，API 6 项通过。增量 E2E 14 套，18 份 FM 对照一致。混合选择和零值修订后新增 114 步复测通过。普通窗口对照测点和等高线结果，含保存后继续改值，验证中文提示与撤销，详见[检查表](desktop-interaction-audit.md)。
-- M294 无默认特性内核全量 789 项通过、7 默认忽略。窗口全量 qa-20261226-114537 在此检查点创建时仍在运行。
+- M294 无默认特性内核全量 789 项通过、7 默认忽略。全量窗口回放 qa-20261226-114537 通过 202 个具名场景及默认流程。退出后全部 283 份 FM 归一对照一致。
 - 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M294-20261226-114436/formo_workbench.exe`，SHA-256 `CA9B23B8DA56BB8F0D32D472C65BC2F718EE803AC5A8772B8E15509F0979BDE6`。32 份 FM 只读检查通过。本地 `checkpoint/formo-M294-20261226-114436` 基于 aa8d41f8，快照和校验单在 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M294-20261226-114436/`。接续先核对期间改动，再查 D16 材质取样、B 与 Alt 手势。保留单客户端、增量选测和大类全量策略。未推送或发布。
 
 ## M289–291 连续设高、单边投影与平台选取

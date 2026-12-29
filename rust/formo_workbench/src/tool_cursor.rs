@@ -324,9 +324,13 @@ impl Workbench {
         if matches!(kind, ViewportCursor::TurnGrip) {
             return Some(Cursor::target("cursor_rotate").plus(self.alternate_mode));
         }
+        let mut modifiers = ctx.input(|i| i.modifiers);
+        if self.tool == Tool::Paint {
+            modifiers.alt = self.sampling_paint(ctx);
+        }
         Cursor::for_tool(
             self.tool,
-            ctx.input(|i| i.modifiers),
+            modifiers,
             self.alternate_mode,
             self.tape_mode,
         )

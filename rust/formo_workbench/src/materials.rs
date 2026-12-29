@@ -496,7 +496,7 @@ impl Workbench {
         });
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(all(any(test, feature = "qa-benchmark"), not(target_arch = "wasm32")))]
     pub(super) fn test_material_image(&mut self, ctx: &Context, name: &str, metres: [f64; 2]) {
         let mut bytes = Vec::new();
         let mut encoder = png::Encoder::new(&mut bytes, 2, 1);

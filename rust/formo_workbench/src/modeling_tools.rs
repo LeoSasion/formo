@@ -3147,7 +3147,8 @@ impl Workbench {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn paint_elements(&mut self, ctx: &Context, id: &str, index: usize, side: Option<bool>) {
-        let sample = ctx.input(|i| i.modifiers.alt);
+        let sample = self.sampling_paint(ctx);
+        self.paint_sample_press = false;
         if !sample && !self.paint_default && self.paint_material.is_none() {
             return;
         }
@@ -3300,6 +3301,7 @@ impl Workbench {
                         return;
                     };
                     if sample {
+                        self.paint_sample_armed = false;
                         self.paint_material =
                             row.paints(owner.material.as_ref())[usize::from(back)].cloned();
                         self.paint_default = self.paint_material.is_none();
@@ -3358,6 +3360,7 @@ impl Workbench {
                                 ..Default::default()
                             });
                     if sample {
+                        self.paint_sample_armed = false;
                         self.paint_sample = None;
                         self.paint_material = row.material;
                         self.paint_default = self.paint_material.is_none();
@@ -3382,6 +3385,10 @@ impl Workbench {
         }
     }
 
+    pub(super) fn sampling_paint(&self, ctx: &Context) -> bool {
+        self.paint_sample_armed || self.paint_sample_press || ctx.input(|i| i.modifiers.alt)
+    }
+
     fn paint_click(&mut self, ctx: &Context, object: Option<String>) {
         let Some(id) = object else {
             return;
@@ -3389,7 +3396,9 @@ impl Workbench {
         let Some(target) = self.objects.iter().find(|object| object.id == id) else {
             return;
         };
-        if ctx.input(|input| input.modifiers.alt) {
+        if self.sampling_paint(ctx) {
+            self.paint_sample_press = false;
+            self.paint_sample_armed = false;
             #[cfg(not(target_arch = "wasm32"))]
             {
                 self.paint_sample = None;
@@ -4177,9 +4186,21 @@ impl Workbench {
                 "Bevel & Fillet · Select edges to preview. Press Enter to apply.",
                 "倒角与圆角 · 选择边线预览，按 Enter 应用。",
             ),
+            (Tool::Paint, _) if self.paint_sample_armed && self.paint_edges => (
+                "Eyedropper · Click an edge to sample. Alt or Esc cancels.",
+                "吸管 · 单击边线取样，按 Alt 或 Esc 取消。",
+            ),
+            (Tool::Paint, _) if self.paint_sample_armed => (
+                "Eyedropper · Click a surface to sample. Alt or Esc cancels.",
+                "吸管 · 单击表面取样，按 Alt 或 Esc 取消。",
+            ),
             (Tool::Paint, _) if self.paint_edges => (
                 "Edges only · Click to paint or Alt-click to sample. Choose Default to reset.",
                 "仅边线 · 单击涂装，Alt 单击取样，选默认材质可还原。",
+            ),
+            (Tool::Paint, _) if self.is_native() => (
+                "Choose a material and click to paint. Tap Alt for the eyedropper or hold Alt to sample.",
+                "选取材质后单击涂刷。轻按 Alt 启用吸管，按住 Alt 可连续取样。",
             ),
             (Tool::Paint, _) if self.paint_material.is_some() || self.paint_default => (
                 "Click to paint. Hold Alt and click to sample a material.",

@@ -4022,16 +4022,34 @@ impl Viewport {
         let texture_pointer = if let ViewportTool::TexturePosition(draft) = tool {
             texture_placement::draw(&painter, frame, rect, draft);
             if focused && navigation.is_none() && !middle_active {
-                let free = ui.input(|input| input.modifiers.ctrl);
-                let sample = |pixel| self.geometry.texture_pointer(draft, frame, rect, pixel, free);
+                // The user can release Ctrl or press it again before repaint.
+                let free = ui.input(|input| {
+                    if primary_release.is_some() {
+                        for event in input.events.iter().rev() {
+                            if let egui::Event::PointerButton {
+                                button: egui::PointerButton::Primary, pressed: false, modifiers, ..
+                            } = event {
+                                return modifiers.ctrl;
+                            }
+                        }
+                    }
+                    input.modifiers.ctrl
+                });
+                let sample = |pixel, offset| self.geometry.texture_pointer(draft, frame, rect, pixel, free, offset);
                 let press = press_origin.and_then(|(button, pixel)| {
                     (button == egui::PointerButton::Primary && rect.contains(pixel)
                         && (owns_pointer || response.contains_pointer() || response.is_pointer_button_down_on())
                         && !cube.is_some_and(|cube| cube.hit(cube_frame, pixel).is_some()))
                         .then_some(pixel)
-                }).and_then(sample);
+                }).and_then(|pixel| sample(pixel, None));
+                let offset = draft.red_grab_offset.or_else(|| {
+                    let pressed = press?;
+                    (pressed.pin == Some(0) && draft.lifted.is_none())
+                        .then(|| draft.pins[0] - pressed.world)
+                });
                 let latest = primary_release.map(|(_, pos)| pos)
-                    .or(if owns_pointer { interaction } else { pointer }).and_then(sample);
+                    .or(if owns_pointer { interaction } else { pointer })
+                    .and_then(|pixel| sample(pixel, offset));
                 if let Some(snap) = latest.and_then(|sample| sample.snapped)
                     .and_then(|point| frame.screen(rect, point))
                 {

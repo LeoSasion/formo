@@ -17378,6 +17378,146 @@ fn native_texture_copy_array_group_and_erase_keep_original_stationary() {
     }
 }
 
+fn texture_pin_fixture() -> InputTest {
+    let mut t = InputTest::new();
+    t.click(0.5, 0.5);
+    t.app.test_material_image(&t.ctx, "Stripe", [0.4, 0.4]);
+    t.step(vec![]);
+    t.view(crate::viewport::CubeFace::Top);
+    assert!(t.texture_menu([0.55, 0.55, 0.]));
+    t
+}
+
+fn pin_button(pos: egui::Pos2, pressed: bool, modifiers: Modifiers) -> Input {
+    Input::PointerButton { pos, pressed, button: PointerButton::Primary, modifiers }
+}
+
+#[test]
+fn native_texture_right_click_transforms_then_commits_once() {
+    let mut t = texture_pin_fixture();
+    let old = t.saved_scene();
+    let entry = t.app.texture_position.preview().unwrap().uvw;
+    let at = [0.31, 0.42, 0.];
+    t.drag_pin(0, [0.12, 0.04, 0.]);
+    let moved = t.app.texture_position.preview().unwrap().uvw;
+    assert_ne!(moved, entry);
+    t.context_item(at, "Reset");
+    assert_eq!(t.app.texture_position.preview().unwrap().uvw, entry);
+    t.context_item(at, "Undo");
+    assert_eq!(t.app.texture_position.preview().unwrap().uvw, moved);
+    let pins = t.app.texture_position.preview().unwrap().pins;
+    t.context_item(at, "Flip…");
+    t.menu_item("Horizontal");
+    let flipped = t.app.texture_position.preview().unwrap().pins;
+    assert!(flipped[0].distance(pins[0]) < 1e-5);
+    assert!((flipped[1] + pins[1] - 2. * pins[0]).length() < 1e-5);
+    t.context_item(at, "Rotate…");
+    t.menu_item("90°");
+    let rotated = t.app.texture_position.preview().unwrap().pins;
+    assert!(rotated[0].distance(pins[0]) < 1e-5);
+    assert!((rotated[1] - rotated[0]).dot(flipped[1] - flipped[0]).abs() < 1e-5);
+    assert_eq!(t.saved_scene(), old);
+    t.context_item(at, "Done");
+    assert!(!t.app.texture_position.open());
+    let changed = t.saved_scene();
+    assert_ne!(changed, old);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), old);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), changed);
+}
+
+#[test]
+fn native_texture_lift_escape_drops_only_the_pin_before_resetting() {
+    let mut t = texture_pin_fixture();
+    let original = t.saved_scene();
+    let entry = t.app.texture_position.preview().unwrap().uvw;
+    t.drag_pin(0, [0.12, 0.04, 0.]);
+    let previous = t.app.texture_position.preview().unwrap();
+    let (red, uvw, pins) = (previous.pins[0], previous.uvw, previous.pins);
+    assert_ne!(uvw, entry);
+    t.point(red.to_array());
+    t.hover([0.25, 0.12, 0.]);
+    assert_eq!(t.app.texture_position.preview().unwrap().lifted, Some(0));
+    t.key(Key::Escape);
+    let restored = t.app.texture_position.preview().unwrap();
+    assert_eq!(restored.lifted, None);
+    assert_eq!(restored.pins, pins);
+    assert_eq!(restored.uvw, uvw);
+    assert!(t.app.texture_position.can_undo());
+    t.key(Key::Escape);
+    assert_eq!(t.app.texture_position.preview().unwrap().uvw, entry);
+    t.key(Key::Escape);
+    assert!(!t.app.texture_position.open());
+    assert_eq!(t.saved_scene(), original);
+}
+
+#[test]
+fn native_texture_red_pin_snaps_its_center_not_the_offset_cursor() {
+    for same_frame in [false, true] {
+        let mut t = texture_pin_fixture();
+        let red = t.app.texture_position.preview().unwrap().pins[0];
+        let grab = t.app.viewport.replay_position(red.to_array()).unwrap() + egui::vec2(8., 0.);
+        let goal = [0., 0., 0.];
+        let end = t.app.viewport.replay_position(goal).unwrap() + egui::vec2(15., 0.);
+        let mut events = vec![Input::PointerMoved(grab), pin_button(grab, true, Modifiers::NONE)];
+        if !same_frame {
+            t.step(std::mem::take(&mut events));
+        }
+        events.extend([Input::PointerMoved(end), pin_button(end, false, Modifiers::NONE),
+            Input::PointerMoved(grab)]);
+        t.step(events);
+        let after = t.app.texture_position.preview().unwrap();
+        assert!(after.pins[0].length() < 1e-5, "same frame {same_frame}, {:?}",after.pins);
+    }
+}
+
+#[test]
+fn native_texture_rotation_uses_ctrl_at_release_not_at_repaint() {
+    use glam::Vec3;
+    for free in [true, false] {
+        let mut t = texture_pin_fixture();
+        let [pivot, green, ..] = t.app.texture_position.preview().unwrap().pins;
+        let start = green - pivot;
+        let target = pivot + glam::Quat::from_rotation_z(21.2_f32.to_radians()) * start;
+        let a = t.app.viewport.replay_position(green.to_array()).unwrap();
+        let b = t.app.viewport.replay_position(target.to_array()).unwrap();
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        t.step(vec![Input::PointerMoved(a), pin_button(a, true, Modifiers::NONE)]);
+        t.with_modifiers(vec![Input::PointerMoved(b), pin_button(b, false, if free {ctrl} else {Modifiers::NONE}),
+            Input::PointerMoved(a)], false, if free {Modifiers::NONE} else {ctrl});
+        let [red, end, ..] = t.app.texture_position.preview().unwrap().pins;
+        let arm = end - red;
+        let angle = Vec3::Z.dot(start.cross(arm)).atan2(start.dot(arm)).to_degrees();
+        assert!((angle - if free {21.2} else {15.}).abs() < 0.01, "{free} {angle}");
+    }
+}
+
+#[test]
+fn native_texture_interrupted_drag_restores_previous_preview_and_ignores_late_release() {
+    let mut t = texture_pin_fixture();
+    t.drag_pin(0, [0.12, 0.04, 0.]);
+    let before = t.app.texture_position.preview().unwrap();
+    let uvw = before.uvw;
+    let a = t.app.viewport.replay_position(before.pins[0].to_array()).unwrap();
+    let b = a + egui::vec2(-32., 18.);
+    t.step(vec![Input::PointerMoved(a), pin_button(a, true, Modifiers::NONE)]);
+    t.step(vec![Input::PointerMoved(b)]);
+    assert_ne!(t.app.texture_position.preview().unwrap().uvw, uvw);
+    t.step(vec![Input::WindowFocused(false),Input::WindowFocused(true)]);
+    t.step(vec![Input::PointerMoved(b), pin_button(b, false, Modifiers::NONE)]);
+    assert_eq!(t.app.texture_position.preview().unwrap().uvw, uvw);
+    assert!(t.app.texture_position.can_undo());
+    t.key(Key::Enter);
+    let face = &t.saved_scene()["protos"][0]["faces"][0];
+    for (q,p) in face["front_uv"].as_array().unwrap().iter().zip(uvw.into_iter().flatten()) {
+        assert!((q.as_f64().unwrap() - f64::from(p)).abs() < 1e-6);
+    }
+}
+
 #[test]
 fn native_texture_context_pins_are_transient_until_enter_and_change_one_side() {
     use crate::viewport::CubeFace::*;
@@ -17826,6 +17966,117 @@ fn brush_default_sample_clears_only_the_picked_paint() {
     t.step(vec![]);
     t.reopen();
     assert_eq!(t.saved_scene(), after);
+}
+
+fn paint_sample_fixture() -> InputTest {
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_material","name":"Brick","rgb":[86,74,64]},
+        {"op":"define_material","name":"Sand","rgb":[180,165,120]},
+        {"op":"build_mesh","mesh":{"points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0]],
+            "faces":[[[0,1,4,3]],[[1,2,5,4]]]},"attributes":{"faces":[{"face":0,"material":"Brick","double_sided":true}]}}
+    ]));
+    t.key(Key::B);
+    t.app.paint_material = Some("Sand".into());
+    t
+}
+
+#[test]
+fn brush_tapped_alt_samples_once_then_paints_without_touching_the_source() {
+    let mut t = paint_sample_fixture();
+    let before = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    crate::ALT_PRESS.set(true);
+    t.step(vec![]);
+    t.step(vec![]);
+    t.click(0.5, 0.5);
+    assert_eq!(t.app.paint_material.as_deref(), Some("Brick"));
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.saved_scene(), before);
+    t.click(1.5, 0.5);
+    let painted = t.saved_scene();
+    assert_eq!(painted["protos"][0]["faces"][1]["mat"], "Brick");
+    assert_eq!(painted["protos"][0]["faces"][0], before["protos"][0]["faces"][0]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), painted);
+}
+
+#[test]
+fn brush_alt_pressed_on_mouse_down_must_never_paint_on_early_alt_release() {
+    let mut t = paint_sample_fixture();
+    let before = t.saved_scene();
+    let events = t.pointer_events([0.5, 0.5, 0.], Modifiers::ALT);
+    t.step(events[..2].to_vec());
+    t.step(vec![]);
+    let mut release = events[2].clone();
+    if let Input::PointerButton { modifiers, .. } = &mut release {
+        *modifiers = Modifiers::NONE;
+    }
+    t.step(vec![release]);
+    assert!(!t.app.sampling_paint(&t.ctx), "release should restore the bucket cursor");
+    assert_eq!(t.app.paint_material.as_deref(), Some("Brick"));
+    assert_eq!(t.saved_scene(), before);
+    t.click(1.5, 0.5);
+    assert_eq!(t.saved_scene()["protos"][0]["faces"][1]["mat"], "Brick");
+}
+
+#[test]
+fn brush_sampler_tracks_cursor_toggles_and_ignores_interrupted_taps() {
+    use crate::viewport::ViewportCursor;
+    let mut t = paint_sample_fixture();
+    let original = t.saved_scene();
+    let cursor = |t: &InputTest| t.app.tool_cursor(&t.ctx, ViewportCursor::Tool).unwrap();
+    let bucket = cursor(&t);
+    t.with_modifiers(vec![], false, Modifiers::ALT);
+    let pipette = cursor(&t);
+    assert_ne!(bucket, pipette);
+    t.step(vec![]);
+    assert_eq!(cursor(&t), pipette);
+    crate::ALT_PRESS.set(true);
+    t.step(vec![]);
+    assert_eq!(cursor(&t), bucket);
+
+    t.with_modifiers(vec![], false, Modifiers::ALT);
+    t.step(vec![Input::WindowFocused(false), Input::WindowFocused(true)]);
+    assert_eq!(cursor(&t), bucket);
+    t.with_modifiers(vec![], false, Modifiers::ALT | Modifiers::SHIFT);
+    t.step(vec![]);
+    assert_eq!(cursor(&t), bucket);
+    crate::ALT_PRESS.set(true);
+    t.step(vec![]);
+    t.key(Key::Escape);
+    assert_eq!(t.app.tool, Tool::Paint);
+    assert_eq!(cursor(&t), bucket);
+    crate::ALT_PRESS.set(true);
+    t.step(vec![]);
+    t.key(Key::Space);
+    t.key(Key::B);
+    assert_eq!(cursor(&t), bucket);
+    assert_eq!(t.saved_scene(), original);
+}
+
+#[test]
+fn brush_eyedropper_keeps_armed_on_missed_edge_and_resets_after_a_hit() {
+    let mut t = paint_sample_fixture();
+    t.app.paint_edges = true;
+    t.click(0.5, 0.);
+    let before = t.saved_scene();
+    t.app.paint_material = Some("Brick".into());
+    crate::ALT_PRESS.set(true);
+    t.step(vec![]);
+    t.click(0.5, 0.5);
+    assert!(t.app.paint_sample_armed);
+    t.click(0.5, 0.);
+    assert_eq!(t.app.paint_material.as_deref(), Some("Sand"));
+    assert!(!t.app.paint_sample_armed);
+    assert_eq!(t.saved_scene(), before);
+    t.click(1.5, 0.);
+    assert_ne!(t.saved_scene(), before);
+    assert_eq!(t.saved_scene()["protos"][0]["faces"], before["protos"][0]["faces"]);
 }
 
 #[test]

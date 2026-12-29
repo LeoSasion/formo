@@ -993,6 +993,7 @@ impl Workbench {
             self.cancel_divider_drag();
             #[cfg(not(target_arch = "wasm32"))]
             self.interrupt_trace();
+            self.texture_position.interrupt_drag();
             self.view_grid.pointer = None;
             self.cancel_native_line();
             if !self.busy {

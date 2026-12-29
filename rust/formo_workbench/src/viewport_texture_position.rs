@@ -9,6 +9,7 @@ impl Geometry {
         rect: Rect,
         screen: Pos2,
         free: bool,
+        grab_offset: Option<Vec3>,
     ) -> Option<Pointer> {
         let ray = frame.ray(rect, screen);
         let world = ray.plane(draft.origin, draft.normal)?;
@@ -31,7 +32,13 @@ impl Geometry {
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, pin)| pin);
-        let close = |p: Vec3| frame.screen(rect, p).map(|px| px.distance(screen));
+        // The red pin translates with the grab offset. Its projected center
+        // can be several pixels away from the cursor, especially in perspective.
+        let center = match grab_offset {
+            Some(offset) => frame.screen(rect, world + offset),
+            None => Some(screen),
+        };
+        let close = |p: Vec3| Some(frame.screen(rect, p)?.distance(center?));
         let snapped = if free {
             None
         } else {

@@ -3130,11 +3130,6 @@ impl Workbench {
         }
         .map(str::to_owned);
         let mut chosen = None;
-        if self.materials.is_empty() {
-            ui.label(RichText::new(self.t("No document materials", "文档没有材质")).color(MUTED));
-            self.menu_item(ui, Action::MaterialLibrary);
-            return;
-        }
         let gap = if short_outliner(ui) {
             2.0
         } else if compact_outliner(ui) {
@@ -3142,8 +3137,11 @@ impl Workbench {
         } else {
             10.0
         };
-        ui.add_space(gap);
-        if self.is_native() {
+        let show_palette = !self.materials.is_empty() || self.tool == Tool::Paint;
+        if show_palette {
+            ui.add_space(gap);
+        }
+        if self.is_native() && show_palette {
             ui.horizontal_wrapped(|ui| {
                 let edges = self.t("Edges only", "仅边线");
                 if ui
@@ -3163,10 +3161,29 @@ impl Workbench {
                     self.paint_default = true;
                     self.paint_material = None;
                 }
+                let sample = ui.selectable_label(
+                    self.paint_sample_armed,
+                    self.t("Eyedropper", "吸管"),
+                ).on_hover_text(self.t(
+                    "Sample once (Alt). Hold Alt to take several samples.",
+                    "单次取样（Alt）。按住 Alt 可连续取样。",
+                ));
+                #[cfg(feature = "qa-benchmark")]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-paint-sample"), sample.rect.center()));
+                if sample.clicked() {
+                    let arm = !self.paint_sample_armed;
+                    self.set_tool(Tool::Paint);
+                    self.paint_sample_armed = arm;
+                }
                 if ui.checkbox(&mut self.paint_edges, edges).changed() {
                     self.set_tool(Tool::Paint);
                 }
             });
+        }
+        if self.materials.is_empty() {
+            ui.label(RichText::new(self.t("No document materials", "文档没有材质")).color(MUTED));
+            self.menu_item(ui, Action::MaterialLibrary);
+            return;
         }
         let cell_width = (ui.available_width() / 4.0).max(60.0);
         egui::ScrollArea::horizontal()

@@ -6,6 +6,26 @@
 
 下表中的路径相对 `rust/formo_workbench/src`。输入指无窗口 egui 事件。离屏指独立 GPU 像素验证。窗口回放在 Windows 原生窗口注入 egui 事件。普通窗口键鼠、窗口回放、离屏和无窗口结果分别记录。均为本地开发版。
 
+## M296 · 纹理定位和后台回放
+
+试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M296-20261226-121857/formo_workbench.exe`，打开同目录 texture-pins.fm。右键左面，选“纹理 → 纹理定位…”。拖绿钉，按住 Ctrl 松开鼠标。右键重置、撤销，再完成。检查相邻面、撤销一步及重开。
+
+- D16h。按 400d6bda^ 的 tools/texture_position.py 核对。先复现红钉偏心抓取错过角点、Ctrl 在抬键与重绘之间变化导致 21.2° 变为 15°、提钉 Esc 清掉上次拖动、失焦后迟到的释放和缺少定位中右键菜单。侧栏和菜单共用变换、预览和原有提交入口，不改内核和 FM 格式。
+- Windows 的 desktop_replay 可设 `FORMO_QA_BACKGROUND=1`。请求不激活、置底、鼠标穿透。注入模拟焦点前检查系统焦点，收到焦点即判失败。qa-20261226-121313 的 pane-fit.png 验证分屏和中点，121654 的 texture-pins.png 验证预览与菜单。均为应用截图。DX12 · NVIDIA RTX PRO 6000 Blackwell Workstation Edition。未验证最小化、锁屏、系统鼠标和真实焦点切换。
+- 增量 E2E。121654 单跑 texture-pins 61 步，121718 通过 9 套（pane-fit, pointer-return, focus-return, paint-sample, tree-paint, texture-pins, weld-paste, save-history, room）。均通过后台焦点检查。排除 replay.fm，按 M294 规则归一 ID 和 proof，对照 121654、120523、120511、114537，11 份 FM 一致。两次 FM 正面映射反算 21.199998°，背面和邻面无新增映射。
+- 无窗口工作台 1223 通过，52 默认忽略。material_images 21 项和 connected_room 示例通过。CLI 只读查询 34 份 FM 后哈希不变。独立版、回放和 WebAssembly 库编译通过，保留既有 set_scene 未使用警告。
+- 本地 `checkpoint/formo-M296-20261226-121857`。接续前核对期间变更。D16g 先查独立参考图片的原生存储、放置与遮挡，继续跟踪 D13、D11aa 和普通窗口待验项。日常增量，大类结束再全量。
+
+## M295 · B 的单次吸管与按住取样
+
+试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M295-20261226-115453/formo_workbench.exe`，打开同目录 paint-source.fm。按 B，轻按 Alt 后单击左面，再单击右面。结构面板的材质栏也有吸管按钮。
+
+- D16f。按 400d6bda^ 的 views/viewport/interaction.py、views/main_window.py 与 tools/paint.py 核对。两个输入测试先复现轻按 Alt 和按住左键先松 Alt 仍保持旧笔刷。沿用 ModifierTap，按下时记录取样意图，成功取样后复位，空点不消耗单次取样。Esc 先退吸管，Alt 再次轻按取消。补测发现鼠标松开时光标还会多显示一帧吸管，现与取样同步清除。点选图片材质的映射、正反面与边线涂装沿用原命令。
+- 普通 Windows 窗口 os-input-20261226-120422。选择 Sand，轻按 Alt，从 Brick 面取样，文档仍为已保存且撤销不可用。单击右面变成砖红色，撤销恢复已保存。点吸管按钮，Esc 退回 B，重做可用。重做并保存。FM 保留左面双面 Brick，右面仅正面 Brick，组 ID 一致，写入变更记录。仅边线、提前松 Alt 和失焦未在普通窗口单测。
+- 无窗口工作台 1218 项通过，52 默认忽略。connected_room 示例测试通过，CLI 查询 33 份样本后哈希不变。独立版、回放和 WebAssembly 库编译通过，后者有既有 set_scene 未使用警告。普通窗口和回放均为 DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。
+- 增量 E2E。qa-20261226-120511 单跑 paint-sample 39 步，120523 通过 11 套，含按钮、单次取样、提前松 Alt、历史与重开，结构涂装、画线推断与锁定、移动轴、失焦和鼠标返回、分屏、地形建面、保存与连续房间。排除通用 replay.fm，按 M294 的归一规则对照 120511 和 114537，15 份 FM 一致。
+- 本地 `checkpoint/formo-M295-20261226-115453`。先比对工作区和期间变更。接续 D16b 纹理图钉拖动、旋转吸附、取消与右键。单列 D16g 的独立参考图片、D13 旧字组、D11aa 出图比例及此前待验项。只增量回放受影响路径，大类完成再全量。
+
 ## M292–294 · 建面后修订格距和外缘
 
 试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M294-20261226-114436/formo_workbench.exe`。同目录 terrain-source.fm 可全选后在地形菜单分别建面。terrain-rim.fm、terrain-cells.fm 和 terrain-mixed.fm 是窗口回放保存的结果。
@@ -16,7 +36,7 @@
 - 普通 Windows 窗口。os-input-20261226-114056 在独立副本用 F3、Ctrl+A 和地形菜单创建测点地形，输入 1m 保存，再输入 0，撤销后从等高线建面，输入 .25、Esc、保存。上一版与当前版分别为 2 面、104 面，统一随机 ID 后与 113636 回放的两个 scene 一致。114440 在 M294 验证自动、不限及一步撤销恢复已保存状态，文件哈希未变。普通窗口未单测混合选区。均为 DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，114440 第二次启动尝试恢复。
 - 增量 E2E。qa-20261226-113636 通过最初 72 步，113731 通过 14 套，涉及两种建面、等高线操作、笔刷、地理路径、辅助点、绘制和变换数值、焊接粘贴、保存历史、连续房间。对照 113636、M291、M290 和 M273，跳过通用 replay.fm，统一随机 ID 后 18 份 FM 一致。114350 的 terrain-build 扩至 114 步并通过，含实际拾取一条边和 Ctrl 加选辅助点、状态栏零值、重做和重开。均为同一 DX12 独显。
 - 无窗口。工作台 1214 项通过、52 默认忽略。内核库及 terrain_tools、site_survey、redraw、members 共 104 项通过，formo_api 6 项通过。WebAssembly 库检查通过，保留 set_scene 未使用警告。CLI 对独立目录 32 份 FM 只读查询成功，文件哈希不变。
-- M294 的完整内核测试 789 项通过，7 默认忽略。全量窗口回放 qa-20261226-114537 已启动，检查点创建时未结束。
+- M294 的完整内核测试 789 项通过，7 默认忽略。地形与测量大类全量窗口回放 qa-20261226-114537 已通过，DX12 NVIDIA 独显，202 个具名场景及默认工作流。客户端退出后核对全部 283 份 FM，含 replay.fm。对照 M273 全量及新增场景各自的通过样本，按组层级映射随机 ID，尺寸 proof 归一并保留重复关系，场景、视图与引用路径一致。先前中途读取的 layer-hatch 等未完成版本不计。
 - 本地检查点 `checkpoint/formo-M294-20261226-114436`。下一项核对 D16 的 B 工具、点按 Alt、持续取样和视口光标。先检查分支、工作区和期间变更，按受影响场景选测，大类完成做全量。保留 D13 旧字组、D11aa 出图比例等未决项。
 
 ## M289–291 · 连续设高、平台拾取和单边投影
@@ -361,6 +381,9 @@
 |D16c|B → 默认材质或仅边线，Alt 取样后点选|tools/paint.py 的 _edge_under、_on_edge_click 和 current_is_default|已修取到默认材质后无法清除涂装。新材质栏用“仅边线”代替旧版按材质显示边的拾取开关。viewport.rs 复用可见边拾取，角点歧义时不写入。brush_edges_only、brush_default_sample 和 brush_default_keeps 验证跨网格预选、还原一侧、封闭组件实例隔离和历史重开|
 |D16d|Alt 取样定位后的图片，在共面邻面上延续图案|tools/paint.py 的 _texture_commands 和 _same_plane|已接入。brush_sample 验证共面相邻面、背面和跨对象选区。formo_core 的 sampling_uses_world_planes 验证镜像和垂直墙面。共面保留世界映射，异面重新投影宽高与角度。material_images 验证拒绝越界、重复面、后续面失效和外部写入。自由图钉和黄钉透视不属于旧版仿射工具。沿柔化边连续贴图见 D16e|
 |D16e|B 加 Alt 取图片，点击柔化转角，或先预选部分面|tools/paint.py 的 _surface_commands 和 core/texture.py 的 continuous_maps。此前每个面分别投影|modeling_tools.rs、document/display.rs 和 textures.rs 沿可见柔化边传递图案。brush_wraps、wrapped_texture 和 continuous_room 测斜切图案、默认图块、预选、正反面隔离、硬边、洞边往返、多面共边拒绝及重开。限可编辑普通网格，闭环有收口缝，保留解析曲线保护|
+|D16f|B 轻按 Alt 或点吸管，取样后涂相邻面。仅边线、Esc、失焦和提前松 Alt|400d6bda^ 的 views/viewport/interaction.py 中 _alt_tapped、views/main_window.py 的 _on_toggle_eyedropper 和 tools/paint.py 的 sample_armed|M295。app.rs、tool_cursor.rs、inspector.rs 和 modeling_tools.rs 共用取样状态。无窗口 brush_tapped、brush_alt_pressed、brush_sampler 和 brush_eyedropper 验证光标、成功后复位、失焦、误点、二次涂刷和历史。|
+|D16h|偏心拖红钉、按 Ctrl 松开绿钉、提钉 Esc、切走窗口、定位中右键|tools/texture_position.py 的 _held_drag_point、on_cancel 和 context_menu|M296。viewport.rs、viewport_texture_position.rs、view_grid.rs、actions.rs、texture_position.rs。native_texture 输入测试验证同帧松键、吸附、取消、翻转、旋转与单次提交，texture-pins 后台回放验证菜单、历史和重开。普通鼠标待验。|
+|D16g|用吸管从单独放置的参考图片吸取贴图|tools/paint.py 的 _sample_image 比较图像和面遮挡，沿图片平面取纹理、实际尺寸和透明度|未迁移。actions.rs 的原生列表未开放 ImportImage，reference_image.rs 仍依赖服务上传与 place_image。需要先解决原生放置、文件保真、遮挡和坐标映射。面材质取样和水印不覆盖该场景。|
 |U3|B 涂装与 Alt 取色|新 UI 现有材质栏|brush_and_eyedropper 通过，正反面分别涂色，重开后两侧和相邻面独立。brush_uses_all 验证跨网格选面整批撤销|
 |V1|拖动阈值、指针丢失、切换视口|views/viewport/interaction.py|viewport.rs 的 transform_drag、viewport_uses_owned_gestures 和 view_grid.rs 的 split_snapshots、layout_preserves 覆盖。已禁止非活动窗格悬停递交局部拾取或拖动。普通窗口最小化恢复和跨窗格拖动见 V1b，按住鼠标切窗待验|
 |V1a|预选面，M 按住拖动，窗口失焦和恢复后立即松手。另试按下时失焦，恢复后稍晚才松手|V1 取消手势的约定。一次输入可能包含失焦、恢复和松手，最后的焦点值不能判断手势是否连续|M212。旧路径会误提交一次移动，按下和失焦同帧时还可能误选面。view_grid.rs 发现失焦事件就中断这帧的窗格输入，viewport.rs 忽略旧松手。interrupted_drag、interrupted_press 先失败后通过，覆盖再次拖动、撤销、Shift 调焦和下一次单击。系统实际切窗仍待手测。|

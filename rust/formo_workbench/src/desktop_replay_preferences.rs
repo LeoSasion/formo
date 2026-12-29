@@ -7735,6 +7735,225 @@ impl Replay {
         Ok(())
     }
 
+    fn stored_view_scene(&self) -> Result<serde_json::Value, String> {
+        let bytes = self.app.native.as_ref().unwrap().save(
+            self.app.session.as_deref().unwrap(),
+            self.app.modeling.revision().unwrap(),
+            Some(&self.app.capture_native_view()),
+        )?;
+        let mut fm: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        Ok(fm["scene"].take())
+    }
+
+    pub(super) fn texture_pins_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "texture-pins.fm";
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing texture snapshot");
+        let preview = || self.app.texture_position.preview().ok_or("missing texture preview");
+        let initial = || ctx.data(|d| d.get_temp::<[glam::Vec3; 4]>(saved.with("pins")))
+            .ok_or("missing initial pins");
+        let right_click = |raw: &mut RawInput, world| -> Result<(), String> {
+            let pos = self.app.viewport.replay_position(world).ok_or("texture menu offscreen")?;
+            raw.events.push(Event::PointerMoved(pos));
+            raw.events.extend([true, false].map(|pressed| Event::PointerButton {
+                pos, pressed, button: PointerButton::Secondary, modifiers: Modifiers::NONE,
+            }));
+            Ok(())
+        };
+        match n {
+            0 => self.child_values_cycle(ctx, raw, 0, file)?,
+            1 => self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"build_mesh","mesh":{"points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0]],
+                 "faces":[[[0,1,4,3]],[[1,2,5,4]]]}}
+            ]}))?,
+            2 => {
+                self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3..=5 => self.pointer(raw, [0.5, 0.5, 0.], [None, Some(true), Some(false)][usize::from(n - 3)])?,
+            6 => self.app.test_material_image(ctx, "Stripe", [0.4, 0.4]),
+            7 => {
+                let model = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("before"), model));
+            }
+            8 => right_click(raw, [0.55, 0.55, 0.])?,
+            11..=13 => click(ctx, raw, n - 11, "qa-uv-submenu")?,
+            16..=18 => click(ctx, raw, n - 16, "qa-uv-open")?,
+            20 => {
+                let p = preview()?;
+                check(p.face == Some(0) && !p.back, "position only the picked front")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("pins"), p.pins));
+            }
+            21 | 22 => self.pointer(raw, initial()?[1].to_array(), (n == 22).then_some(true))?,
+            23..=25 => {
+                let [red, green, ..] = initial()?;
+                let target = red + glam::Quat::from_rotation_z(21.2_f32.to_radians()) * (green - red);
+                self.pointer(raw, target.to_array(), (n == 25).then_some(false))?;
+                if n < 25 {
+                    raw.modifiers = ctrl;
+                } else if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    // Release Ctrl between the mouse-up event and the next repaint.
+                    *modifiers = ctrl;
+                }
+            }
+            26 | 42 => {
+                let [red, green, ..] = initial()?;
+                let [a, b, ..] = preview()?.pins;
+                let (start, arm) = (green - red, b - a);
+                let angle = start.cross(arm).z.atan2(start.dot(arm)).to_degrees();
+                check((angle - 21.2).abs() < 0.01 && a.distance(red) < 1e-5
+                    && self.stored_view_scene()? == recall("before")?, "free turn remains a draft")?;
+            }
+            27..=29 => self.pointer(raw, initial()?[0].to_array(), [None, Some(true), Some(false)][usize::from(n - 27)])?,
+            30 => {
+                check(preview()?.lifted == Some(0), "lift red pin")?;
+                key(raw, Key::Escape, Modifiers::NONE);
+            }
+            31 | 37 | 43 => {
+                check(preview()?.lifted.is_none(), "drop lifted pin")?;
+                right_click(raw, [0.31, 0.42, 0.])?;
+            }
+            33 => {
+                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    let file = std::path::PathBuf::from(dir).join("texture-pins.png");
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+                }
+            }
+            34..=36 => click(ctx, raw, n - 34, "qa-uv-reset")?,
+            38 => check(preview()?.pins == initial()?, "reset the draft")?,
+            39..=41 => click(ctx, raw, n - 39, "qa-uv-undo")?,
+            46..=48 => click(ctx, raw, n - 46, "qa-uv-done")?,
+            50 => {
+                let model = self.stored_view_scene()?;
+                let before = recall("before")?;
+                let faces = &model["protos"][0]["faces"];
+                check(!self.app.texture_position.open()
+                    && faces[0]["front_uv"].as_array().is_some_and(|v| v.len() == 8)
+                    && faces[0].get("back_uv").is_none()
+                    && faces[1] == before["protos"][0]["faces"][1], "commit just the placed front")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("after"), model));
+                key(raw, Key::Z, ctrl);
+            }
+            51 => {
+                check(self.stored_view_scene()? == recall("before")?, "undo placement once")?;
+                key(raw, Key::Y, ctrl);
+            }
+            52 => {
+                check(self.stored_view_scene()? == recall("after")?, "redo placement")?;
+                key(raw, Key::S, ctrl);
+            }
+            55 | 60 => {
+                check(!self.app.dirty, "saved texture placement")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            58 => self.child_values_cycle(ctx, raw, 46, file)?,
+            59 => check(self.stored_view_scene()? == recall("after")?, "reopen placed texture")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn paint_sample_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "paint-sample.fm";
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing paint sample snapshot");
+        let brush = |name| self.app.paint_material.as_deref() == Some(name)
+            && !self.app.paint_sample_armed;
+        match n {
+            0 => self.child_values_cycle(ctx, raw, 0, file)?,
+            1 => self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"define_material","name":"Brick","rgb":[86,74,64]},
+                {"op":"build_mesh","mesh":{"points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0]],
+                 "faces":[[[0,1,4,3]],[[1,2,5,4]]]},
+                 "attributes":{"faces":[{"face":0,"material":"Brick","double_sided":true}]}}
+            ]}))?,
+            2 => {
+                self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 => key(raw, Key::B, Modifiers::NONE),
+            4 => {
+                let model = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("before"), model));
+            }
+            5..=7 => click(ctx, raw, n - 5, "qa-paint-sample")?,
+            8 => check(self.app.paint_sample_armed, "arm eyedropper from the palette")?,
+            9..=11 | 22..=24 => {
+                self.pointer(raw, [0.5, 0.5, 0.], button(n - if n < 12 { 9 } else { 22 }))?;
+            }
+            12 => {
+                check(brush("Brick") && self.stored_view_scene()? == recall("before")?,
+                    "palette samples once without editing")?;
+                raw.modifiers = Modifiers::ALT;
+            }
+            14 => {
+                check(self.app.paint_sample_armed, "tap Alt to arm")?;
+                key(raw, Key::Escape, Modifiers::NONE);
+            }
+            15 => check(brush("Brick"), "escape exits the sampler first")?,
+            16..=18 => {
+                self.pointer(raw, [1.5, 0.5, 0.], button(n - 16))?;
+                if n < 18 {
+                    raw.modifiers = Modifiers::ALT;
+                    if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                        *modifiers = Modifiers::ALT;
+                    }
+                }
+            }
+            19 => check(self.app.paint_default && !self.app.paint_sample_armed
+                && self.stored_view_scene()? == recall("before")?,
+                "early Alt release samples the default without painting")?,
+            20 => raw.modifiers = Modifiers::ALT,
+            25..=27 => {
+                check(brush("Brick"), "sample once before brushing")?;
+                self.pointer(raw, [1.5, 0.5, 0.], button(n - 25))?;
+            }
+            28 => {
+                let model = self.stored_view_scene()?;
+                let faces = &model["protos"][0]["faces"];
+                check(faces[0] == recall("before")?["protos"][0]["faces"][0]
+                    && faces[1]["mat"] == "Brick", "paint only the second front")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("after"), model));
+                key(raw, Key::Z, ctrl);
+            }
+            29 => {
+                check(self.stored_view_scene()? == recall("before")?, "undo one brush stroke")?;
+                key(raw, Key::Y, ctrl);
+            }
+            30 => {
+                check(self.stored_view_scene()? == recall("after")?, "redo one brush stroke")?;
+                key(raw, Key::S, ctrl);
+            }
+            33 | 38 => {
+                check(!self.app.dirty, "saved paint sample")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            36 => self.child_values_cycle(ctx, raw, 46, file)?,
+            37 => check(self.stored_view_scene()? == recall("after")?
+                && !self.app.paint_sample_armed, "reopen painted surface without an armed sampler")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(super) fn terrain_build_cycle(
         &mut self,
         ctx: &Context,
@@ -7760,16 +7979,7 @@ impl Replay {
         let file = if mixed { "terrain-mixed.fm" } else if contours { "terrain-cells.fm" } else { "terrain-rim.fm" };
         let path = self.path.with_file_name(file);
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
-        let scene = || -> Result<serde_json::Value, String> {
-            let bytes = self.app.native.as_ref().unwrap().save(
-                self.app.session.as_deref().unwrap(),
-                self.app.modeling.revision().unwrap(),
-                Some(&self.app.capture_native_view()),
-            )?;
-            let mut fm: serde_json::Value =
-                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            Ok(fm["scene"].take())
-        };
+        let scene = || self.stored_view_scene();
         let saved = egui::Id::new(file);
         let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
             .ok_or("missing terrain build snapshot");

@@ -405,6 +405,8 @@ pub struct Workbench {
     paint_sample: Option<(String, formo_core::model::textures::Sample)>,
     paint_default: bool,
     paint_edges: bool,
+    paint_sample_armed: bool,
+    paint_sample_press: bool,
     tape_mode: TapeMode,
     tape_hover_requested: bool,
     control_tap: tool_cursor::ModifierTap,
@@ -699,6 +701,8 @@ impl Workbench {
             paint_sample: None,
             paint_default: false,
             paint_edges: false,
+            paint_sample_armed: false,
+            paint_sample_press: false,
             tape_mode: TapeMode::default(),
             tape_hover_requested: false,
             control_tap: Default::default(),
@@ -2334,6 +2338,8 @@ impl Workbench {
             self.selected_guides.clear();
         }
         self.tool = tool;
+        self.paint_sample_armed = false;
+        self.paint_sample_press = false;
         self.plane = Default::default();
         self.bevel.reset_targets();
         if tool == Tool::Bevel {
@@ -3618,6 +3624,7 @@ impl Workbench {
                 && !self.busy && !egui::Popup::is_any_open(ctx),
         );
         if !uninterrupted {
+            self.paint_sample_press = false;
             self.control_tap.consume_hold(ctx.input(|i| i.modifiers.ctrl));
             return;
         }
@@ -3690,7 +3697,28 @@ impl Workbench {
         if !popup_open && self.tracing_path() && self.trace_keyboard(ctx) {
             return;
         }
-        if !popup_open && (drawing_line || starting_line || moving) {
+        if !popup_open && self.is_native() && self.tool == Tool::Paint {
+            ctx.input(|i| {
+                // A sample starts on mouse down. Releasing Alt before the
+                // button must never turn that click into a paint operation.
+                if let Some(alt) = i.events.iter().rev().find_map(|event| match event {
+                    egui::Event::PointerButton {
+                        button: egui::PointerButton::Primary, pressed: true, modifiers, ..
+                    } => Some(modifiers.alt),
+                    _ => None,
+                }) {
+                    self.paint_sample_press = alt;
+                } else if !i.pointer.primary_down() && !i.pointer.primary_released() {
+                    self.paint_sample_press = false;
+                }
+                if alt_tap.single_release(alt_press, i.modifiers, &i.events, true)
+                    && !i.pointer.any_down() && !i.pointer.any_released()
+                {
+                    self.paint_sample_armed = !self.paint_sample_armed;
+                }
+            });
+            self.alt_tap = alt_tap;
+        } else if !popup_open && (drawing_line || starting_line || moving) {
             if (drawing_line || moving)
                 && ctx.input(|i| alt_tap.single_release(alt_press, i.modifiers, &i.events, true))
             {
@@ -3918,6 +3946,12 @@ impl Workbench {
                     if self.viewport.axis_lock.take().is_none() {
                         self.set_tool(Tool::Select);
                     }
+                    return None;
+                }
+                if self.tool == Tool::Paint && (self.paint_sample_armed || self.paint_sample_press) {
+                    self.paint_sample_armed = false;
+                    self.paint_sample_press = false;
+                    self.viewport.cancel_model_press();
                     return None;
                 }
                 // Cancel an armed copy, keep-base or cut before clearing the selection.

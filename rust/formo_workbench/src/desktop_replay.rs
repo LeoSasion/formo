@@ -172,6 +172,8 @@ impl Suites {
                     | "site-trace"
                     | "terrain-contour"
                     | "terrain-build"
+                    | "paint-sample"
+                    | "texture-pins"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -277,6 +279,7 @@ impl Suites {
 
 struct Replay {
     suites: Suites,
+    background: bool,
     app: Workbench,
     path: PathBuf,
     done: mpsc::Sender<Result<(), String>>,
@@ -3754,7 +3757,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 12177 {
+        while n == 0 && self.clipboard_phase < 12277 {
             let (name, end) = match self.clipboard_phase {
                 0..=1129 => ("clipboard", 1130),
                 1130..=1162 => ("scenes", 1163),
@@ -3953,7 +3956,9 @@ impl Replay {
                 11810..=11896 => ("terrain-brush", 11897),
                 11897..=11958 => ("site-trace", 11959),
                 11959..=12062 => ("terrain-contour", 12063),
-                _ => ("terrain-build", 12177),
+                12063..=12176 => ("terrain-build", 12177),
+                12177..=12215 => ("paint-sample", 12216),
+                _ => ("texture-pins", 12277),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4089,6 +4094,8 @@ impl Replay {
                     let steps = if name == "brick-honeycomb" { 71 } else { 79 };
                     self.brick_detail_cycle(ctx, raw, name, self.clipboard_phase - (end - steps))?
                 }
+                "texture-pins" => self.texture_pins_cycle(ctx, raw, self.clipboard_phase - 12216)?,
+                "paint-sample" => self.paint_sample_cycle(ctx, raw, self.clipboard_phase - 12177)?,
                 "terrain-build" => self.terrain_build_cycle(ctx, raw, self.clipboard_phase - 12063)?,
                 "terrain-contour" => self.terrain_contour_cycle(ctx, raw, self.clipboard_phase - 11959)?,
                 "site-trace" => self.site_trace_cycle(ctx, raw, self.clipboard_phase - 11897)?,
@@ -4427,6 +4434,8 @@ impl Replay {
                     | "site-trace"
                     | "terrain-contour"
                     | "terrain-build"
+                    | "paint-sample"
+                    | "texture-pins"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -5240,6 +5249,13 @@ impl App for Replay {
         if self.app.closing {
             return;
         }
+        // Check the window's real input before the replay supplies its own
+        // synthetic focus. Never claim background coverage after activation.
+        if self.background && (raw.focused || raw.events.iter().any(|e| matches!(e, Event::WindowFocused(true)))) {
+            let _ = self.done.send(Err("Background replay received OS focus".into()));
+            self.app.finish_close(ctx);
+            return;
+        }
         raw.events
             .retain(|event| matches!(event, Event::Screenshot { .. }));
         raw.dropped_files.clear();
@@ -5288,10 +5304,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let path = cwd.join("replay.fm");
     std::fs::File::create_new(&path)?.write_all(&Document::default().export_fm())?;
+    let background = cfg!(windows) && std::env::var("FORMO_QA_BACKGROUND").as_deref() == Ok("1");
+    let viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1500., 880.])
+        .with_decorations(!cfg!(windows));
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1500., 880.])
-            .with_decorations(!cfg!(windows)),
+        viewport: if background {
+            viewport.with_active(false)
+                .with_window_level(egui::WindowLevel::AlwaysOnBottom)
+                .with_mouse_passthrough(true)
+        } else {
+            viewport
+        },
         depth_buffer: 24,
         ..Default::default()
     };
@@ -5330,6 +5354,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             Ok(Box::new(Replay {
                 suites,
+                background,
                 app,
                 path,
                 done: tx,
@@ -5364,6 +5389,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }),
     )?;
     rx.try_recv().map_err(Error::other)?.map_err(Error::other)?;
+    if background {
+        println!("PASS background replay without OS focus");
+    }
     if !selected.is_empty() {
         println!("PASS selected desktop suites {selected}");
         return Ok(());

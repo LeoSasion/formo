@@ -2020,6 +2020,10 @@ impl Workbench {
         };
         let item = chrome::menu_row(ui, title, &shortcut, checked, enabled);
         #[cfg(any(test,feature="qa-benchmark"))]
+        if action == TexturePosition && enabled {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-uv-open"), item.rect.center()));
+        }
+        #[cfg(any(test,feature="qa-benchmark"))]
         if action == SplitComponent && enabled {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-split-command"),item.rect.center()));
         }
@@ -2101,8 +2105,13 @@ impl Workbench {
         if self.walkthrough.open() {
             return;
         }
-        if self.precise_scale.is_some() || self.solid_tools.is_open() || self.texture_position.open()
-            || self.join_segments.open
+        if self.texture_position.open() {
+            if self.dialog.is_none() && self.confirm.is_none() && !self.document_modal() {
+                self.texture_position_menu(response);
+            }
+            return;
+        }
+        if self.precise_scale.is_some() || self.solid_tools.is_open() || self.join_segments.open
         {
             return;
         }
@@ -2282,9 +2291,11 @@ impl Workbench {
                     });
                 }
                 if self.texture_target_at_context() {
-                    ui.menu_button(self.t("Texture", "纹理"), |ui| {
+                    let _texture = ui.menu_button(self.t("Texture", "纹理"), |ui| {
                         self.menu_item(ui, TexturePosition);
                     });
+                    #[cfg(feature = "qa-benchmark")]
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-uv-submenu"), _texture.response.rect.center()));
                 }
                 if self.can_flip_selection() {
                     ui.menu_button(self.t("Flip Along", "沿轴翻转"), |ui| {
