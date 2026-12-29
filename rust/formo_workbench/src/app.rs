@@ -36,6 +36,9 @@ pub(crate) mod annotations;
 mod north;
 #[path = "reference_image.rs"]
 mod reference_image;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "scale_figure.rs"]
+pub(crate) mod scale_figure;
 #[path = "appearance.rs"]
 pub(crate) mod appearance;
 #[path = "bevel.rs"]

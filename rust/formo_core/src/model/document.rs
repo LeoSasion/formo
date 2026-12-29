@@ -153,6 +153,23 @@ impl Document {
         Ok(doc)
     }
 
+    /// Build an unpublished template with the ordinary placement and FM checks.
+    /// As with units, there is no pre-template history or synthetic revision.
+    pub fn with_scale_figure(
+        units: Option<formo_api::DocumentUnits>,
+        name: String,
+        image: formo_api::TextureImage,
+        origin: [f64; 3],
+    ) -> Result<Self> {
+        let mut doc = units.map(Self::with_units).transpose()?.unwrap_or_default();
+        let control = super::RequestControl::default();
+        let mut batch = super::batch::Batch::new(&doc, formo_api::Unit::M, false, &control);
+        batch.step(formo_api::Step::PlaceFaceMeImage { name, image, origin }, None)?;
+        let (patch, _) = batch.finish();
+        doc.stage(patch, true)?;
+        Ok(doc)
+    }
+
     pub const DEFAULT_UNDO_LIMIT: u16 = 200;
 
     /// Session preference, never serialized. Zero retains all steps. Keep
@@ -1026,9 +1043,16 @@ impl Document {
             }
             if !patch.texture_changes.is_empty() {
                 let names: std::collections::HashSet<_> = patch.texture_changes.iter().map(|c| &c.name).collect();
-                if super::hierarchy::walk(&self.objects).chain(&self.kept)
+                // A new face-me placement introduces both its own material and
+                // its pixels. Existing groups must never lose or replace a tile.
+                let (old, added) = self.objects.split_at(self.objects.len() - count);
+                if super::hierarchy::walk(old).chain(&self.kept)
                     .filter_map(|o| o.mesh.as_ref()?.pictures()).flatten()
                     .any(|p| names.contains(&p.material))
+                    || super::hierarchy::walk(added).filter_map(|o| o.mesh.as_ref()?.pictures()).flatten()
+                        .any(|p| names.contains(&p.material) && !(p.face_me
+                            && patch.materials.iter().any(|m| m.name == p.material)
+                            && self.textures.get(&p.material).is_some_and(|tile| p.valid_figure(tile.metres, tile.pixels))))
                 {
                     return fail("reference_image", "Keep the grouped picture texture intact.");
                 }

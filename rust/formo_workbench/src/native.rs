@@ -24,6 +24,7 @@ struct HostSettings {
     group_display: crate::app::GroupPreferences,
     undo_steps: Option<u16>,
     new_document_units: Option<formo_api::DocumentUnits>,
+    figure: crate::app::scale_figure::Defaults,
 }
 
 impl Projects {
@@ -40,6 +41,14 @@ impl Projects {
             .unwrap_or_else(|e| e.into_inner())
             .new_document_units
             .clone()
+    }
+
+    pub(crate) fn set_figure(&self, value: crate::app::scale_figure::Defaults) {
+        self.settings.lock().unwrap_or_else(|e| e.into_inner()).figure = value;
+    }
+
+    pub(crate) fn figure(&self) -> crate::app::scale_figure::Defaults {
+        self.settings.lock().unwrap_or_else(|e| e.into_inner()).figure.clone()
     }
 
     pub(crate) fn set_group_display(&self, prefs: crate::app::GroupPreferences) {
@@ -862,9 +871,12 @@ impl Projects {
     pub(crate) fn run(&self, job: Job) -> Result<Snapshot, String> {
         let (name, mut document, source) = match job {
             Job::New => {
-                let document = match self.new_document_units() {
-                    Some(settings) => Document::with_units(settings).map_err(failure)?,
-                    None => Document::default(),
+                let figure = self.figure();
+                let units = self.new_document_units();
+                let document = if figure.enabled {
+                    figure.new_document(units)?
+                } else {
+                    units.map(Document::with_units).transpose().map_err(failure)?.unwrap_or_default()
                 };
                 (String::from("未命名.fm"), document, None)
             }
@@ -2347,7 +2359,8 @@ impl Project {
                 locked: obj.locked,
                 component: item.component,
                 painted: obj.material.is_some(),
-                billboard: false,
+                billboard: item.definition.is_some_and(|i| drawing.definitions[i].pictures
+                    .is_some_and(|rows| rows.iter().any(|row| row.face_me))),
                 solid_text: text_settings.is_some(),
                 text_settings,
                 layer: layer.into(),

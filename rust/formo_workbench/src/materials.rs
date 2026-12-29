@@ -69,12 +69,19 @@ pub(super) const MAX_TILE_BYTES: u32 = 16 * 1024 * 1024;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn load_tile(bytes: &[u8]) -> Result<std::sync::Arc<Tile>, String> {
+    load_image_tile(bytes, false)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn load_image_tile(bytes: &[u8], face_me: bool) -> Result<std::sync::Arc<Tile>, String> {
     if bytes.len() > MAX_TILE_BYTES as usize {
-        return Err("Use a PNG or JPEG up to 16 MiB.".into());
+        return Err("Choose an image up to 16 MiB.".into());
     }
     let format = image::guess_format(bytes).map_err(|e| e.to_string())?;
-    if !matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg) {
-        return Err("Choose PNG or JPEG.".into());
+    if !matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg)
+        && !(face_me && format == image::ImageFormat::WebP)
+    {
+        return Err(if face_me { "Choose PNG, JPEG or WebP." } else { "Choose PNG or JPEG." }.into());
     }
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
     let mut limits = image::Limits::default();
@@ -1165,7 +1172,7 @@ pub(super) fn paint_side(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn tile_handle(ctx: &Context, tile: &Tile) -> TextureHandle {
+pub(super) fn tile_handle(ctx: &Context, tile: &Tile) -> TextureHandle {
     ctx.load_texture(
         format!("material-{}", tile.id),
         egui::ColorImage::from_rgba_unmultiplied(tile.pixels.map(|v| v as usize), &tile.rgba),
@@ -1283,6 +1290,21 @@ mod tests {
             tx.send(result.is_err()).unwrap();
         });
         assert!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+    }
+
+    #[test]
+    fn native_image_webp_is_limited_to_face_me_and_keeps_alpha() {
+        use image::ImageEncoder;
+        let mut bytes = Vec::new();
+        let pixels = [180, 10, 40, 128, 0, 0, 0, 255];
+        image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
+            .write_image(&pixels, 2, 1, image::ExtendedColorType::Rgba8).unwrap();
+        assert!(load_tile(&bytes).is_err());
+        assert!(load_image_tile(&bytes[..12], true).is_err());
+        let tile = load_image_tile(&bytes, true).unwrap();
+        assert_eq!(tile.pixels, [2, 1]);
+        assert_eq!(&tile.rgba[..], &pixels);
+        assert!(tile.alpha);
     }
 
     #[test]

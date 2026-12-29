@@ -507,6 +507,7 @@ impl Workbench {
             return Some((self.t("Array", "阵列"), "3x · 3/".into()));
         }
         if self.reference_image.sizing() {
+            if self.reference_image.face_me { return Some((self.t("Height", "高度"), self.units.length(1.75))); }
             return Some((self.t("Width", "宽度"), self.units.length(1.0)));
         }
         #[cfg(not(target_arch = "wasm32"))]

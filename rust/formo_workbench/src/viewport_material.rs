@@ -25,6 +25,11 @@ pub(super) struct ReferenceImage {
     // editable owner in the current context, exactly like closed geometry.
     #[serde(skip)]
     pub(super) owner: Option<String>,
+    #[serde(skip)]
+    pub(super) foot: Option<f32>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub(super) cuts: Option<Arc<formo_core::model::display::SectionVolume>>,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub(super) source: Option<formo_core::model::textures::Reference>,
@@ -67,6 +72,9 @@ fn reference_image_fits_view_and_has_upright_uvs_without_editable_faces() {
             #[cfg(not(target_arch = "wasm32"))]
             source: None,
             owner: None,
+            foot: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            cuts: None,
             texture: "asset".into(),
             snap: true,
             corners: [[1., 2., 3.], [5., 2., 3.], [5., 2., 5.], [1., 2., 5.]],

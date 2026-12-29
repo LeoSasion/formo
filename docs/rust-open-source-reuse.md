@@ -28,6 +28,8 @@ M80 复用 formo_core 的 Drawing、Focus 已解析的实例范围、原有边�
 
 ## 贴图图片与投影
 
+朝向相机的图片复用 [Tile 与 Reference](../rust/formo_core/src/model/textures.rs) 的像素、尺寸及刚性放置校验。原有固定平面不能按视口转向。沿用 [Frame 的视线与眼点](../rust/formo_workbench/src/viewport_image_trace.rs)，用 glam 计算竖直四角，显示、选择和框选共用。透明图支点按旧版 views/viewport/billboards.py 的底部 5% 可见带确定，用标准库 OnceLock 在不可变像素上缓存一次。直接读取 RGBA，无需额外的图像分析库或数值依赖。
+
 [柔化边展开](../rust/formo_core/src/model/textures.rs)复用显式边界、邻面法向、sculta_core 向量和原生贴图校验。按切线、面内垂线与法向变换局部梯度，保持公共边两端的映射。已有投影只处理独立平面，不保留转角接缝。无需新增依赖。
 
 [原生定位](../rust/formo_workbench/src/native_texture_position.rs)复用既有图钉交互、glam 向量与 formo_api 的正交放置。局部 UV 梯度在原始面平面内求逆，面环和法向来自原生拾取源。既有仿射映射足以描述移动、旋转、缩放和错切。黄钉的透视变形需要投影分母，暂不写入仿射格式。本轮没有新增依赖。

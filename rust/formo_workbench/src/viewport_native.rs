@@ -1353,6 +1353,7 @@ impl RenderScene {
         if focus.family.is_none() {
             scene.scale_boxes = drawing.closed_boxes(focus.rows.clone(), focus.depth);
         }
+        let mut figure_cuts = None;
         let show_context = focus.frame.is_none() || !prefs.hides(false);
         if show_context {
             for row in drawing.reference_images {
@@ -1368,6 +1369,8 @@ impl RenderScene {
                 scene.reference_images.push(super::material::ReferenceImage {
                     owner: None,
                     source: Some(row.clone()),
+                    foot: None,
+                    cuts: None,
                     texture: tile.id.clone(),
                     corners,
                     snap: true,
@@ -1482,16 +1485,18 @@ impl RenderScene {
                     let Some(tile) = drawing.textures.get(&picture.material) else { continue };
                     let Ok(placed) = picture.placed(place) else { continue };
                     let corners = placed.corners();
-                    if !corners.iter().all(|p| drawing.cuts.contains(*p)) { continue; }
+                    if !picture.face_me && !corners.iter().all(|p| drawing.cuts.contains(*p)) { continue; }
                     if direct && selectable {
                         scene.closed_owners.insert(owner.to_owned());
                     }
                     scene.reference_images.push(super::material::ReferenceImage {
                         owner: selectable.then(|| owner.to_owned()),
                         source: None,
+                        foot: picture.face_me.then(|| tile.foot_fraction()),
+                        cuts: picture.face_me.then(|| figure_cuts.get_or_insert_with(|| std::sync::Arc::new(drawing.cuts.clone())).clone()),
                         texture: tile.id.clone(),
                         corners,
-                        snap: true,
+                        snap: !picture.face_me,
                         opacity: f32::from(placed.opacity) / 100.,
                     });
                 }
@@ -2599,6 +2604,7 @@ mod tests {
         let id = scene.groups[1].clone();
         let geometry = Geometry::new(scene);
         let ray = Ray {
+            eye_position: None,
             origin: Vec3::new(999.997, -1., 0.003),
             direction: Vec3::Y,
             limit: 2.,
@@ -3663,6 +3669,7 @@ mod tests {
         let vertices = [Vec3::ZERO, Vec3::X, Vec3::Y];
         let pick = |x, limit| {
             Ray {
+                eye_position: None,
                 origin: Vec3::new(x, 0.5, 1.),
                 direction: Vec3::NEG_Z,
                 limit,

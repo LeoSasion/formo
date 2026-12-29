@@ -20,6 +20,8 @@ pub struct Tile {
     pub id: String,
     #[serde(skip)]
     pub alpha: bool,
+    #[serde(skip)]
+    foot: std::sync::OnceLock<f32>,
 }
 
 fn encode<S: Serializer>(v: &[u8], s: S) -> std::result::Result<S::Ok, S::Error> {
@@ -69,6 +71,30 @@ impl Tile {
             rgba: bytes.into(),
             id: uuid::Uuid::new_v4().simple().to_string(),
             alpha,
+            foot: Default::default(),
+        })
+    }
+
+    /// Horizontal pivot of an upright cutout, sampled once per immutable tile.
+    pub fn foot_fraction(&self) -> f32 {
+        *self.foot.get_or_init(|| {
+            if !self.alpha { return 0.5; }
+            let stride = self.pixels[0] as usize * 4;
+            let rows = self.rgba.chunks_exact(stride);
+            let opaque = |row: &[u8]| row.iter().skip(3).step_by(4).any(|&a| a >= 128);
+            let Some(bottom) = rows.clone().rposition(opaque) else { return 0.5 };
+            let top = rows.clone().position(opaque).unwrap_or(bottom);
+            let first = bottom - (bottom + 1 - top) / 20;
+            let (mut sum, mut count) = (0u64, 0u64);
+            for row in rows.take(bottom + 1).skip(first) {
+                for (x, &a) in row.iter().skip(3).step_by(4).enumerate() {
+                    if a >= 128 {
+                        sum += x as u64;
+                        count += 1;
+                    }
+                }
+            }
+            ((sum as f64 / count as f64 + 0.5) / f64::from(self.pixels[0])) as f32
         })
     }
 
@@ -79,6 +105,7 @@ impl Tile {
             rgba: self.rgba.clone(),
             id: uuid::Uuid::new_v4().simple().to_string(),
             alpha: self.alpha,
+            foot: self.foot.clone(),
         }
     }
 
@@ -111,6 +138,8 @@ impl Tile {
 #[serde(deny_unknown_fields)]
 pub struct Reference {
     pub material: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub face_me: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
     #[serde(default = "opaque", skip_serializing_if = "is_opaque")]
@@ -206,6 +235,9 @@ impl Reference {
         image.origin = place.transform_point(self.origin);
         image.u = place.frame.apply(self.u);
         image.v = place.frame.apply(self.v);
+        if image.face_me && (image.v[2] <= 0. || image.v[0] != 0. || image.v[1] != 0. || image.u[2] != 0.) {
+            return fail("reference_image", "Keep camera-facing pictures upright.");
+        }
         if !image.valid(image.size()) || !image.precise_corners() {
             return fail("precision", "This placement would distort the picture.");
         }
@@ -289,6 +321,12 @@ impl Reference {
             return fail("unchanged", "Image scale is unchanged at display precision.");
         }
         Ok(next)
+    }
+
+    pub(super) fn valid_figure(&self, [w, h]: [f64; 2], pixels: [u32; 2]) -> bool {
+        self.origin == [-w / 2., 0., 0.] && self.u == [w, 0., 0.] && self.v == [0., 0., h]
+            && pixels.iter().all(|&v| v > 0) && self.valid([w, h]) && self.precise_corners()
+            && self.opacity == 100 && self.valid(Self::fitted_size(w, pixels))
     }
 
     pub(super) fn valid_for_tile(&self, tile: &Tile) -> bool {

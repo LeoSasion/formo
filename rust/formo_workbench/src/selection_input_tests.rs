@@ -17882,6 +17882,115 @@ fn native_reference_image_opacity_select_cancel_sample_and_reopen() {
 }
 
 #[test]
+fn native_scale_figure_places_at_one_click_and_drops_cancelled_preview() {
+    let mut t = InputTest::new();
+    let before = t.saved_scene();
+    for cancel in [true,false] {
+        t.app.run(&t.ctx, Action::InsertFigure);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        loop {
+            t.time += 0.04;
+            let raw = egui::RawInput { time:Some(t.time),screen_rect:Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,egui::vec2(920.,650.))),..Default::default() };
+            let _ = t.ctx.run(raw, |ctx| t.app.dialogs(ctx));
+            if t.ctx.data(|d|d.get_temp::<egui::Pos2>(egui::Id::new(("qa-figure","ingeniero")))).is_some() { break; }
+            assert!(std::time::Instant::now() < until, "figure gallery did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        t.modal_button("1.70 m");
+        t.step(vec![]);
+        assert_eq!(t.app.reference_image.figure_height(),Some(1.7));
+        t.hover([1.5,0.,0.]);
+        assert_eq!(t.saved_scene(),before);
+        if cancel {
+            t.key(Key::Escape);
+            assert_eq!(t.saved_scene(),before);
+            assert!(!t.app.reference_image.active());
+        } else {
+            t.click(1.5,0.);
+            t.step(vec![]);
+        }
+    }
+    let placed = t.saved_scene();
+    let group = &placed["groups"][1];
+    assert_eq!(group["picture"]["face_me"],true);
+    assert_eq!(group["picture"]["v"][2],1.7);
+    assert_eq!(group["name"],"Engineer");
+    assert_eq!(placed["groups"][0],before["groups"][0]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),before);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(),placed);
+}
+
+#[test]
+fn native_reference_image_face_me_picks_in_two_views_and_moves_after_reopening() {
+    use crate::viewport::CubeFace;
+    let mut t = InputTest::new();
+    assert!(t.app.enabled(Action::ImportFaceMe, &t.ctx));
+    let before = t.saved_scene();
+    for cancel in [true, false] {
+        t.app.test_face_me_image(&Workbench::test_stripe_png(), "Tree.png");
+        t.step(vec![]);
+        t.click(1.5,0.);
+        assert!(t.app.reference_image.sizing());
+        t.hover([2.5,0.,0.]);
+        assert_eq!(t.saved_scene(),before);
+        if cancel {
+            t.key(Key::Escape);
+            assert_eq!(t.saved_scene(),before);
+        } else {
+            t.enter("1000mm");
+            t.step(vec![]);
+        }
+    }
+    let placed = t.saved_scene();
+    let group = placed["groups"].as_array().unwrap().last().unwrap();
+    assert_eq!(group["picture"]["face_me"], true, "{:?}", t.app.error);
+    let id = group["uid"].as_str().unwrap().to_owned();
+    assert_eq!(t.app.selected,[id.clone()]);
+    assert!(!t.app.enabled(Action::Explode, &t.ctx));
+    assert!(t.app.matching_groups("image").hits.contains(&id));
+    assert!(t.app.matching_groups("图片").hits.contains(&id));
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),before);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(),placed);
+    t.app.run(&t.ctx, Action::Parallel);
+    for (view, at) in [(CubeFace::Front,[1.9,0.,0.5]),(CubeFace::Right,[1.5,0.4,0.5])] {
+        t.view(view);
+        t.app.run(&t.ctx, Action::SelectNone);
+        t.step(vec![]);
+        assert!(t.app.selected.is_empty());
+        t.pointer(at, Modifiers::NONE);
+        assert_eq!(t.app.selected,[id.clone()],"{view:?}");
+        assert_eq!(t.saved_scene(),placed);
+    }
+    t.key(Key::M);
+    t.pointer([1.5,0.4,0.5],Modifiers::NONE);
+    t.enter("<0;250mm;0>");
+    t.step(vec![]);
+    let mut moved = placed.clone();
+    let y = &mut moved["groups"].as_array_mut().unwrap().last_mut().unwrap()["xform"][13];
+    *y = json!(y.as_f64().unwrap()+0.25);
+    assert_eq!(t.saved_scene(),moved);
+    t.key(Key::Space);
+    t.app.run(&t.ctx,Action::SelectNone);
+    t.step(vec![]);
+    t.pointer([1.5,1.125,0.5],Modifiers::NONE);
+    assert_eq!(t.app.selected,[id]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),placed);
+}
+
+#[test]
 fn native_reference_image_place_sample_paint_and_reopen() {
     let mut t = InputTest::new();
     assert!(t.app.enabled(Action::ImportImage, &t.ctx));

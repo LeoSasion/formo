@@ -7750,6 +7750,240 @@ impl Replay {
         Ok(fm["scene"].take())
     }
 
+    pub(super) fn scale_figure_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<bool, String> {
+        use crate::viewport::CubeFace;
+        let file = "scale-figure.fm";
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d|d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing scale figure snapshot");
+        let capture = |name| {
+            let path = self.path.with_file_name(name);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let button = |i| [None,Some(true),Some(false)][usize::from(i)];
+        let ready = |key: &'static str| {
+            let id = saved.with(("wait",n));
+            let pos = ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(("qa-figure",key))));
+            if let Some(pos) = pos {
+                ctx.data_mut(|d|d.insert_temp(egui::Id::new("qa-ready-figure"),pos));
+                return Ok(true);
+            }
+            let elapsed = ctx.data_mut(|d|d.get_temp_mut_or_insert_with(id, std::time::Instant::now).elapsed());
+            check(elapsed.as_secs()<15,"scale figures did not load")?;
+            Ok::<bool,String>(false)
+        };
+        match n {
+            0..=3 => self.reference_image_cycle(ctx,raw,n,file)?,
+            4 => {
+                check(self.app.enabled(Action::InsertFigure,ctx),"enable insert figure")?;
+                self.app.run(ctx,Action::InsertFigure);
+            }
+            6 => {
+                if !ready("hawking")? { return Ok(false); }
+                capture("scale-gallery.png");
+            }
+            8 => if !ready("ingeniero")? { return Ok(false); },
+            9..=11 => click(ctx,raw,n-9,"qa-ready-figure")?,
+            13 => {
+                check(self.app.reference_image.figure_height()==Some(1.7),"choose engineer at catalogue height")?;
+                self.app.run(ctx,Action::Standard(CubeFace::Front));
+            }
+            14 => {
+                self.pointer(raw,[1.,0.,0.],None)?;
+                for _ in 0..26 {
+                    raw.events.push(Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0., -7.),
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+            }
+            15 => self.pointer(raw,[1.,0.,0.],None)?,
+            16 => {
+                check(self.stored_view_scene()?["groups"]==recall("before")?["groups"],"hover cannot place")?;
+                capture("scale-preview.png");
+            }
+            18..=20 => self.pointer(raw,[1.,0.,0.],button(n-18))?,
+            22 => {
+                let placed = self.stored_view_scene()?;
+                let g = &placed["groups"][1];
+                check(g["name"]=="Engineer" && g["picture"]["face_me"]==true
+                    && g["picture"]["v"][2]==1.7 && json!(self.app.selected)==json!([g["uid"]]),
+                    "single-click engineer placement")?;
+                ctx.data_mut(|d|d.insert_temp(saved.with("placed"),placed));
+                key(raw,Key::Z,ctrl);
+            }
+            24 => {
+                let mut expected=recall("before")?;
+                let after= self.stored_view_scene()?;
+                for field in ["camera","views"] { expected[field]=after[field].clone(); }
+                check(after==expected,"undo figure and pixels")?;
+                key(raw,Key::Y,ctrl);
+            }
+            26 => {
+                check(self.stored_view_scene()?==recall("placed")?,"redo figure")?;
+                self.app.run(ctx,Action::FitModel);
+            }
+            28 => {
+                let model = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("saved"),model));
+                key(raw,Key::S,ctrl);
+            }
+            31 | 43 | 59 => key(raw,Key::Comma,ctrl),
+            32..=34 | 44..=46 | 60..=62 => click(ctx,raw,n-if n<40 {32} else if n<55 {44} else {60},"qa-figure-tab")?,
+            36 | 48 => if !ready("hawking")? { return Ok(false); },
+            37..=39 | 49..=51 => click(ctx,raw,n-if n<45 {37} else {49},"qa-ready-figure")?,
+            40 => key(raw,Key::Escape,Modifiers::NONE),
+            42 => check(!self.app.import_modal() && !self.app.native.as_ref().unwrap().figure().enabled,
+                "cancel preference change")?,
+            52 => capture("scale-preferences.png"),
+            53..=55 | 71..=73 => click(ctx,raw,n-if n<60 {53} else {71},"qa-save-preferences")?,
+            56 => {
+                check(!self.app.import_modal() && !self.app.dirty
+                    && self.stored_view_scene()?==recall("saved")?,"preferences leave current contents alone")?;
+                self.app.run(ctx,Action::New);
+            }
+            58 => {
+                let scene = self.stored_view_scene()?;
+                let g = &scene["groups"][0];
+                check(!self.app.dirty && !self.app.can_undo && !self.app.can_redo && self.app.objects.len()==1
+                    && g["name"]=="Stephen" && g["picture"]["v"][2]==1.35,"clean new document with chosen figure")?;
+                capture("scale-new.png");
+            }
+            64 => if !ready("ingeniero")? { return Ok(false); },
+            65..=67 => click(ctx,raw,n-65,"qa-ready-figure")?,
+            68..=70 => click(ctx,raw,n-68,"qa-figure-enabled")?,
+            75 => {
+                check(!self.app.native.as_ref().unwrap().figure().enabled && self.app.objects.len()==1,
+                    "restore blank default without editing current project")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            77 | 82 => {
+                check(self.stored_view_scene()?==recall("saved")?,"switch and reopen original figure project")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            79 => self.child_values_cycle(ctx,raw,46,file)?,
+            84 => self.app.run(ctx,Action::New),
+            86 => {
+                check(self.app.objects.is_empty() && !self.app.can_undo && !self.app.dirty,
+                    "new document blank again")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    pub(super) fn face_me_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        use crate::viewport::CubeFace;
+        let file = "face-me.fm";
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing face-me snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let pngs = ["face-me-front.png", "face-me-right.png"];
+        let at = |side: usize, offset| if side == 0 { [1.5 + offset, 0., 0.5] } else { [1.5, offset, 0.5] };
+        for event in &raw.events {
+            let Event::Screenshot { image, user_data, .. } = event else { continue };
+            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+            let Some(side) = pngs.iter().position(|name| path.ends_with(name)) else { continue };
+            for (offset, red) in [(-0.5,true),(0.5,false)] {
+                let p = self.app.viewport.replay_position(at(side,offset)).ok_or("figure probe outside viewport")?
+                    * ctx.pixels_per_point();
+                let color = image[(p.x as usize,p.y as usize)];
+                check(if red { color.r() > color.b().saturating_add(80) } else { color.b() > color.r().saturating_add(80) },
+                    &format!("figure side {side} offset {offset} color {color:?}"))?;
+            }
+            ctx.data_mut(|d| d.insert_temp(saved.with(pngs[side]), true));
+        }
+        match n {
+            0..=3 => self.reference_image_cycle(ctx,raw,n,file)?,
+            4 | 12 => {
+                check(self.app.enabled(Action::ImportFaceMe,ctx),"enable face-me file action")?;
+                self.app.test_face_me_image(&super::Workbench::test_stripe_png(),"Tree.png");
+            }
+            6..=8 | 14..=16 => self.pointer(raw,[1.5,0.,0.],button(n-if n<10 {6} else {14}))?,
+            9 => self.pointer(raw,[2.,0.,0.],None)?,
+            10 => key(raw,Key::Escape,plain),
+            11 => check(!self.app.reference_image.active() && self.stored_view_scene()? == recall("before")?,
+                "cancel face-me placement without leaving pixels")?,
+            17 => raw.events.push(Event::Text("1000mm".into())),
+            18 => key(raw,Key::Enter,plain),
+            20 => {
+                let model = self.stored_view_scene()?;
+                let group = &model["groups"][1];
+                check(group["picture"]["face_me"] == true && group["name"] == "Tree"
+                    && group["uid"].as_str().is_some_and(|id| self.app.matching_groups("image").hits.contains(id))
+                    && !self.app.enabled(Action::Explode,ctx), "new image group in outliner")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("placed"), model));
+                key(raw,Key::Z,ctrl);
+            }
+            22 => {
+                check(self.stored_view_scene()? == recall("before")?,"undo figure and texture")?;
+                key(raw,Key::Y,ctrl);
+            }
+            24 => {
+                check(self.stored_view_scene()? == recall("placed")?,"redo figure")?;
+                key(raw,Key::S,ctrl);
+            }
+            27 | 70 => {
+                check(!self.app.dirty, "save figure")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            30 => self.child_values_cycle(ctx,raw,46,file)?,
+            32 | 46 => {
+                if n == 32 {
+                    check(self.stored_view_scene()? == recall("placed")?, "reopen figure and saved view")?;
+                }
+                self.app.run(ctx,Action::SelectNone);
+                self.app.run(ctx,Action::Standard(if n==32 {CubeFace::Front} else {CubeFace::Right}));
+                self.app.run(ctx,Action::Parallel);
+                self.app.run(ctx,Action::FitModel);
+            }
+            35 | 49 => {
+                let model = self.stored_view_scene()?;
+                let mut expected = recall("placed")?;
+                for field in ["camera", "views"] { expected[field] = model[field].clone(); }
+                check(model == expected && model["camera"]["pitch"] == 0., "view change preserves all model data")?;
+                if n == 49 { ctx.data_mut(|d| d.insert_temp(saved.with("right"),model)); }
+                let path = self.path.with_file_name(pngs[usize::from(n==49)]);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+            }
+            39..=41 | 53..=55 => self.pointer(raw,at(usize::from(n>50),0.4),button(n-if n>50 {53} else {39}))?,
+            43 | 57 => {
+                let side = usize::from(n==57);
+                check(ctx.data(|d| d.get_temp::<bool>(saved.with(pngs[side]))) == Some(true),
+                    "face-me colors read back")?;
+                check(json!(self.app.selected)==json!([recall("placed")?["groups"][1]["uid"]]),"pick displayed picture")?;
+                if n==57 { key(raw,Key::M,plain); }
+            }
+            58..=60 => self.pointer(raw,at(1,0.4),button(n-58))?,
+            61 => raw.events.push(Event::Text("<0;250mm;0>".into())),
+            62 => key(raw,Key::Enter,plain),
+            64 => {
+                let mut expected = recall("right")?;
+                let y = &mut expected["groups"][1]["xform"][13];
+                *y = json!(y.as_f64().ok_or("missing origin")? + 0.25);
+                check(self.stored_view_scene()?==expected,"move figure only")?;
+                key(raw,Key::Z,ctrl);
+            }
+            66 => {
+                check(self.stored_view_scene()?==recall("right")?,"undo moved figure")?;
+                key(raw,Key::Y,ctrl);
+            }
+            68 => key(raw,Key::S,ctrl),
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(super) fn reference_review_cycle(
         &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
     ) -> Result<(), String> {

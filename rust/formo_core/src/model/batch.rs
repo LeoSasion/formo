@@ -1677,6 +1677,9 @@ impl<'a, H: Host> Batch<'a, H> {
         let owner = object.prototype_id.as_deref().unwrap_or(&id);
         let images = self.host.pictures(owner).ok_or_else(||
             Failure::new("reference_image", "Select a picture group."))?;
+        if images.iter().any(|image| image.face_me) {
+            return fail("reference_image", "Keep camera-facing pictures grouped.");
+        }
         let pose = formo_api::Placement {
             origin: object.translation.ok_or_else(|| Failure::new("placement", "Choose a placed picture."))?,
             frame: Orientation::from(&object).rows(),
@@ -3015,6 +3018,30 @@ impl<'a, H: Host> Batch<'a, H> {
                 row.opacity = percent;
                 Ok(())
             }),
+            Step::PlaceFaceMeImage { name: label, image, origin } => {
+                let name = name(label)?;
+                let layer = self.active_layer().to_owned();
+                self.writable_layer(&layer)?;
+                if self.material(&name)?.is_some() {
+                    return fail("material_exists", "Choose an unused image name.");
+                }
+                let [w, h] = image.metres;
+                let row = super::textures::Reference {
+                    material: name.clone(), layer, opacity: 100, locked: false, face_me: true,
+                    origin: [-w / 2., 0., 0.], u: [w, 0., 0.], v: [0., 0., h],
+                };
+                let library = self.host.textures().ok_or_else(|| Failure::new("texture", "Missing library."))?;
+                if !row.valid_figure(image.metres, image.pixels) {
+                    return fail("reference_image", "Keep the picture aspect ratio and check its size.");
+                }
+                let id = self.new_root_id(None)?;
+                let object = self.placement_record(id, Some(name.clone()), origin, "Image", None)?;
+                let mesh = Mesh::from_pictures(vec![row]);
+                placed(mesh.extent(), object.translation.unwrap(), (&object).into())?;
+                self.patch.texture_changes.extend(library.change(name.clone(), Some(image))?);
+                self.patch.materials.push(Material { name, rgb: Some([255; 3]) });
+                Ok(self.add_root(Creation { object, mesh: Some(mesh), container: None }).outcome())
+            }
             Step::PlaceReferenceImage { name: label, image, origin, u, v } => {
                 let name = name(label)?;
                 let layer = self.active_layer().to_owned();
@@ -3030,7 +3057,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 }
                 let metres = |p: [f64; 3]| p.map(|v| v * scale);
                 let row = super::textures::Reference {
-                    material: name.clone(), layer, opacity: 100, locked: false,
+                    material: name.clone(), layer, opacity: 100, locked: false, face_me: false,
                     origin: metres(origin), u: metres(u), v: metres(v),
                 };
                 if !row.valid(image.metres) {

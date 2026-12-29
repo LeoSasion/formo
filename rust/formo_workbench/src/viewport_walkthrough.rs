@@ -82,6 +82,7 @@ impl Viewport {
             let floor = self
                 .geometry
                 .first_hit(Ray {
+                    eye_position: None,
                     origin: from,
                     direction: Vec3::NEG_Z,
                     limit: self.geometry.bounds.radius() * 8.0 + height,
@@ -131,6 +132,7 @@ impl Geometry {
             .into_iter()
             .any(|origin| {
                 self.first_hit(Ray {
+                    eye_position: None,
                     origin,
                     direction,
                     limit: reach,

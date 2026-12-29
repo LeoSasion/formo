@@ -1712,6 +1712,8 @@ formo run examples/model/repeat-slab.json --open slab.fm --output floors.fm
 
 原生开发版的 `set_reference_opacity` 要求当前工作台、当前版本、资源写权限和单一步骤。用 `material` 指定一张已放置的图片，`percent` 是 5 至 100 的整数。隐藏或锁定的图层拒绝修改。只有参考图的不透明度改变，原像素和既有涂装不变。底图尺寸仍匹配材质图块时，调淡使用 FM 33，`scene.reference_images[].opacity` 为整数百分比，默认 100 省略。重新取样时 `paint_sample` 可携带 `reference_opacity`，必须与原底图一致。涂刷和必要的独立贴图共同提交，仍受图片库容量限制。
 
+原生开发版的 `place_face_me_image` 在当前可写图层新建朝向相机的图片组。工作台单步请求须有当前修订和资源写权限。`origin` 按请求单位表示落脚点，`name` 是未使用的材质名，`image` 的米制宽高须符合像素比例。组和贴图同时提交，返回新对象。FM 39 的组定义使用 `picture.face_me`，组原点在底边中点，显示时以底部可见像素的横向中心对齐落脚点。镜头方向不写入组。拒绝倾倒、解组和替换已有组贴图。参见[放置始终朝向相机的图片](rust-standalone.md#放置始终朝向相机的图片)。
+
 原生开发版的 `place_reference_image` 限当前工作台单步放置，需要当前版本和资源写权限。传入未用的 `name`、与 `set_material_texture` 一致的 `image` 以及按请求单位表示的 `origin`、`u` 和 `v`。两条边向量必须垂直，其长度与图片的米制宽高一致。当前图层必须可见且未锁定。返回材质结果，变更事件包含 `reference_images_changed`。材质和引用一起提交与撤销。像素只保存在图片库，FM 32 的 `scene.reference_images` 记录图层、材质和放置。先查[放置和限制](rust-standalone.md#放置参考图片和取样)。
 
 `set_material_texture` 限原生工作台材质编辑器，需要资源写权限。传入 `name` 及 `image`，图片字段为宽高像素 `pixels`、以米计的铺贴宽高 `metres` 和从左上角开始逐行排列、未经预乘的 RGBA8 标准 Base64 字符串 `rgba`。铺贴尺寸每边 0.0001 至 100000 米。解码限制见[图片材质](rust-standalone.md#为面添加图片材质)。

@@ -1048,6 +1048,8 @@ pub enum Step {
         name: String,
         rgb: [u8; 3],
     },
+    /// Place a camera-facing picture group at its feet, with the tile size in metres.
+    PlaceFaceMeImage { name: String, image: TextureImage, origin: [f64; 3] },
     /// Place one independent construction image on the active layer. Origin and
     /// edge vectors use the request unit. Tile dimensions are always in metres.
     PlaceReferenceImage {
@@ -1717,7 +1719,7 @@ impl Step {
                 edit: TopologyEdit::PositionTexture { .. } | TopologyEdit::PaintSample { .. },
                 ..
             } | Self::DefineMaterial { .. }
-                | Self::PlaceReferenceImage { .. }
+                | Self::PlaceReferenceImage { .. } | Self::PlaceFaceMeImage { .. }
                 | Self::MoveReferenceImage { .. }
                 | Self::MoveReferenceImages { .. }
                 | Self::ResizeReferenceImage { .. }

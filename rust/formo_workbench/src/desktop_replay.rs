@@ -187,6 +187,8 @@ impl Suites {
                     | "reference-group"
                     | "reference-multi"
                     | "reference-review"
+                    | "face-me"
+                    | "scale-figure"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -3770,7 +3772,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 13789 {
+        while n == 0 && self.clipboard_phase < 13947 {
             let (name, end) = match self.clipboard_phase {
                 0..=1129 => ("clipboard", 1130),
                 1130..=1162 => ("scenes", 1163),
@@ -3984,7 +3986,9 @@ impl Replay {
                 13240..=13372 => ("reference-remove", 13373),
                 13373..=13506 => ("reference-group", 13507),
                 13507..=13656 => ("reference-multi", 13657),
-                _ => ("reference-review", 13789),
+                13657..=13788 => ("reference-review", 13789),
+                13789..=13859 => ("face-me", 13860),
+                _ => ("scale-figure", 13947),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4126,6 +4130,12 @@ impl Replay {
                 "reference-lock" => self.reference_lock_cycle(ctx, raw, self.clipboard_phase - 13006)?,
                 "reference-explode" => self.reference_explode_cycle(ctx, raw, self.clipboard_phase - 13120)?,
                 "reference-multi" => self.reference_multi_cycle(ctx, raw, self.clipboard_phase - 13507, "reference-multi.fm")?,
+                "scale-figure" => {
+                    if !self.scale_figure_cycle(ctx,raw,self.clipboard_phase-13860)? {
+                        return Ok(false);
+                    }
+                }
+                "face-me" => self.face_me_cycle(ctx, raw, self.clipboard_phase - 13789)?,
                 "reference-review" => self.reference_review_cycle(ctx, raw, self.clipboard_phase - 13657)?,
                 "reference-group" => self.reference_group_cycle(ctx, raw, self.clipboard_phase - 13373)?,
                 "reference-remove" => self.reference_remove_cycle(ctx, raw, self.clipboard_phase - 13240)?,
@@ -4489,6 +4499,8 @@ impl Replay {
                     | "reference-group"
                     | "reference-multi"
                     | "reference-review"
+                    | "face-me"
+                    | "scale-figure"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"

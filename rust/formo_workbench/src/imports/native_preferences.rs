@@ -18,6 +18,8 @@ const FILE: &str = "standalone-preferences-v1.json";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Local {
+    #[serde(default)]
+    figure: crate::app::scale_figure::Defaults,
     navigation: NavigationPreferences,
     group_edit: GroupPreferences,
     #[serde(default)]
@@ -27,7 +29,7 @@ struct Local {
 }
 impl Local {
     fn valid(&self) -> bool {
-        self.group_edit.valid()
+        self.figure.valid() && self.group_edit.valid()
             && self.save.valid()
             && self
                 .new_document_units
@@ -73,6 +75,7 @@ impl Workbench {
         draft: Preferences,
     ) -> io::Result<()> {
         let local = Local {
+            figure: self.imports.figure.save(&project_store::data_folder()?)?,
             navigation: draft.navigation,
             group_edit: draft.group_edit,
             save: draft.save,
@@ -91,6 +94,7 @@ impl Workbench {
     ) -> io::Result<()> {
         let host = self.native.as_ref().ok_or(io::ErrorKind::NotConnected)?;
         let local = Local {
+            figure: host.figure(),
             navigation: self.imports.navigation,
             group_edit: self.imports.group_edit,
             save: self.imports.save,
@@ -110,6 +114,7 @@ impl Workbench {
         }
         if let Some(host) = self.native.as_ref() {
             host.set_new_document_units(local.new_document_units);
+            host.set_figure(local.figure);
         }
         self.apply_save_preferences(local.save);
         self.apply_navigation_preferences(ctx, local.navigation);
@@ -203,6 +208,7 @@ fn save_history_accepts_old_profiles_and_validates_the_full_draft_before_writing
 fn group_display_local_settings_roundtrip_and_reject_invalid_strength() {
     let dir = tempfile::tempdir().unwrap();
     let mut prefs = Local {
+        figure: Default::default(),
         save: SavePreferences::default(),
         new_document_units: None,
         navigation: NavigationPreferences {
@@ -214,6 +220,12 @@ fn group_display_local_settings_roundtrip_and_reject_invalid_strength() {
         )
         .unwrap(),
     };
+    let mut legacy = serde_json::to_value(&prefs).unwrap();
+    legacy.as_object_mut().unwrap().remove("figure");
+    std::fs::write(dir.path().join(FILE), serde_json::to_vec(&legacy).unwrap()).unwrap();
+    assert_eq!(Local::read(dir.path()).unwrap().figure, Default::default());
+    prefs.figure.enabled = true;
+    prefs.figure.pick = "hawking".into();
     prefs.new_document_units =
         Some(serde_json::from_str(r#"{"length":"ft-in","precision":2}"#).unwrap());
     prefs.write(dir.path()).unwrap();
@@ -234,6 +246,7 @@ fn group_display_local_settings_roundtrip_and_reject_invalid_strength() {
     prefs.new_document_units = None;
     let stored = Local::read(dir.path()).unwrap();
     assert!(stored.navigation.invert_wheel);
+    assert_eq!(stored.figure, prefs.figure);
     assert_eq!(stored.group_edit.fade(), 128);
     assert!(stored.group_edit.hides(true) && !stored.group_edit.hides(false));
     prefs.group_edit = serde_json::from_str(r#"{"mode":"hide","fade_strength":101}"#).unwrap();

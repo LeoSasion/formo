@@ -168,6 +168,8 @@ impl NameTarget {
 
 pub(super) enum Dialog {
     #[cfg(not(target_arch = "wasm32"))]
+    ScaleFigure(Box<super::scale_figure::Gallery>),
+    #[cfg(not(target_arch = "wasm32"))]
     ReviewReference(Vec<super::reference_image::SelectedReference>, super::reference_image::Decision),
     #[cfg(not(target_arch = "wasm32"))]
     ReferenceProperty {
@@ -243,6 +245,10 @@ pub(super) enum Action {
     ImportStl,
     ImportGlb,
     ImportImage,
+    #[cfg(not(target_arch = "wasm32"))]
+    ImportFaceMe,
+    #[cfg(not(target_arch = "wasm32"))]
+    InsertFigure,
     Save,
     SaveAs,
     Demo,
@@ -370,6 +376,10 @@ const FILE: &[Action] = &[
     ImportStl,
     ImportGlb,
     ImportImage,
+    #[cfg(not(target_arch = "wasm32"))]
+    ImportFaceMe,
+    #[cfg(not(target_arch = "wasm32"))]
+    InsertFigure,
     Save,
     SaveAs,
     CloseProject,
@@ -601,6 +611,10 @@ impl Action {
             ImportDxf => ("Import DXF…", "导入 DXF…"),
             ImportStl => ("Import STL…", "导入 STL…"),
             ImportGlb => ("Import GLB…", "导入 GLB…"),
+            #[cfg(not(target_arch = "wasm32"))]
+            InsertFigure => ("Insert Scale Figure…", "插入比例人物…"),
+            #[cfg(not(target_arch = "wasm32"))]
+            ImportFaceMe => ("Import Face-Me Image…", "导入始终朝向相机的图片…"),
             ImportImage => ("Import Reference Image…", "导入参考图片…"),
             Save if cfg!(target_arch = "wasm32") => ("Download .fm", "下载 .fm"),
             Save => ("Save", "保存"),
@@ -785,7 +799,7 @@ impl Action {
         // The independent host cannot present service-only commands as
         // available. Menus, keyboard shortcuts and search share this gate.
         #[cfg(not(target_arch = "wasm32"))]
-        if self == CustomizeRail {
+        if matches!(self, CustomizeRail | ImportFaceMe | InsertFigure) {
             return app.is_native();
         }
         if matches!(
@@ -1032,6 +1046,10 @@ impl Workbench {
     pub(super) fn enabled(&self, action: Action, _ctx: &Context) -> bool {
         if !action.visible(self) {
             return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(action, ImportFaceMe | InsertFigure) {
+            return self.edit_path.is_empty() && self.enabled(ImportImage, _ctx);
         }
         if action == Preferences {
             return !self.busy;
@@ -1463,7 +1481,11 @@ impl Workbench {
             ImportDxf => self.choose_import(ctx, super::imports::Format::Dxf),
             ImportStl => self.choose_import(ctx, super::imports::Format::Stl),
             ImportGlb => self.choose_import(ctx, super::imports::Format::Glb),
-            ImportImage => self.choose_reference_image(ctx),
+            ImportImage => self.choose_reference_image(ctx, false),
+            #[cfg(not(target_arch = "wasm32"))]
+            ImportFaceMe => self.choose_reference_image(ctx, true),
+            #[cfg(not(target_arch = "wasm32"))]
+            InsertFigure => self.dialog = Some(Dialog::ScaleFigure(Box::default())),
             Demo => self.request_document_action(ctx, DocumentAction::Demo),
             Close => self.request_document_action(ctx, DocumentAction::Close),
             CloseProject => {
@@ -2881,6 +2903,8 @@ impl Workbench {
             Dialog::ReplaceSolids(state) => finished = self.solid_confirmation_form(ui, state),
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Rail(editor) => finished = self.rail_editor(ui, editor),
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::ScaleFigure(gallery) => finished = self.figure_dialog(ui,gallery),
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::ReviewReference(pick, decision) => finished = self.review_reference_form(ui, pick, *decision),
             #[cfg(not(target_arch = "wasm32"))]

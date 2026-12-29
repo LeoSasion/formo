@@ -101,7 +101,9 @@ impl Workbench {
                 Kind::Components => g.component,
                 Kind::Sections => false,
             };
-            let (en, zh) = if g.component {
+            let (en, zh) = if g.billboard {
+                ("image", "图片")
+            } else if g.component {
                 ("component", "组件")
             } else if g.solid_text {
                 ("3d text", "立体文字")

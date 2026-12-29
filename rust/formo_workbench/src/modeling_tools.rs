@@ -3715,6 +3715,17 @@ impl Workbench {
             return format!("{} · {}%   {hint}", image.material, image.opacity);
         }
         if self.reference_image.active() {
+            if let Some(height) = self.reference_image.figure_height() {
+                return format!("{} · {} · {}",self.t("Scale figure","比例人物"),self.units.length(height as f32),
+                    self.t("Click to place. Esc cancels.","单击放置，Esc 取消。"));
+            }
+            if self.reference_image.face_me {
+                return if self.reference_image.sizing() {
+                    self.t("Pick a distance for the height or enter a height.", "点取一段距离作为高度，或直接输入高度。")
+                } else {
+                    self.t("Click the base of the camera-facing picture.", "单击指定朝向相机图片的落脚点。")
+                }.into();
+            }
             return if self.reference_image.sizing() {
                 self.t("Set the width or enter a size. Shift releases the aspect ratio.", "指定宽度或输入尺寸。按住 Shift 解除比例锁定。")
             } else {

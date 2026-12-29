@@ -44,6 +44,40 @@ fn id(snapshot: &Snapshot) -> String {
 }
 
 #[test]
+fn native_scale_figure_defaults_never_change_open_files_or_history() {
+    let projects = Projects::default();
+    let blank = projects.run(Job::New).unwrap();
+    let original = save(&projects,&blank).unwrap();
+    let mut figure = projects.figure();
+    assert!(!figure.enabled);
+    figure.enabled = true;
+    projects.set_figure(figure.clone());
+    projects.set_new_document_units(Some(serde_json::from_value(serde_json::json!({
+        "length":"mm","precision":1
+    })).unwrap()));
+    let new = projects.run(Job::New).unwrap();
+    assert_eq!(new.history_state,0);
+    assert!(!new.can_undo && !new.can_redo);
+    assert_eq!(new.units.length.format(1.),"1000.0 mm");
+    let saved = save(&projects,&new).unwrap();
+    let model:serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    let group = &model["scene"]["groups"][0];
+    assert_eq!(group["name"],"Engineer");
+    assert_eq!(group["picture"]["face_me"], true);
+    assert_eq!(group["picture"]["v"][2],1.70);
+    assert!((group["xform"][12].as_f64().unwrap()+0.65).abs()<1e-6);
+    assert!((group["xform"][13].as_f64().unwrap()+0.60).abs()<1e-6);
+    assert_eq!(save(&projects,&blank).unwrap(),original);
+    let existing = projects.run(Job::Open{name:"Blank.fm".into(),bytes:original.clone()}).unwrap();
+    assert_eq!(save(&projects,&existing).unwrap(),original);
+    figure.enabled = false;
+    projects.set_figure(figure);
+    let restored = projects.run(Job::Open{name:"Template.fm".into(),bytes:saved.clone()}).unwrap();
+    assert_eq!(save(&projects,&restored).unwrap(),saved);
+    assert!(projects.run(Job::New).unwrap().objects.unwrap().is_empty());
+}
+
+#[test]
 fn native_document_units_defaults_are_initial_state_and_do_not_override_open_files() {
     let projects = Projects::default();
     let old = projects.run(Job::New).unwrap();

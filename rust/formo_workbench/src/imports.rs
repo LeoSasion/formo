@@ -91,6 +91,8 @@ struct Preferences {
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum PreferencePage {
+    #[cfg(not(target_arch = "wasm32"))]
+    Figure,
     #[default]
     General,
     GroupEdit,
@@ -177,6 +179,8 @@ enum Event {
 }
 
 pub(super) struct Imports {
+    #[cfg(not(target_arch = "wasm32"))]
+    figure: super::scale_figure::Editor,
     events: (Sender<Event>, Receiver<Event>),
     preferences: Option<Preferences>,
     pub(super) navigation: crate::viewport::NavigationPreferences,
@@ -195,6 +199,8 @@ pub(super) struct Imports {
 impl Default for Imports {
     fn default() -> Self {
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            figure: Default::default(),
             events: mpsc::channel(),
             preferences: None,
             navigation: Default::default(),
@@ -448,6 +454,10 @@ impl Workbench {
 
     pub(super) fn open_import_preferences(&mut self, ctx: &Context) {
         if self.is_native() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(host) = &self.native {
+                self.imports.figure = super::scale_figure::Editor::new(host.figure());
+            }
             self.imports.page = PreferencePage::GroupEdit;
             self.imports.preferences = Some(Preferences {
                 navigation: self.imports.navigation,
@@ -945,6 +955,8 @@ impl Workbench {
             let (_, mut body) = ui.allocate_space(Vec2::new(width, height));
             let columns = width >= 570.0;
             let label = |page| match page {
+                #[cfg(not(target_arch = "wasm32"))]
+                PreferencePage::Figure => self.t("Scale figure","比例人物"),
                 PreferencePage::General => self.t("General", "常规"),
                 PreferencePage::GroupEdit => self.t("Group editing", "组编辑"),
                 PreferencePage::Save => self.t("Save and history", "保存与历史"),
@@ -960,12 +972,20 @@ impl Workbench {
                     PreferencePage::General,
                     PreferencePage::GroupEdit,
                     PreferencePage::Save,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    PreferencePage::Figure,
                     PreferencePage::Import,
                 ] {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if !self.is_native() && tab == PreferencePage::Figure { continue; }
                     if self.is_native() && tab == PreferencePage::Import {
                         continue;
                     }
                     let response = chrome::menu_row(ui, label(tab), "", tab == page, true);
+                    #[cfg(all(feature = "qa-benchmark", not(target_arch = "wasm32")))]
+                    if tab == PreferencePage::Figure {
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-figure-tab"),response.rect.center()));
+                    }
                     #[cfg(feature = "qa-benchmark")]
                     if tab == PreferencePage::Save {
                         ui.ctx().data_mut(|d| {
@@ -1029,6 +1049,8 @@ impl Workbench {
                 .show(&mut panel, |ui| {
                     ui.set_min_width(ui.available_width());
                     match page {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        PreferencePage::Figure => self.imports.figure.show(ui, self.chinese),
                         PreferencePage::General => {
                             self.general_preferences_panel(ui, &mut draft.navigation)
                         }
@@ -1107,6 +1129,8 @@ impl Workbench {
                         self.t("Could not save preferences.", "无法保存偏好设置。")
                     ));
                     self.imports.preferences = Some(draft);
+                } else {
+                    self.imports.figure = Default::default();
                 }
                 return;
             }
@@ -1119,6 +1143,10 @@ impl Workbench {
             self.run(ctx, action);
         } else if self.busy || (!close && !modal.should_close()) {
             self.imports.preferences = Some(draft);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.imports.preferences.is_none() {
+            self.imports.figure = Default::default();
         }
     }
 

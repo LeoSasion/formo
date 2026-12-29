@@ -2126,7 +2126,7 @@ impl Viewport {
                     geometry: Arc::clone(&self.geometry),
                     preview: None,
                     part: None,
-                    image_preview: None,
+                    image_preview: self.geometry.facing_preview(frame, None),
                     uniform: Uniform::view(frame, display, 0.0, true),
                     rect,
                     display,
@@ -3971,19 +3971,23 @@ impl Viewport {
             photo.as_ref(),
             preview.as_ref(),
             part.filter(|p|p.partial()),
-            self.image_preview.clone(),
+            visible.facing_preview(frame, self.image_preview.clone()),
             contour_groups,
         );
         for image in &self.geometry.reference_images {
             let Some(owner) = &image.owner else { continue };
-            let points = image.corners.map(Vec3::from_array);
             let stroke = Stroke::new(2_f32, MARKER);
             let moving = preview.as_ref().filter(|p| p.ids.contains(owner));
-            if selection.contains(owner) && moving.is_none_or(|p| p.copy) {
-                draw_path(&painter, frame, rect, points, true, stroke);
+            if selection.contains(owner) && moving.is_none_or(|p| p.copy)
+                && let Some(points) = image.displayed(frame, image.corners)
+            {
+                draw_path(&painter, frame, rect, points.map(Vec3::from_array), true, stroke);
             }
             if let Some(p) = moving {
-                draw_path(&painter, frame, rect, points.map(|v| p.matrix.transform_point3(v)), true, stroke);
+                let moved = image.corners.map(|v| p.matrix.transform_point3(Vec3::from_array(v)).to_array());
+                if let Some(points) = image.displayed(frame, moved) {
+                    draw_path(&painter, frame, rect, points.map(Vec3::from_array), true, stroke);
+                }
             }
         }
         if let (Some(outline), Some(matrix)) = (rotation_outline, matrix) {
@@ -5412,6 +5416,7 @@ impl Frame {
             (self.eye_position + lateral - self.eye * self.near, -self.eye)
         };
         Ray {
+            eye_position: self.perspective.then_some(self.eye_position),
             origin,
             direction,
             limit: self.clip_length / direction.dot(-self.eye),
@@ -5473,6 +5478,7 @@ impl Frame {
 
 #[derive(Clone, Copy)]
 struct Ray {
+    eye_position: Option<Vec3>,
     origin: Vec3,
     direction: Vec3,
     limit: f32,
@@ -6560,6 +6566,7 @@ struct Geometry {
     textures: HashMap<String, SurfaceAsset>,
     reference_images: Vec<material::ReferenceImage>,
     image_borders: Vec<Edge>,
+    has_figures: bool,
     watermarks: Arc<WatermarkSet>,
     appearance: Option<AppearanceRender>,
     line_segments: Vec<Edge>,
@@ -6649,6 +6656,14 @@ impl Geometry {
         };
         for image in &scene.reference_images {
             image.corners.into_iter().for_each(&mut include);
+            if let Some(foot) = image.foot {
+                geometry.has_figures = true;
+                let [a,b,_,d] = image.corners.map(Vec3::from_array);
+                let base = (a + b) * 0.5;
+                let extent = (Vec3::X + Vec3::Y) * a.distance(b) * foot.max(1. - foot);
+                include((base - extent).to_array());
+                include((base + extent + d - a).to_array());
+            }
         }
         geometry.reference_images = scene.reference_images;
         geometry.collect_image_borders();
@@ -7287,6 +7302,15 @@ impl Geometry {
         {
             return Some(make(origin, Some(Inference::Origin), None));
         }
+        if options.endpoint && edge.as_ref().is_none_or(|hit| !hit.endpoint)
+            && let Some(base) = self.reference_images.iter().filter(|im| im.foot.is_some()).find_map(|im| {
+                let [a,b,_,_] = im.displayed(cursor.frame, im.corners)?.map(Vec3::from_array);
+                let base = a.lerp(b, im.foot?);
+                near(base).then_some(base)
+            })
+        {
+            return Some(make(base, Some(Inference::Endpoint), None));
+        }
         if options.circle_center && edge.as_ref().is_none_or(|hit| !hit.endpoint)
             && let Some(center) = self.circle_centers.iter().copied()
                 .chain(self.guides.iter().filter(|g|matches!(g.kind,GuideKind::Circle) && !excluded.contains(g)).map(|g|g.position))
@@ -7727,8 +7751,10 @@ impl Geometry {
 
     fn visible_along(&self, ray: Ray, point: Vec3) -> bool {
         let depth = (point - ray.origin).dot(ray.direction);
-        self.first_hit(ray)
-            .is_none_or(|(surface, _)| depth <= surface + (depth.abs() * 0.00002).max(0.0001))
+        let tolerance = (depth.abs() * 0.00002).max(0.0001);
+        self.first_hit(ray).is_none_or(|(surface, _)| depth <= surface + tolerance)
+            && (!self.has_figures || self.image_hit(ray, |image| image.foot.is_some() && image.owner.is_some())
+                .is_none_or(|(figure, _)| depth <= figure + tolerance))
     }
 
     fn erase_id<'a>(&self, edge: &'a Edge) -> Option<&'a str> {
@@ -10240,6 +10266,7 @@ mod tests {
             ..RenderScene::default()
         });
         let ray = Ray {
+            eye_position: None,
             origin: Vec3::new(0.0, 0.0, 4.0),
             direction: Vec3::NEG_Z,
             limit: f32::INFINITY,

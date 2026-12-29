@@ -1,5 +1,20 @@
 # Rust 迁移阶段审查
 
+## M312 比例人物、新建文档和偏好隔离
+
+- D16w、D16v。对照 400d6bda^ 的 views/main_window.py 10667–10762、core/scale_figure.py 和 resources/components/people.json。手动插入走既有朝向图片命令，一次点击提交一次。新建模板使用 Document::with_scale_figure，在文档对外可用之前运行同一批处理校验，保留单位，初始历史为零。旧 Qt 默认工程师，当前 Rust 默认留空。新建可选人物，打开已有文档不套用。自定义图片在保存偏好时写入本机，按内容去重，读取有大小和内容校验。图片丢失时回退到工程师。复用现有素材和解码器，没有增加依赖。WebP 只放宽朝向图片与自定义人物的选择，普通底图和材质仍限制 PNG、JPEG。
+- material_images、fm_attributes、history、regroup、array_relayout、removal、assembly、display、events 共 178 项通过。工作台无窗口 1264 通过，52 默认忽略，覆盖旧设置、手动放置、取消、启用和关停、历史、重开、自定义图片及 WebP 半透明像素。API 6、CLI connected_room、独立版、回放构建及 WebAssembly 检查通过。保留 set_scene 警告。
+- qa-20261226-170021 的 87 步后台回放通过。初次截图显示第五张卡片换行，正视图仅见半身。收窄卡片，回放在悬停前发出滚轮事件。qa-20261226-170626 截图已见完整预览和五张卡片同排。15 套增量通过，含朝向图、人物、偏好、底图、分屏、模型树、图层、移动和连续房间，排除 replay.fm 后 17 份 FM 与先前样本一致。大类全量 qa-20261226-170848 通过 219 个具名场景和默认建模流程。客户端退出后归一随机标识与证明值，对照增量样例及 M310 全量，含 replay.fm 在内的 300 份 FM 一致。Windows DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，无系统焦点。真实文件选择、普通键鼠、其他后端及干净系统待验。
+- D16x。旧版 import_igz_path 与手动复制有不同语义。只读检查 8 份内置 IGZ 和本轮两个朝向图片样例，均无 scale_figure 来源标记。当前跨项目复制必须通过原始会话、定义和贴图核验。下一步先核对期间的差异，复核带原始标记的 Qt 样本、U2h 和跨工程复制，保留 D13d 与 IFC 限制。不能通过素材名称或落脚坐标排除用户内容。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M312-20261226-170842/formo_workbench.exe`，SHA-256 `EB9F1A719E2CF9D280889F77BCE1906CAA49F966109044F0BB2328A47C30B59D`。49 份 FM 只读查询哈希未变。检查点 `checkpoint/formo-M312-20261226-170842`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M312-20261226-170842/`。单客户端，本次 Goal 周期禁止激活、置顶或切换前台。无窗口优先，仅用 FORMO_QA_BACKGROUND=1 做后台回放，按受影响场景增量，大类完成后全量。未发布。
+
+## M311 朝向图片的放置、拾取与文件保护
+
+- D16v、U2h。400d6bda^ 的 views/main_window.py、core/group.py、views/viewport/billboards.py 和 core/outliner.py 分别提供导入、竖直平面、落脚点和分类依据。原生工作台共用图片选择、数值栏和单文档事务。复用 Tile、Reference、Mesh::from_pictures 和放置校验，FM 39 拒绝错误降版及混入散图的朝向标记。只对本次新增的有效朝向图片组允许同时创建配套材质与贴图。原有贴图替换、移除、倾倒和解组均拒绝。无新依赖。
+- 首测无法解析新命令，接入后原有成组保护拦截了新建的图片。按新建根对象和新增材质收窄例外。斜视时图片内部对角线会漏选，改为按显示平面内的两轴检查。正交、透视每种四个观察角，验证同一偏心支点、深度遮挡、框选和点选。material_images、fm_attributes、history、regroup、array_relayout、removal、assembly、display、events 共 177 项通过，含透明边距、复制、历史和重开。工作台无窗口 1259 通过、52 默认忽略。API 6、CLI connected_room、调试及回放构建、WebAssembly 检查通过。保留 set_scene 警告。
+- qa-20261226-164354 的 DX12 第二次尝试恢复，正面切换后原断言把相机变化算进模型变化。重开仍核对完整场景，换角度只允许 camera 和 views 变化。qa-20261226-164445 的 face-me 71 步通过，核对正面与右视图红蓝像素、选区、取消、保存、重开和移动。qa-20261226-164856 最终后台增量 16 套通过，含层隔离、移动、底图、模型树、历史和连续房间。排除 replay.fm 并归一随机标识和证明值后，19 份 FM 与 M310 全量及首轮通过样本一致。两次通过均为 Windows DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，未取得系统焦点，客户端已退出。文件对话框、普通鼠标、其他后端和干净系统待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M311-20261226-165116/formo_workbench.exe`，SHA-256 `BABDB79E4C6D3A74A50216D6A79BDFCFC99B9CE314624F1D625A7E854F4E6995`。48 份 FM 只读查询通过，哈希不变。检查点 `checkpoint/formo-M311-20261226-165116`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M311-20261226-165116/`。下一步先比较期间改动，按 D16w 和 400d6bda^ 的 core/scale_figure.py、resources/components/people.json 区分手动插入和默认人物。保留空白模板。旧 Qt 图片组、IFC、D13d 和 WebP 单列。单客户端，本次 Goal 期间禁止置顶和抢焦点，无窗口优先，仅 FORMO_QA_BACKGROUND=1 增量，朝向图片和人物大类完成后全量。不发布。
+
 ## M310 多图确认、独立转面和锁定
 
 - 对照 400d6bda^ 的 views/main_window.py、tools/move.py。D16t、D16u。Delete 和通用炸开先核对会话、修订、放置状态和选区。多图只接受未锁定的可编辑目标。复用 reference_indices 和原叠放顺序，集中验证后更新同一补丁。删除保留材质与描图，炸开逐图保留图层、双面映射和透明度。沿用取样逻辑，在共享像素的临时材质库中累计预算，末项失败不提交。批量锁定复用变换的整组选图核验。无新依赖、文件版本或 Alpha 范围变更。

@@ -1009,7 +1009,7 @@ fn dispatch_with<H: Host>(
     use Action::*;
     control.check()?;
     if request.steps.iter().any(|s| matches!(s,
-        Step::PlaceReferenceImage { .. } | Step::SetReferenceOpacity { .. }
+        Step::PlaceReferenceImage { .. } | Step::PlaceFaceMeImage { .. } | Step::SetReferenceOpacity { .. }
         | Step::MoveReferenceImage { .. } | Step::MoveReferenceImages { .. }
         | Step::ResizeReferenceImage { .. }
         | Step::RotateReferenceImage { .. } | Step::RotateReferenceImages { .. }

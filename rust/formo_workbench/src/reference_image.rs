@@ -29,6 +29,9 @@ pub(super) struct ReferenceImage {
     request: Option<mpsc::Receiver<Reply>>,
     #[cfg(not(target_arch = "wasm32"))]
     native_base: Option<String>,
+    pub(super) face_me: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    figure: Option<(f64, egui::TextureHandle)>,
     draft: Option<(Upload, String)>,
     corner: Option<ConstructionPoint>,
     hover: Option<Vec3>,
@@ -454,6 +457,7 @@ impl Workbench {
     pub(super) fn picture_to_release(&self) -> Option<&str> {
         let [id] = self.selected.as_slice() else { return None };
         (self.edit_path.is_empty() && self.viewport.contains_picture(id)
+            && !self.outliner_groups.iter().any(|g| g.id == *id && g.billboard)
             && !self.outliner_groups.iter().any(|g| g.parent.as_ref() == Some(id)))
             .then_some(id.as_str())
     }
@@ -702,6 +706,13 @@ impl ReferenceImage {
         self.draft.is_some()
     }
 
+    pub(super) fn figure_height(&self) -> Option<f64> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.figure.as_ref().map(|(h,_)| *h);
+        #[cfg(target_arch = "wasm32")]
+        None
+    }
+
     pub(super) fn sizing(&self) -> bool {
         self.corner.is_some()
     }
@@ -715,6 +726,16 @@ impl ReferenceImage {
         let (image, _) = self.draft.as_ref()?;
         let start = self.corner?;
         let origin = Vec3::from(start.position).as_dvec3();
+        if self.face_me {
+            let height = match size {
+                [] => self.hover?.as_dvec3().distance(origin),
+                [height] => *height,
+                _ => return None,
+            };
+            let width = height * f64::from(image.width) / f64::from(image.height);
+            return ((0.05..=500.).contains(&height) && (0.0001..=1e5).contains(&width))
+                .then_some([origin, DVec3::X * width, DVec3::Z * height]);
+        }
         let n = Vec3::from(start.normal).as_dvec3().try_normalize()?;
         let x = DVec3::X - n * n.x;
         let u = if x.length_squared() < 0.01 {
@@ -742,8 +763,8 @@ impl ReferenceImage {
 
 impl Workbench {
     #[cfg(not(target_arch = "wasm32"))]
-    fn native_image(bytes: &[u8], name: String) -> Reply {
-        let tile = super::materials::load_tile(bytes)?;
+    fn native_image(bytes: &[u8], name: String, face_me: bool) -> Reply {
+        let tile = super::materials::load_image_tile(bytes, face_me)?;
         Ok(Some((Upload {
             width: tile.pixels[0],
             height: tile.pixels[1],
@@ -763,24 +784,50 @@ impl Workbench {
 
     #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "qa-benchmark")))]
     pub(super) fn test_reference_image(&mut self, bytes: &[u8], name: &str) {
-        self.start_reference_image().send(Self::native_image(bytes, name.into())).unwrap();
+        self.start_reference_image().send(Self::native_image(bytes, name.into(), false)).unwrap();
         self.poll_reference_image();
     }
 
-    pub(super) fn choose_reference_image(&mut self, ctx: &Context) {
+    #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "qa-benchmark")))]
+    pub(super) fn test_face_me_image(&mut self, bytes: &[u8], name: &str) {
+        let tx = self.start_reference_image();
+        self.reference_image.face_me = true;
+        tx.send(Self::native_image(bytes, name.into(), true)).unwrap();
+        self.poll_reference_image();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn place_figure(&mut self, name: &str, height: f64,
+        tile: std::sync::Arc<formo_core::model::textures::Tile>, handle: egui::TextureHandle)
+    {
+        self.set_tool(Tool::Select);
+        self.reference_image = ReferenceImage {
+            face_me: true,
+            figure: Some((height,handle)),
+            native_base: self.modeling.revision().map(str::to_owned),
+            draft: Some((Upload {width: tile.pixels[0], height: tile.pixels[1],
+                texture: tile.id.clone(), tile: Some(tile)}, name.to_owned())),
+            ..Default::default()
+        };
+    }
+
+    pub(super) fn choose_reference_image(&mut self, ctx: &Context, _face_me: bool) {
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() {
             if !self.edit_path.is_empty() || self.busy {
                 return;
             }
             let tx = self.start_reference_image();
+            self.reference_image.face_me = _face_me;
             let ctx = ctx.clone();
             api::pick_assets(
-                self.t("Reference image", "参考图片"),
-                &["png", "jpg", "jpeg"], false, Some(super::materials::MAX_TILE_BYTES),
+                if _face_me { self.t("Face-me image", "始终朝向相机的图片") }
+                else { self.t("Reference image", "参考图片") },
+                if _face_me { &["png", "jpg", "jpeg", "webp"] } else { &["png", "jpg", "jpeg"] },
+                false, Some(super::materials::MAX_TILE_BYTES),
                 move |files| {
                     let result = files.and_then(|files| match files.into_iter().next() {
-                        Some(file) => Self::native_image(&file.bytes, file.name),
+                        Some(file) => Self::native_image(&file.bytes, file.name, _face_me),
                         None => Ok(None),
                     });
                     let _ = tx.send(result);
@@ -841,10 +888,27 @@ impl Workbench {
         }
         let Some(point) = response.point else { return };
         self.reference_image.hover = Some(point.position.into());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((height,handle)) = &self.reference_image.figure
+            && let Some(tile) = self.reference_image.draft.as_ref().and_then(|(image,_)| image.tile.as_ref())
+        {
+            self.viewport.draw_figure_frame(ui.painter(), point.position.into(),
+                super::scale_figure::size(tile.pixels,*height).map(|s|s as f32),
+                tile.foot_fraction(),Some(handle.id()));
+            return;
+        }
         if let Some(frame) = self
             .reference_image
             .frame(ui.input(|i| i.modifiers.shift), &[])
         {
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.reference_image.face_me
+                && let Some(tile) = self.reference_image.draft.as_ref().and_then(|(image, _)| image.tile.as_ref())
+            {
+                self.viewport.draw_figure_frame(ui.painter(), frame[0].as_vec3(),
+                    [frame[1].x as f32, frame[2].z as f32], tile.foot_fraction(),None);
+                return;
+            }
             self.viewport
                 .draw_reference_image_frame(ui.painter(), frame.map(|p| p.as_vec3()));
         }
@@ -856,7 +920,10 @@ impl Workbench {
         }
         if let Some(point) = response.point {
             self.reference_image.hover = Some(point.position.into());
-            if self.reference_image.sizing() {
+            if let Some(height) = self.reference_image.figure_height() {
+                self.reference_image.corner = Some(point);
+                self.finish_reference_image(ctx, &[height]);
+            } else if self.reference_image.sizing() {
                 self.finish_reference_image(ctx, &[]);
             } else {
                 self.reference_image.corner = Some(point);
@@ -875,6 +942,10 @@ impl Workbench {
             .reference_image
             .frame(free, sizes)
         else {
+            if self.reference_image.face_me {
+                self.error = Some(self.t("Enter one height between 50 mm and 500 m.",
+                    "请输入一个高度，范围为 50 毫米至 500 米。").into());
+            }
             return false;
         };
         let Some((image, name)) = self.reference_image.draft.take() else {
@@ -882,7 +953,6 @@ impl Workbench {
         };
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() {
-            use base64::Engine;
             let Some(tile) = image.tile else { return false };
             let base = self.reference_image.native_base.take();
             if base.is_none() || base.as_deref() != self.modeling.revision() || !self.edit_path.is_empty() {
@@ -903,16 +973,17 @@ impl Workbench {
             let mut request = formo_api::Request::new(formo_api::Action::Apply);
             request.unit = formo_api::Unit::M;
             request.base = base;
-            request.steps.push(formo_api::Step::PlaceReferenceImage {
-                name, origin: origin.to_array(), u: u.to_array(), v: v.to_array(),
-                image: formo_api::TextureImage {
-                    pixels: tile.pixels,
-                    metres: [u, v].map(DVec3::length),
-                    rgba: base64::engine::general_purpose::STANDARD.encode(&tile.rgba),
-                },
+            let image = super::scale_figure::texture(&tile, [u, v].map(DVec3::length));
+            let select_result = self.reference_image.face_me;
+            request.steps.push(if select_result {
+                formo_api::Step::PlaceFaceMeImage { name, image, origin: origin.to_array() }
+            } else {
+                formo_api::Step::PlaceReferenceImage {
+                    name, image, origin: origin.to_array(), u: u.to_array(), v: v.to_array(),
+                }
             });
             self.set_tool(Tool::Select);
-            self.submit_native(ctx, request, api::Update::Edited { select_result: false, line: false });
+            self.submit_native(ctx, request, api::Update::Edited { select_result, line: false });
             return true;
         }
         self.set_tool(Tool::Select);

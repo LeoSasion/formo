@@ -698,6 +698,7 @@ struct Owner {
 struct Reader<'a> {
     picture_library: Option<&'a super::textures::Library>,
     max_pictures: usize,
+    face_me: bool,
     texture_source: Option<&'a super::textures::Library>,
     source: &'a [u8],
     protos: &'a [Proto],
@@ -724,9 +725,13 @@ impl Reader<'_> {
         };
         if let Some(images) = &pictures {
             let mut names = HashSet::new();
+            let figure = images.iter().any(|p| p.face_me);
+            self.face_me |= figure;
             if !leaf || group.proto != self.owners.len() || group.ext.is_some()
-                || (images.len() == 1 && images[0].origin != [0.; 3])
-                || images[0].origin.iter().any(|v| v.abs() >= 0.00005)
+                || (figure && (images.len() != 1 || !self.picture_library.and_then(|l| l.get(&images[0].material))
+                    .is_some_and(|t| images[0].valid_figure(t.metres, t.pixels))))
+                || (!figure && ((images.len() == 1 && images[0].origin != [0.; 3])
+                    || images[0].origin.iter().any(|v| v.abs() >= 0.00005)))
                 || images.iter().any(|picture| picture.locked
                     || !names.insert(&picture.material)
                     || !self.layers.contains(picture.layer.as_str())
@@ -1034,7 +1039,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         layout,
         mut scene,
     } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
-    let grouped_pictures = matches!(igz_format, super::fm::PICTURE_FORMAT | super::fm::MULTI_PICTURE_FORMAT);
+    let figures = igz_format == super::fm::FACE_ME_FORMAT;
+    let grouped_pictures = figures || matches!(igz_format, super::fm::PICTURE_FORMAT | super::fm::MULTI_PICTURE_FORMAT);
     let multiple = igz_format == super::fm::MULTI_PICTURE_FORMAT;
     let igz_format = match (igz_format, scene_format, scene.kept_components.is_empty()) {
         (_, Some(format), _) if grouped_pictures && format < super::fm::KEPT_FORMAT => format,
@@ -1334,7 +1340,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     let mut placed = HashSet::new();
     if scene.reference_images.len() > super::textures::Reference::MAX_COUNT
         || scene.reference_images.iter().any(|row| {
-            !names.contains(row.layer.as_str()) || !placed.insert(&row.material)
+            row.face_me || !names.contains(row.layer.as_str()) || !placed.insert(&row.material)
                 || !scene.material_images.get(&row.material).is_some_and(|t| row.valid_for_tile(t))
         })
     {
@@ -1361,6 +1367,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     let mut reader = Reader {
         picture_library: grouped_pictures.then_some(&scene.material_images),
         max_pictures: 0,
+        face_me: false,
         texture_source: (igz_format >= super::fm::POSITION_FORMAT)
             .then_some(&scene.material_images),
         source: bytes,
@@ -1397,7 +1404,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         }
         kept.push(row);
     }
-    if grouped_pictures != (reader.max_pictures > 0) || multiple != (reader.max_pictures > 1) {
+    if grouped_pictures != (reader.max_pictures > 0) || reader.face_me != figures
+        || (!figures && multiple != (reader.max_pictures > 1)) {
         return Err(unsupported());
     }
     if !lin_format

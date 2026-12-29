@@ -34,6 +34,89 @@ fn apply(doc: &mut Document, steps: Value, action: &str, remove: bool, ok: bool)
 }
 
 #[test]
+fn face_me_feet_use_bottom_band_and_ignore_transparent_padding() {
+    use formo_core::model::textures::Tile;
+    let mut rgba = vec![0; 4 * 24 * 4];
+    let read = |bytes| Tile::from_pixels([4,24], [1.,6.], bytes).unwrap().foot_fraction();
+    assert_eq!(read(rgba.clone()), 0.5);
+    for (x,y) in [(0,1),(0,20),(1,21)] { rgba[(4*y+x)*4+3] = 128; }
+    rgba[(4*22+3)*4+3] = 127;
+    assert_eq!(read(rgba),0.25);
+}
+
+#[test]
+fn scale_figure_is_initial_content_and_retains_units_and_first_undo() {
+    let image = || formo_api::TextureImage {
+        pixels: [2,1], metres: [2.,1.], rgba: "/wAA/wAA//8=".into(),
+    };
+    let units = serde_json::from_value(json!({"length":"mm","precision":2})).unwrap();
+    let mut d = Document::with_scale_figure(Some(units), "Tree".into(), image(), [-0.65,-0.6,0.]).unwrap();
+    let before = d.export_fm();
+    let model: Value = serde_json::from_slice(&before).unwrap();
+    let group = &model["scene"]["groups"][0];
+    assert_eq!(group["picture"]["face_me"],true);
+    assert_eq!(group["name"],"Tree");
+    assert_eq!(d.history_state().state,0);
+    assert_eq!(Document::from_fm(&before).unwrap().export_fm(),before);
+    apply(&mut d,json!([]),"undo",true,false);
+    apply(&mut d,json!([{"op":"rectangle","size":[300,200]}]),"apply",false,true);
+    apply(&mut d,json!([]),"undo",false,true);
+    assert_eq!(d.export_fm(),before);
+    assert!(Document::with_scale_figure(None,"Tree".into(),image(),[f64::NAN,0.,0.]).is_err());
+}
+
+#[test]
+fn face_me_placement_is_a_single_upright_group_with_protected_pixels() {
+    let mut d = Document::default();
+    let steps = json!([{"op":"place_face_me_image","name":"Tree",
+        "origin":[1000,2000,3000],"image":{"pixels":[2,1],"metres":[2,1],"rgba":"/wAA/wAA//8="}}]);
+    let before = d.export_fm();
+    apply(&mut d,steps.clone(),"preview",false,true);
+    let mut bad = steps.clone();
+    bad[0]["image"]["metres"] = json!([1,1]);
+    apply(&mut d,bad,"apply",false,false);
+    let result = apply(&mut d,steps.clone(),"apply",false,true);
+    let id = &result["events"][0]["changes"]["created"][0];
+    let bytes = d.export_fm();
+    let fm: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(fm["igz_format"],39);
+    let group = &fm["scene"]["groups"][0];
+    assert_eq!(group["uid"],*id);
+    assert_eq!(group["picture"]["face_me"],true);
+    assert_eq!(group["picture"]["origin"],json!([-1.,0.,0.]));
+    assert_eq!(group["picture"]["material"],"Tree");
+    assert!(d.reference_images().is_empty());
+    apply(&mut d,steps,"apply",false,false);
+    apply(&mut d,json!([]),"undo",false,true);
+    assert_eq!(d.export_fm(),before);
+    apply(&mut d,json!([]),"redo",false,true);
+    assert_eq!(d.export_fm(),bytes);
+    let mut reopened = Document::from_fm(&bytes).unwrap();
+    assert_eq!(reopened.export_fm(),bytes);
+    apply(&mut reopened,json!([{"op":"ungroup_reference_image","id":id}]),"apply",true,false);
+    for image in [Value::Null,json!({"pixels":[2,1],"metres":[2,1],"rgba":"AAAA/wAA//8="})] {
+        apply(&mut reopened,json!([{"op":"set_material_texture","name":"Tree","image":image}]),"apply",true,false);
+    }
+    apply(&mut reopened,json!([{"op":"rotate","target":{"id":id},"axis":"x","degrees":90,"pivot":[0,0,0]}]),"apply",false,false);
+    let base = reopened.status().revision;
+    let clip = reopened.capture_geometry(&base, &[], vec![(id.as_str().unwrap().into(),vec![])]).unwrap();
+    let copy = reopened.paste_geometry(&base,&[],&clip,[3.,0.,0.]);
+    assert!(copy.ok && copy.events.len()==1,"{copy:?}");
+    let copied = reopened.export_fm();
+    assert_eq!(Document::from_fm(&copied).unwrap().export_fm(),copied);
+    let model:Value = serde_json::from_slice(&copied).unwrap();
+    assert_eq!(model["scene"]["groups"][1]["picture"],group["picture"]);
+    assert_eq!(model["scene"]["material_images"],fm["scene"]["material_images"]);
+    apply(&mut reopened,json!([]),"undo",false,true);
+    assert_eq!(reopened.export_fm(),bytes);
+    for version in [37,38] {
+        let mut wrong = fm.clone();
+        wrong["igz_format"] = json!(version);
+        assert!(Document::from_fm(&serde_json::to_vec(&wrong).unwrap()).is_err());
+    }
+}
+
+#[test]
 fn reference_image_keeps_pixels_plane_and_layer_in_one_entry() {
     let mut d = Document::default();
     let steps = json!([{"op":"place_reference_image","name":"Survey",

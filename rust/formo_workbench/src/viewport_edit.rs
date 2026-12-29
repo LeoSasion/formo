@@ -134,8 +134,9 @@ impl Geometry {
         }
         for image in &self.reference_images {
             if let Some(id) = image.owner.as_deref() {
+                let Some(quad) = image.displayed(frame, image.corners) else { continue };
                 for i in 0..4 {
-                    visit(id, &[image.corners[i], image.corners[(i + 1) % 4]], true);
+                    visit(id, &[quad[i], quad[(i + 1) % 4]], true);
                 }
             }
         }
