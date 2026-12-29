@@ -252,8 +252,12 @@ impl Viewport {
         selection: &[String],
         part: Option<&super::PartSelection>,
         tool: ViewportTool<'_>,
-        translation: Vec3,
+        motion: glam::Mat4,
     ) {
+        // Q changes bound endpoints only. Its pivot translation must never
+        // shift a free endpoint or slide the dimension line.
+        let rotating = matches!(tool, ViewportTool::Rotate { .. });
+        let translation = if rotating { Vec3::ZERO } else { motion.w_axis.truncate() };
         let delta = translation.as_dvec3().to_array();
         for dimension in &self.geometry.dimensions {
             if !dimension
@@ -301,8 +305,15 @@ impl Viewport {
                         }
                     }
                 }
+                if rotating {
+                    let point = Vec3::from_array(dimension.anchors[i]);
+                    return Some((motion.transform_point3(point) - point).as_dvec3().to_array());
+                }
                 Some(delta)
             });
+            if rotating && ends.iter().all(Option::is_none) {
+                continue;
+            }
             if let Some(preview) = dimension.preview_move(delta, ends) {
                 self.geometry.draw_dimension(
                     painter,
@@ -465,7 +476,9 @@ impl Viewport {
                 label.preview_offset(painter, cursor.frame, cursor.rect, delta);
             }
             if dimensions_selected {
-                self.preview_dimensions(painter, cursor.frame, cursor.rect, &[], None, tool, delta);
+                self.preview_dimensions(
+                    painter, cursor.frame, cursor.rect, &[], None, tool, glam::Mat4::from_translation(delta),
+                );
             }
             if selected && preview_count != self.selected_leaders.len() {
                 return Some(LeaderAction::Blocked);

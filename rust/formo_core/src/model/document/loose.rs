@@ -473,6 +473,21 @@ impl Document {
             .enumerate()
             .map(|(i, e)| (e.after.id.clone(), i))
             .collect();
+        // Only a root dissolve may choose a measured neighbor over a lifted
+        // member. Freeze the stationary set before earlier contacts add edits.
+        let mut anchored = std::collections::HashSet::<&str>::new();
+        if self.ctx.has_dimensions
+            && matches!(results.as_slice(), [Outcome::Reparented { parent, .. }]
+                if parent.before.is_some() && parent.after.is_none() && parent.path.is_empty())
+        {
+            anchored.extend(
+                self.dimensions
+                    .iter()
+                    .flat_map(|d| d.anchor_leaf_ids())
+                    .filter(|id| !placements.contains_key(*id)),
+            );
+        }
+        let mut measured_hosts = std::collections::HashSet::new();
         let mut joined = std::collections::BTreeSet::new();
         let mut work = 4_194_304usize;
         let mut topology_left = 131_072usize;
@@ -615,7 +630,16 @@ impl Document {
                     && !placements.contains_key(id)
                     && !next.has_rims()
                     && other.authored_curve();
-                let first = (created || restore_arc || stationary_arc) && result.is_none();
+                // Straight loose meshes use the same checked dissolve plan,
+                // with the measured mesh as the base. Its original vertices
+                // and every incident split still pass through transfer_vertices.
+                let measured = lifted
+                    && result.is_none()
+                    && anchored.contains(id.as_str())
+                    && !next.has_rims()
+                    && !other.has_rims();
+                let keep_stationary = restore_arc || stationary_arc || measured;
+                let first = (created || keep_stationary) && result.is_none();
                 let plan = if draw_wire
                     && first
                     && patch.created.len() == 1
@@ -629,7 +653,7 @@ impl Document {
                     )?
                 } else if restore_arc {
                     topology::join::reunite((o, other), (&owner, &next), &mut work)?
-                } else if stationary_arc {
+                } else if keep_stationary {
                     topology::join::plan((o, other), (&owner, &next), &mut work, lifted)?
                 } else if first {
                     topology::join::new_leaf((o, other), (&owner, &next), &mut work)?
@@ -641,7 +665,10 @@ impl Document {
                 };
                 let incoming_owner = (lifted && first).then(|| owner.id.clone());
                 if first {
-                    if restore_arc || stationary_arc {
+                    if keep_stationary {
+                        if measured && !self.plugin_data.is_empty() {
+                            measured_hosts.insert(id.as_str());
+                        }
                         if let [Outcome::Reparented { parent, ids }] = results.as_mut_slice() {
                             parent.joined.push([owner.id.clone(), o.id.clone()]);
                             parent.members.clone_from(ids);
@@ -763,6 +790,11 @@ impl Document {
                 return fail("conflict", "The original path is no longer editable.");
             }
             return Ok(false);
+        }
+        if !measured_hosts.is_empty() {
+            // These survivors no longer pass through Removal::plan. Check
+            // declared plugin links once, and only for confirmed contacts.
+            crate::model::data::check_relocation(self, &self.plugin_data, &measured_hosts)?;
         }
         if !joined.is_empty() {
             // The relocation guard covers shared sources, dimensions,

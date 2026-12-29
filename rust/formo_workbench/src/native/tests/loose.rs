@@ -593,10 +593,8 @@ fn subset_paint_layers_and_confirmation_survive_storage_or_rollback() {
     }
     let erase = |s: &Snapshot| Job::ConfirmedErase {
         reviewed: None,
-        labels: vec![],
-        dimensions: vec![],
         path: vec![],
-        guides: crate::native::ReviewedGuides::Remove(vec![]),
+        extras: crate::native::ReviewedExtras::Remove(Default::default()),
         whole: vec![],
         session: s.session.clone(),
         base: s.revision.clone().unwrap(),
@@ -944,10 +942,8 @@ fn arc_subset_erase_protects_other_curve_ids_and_incomplete_or_locked_seams() {
     let graph = graph(&h, &part);
     let erase = |s: &Snapshot, count: usize| Job::ConfirmedErase {
         reviewed: None,
-        labels: vec![],
-        dimensions: vec![],
         path: vec![],
-        guides: crate::native::ReviewedGuides::Remove(vec![]),
+        extras: crate::native::ReviewedExtras::Remove(Default::default()),
         whole: vec![],
         session: s.session.clone(),
         base: s.revision.clone().unwrap(),

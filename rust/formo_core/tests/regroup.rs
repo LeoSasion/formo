@@ -3678,49 +3678,59 @@ fn regroup_request(d: &Document, steps: Value) -> formo_api::Request {
     .unwrap()
 }
 
+fn guided_panels() -> (Document, Value) {
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","size":[1000,1000]},
+            {"op":"rectangle","origin":[1000,0,0],"size":[1000,1000]},
+            {"op":"add_guide","point":[100,0,0]},
+            {"op":"add_guide","point":[200,0,0]},
+            {"op":"add_guide","point":[300,0,0],"parallel_to":[[0,0,0],[0,100,0]]},
+            {"op":"add_guide_circle","center":[250,500,0],"normal":[0,0,1],"radius":150}
+        ]),
+    );
+    (d, made["events"][0]["changes"]["created"].clone())
+}
+
+fn panel_regroup_steps(d: &mut Document, kind: &str, ids: &Value, elems: &Value) -> Value {
+    let a = ids[0].as_str().unwrap();
+    let b = ids[1].as_str().unwrap();
+    let target = json!({"id":a});
+    let h = family_group_handle(d, target.clone());
+    let peer = family_group_handle(d, json!({"id":b}));
+    let part = json!({"id":a,"expected":h,"elements":elems});
+    let detach = json!({"op":"edit_topology","target":target,"expected":h,
+    "edit":{"kind":"erase_elements","elements":elems,"keep_shared":true}});
+    match kind {
+        "group" => group(ids.clone()),
+        "mixed" => {
+            json!([{"op":"group_elements","name":"Mixed","whole":[b],"selections":[part]},detach])
+        }
+        "promote" => {
+            json!([{"op":"rename","target":target,"name":"Single"},{"op":"make_component","target":target}])
+        }
+        "local" => json!([
+            {"op":"copy_elements","target":target,"as":"panel","expected":h,"elements":elems},
+            {"op":"rename","target":{"ref":"panel"},"name":"Panel"},
+            {"op":"make_component","target":{"ref":"panel"}}, detach
+        ]),
+        "pair" => json!([{"op":"component_elements","name":"Pair","selections":[part,
+        {"id":b,"expected":peer,"elements":elems}]}]),
+        _ => unreachable!(),
+    }
+}
+
 #[test]
 fn regroup_rows_keep_companion_guides_outside_the_new_group_or_component() {
     for kind in ["group", "mixed", "promote", "local", "pair"] {
-        let mut d = Document::default();
-        let made = ok(
-            &mut d,
-            "apply",
-            json!([
-                {"op":"rectangle","size":[1000,1000]},
-                {"op":"rectangle","origin":[1000,0,0],"size":[1000,1000]},
-                {"op":"add_guide","point":[100,0,0]},
-                {"op":"add_guide","point":[200,0,0]},
-                {"op":"add_guide","point":[300,0,0],"parallel_to":[[0,0,0],[0,100,0]]},
-                {"op":"add_guide_circle","center":[250,500,0],"normal":[0,0,1],"radius":150}
-            ]),
-        );
-        let ids = &made["events"][0]["changes"]["created"];
+        let (mut d, ids) = guided_panels();
         let a = ids[0].as_str().unwrap();
         let b = ids[1].as_str().unwrap();
-        let target = json!({"id":a});
-        let h = family_group_handle(&mut d, target.clone());
-        let peer = family_group_handle(&mut d, json!({"id":b}));
         let elems = json!([{"kind":"face","index":0}]);
-        let part = json!({"id":a,"expected":h,"elements":elems});
-        let detach = json!({"op":"edit_topology","target":target,"expected":h,
-            "edit":{"kind":"erase_elements","elements":elems,"keep_shared":true}});
-        let steps = match kind {
-            "group" => group(ids.clone()),
-            "mixed" => {
-                json!([{"op":"group_elements","name":"Mixed","whole":[b],"selections":[part]},detach])
-            }
-            "promote" => {
-                json!([{"op":"rename","target":target,"name":"Single"},{"op":"make_component","target":target}])
-            }
-            "local" => json!([
-                {"op":"copy_elements","target":target,"as":"panel","expected":h,"elements":elems},
-                {"op":"rename","target":{"ref":"panel"},"name":"Panel"},
-                {"op":"make_component","target":{"ref":"panel"}}, detach
-            ]),
-            "pair" => json!([{"op":"component_elements","name":"Pair","selections":[part,
-                {"id":b,"expected":peer,"elements":elems}]}]),
-            _ => unreachable!(),
-        };
+        let steps = panel_regroup_steps(&mut d, kind, &ids, &elems);
         let before = saved(&d);
         let made = d.execute_regroup_gesture(regroup_request(&d, steps), vec![0, 2, 3]);
         assert!(made.ok, "{kind}: {made:?}");
@@ -3837,4 +3847,1519 @@ fn regroup_rows_do_not_charge_unchanged_guides_as_edit_steps() {
     assert!(reply.ok, "{reply:?}");
     let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
     assert_eq!(d.regroup_rows(&undo.events[0], &[]).unwrap().1, guides);
+}
+
+fn annotated_panels() -> (Document, Value) {
+    let (mut d, ids) = guided_panels();
+    for (row, text) in ["West", "East"].into_iter().enumerate() {
+        if row == 1 {
+            ok(
+                &mut d,
+                "apply",
+                json!([
+                    {"op":"define_layer","name":"Notes"},
+                    {"op":"activate_layer","name":"Notes"}
+                ]),
+            );
+        }
+        ok(
+            &mut d,
+            "apply",
+            json!([{"op":"add_fixed_dimension",
+            "points":[[0,0,0],[2000,0,0]],"offset":[0,500 + 250*row,0]}]),
+        );
+        let label = regroup_request(
+            &d,
+            json!([{"op":"edit_leader","edit":{"kind":"place",
+            "anchor":[0,0,0],"at":[500 + 250*row,1000,0],"text":text}}]),
+        );
+        let placed = d.execute_gesture(label);
+        assert!(placed.ok, "{placed:?}");
+    }
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"activate_layer","name":"Layer 0"}]),
+    );
+    (d, ids)
+}
+
+#[test]
+fn regroup_annotations_keep_the_reviewed_rows_outside_groups_and_components() {
+    let (d, ids) = annotated_panels();
+    let before = saved(&d);
+    let original: Value = serde_json::from_slice(&before).unwrap();
+    let a = ids[0].as_str().unwrap();
+    let b = ids[1].as_str().unwrap();
+    let elems = json!([{"kind":"face","index":0}]);
+    for (kind, guides, dims, labels) in [
+        ("group", vec![], vec![1], vec![]),
+        ("mixed", vec![3, 0], vec![1, 0], vec![0]),
+        ("promote", vec![], vec![], vec![1]),
+        ("local", vec![2], vec![0], vec![1, 0]),
+        ("pair", vec![], vec![1], vec![1]),
+    ] {
+        let mut d = Document::from_fm(&before).unwrap();
+        let steps = panel_regroup_steps(&mut d, kind, &ids, &elems);
+        let request = regroup_request(&d, steps);
+        let made = d.execute_regroup_gesture_with_annotations(
+            request,
+            guides.clone(),
+            dims.clone(),
+            labels.clone(),
+        );
+        assert!(made.ok && made.events.len() == 1, "{kind}: {made:?}");
+        let event = &made.events[0];
+        assert!(!event.changes.guides_changed && !event.changes.labels_changed);
+        let current = |d: &Document, event: &formo_api::Event| {
+            let (geometry, g, m, l) = d.regroup_rows_with_annotations(event, &[]).unwrap();
+            assert!(geometry.parts.is_empty() && g.is_empty() && m.is_empty() && l.is_empty());
+            assert_eq!(geometry.whole.len(), 1);
+            assert_eq!(d.regroup_rows(event, &[]).unwrap().0.whole, geometry.whole);
+            geometry.whole
+        };
+        let selected = current(&d, event);
+        if kind == "promote" {
+            assert_eq!(selected, [a]);
+        } else {
+            assert_eq!(selected, event.changes.created);
+        }
+        let after = saved(&d);
+        let file: Value = serde_json::from_slice(&after).unwrap();
+        for key in ["text_labels", "dimensions", "guides", "guide_circles"] {
+            assert_eq!(file["scene"][key], original["scene"][key]);
+        }
+        let reopened = Document::from_fm(&after).unwrap();
+        assert!(reopened.regroup_rows_with_annotations(event, &[]).is_none());
+        let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+        let origin = &undo.events[0];
+        assert_eq!(saved(&d), before);
+        assert!(d.regroup_rows_with_annotations(event, &[]).is_none());
+        assert!(d.regroup_rows_with_annotations(origin, &selected).is_none());
+        assert!(
+            d.regroup_rows(origin, &[]).is_none() && d.regroup_selection(origin, &[]).is_none()
+        );
+        let (picked, g, m, l) = d.regroup_rows_with_annotations(origin, &[]).unwrap();
+        assert_eq!((g, m, l), (guides, dims, labels));
+        match kind {
+            "group" => assert_eq!(picked.whole, [a, b]),
+            "promote" => assert_eq!(picked.whole, [a]),
+            "mixed" => assert_eq!(picked.whole, [b]),
+            _ => assert!(picked.whole.is_empty()),
+        }
+        let expected = match kind {
+            "pair" => 2,
+            "mixed" | "local" => 1,
+            _ => 0,
+        };
+        assert_eq!(picked.parts.len(), expected);
+        for id in [a, b].iter().take(expected) {
+            assert_eq!(json!(picked.parts[*id]), elems);
+        }
+        let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+        assert_eq!(current(&d, &redo.events[0]), selected);
+        assert!(d.regroup_rows_with_annotations(origin, &[]).is_none());
+        assert_eq!(saved(&d), after);
+    }
+}
+
+#[test]
+fn regroup_annotations_keep_bound_paths_and_reject_absorbing_the_measured_owner() {
+    let (mut d, ids) = annotated_panels();
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"add_dimension","target":{"id":ids[1]},
+        "binding":{"kind":"span","axis":"x"},"offset":[0,250,0]}]),
+    );
+    let before = saved(&d);
+    let mut dims = lines(&mut d);
+    let made = d.execute_regroup_gesture_with_annotations(
+        regroup_request(&d, group(ids.clone())),
+        vec![],
+        vec![2, 0],
+        vec![1],
+    );
+    assert!(made.ok, "{made:?}");
+    let wrapper = &made.events[0].changes.created[0];
+    let path = json!([wrapper, ids[1]]);
+    dims[2]["paths"] = json!([path, path]);
+    let mut opened = Document::from_fm(&saved(&d)).unwrap();
+    assert_eq!(lines(&mut opened), dims);
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    let (_, _, restored, labels) = d
+        .regroup_rows_with_annotations(&undo.events[0], &[])
+        .unwrap();
+    assert_eq!(restored, [2, 0]);
+    assert_eq!(labels, [1]);
+    assert_eq!(saved(&d), before);
+
+    let mut steps = panel_regroup_steps(&mut d, "pair", &ids, &json!([{"kind":"face","index":0}]));
+    for i in 0..4 {
+        steps[0]["selections"][1]["elements"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"edge","index":i}));
+    }
+    let status = d.status();
+    for picked in [vec![2], vec![0]] {
+        let denied = d.execute_regroup_gesture_with_annotations(
+            regroup_request(&d, steps.clone()),
+            vec![],
+            picked,
+            vec![0],
+        );
+        assert!(!denied.ok && denied.events.is_empty(), "{denied:?}");
+        assert_eq!(denied.error.unwrap().code, "object_in_use");
+        assert_eq!(d.status(), status);
+        assert_eq!(d.export_fm(), before);
+    }
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(lines(&mut d), dims);
+}
+
+#[test]
+fn regroup_annotations_invalid_rows_layers_or_non_group_commands_leave_no_history() {
+    let (mut d, ids) = annotated_panels();
+    let before = saved(&d);
+    let stale = regroup_request(&d, group(ids.clone()));
+    let refused = |d: &mut Document, request, guides, dims, labels| {
+        let status = d.status();
+        let original = d.export_fm();
+        let failed = d.execute_regroup_gesture_with_annotations(request, guides, dims, labels);
+        assert!(!failed.ok && failed.events.is_empty(), "{failed:?}");
+        assert_eq!(d.status(), status);
+        assert_eq!(d.export_fm(), original);
+    };
+    for (guides, dims, labels) in [
+        (vec![0, 0], vec![0], vec![0]),
+        (vec![0], vec![1, 1], vec![0]),
+        (vec![], vec![0], vec![0, 0]),
+        (vec![0], vec![2], vec![0]),
+        (vec![1], vec![0], vec![usize::MAX]),
+    ] {
+        refused(&mut d, stale.clone(), guides, dims, labels);
+    }
+    let unrelated = regroup_request(
+        &d,
+        json!([{"op":"rename","target":{"id":ids[0]},"name":"Other"}]),
+    );
+    refused(&mut d, unrelated, vec![], vec![0], vec![1]);
+    for state in [
+        json!({"op":"set_layer_state","name":"Notes","locked":true}),
+        json!({"op":"set_layer_state","name":"Notes","visible":false}),
+    ] {
+        ok(&mut d, "apply", json!([state]));
+        let current = regroup_request(&d, group(ids.clone()));
+        refused(&mut d, stale.clone(), vec![], vec![0], vec![0]);
+        refused(&mut d, current.clone(), vec![], vec![1], vec![0]);
+        refused(&mut d, current, vec![], vec![0], vec![1]);
+        let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+        assert!(d
+            .regroup_rows_with_annotations(&undo.events[0], &[])
+            .is_none());
+        assert_eq!(saved(&d), before);
+    }
+}
+
+#[test]
+fn mixed_explode_annotations_only_selects_the_lifted_panel_and_restores_its_wrapper() {
+    use formo_api::ElementKind;
+    for weld in [true, false] {
+        let (mut d, ids) = annotated_panels();
+        let panel = ids[0].as_str().unwrap();
+        if !weld {
+            ok(
+                &mut d,
+                "apply",
+                json!([{"op":"make_component","target":{"id":panel}}]),
+            );
+        }
+        ok(
+            &mut d,
+            "apply",
+            json!([
+                {"op":"define_material","name":"Brick","rgb":[192,60,35]},
+                {"op":"define_material","name":"Stone","rgb":[120,100,95]},
+                {"op":"paint","target":{"id":panel},"material":"Brick"},
+                {"op":"paint","target":{"id":ids[1]},"material":"Stone"},
+                {"op":"add_dimension","target":{"id":panel},
+                    "binding":{"kind":"span","axis":"x"},"offset":[0,250,0]}
+            ]),
+        );
+        let original = lines(&mut d);
+        let grouped = ungroup_gesture(&mut d, group(json!([panel])));
+        assert!(grouped.ok, "{grouped:?}");
+        let wrapper = &grouped.events[0].changes.created[0];
+        let before = saved(&d);
+        let mut d = Document::from_fm(&before).unwrap();
+        let request = regroup_request(&d, ungroup(&json!(wrapper)));
+        let made = if weld {
+            d.execute_regroup_gesture_with_annotations(request, vec![3, 0], vec![2, 0], vec![1, 0])
+        } else {
+            d.execute_regroup_gesture(request, vec![3, 0])
+        };
+        assert!(made.ok && made.events.len() == 1, "{made:?}");
+        let lifted = |d: &Document, event: &formo_api::Event| {
+            assert!(!event.changes.guides_changed && !event.changes.labels_changed);
+            let (pick, g, m, l) = d.regroup_rows_with_annotations(event, &[]).unwrap();
+            assert!(g.is_empty() && m.is_empty() && l.is_empty());
+            if weld {
+                assert!(pick.whole.is_empty());
+                assert_eq!(pick.parts.len(), 1);
+                let part = &pick.parts[panel];
+                let indices = |kind| {
+                    part.iter()
+                        .filter_map(|e| (e.kind == kind).then_some(e.index))
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(indices(ElementKind::Face), [0]);
+                assert_eq!(indices(ElementKind::Edge), [0, 1, 2, 3]);
+            } else {
+                assert_eq!(pick.whole, [panel]);
+                assert!(pick.parts.is_empty());
+            }
+        };
+        lifted(&d, &made.events[0]);
+        let after = saved(&d);
+        let mut reopened = Document::from_fm(&after).unwrap();
+        assert_eq!(lines(&mut reopened), original);
+        assert!(reopened
+            .regroup_rows_with_annotations(&made.events[0], &[])
+            .is_none());
+        let file: Value = serde_json::from_slice(&after).unwrap();
+        let old: Value = serde_json::from_slice(&before).unwrap();
+        for key in ["guides", "guide_circles", "text_labels"] {
+            assert_eq!(file["scene"][key], old["scene"][key]);
+        }
+        if weld {
+            let mesh = &file["scene"]["protos"][0];
+            assert_eq!(mesh["edges"].as_array().unwrap().len(), 7);
+            assert_eq!(mesh["faces"].as_array().unwrap().len(), 2);
+            for (i, material) in ["Brick", "Stone"].iter().enumerate() {
+                assert_eq!(mesh["faces"][i]["mat"], *material);
+                assert_eq!(mesh["faces"][i]["back"], true);
+            }
+        }
+        let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+        assert!(d
+            .regroup_rows_with_annotations(&made.events[0], &[])
+            .is_none());
+        let prior = &undo.events[0];
+        assert!(d
+            .regroup_rows_with_annotations(prior, std::slice::from_ref(wrapper))
+            .is_none());
+        let (pick, g, m, l) = d.regroup_rows_with_annotations(prior, &[]).unwrap();
+        assert_eq!(pick.whole, std::slice::from_ref(wrapper));
+        assert!(pick.parts.is_empty());
+        assert_eq!(g, [3, 0]);
+        if weld {
+            assert_eq!(m, [2, 0]);
+            assert_eq!(l, [1, 0]);
+            assert!(d.regroup_rows(prior, &[]).is_none());
+        } else {
+            assert!(m.is_empty() && l.is_empty());
+            assert_eq!(d.regroup_rows(prior, &[]).unwrap().1, g);
+        }
+        let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+        lifted(&d, &redo.events[0]);
+        assert_eq!(saved(&d), after);
+    }
+}
+
+#[test]
+fn mixed_explode_annotations_rejects_invalid_rows_stale_scope_and_protected_contacts() {
+    let (mut d, ids) = annotated_panels();
+    let wrapped = ungroup_gesture(&mut d, group(json!([ids[0]])));
+    let root = &wrapped.events[0].changes.created[0];
+    let steps = ungroup(&json!(root));
+    let before = saved(&d);
+    let current = regroup_request(&d, steps.clone());
+    let denied = |d: &mut Document, req, g, m, l| {
+        let original = d.export_fm();
+        let status = d.status();
+        let reply = d.execute_regroup_gesture_with_annotations(req, g, m, l);
+        assert!(!reply.ok && reply.events.is_empty(), "{reply:?}");
+        assert_eq!(d.status(), status);
+        assert_eq!(d.export_fm(), original);
+    };
+    for (g, m, l) in [
+        (vec![], vec![], vec![]),
+        (vec![1, 1], vec![0], vec![1]),
+        (vec![2], vec![0, 0], vec![1]),
+        (vec![3], vec![0], vec![1, 1]),
+        (vec![4], vec![0], vec![1]),
+        (vec![0], vec![2], vec![1]),
+        (vec![0], vec![0], vec![2]),
+    ] {
+        denied(&mut d, current.clone(), g, m, l);
+    }
+    for malformed in [
+        ungroup(&ids[1]),
+        json!([steps[0], steps[0]]),
+        json!([steps[0],{"op":"rename","target":{"id":ids[1]},"name":"Changed"}]),
+        json!([{"op":"ungroup_member","path":[root],"id":ids[0]}]),
+    ] {
+        let req = regroup_request(&d, malformed);
+        denied(&mut d, req, vec![0], vec![1], vec![0]);
+    }
+    let mut preview = current.clone();
+    preview.action = formo_api::Action::Preview;
+    denied(&mut d, preview, vec![0], vec![1], vec![0]);
+    let mut no_base = current.clone();
+    no_base.base = None;
+    denied(&mut d, no_base, vec![0], vec![1], vec![0]);
+    for block in [
+        json!({"op":"set_layer_state","name":"Notes","locked":true}),
+        json!({"op":"set_layer_state","name":"Notes","visible":false}),
+        json!({"op":"edit_objects","targets":[{"id":root}],"edit":{"op":"set_locked","locked":true}}),
+        json!({"op":"set_document_data","plugin":"fixture","value":{"tag":"West"},
+            "schema":{"to":{"version":1,"objects":[{"root_id":root,"path":[ids[0]]}]}}}),
+    ] {
+        ok(&mut d, "apply", json!([block]));
+        let req = regroup_request(&d, steps.clone());
+        denied(&mut d, req.clone(), vec![], vec![1], vec![]);
+        denied(&mut d, req, vec![], vec![], vec![1]);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+        denied(&mut d, current.clone(), vec![], vec![0], vec![]);
+    }
+    let retry = d.execute_regroup_gesture_with_annotations(
+        regroup_request(&d, steps),
+        vec![],
+        vec![],
+        vec![1],
+    );
+    assert!(retry.ok, "{retry:?}");
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    let (_, g, m, l) = d
+        .regroup_rows_with_annotations(&undo.events[0], &[])
+        .unwrap();
+    assert!(g.is_empty() && m.is_empty());
+    assert_eq!(l, [1]);
+    assert_eq!(saved(&d), before);
+}
+
+#[test]
+fn measured_explode_restores_a_lifted_face_on_original_edges_without_touching_the_wire() {
+    // Same edge order, guide origins and dimension endpoints as the annotated
+    // desktop replay. Only the left face is lifted, leaving all eight edges.
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"define_material","name":"Brick","rgb":[192,60,35]},
+            {"op":"define_material","name":"Stone","rgb":[120,100,95]},
+            {"op":"build_mesh","mesh":{
+                "points":[[0,0,0],[1000,0,0],[2000,0,0],[0,1000,0],[1000,1000,0],[2000,1000,0],[-1600,0,0],[-1600,1000,0]],
+                "edges":[[1,4],[6,7]],"faces":[[[0,1,4,3]],[[1,2,5,4]]]},
+                "attributes":{"faces":[{"face":0,"material":"Brick","back_material":"Stone"},
+                    {"face":1,"material":"Stone","back_material":"Brick"}]}},
+            {"op":"add_guide","point":[250,250,0],"origin":[125,250,0]},
+            {"op":"add_guide","point":[1500,250,0]}
+        ]),
+    );
+    let id = made["events"][0]["changes"]["created"][0].as_str().unwrap();
+    let target = json!({"id":id});
+    let query = ok(
+        &mut d,
+        "query",
+        json!([{"op":"read_meshes","targets":[target]}]),
+    );
+    let read = &query["results"][0];
+    let points = read["definitions"][0]["points"].as_array().unwrap();
+    let endpoints = [1., 2.].map(|x| {
+        points
+            .iter()
+            .position(|p| p == &json!([x, 0., 0.]))
+            .unwrap()
+    });
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"add_dimension","target":target,
+        "binding":{"kind":"vertices","expected":read["instances"][0]["handle"],"vertices":endpoints},
+        "offset":[0,500,0]}]),
+    );
+    let label = ungroup_gesture(
+        &mut d,
+        json!([{"op":"edit_leader","edit":{"kind":"place",
+        "anchor":[2000,1000,0],"at":[1500,750,0],"text":"Facade"}}]),
+    );
+    assert!(label.ok, "{label:?}");
+    let original: Value = serde_json::from_slice(&saved(&d)).unwrap();
+    let h = family_group_handle(&mut d, target.clone());
+    let face = json!([{"kind":"face","index":0}]);
+    let group = ungroup_gesture(
+        &mut d,
+        json!([
+            {"op":"group_elements","name":"Panel","whole":[],
+                "selections":[{"id":id,"expected":h,"elements":face}]},
+            {"op":"edit_topology","target":target,"expected":h,
+                "edit":{"kind":"erase_elements","elements":face,"keep_shared":true}}
+        ]),
+    );
+    assert!(group.ok, "{group:?}");
+    let before = saved(&d);
+    let grouped: Value = serde_json::from_slice(&before).unwrap();
+    let shell = &grouped["scene"]["groups"][1];
+    let child = &shell["children"][0];
+    let inside = &grouped["scene"]["protos"][child["proto"].as_u64().unwrap() as usize];
+    let mut d = Document::from_fm(&before).unwrap();
+    let result = d.execute_regroup_gesture_with_annotations(
+        regroup_request(&d, ungroup(&shell["uid"])),
+        vec![1],
+        vec![0],
+        vec![0],
+    );
+    assert!(result.ok && result.events.len() == 1, "{result:?}");
+    let after = saved(&d);
+    let flat: Value = serde_json::from_slice(&after).unwrap();
+    let scene = &flat["scene"];
+    assert_eq!(scene["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(scene["groups"][0]["uid"], id);
+    for key in ["dimensions", "guides", "text_labels"] {
+        assert_eq!(scene[key], original["scene"][key]);
+    }
+    for which in ["a", "b"] {
+        assert_eq!(
+            scene["dimensions"][0]["anchors"][which]["path"],
+            json!([id])
+        );
+    }
+    let mesh = &scene["protos"][0];
+    let old = &original["scene"]["protos"][0];
+    let edges = mesh["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), 8);
+    assert!(old["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|edge| edges.contains(edge)));
+    assert_eq!(mesh["faces"], json!([old["faces"][1], old["faces"][0]]));
+    let picked = |doc: &Document, event: &formo_api::Event| {
+        let parent = event.changes.reparented.as_ref().unwrap();
+        assert_eq!(json!(parent.joined), json!([[child["uid"], id]]));
+        let (sel, g, m, l) = doc.regroup_rows_with_annotations(event, &[]).unwrap();
+        assert!(sel.whole.is_empty() && g.is_empty() && m.is_empty() && l.is_empty());
+        assert_eq!(sel.parts.len(), 1);
+        let mut selected = Vec::new();
+        for (i, edge) in edges.iter().enumerate() {
+            if inside["edges"].as_array().unwrap().contains(edge) {
+                selected.push(json!({"kind":"edge","index":i}));
+            }
+        }
+        assert_eq!(selected.len(), 4);
+        selected.push(json!({"kind":"face","index":1}));
+        assert_eq!(json!(sel.parts[id]), json!(selected));
+    };
+    picked(&d, &result.events[0]);
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    let (sel, g, m, l) = d
+        .regroup_rows_with_annotations(&undo.events[0], &[])
+        .unwrap();
+    assert_eq!(json!(sel.whole), json!([shell["uid"]]));
+    assert!(sel.parts.is_empty());
+    assert_eq!((g, m, l), (vec![1], vec![0], vec![0]));
+    let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+    picked(&d, &redo.events[0]);
+    assert_eq!(saved(&d), after);
+}
+
+#[test]
+fn measured_explode_welds_the_unbound_panel_in_either_creation_order() {
+    use formo_api::ElementKind;
+    for reverse in [false, true] {
+        for split in [false, true] {
+            let (mut d, ids) = if !split {
+                annotated_panels()
+            } else {
+                let mut d = Document::default();
+                let mut shapes = json!([
+                    {"op":"rectangle","size":[1000,1000]},
+                    {"op":"rectangle","origin":[1000,250,0],"size":[1000,500]}
+                ]);
+                if reverse {
+                    shapes.as_array_mut().unwrap().reverse();
+                }
+                let made = ok(&mut d, "apply", shapes);
+                (d, made["events"][0]["changes"]["created"].clone())
+            };
+            let i = usize::from(reverse);
+            let lifted = &ids[i];
+            let owner = ids[1 - i].as_str().unwrap();
+            ok(
+                &mut d,
+                "apply",
+                json!([{"op":"add_dimension","target":{"id":owner},
+                "binding":{"kind":"span","axis":"x"},"offset":[0,250,0]}]),
+            );
+            let expected = lines(&mut d);
+            let wrapped = ungroup_gesture(&mut d, group(json!([lifted])));
+            let wrapper = &wrapped.events[0].changes.created[0];
+            let before = saved(&d);
+            let steps = ungroup(&json!(wrapper));
+            let result = if split {
+                ungroup_gesture(&mut d, steps)
+            } else {
+                // The measured neighbor survives even when its dimension is
+                // not selected. Its dimension was the only binding in M340.
+                d.execute_regroup_gesture_with_annotations(
+                    regroup_request(&d, steps),
+                    vec![],
+                    vec![1],
+                    vec![],
+                )
+            };
+            assert!(result.ok && result.events.len() == 1, "{result:?}");
+            let event = &result.events[0];
+            assert_eq!(
+                json!(event.changes.reparented.as_ref().unwrap().joined),
+                json!([[lifted, owner]])
+            );
+            let selected = d.regroup_selection(event, &[]).unwrap();
+            assert!(selected.whole.is_empty());
+            assert_eq!(selected.parts.len(), 1);
+            let part = &selected.parts[owner];
+            let indices = |kind| {
+                part.iter()
+                    .filter_map(|e| (e.kind == kind).then_some(e.index))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(indices(ElementKind::Face), [1]);
+            let edges = indices(ElementKind::Edge);
+            assert_eq!(edges.len(), if split { 6 } else { 4 });
+            assert_eq!(edges.iter().filter(|&&e| e < 4).count(), 1);
+            let after = saved(&d);
+            let mut reopened = Document::from_fm(&after).unwrap();
+            assert_eq!(lines(&mut reopened), expected);
+            ok(&mut d, "undo", json!([]));
+            assert_eq!(saved(&d), before);
+            ok(&mut d, "redo", json!([]));
+            assert_eq!(saved(&d), after);
+        }
+    }
+}
+
+#[test]
+fn measured_explode_rejects_two_anchors_or_plugin_references_atomically() {
+    for protection in ["both", "child", "owner", "bridge"] {
+        let (mut d, ids) = annotated_panels();
+        let dimension = |id: &Value| {
+            json!({"op":"add_dimension","target":{"id":id},
+            "binding":{"kind":"span","axis":"x"},"offset":[0,250,0]})
+        };
+        ok(&mut d, "apply", json!([dimension(&ids[1])]));
+        match protection {
+            "both" => {
+                ok(&mut d, "apply", json!([dimension(&ids[0])]));
+            }
+            "bridge" => {
+                let other = ok(
+                    &mut d,
+                    "apply",
+                    json!([
+                        {"op":"rectangle","origin":[-1000,0,0],"size":[1000,1000]}
+                    ]),
+                );
+                ok(
+                    &mut d,
+                    "apply",
+                    json!([dimension(&other["events"][0]["changes"]["created"][0])]),
+                );
+            }
+            _ => {}
+        }
+        let grouped = ungroup_gesture(&mut d, group(json!([ids[0]])));
+        assert!(grouped.ok, "{grouped:?}");
+        let wrapper = &grouped.events[0].changes.created[0];
+        if matches!(protection, "child" | "owner") {
+            let target = if protection == "child" {
+                json!({"root_id":wrapper,"path":[ids[0]]})
+            } else {
+                json!({"id":ids[1]})
+            };
+            ok(
+                &mut d,
+                "apply",
+                json!([{"op":"set_document_data","plugin":"fixture","value":{"tag":"Keep"},
+                "schema":{"to":{"version":1,"objects":[target]}}}]),
+            );
+        }
+        let before = saved(&d);
+        let status = d.status();
+        for (m, l) in [(vec![1], vec![]), (vec![], vec![1]), (vec![2], vec![0])] {
+            let fail = d.execute_regroup_gesture_with_annotations(
+                regroup_request(&d, ungroup(&json!(wrapper))),
+                vec![],
+                m,
+                l,
+            );
+            assert!(!fail.ok && fail.events.is_empty(), "{protection}: {fail:?}");
+            assert_eq!(d.status(), status);
+            assert_eq!(d.export_fm(), before);
+        }
+        ok(&mut d, "undo", json!([]));
+        ok(&mut d, "redo", json!([]));
+        assert_eq!(saved(&d), before);
+    }
+}
+
+#[test]
+fn measured_explode_rejects_one_dimension_spanning_both_owners_in_either_direction() {
+    for first in [0usize, 1] {
+        let (mut d, ids) = guided_panels();
+        let a = json!({"id":ids[first]});
+        let b = json!({"id":ids[1-first]});
+        let handles = [
+            family_group_handle(&mut d, a.clone()),
+            family_group_handle(&mut d, b),
+        ];
+        ok(
+            &mut d,
+            "apply",
+            json!([{"op":"add_dimension","target":a,
+            "binding":{"kind":"between_vertices","expected":handles,"vertices":[0,0]},
+            "offset":[0,250,0]}]),
+        );
+        let wrapped = ungroup_gesture(&mut d, group(json!([ids[0]])));
+        assert!(wrapped.ok, "{wrapped:?}");
+        let wrapper = &wrapped.events[0].changes.created[0];
+        let before = saved(&d);
+        let mut paths = [json!([wrapper, ids[0]]), json!([ids[1]])];
+        if first == 1 {
+            paths.reverse();
+        }
+        let bound = lines(&mut d);
+        assert_eq!(bound[0]["paths"], json!(paths));
+        let status = d.status();
+        let fail = d.execute_regroup_gesture_with_annotations(
+            regroup_request(&d, ungroup(&json!(wrapper))),
+            vec![0],
+            vec![0],
+            vec![],
+        );
+        assert!(!fail.ok && fail.events.is_empty(), "{fail:?}");
+        assert_eq!(d.status(), status);
+        assert_eq!(saved(&d), before);
+        assert_eq!(lines(&mut d), bound);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(
+            lines(&mut d)[0]["paths"],
+            json!([[ids[first]], [ids[1 - first]]])
+        );
+        ok(&mut d, "redo", json!([]));
+        assert_eq!(saved(&d), before);
+    }
+}
+
+#[test]
+fn measured_explode_ignores_a_protected_neighbor_with_only_overlapping_bounds() {
+    let mut d = Document::default();
+    // This measured triangle is visited first. Its box overlaps the left
+    // panel at the upper left, but the diagonal stays clear of the corner.
+    let created = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"build_mesh","as":"near","mesh":{
+                "points":[[100,1400,0],[-400,1400,0],[-400,900,0]],
+                "edges":[[0,1],[1,2],[2,0]],"faces":[[[0,1,2]]]}},
+            {"op":"rectangle","size":[1000,1000]},
+            {"op":"rectangle","as":"right","origin":[1000,0,0],"size":[1000,1000]},
+            {"op":"add_dimension","target":{"ref":"near"},
+                "binding":{"kind":"span","axis":"x"},"offset":[0,250,0]},
+            {"op":"add_dimension","target":{"ref":"right"},
+                "binding":{"kind":"span","axis":"x"},"offset":[0,250,0]}
+        ]),
+    );
+    let ids = &created["events"][0]["changes"]["created"];
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"set_document_data","plugin":"fixture","value":{"tag":"Keep"},
+        "schema":{"to":{"version":1,"objects":[{"id":ids[0]}]}}}]),
+    );
+    let wrapped = ungroup_gesture(&mut d, group(json!([ids[1]])));
+    assert!(wrapped.ok, "{wrapped:?}");
+    let wrapper = &wrapped.events[0].changes.created[0];
+    let before = saved(&d);
+    let expected = lines(&mut d);
+    let applied = d.execute_regroup_gesture_with_annotations(
+        regroup_request(&d, ungroup(&json!(wrapper))),
+        vec![],
+        vec![0, 1],
+        vec![],
+    );
+    assert!(applied.ok && applied.events.len() == 1, "{applied:?}");
+    let event = &applied.events[0];
+    assert_eq!(
+        json!(event.changes.reparented.as_ref().unwrap().joined),
+        json!([[ids[1], ids[2]]])
+    );
+    let after = saved(&d);
+    let old: Value = serde_json::from_slice(&before).unwrap();
+    let new: Value = serde_json::from_slice(&after).unwrap();
+    assert!(old["scene"]["plugin_data"].is_object());
+    assert_eq!(new["scene"]["plugin_data"], old["scene"]["plugin_data"]);
+    for key in ["groups", "protos"] {
+        assert_eq!(new["scene"][key][0], old["scene"][key][0]);
+    }
+    let mut reopened = Document::from_fm(&after).unwrap();
+    assert_eq!(lines(&mut reopened), expected);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), after);
+}
+
+fn unique_panel_selection() -> (Document, Vec<String>, formo_core::model::CopiedSelection) {
+    let (mut d, panels) = annotated_panels();
+    let mut ids: Vec<String> = serde_json::from_value(panels).unwrap();
+    let made = execute(
+        &mut d,
+        Access::OWNER,
+        "apply",
+        json!([
+            {"op":"rename","target":{"id":ids[1]},"name":"Panel"},
+            {"op":"make_component","target":{"id":ids[1]}},
+            {"op":"instance","target":{"id":ids[1]},"origin":[3000,0,0]},
+            {"op":"instance","target":{"id":ids[1]},"origin":[5000,0,0]},
+            {"op":"instance","target":{"id":ids[1]},"origin":[7000,0,0]},
+            {"op":"box","size":[1000,1000,1000],"origin":[9000,0,0]}
+        ]),
+    );
+    assert!(made.ok, "{made:?}");
+    ids.extend(made.events[0].changes.created.iter().cloned());
+    let wrapped = ungroup_gesture(&mut d, group(json!([ids[5]])));
+    assert!(wrapped.ok, "{wrapped:?}");
+    ids[5] = wrapped.events[0].changes.created[0].clone();
+    ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"define_material","name":"Clay","rgb":[125,75,10]},
+            {"op":"paint","target":{"id":ids[3]},"material":"Clay"},
+            {"op":"edit_objects","targets":[{"id":ids[3]}],"edit":{"op":"assign_layer","layer":"Notes"}},
+            {"op":"add_dimension","target":{"id":ids[3]},"binding":{"kind":"span","axis":"x"},"offset":[0,300,0]},
+            {"op":"add_dimension","target":{"id":ids[4]},"binding":{"kind":"span","axis":"x"},"offset":[0,300,0]}
+        ]),
+    );
+    let geometry = formo_core::model::CopiedSelection {
+        whole: vec![ids[3].clone(), ids[5].clone(), ids[1].clone()],
+        parts: [(
+            ids[0].clone(),
+            serde_json::from_value(json!([
+                {"kind":"edge","index":2},{"kind":"face","index":0}
+            ]))
+            .unwrap(),
+        )]
+        .into(),
+    };
+    (d, ids, geometry)
+}
+
+#[test]
+fn mixed_unique_annotations_preserves_exact_rows_across_definition_handoff_and_history() {
+    let (mut d, ids, geometry) = unique_panel_selection();
+    let before = saved(&d);
+    let measures = lines(&mut d);
+    for (g, m, l) in [
+        (vec![3, 0], vec![3, 0, 2], vec![1, 0]),
+        (vec![2], vec![], vec![]),
+        (vec![], vec![2], vec![]),
+        (vec![], vec![], vec![0]),
+    ] {
+        let mut d = Document::from_fm(&before).unwrap();
+        let mut steps = json!([
+            {"op":"make_unique","target":{"id":ids[1]}},
+            {"op":"make_unique","target":{"id":ids[3]}}
+        ]);
+        if !m.is_empty() {
+            steps
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"op":"edit_objects","targets":[{"id":ids[3]}],
+                "edit":{"op":"rename","names":["Panel #2"]}}));
+        }
+        let request = regroup_request(&d, steps);
+        let made = d.execute_make_unique_gesture(
+            request,
+            geometry.clone(),
+            g.clone(),
+            m.clone(),
+            l.clone(),
+        );
+        assert!(made.ok && made.events.len() == 1, "{made:?}");
+        let check = |d: &Document, event: &formo_api::Event| {
+            let (selected, guides, dims, labels) =
+                d.make_unique_rows_with_annotations(event, &[]).unwrap();
+            assert_eq!(selected.whole, geometry.whole);
+            assert_eq!(selected.parts, geometry.parts);
+            assert_eq!(guides, g);
+            assert_eq!(dims, m);
+            assert_eq!(labels, l);
+            assert!(d
+                .make_unique_rows_with_annotations(event, &ids[5..])
+                .is_none());
+            let foreign = serde_json::from_value(json!(event)).unwrap();
+            assert!(d.make_unique_rows_with_annotations(&foreign, &[]).is_none());
+            let mut forged = event.clone();
+            forged.replay_of = Some("wrong".into());
+            assert!(d.make_unique_rows_with_annotations(&forged, &[]).is_none());
+        };
+        check(&d, &made.events[0]);
+        let after = saved(&d);
+        let old: Value = serde_json::from_slice(&before).unwrap();
+        let new: Value = serde_json::from_slice(&after).unwrap();
+        let rows = &new["scene"]["groups"];
+        let prior = &old["scene"]["groups"];
+        assert_eq!(rows[0], prior[0]);
+        assert_eq!(rows[5]["uid"], ids[5]);
+        let child = &rows[5]["children"][0];
+        let previous = &prior[5]["children"][0];
+        assert_eq!(child["uid"], previous["uid"]);
+        assert_eq!(
+            new["scene"]["protos"][child["proto"].as_u64().unwrap() as usize],
+            old["scene"]["protos"][previous["proto"].as_u64().unwrap() as usize]
+        );
+        assert_eq!(new["scene"]["protos"][0], old["scene"]["protos"][0]);
+        assert_eq!(rows[2]["proto"], rows[4]["proto"]);
+        assert_ne!(rows[1]["proto"], rows[2]["proto"]);
+        assert_ne!(rows[3]["proto"], rows[2]["proto"]);
+        assert_ne!(rows[1]["proto"], rows[3]["proto"]);
+        for i in 1..=4 {
+            assert_eq!(rows[i]["uid"], ids[i]);
+            assert_eq!(rows[i]["component"], true);
+            assert_eq!(rows[i]["xform"], prior[i]["xform"]);
+        }
+        assert_eq!(rows[3]["material"]["mat"], "Clay");
+        assert_eq!(rows[3]["layer"], "Notes");
+        if !m.is_empty() {
+            assert_eq!(rows[3]["name"], "Panel #2");
+        }
+        for key in ["guides", "guide_circles", "text_labels"] {
+            assert_eq!(old["scene"][key], new["scene"][key]);
+        }
+        let mut reopened = Document::from_fm(&after).unwrap();
+        assert_eq!(lines(&mut reopened), measures);
+        assert!(reopened
+            .make_unique_rows_with_annotations(&made.events[0], &[])
+            .is_none());
+        let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+        check(&d, &undo.events[0]);
+        assert!(d
+            .make_unique_rows_with_annotations(&made.events[0], &[])
+            .is_none());
+        let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+        assert_eq!(saved(&d), after);
+        check(&d, &redo.events[0]);
+    }
+}
+
+#[test]
+fn mixed_unique_annotations_rejects_unrelated_commands_stale_targets_and_invalid_rows() {
+    use formo_api::ElementKind;
+    let (mut d, ids, pick) = unique_panel_selection();
+    let before = saved(&d);
+    let unique = |i: usize| json!({"op":"make_unique","target":{"id":ids[i]}});
+    let rename = |i: usize| {
+        json!({"op":"edit_objects","targets":[{"id":ids[i]}],
+            "edit":{"op":"rename","names":["Panel #2"]}})
+    };
+    let command = json!([unique(1), unique(3)]);
+    let base = regroup_request(&d, command.clone());
+    let reject = |doc: &mut Document, req, geometry, g, m, l| {
+        let original = doc.export_fm();
+        let status = doc.status();
+        let reply = doc.execute_make_unique_gesture(req, geometry, g, m, l);
+        assert!(!reply.ok && reply.events.is_empty(), "{reply:?}");
+        assert_eq!(doc.status(), status);
+        assert_eq!(doc.export_fm(), original);
+    };
+    for steps in [
+        json!([unique(1)]),
+        json!([unique(1), unique(2), unique(3)]),
+        json!([unique(1), unique(1), unique(3)]),
+        json!([unique(1), unique(3), unique(5)]),
+        json!([unique(1), rename(1), unique(3)]),
+        json!([unique(1), unique(3), rename(2)]),
+        json!([unique(1),unique(3),{"op":"edit_objects","targets":[{"id":ids[1]},{"id":ids[1]}],
+            "edit":{"op":"rename","names":["A","B"]}}]),
+        json!([unique(1),unique(3),{"op":"translate","target":{"id":ids[1]},"delta":[100,0,0]}]),
+    ] {
+        let req = regroup_request(&d, steps);
+        reject(&mut d, req, pick.clone(), vec![], vec![0], vec![]);
+    }
+    for (g, m, l) in [
+        (vec![], vec![], vec![]),
+        (vec![1, 1], vec![0], vec![]),
+        (vec![], vec![2, 2], vec![0]),
+        (vec![], vec![1], vec![1, 1]),
+        (vec![4], vec![], vec![]),
+        (vec![], vec![4], vec![]),
+        (vec![], vec![], vec![2]),
+    ] {
+        reject(&mut d, base.clone(), pick.clone(), g, m, l);
+    }
+    for bad in [
+        "overlap",
+        "duplicate",
+        "partial",
+        "unknown",
+        "vertex",
+        "edge",
+        "face",
+        "repeated",
+    ] {
+        let mut invalid = pick.clone();
+        let mut elems = invalid.parts.remove(&ids[0]).unwrap();
+        match bad {
+            "overlap" => invalid.whole.push(ids[0].clone()),
+            "duplicate" => invalid.whole.push(ids[5].clone()),
+            "partial" => {
+                invalid.whole.retain(|id| id != &ids[1]);
+                invalid.parts.insert(ids[1].clone(), elems.clone());
+            }
+            "unknown" => invalid.whole.push("missing".into()),
+            "vertex" => {
+                elems[0].kind = ElementKind::Vertex;
+                elems[0].index = 4; // A rectangle has four public vertex rows.
+            }
+            "edge" => elems[0].index = 4,
+            "face" => elems[1].index = 1,
+            _ => elems.push(elems[0]),
+        }
+        invalid.parts.insert(ids[0].clone(), elems);
+        reject(&mut d, base.clone(), invalid, vec![0], vec![], vec![]);
+    }
+    let mut preview = base.clone();
+    preview.action = formo_api::Action::Preview;
+    reject(&mut d, preview, pick.clone(), vec![0], vec![], vec![]);
+    let mut missing = base.clone();
+    missing.base = None;
+    reject(&mut d, missing, pick.clone(), vec![0], vec![], vec![]);
+    for block in [
+        json!({"op":"edit_objects","targets":[{"id":ids[0]}],"edit":{"op":"set_hidden","hidden":true}}),
+        json!({"op":"edit_objects","targets":[{"id":ids[5]}],"edit":{"op":"set_locked","locked":true}}),
+        json!({"op":"set_layer_state","name":"Notes","visible":false}),
+        json!({"op":"set_layer_state","name":"Notes","locked":true}),
+    ] {
+        ok(&mut d, "apply", json!([block]));
+        let req = regroup_request(&d, command.clone());
+        reject(&mut d, req, pick.clone(), vec![0], vec![1], vec![1]);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+        reject(&mut d, base.clone(), pick.clone(), vec![0], vec![], vec![]);
+    }
+    // An ordinary unannotated transaction cannot acquire this selection.
+    let ordinary = ungroup_gesture(&mut d, command);
+    assert!(ordinary.ok, "{ordinary:?}");
+    assert!(d
+        .make_unique_rows_with_annotations(&ordinary.events[0], &[])
+        .is_none());
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    assert!(d
+        .make_unique_rows_with_annotations(&undo.events[0], &[])
+        .is_none());
+    assert_eq!(saved(&d), before);
+}
+
+fn unique_vertex_scene() -> (Document, Vec<String>, String) {
+    let (mut d, ids, _) = unique_panel_selection();
+    // First-use vertex order is 4, 5, 3, 0, 1, 2 in the input point table.
+    // Only edge 3 is pickable, so its two ends have public indices 4 and 5.
+    let made = execute(
+        &mut d,
+        Access::OWNER,
+        "apply",
+        json!([
+            {"op":"define_layer","name":"Outline"},
+            {"op":"build_mesh","mesh":{
+                "points":[[0,4000,0],[1000,4000,0],[1000,5000,0],[0,5000,0],[2000,4000,0],[2000,5000,0]],
+                "edges":[[4,5],[3,0],[0,1],[1,2],[2,3]],"faces":[[[0,1,2,3]]],
+                "hidden":[1,2],"soft":[0,4]},
+                "attributes":{"edges":[{"edge":3,"layer":"Outline"}]}}
+        ]),
+    );
+    assert!(made.ok, "{made:?}");
+    let loose = made.events[0].changes.created[0].clone();
+    let target = json!({"id":loose});
+    let data = ok(
+        &mut d,
+        "query",
+        json!([{"op":"read_meshes","targets":[target]}]),
+    );
+    let mesh = &data["results"][0];
+    assert_eq!(mesh["definitions"][0]["edges"][3], json!([4, 5]));
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"add_dimension","target":target,
+        "binding":{"kind":"vertices","expected":mesh["instances"][0]["handle"],"vertices":[4,5]},
+        "offset":[200,0,0]}]),
+    );
+    (d, ids, loose)
+}
+
+#[test]
+fn unique_vertex_restores_the_original_index_alone_or_with_edges_and_faces() {
+    let (mut d, ids, loose) = unique_vertex_scene();
+    let before = saved(&d);
+    let measures = lines(&mut d);
+    for mixed in [false, true] {
+        let mut d = Document::from_fm(&before).unwrap();
+        let mut pick = formo_core::model::CopiedSelection::default();
+        pick.whole.push(ids[3].clone());
+        let (g, m, l, rows) = if mixed {
+            (
+                vec![],
+                vec![4, 2],
+                vec![1],
+                json!([
+                    {"kind":"vertex","index":5},{"kind":"face","index":0},
+                    {"kind":"edge","index":3},{"kind":"vertex","index":4}
+                ]),
+            )
+        } else {
+            (
+                vec![0],
+                vec![],
+                vec![],
+                json!([{"kind":"vertex","index":4}]),
+            )
+        };
+        pick.parts
+            .insert(loose.clone(), serde_json::from_value(rows).unwrap());
+        let req = regroup_request(&d, json!([{"op":"make_unique","target":{"id":ids[3]}}]));
+        let made =
+            d.execute_make_unique_gesture(req, pick.clone(), g.clone(), m.clone(), l.clone());
+        assert!(made.ok && made.events.len() == 1, "{made:?}");
+        let check = |d: &Document, event: &formo_api::Event| {
+            let (sel, guides, dims, labels) =
+                d.make_unique_rows_with_annotations(event, &[]).unwrap();
+            assert_eq!(sel.whole, pick.whole);
+            assert_eq!(sel.parts, pick.parts);
+            assert_eq!(guides, g);
+            assert_eq!(dims, m);
+            assert_eq!(labels, l);
+        };
+        check(&d, &made.events[0]);
+        let after = saved(&d);
+        let mut reopened = Document::from_fm(&after).unwrap();
+        assert_eq!(lines(&mut reopened), measures);
+        let file: Value = serde_json::from_slice(&after).unwrap();
+        let groups = &file["scene"]["groups"];
+        assert_eq!(groups[1]["proto"], groups[2]["proto"]);
+        assert_eq!(groups[1]["proto"], groups[4]["proto"]);
+        assert_ne!(groups[1]["proto"], groups[3]["proto"]);
+        let inspect = |d: &mut Document| {
+            ok(
+                d,
+                "query",
+                json!([
+                    {"op":"read_meshes","targets":[{"id":loose}]}
+                ]),
+            )["results"][0]["definitions"][0]
+                .clone()
+        };
+        let mut original = Document::from_fm(&before).unwrap();
+        assert_eq!(inspect(&mut reopened), inspect(&mut original));
+        let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+        check(&d, &undo.events[0]);
+        assert_eq!(saved(&d), before);
+        let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+        check(&d, &redo.events[0]);
+        assert_eq!(saved(&d), after);
+    }
+}
+
+#[test]
+fn unique_vertex_rejects_hidden_soft_duplicate_or_blocked_grips_without_history() {
+    use formo_api::{Element, ElementKind};
+    let (mut d, ids, loose) = unique_vertex_scene();
+    let before = saved(&d);
+    let refuse = |d: &mut Document, indices: &[usize]| {
+        let status = d.status();
+        let original = d.export_fm();
+        let mut pick = formo_core::model::CopiedSelection::default();
+        pick.whole.push(ids[3].clone());
+        pick.parts.insert(
+            loose.clone(),
+            indices
+                .iter()
+                .map(|&index| Element {
+                    kind: ElementKind::Vertex,
+                    index,
+                })
+                .collect(),
+        );
+        let req = regroup_request(d, json!([{"op":"make_unique","target":{"id":ids[3]}}]));
+        let fail = d.execute_make_unique_gesture(req, pick, vec![0], vec![], vec![]);
+        assert!(!fail.ok && fail.events.is_empty(), "{indices:?}: {fail:?}");
+        assert_eq!(d.status(), status);
+        assert_eq!(d.export_fm(), original);
+    };
+    // Soft wire, soft/hidden junction, fully hidden corner on a visible
+    // face, and invalid or duplicate indices alongside one valid point.
+    for bad in [0, 1, 2, 3, 4, 6, usize::MAX] {
+        refuse(&mut d, &[4, bad]);
+    }
+    for block in [
+        json!({"op":"set_layer_state","name":"Outline","locked":true}),
+        json!({"op":"set_layer_state","name":"Outline","visible":false}),
+        json!({"op":"edit_objects","targets":[{"id":loose}],"edit":{"op":"set_locked","locked":true}}),
+        json!({"op":"edit_objects","targets":[{"id":loose}],"edit":{"op":"set_hidden","hidden":true}}),
+    ] {
+        ok(&mut d, "apply", json!([block]));
+        refuse(&mut d, &[4]);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+    }
+}
+
+#[test]
+fn mixed_replace_transfers_only_selected_families_and_keeps_the_last_definition() {
+    let (mut d, mut ids, mut pick) = unique_panel_selection();
+    let made = execute(
+        &mut d,
+        Access::OWNER,
+        "apply",
+        json!([
+            {"op":"rectangle","name":"Solo","as":"solo","origin":[11000,0,0],"size":[800,900]},
+            {"op":"make_component","target":{"ref":"solo"}},
+            {"op":"paint","target":{"ref":"solo"},"material":"Clay"},
+            {"op":"edit_objects","targets":[{"ref":"solo"}],"edit":{"op":"assign_layer","layer":"Notes"}},
+            {"op":"rectangle","name":"New","as":"new","origin":[13000,0,0],"size":[1200,2000]},
+            {"op":"make_component","target":{"ref":"new"}},
+            {"op":"instance","target":{"ref":"new"},"origin":[15000,0,0]}
+        ]),
+    );
+    assert!(made.ok, "{made:?}");
+    ids.extend(made.events[0].changes.created.iter().cloned());
+    // Replace the first panel and the last Solo. Instance 8 already belongs
+    // to New. The ordinary group and loose elements are only companions.
+    let targets = [ids[1].clone(), ids[6].clone(), ids[8].clone()];
+    pick.whole = vec![
+        ids[6].clone(),
+        ids[5].clone(),
+        ids[8].clone(),
+        ids[1].clone(),
+    ];
+    pick.parts
+        .get_mut(&ids[0])
+        .unwrap()
+        .push(formo_api::Element {
+            kind: formo_api::ElementKind::Vertex,
+            index: 1,
+        });
+    let dimensions = lines(&mut d);
+    let before = saved(&d);
+    let result = d.replace_components_with_selection(
+        &d.status().revision,
+        &targets,
+        &ids[7],
+        pick.clone(),
+        vec![3, 0],
+        vec![3, 1],
+        vec![1, 0],
+    );
+    assert!(result.ok && result.events.len() == 1, "{result:?}");
+    let check = |d: &Document, event: &formo_api::Event| {
+        let (sel, g, m, l) = d.replacement_rows_with_annotations(event, &[]).unwrap();
+        assert_eq!(sel.whole, pick.whole);
+        assert_eq!(sel.parts, pick.parts);
+        assert_eq!((g, m, l), (vec![3, 0], vec![3, 1], vec![1, 0]));
+        assert!(d
+            .replacement_rows_with_annotations(event, &ids[5..6])
+            .is_none());
+        let mut forged = event.clone();
+        forged.replay_of = Some("wrong".into());
+        assert!(d.replacement_rows_with_annotations(&forged, &[]).is_none());
+        let foreign = serde_json::from_value(json!(event)).unwrap();
+        assert!(d.replacement_rows_with_annotations(&foreign, &[]).is_none());
+    };
+    check(&d, &result.events[0]);
+    let after = saved(&d);
+    let a: Value = serde_json::from_slice(&before).unwrap();
+    let b: Value = serde_json::from_slice(&after).unwrap();
+    let (prior, rows) = (&a["scene"]["groups"], &b["scene"]["groups"]);
+    for i in [1usize, 6] {
+        assert_eq!(rows[i]["name"], "New");
+        assert_eq!(rows[i]["proto"], rows[7]["proto"]);
+        for key in ["uid", "material", "layer", "xform"] {
+            assert_eq!(rows[i][key], prior[i][key]);
+        }
+    }
+    assert_eq!(rows[6]["layer"], "Notes");
+    assert_eq!(rows[6]["material"]["mat"], "Clay");
+    assert_eq!(rows[8]["proto"], rows[7]["proto"]);
+    assert_eq!(rows[8]["name"], prior[8]["name"]);
+    assert_eq!(rows[2]["proto"], rows[3]["proto"]);
+    assert_eq!(rows[2]["proto"], rows[4]["proto"]);
+    assert_ne!(rows[2]["proto"], rows[7]["proto"]);
+    assert_eq!(rows[0], prior[0]);
+    assert_eq!(a["scene"]["protos"][0], b["scene"]["protos"][0]);
+    assert_eq!(
+        rows[5]["children"][0]["uid"],
+        prior[5]["children"][0]["uid"]
+    );
+    for key in ["guides", "guide_circles", "text_labels"] {
+        assert_eq!(a["scene"][key], b["scene"][key]);
+    }
+    let mut reopened = Document::from_fm(&after).unwrap();
+    assert_eq!(lines(&mut reopened), dimensions);
+    assert!(reopened
+        .replacement_rows_with_annotations(&result.events[0], &[])
+        .is_none());
+    let key = b["scene"]["kept_components"][0]["uid"].as_str().unwrap();
+    assert_eq!(
+        reopened.kept_components().collect::<Vec<_>>(),
+        [(key, "Solo", true)]
+    );
+    let mut local = pick.clone();
+    local.whole = vec![ids[6].clone()];
+    let restore = reopened.replace_components_with_selection(
+        &reopened.status().revision,
+        &ids[6..7],
+        key,
+        local.clone(),
+        vec![],
+        vec![],
+        vec![],
+    );
+    assert!(restore.ok, "{restore:?}");
+    let (selected, g, m, l) = reopened
+        .replacement_rows_with_annotations(&restore.events[0], &[])
+        .unwrap();
+    assert_eq!(selected.whole, local.whole);
+    assert_eq!(selected.parts, local.parts);
+    assert!(g.is_empty() && m.is_empty() && l.is_empty());
+    assert_eq!(reopened.kept_components().count(), 0);
+    assert_eq!(items(&mut reopened)[6]["name"], "Solo");
+    ok(&mut reopened, "undo", json!([]));
+    assert_eq!(saved(&reopened), after);
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    check(&d, &undo.events[0]);
+    assert!(d
+        .replacement_rows_with_annotations(&result.events[0], &[])
+        .is_none());
+    assert_eq!(saved(&d), before);
+    let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+    check(&d, &redo.events[0]);
+    assert_eq!(saved(&d), after);
+}
+
+#[test]
+fn mixed_replace_checks_target_membership_references_rows_and_revision_before_writing() {
+    let (mut d, ids, mut pick) = unique_panel_selection();
+    let stale = d.status().revision;
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"make_unique","target":{"id":ids[2]}}]),
+    );
+    let before = saved(&d);
+    let source = &ids[2];
+    let target = &ids[1..2];
+    pick.whole = target.to_vec();
+    let mut only = pick.clone();
+    only.parts.clear();
+    let reject = |d: &mut Document, base: &str, targets: &[String], geometry, g, m, l| {
+        let status = d.status();
+        let original = d.export_fm();
+        let bad = d.replace_components_with_selection(base, targets, source, geometry, g, m, l);
+        assert!(
+            !bad.ok && bad.events.is_empty() && bad.results.is_empty(),
+            "{bad:?}"
+        );
+        assert_eq!(d.status(), status);
+        assert_eq!(d.export_fm(), original);
+        bad.error.unwrap().code
+    };
+    let rev = d.status().revision;
+    reject(
+        &mut d,
+        &stale,
+        target,
+        pick.clone(),
+        vec![0],
+        vec![],
+        vec![],
+    );
+    reject(&mut d, &rev, target, only.clone(), vec![], vec![], vec![]);
+    for targets in [
+        vec![ids[3].clone()],
+        vec![ids[1].clone(); 2],
+        vec![ids[5].clone()],
+        vec![],
+    ] {
+        reject(
+            &mut d,
+            &rev,
+            &targets,
+            pick.clone(),
+            vec![1],
+            vec![],
+            vec![],
+        );
+    }
+    let mut bound = pick.clone();
+    bound.whole.push(ids[3].clone());
+    for dims in [vec![2], vec![]] {
+        assert_eq!(
+            reject(
+                &mut d,
+                &rev,
+                &bound.whole,
+                bound.clone(),
+                vec![1],
+                dims,
+                vec![]
+            ),
+            "dimension_in_use"
+        );
+    }
+    let mut same = pick.clone();
+    same.whole = vec![source.clone()];
+    assert_eq!(
+        reject(
+            &mut d,
+            &rev,
+            &same.whole,
+            same.clone(),
+            vec![1],
+            vec![],
+            vec![]
+        ),
+        "same_component"
+    );
+    for (g, m, l) in [
+        (vec![1, 1], vec![], vec![]),
+        (vec![4], vec![], vec![]),
+        (vec![], vec![3, 3], vec![]),
+        (vec![], vec![4], vec![]),
+        (vec![], vec![], vec![0, 0]),
+        (vec![], vec![], vec![2]),
+    ] {
+        reject(&mut d, &rev, target, pick.clone(), g, m, l);
+    }
+    for index in [0, 1, 2] {
+        let mut bad = pick.clone();
+        match index {
+            0 => bad.whole.push(ids[0].clone()),
+            1 => bad.parts.get_mut(&ids[0]).unwrap()[0].index = 4,
+            _ => {
+                bad.parts
+                    .insert(ids[1].clone(), pick.parts[&ids[0]].clone());
+            }
+        }
+        reject(&mut d, &rev, target, bad, vec![0], vec![], vec![]);
+    }
+    for block in [
+        json!({"op":"set_layer_state","name":"Notes","locked":true}),
+        json!({"op":"edit_objects","targets":[{"id":ids[0]}],"edit":{"op":"set_hidden","hidden":true}}),
+        json!({"op":"set_document_data","plugin":"fixture","value":{"tag":"Keep"},
+            "schema":{"to":{"version":1,"objects":[{"id":ids[1]}]}}}),
+    ] {
+        ok(&mut d, "apply", json!([block]));
+        let base = d.status().revision;
+        reject(
+            &mut d,
+            &base,
+            target,
+            pick.clone(),
+            vec![],
+            vec![1],
+            vec![1],
+        );
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+    }
+    for (group, g, m, l) in [
+        (true, vec![], vec![], vec![]),
+        (false, vec![2], vec![], vec![]),
+        (false, vec![], vec![2], vec![]),
+        (false, vec![], vec![], vec![1]),
+    ] {
+        let mut rows = only.clone();
+        if group {
+            rows.whole.push(ids[5].clone());
+        }
+        let r = d.replace_components_with_selection(
+            &d.status().revision,
+            target,
+            source,
+            rows.clone(),
+            g.clone(),
+            m.clone(),
+            l.clone(),
+        );
+        assert!(r.ok && r.events.len() == 1, "{r:?}");
+        let (sel, guides, dims, labels) = d
+            .replacement_rows_with_annotations(&r.events[0], &[])
+            .unwrap();
+        assert_eq!(sel.whole, rows.whole);
+        assert!(sel.parts.is_empty());
+        assert_eq!((guides, dims, labels), (g, m, l));
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+    }
+    let ordinary = d.replace_components(&d.status().revision, target, source);
+    assert!(ordinary.ok, "{ordinary:?}");
+    assert!(d
+        .replacement_rows_with_annotations(&ordinary.events[0], &[])
+        .is_none());
+}
+
+#[test]
+fn mixed_replace_excludes_picture_components_and_picture_companions() {
+    for component in [true, false] {
+        let (mut d, ids, mut pick) = unique_panel_selection();
+        ok(
+            &mut d,
+            "apply",
+            json!([{"op":"make_unique","target":{"id":ids[2]}}]),
+        );
+        let placed = ungroup_gesture(
+            &mut d,
+            json!([{"op":"place_reference_image","name":"Survey",
+            "origin":[12000,0,0],"u":[1000,0,0],"v":[0,500,0],
+            "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAAfwAA/wA="}}]),
+        );
+        assert!(placed.ok, "{placed:?}");
+        let mut step = json!({"op":"group_reference_image","material":"Survey"});
+        if component {
+            step["component"] = json!("Facade");
+        }
+        let grouped = ungroup_gesture(&mut d, json!([step]));
+        assert!(grouped.ok, "{grouped:?}");
+        let image = &grouped.events[0].changes.created[0];
+        let original = saved(&d);
+        let status = d.status();
+        let mut cases = vec![(&ids[1], &ids[2], vec![ids[1].clone(), image.clone()])];
+        if component {
+            cases.push((image, &ids[2], vec![image.clone()]));
+            cases.push((&ids[1], image, vec![ids[1].clone()]));
+        }
+        for (target, source, whole) in cases {
+            pick.whole = whole;
+            let bad = d.replace_components_with_selection(
+                &status.revision,
+                std::slice::from_ref(target),
+                source,
+                pick.clone(),
+                vec![0],
+                vec![],
+                vec![],
+            );
+            assert!(!bad.ok && bad.events.is_empty(), "{bad:?}");
+            assert_eq!(d.status(), status);
+            assert_eq!(d.export_fm(), original);
+        }
+    }
 }

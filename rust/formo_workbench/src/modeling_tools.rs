@@ -367,6 +367,8 @@ pub(super) enum Gesture {
         outline: Option<Vec<[Vec3; 2]>>,
         #[cfg(not(target_arch = "wasm32"))]
         selection: Option<RotationTarget>,
+        #[cfg(not(target_arch = "wasm32"))]
+        rows: Option<Box<super::actions::RowTargets>>,
     },
     Scale {
         grip: ScaleGrip,
@@ -771,6 +773,7 @@ impl Workbench {
             self.gesture = Gesture::Rotate {
                 section: None,
                 ids: self.selected.clone(),
+                rows: self.rotation_rows(),
                 center: turn.center,
                 arm: Some(turn.arm),
                 preview_angle: None,
@@ -1879,6 +1882,7 @@ impl Workbench {
                             | "move_opening_edge"
                             | "move_partition_edge"
                             | "move_guide"
+                            | "rotate_guide"
                     )
                 ) {
                 let mut command = command;
@@ -1890,24 +1894,41 @@ impl Workbench {
                     command["guide_indices"] =
                         json!(self.selected_guides.keys().copied().collect::<Vec<_>>());
                 }
-                if !self.annotations.selected_labels.is_empty()
-                    || !self.annotations.selected_dimensions.is_empty()
-                {
-                    if command["copy"] == true || command["op"] == "rotate" {
-                        self.error = Some(
-                            self.t(
-                                "Deselect dimensions and leader labels before copying or rotating.",
-                                "请先取消选择尺寸和引线文字，再复制或旋转。",
-                            )
-                            .into(),
-                        );
+                if self.has_selected_annotations() {
+                    let rotating = matches!(command["op"].as_str(), Some("rotate" | "rotate_guide"));
+                    if rotating && (!self.project_rows_editable()
+                        || !matches!(self.gesture, Gesture::Rotate { rows: Some(_), .. }))
+                    {
+                        self.error = Some(self.t(
+                            "Review the selection before rotating.",
+                            "旋转前请重新核对选区。",
+                        ).into());
                         return;
                     }
-                    if !self.annotations.selected_labels.is_empty() {
-                        command["label_indices"] = json!(self.annotations.selected_labels);
-                    }
-                    if !self.annotations.selected_dimensions.is_empty() {
-                        command["dimension_indices"] = json!(self.annotations.selected_dimensions);
+                    if command["copy"] == true {
+                        // M and Q copy the picked geometry and guides only. The original
+                        // annotations are retained separately for the first undo.
+                        let ready = match command["op"].as_str() {
+                            Some("move" | "rotate") => self.can_copy_native(),
+                            Some("move_guide" | "rotate_guide") => self.selected.is_empty()
+                                && !self.selected_guides.is_empty()
+                                && self.project_rows_editable(),
+                            _ => false,
+                        };
+                        if !ready || command.get("first_copy_revision").is_some() {
+                            self.error = Some(self.t(
+                                "Review the geometry, guides and annotations before copying.",
+                                "复制前请重新核对几何体、辅助对象和标注。",
+                            ).into());
+                            return;
+                        }
+                    } else if !rotating {
+                        if !self.annotations.selected_labels.is_empty() {
+                            command["label_indices"] = json!(self.annotations.selected_labels);
+                        }
+                        if !self.annotations.selected_dimensions.is_empty() {
+                            command["dimension_indices"] = json!(self.annotations.selected_dimensions);
+                        }
                     }
                 }
                 if let Gesture::MoveBoundary { grip, .. } = &self.gesture
@@ -2937,6 +2958,11 @@ impl Workbench {
         self.edit_gesture(ctx, command, Gesture::PickLinked);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn rotation_rows(&self) -> Option<Box<super::actions::RowTargets>> {
+        self.has_selected_annotations().then(|| Box::new(super::actions::RowTargets::capture(self)))
+    }
+
     fn finish_rotation(&mut self, ctx: &Context, degrees: f64) {
         let Gesture::Rotate {
             ids,
@@ -2944,11 +2970,24 @@ impl Workbench {
             outline,
             #[cfg(not(target_arch = "wasm32"))]
             selection,
+            #[cfg(not(target_arch = "wasm32"))]
+            rows,
             ..
         } = &self.gesture
         else {
             return;
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if rows.is_some() != self.has_selected_annotations()
+            || rows.as_ref().is_some_and(|r| !r.current(self, ctx, super::Action::Tool(Tool::Rotate)))
+        {
+            self.cancel_transform();
+            self.error = Some(self.t(
+                "Selection changed. Pick the rotation center again.",
+                "选区已改变，请重新选择旋转中心。",
+            ).into());
+            return;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(RotationTarget::Image(image)) = selection {
             return self.rotate_reference(ctx, image.clone(), *center, degrees);
@@ -3083,6 +3122,8 @@ impl Workbench {
                     self.gesture = Gesture::Rotate {
                         section: None,
                         ids: vec![],
+                        #[cfg(not(target_arch = "wasm32"))]
+                        rows: self.rotation_rows(),
                         center: pick,
                         arm: None,
                         preview_angle: None,
@@ -3143,6 +3184,8 @@ impl Workbench {
                             section: None,
                             #[cfg(not(target_arch = "wasm32"))]
                             selection,
+                            #[cfg(not(target_arch = "wasm32"))]
+                            rows: self.rotation_rows(),
                             ids: self.selected.clone(),
                             center: pick,
                             arm: None,

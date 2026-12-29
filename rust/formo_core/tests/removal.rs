@@ -3161,3 +3161,307 @@ fn reviewed_root_history_restores_only_original_roots_in_pick_order() {
     let undo = call(&mut d, CONFIRMED, "undo", json!([]));
     assert!(d.erased_rows(&undo.events[0], &[]).is_none());
 }
+
+fn annotated_cut() -> (Document, Vec<String>) {
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","as":"panel","size":[1000,1000]},
+            {"op":"make_component","target":{"ref":"panel"}},
+            {"op":"place_assembly","name":"Outer","children":[
+                {"op":"instance","target":{"ref":"panel"},"origin":[2000,0,0]}]},
+            {"op":"rectangle","origin":[4000,0,0],"size":[1000,1000]},
+            {"op":"add_guide","point":[500,500,0]},
+            {"op":"add_guide","point":[750,500,0]},
+            {"op":"add_fixed_dimension","points":[[0,0,0],[5000,0,0]],"offset":[0,750,0]}
+        ]),
+    );
+    let ids: Vec<String> =
+        serde_json::from_value(made["events"][0]["changes"]["created"].clone()).unwrap();
+    for text in ["West", "East"] {
+        if text == "East" {
+            ok(
+                &mut d,
+                "apply",
+                json!([
+                    {"op":"define_layer","name":"Notes"},{"op":"activate_layer","name":"Notes"},
+                    {"op":"add_dimension","target":{"id":ids[0]},"binding":{"kind":"span","axis":"x"},"offset":[0,250,0]}
+                ]),
+            );
+        }
+        let request = cut_request(
+            &d,
+            json!([{"op":"edit_leader","edit":{"kind":"place",
+            "anchor":[500,1000,1000],"at":[1000,1000,2000],"text":text}}]),
+        );
+        let placed = d.execute_gesture(request);
+        assert!(placed.ok, "{placed:?}");
+    }
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"activate_layer","name":"Layer 0"}]),
+    );
+    (d, ids)
+}
+
+#[test]
+fn cut_reviewed_geometry_with_annotations_preserves_the_original_rows_and_restores_exact_picks() {
+    for (whole, local, guides, dims, labels) in [
+        (true, false, vec![], vec![1], vec![]),
+        (false, true, vec![], vec![], vec![1, 0]),
+        (true, true, vec![1], vec![1, 0], vec![0]),
+    ] {
+        let (mut d, ids) = annotated_cut();
+        let before = d.export_fm();
+        let original: Value = serde_json::from_slice(&before).unwrap();
+        let nested = original["scene"]["groups"][1]["children"][0]["uid"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut instances = vec![];
+        let mut steps = vec![];
+        let elements = json!([{"kind":"face","index":0}]);
+        if whole {
+            let op = if local {
+                "remove_selected_roots"
+            } else {
+                "remove_objects"
+            };
+            steps.push(json!({"op":op,"ids":[ids[1]]}));
+            instances.push(nested);
+        }
+        if local {
+            let target = json!({"id":ids[2]});
+            let read = ok(
+                &mut d,
+                "query",
+                json!([{"op":"read_meshes","targets":[target]}]),
+            );
+            let handle = &read["results"][0]["instances"][0]["handle"];
+            steps.push(
+                json!({"op":"edit_topology","target":target,"expected":handle,
+                "edit":{"kind":"erase_elements","elements":elements,"keep_shared":false}}),
+            );
+        }
+        let mut request = cut_request(&d, json!(steps));
+        request.operation_id = Some("b".repeat(32));
+        let run = |doc: &mut Document, grant, links: &[String]| {
+            doc.cut_reviewed_geometry_with_annotations(
+                grant,
+                request.clone(),
+                links,
+                guides.clone(),
+                dims.clone(),
+                labels.clone(),
+            )
+        };
+        let denied = run(&mut d, Access::OWNER, &instances);
+        assert!(!denied.ok && denied.events.is_empty());
+        if whole {
+            let missing = run(&mut d, CONFIRMED, &[]);
+            assert!(!missing.ok && missing.events.is_empty());
+        }
+        assert_eq!(d.export_fm(), before);
+        let cut = run(&mut d, CONFIRMED, &instances);
+        assert!(cut.ok && cut.events.len() == 1, "{cut:?}");
+        let event = &cut.events[0];
+        assert_eq!(event.source.entry, formo_api::EventEntry::Workbench);
+        assert!(!event.changes.labels_changed && !event.changes.guides_changed);
+        let after = d.export_fm();
+        let saved: Value = serde_json::from_slice(&after).unwrap();
+        for key in ["text_labels", "dimensions", "guides"] {
+            assert_eq!(saved["scene"][key].as_array().unwrap().len(), 2);
+            assert_eq!(saved["scene"][key], original["scene"][key]);
+        }
+        let groups = saved["scene"]["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), if whole { 2 } else { 3 });
+        assert_eq!(groups[0]["uid"], ids[0].as_str());
+        let panel = groups.last().unwrap();
+        assert_eq!(panel["uid"], ids[2].as_str());
+        let mesh = &saved["scene"]["protos"][panel["proto"].as_u64().unwrap() as usize];
+        assert_eq!(
+            mesh["faces"].as_array().unwrap().len(),
+            if local { 0 } else { 1 }
+        );
+        let mut opened = Document::from_fm(&after).unwrap();
+        assert_eq!(opened.export_fm(), after);
+        assert!(opened.erased_rows(event, &[]).is_none());
+        let edit = cut_request(
+            &opened,
+            json!([{"op":"edit_leader","edit":{"kind":"text","index":1,"text":"Changed"}}]),
+        );
+        let changed = opened.execute_gesture(edit);
+        assert!(changed.ok && changed.events[0].changes.labels_changed);
+        assert_eq!(opened.labels()[1].text, "Changed");
+
+        for retry in [
+            run(&mut d, CONFIRMED, &instances),
+            d.cut_reviewed_geometry_with_annotations(
+                CONFIRMED,
+                request.clone(),
+                &instances,
+                vec![],
+                vec![0],
+                vec![1],
+            ),
+        ] {
+            assert_eq!(retry.error.unwrap().code, "operation_used");
+            assert!(retry.events.is_empty());
+            assert_eq!(
+                retry.operation_revision.as_deref(),
+                Some(cut.revision.as_str())
+            );
+        }
+        assert_eq!(d.export_fm(), after);
+        let undo = call(&mut d, CONFIRMED, "undo", json!([]));
+        assert_eq!(d.export_fm(), before);
+        let origin = &undo.events[0];
+        assert!(d.erased_selection(origin, &[]).is_none());
+        let (pick, g, m, l) = d.erased_rows(origin, &[]).unwrap();
+        assert_eq!((g, m, l), (guides, dims, labels));
+        assert_eq!(
+            pick.whole,
+            if whole { vec![ids[1].clone()] } else { vec![] }
+        );
+        assert_eq!(pick.parts.len(), usize::from(local));
+        if local {
+            assert_eq!(json!(pick.parts[&ids[2]]), elements);
+        }
+        let empty = |event: &formo_api::Event, path: &[String], doc: &Document| {
+            let (pick, g, m, l) = doc.erased_rows(event, path).unwrap();
+            assert!(pick.whole.is_empty() && pick.parts.is_empty());
+            assert!(g.is_empty() && m.is_empty() && l.is_empty());
+        };
+        empty(origin, &ids[1..2], &d);
+        reject(&mut d, Access::OWNER, "redo", json!([]), "permission");
+        let redo = call(&mut d, CONFIRMED, "redo", json!([]));
+        assert_eq!(d.export_fm(), after);
+        assert!(d.erased_rows(origin, &[]).is_none());
+        empty(&redo.events[0], &[], &d);
+    }
+}
+
+#[test]
+fn cut_reviewed_geometry_with_annotations_rejects_changed_invalid_or_protected_rows_atomically() {
+    let (mut d, ids) = annotated_cut();
+    let root = json!({"op":"remove_objects","ids":[ids[2]]});
+    let original = d.export_fm();
+    let stale = cut_request(&d, json!([root]));
+    let check = |d: &mut Document, req, g, m, l| {
+        let status = d.status();
+        let before = d.export_fm();
+        let denied = d.cut_reviewed_geometry_with_annotations(CONFIRMED, req, &[], g, m, l);
+        assert!(!denied.ok && denied.events.is_empty(), "{denied:?}");
+        assert_eq!(d.status(), status);
+        assert_eq!(d.export_fm(), before);
+        denied.error.unwrap().code
+    };
+    let mut missing = stale.clone();
+    missing.base = None;
+    let mut preview = stale.clone();
+    preview.action = formo_api::Action::Preview;
+    for req in [missing, preview, cut_request(&d, json!([]))] {
+        check(&mut d, req, vec![], vec![0], vec![0]);
+    }
+    for (g, m, l) in [
+        (vec![], vec![], vec![]),
+        (vec![0, 0], vec![0], vec![0]),
+        (vec![0], vec![1, 1], vec![0]),
+        (vec![0], vec![0], vec![1, 1]),
+        (vec![2], vec![0], vec![0]),
+        (vec![0], vec![2], vec![0]),
+        (vec![0], vec![0], vec![usize::MAX]),
+    ] {
+        check(&mut d, stale.clone(), g, m, l);
+    }
+    let file: Value = serde_json::from_slice(&original).unwrap();
+    let member = &file["scene"]["groups"][1]["children"][0]["uid"];
+    let target = json!({"root_id":ids[1],"path":[member]});
+    let query = ok(
+        &mut d,
+        "query",
+        json!([{"op":"read_meshes","targets":[target]}]),
+    );
+    let handle = &query["results"][0]["instances"][0]["handle"];
+    let nested = cut_request(
+        &d,
+        json!([{"op":"edit_topology","target":target,"expected":handle,
+        "edit":{"kind":"erase_elements","elements":[{"kind":"face","index":0}],"keep_shared":false}}]),
+    );
+    check(&mut d, nested, vec![], vec![0], vec![0]);
+    for extra in [
+        json!({"op":"remove_guides","indices":[0]}),
+        json!({"op":"edit_dimension","edit":{"kind":"remove","indices":[0]}}),
+        json!({"op":"edit_leader","edit":{"kind":"remove","index":1}}),
+    ] {
+        let mixed = cut_request(&d, json!([root, extra]));
+        check(&mut d, mixed, vec![0], vec![0], vec![1]);
+    }
+    for state in [
+        json!({"op":"set_layer_state","name":"Notes","locked":true}),
+        json!({"op":"set_layer_state","name":"Notes","visible":false}),
+    ] {
+        ok(&mut d, "apply", json!([state]));
+        let current = cut_request(&d, json!([root]));
+        check(&mut d, current.clone(), vec![], vec![1], vec![0]);
+        check(&mut d, current, vec![], vec![0], vec![1]);
+        assert_eq!(
+            check(&mut d, stale.clone(), vec![], vec![0], vec![0]),
+            "conflict"
+        );
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(d.export_fm(), original);
+    }
+    // A reviewed dimension is retained, so it cannot authorize removal
+    // of the object to which it is bound.
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"add_dimension","target":{"id":ids[2]},
+        "binding":{"kind":"span","axis":"x"},"offset":[0,100,0]}]),
+    );
+    let current = cut_request(&d, json!([root]));
+    for dims in [vec![0], vec![2]] {
+        assert_eq!(
+            check(&mut d, current.clone(), vec![0], dims, vec![1]),
+            "object_in_use"
+        );
+    }
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(d.export_fm(), original);
+}
+
+#[test]
+fn cut_reviewed_geometry_with_annotations_retained_dimensions_do_not_consume_the_removal_limit() {
+    let mut d = Document::default();
+    let made = ok(&mut d, "apply", json!([{"op":"box","size":[1000,500,500]}]));
+    let ids = &made["events"][0]["changes"]["created"];
+    let rows: Vec<_> = (0..=formo_api::MAX_REMOVALS)
+        .map(|i| {
+            json!({
+                "op":"add_fixed_dimension","points":[[0,0,0],[1000,0,0]],"offset":[0,100+i,0]
+            })
+        })
+        .collect();
+    for batch in rows.chunks(formo_api::MAX_STEPS) {
+        ok(&mut d, "apply", json!(batch));
+    }
+    let before = d.export_fm();
+    let retained: Vec<_> = (0..rows.len()).rev().collect();
+    let request = cut_request(&d, remove(ids.clone()));
+    let cut = d.cut_reviewed_geometry_with_annotations(
+        CONFIRMED,
+        request,
+        &[],
+        vec![],
+        retained.clone(),
+        vec![],
+    );
+    assert!(cut.ok && cut.events.len() == 1, "{cut:?}");
+    let undo = call(&mut d, CONFIRMED, "undo", json!([]));
+    assert_eq!(d.export_fm(), before);
+    assert_eq!(d.erased_rows(&undo.events[0], &[]).unwrap().2, retained);
+}

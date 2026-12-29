@@ -9,6 +9,51 @@ use formo_api::{
 };
 use std::{collections::BTreeSet, sync::Arc};
 
+/// The workbench supplies one explicit world motion for the whole pick.
+/// Keep the signed direction, pivot and angle exactly as submitted.
+#[derive(PartialEq)]
+enum CopyMotion<'a> {
+    Translate(&'a [f64; 3]),
+    Rotate {
+        axis: &'a [f64; 3],
+        pivot: &'a [f64; 3],
+        degrees: &'a f64,
+    },
+}
+
+fn copy_motion(step: &Step) -> Option<CopyMotion<'_>> {
+    match step {
+        Step::EditObjects {
+            edit: ObjectEdit::Translate { delta },
+            ..
+        }
+        | Step::TranslateGuide {
+            delta, copy: true, ..
+        } => Some(CopyMotion::Translate(delta)),
+        Step::EditObjects {
+            edit:
+                ObjectEdit::Rotate {
+                    axis: formo_api::RotationAxis::Direction(axis),
+                    degrees,
+                    pivot: Some(pivot),
+                },
+            ..
+        }
+        | Step::RotateGuide {
+            axis: formo_api::RotationAxis::Direction(axis),
+            degrees,
+            pivot,
+            copy: true,
+            ..
+        } => Some(CopyMotion::Rotate {
+            axis,
+            pivot,
+            degrees,
+        }),
+        _ => None,
+    }
+}
+
 pub(super) fn is_copy(steps: &[Step]) -> bool {
     let mut aliases = vec![];
     let mut guides = Vec::new();
@@ -33,9 +78,7 @@ pub(super) fn is_copy(steps: &[Step]) -> bool {
             Step::EditObjects {
                 targets: EditTargets::Items(items),
                 edit:
-                    edit @ (ObjectEdit::Translate { .. }
-                    | ObjectEdit::Rotate { .. }
-                    | ObjectEdit::Mirror { .. }),
+                    ObjectEdit::Translate { .. } | ObjectEdit::Rotate { .. } | ObjectEdit::Mirror { .. },
             } => {
                 if aliases.is_empty()
                     || items.len() != aliases.len()
@@ -46,27 +89,7 @@ pub(super) fn is_copy(steps: &[Step]) -> bool {
                     return false;
                 }
                 for guide in guides.drain(..) {
-                    let same = match (edit, guide) {
-                        (
-                            ObjectEdit::Translate { delta },
-                            Step::TranslateGuide { delta: shift, .. },
-                        ) => delta == shift,
-                        (
-                            ObjectEdit::Rotate {
-                                axis: formo_api::RotationAxis::Direction(axis),
-                                degrees,
-                                pivot: Some(pivot),
-                            },
-                            Step::RotateGuide {
-                                axis: formo_api::RotationAxis::Direction(dir),
-                                degrees: angle,
-                                pivot: center,
-                                ..
-                            },
-                        ) => axis == dir && degrees == angle && pivot == center,
-                        _ => false,
-                    };
-                    if !same {
+                    if !copy_motion(guide).is_some_and(|motion| Some(motion) == copy_motion(step)) {
                         return false;
                     }
                 }
@@ -486,6 +509,93 @@ impl Series {
 }
 
 impl Document {
+    /// First top-level Move or Rotate copy. Dimensions and leaders stay put and rejoin
+    /// the original selection only when this placement itself is undone.
+    pub fn execute_copy_gesture_with_annotations(
+        &mut self,
+        request: Request,
+        dimensions: Vec<usize>,
+        labels: Vec<usize>,
+    ) -> Reply {
+        if let Err(error) = self.check_annotated_copy(&request, &dimensions, &labels) {
+            return self.ctx.reply().failed(error);
+        }
+        let reply = self.execute_gesture(request);
+        if let [event] = reply.events.as_slice() {
+            if self.live_history_entry(event).is_some() {
+                if let Some(batch) = self.undo.back_mut().and_then(|entry| entry.copies.as_mut()) {
+                    batch.dimensions = dimensions.into_boxed_slice();
+                    batch.labels = labels.into_boxed_slice();
+                }
+            }
+        }
+        reply
+    }
+
+    fn check_annotated_copy(
+        &self,
+        request: &Request,
+        dimensions: &[usize],
+        labels: &[usize],
+    ) -> Result<()> {
+        let invalid = || {
+            formo_api::Failure::new(
+                "invalid_request",
+                "Copy one top-level selection with a single translation or rotation.",
+            )
+        };
+        let steps = request.steps.as_slice();
+        if request.action != Action::Apply
+            || request.base.is_none()
+            || self.ctx.editing_group
+            || steps.len() > formo_api::MAX_STEPS
+            || dimensions.is_empty() && labels.is_empty()
+        {
+            return Err(invalid());
+        }
+        let (last, rows) = steps.split_last().ok_or_else(invalid)?;
+        let motion = copy_motion(last).ok_or_else(invalid)?;
+        let selection = if is_copy(steps) {
+            rows
+        } else if guide_copies(steps) {
+            steps
+        } else {
+            return Err(invalid());
+        };
+        // The normal gesture dispatcher verifies the aliases, exact mesh
+        // handles and individual elements. Require one pick per original
+        // owner. Neither a source nor a guide may be created by this request.
+        let mut owners = BTreeSet::new();
+        let mut guides = Vec::new();
+        for step in selection {
+            let owner = match step {
+                Step::Duplicate {
+                    target: Target::Id { id },
+                    name: None,
+                    ..
+                } => id,
+                Step::CopyElements {
+                    target: Target::Id { id },
+                    expected: Some(handle),
+                    elements,
+                    ..
+                } if !elements.is_empty() && handle.path == std::slice::from_ref(id) => id,
+                Step::TranslateGuide { index, .. } | Step::RotateGuide { index, .. }
+                    if copy_motion(step).as_ref() == Some(&motion) =>
+                {
+                    guides.push(*index);
+                    continue;
+                }
+                _ => return Err(invalid()),
+            };
+            if !self.index.contains_key(owner) || !owners.insert(owner) {
+                return Err(invalid());
+            }
+        }
+        self.check_retained_guides(&guides)?;
+        self.check_retained_annotations(dimensions, labels)
+    }
+
     // The same revision and source checks bind both re-layout and selection.
     fn copy_start(&self, first: &str, count: usize) -> Option<usize> {
         if !(1..=129).contains(&count) {
@@ -580,14 +690,25 @@ impl Document {
         guides.is_empty().then_some(selection)
     }
 
-    /// Resolve the live side of a replayed copy in its original edit context.
-    /// Guide indices address stored document rows, never visible display order.
-    /// Clear the entire selection if either part cannot be proven.
+    /// Never restore only part of a selection containing annotations.
     pub fn history_copy_rows(
         &self,
         event: &formo_api::Event,
         path: &[String],
     ) -> Option<(CopiedSelection, Vec<usize>)> {
+        let (selection, guides, dimensions, labels) =
+            self.history_copy_rows_with_annotations(event, path)?;
+        (dimensions.is_empty() && labels.is_empty()).then_some((selection, guides))
+    }
+
+    /// Resolve the live side of a replayed copy in its original edit context.
+    /// Companion indices address stored document rows, never display order.
+    /// Clear the entire selection if the geometry or guides cannot be proven.
+    pub fn history_copy_rows_with_annotations(
+        &self,
+        event: &formo_api::Event,
+        path: &[String],
+    ) -> Option<(CopiedSelection, Vec<usize>, Vec<usize>, Vec<usize>)> {
         let entry = self.live_history_entry(event)?;
         let batch = entry.copies.as_ref()?;
         let series = &batch.series;
@@ -619,10 +740,21 @@ impl Document {
                     path,
                 )
             });
-            return Some(preceding.unwrap_or_default());
+            let (selection, guides) = preceding.unwrap_or_default();
+            return Some((selection, guides, Vec::new(), Vec::new()));
         }
         let selection = match event.action {
-            Action::Undo if batch.previous.is_empty() => self.original_copy_selection(series),
+            Action::Undo if batch.previous.is_empty() => {
+                let Some((selection, guides)) = self.original_copy_selection(series) else {
+                    return Some(Default::default());
+                };
+                return Some((
+                    selection,
+                    guides,
+                    batch.dimensions.to_vec(),
+                    batch.labels.to_vec(),
+                ));
+            }
             // Undo of a changed count restores the displaced array, not its
             // source. These patches are forward again, including definition swaps.
             Action::Undo => self.history_copy_result(
@@ -640,7 +772,8 @@ impl Document {
             ),
             _ => return None,
         };
-        Some(selection.unwrap_or_default())
+        let (selection, guides) = selection.unwrap_or_default();
+        Some((selection, guides, Vec::new(), Vec::new()))
     }
 
     // Every guide-copy step appends one stored row. Forward patches keep
@@ -681,7 +814,7 @@ impl Document {
     }
 
     fn original_copy_selection(&self, series: &Series) -> Option<(CopiedSelection, Vec<usize>)> {
-        // The live receipt and parent path were checked by history_copy_rows.
+        // The live receipt and parent path were checked before resolving the original rows.
         // Never infer a source from the pasted IDs, even after a local weld.
         if let [Source::Clipboard(_, parent, _)] = series.sources.as_slice() {
             if parent.is_empty() {
@@ -891,6 +1024,9 @@ pub(super) struct Copies {
     series: Series,
     original_bound: usize,
     prefix: Option<(String, usize)>,
+    // Undo evidence for the first placement, never part of Series identity.
+    dimensions: Box<[usize]>,
+    labels: Box<[usize]>,
     // Only the active forward patches, never their displaced history.
     previous: Vec<(Patch, Arc<Changes>)>,
 }
@@ -935,6 +1071,8 @@ impl Document {
                 series,
                 original_bound: entry.alternate_bound,
                 prefix: None,
+                dimensions: Box::default(),
+                labels: Box::default(),
                 previous: vec![],
             }));
         }
@@ -1042,6 +1180,8 @@ impl Document {
             series,
             original_bound: initial.original_bound,
             prefix: None,
+            dimensions: Box::default(),
+            labels: Box::default(),
             previous,
         });
         let bound = self.fm_bound;

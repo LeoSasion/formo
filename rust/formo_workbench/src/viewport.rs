@@ -4110,9 +4110,10 @@ impl Viewport {
         }
         #[cfg(not(target_arch="wasm32"))]
         if !copy && !self.selected_dimensions.is_empty()
-            && matches!(tool,ViewportTool::Move(Some(_))|ViewportTool::MoveBoundary(_))
-            && let Some(m)=guide_matrix {
-            self.preview_dimensions(&painter,frame,rect,selection,part.map(Arc::as_ref),tool,m.w_axis.truncate());
+            && matches!(tool, ViewportTool::Move(Some(_)) | ViewportTool::MoveBoundary(_) | ViewportTool::Rotate { .. })
+            && let Some(m) = guide_matrix
+        {
+            self.preview_dimensions(&painter, frame, rect, selection, part.map(Arc::as_ref), tool, m);
         }
         if let Some(Ok((_, point))) = section_hit
             && section_grab.is_none() && !copy

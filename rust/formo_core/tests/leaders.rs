@@ -310,3 +310,164 @@ fn no_blank_lossy_or_untrusted_labels() {
     );
     assert!(d.labels().is_empty());
 }
+
+fn leader_motion_scene() -> (Document, Value) {
+    let mut d = Document::default();
+    run(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","size":[1000,1000]},
+            {"op":"rectangle","origin":[4000,0,0],"size":[1000,1000],"as":"rotated"},
+            {"op":"edit_objects","targets":[{"ref":"rotated"}],"edit":{
+                "op":"rotate","axis":[0,0,1],"degrees":90,"pivot":[4000,0,0]}},
+            {"op":"rectangle","origin":[6000,0,0],"size":[1000,1000],"as":"panel"},
+            {"op":"make_component","target":{"ref":"panel"}},
+            {"op":"instance","target":{"ref":"panel"},"origin":[9000,0,0]},
+            {"op":"add_guide","point":[250,250,0]},
+            {"op":"add_fixed_dimension","points":[[0,2000,0],[2000,2000,0]],"offset":[0,250,0]}
+        ]),
+        false,
+        true,
+    );
+    let file: Value = serde_json::from_slice(&d.export_fm()).unwrap();
+    let target = |i: usize| json!({"id":file["scene"]["groups"][i]["uid"]});
+    run(
+        &mut d,
+        "apply",
+        json!([{"op":"make_unique","target":target(3)}]),
+        false,
+        true,
+    );
+    run(&mut d, "apply", label("North"), false, true);
+    let read = d.execute(Access::READ,serde_json::from_value(json!({
+        "version":1,"action":"query","base":d.status().revision,"unit":"mm","steps":[{"op":"read_meshes","targets":[target(0),target(1)]}]
+    })).unwrap());
+    assert!(read.ok, "{read:?}");
+    let query = json!(read);
+    let instances = &query["results"][0]["instances"];
+    let local = |i: usize, kind: &str, delta: [i32; 3]| {
+        json!({"op":"edit_topology","target":target(i),
+        "expected":instances[i]["handle"],"edit":{"kind":kind,"elements":[{"kind":"vertex","index":0}],"delta":delta}})
+    };
+    let delta = [250, 0, 0];
+    let steps = json!([
+        local(0,"move_elements",delta),
+        local(1,"move_with_folds",[0,-250,0]),
+        {"op":"edit_objects","targets":[target(3)],"edit":{"op":"translate","delta":delta}},
+        {"op":"translate_guide","index":0,"copy":false,"delta":delta},
+        {"op":"edit_dimension","edit":{"kind":"move","indices":[0],"delta":delta}},
+        {"op":"edit_leader","edit":{"kind":"move_many","indices":[0],"delta":delta}}
+    ]);
+    (d, steps)
+}
+
+#[test]
+fn mixed_leaders_move_loose_vertices_and_unique_component_in_one_world_gesture() {
+    for many in [false, true] {
+        let (mut d, steps) = leader_motion_scene();
+        let before = d.export_fm();
+        let old: Value = serde_json::from_slice(&before).unwrap();
+        let chosen = if many {
+            steps
+        } else {
+            json!([steps[0], steps[2], steps[5]])
+        };
+        run(&mut d, "preview", chosen.clone(), false, true);
+        let motion = serde_json::from_value(
+            json!({"version":1,"action":"apply","base":d.status().revision,
+            "unit":"mm","steps":chosen}),
+        )
+        .unwrap();
+        let moved = d.execute_gesture(motion);
+        assert!(moved.ok && moved.events.len() == 1, "{moved:?}");
+        assert!(moved.events[0].changes.labels_changed);
+        assert_eq!(moved.events[0].changes.guides_changed, many);
+        assert_eq!(d.labels()[0].anchor, [0.5, 1., 1.]);
+        assert_eq!(d.labels()[0].position(), [1.25, 1., 2.]);
+        let after = d.export_fm();
+        let file: Value = serde_json::from_slice(&after).unwrap();
+        let (scene, prior) = (&file["scene"], &old["scene"]);
+        assert_ne!(scene["protos"][0], prior["protos"][0]);
+        assert_eq!(scene["protos"][1] != prior["protos"][1], many);
+        assert_eq!(scene["groups"][2], prior["groups"][2]);
+        assert_ne!(scene["groups"][3], prior["groups"][3]);
+        assert_eq!(scene["protos"][3], prior["protos"][3]);
+        let dx = if many { 0.25 } else { 0. };
+        assert_eq!(scene["guides"][0]["point"], json!([0.25 + dx, 0.25, 0.]));
+        assert_eq!(scene["dimensions"][0]["a"], json!([dx, 2., 0.]));
+        run(&mut d, "undo", json!([]), false, true);
+        assert_eq!(d.export_fm(), before);
+        run(&mut d, "redo", json!([]), false, true);
+        assert_eq!(d.export_fm(), after);
+        assert_eq!(Document::from_fm(&after).unwrap().export_fm(), after);
+    }
+}
+
+#[test]
+fn mixed_leaders_reject_conflicting_local_and_world_motion_or_untrusted_sources() {
+    let (mut d, s) = leader_motion_scene();
+    let status = d.status();
+    let before = d.export_fm();
+    let req: formo_api::Request = serde_json::from_value(json!({"version":1,"action":"apply",
+        "base":status.revision,"unit":"mm","steps":s}))
+    .unwrap();
+    let workbench = |plugin_command| EventSource {
+        entry: EventEntry::Workbench,
+        plugin_command,
+    };
+    for reply in [
+        d.execute(Access::OWNER, req.clone()),
+        d.execute_from(
+            Access::READ,
+            req.clone(),
+            &RequestControl::default(),
+            &workbench(None),
+        ),
+        d.execute_from(
+            Access::OWNER,
+            req,
+            &RequestControl::default(),
+            &workbench(Some("sample.tool".into())),
+        ),
+    ] {
+        assert!(!reply.ok && reply.events.is_empty(), "{reply:?}");
+        assert_eq!(d.status(), status);
+        assert_eq!(d.export_fm(), before);
+    }
+    for i in [0usize, 1, 2, 4, 5] {
+        let mut bad = s.clone();
+        // In the rotated placement even the correct world vector is wrong locally.
+        bad[i]["edit"]["delta"] = if i == 1 {
+            json!([250, 0, 0])
+        } else {
+            json!([251, 0, 0])
+        };
+        run(&mut d, "apply", bad, false, false);
+    }
+    for bad in [
+        json!([s[0], s[0], s[2], s[5]]),
+        json!([s[0], s[2], s[2], s[5]]),
+        json!([s[2], s[0], s[5]]),
+        json!([s[0], s[3], s[2], s[5]]),
+        json!([s[0], s[2], s[5], s[4]]),
+    ] {
+        run(&mut d, "apply", bad, false, false);
+    }
+    for (path, bad_value) in [
+        ("/0/expected", Value::Null),
+        ("/0/expected", s[1]["expected"].clone()),
+        ("/2/targets", json!([s[0]["target"]])),
+        (
+            "/2/targets",
+            json!([s[2]["targets"][0], s[2]["targets"][0]]),
+        ),
+        ("/2/targets", json!([{"id":"missing"}])),
+        ("/3/delta", json!([251, 0, 0])),
+        ("/3/copy", json!(true)),
+    ] {
+        let mut bad = s.clone();
+        *bad.pointer_mut(path).unwrap() = bad_value;
+        run(&mut d, "apply", bad, false, false);
+    }
+}

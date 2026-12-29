@@ -570,6 +570,31 @@ impl Annotations {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl Annotations {
+    pub(super) fn selected_rows_editable(&self) -> bool {
+        fn matches<'a>(
+            selected: &[usize],
+            prefix: &str,
+            rows: impl Iterator<Item = &'a str>,
+        ) -> bool {
+            selected.is_empty() || rows
+                .filter_map(|id| id.strip_prefix(prefix)?.parse::<usize>().ok())
+                .filter(|i| selected.binary_search(i).is_ok())
+                .eq(selected.iter().copied())
+        }
+        matches(
+            &self.selected_dimensions,
+            "dimension:",
+            self.snapshot.dimensions.iter().filter(|d| d.editable).map(|d| d.id.as_str()),
+        ) && matches(
+            &self.selected_labels,
+            "label:",
+            self.snapshot.labels.iter().filter(|l| l.editable).map(|l| l.id.as_str()),
+        )
+    }
+}
+
 impl Workbench {
     pub(super) fn annotation_modal(&self) -> bool {
         self.annotations.dialog.is_some()
@@ -1592,6 +1617,29 @@ impl Workbench {
             } else {
                 self.t("Section plane selected. Right-click to edit. Esc clears the selection.", "已选剖面。右键编辑，Esc 取消选择。")
             });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.copying_with_annotations() {
+            if self.tool == Tool::Rotate {
+                return Some(match self.gesture {
+                    super::Gesture::Rotate { arm: Some(_), .. } => self.t(
+                        "Set the copy angle. Dimensions and labels stay in place.",
+                        "指定复制角度。尺寸和引线文字留在原位。",
+                    ),
+                    super::Gesture::Rotate { .. } => self.t(
+                        "Pick a starting direction. Dimensions and labels stay in place.",
+                        "指定基准方向。尺寸和引线文字留在原位。",
+                    ),
+                    _ => self.t(
+                        "Pick the rotation center. Dimensions and labels stay in place.",
+                        "指定旋转中心。尺寸和引线文字留在原位。",
+                    ),
+                });
+            }
+            return Some(self.t(
+                "Pick a destination or type a distance. Dimensions and labels stay in place.",
+                "选择落点或输入距离。尺寸和引线文字留在原位。",
+            ));
         }
         #[cfg(not(target_arch = "wasm32"))]
         if !self.annotations.selected_dimensions.is_empty() && self.tool == Tool::Move {

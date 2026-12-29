@@ -41,16 +41,7 @@ impl Workbench {
     pub(super) fn can_copy_native(&self) -> bool {
         !self.selected.is_empty()
             && self.hidden_selection.is_empty()
-            // At the root the clipboard represents the geometry only. A
-            // guide must never imply permission to copy across edit scopes.
-            && (self.selected_guides.is_empty()
-                || self.edit_path.is_empty()
-                    && self.python_console.edit_ids.is_empty()
-                    && self.edit_instances.is_none()
-                    && self.annotations.selected_plane.is_none()
-                    && self.reference_selection().is_empty())
-            && self.annotations.selected_labels.is_empty()
-            && self.annotations.selected_dimensions.is_empty()
+            && (!self.geometry_with_project_rows() || self.can_retain_project_rows())
             && self.part_selection.as_ref().map_or_else(
                 || !self.local_selection(),
                 |part| {
@@ -349,7 +340,7 @@ impl Workbench {
             // A live move recipe cannot preserve a rejected container snapshot
             // (for example lettering with a painted glyph). Keep the old clip.
             let picked: std::collections::HashSet<_> = self.selected.iter().collect();
-            if !self.selected_guides.is_empty()
+            if self.geometry_with_project_rows()
                 || !self.edit_path.is_empty()
                     && part.is_some_and(|p| p.parts().any(|p| p.closed()))
                 || self.outliner_groups.iter().any(|row| {
@@ -428,7 +419,7 @@ impl Workbench {
         let rotate = command["op"] == "rotate";
         if (!rotate && command["op"] != "move")
             || command["copy"] != true
-            || !self.selected_guides.is_empty()
+            || self.geometry_with_project_rows()
             || !self.can_copy_native()
         {
             self.error = Some(

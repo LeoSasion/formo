@@ -194,6 +194,7 @@ impl Workbench {
                 outline: None,
                 section: None,
                 selection: Some(super::modeling_tools::RotationTarget::Image(images.to_vec())),
+                rows: None,
             };
             self.array_seed = None;
             self.error = None;

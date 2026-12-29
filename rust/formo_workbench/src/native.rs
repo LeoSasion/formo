@@ -106,9 +106,23 @@ pub(crate) enum ClipMotion {
     },
 }
 
-pub(crate) enum ReviewedGuides {
-    Remove(Vec<usize>),
-    KeepForCut(Vec<usize>),
+#[derive(Clone, Default)]
+pub(crate) struct ReviewedRows {
+    pub guides: Vec<usize>,
+    pub dimensions: Vec<usize>,
+    pub labels: Vec<usize>,
+}
+
+pub(crate) enum RetainedRows {
+    Regroup(ReviewedRows),
+    Unique { geometry: formo_core::model::CopiedSelection, rows: ReviewedRows },
+    Copy { dimensions: Vec<usize>, labels: Vec<usize> },
+    Rotation { dimensions: Vec<usize>, labels: Vec<usize> },
+}
+
+pub(crate) enum ReviewedExtras {
+    Remove(ReviewedRows),
+    KeepForCut(ReviewedRows),
 }
 
 pub(crate) enum Job {
@@ -136,6 +150,7 @@ pub(crate) enum Job {
         session: String,
         base: String,
         ids: Vec<String>,
+        selection: Option<Box<crate::api::HistorySelection>>,
         source: String,
         chinese: bool,
     },
@@ -178,10 +193,10 @@ pub(crate) enum Job {
         base: String,
         value: formo_core::model::ProfileValue,
     },
-    RegroupWithGuides {
+    EditWithRetainedRows {
         session: String,
         request: Request,
-        guides: Vec<usize>,
+        rows: RetainedRows,
     },
     ScopedCommand {
         session: String,
@@ -258,9 +273,7 @@ pub(crate) enum Job {
         session: String,
         base: String,
         whole: Vec<String>,
-        guides: ReviewedGuides,
-        labels: Vec<usize>,
-        dimensions: Vec<usize>,
+        extras: ReviewedExtras,
         parts: std::collections::BTreeMap<String, Vec<formo_api::Element>>,
     },
     ReplaceLetters {
@@ -1149,6 +1162,7 @@ impl Projects {
                 session,
                 base,
                 ids,
+                selection,
                 source,
                 chinese,
             } => {
@@ -1157,7 +1171,13 @@ impl Projects {
                 if !project.scope.ids.is_empty() || project.scope.family.is_some() {
                     return Err("编辑范围已改变，请重新选择。".into());
                 }
-                let reply = project.document.replace_components(&base, &ids, &source);
+                let reply = if let Some(rows) = selection {
+                    project.document.replace_components_with_selection(
+                        &base, &ids, &source, rows.geometry, rows.guides, rows.dimensions, rows.labels,
+                    )
+                } else {
+                    project.document.replace_components(&base, &ids, &source)
+                };
                 if let Some(error) = reply.error {
                     return Err(if chinese {
                         match error.code.as_str() {
@@ -1176,7 +1196,15 @@ impl Projects {
                     });
                 }
                 project.last_edit = None;
-                return project.snapshot(ids);
+                let mut snapshot = project.snapshot(ids)?;
+                if let [event] = reply.events.as_slice() {
+                    snapshot.history_selection = project.document
+                        .replacement_rows_with_annotations(event, &project.scope.ids)
+                        .map(|(geometry, guides, dimensions, labels)| {
+                            Box::new(crate::api::HistorySelection { geometry, guides, dimensions, labels })
+                        });
+                }
+                return Ok(snapshot);
             }
             Job::PasteGeometry {
                 inserted_source,
@@ -1376,14 +1404,14 @@ impl Projects {
                     } else {
                         vec![object.id.clone()]
                     };
-                    return project.snapshot(selected);
+                    return project.revised_snapshot(selected, &reply.events);
                 }
                 let changes = &reply.events.first().ok_or("未更新轮廓。")?.changes;
                 let selected = changes
                     .members
                     .as_ref()
                     .map_or(&changes.updated, |m| &m.updated);
-                return project.snapshot(selected.clone());
+                return project.revised_snapshot(selected.clone(), &reply.events);
             }
             Job::ScopedCommand {
                 session,
@@ -1440,8 +1468,8 @@ impl Projects {
                     .push(formo_api::Step::SetMaterialTexture { name, image: None });
                 return self.run_editor_request(session, request, true, &[]);
             }
-            Job::RegroupWithGuides { session, request, guides } => {
-                return self.run_selection_request(session, request, false, &[], guides);
+            Job::EditWithRetainedRows { session, request, rows } => {
+                return self.run_selection_request(session, request, false, &[], Some(rows));
             }
             Job::Command { session, request } => {
                 // Only a user history action can reapply a previously
@@ -1620,19 +1648,19 @@ impl Projects {
                 reviewed,
                 path,
                 whole,
-                guides,
-                labels,
-                dimensions,
+                mut extras,
                 session,
                 base,
                 parts,
             } => {
                 let mut request = Request::new(formo_api::Action::Apply);
                 request.base = Some(base);
-                if !dimensions.is_empty() {
+                if let ReviewedExtras::Remove(rows) = &mut extras
+                    && !rows.dimensions.is_empty()
+                {
                     request.steps.push(formo_api::Step::EditDimension {
                         edit: formo_api::DimensionEdit::Remove {
-                            indices: dimensions,
+                            indices: std::mem::take(&mut rows.dimensions),
                         },
                     });
                 }
@@ -1659,22 +1687,24 @@ impl Projects {
                         },
                     });
                 }
-                match guides {
-                    ReviewedGuides::KeepForCut(retained) => {
+                match extras {
+                    ReviewedExtras::KeepForCut(retained) => {
                         let mut projects = self.lock()?;
                         let project = projects.get_mut(&session).ok_or("文档已关闭")?;
                         let local = !matches!(request.steps.as_slice(), [formo_api::Step::RemoveObjects { .. }]);
                         let instances = reviewed.ok_or("请重新核对剪切范围。")?;
-                        if !path.is_empty() || !project.scope.ids.is_empty() || !labels.is_empty()
+                        if !path.is_empty() || !project.scope.ids.is_empty()
                             || local && !commands::bind_local(project, &mut request)?
                         {
                             return Err("编辑范围已改变，请重新核对剪切范围。".into());
                         }
-                        let reply = project.document.cut_reviewed_geometry(
+                        let reply = project.document.cut_reviewed_geometry_with_annotations(
                             Access { remove: true, ..Access::OWNER },
                             request,
                             &instances,
-                            retained,
+                            retained.guides,
+                            retained.dimensions,
+                            retained.labels,
                         );
                         if let Some(error) = reply.error {
                             return Err(removal_failure(error));
@@ -1682,15 +1712,16 @@ impl Projects {
                         project.last_edit = None;
                         return project.snapshot(Vec::new());
                     }
-                    ReviewedGuides::Remove(indices) if !indices.is_empty() => {
-                        request.steps.push(formo_api::Step::RemoveGuides { indices });
+                    ReviewedExtras::Remove(rows) => {
+                        if !rows.guides.is_empty() {
+                            request.steps.push(formo_api::Step::RemoveGuides { indices: rows.guides });
+                        }
+                        if !rows.labels.is_empty() {
+                            request.steps.push(formo_api::Step::EditLeader {
+                                edit: formo_api::LeaderEdit::RemoveMany { indices: rows.labels },
+                            });
+                        }
                     }
-                    ReviewedGuides::Remove(_) => {}
-                }
-                if !labels.is_empty() {
-                    request.steps.push(formo_api::Step::EditLeader {
-                        edit: formo_api::LeaderEdit::RemoveMany { indices: labels },
-                    });
                 }
                 if let Some(whole) = scoped_groups {
                     let mut projects = self.lock()?;
@@ -1954,7 +1985,7 @@ impl Projects {
         remove: bool,
         path: &[String],
     ) -> Result<Snapshot, String> {
-        self.run_selection_request(session, request, remove, path, Vec::new())
+        self.run_selection_request(session, request, remove, path, None)
     }
 
     fn run_selection_request(
@@ -1963,7 +1994,7 @@ impl Projects {
         mut request: Request,
         remove: bool,
         path: &[String],
-        regroup_guides: Vec<usize>,
+        retained: Option<RetainedRows>,
     ) -> Result<Snapshot, String> {
         let mut projects = self.lock()?;
         let project = projects.get_mut(&session).ok_or("文档已关闭")?;
@@ -2110,10 +2141,17 @@ impl Projects {
                 &RequestControl::default(),
             )
         } else {
-            let reply = if regroup_guides.is_empty() {
-                project.document.execute_gesture(request)
-            } else {
-                project.document.execute_regroup_gesture(request, regroup_guides)
+            let reply = match retained {
+                Some(RetainedRows::Unique { geometry, rows }) => project.document
+                    .execute_make_unique_gesture(request, geometry, rows.guides, rows.dimensions, rows.labels),
+                Some(RetainedRows::Regroup(rows)) => project.document.execute_regroup_gesture_with_annotations(
+                    request, rows.guides, rows.dimensions, rows.labels,
+                ),
+                Some(RetainedRows::Rotation { dimensions, labels }) => project.document
+                    .execute_rotation_gesture_with_annotations(request, dimensions, labels),
+                Some(RetainedRows::Copy { dimensions, labels }) => project.document
+                    .execute_copy_gesture_with_annotations(request, dimensions, labels),
+                None => project.document.execute_gesture(request),
             };
             if !reply.events.is_empty() {
                 project.last_edit = None;
@@ -2275,16 +2313,15 @@ impl Projects {
             let scope = &project.scope.ids;
             use crate::api::HistorySelection;
             snapshot.history_selection = document
-                .regroup_rows(event, scope)
-                .map(|(geometry, guides)| HistorySelection { geometry, guides, ..Default::default() })
-                .or_else(|| document.erased_rows(event, scope).map(
-                    |(geometry, guides, dimensions, labels)| HistorySelection {
-                        geometry, guides, dimensions, labels,
-                    },
-                ))
-                .or_else(|| document.history_copy_rows(event, scope).map(
-                    |(geometry, guides)| HistorySelection { geometry, guides, ..Default::default() },
-                ))
+                .regroup_rows_with_annotations(event, scope)
+                .or_else(|| document.make_unique_rows_with_annotations(event, scope))
+                .or_else(|| document.replacement_rows_with_annotations(event, scope))
+                .or_else(|| document.erased_rows(event, scope))
+                .or_else(|| document.history_copy_rows_with_annotations(event, scope))
+                .or_else(|| document.rotation_rows_with_annotations(event, scope))
+                .map(|(geometry, guides, dimensions, labels)| HistorySelection {
+                    geometry, guides, dimensions, labels,
+                })
                 .map(Box::new);
         }
         if changes.is_some_and(|c| c.guides_changed) {
@@ -2466,6 +2503,23 @@ impl Project {
             }
         }
         (scene, annotations)
+    }
+
+    fn revised_snapshot(
+        &mut self,
+        selection: Vec<String>,
+        events: &[formo_api::Event],
+    ) -> Result<Snapshot, String> {
+        let mut snapshot = self.snapshot(selection)?;
+        if let [event] = events
+            && let Some((geometry, guides, dimensions, labels)) =
+                self.document.rotation_rows_with_annotations(event, &self.scope.ids)
+        {
+            snapshot.history_selection = Some(Box::new(crate::api::HistorySelection {
+                geometry, guides, dimensions, labels,
+            }));
+        }
+        Ok(snapshot)
     }
 
     fn snapshot(&mut self, selection: Vec<String>) -> Result<Snapshot, String> {

@@ -103,17 +103,47 @@ impl Document {
         instances: &[String],
         retained_guides: Vec<usize>,
     ) -> formo_api::Reply {
+        self.cut_reviewed_geometry_with_annotations(
+            access,
+            request,
+            instances,
+            retained_guides,
+            Vec::new(),
+            Vec::new(),
+        )
+    }
+
+    /// A geometry cut never removes companion rows. Keep their original
+    /// storage indices in the same history entry for selection on undo.
+    pub fn cut_reviewed_geometry_with_annotations(
+        &mut self,
+        access: crate::model::Access,
+        request: formo_api::Request,
+        instances: &[String],
+        retained_guides: Vec<usize>,
+        retained_dimensions: Vec<usize>,
+        retained_labels: Vec<usize>,
+    ) -> formo_api::Reply {
         use formo_api::{Action, EventEntry, EventSource, Failure, Step, Target, TopologyEdit};
         if !access.read || !access.write || !access.remove {
             return self.ctx.reply().failed(Failure::new(
-                "permission", "Confirm the selected geometry before cutting.",
+                "permission",
+                "Confirm the selected geometry before cutting.",
             ));
         }
-        let invalid = || self.ctx.reply().failed(Failure::new(
-            "invalid_request", "Review only top-level geometry and its companion guides.",
-        ));
-        if request.action != Action::Apply || request.base.is_none() || self.ctx.editing_group
-            || retained_guides.is_empty() || request.steps.len() > formo_api::MAX_REMOVALS
+        let invalid = || {
+            self.ctx.reply().failed(Failure::new(
+                "invalid_request",
+                "Review only top-level geometry and its companion rows.",
+            ))
+        };
+        if request.action != Action::Apply
+            || request.base.is_none()
+            || self.ctx.editing_group
+            || (retained_guides.is_empty()
+                && retained_dimensions.is_empty()
+                && retained_labels.is_empty())
+            || request.steps.len() > formo_api::MAX_REMOVALS
         {
             return invalid();
         }
@@ -140,7 +170,10 @@ impl Document {
                 return invalid();
             }
         }
-        if let Err(error) = self.check_retained_guides(&retained_guides) {
+        if let Err(error) = self
+            .check_retained_guides(&retained_guides)
+            .and_then(|_| self.check_retained_annotations(&retained_dimensions, &retained_labels))
+        {
             return self.ctx.reply().failed(error);
         }
         let reply = if has_roots {
@@ -156,11 +189,65 @@ impl Document {
                 let patch = &mut self.undo.back_mut().expect("committed cut").patch;
                 if let Some(pick) = &mut patch.erased_selection {
                     pick.guides = retained_guides;
+                    pick.dimensions = retained_dimensions;
+                    pick.labels = retained_labels;
                     pick.guides.shrink_to_fit();
+                    pick.dimensions.shrink_to_fit();
+                    pick.labels.shrink_to_fit();
                 }
             }
         }
         reply
+    }
+
+    pub(super) fn check_retained_annotations(
+        &self,
+        dimensions: &[usize],
+        labels: &[usize],
+    ) -> Result<()> {
+        if dimensions.is_empty() && labels.is_empty() {
+            return Ok(());
+        }
+        // Retained rows do not count against the geometry removal limit.
+        // Both annotation tables have independent, bounded storage indices.
+        let invalid = || {
+            formo_api::Failure::new(
+                "selection",
+                "Select each current dimension and leader label at most once.",
+            )
+        };
+        if dimensions.len() > self.dimensions.len() || labels.len() > self.labels.len() {
+            return Err(invalid());
+        }
+        let check_layer = |layer: Option<&str>| {
+            if self
+                .ctx
+                .blocked_layers
+                .contains(layer.unwrap_or(formo_api::DEFAULT_LAYER))
+            {
+                return fail("layer", "Select annotations on visible, unlocked layers.");
+            }
+            Ok(())
+        };
+        let mut seen = HashSet::with_capacity(dimensions.len().max(labels.len()));
+        for &index in dimensions {
+            let row = self
+                .dimensions
+                .get(index)
+                .filter(|_| seen.insert(index))
+                .ok_or_else(invalid)?;
+            check_layer(row.layer.as_deref())?;
+        }
+        seen.clear();
+        for &index in labels {
+            let row = self
+                .labels
+                .get(index)
+                .filter(|_| seen.insert(index))
+                .ok_or_else(invalid)?;
+            check_layer(row.layer.as_deref())?;
+        }
+        Ok(())
     }
 
     /// Undo restores the pre-edit rows in the very same occurrence.

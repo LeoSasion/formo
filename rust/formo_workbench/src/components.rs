@@ -291,7 +291,37 @@ impl PartsReport {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+struct ReplacementPick {
+    owners: RowTargets,
+    parts: Option<std::sync::Arc<crate::viewport::PartSelection>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ReplacementPick {
+    fn capture(app: &Workbench) -> Self {
+        Self {
+            owners: RowTargets::capture(app),
+            parts: app.part_selection.clone().filter(|p| p.partial()),
+        }
+    }
+
+    fn current(&self, app: &Workbench) -> bool {
+        if !self.owners.same_members(app) {
+            return false;
+        }
+        match (&self.parts, app.part_selection.as_ref().filter(|p| p.partial())) {
+            (None, None) => true,
+            (Some(before), Some(now)) => std::sync::Arc::ptr_eq(before, now)
+                || before.split_owners().1 == now.split_owners().1,
+            _ => false,
+        }
+    }
+}
+
 struct Replacement {
+    #[cfg(not(target_arch = "wasm32"))]
+    pick: ReplacementPick,
     ids: Vec<String>,
     targets: HashSet<String>,
     keep: bool,
@@ -325,6 +355,8 @@ pub(super) struct Components {
     paste_request: u64,
     paste: Option<PastePreview>,
     replacement: Option<Replacement>,
+    #[cfg(not(target_arch = "wasm32"))]
+    card_pick: Option<(String, ReplacementPick)>,
     parts_id: Option<String>,
     parts_result: Option<Result<PartsReport, String>>,
     parts_loading: bool,
@@ -354,6 +386,8 @@ impl Default for Components {
             paste_request: 0,
             paste: None,
             replacement: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            card_pick: None,
             parts_id: None,
             parts_result: None,
             parts_loading: false,
@@ -546,6 +580,8 @@ impl Workbench {
         self.cancel_component_placement();
         let ids = self.component_targets();
         self.components.replacement = Some(Replacement {
+            #[cfg(not(target_arch = "wasm32"))]
+            pick: ReplacementPick::capture(self),
             targets: ids.iter().cloned().collect(),
             ids,
             keep: true,
@@ -558,6 +594,10 @@ impl Workbench {
     }
 
     pub(super) fn cancel_component_replacement(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.components.card_pick = None;
+        }
         self.components.replacement.take().is_some()
     }
 
@@ -1277,36 +1317,49 @@ impl Workbench {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn can_replace_components(&self) -> bool {
-        !self.busy
-            && self.edit_path.is_empty()
-            && self.edit_instances.is_none()
-            && !self.selected.is_empty()
-            && !self.local_selection()
-            && self.hidden_selection.is_empty()
-            && self.selected_guides.is_empty()
-            && self.annotations.selected_labels.is_empty()
-            && self.annotations.selected_dimensions.is_empty()
-            && self.annotations.selected_plane.is_none()
-            && self
-                .outliner_groups
-                .iter()
-                .filter(|row| {
-                    row.depth == 0 && row.component_pin.is_some() && self.selected.contains(&row.id)
-                })
-                .count()
-                == self.selected.len()
+        if self.busy || self.selected.is_empty() || !self.hidden_selection.is_empty()
+            || !self.project_rows_editable()
+            || matches!(self.gesture, super::Gesture::MoveLinked { .. }
+                | super::Gesture::MoveBoundary { .. } | super::Gesture::MoveGuide { .. })
+            || self.part_selection.as_ref().is_some_and(|p| !p.matches(&self.selected))
+        {
+            return false;
+        }
+        // Keep the owner's original rows for history. Only complete
+        // component placements can be replacement targets.
+        let selected = super::id_membership(self.selected.iter(), self.outliner_groups.len());
+        let local: HashSet<_> = self.part_selection.iter()
+            .flat_map(|pick| pick.parts())
+            .filter(|part| !part.whole)
+            .map(|part| &part.id)
+            .collect();
+        let mut found = 0;
+        let mut targets = 0;
+        for row in self.outliner_groups.iter().filter(|row| selected(&row.id)) {
+            if row.depth != 0 || row.hidden || row.locked || row.billboard {
+                return false;
+            }
+            found += 1;
+            if row.component {
+                if row.component_pin.is_none() || local.contains(&row.id) {
+                    return false;
+                }
+                targets += 1;
+            }
+        }
+        found == self.selected.len() && targets > 0
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn can_replace_with(&self, entry: &Component) -> bool {
         entry.insertion.is_some()
             && self.can_replace_components()
-            && self.selected.iter().any(|id| !entry.instances.contains(id))
-            && self
-                .components
-                .replacement
-                .as_ref()
-                .is_none_or(|draft| draft.offers(entry) && draft.ids == self.component_targets())
+            && self.component_targets().iter().any(|id| !entry.instances.contains(id))
+            && match &self.components.replacement {
+                Some(draft) => draft.offers(entry) && draft.pick.current(self),
+                None => self.components.card_pick.as_ref()
+                    .is_some_and(|(id, pick)| *id == entry.id && pick.current(self)),
+            }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1331,10 +1384,27 @@ impl Workbench {
         let (Some(session), Some(base)) = (&self.session, self.modeling.revision()) else {
             return;
         };
+        let ids = self.component_targets();
+        let selection = if ids.len() != self.selected.len() || self.geometry_with_project_rows() {
+            let (whole, parts) = self.part_selection.as_ref().map_or_else(
+                || (self.selected.clone(), Default::default()),
+                |p| p.split_owners(),
+            );
+            let rows = self.selected_project_rows();
+            Some(Box::new(api::HistorySelection {
+                geometry: formo_core::model::CopiedSelection { whole, parts },
+                guides: rows.guides,
+                dimensions: rows.dimensions,
+                labels: rows.labels,
+            }))
+        } else {
+            None
+        };
         let job = crate::native::Job::ReplaceComponents {
             session: session.clone(),
             base: base.to_owned(),
-            ids: self.component_targets(),
+            ids,
+            selection,
             source,
             chinese: self.chinese,
         };
@@ -1375,7 +1445,11 @@ impl Workbench {
         if self.components.replacement.is_some() {
             return;
         }
-        chrome::context_menu(response).show(|ui| {
+        if response.secondary_clicked() {
+            self.components.card_pick = self.can_replace_components()
+                .then(|| (entry.id.clone(), ReplacementPick::capture(self)));
+        }
+        let menu = chrome::context_menu(response).show(|ui| {
             let count = entry.instances.len();
             let label = if self.chinese {
                 format!("选择实例（{count}）")
@@ -1430,6 +1504,9 @@ impl Workbench {
                 self.start_library_copy(entry);
             }
         });
+        if menu.is_none() && self.components.card_pick.as_ref().is_some_and(|(id, _)| *id == entry.id) {
+            self.components.card_pick = None;
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1977,12 +2054,12 @@ impl Workbench {
             if self.is_native() {
                 let stale = !self.busy && (!self.can_replace_components()
                     || self.components.replacement.as_ref().is_some_and(|draft| {
-                        draft.ids != self.component_targets()
+                        !draft.pick.current(self)
                     }));
                 let message = if stale {
                     self.t(
-                        "Selection changed. Reselect the original components or cancel.",
-                        "选区已改变。请重新选中原组件，或取消替换。",
+                        "Selection changed. Restore the original selection or cancel.",
+                        "选区已改变。请恢复原选区，或取消替换。",
                     )
                 } else {
                     self.t("Keep previous definitions in this file.", "原组件定义会保留在本文件中。")

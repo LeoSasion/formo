@@ -139,6 +139,7 @@ impl Workbench {
                     preview_angle: None,
                     outline: None,
                     selection: None,
+                    rows: None,
                     section: Some(motion),
                 };
             }

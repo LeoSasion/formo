@@ -1285,7 +1285,7 @@ fn dispatch_with<H: Host>(
         && (source.entry != EventEntry::Workbench
             || source.plugin_command.is_some()
             || steps.len() > MAX_STEPS
-            || !leaders::selection_batch(&steps))
+            || !leaders::selection_batch(host, &steps))
     {
         return fail(
             "permission",

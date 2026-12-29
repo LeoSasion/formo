@@ -70,6 +70,15 @@ pub enum ProfileValue {
     OpenCurve(Vec<[f64; 3]>),
 }
 
+// The original geometry and guide picks are already part of the drawing.
+pub(super) struct RotationPick {
+    dimensions: Box<[usize]>,
+    labels: Box<[usize]>,
+    // Redraw publishes the change from the preceding angle. The undo
+    // receipt instead holds the change from the original geometry.
+    correction: std::sync::Weak<Changes>,
+}
+
 #[derive(Clone)]
 pub(super) enum Drawing {
     ScaleReferences { materials: Vec<String>, anchor: [f64; 3], factors: [f64; 3] },
@@ -1382,6 +1391,12 @@ impl Document {
             std::mem::swap(&mut self.history_state, &mut old.alternate_state);
             std::mem::swap(&mut self.fm_bound, &mut old.alternate_bound);
             self.undo.push_back(old);
+        } else if let (Some(mut pick), Ok(reply)) = (old.rotation_pick, &result) {
+            // A corrected angle replaces the same gesture on the original graph.
+            if let [event] = reply.events.as_slice() {
+                pick.correction = std::sync::Arc::downgrade(&event.changes);
+                self.undo.back_mut().expect("committed rotation").rotation_pick = Some(pick);
+            }
         }
         result
     }

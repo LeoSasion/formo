@@ -96,7 +96,7 @@ impl Panel {
 pub(super) struct RowTargets {
     ids: Vec<String>,
     #[cfg(not(target_arch = "wasm32"))]
-    guides: Vec<usize>,
+    project_rows: crate::native::ReviewedRows,
     hidden: Vec<String>,
     session: Option<String>,
     revision: Option<String>,
@@ -109,7 +109,7 @@ impl RowTargets {
         Self {
             ids: app.selected.clone(),
             #[cfg(not(target_arch = "wasm32"))]
-            guides: app.selected_guides.keys().copied().collect(),
+            project_rows: app.selected_project_rows(),
             hidden: app.hidden_selection.clone(),
             session: app.session.clone(),
             revision: app.modeling.revision().map(str::to_owned),
@@ -118,11 +118,34 @@ impl RowTargets {
         }
     }
 
-    fn current(&self, app: &Workbench, ctx: &Context, action: Action) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn same_project_rows(&self, app: &Workbench) -> bool {
+        self.project_rows.guides.iter().eq(app.selected_guides.keys())
+            && self.project_rows.dimensions == app.annotations.selected_dimensions
+            && self.project_rows.labels == app.annotations.selected_labels
+    }
+
+    // Re-selecting the same instances in another order is allowed in the
+    // replacement chooser. The caller checks the exact local rows as well.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn same_members(&self, app: &Workbench) -> bool {
+        self.session == app.session
+            && self.revision.as_deref() == app.modeling.revision()
+            && self.parent == app.python_console.edit_ids
+            && self.hidden == app.hidden_selection
+            && self.same_project_rows(app)
+            && self.ids.len() == app.selected.len()
+            && (self.ids == app.selected || {
+                let ids = crate::app::id_membership(self.ids.iter(), self.ids.len());
+                app.selected.iter().all(ids)
+            })
+    }
+
+    pub(super) fn current(&self, app: &Workbench, ctx: &Context, action: Action) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if self.parent != app.python_console.edit_ids
-            || action == Action::MakeComponent
-                && !self.guides.iter().eq(app.selected_guides.keys())
+            || matches!(action, Action::MakeComponent | Action::Tool(super::Tool::Rotate))
+                && !self.same_project_rows(app)
         {
             return false;
         }
@@ -1175,20 +1198,40 @@ impl Workbench {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if (!self.annotations.selected_labels.is_empty()
-            || !self.annotations.selected_dimensions.is_empty())
+        if matches!(action, MakeGroup | MakeComponent | MakeUnique)
+            && (self.has_selected_annotations() || !self.selected_guides.is_empty())
+            && !self.can_retain_project_rows()
+        {
+            return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if action == Explode && (self.has_selected_annotations() || self.geometry_and_guides()) {
+            // Releasing a picture has its own command and no regroup history.
+            if self.picture_to_release().is_some() {
+                if self.has_selected_annotations() {
+                    return false;
+                }
+            } else if self.local_selection() || !self.can_retain_project_rows() {
+                return false;
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.has_selected_annotations()
             && matches!(
                 action,
-                MakeGroup
-                    | MakeComponent
-                    | Explode
-                    | AssignLayer
-                    | MakeUnique
-                    | ReplaceComponent
+                AssignLayer
                     | PreciseScale
                     | FlipAlong(_)
-                    | Tool(super::Tool::Rotate | super::Tool::Scale | super::Tool::Flip)
+                    | Tool(super::Tool::Scale | super::Tool::Flip)
             )
+        {
+            return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if action == Tool(super::Tool::Rotate) && self.has_selected_annotations()
+            && (!self.is_native() || !self.hidden_selection.is_empty()
+                || self.selected.is_empty() && self.selected_guides.is_empty()
+                || !self.project_rows_editable())
         {
             return false;
         }
@@ -1502,12 +1545,11 @@ impl Workbench {
             self.family_group_hint()
         } else if !self.hidden_selection.is_empty() {
             self.t("Deselect hidden items before grouping.", "请先取消选择隐藏项，再建组。")
-        } else if !self.annotations.selected_labels.is_empty()
-            || !self.annotations.selected_dimensions.is_empty()
-            || self.annotations.selected_plane.is_some()
+        } else if self.annotations.selected_plane.is_some()
+            || self.has_selected_annotations() && !self.can_retain_project_rows()
         {
-            self.t("Select model geometry without annotations or section planes.",
-                "请单独选择模型几何，建组时不要包含标注或剖面。")
+            self.t("Select editable model geometry at the project root. Deselect section planes.",
+                "请在项目顶层选择可编辑几何，并取消选择剖面。")
         } else if !self.reference_selection().is_empty() {
             self.t("Select editable reference images separately.", "请单独选择可编辑的参考图。")
         } else if self.selected.is_empty() && !self.selected_guides.is_empty() {
@@ -1718,13 +1760,21 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             Copy if self.is_native() => {
                 self.copy_native();
-                if self.error.is_none() && self.geometry_and_guides() {
+                if self.error.is_none() && self.geometry_with_project_rows() {
                     self.command_notice = Some((
                         ctx.input(|i| i.time) + 4.,
-                        self.t(
-                            "Copied geometry only. Guides stayed in place.",
-                            "已复制几何体，辅助对象未复制。",
-                        )
+                        if !self.has_selected_annotations()
+                        {
+                            self.t(
+                                "Copied geometry only. Guides stayed in place.",
+                                "已复制几何体，辅助对象未复制。",
+                            )
+                        } else {
+                            self.t(
+                                "Copied geometry only. Annotations and guides stayed in place.",
+                                "仅复制几何体，标注和辅助对象保留在原位。",
+                            )
+                        }
                         .into(),
                     ));
                 }
@@ -2189,6 +2239,48 @@ impl Workbench {
             .unwrap()
     }
 
+    pub(super) fn has_selected_annotations(&self) -> bool {
+        !self.annotations.selected_dimensions.is_empty() || !self.annotations.selected_labels.is_empty()
+    }
+
+    pub(super) fn copying_with_annotations(&self) -> bool {
+        matches!(self.tool, Tool::Move | Tool::Rotate)
+            && self.alternate_mode
+            && self.has_selected_annotations()
+            && (!self.selected.is_empty() || !self.selected_guides.is_empty())
+    }
+
+    pub(super) fn geometry_with_project_rows(&self) -> bool {
+        self.is_native() && !self.selected.is_empty()
+            && (!self.selected_guides.is_empty() || self.has_selected_annotations())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn selected_project_rows(&self) -> crate::native::ReviewedRows {
+        crate::native::ReviewedRows {
+            guides: self.selected_guides.keys().copied().collect(),
+            dimensions: self.annotations.selected_dimensions.clone(),
+            labels: self.annotations.selected_labels.clone(),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn can_retain_project_rows(&self) -> bool {
+        self.geometry_with_project_rows() && self.project_rows_editable()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn project_rows_editable(&self) -> bool {
+        // Recheck the original rows after layer and section filtering.
+        self.edit_path.is_empty()
+            && self.python_console.edit_ids.is_empty()
+            && self.edit_instances.is_none()
+            && self.annotations.selected_plane.is_none()
+            && self.reference_selection().is_empty()
+            && self.annotations.selected_rows_editable()
+            && self.viewport.selected_guides_editable(&self.selected_guides)
+    }
+
     pub(super) fn geometry_and_guides(&self) -> bool {
         self.is_native() && !self.selected.is_empty() && !self.selected_guides.is_empty()
     }
@@ -2231,12 +2323,12 @@ impl Workbench {
             .then(|| self.repeat_label())
             .flatten();
         let title = match action {
-            Cut if self.geometry_and_guides() => self.t("Cut Geometry Only", "仅剪切几何体"),
-            Copy if self.geometry_and_guides() => self.t("Copy Geometry Only", "仅复制几何体"),
-            MakeGroup if self.geometry_and_guides() => {
+            Cut if self.geometry_with_project_rows() => self.t("Cut Geometry Only", "仅剪切几何体"),
+            Copy if self.geometry_with_project_rows() => self.t("Copy Geometry Only", "仅复制几何体"),
+            MakeGroup if self.geometry_with_project_rows() => {
                 self.t("Group Geometry Only", "仅将几何体建组")
             }
-            MakeComponent if self.geometry_and_guides() => {
+            MakeComponent if self.geometry_with_project_rows() => {
                 self.t("Make Component from Geometry…", "仅用几何体制作组件…")
             }
             _ => repeat.as_deref().unwrap_or_else(|| action.label(self)),
@@ -2517,6 +2609,18 @@ impl Workbench {
                     }
                     self.menu_item(ui, MakeGroup);
                     self.menu_item(ui, MakeComponent);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.picture_to_release().is_none() && self.enabled(Explode, ui.ctx()) {
+                        self.menu_item(ui, Explode);
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.enabled(MakeUnique, ui.ctx()) {
+                        self.menu_item(ui, MakeUnique);
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.enabled(ReplaceComponent, ui.ctx()) {
+                        self.menu_item(ui, ReplaceComponent);
+                    }
                     for action in [Tool(super::Tool::Scale), PreciseScale, Tool(super::Tool::Flip)] {
                         if self.enabled(action, ui.ctx()) {
                             self.menu_item(ui, action);
@@ -2897,12 +3001,19 @@ impl Workbench {
                 chrome::dialog_title(ui, self.t(en, zh));
                 #[cfg(not(target_arch = "wasm32"))]
                 if matches!(target, NameTarget::Component(_) | NameTarget::LocalComponent { .. })
-                    && self.geometry_and_guides()
+                    && self.geometry_with_project_rows()
                 {
-                    ui.label(self.t(
-                        "Guides stay in place, outside the component.",
-                        "辅助对象保留在原位，不放入组件。",
-                    ));
+                    ui.label(if self.has_selected_annotations() {
+                        self.t(
+                            "Annotations and guides stay outside the component.",
+                            "标注和辅助对象保留在原位，不放入组件。",
+                        )
+                    } else {
+                        self.t(
+                            "Guides stay in place, outside the component.",
+                            "辅助对象保留在原位，不放入组件。",
+                        )
+                    });
                 }
                 let editor = ui.add(chrome::dialog_input(
                     egui::TextEdit::singleline(text).char_limit(240),

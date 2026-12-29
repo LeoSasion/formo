@@ -2717,11 +2717,28 @@ impl Workbench {
                 ui.label(self.selection_counts_text([0; 3], 0, 0, ids.len()).1);
             }
         }
-        if labels > 0 {
+        if self.copying_with_annotations() {
+            ui.weak(self.t(
+                "Dimensions and labels stay in place.",
+                "尺寸和引线文字留在原位。",
+            ));
+        } else if self.tool == Tool::Rotate && self.has_selected_annotations() {
+            ui.weak(self.t(
+                "Dimension endpoints follow bound vertices. Labels stay in place.",
+                "尺寸端点跟随绑定顶点，引线文字留在原位。",
+            ));
+        } else if labels > 0 {
             ui.weak(self.t(
                 "M moves text ends with the selection. Anchors stay fixed. Delete reviews all targets.",
                 "M 将文字端与选区一起移动，锚点不动。按 Delete 核对全部目标。",
             ));
+        } else if guides && !ids.is_empty() {
+            ui.weak(self.t(
+                "M moves the selection. Ctrl copies it. Delete reviews the entire selection.",
+                "M 移动选区，Ctrl 切换复制。按 Delete 核对整个选区。",
+            ));
+        }
+        if labels > 0 {
             if moving_guides || matches!(self.gesture, super::Gesture::Move { .. }) {
                 self.move_fields(ui);
                 return;
@@ -2730,10 +2747,6 @@ impl Workbench {
                 return;
             }
         } else if guides && !ids.is_empty() {
-            ui.weak(self.t(
-                "M moves the selection. Ctrl copies it. Delete reviews the entire selection.",
-                "M 移动选区，Ctrl 切换复制。按 Delete 核对整个选区。",
-            ));
             if !self.local_selection() {
                 if matches!(self.gesture, super::Gesture::Move { .. }) {
                     self.move_fields(ui);
@@ -2776,10 +2789,12 @@ impl Workbench {
                     "请在状态栏输入移动距离。",
                 ));
             } else if let [id] = ids.as_slice() {
-                ui.weak(self.t(
-                    "Press M to move the selected geometry.",
-                    "按 M 联动移动所选几何。",
-                ));
+                if self.tool != Tool::Rotate || !self.has_selected_annotations() {
+                    ui.weak(self.t(
+                        "Press M to move the selected geometry.",
+                        "按 M 联动移动所选几何。",
+                    ));
+                }
                 if ui
                     .add_enabled(
                         !self.busy,
@@ -3158,7 +3173,11 @@ impl Workbench {
         if ui
             .add_enabled(
                 !self.busy,
-                egui::Button::new(self.t("Apply move", "应用移动")),
+                egui::Button::new(if self.alternate_mode {
+                    self.t("Apply copy", "应用复制")
+                } else {
+                    self.t("Apply move", "应用移动")
+                }),
             )
             .clicked()
         {

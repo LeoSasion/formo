@@ -15455,7 +15455,7 @@ fn library_replace_dialog_rechecks_partial_selection_and_restores_only_original_
     t.modified(8., 0.5, Modifiers::CTRL);
     assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 1, 0]);
     assert_eq!(t.app.selected.len(), 2);
-    let hint = "Selection changed. Reselect the original components or cancel.";
+    let hint = "Selection changed. Restore the original selection or cancel.";
     let labels = replacement_labels(&mut t);
     assert!(labels.iter().any(|s| s == hint), "{labels:?}");
     t.library_click("Replace Selected", 0);
@@ -15479,9 +15479,12 @@ fn library_replace_by_menu_or_card_keeps_scope_and_history() {
     for menu in [false, true] {
         let (mut t, ids, _) = tree_instance_fixture();
         t.app.chinese = false;
+        t.app.select([ids[4].clone()], Modifiers::NONE);
+        assert!(!t.app.enabled(Action::ReplaceComponent, &t.ctx));
         t.app
             .select([ids[2].clone(), ids[4].clone()], Modifiers::NONE);
-        assert!(!t.app.enabled(Action::ReplaceComponent, &t.ctx));
+        assert!(t.app.enabled(Action::ReplaceComponent, &t.ctx));
+        assert_eq!(t.app.component_targets(), [ids[2].clone()]);
         t.app.select([ids[2].clone()], Modifiers::NONE);
         assert!(t.app.enabled(Action::ReplaceComponent, &t.ctx));
         let before = t.saved_scene();
@@ -33555,7 +33558,9 @@ fn native_leader_mixed_copy_cannot_leave_partial_copies() {
     t.key(Key::M);
     crate::CONTROL_PRESS.set(true);
     t.step(vec![]);
-    t.step(vec![Input::Text("0,2000mm,0".into())]);
+    // The leader stays behind. A real overlap must still abort the face
+    // and guide copy together, without leaving an array seed.
+    t.step(vec![Input::Text("0,500mm,0".into())]);
     t.process_input(
         [true, false]
             .map(|pressed| Input::Key {
@@ -33812,7 +33817,7 @@ fn native_leader_mixed_face_and_guide_move_in_either_order_or_window() {
         assert_eq!(t.app.annotations.selected_labels, [0]);
         assert_eq!(t.app.selected_guides.len(), 1);
         assert_eq!(t.app.part_selection.as_ref().unwrap().faces, [0]);
-        assert!(!t.app.enabled(Action::MakeGroup, &t.ctx));
+        assert!(t.app.enabled(Action::MakeGroup, &t.ctx));
         t.key(Key::M);
         t.hover([0.625, 0.5, 0.]);
         assert_eq!(t.saved_scene(), before);
@@ -43338,7 +43343,7 @@ fn regroup_parts_requires_every_requested_row_even_when_a_face_is_visible() {
     use formo_core::model::CopiedSelection;
     let mut t = InputTest::drawing(json!([{"op":"build_mesh","mesh":{
         "points":[[0,0,0],[1,0,0],[1,1,0],[0,1,0]],
-        "edges":[[0,1],[1,2],[2,3],[3,0]],"hidden":[0],
+        "edges":[[0,1],[1,2],[2,3],[3,0]],"hidden":[0,3],
         "faces":[[[0,1,2,3]]]
     }}]));
     t.click(0.5, 0.5);
@@ -43353,9 +43358,16 @@ fn regroup_parts_requires_every_requested_row_even_when_a_face_is_visible() {
     let picked = restore(vec![], vec![face]).unwrap();
     assert_eq!(picked.counts(), [0, 0, 1]);
     assert!(!picked.whole);
+    // Corner 1 is still exposed by edge 1. Both edges at corner 0 are hidden.
+    let vertex = Element { kind: Vertex, index: 1 };
+    let both = restore(vec![], vec![face, vertex]).unwrap();
+    assert_eq!(both.counts(), [1, 0, 1]);
+    assert_eq!(both.vertices[0].1.to_array(), [1., 0., 0.]);
+    assert!(restore(vec![], vec![vertex, vertex]).is_none());
     for other in [
         Element { kind: Edge, index: 0 },
         Element { kind: Face, index: 3 },
+        Element { kind: Vertex, index: 4 },
         Element { kind: Vertex, index: 0 },
         face,
     ] {
@@ -43872,10 +43884,14 @@ fn regroup_mixed_round_trip(t: &mut InputTest, component: bool) {
     let owners = t.app.selected.clone();
     let original = t.app.part_selection.clone();
     let guides = t.app.selected_guides.keys().copied().collect::<Vec<_>>();
-    assert!(!guides.is_empty());
+    let dimensions = t.app.annotations.selected_dimensions.clone();
+    let labels = t.app.annotations.selected_labels.clone();
+    assert!(!guides.is_empty() || !dimensions.is_empty() || !labels.is_empty());
     let check_original = |t: &InputTest| {
         assert_eq!(t.saved_scene(), before);
         assert_eq!(t.app.selected, owners);
+        assert_eq!(t.app.annotations.selected_dimensions, dimensions);
+        assert_eq!(t.app.annotations.selected_labels, labels);
         assert!(t.app.selected_guides.keys().copied().eq(guides.iter().copied()));
         if let Some(parts) = original.as_ref().filter(|p| p.partial()) {
             let restored = t.app.part_selection.as_ref().expect("lost the original local rows");
@@ -43898,7 +43914,9 @@ fn regroup_mixed_round_trip(t: &mut InputTest, component: bool) {
     }
     let after = t.saved_scene();
     assert_ne!(after, before);
-    assert_eq!(after["guides"], before["guides"]);
+    for key in ["guides", "dimensions", "text_labels"] {
+        assert_eq!(after[key], before[key], "{key}");
+    }
     let shell = t.app.selected.clone();
     assert_eq!(shell.len(), 1);
     for cycle in 0..2 {
@@ -43906,6 +43924,8 @@ fn regroup_mixed_round_trip(t: &mut InputTest, component: bool) {
         assert_eq!(t.app.selected, shell);
         assert!(!t.app.local_selection());
         assert!(t.app.selected_guides.is_empty());
+        assert!(t.app.annotations.selected_dimensions.is_empty());
+        assert!(t.app.annotations.selected_labels.is_empty());
         assert!(t.app.outliner_groups.iter().any(|g| g.id == shell[0] && g.component == component));
         regroup_shortcut(t, Key::Z, false);
         check_original(t);
@@ -44277,19 +44297,28 @@ fn mixed_clipboard_guides_only_guides_or_annotations_block_cut_and_copy_but_dele
             assert_eq!(t.saved_scene(), before);
         }
     };
+    t.click(1., 0.5);
+    assert_eq!(t.app.annotations.selected_dimensions, [0]);
+    blocked(&mut t);
+    let note = t.text_block(0);
+    t.block_click(note);
+    assert_eq!(t.app.annotations.selected_labels, [0]);
+    blocked(&mut t);
     t.click(0.25, 1.);
     assert!(t.app.selected.is_empty());
     assert!(t.app.selected_guides.keys().copied().eq([0]));
     blocked(&mut t);
-    t.modified(1., 0., Modifiers::CTRL);
     t.modified(1., 0.5, Modifiers::CTRL);
-    assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 1, 0]);
     assert_eq!(t.app.annotations.selected_dimensions, [0]);
     blocked(&mut t);
     let note = t.text_block(0);
     t.modified_block(note, note, Modifiers::CTRL);
     assert_eq!(t.app.annotations.selected_labels, [0]);
     blocked(&mut t);
+    t.modified(1., 0., Modifiers::CTRL);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 1, 0]);
+    assert!(t.app.enabled(Action::Copy, &t.ctx));
+    assert!(t.app.enabled(Action::Cut, &t.ctx));
     t.key(Key::Delete);
     t.modal_button("Cancel");
     t.step(vec![]);
@@ -45824,4 +45853,2126 @@ fn terrain_transfer_refuses_group_editing_and_wrapping_a_multi_object_model() {
         assert_eq!(t.saved_scene(), empty);
     }
     check_restricted_transfer_keys(&mut t, true);
+}
+
+fn pick_clipboard_annotations(t: &mut InputTest, guide: bool) {
+    t.modified(1., 0.5, Modifiers::CTRL);
+    if guide {
+        t.modified(0.25, 1., Modifiers::CTRL);
+    }
+    let note = t.text_block(0);
+    t.modified_block(note, note, Modifiers::CTRL);
+    assert_eq!(t.app.annotations.selected_dimensions, [0]);
+    assert_eq!(t.app.annotations.selected_labels, [0]);
+    assert_eq!(t.app.selected_guides.len(), usize::from(guide));
+}
+
+fn check_clipboard_annotation_rows(before: &Value, current: &Value) {
+    for key in ["dimensions", "text_labels", "guides"] {
+        assert_eq!(before[key].as_array().unwrap().len(), 1);
+        assert_eq!(current[key], before[key], "{key}");
+    }
+}
+
+#[test]
+fn mixed_clipboard_annotations_copy_edge_and_array_ignore_dimension_leader_and_point() {
+    for guide in [false, true] {
+        let mut t = annotated_square();
+        let before = t.saved_scene();
+        t.click(2., 1.);
+        pick_clipboard_annotations(&mut t, guide);
+        let original = t.app.part_selection.as_ref().unwrap().split_owners();
+        for chinese in [true, false] {
+            t.app.chinese = chinese;
+            t.app.command_notice = None;
+            if chinese {
+                t.clipboard_key(Key::C);
+            } else {
+                t.context_item([2., 1., 0.], "Copy Geometry Only");
+            }
+            let notice = t.app.command_notice.as_ref().map(|(_, s)| s.as_str()).unwrap_or("");
+            assert!(notice.contains(t.app.t("Copied geometry only", "仅复制几何体")), "{notice}");
+            assert_eq!(t.app.part_selection.as_ref().unwrap().split_owners(), original);
+            assert_eq!(t.app.annotations.selected_dimensions, [0]);
+            assert_eq!(t.app.annotations.selected_labels, [0]);
+            assert_eq!(t.app.selected_guides.len(), usize::from(guide));
+            let clip = t.app.current_clip().unwrap();
+            assert_eq!(clip.reference, [2., 0., 0.]);
+            assert_eq!(clip.mesh.len(), 1);
+            assert!(clip.frozen.is_some());
+        }
+        t.clipboard_key(Key::V);
+        assert!(t.app.paste_pending);
+        t.hover([2.25, 0., 0.]);
+        assert_eq!(t.saved_scene(), before);
+        t.key(Key::Escape);
+        assert_eq!(t.saved_scene(), before);
+        t.clipboard_key(Key::V);
+        t.click(2.25, 0.);
+        t.step(vec![]);
+        let one = t.saved_scene();
+        check_clipboard_annotation_rows(&before, &one);
+        assert_eq!(t.edges().len(), 5);
+        t.enter("3x");
+        let three = t.saved_scene();
+        check_clipboard_annotation_rows(&before, &three);
+        assert_eq!(t.edges().len(), 7);
+        t.replace_array("2x");
+        let two = t.saved_scene();
+        check_clipboard_annotation_rows(&before, &two);
+        assert_eq!(t.edges().len(), 6);
+        for x in [2.25, 2.5] {
+            assert!(t.edges().iter().any(|e| e.contains(&[x, 0., 0.]) && e.contains(&[x, 2., 0.])));
+        }
+        for (key, scene) in [(Key::Z, &three), (Key::Z, &one), (Key::Y, &three), (Key::Y, &two)] {
+            regroup_shortcut(&mut t, key, false);
+            assert_eq!(&t.saved_scene(), scene);
+            assert!(t.app.annotations.selected_dimensions.is_empty());
+            assert!(t.app.annotations.selected_labels.is_empty());
+            assert!(t.app.selected_guides.is_empty());
+        }
+        t.reopen();
+        assert_eq!(t.saved_scene(), two);
+    }
+}
+
+fn clipboard_annotated_panels() -> InputTest {
+    let mut t = InputTest::drawing(json!([
+        {"op":"rectangle","size":[2,2]},
+        {"op":"rectangle","origin":[3,0,0],"size":[1,1]},
+        {"op":"rectangle","origin":[5,0,0],"as":"tile","size":[1,1]},
+        {"op":"make_component","target":{"ref":"tile"}},
+        {"op":"instance","target":{"ref":"tile"},"origin":[7,0,0]},
+        {"op":"add_guide","point":[0.25,1.,0]}
+    ]));
+    t.app.chinese = false;
+    t.key(Key::D);
+    t.click(1., 0.);
+    t.click(1., 0.5);
+    t.key(Key::Space);
+    t.key(Key::X);
+    t.point([0.75, 1.5, 0.]);
+    t.point([1.25, 1.5, 0.]);
+    t.submit_text(Some("Facade"));
+    t
+}
+
+#[test]
+fn mixed_clipboard_annotations_cut_preserves_bound_rows_and_reselects_them_on_undo() {
+    for kind in ["face", "group", "instance"] {
+        let mut t = clipboard_annotated_panels();
+        let x = if kind == "instance" { 7.5 } else { 3.5 };
+        t.click(x, 0.5);
+        if kind == "group" {
+            t.click(x, 0.5);
+            t.click(x, 0.5);
+            regroup_shortcut(&mut t, Key::G, false);
+        }
+        let guide = kind != "instance";
+        pick_clipboard_annotations(&mut t, guide);
+        let owners = t.app.selected.clone();
+        let before = t.saved_scene();
+        let geometry = |t: &InputTest| {
+            assert_eq!(t.app.selected, owners);
+            assert_eq!(t.app.local_selection(), kind == "face");
+            if kind == "face" {
+                assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 0, 1]);
+            }
+            assert_eq!(t.app.annotations.selected_dimensions, [0]);
+            assert_eq!(t.app.annotations.selected_labels, [0]);
+            assert_eq!(t.app.selected_guides.len(), usize::from(guide));
+        };
+        geometry(&t);
+        assert!(t.app.enabled(Action::Cut, &t.ctx));
+        if kind == "group" {
+            t.context_item([x, 0.5, 0.], "Cut Geometry Only");
+        } else {
+            t.clipboard_key(Key::X);
+        }
+        assert!(matches!(t.app.dialog, Some(actions::Dialog::Remove(_))));
+        assert_eq!(t.saved_scene(), before);
+        t.modal_button("Cut and delete");
+        t.step(vec![]);
+        let cut = t.saved_scene();
+        check_clipboard_annotation_rows(&before, &cut);
+        let clip = t.app.current_clip().unwrap();
+        assert_eq!(clip.reference, [f64::from(x) - 0.5, 0., 0.]);
+        assert_eq!(clip.mesh.len(), 4);
+        if kind == "face" {
+            assert_eq!(t.edges().len(), 16);
+            assert_eq!(cut["protos"][1]["faces"].as_array().unwrap().len(), 0);
+        } else {
+            assert_eq!(t.edges().len(), 12);
+            assert!(t.edges().iter().flatten().all(|p| (p[0] - x).abs() > 0.5));
+        }
+        regroup_shortcut(&mut t, Key::Z, false);
+        assert_eq!(t.saved_scene(), before);
+        geometry(&t);
+        regroup_shortcut(&mut t, Key::Y, false);
+        assert_eq!(t.saved_scene(), cut);
+        assert!(t.app.selected.is_empty() && t.app.selected_guides.is_empty());
+        assert!(t.app.annotations.selected_labels.is_empty());
+        assert!(t.app.annotations.selected_dimensions.is_empty());
+        t.app.run(&t.ctx, Action::PasteInPlace);
+        t.step(vec![]);
+        let pasted = t.saved_scene();
+        check_clipboard_annotation_rows(&before, &pasted);
+        assert_eq!(t.edges().len(), 16);
+        if kind == "face" {
+            assert_eq!(pasted["protos"][1]["faces"].as_array().unwrap().len(), 1);
+        }
+        t.reopen();
+        assert_eq!(t.saved_scene(), pasted);
+        let family: Vec<_> = t.app.outliner_groups.iter().filter(|g| g.component).collect();
+        assert_eq!(family.len(), 2);
+        assert!(family[0].definition.is_some() && family[0].definition == family[1].definition);
+    }
+}
+
+#[test]
+fn mixed_clipboard_annotations_cut_cancel_retarget_and_bound_owner_failure_keep_old_clip() {
+    let mut t = clipboard_annotated_panels();
+    let before = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    t.click(0., 1.);
+    t.clipboard_key(Key::C);
+    let old = t.app.current_clip().unwrap().frozen.clone().unwrap();
+    let unchanged = |t: &InputTest| {
+        assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+        assert_eq!(t.saved_scene(), before);
+        assert!(t.app.dialog.is_none() && t.app.pending_cut.is_none());
+        assert!(std::sync::Arc::ptr_eq(
+            &old, t.app.current_clip().unwrap().frozen.as_ref().unwrap()
+        ));
+    };
+    t.click(3.5, 0.5);
+    pick_clipboard_annotations(&mut t, false);
+    t.clipboard_key(Key::X);
+    t.modal_button("Cancel");
+    t.step(vec![]);
+    unchanged(&t);
+    let note = t.text_block(0);
+    for label in [false, true] {
+        t.clipboard_key(Key::X);
+        let Some(actions::Dialog::Remove(mut stale)) = t.app.dialog.take() else {
+            panic!("expected a fresh geometry cut review");
+        };
+        let subtract = Modifiers::CTRL | Modifiers::SHIFT;
+        if label {
+            t.modified_block(note, note, subtract);
+            assert!(t.app.annotations.selected_labels.is_empty());
+        } else {
+            t.modified(1., 0.5, subtract);
+            assert!(t.app.annotations.selected_dimensions.is_empty());
+        }
+        t.app.submit_removal(&t.ctx, &mut stale);
+        t.step(vec![]);
+        unchanged(&t);
+        if !label {
+            t.modified(1., 0.5, Modifiers::CTRL);
+            assert_eq!(t.app.annotations.selected_dimensions, [0]);
+        }
+    }
+    // The dimension is retained. Its bound owner cannot be removed even
+    // when that same dimension was explicitly selected for the cut.
+    for _ in 0..3 {
+        t.click(1., 1.);
+    }
+    pick_clipboard_annotations(&mut t, true);
+    assert!(!t.app.local_selection());
+    t.clipboard_key(Key::X);
+    t.modal_button("Cut and delete");
+    t.process_input(vec![]);
+    assert!(t.app.error.take().is_some());
+    unchanged(&t);
+}
+
+#[test]
+fn mixed_clipboard_annotations_copy_does_not_filter_the_next_move() {
+    let mut t = annotated_square();
+    let before = t.saved_scene();
+    t.click(1., 1.);
+    pick_clipboard_annotations(&mut t, true);
+    t.clipboard_key(Key::C);
+    assert!(t.app.current_clip().unwrap().frozen.is_some());
+    t.key(Key::M);
+    t.enter("0,125mm,0");
+    let moved = t.saved_scene();
+    assert_eq!(moved["guides"][0]["point"][1], 1.125);
+    assert_eq!(moved["dimensions"][0]["offset"], before["dimensions"][0]["offset"]);
+    for key in ["a", "b"] {
+        assert_eq!(moved["dimensions"][0][key][1], 0.125);
+    }
+    assert_eq!(moved["text_labels"][0]["anchor"], before["text_labels"][0]["anchor"]);
+    assert_eq!(
+        moved["text_labels"][0]["offset"][1].as_f64().unwrap(),
+        before["text_labels"][0]["offset"][1].as_f64().unwrap() + 0.125
+    );
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn mixed_clipboard_annotations_stale_project_rows_never_allow_a_nested_copy_or_cut() {
+    let mut t = clipboard_annotated_panels();
+    t.click(0., 1.);
+    t.clipboard_key(Key::C);
+    let old = t.app.current_clip().unwrap().frozen.clone().unwrap();
+    t.click(7.5, 0.5);
+    t.click(7.5, 0.5);
+    assert_eq!(t.app.edit_instances, Some(2));
+    t.time += 0.8;
+    t.click(7.5, 0.5);
+    let before = t.saved_scene();
+    assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 0, 1]);
+    assert!(t.app.enabled(Action::Copy, &t.ctx));
+    // The viewport normally hides project annotations while editing a
+    // component. Inject stale indices only to exercise the command guard.
+    for label in [true, false] {
+        t.app.annotations.selected_labels.clear();
+        t.app.annotations.selected_dimensions.clear();
+        if label {
+            t.app.annotations.selected_labels.push(0);
+        } else {
+            t.app.annotations.selected_dimensions.push(0);
+        }
+        assert!(!t.app.enabled(Action::Copy, &t.ctx));
+        assert!(!t.app.enabled(Action::Cut, &t.ctx));
+        assert!(t.app.capture_clip().is_none());
+        assert_eq!(t.saved_scene(), before);
+    }
+    t.app.annotations.selected_dimensions.clear();
+    t.app.run(&t.ctx, Action::LeaveGroup);
+    t.step(vec![]);
+    assert!(std::sync::Arc::ptr_eq(
+        &old, t.app.current_clip().unwrap().frozen.as_ref().unwrap()
+    ));
+}
+
+#[test]
+fn mixed_regroup_annotations_undo_restores_each_row_for_m_without_moving_the_bound_panel() {
+    for component in [false, true] {
+        for whole in [false, true] {
+            let mut t = clipboard_annotated_panels();
+            for _ in 0..if whole { 3 } else { 1 } {
+                t.click(3.5, 0.5);
+            }
+            pick_clipboard_annotations(&mut t, whole);
+            assert_eq!(t.app.local_selection(), !whole);
+            assert!(t.app.enabled(Action::MakeGroup, &t.ctx));
+            assert!(t.app.enabled(Action::MakeComponent, &t.ctx));
+            let before = t.saved_scene();
+            let mut edges = t.edges();
+            regroup_mixed_round_trip(&mut t, component);
+            t.key(Key::M);
+            if matches!(t.app.gesture, Gesture::Idle) {
+                t.click(3., 0.);
+            }
+            t.enter("0,125mm,0");
+            for p in edges.iter_mut().flatten() {
+                if (3.0..=4.0).contains(&p[0]) {
+                    p[1] += 0.125;
+                }
+            }
+            assert_eq!(t.edges(), edges);
+            let moved = t.saved_scene();
+            for key in ["a", "b", "anchors"] {
+                assert_eq!(moved["dimensions"][0][key], before["dimensions"][0][key]);
+            }
+            assert_eq!(moved["text_labels"][0]["anchor"], before["text_labels"][0]["anchor"]);
+            // Mouse placement is projected. Check the typed displacement
+            // against the actual stored offset of each annotation.
+            for key in ["dimensions", "text_labels"] {
+                assert_eq!(
+                    moved[key][0]["offset"][1].as_f64().unwrap(),
+                    before[key][0]["offset"][1].as_f64().unwrap() + 0.125
+                );
+            }
+            assert_eq!(moved["guides"][0]["point"][1], if whole { 1.125 } else { 1. });
+            t.reopen();
+            assert_eq!(t.saved_scene(), moved);
+        }
+    }
+}
+
+#[test]
+fn mixed_regroup_annotations_name_review_rejects_changed_leader_or_dimension() {
+    for whole in [false, true] {
+        for label in [false, true] {
+            let mut t = clipboard_annotated_panels();
+            for _ in 0..if whole { 3 } else { 1 } {
+                t.click(3.5, 0.5);
+            }
+            pick_clipboard_annotations(&mut t, false);
+            let before = t.saved_scene();
+            let revision = t.app.modeling.revision().unwrap().to_owned();
+            let owners = t.app.selected.clone();
+            t.key(Key::G);
+            let pending = t.app.dialog.take().expect("component name");
+            let subtract = Modifiers::CTRL | Modifiers::SHIFT;
+            if label {
+                let note = t.text_block(0);
+                t.modified_block(note, note, subtract);
+            } else {
+                t.modified(1., 0.5, subtract);
+            }
+            t.app.dialog = Some(pending);
+            t.component_dialog(Key::Enter);
+            assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+            assert_eq!(t.saved_scene(), before);
+            assert_eq!(t.app.selected, owners);
+            assert_eq!(t.app.local_selection(), !whole);
+            assert_eq!(t.app.annotations.selected_dimensions.is_empty(), !label);
+            assert_eq!(t.app.annotations.selected_labels.is_empty(), label);
+            regroup_mixed_round_trip(&mut t, true);
+        }
+    }
+}
+
+#[test]
+fn mixed_regroup_annotations_context_moves_only_the_new_shell_after_reopen() {
+    for component in [false, true] {
+        let mut t = clipboard_annotated_panels();
+        t.click(3.5, 0.5);
+        pick_clipboard_annotations(&mut t, component);
+        let before = t.saved_scene();
+        if component {
+            t.context_item([3.5, 0.5, 0.], "Make Component from Geometry…");
+            t.component_dialog(Key::Enter);
+        } else {
+            t.context_item([3.5, 0.5, 0.], "Group Geometry Only");
+        }
+        let grouped = t.saved_scene();
+        assert_ne!(grouped, before);
+        check_clipboard_annotation_rows(&before, &grouped);
+        assert_eq!(t.app.selected.len(), 1);
+        let shell = t.app.selected[0].clone();
+        assert!(!t.app.local_selection());
+        assert!(t.app.selected_guides.is_empty());
+        assert!(t.app.annotations.selected_dimensions.is_empty());
+        assert!(t.app.annotations.selected_labels.is_empty());
+        t.reopen();
+        assert_eq!(t.saved_scene(), grouped);
+        t.view(crate::viewport::CubeFace::Top);
+        t.app.select_outliner_row(&shell, Modifiers::NONE, false);
+        assert_eq!(t.app.selected, [shell]);
+        assert_eq!(t.app.component_targets().len(), usize::from(component));
+        t.key(Key::M);
+        t.click(3.5, 0.5);
+        t.enter("0,0,1m");
+        check_clipboard_annotation_rows(&before, &t.saved_scene());
+        let lifted: Vec<_> = t.edges().into_iter().filter(|e| e[0][2] == 1.).collect();
+        assert_eq!(lifted.len(), 4);
+        assert!(lifted.iter().flatten().all(|p| (3.0..=4.0).contains(&p[0]) && p[2] == 1.));
+        regroup_shortcut(&mut t, Key::Z, false);
+        assert_eq!(t.saved_scene(), grouped);
+    }
+}
+
+#[test]
+fn mixed_regroup_annotations_only_or_vertex_selection_cannot_group_the_owner() {
+    for vertex in [false, true] {
+        let mut t = annotated_square();
+        let before = t.saved_scene();
+        let revision = t.app.modeling.revision().unwrap().to_owned();
+        t.app.run(&t.ctx, Action::SelectNone);
+        t.step(vec![]);
+        if vertex {
+            t.click(2., 2.);
+        }
+        pick_clipboard_annotations(&mut t, false);
+        if vertex {
+            assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [1, 0, 0]);
+        } else {
+            assert!(t.app.selected.is_empty());
+        }
+        assert!(!t.app.enabled(Action::MakeGroup, &t.ctx));
+        assert!(!t.app.enabled(Action::MakeComponent, &t.ctx));
+        regroup_shortcut(&mut t, Key::G, false);
+        t.key(Key::G);
+        assert!(t.app.dialog.is_none());
+        assert_eq!(t.app.annotations.selected_dimensions, [0]);
+        assert_eq!(t.app.annotations.selected_labels, [0]);
+        assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+        assert_eq!(t.saved_scene(), before);
+    }
+}
+
+#[test]
+fn mixed_regroup_annotations_absorbing_a_dimension_owner_fails_without_losing_any_rows() {
+    let mut t = clipboard_annotated_panels();
+    t.click(3.5, 0.5);
+    for _ in 0..3 {
+        t.modified(1., 1., Modifiers::CTRL);
+    }
+    pick_clipboard_annotations(&mut t, true);
+    let before = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    let rows = t.app.part_selection.as_ref().unwrap().split_owners();
+    assert_eq!((rows.0.len(), rows.1.len()), (1, 1));
+    // Making one component from two meshes would absorb the entire
+    // measured owner. A selected dimension must still protect both ends.
+    t.key(Key::G);
+    t.modal_button("Confirm");
+    t.process_input(vec![]);
+    assert!(t.app.error.take().is_some());
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.saved_scene(), before);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().split_owners(), rows);
+    assert_eq!(t.app.annotations.selected_dimensions, [0]);
+    assert_eq!(t.app.annotations.selected_labels, [0]);
+    assert!(t.app.selected_guides.keys().copied().eq([0]));
+}
+
+#[test]
+fn mixed_move_copy_annotations_welded_face_array_restores_annotations_only_on_first_undo() {
+    let mut t = annotated_square();
+    t.click(1., 1.);
+    pick_clipboard_annotations(&mut t, true);
+    assert!(t.app.enabled(Action::Tool(Tool::Rotate), &t.ctx));
+    let state = |t: &InputTest| {
+        let parts = t.app.part_selection.as_ref().unwrap();
+        assert!(parts.partial() && parts.matches(&t.app.selected));
+        (
+            t.saved_scene(),
+            parts.split_owners(),
+            t.app.selected_guides.keys().copied().collect::<Vec<_>>(),
+            t.app.annotations.selected_dimensions.clone(),
+            t.app.annotations.selected_labels.clone(),
+        )
+    };
+    let before = state(&t);
+    t.copy_move("0,2m,0");
+    let one = state(&t);
+    t.enter("3x");
+    let three = state(&t);
+    t.replace_array("2x");
+    let two = state(&t);
+    for (count, layout) in [(1, &one), (3, &three), (2, &two)] {
+        assert_eq!(layout.0["dimensions"], before.0["dimensions"]);
+        assert_eq!(layout.0["text_labels"], before.0["text_labels"]);
+        let guides = layout.0["guides"].as_array().unwrap();
+        assert_eq!(guides.len(), count + 1);
+        assert_eq!(guides[0], before.0["guides"][0]);
+        for (i, guide) in guides.iter().enumerate().skip(1) {
+            assert_eq!(guide["point"], json!([0.25, 1. + 2. * i as f64, 0.]));
+        }
+        assert!(layout.2.iter().copied().eq(1..=count));
+        assert!(layout.3.is_empty() && layout.4.is_empty());
+    }
+    assert_eq!(t.edges().len(), 10);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 6, 2]);
+    for (key, layout) in [
+        (Key::Z, &three), (Key::Z, &one), (Key::Z, &before),
+        (Key::Y, &one), (Key::Y, &three), (Key::Y, &two),
+    ] {
+        regroup_shortcut(&mut t, key, false);
+        assert_eq!(&state(&t), layout);
+    }
+    t.reopen();
+    assert_eq!(t.saved_scene(), two.0);
+}
+
+#[test]
+fn mixed_move_copy_annotations_inspector_keeps_guides_and_edges_separate_from_annotations() {
+    for edge in [false, true] {
+        let mut t = annotated_square();
+        t.app.run(&t.ctx, Action::SelectNone);
+        t.step(vec![]);
+        if edge {
+            t.click(2., 1.);
+        }
+        pick_clipboard_annotations(&mut t, true);
+        let before = t.saved_scene();
+        t.key(Key::M);
+        crate::CONTROL_PRESS.set(true);
+        t.step(vec![]);
+        assert!(t.app.alternate_mode && t.app.can_apply_move_fields());
+        t.app.parse_measurements(
+            &t.ctx,
+            super::units::ValueTarget::MoveFields,
+            "length",
+            String::new(),
+            &["500mm", "0", "0"],
+        );
+        t.step(vec![]);
+        let copied = t.saved_scene();
+        for key in ["dimensions", "text_labels"] {
+            assert_eq!(copied[key], before[key]);
+        }
+        assert_eq!(copied["guides"][0], before["guides"][0]);
+        assert_eq!(copied["guides"][1]["point"][0], 0.75);
+        assert_eq!(t.edges().len(), if edge { 5 } else { 4 });
+        if edge {
+            assert!(t.edges().iter().any(|line| line.contains(&[2.5, 0., 0.])));
+        }
+        regroup_shortcut(&mut t, Key::Z, false);
+        assert_eq!(t.saved_scene(), before);
+        assert_eq!(t.app.annotations.selected_dimensions, [0]);
+        assert_eq!(t.app.annotations.selected_labels, [0]);
+        assert_eq!(t.app.selected_guides.len(), 1);
+    }
+}
+
+#[test]
+fn mixed_move_copy_annotations_guide_only_repeats_without_the_dimension_or_leader() {
+    let mut t = annotated_square();
+    t.app.run(&t.ctx, Action::SelectNone);
+    t.step(vec![]);
+    pick_clipboard_annotations(&mut t, true);
+    assert!(t.app.selected.is_empty());
+    let before = t.saved_scene();
+    t.copy_move("250mm,0,0");
+    let one = t.saved_scene();
+    t.enter("2x");
+    let two = t.saved_scene();
+    for key in ["protos", "groups", "dimensions", "text_labels"] {
+        assert_eq!(one[key], before[key]);
+        assert_eq!(two[key], before[key]);
+    }
+    assert_eq!(two["guides"][0], before["guides"][0]);
+    assert_eq!(two["guides"][1]["point"][0], 0.5);
+    assert_eq!(two["guides"][2]["point"][0], 0.75);
+    for (key, scene, rows) in [
+        (Key::Z, &one, 1..2), (Key::Z, &before, 0..1),
+        (Key::Y, &one, 1..2), (Key::Y, &two, 1..3),
+    ] {
+        regroup_shortcut(&mut t, key, false);
+        assert_eq!(&t.saved_scene(), scene);
+        assert!(t.app.selected.is_empty() && t.app.part_selection.is_none());
+        let expected = if rows.start == 0 { vec![0] } else { vec![] };
+        assert_eq!(t.app.annotations.selected_dimensions, expected);
+        assert_eq!(t.app.annotations.selected_labels, expected);
+        assert!(t.app.selected_guides.keys().copied().eq(rows));
+    }
+    t.reopen();
+    assert_eq!(t.saved_scene(), two);
+}
+
+#[test]
+fn mixed_move_copy_annotations_preview_toggle_cancel_and_bound_edge_move() {
+    for cancel in [false, true] {
+        let mut t = annotated_square();
+        t.click(1., 0.5);
+        t.click(1., 0.5);
+        t.submit_text(Some("Span <>"));
+        t.click(2., 1.);
+        pick_clipboard_annotations(&mut t, false);
+        let before = t.saved_scene();
+        let revision = t.app.modeling.revision().unwrap().to_owned();
+        let pos = t.app.viewport.replay_position([1.75, 1., 0.]).unwrap();
+        let captions = |t: &mut InputTest| {
+            let out = t.process_input(vec![Input::PointerMoved(pos)]);
+            let mut counts = [0, 0];
+            for shape in &out.shapes {
+                if let egui::Shape::Text(text) = &shape.shape {
+                    let line = text.galley.text();
+                    counts[0] += usize::from(line.starts_with("Span "));
+                    counts[1] += usize::from(line == "Facade");
+                }
+            }
+            counts
+        };
+        t.key(Key::M);
+        // The leader is painted with a one-pixel shadow in addition to its ink.
+        assert_eq!(captions(&mut t), [2, 3]);
+        crate::CONTROL_PRESS.set(true);
+        t.step(vec![]);
+        assert!(t.app.alternate_mode);
+        assert_eq!(captions(&mut t), [1, 2]);
+        for chinese in [false, true] {
+            t.app.chinese = chinese;
+            let hint = t.app.tool_hint(false);
+            assert!(hint.contains(t.app.t("Dimensions and labels stay in place.", "尺寸和引线文字留在原位。")), "{hint}");
+        }
+        assert_eq!(t.saved_scene(), before);
+        if cancel {
+            t.key(Key::Escape);
+            assert_eq!(t.saved_scene(), before);
+            assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+            assert!(t.app.array_seed.is_none());
+            continue;
+        }
+        crate::CONTROL_PRESS.set(true);
+        t.step(vec![]);
+        assert!(!t.app.alternate_mode);
+        assert_eq!(captions(&mut t), [2, 3]);
+        t.enter("-250mm,0,0");
+        let moved = t.saved_scene();
+        assert_eq!(t.edges().len(), 4);
+        assert!(t.edges().iter().flatten().any(|p| *p == [1.75, 0., 0.]));
+        assert_note_moved(&before, &moved, -0.25);
+        let line = &moved["dimensions"][0];
+        let old = &before["dimensions"][0]["anchors"];
+        let anchors = &line["anchors"];
+        assert_eq!(anchors["a"], old["a"]);
+        for key in ["path", "edge", "end", "proto"] {
+            assert_eq!(anchors["b"][key], old["b"][key]);
+        }
+        assert_eq!(anchors["b"]["local"], json!([1.75, 0.0, 0.0]));
+        assert_ne!(anchors["b"]["proof"], old["b"]["proof"]);
+        assert_eq!(line["b"][0], 1.75);
+        regroup_shortcut(&mut t, Key::Z, false);
+        assert_eq!(t.saved_scene(), before);
+    }
+}
+
+#[test]
+fn mixed_move_copy_annotations_pointer_places_only_a_shared_instance_and_keeps_its_family() {
+    let mut t = clipboard_annotated_panels();
+    t.click(7.5, 0.5);
+    pick_clipboard_annotations(&mut t, false);
+    let source = t.app.selected.clone();
+    assert_eq!(source.len(), 1);
+    assert_eq!(t.app.component_targets(), source);
+    let before = t.saved_scene();
+    t.key(Key::M);
+    crate::CONTROL_PRESS.set(true);
+    t.step(vec![]);
+    let a = t.app.viewport.replay_position([7., 0., 0.]).unwrap();
+    let b = t.app.viewport.replay_position([7., 1., 0.]).unwrap();
+    t.block_drag(a, b);
+    t.step(vec![]);
+    let placed = t.saved_scene();
+    check_clipboard_annotation_rows(&before, &placed);
+    assert_eq!(t.edges().len(), 20);
+    assert!(t.edges().iter().flatten().any(|p| *p == [8., 2., 0.]));
+    let copy = t.app.selected.clone();
+    assert_eq!(copy.len(), 1);
+    assert_ne!(copy, source);
+    assert!(t.app.annotations.selected_dimensions.is_empty());
+    assert!(t.app.annotations.selected_labels.is_empty());
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), before);
+    assert_eq!(t.app.selected, source);
+    assert_eq!(t.app.annotations.selected_dimensions, [0]);
+    assert_eq!(t.app.annotations.selected_labels, [0]);
+    regroup_shortcut(&mut t, Key::Y, false);
+    assert_eq!(t.saved_scene(), placed);
+    assert_eq!(t.app.selected, copy);
+    assert!(t.app.annotations.selected_dimensions.is_empty());
+    assert!(t.app.annotations.selected_labels.is_empty());
+    t.reopen();
+    assert_eq!(t.saved_scene(), placed);
+    let family: Vec<_> = t.app.outliner_groups.iter().filter(|g| g.component).collect();
+    assert_eq!(family.len(), 3);
+    assert!(family[0].definition.is_some());
+    assert!(family.iter().all(|g| g.definition == family[0].definition));
+}
+
+#[test]
+fn mixed_move_copy_annotations_labels_alone_and_stale_indices_never_commit() {
+    for label in [false, true] {
+        let mut t = annotated_square();
+        let before = t.saved_scene();
+        let revision = t.app.modeling.revision().unwrap().to_owned();
+        let pos = if label {
+            t.text_block(0)
+        } else {
+            t.app.viewport.replay_position([1., 0.5, 0.]).unwrap()
+        };
+        t.block_click(pos);
+        assert!(t.app.selected.is_empty() && t.app.selected_guides.is_empty());
+        t.key(Key::M);
+        crate::CONTROL_PRESS.set(true);
+        t.step(vec![]);
+        assert!(t.app.alternate_mode);
+        let end = pos + egui::vec2(36., -22.);
+        t.process_input(InputTest::modified_block_events(pos, end, Modifiers::NONE));
+        assert_eq!(t.saved_scene(), before);
+        assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+        assert!(t.app.array_seed.is_none());
+
+        let mut t = annotated_square();
+        t.click(1., 1.);
+        pick_clipboard_annotations(&mut t, true);
+        let before = t.saved_scene();
+        let revision = t.app.modeling.revision().unwrap().to_owned();
+        t.key(Key::M);
+        crate::CONTROL_PRESS.set(true);
+        t.step(vec![]);
+        t.step(vec![Input::Text("0,3m,0".into())]);
+        // Simulate a stale project row immediately before confirming a
+        // valid move. Ignoring an invalid index must not authorize a copy.
+        if label {
+            t.app.annotations.selected_labels[0] = 1;
+        } else {
+            t.app.annotations.selected_dimensions[0] = 1;
+        }
+        t.process_input([true, false].map(|pressed| Input::Key {
+            key: Key::Enter,
+            physical_key: Some(Key::Enter),
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }).into());
+        assert!(t.app.error.take().is_some());
+        assert_eq!(t.saved_scene(), before);
+        assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+        assert!(t.app.array_seed.is_none());
+    }
+}
+
+#[test]
+fn mixed_move_copy_annotations_single_bound_edge_undo_restores_only_the_selected_note() {
+    for dimension in [false, true] {
+        let mut t = annotated_square();
+        t.click(1., 0.);
+        if dimension {
+            t.modified(1., 0.5, Modifiers::CTRL);
+        } else {
+            let note = t.text_block(0);
+            t.modified_block(note, note, Modifiers::CTRL);
+        }
+        assert!(t.app.selected_guides.is_empty());
+        let before = t.saved_scene();
+        let original = t.app.part_selection.as_ref().unwrap().split_owners();
+        let dimensions = t.app.annotations.selected_dimensions.clone();
+        let labels = t.app.annotations.selected_labels.clone();
+        assert_eq!(dimensions.len(), usize::from(dimension));
+        assert_eq!(labels.len(), usize::from(!dimension));
+        t.copy_move("0,-2m,0");
+        let copied = t.saved_scene();
+        check_clipboard_annotation_rows(&before, &copied);
+        assert_eq!(t.edges().len(), 5);
+        assert!(t.edges().iter().any(|e| e.contains(&[0., -2., 0.]) && e.contains(&[2., -2., 0.])));
+        assert!(t.app.annotations.selected_dimensions.is_empty());
+        assert!(t.app.annotations.selected_labels.is_empty());
+        regroup_shortcut(&mut t, Key::Z, false);
+        assert_eq!(t.saved_scene(), before);
+        assert_eq!(t.app.part_selection.as_ref().unwrap().split_owners(), original);
+        assert_eq!(t.app.annotations.selected_dimensions, dimensions);
+        assert_eq!(t.app.annotations.selected_labels, labels);
+        regroup_shortcut(&mut t, Key::Y, false);
+        assert_eq!(t.saved_scene(), copied);
+        assert!(t.app.annotations.selected_dimensions.is_empty());
+        assert!(t.app.annotations.selected_labels.is_empty());
+        t.reopen();
+        assert_eq!(t.saved_scene(), copied);
+    }
+}
+
+fn start_annotated_turn(t: &mut InputTest, copy: bool) {
+    assert!(t.app.enabled(Action::Tool(Tool::Rotate), &t.ctx));
+    t.key(Key::Q);
+    assert_eq!(t.app.tool, Tool::Rotate);
+    t.key(Key::ArrowUp);
+    t.click(0., 0.);
+    t.click(2., 0.);
+    if copy {
+        crate::CONTROL_PRESS.set(true);
+        t.step(vec![]);
+    }
+    assert_eq!(t.app.alternate_mode, copy);
+}
+
+#[test]
+fn mixed_rotate_copy_annotations_toggle_back_keeps_the_leader_and_tracks_bound_vertices() {
+    let mut t = annotated_square();
+    t.click(1., 1.);
+    pick_clipboard_annotations(&mut t, true);
+    let before = t.saved_scene();
+    start_annotated_turn(&mut t, true);
+    t.hover([0., 2., 0.]);
+    assert_eq!(t.saved_scene(), before);
+    crate::CONTROL_PRESS.set(true);
+    t.step(vec![]);
+    assert!(!t.app.alternate_mode);
+    t.enter("45°");
+    // A vertical measured edge would be parallel to the retained world offset.
+    refuse_profile_value(&mut t, "90°");
+    t.enter("180°");
+    let after = t.saved_scene();
+    assert_eq!(t.edges().len(), 4);
+    assert!(t.edges().iter().flatten().any(|p| *p == [-2., -2., 0.]));
+    assert_eq!(after["text_labels"], before["text_labels"]);
+    assert_eq!(after["guides"][0]["point"], json!([-0.25, -1., 0.]));
+    assert_eq!(after["guides"][0]["origin"], json!([-0.125, -1., 0.]));
+    let line = &after["dimensions"][0];
+    assert_eq!(line["offset"], before["dimensions"][0]["offset"]);
+    assert_eq!(line["a"], json!([0., 0., 0.]));
+    assert_eq!(line["b"], json!([-2., 0., 0.]));
+    for end in ["a", "b"] {
+        let anchor = &line["anchors"][end];
+        for key in ["path", "proto", "edge", "end"] {
+            assert_eq!(anchor[key], before["dimensions"][0]["anchors"][end][key]);
+        }
+        assert_eq!(anchor["local"], line[end]);
+    }
+    assert_eq!(t.app.annotations.selected_dimensions, [0]);
+    assert_eq!(t.app.annotations.selected_labels, [0]);
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), before);
+    regroup_shortcut(&mut t, Key::Y, false);
+    t.reopen();
+    assert_eq!(t.saved_scene(), after);
+}
+
+#[test]
+fn mixed_rotate_copy_annotations_quarter_turn_array_restores_only_the_right_rows() {
+    for face in [false, true] {
+        let mut t = annotated_square();
+        t.app.run(&t.ctx, Action::SelectNone);
+        t.step(vec![]);
+        if face {
+            t.click(1., 1.);
+        }
+        pick_clipboard_annotations(&mut t, true);
+        assert_eq!(t.app.selected.is_empty(), !face);
+        let state = |t: &InputTest| (
+            t.saved_scene(),
+            t.app.selected.clone(),
+            t.app.part_selection.as_ref().map(|p| p.split_owners()),
+            t.app.selected_guides.keys().copied().collect::<Vec<_>>(),
+            t.app.annotations.selected_dimensions.clone(),
+            t.app.annotations.selected_labels.clone(),
+        );
+        let before = state(&t);
+        start_annotated_turn(&mut t, true);
+        t.enter("90°");
+        let one = state(&t);
+        t.enter("3x");
+        let three = state(&t);
+        t.replace_array("2x");
+        let two = state(&t);
+        for (count, layout) in [(1, &one), (3, &three), (2, &two)] {
+            assert_eq!(layout.0["dimensions"], before.0["dimensions"]);
+            assert_eq!(layout.0["text_labels"], before.0["text_labels"]);
+            let guides = layout.0["guides"].as_array().unwrap();
+            assert_eq!(guides.len(), count + 1);
+            assert_eq!(guides[0], before.0["guides"][0]);
+            assert_eq!(guides[1]["point"], json!([-1., 0.25, 0.]));
+            assert_eq!(guides[1]["origin"], json!([-1., 0.125, 0.]));
+            assert!(layout.3.iter().copied().eq(1..=count));
+            assert!(layout.4.is_empty() && layout.5.is_empty());
+            if face {
+                assert_eq!(layout.0["protos"][0]["faces"].as_array().unwrap().len(), count + 1);
+            } else {
+                assert_eq!(layout.0["protos"], before.0["protos"]);
+                assert_eq!(layout.0["groups"], before.0["groups"]);
+                assert!(layout.1.is_empty() && layout.2.is_none());
+            }
+        }
+        assert_eq!(two.0["guides"][2]["point"], json!([-0.25, -1., 0.]));
+        assert_eq!(three.0["guides"][3]["point"], json!([1., -0.25, 0.]));
+        assert_eq!(t.edges().len(), if face { 10 } else { 4 });
+        for (key, layout) in [
+            (Key::Z, &three), (Key::Z, &one), (Key::Z, &before),
+            (Key::Y, &one), (Key::Y, &three), (Key::Y, &two),
+        ] {
+            regroup_shortcut(&mut t, key, false);
+            assert_eq!(&state(&t), layout);
+        }
+        t.reopen();
+        assert_eq!(t.saved_scene(), two.0);
+    }
+}
+
+#[test]
+fn mixed_rotate_copy_annotations_cancel_and_overlapping_copy_leave_no_history() {
+    for cancel in [true, false] {
+        let mut t = annotated_square();
+        t.click(1., 1.);
+        pick_clipboard_annotations(&mut t, true);
+        let before = t.saved_scene();
+        let revision = t.app.modeling.revision().unwrap().to_owned();
+        start_annotated_turn(&mut t, true);
+        t.hover([1., 1., 0.]);
+        assert_eq!(t.saved_scene(), before);
+        if cancel {
+            t.key(Key::Escape);
+        } else {
+            refuse_tool_value(&mut t, "45°");
+            assert_eq!(t.app.annotations.selected_dimensions, [0]);
+            assert_eq!(t.app.annotations.selected_labels, [0]);
+            assert!(t.app.selected_guides.keys().copied().eq([0]));
+        }
+        assert_eq!(t.saved_scene(), before);
+        assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+        assert!(t.app.array_seed.is_none());
+    }
+}
+
+#[test]
+fn mixed_rotate_copy_annotations_pointer_turns_only_the_point_or_the_shared_instance() {
+    for instance in [false, true] {
+        let mut t = clipboard_annotated_panels();
+        t.app.run(&t.ctx, Action::SelectNone);
+        t.step(vec![]);
+        if instance {
+            t.click(7.5, 0.5);
+        }
+        pick_clipboard_annotations(&mut t, !instance);
+        let source = t.app.selected.clone();
+        assert_eq!(source.len(), usize::from(instance));
+        let before = t.saved_scene();
+        start_annotated_turn(&mut t, instance);
+        t.hover([0., 2., 0.]);
+        assert_eq!(t.saved_scene(), before);
+        t.click(0., 2.);
+        t.step(vec![]);
+        let after = t.saved_scene();
+        let targets = t.app.selected.clone();
+        assert_eq!(after["dimensions"], before["dimensions"]);
+        assert_eq!(after["text_labels"], before["text_labels"]);
+        if instance {
+            assert_eq!(after["guides"], before["guides"]);
+            assert_eq!(t.edges().len(), 20);
+            assert!(t.edges().iter().flatten().any(|p| *p == [-1., 8., 0.]));
+            assert_eq!(targets.len(), 1);
+            assert_ne!(targets, source);
+            assert!(t.app.annotations.selected_labels.is_empty());
+            assert!(t.app.annotations.selected_dimensions.is_empty());
+        } else {
+            assert!(targets.is_empty());
+            assert_eq!(after["protos"], before["protos"]);
+            assert_eq!(after["groups"], before["groups"]);
+            assert_eq!(after["guides"].as_array().unwrap().len(), 1);
+            assert_eq!(after["guides"][0]["point"], json!([-1., 0.25, 0.]));
+            assert_eq!(t.app.annotations.selected_labels, [0]);
+            assert_eq!(t.app.annotations.selected_dimensions, [0]);
+        }
+        regroup_shortcut(&mut t, Key::Z, false);
+        assert_eq!(t.saved_scene(), before);
+        if instance {
+            assert_eq!(t.app.selected, source);
+            assert_eq!(t.app.annotations.selected_labels, [0]);
+            assert_eq!(t.app.annotations.selected_dimensions, [0]);
+        }
+        regroup_shortcut(&mut t, Key::Y, false);
+        assert_eq!(t.saved_scene(), after);
+        if instance {
+            assert_eq!(t.app.selected, targets);
+            assert!(t.app.annotations.selected_labels.is_empty());
+            assert!(t.app.annotations.selected_dimensions.is_empty());
+        }
+        t.reopen();
+        assert_eq!(t.saved_scene(), after);
+        let family: Vec<_> = t.app.outliner_groups.iter().filter(|g| g.component).collect();
+        assert_eq!(family.len(), if instance { 3 } else { 2 });
+        assert!(family[0].definition.is_some());
+        assert!(family.iter().all(|g| g.definition == family[0].definition));
+    }
+}
+
+#[test]
+fn mixed_rotate_copy_annotations_notes_alone_never_pick_the_underlying_geometry() {
+    for (dimension, label) in [(true, false), (false, true), (true, true)] {
+        let mut t = annotated_square();
+        t.app.run(&t.ctx, Action::SelectNone);
+        t.step(vec![]);
+        let before = t.saved_scene();
+        if dimension {
+            t.click(1., 0.5);
+        }
+        if label {
+            let note = t.text_block(0);
+            t.modified_block(note, note, Modifiers::CTRL);
+        }
+        assert!(t.app.selected.is_empty() && t.app.selected_guides.is_empty());
+        assert!(!t.app.enabled(Action::Tool(Tool::Rotate), &t.ctx));
+        t.key(Key::Q);
+        assert_ne!(t.app.tool, Tool::Rotate);
+        assert_eq!(t.app.annotations.selected_dimensions.len(), usize::from(dimension));
+        assert_eq!(t.app.annotations.selected_labels.len(), usize::from(label));
+        assert_eq!(t.saved_scene(), before);
+    }
+}
+
+#[test]
+fn mixed_rotate_copy_annotations_mouse_preview_matches_the_committed_dimension() {
+    let mut t = annotated_square();
+    t.key(Key::Space);
+    t.click(1., 0.5);
+    t.click(1., 0.5);
+    t.submit_text(Some("Turn <>"));
+    t.click(1., 1.);
+    pick_clipboard_annotations(&mut t, true);
+    let original = t.saved_scene();
+    start_annotated_turn(&mut t, true);
+    let cursor = t.app.viewport.replay_position([1.5, 1.5, 0.]).unwrap();
+    let labels = |out: egui::FullOutput| {
+        out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(g) if g.galley.text().starts_with("Turn ") => {
+                Some((g.galley.text().to_owned(), g.pos))
+            }
+            _ => None,
+        }).collect::<Vec<_>>()
+    };
+    let copy = labels(t.process_input(vec![Input::PointerMoved(cursor)]));
+    assert_eq!(copy.len(), 1, "{copy:?}");
+    crate::CONTROL_PRESS.set(true);
+    t.step(vec![]);
+    let preview = labels(t.process_input(vec![Input::PointerMoved(cursor)]));
+    assert_eq!(preview.len(), 2, "{preview:?}");
+    assert!(preview[1].1.distance(copy[0].1) > 5.);
+    assert_eq!(t.saved_scene(), original);
+    t.block_click(cursor);
+    let committed = labels(t.process_input(vec![]));
+    assert_eq!(committed.len(), 1);
+    assert_eq!(preview[1].0, committed[0].0);
+    assert!(preview[1].1.distance(committed[0].1) < 0.5, "{preview:?} vs {committed:?}");
+    assert_eq!(t.saved_scene()["text_labels"], original["text_labels"]);
+}
+
+#[test]
+fn mixed_rotate_copy_annotations_single_local_turn_reselects_the_bound_face_after_retyping() {
+    let mut t = annotated_square();
+    t.click(1., 1.);
+    pick_clipboard_annotations(&mut t, false);
+    let before = t.saved_scene();
+    let check = |t: &InputTest, stage: &str| {
+        assert_eq!(t.app.annotations.selected_dimensions, [0], "{stage}, ids={:?}, parts={:?}", t.app.selected, t.app.part_selection.as_ref().map(|p| p.counts()));
+        assert_eq!(t.app.annotations.selected_labels, [0]);
+        assert!(t.app.selected_guides.is_empty());
+        assert!(t.app.part_selection.as_ref().is_some_and(|p| {
+            p.partial() && p.matches(&t.app.selected) && p.counts() == [0, 0, 1]
+        }));
+    };
+    start_annotated_turn(&mut t, false);
+    t.enter("45°");
+    check(&t, "first turn");
+    t.enter("180°");
+    check(&t, "retype");
+    let after = t.saved_scene();
+    assert_eq!(after["guides"], before["guides"]);
+    assert_eq!(after["text_labels"], before["text_labels"]);
+    assert_eq!(after["dimensions"][0]["b"], json!([-2., 0., 0.]));
+    regroup_shortcut(&mut t, Key::Z, false);
+    check(&t, "undo");
+    assert_eq!(t.saved_scene(), before);
+    regroup_shortcut(&mut t, Key::Y, false);
+    check(&t, "redo");
+    assert_eq!(t.saved_scene(), after);
+}
+
+#[test]
+fn mixed_rotate_copy_annotations_valid_subset_change_after_pivot_cancels() {
+    // Removing just one of two annotations still leaves a valid row. It is
+    // no longer the selection for which the pivot was picked.
+    let mut t = annotated_square();
+    t.click(1., 1.);
+    pick_clipboard_annotations(&mut t, true);
+    let before = t.saved_scene();
+    start_annotated_turn(&mut t, true);
+    t.app.annotations.selected_labels.clear();
+    t.process_input(t.pointer_events([0., 2., 0.], Modifiers::NONE));
+    assert!(t.app.error.is_some());
+    assert!(t.app.array_seed.is_none());
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn mixed_rotate_copy_annotations_stale_rows_block_geometry_and_guide_turns() {
+    for face in [false, true] {
+        for copy in [false, true] {
+            let mut t = annotated_square();
+            t.app.run(&t.ctx, Action::SelectNone);
+            t.step(vec![]);
+            if face {
+                t.click(1., 1.);
+            }
+            pick_clipboard_annotations(&mut t, true);
+            let before = t.saved_scene();
+            let revision = t.app.modeling.revision().unwrap().to_owned();
+            start_annotated_turn(&mut t, copy);
+            t.step(vec![Input::Text("180°".into())]);
+            // Simulate an expired annotation row at the commit boundary.
+            if face == copy {
+                t.app.annotations.selected_labels[0] = 1;
+            } else {
+                t.app.annotations.selected_dimensions[0] = 1;
+            }
+            t.process_input([true, false].map(|pressed| Input::Key {
+                key: Key::Enter,
+                physical_key: Some(Key::Enter),
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }).into());
+            assert!(t.app.error.take().is_some());
+            assert!(t.app.array_seed.is_none());
+            assert_eq!(t.saved_scene(), before);
+            assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+        }
+    }
+}
+
+fn explode_with_project_rows(t: &mut InputTest, menu: Option<[f32; 3]>) -> Value {
+    let grouped = t.saved_scene();
+    let shell = t.app.selected.clone();
+    let guides: Vec<_> = t.app.selected_guides.keys().copied().collect();
+    let dimensions = t.app.annotations.selected_dimensions.clone();
+    let labels = t.app.annotations.selected_labels.clone();
+    assert_eq!(shell.len(), 1);
+    assert!(!guides.is_empty() || !dimensions.is_empty() || !labels.is_empty());
+    assert!(t.app.enabled(Action::Explode, &t.ctx));
+    if let Some(at) = menu {
+        t.context_item(at, "Explode Group");
+    } else {
+        regroup_shortcut(t, Key::G, true);
+    }
+    let flat = t.saved_scene();
+    assert_ne!(flat, grouped);
+    for key in ["guides", "text_labels"] {
+        assert_eq!(flat[key], grouped[key]);
+    }
+    let released = t.app.selected.clone();
+    let parts = t.app.part_selection.as_ref().map(|p| p.split_owners());
+    assert!(!released.is_empty());
+    for cycle in 0..2 {
+        assert_eq!(t.saved_scene(), flat);
+        assert_eq!(t.app.selected, released);
+        assert_eq!(t.app.part_selection.as_ref().map(|p| p.split_owners()), parts);
+        assert!(t.app.selected_guides.is_empty());
+        assert!(t.app.annotations.selected_labels.is_empty());
+        assert!(t.app.annotations.selected_dimensions.is_empty());
+        if cycle == 0 {
+            regroup_shortcut(t, Key::Z, false);
+            assert_eq!(t.saved_scene(), grouped);
+            assert_eq!(t.app.selected, shell);
+            assert!(!t.app.local_selection());
+            assert!(t.app.selected_guides.keys().copied().eq(guides.iter().copied()));
+            assert_eq!(t.app.annotations.selected_dimensions, dimensions);
+            assert_eq!(t.app.annotations.selected_labels, labels);
+            regroup_shortcut(t, Key::Y, false);
+        }
+    }
+    flat
+}
+
+#[test]
+fn mixed_explode_annotations_welds_the_picked_face_and_releases_only_one_shared_instance() {
+    let mut t = clipboard_annotated_panels();
+    let original = t.saved_scene();
+    t.click(3.5, 0.5);
+    t.modified(5.5, 0.5, Modifiers::CTRL);
+    let child = t.app.part_selection.as_ref().unwrap().parts()
+        .find(|p| p.closed()).unwrap().id.clone();
+    regroup_shortcut(&mut t, Key::G, false);
+    assert_eq!(t.edges().len(), 20);
+    pick_clipboard_annotations(&mut t, true);
+    let flat = explode_with_project_rows(&mut t, None);
+    check_clipboard_annotation_rows(&original, &flat);
+    assert_eq!(t.edges().len(), 16);
+    let rows = t.app.part_selection.as_ref().expect("rejoined face and released component");
+    assert!(rows.matches(&t.app.selected));
+    assert_eq!(rows.counts()[2], 1);
+    assert!(rows.parts().any(|p| p.closed() && p.id == child));
+    let mut expected = t.edges();
+    t.key(Key::M);
+    t.enter("0,125mm,0");
+    for p in expected.iter_mut().flatten() {
+        if (3.0..=6.0).contains(&p[0]) {
+            p[1] += 0.125;
+        }
+    }
+    assert_eq!(t.edges(), expected);
+    let moved = t.saved_scene();
+    check_clipboard_annotation_rows(&original, &moved);
+    t.reopen();
+    assert_eq!(t.saved_scene(), moved);
+    let family: Vec<_> = t.app.outliner_groups.iter().filter(|g| g.component).collect();
+    assert_eq!(family.len(), 2);
+    assert!(family[0].definition.is_some() && family[0].definition == family[1].definition);
+    t.view(crate::viewport::CubeFace::Top);
+    t.click(3.5, 0.625);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 0, 1]);
+    t.key(Key::M);
+    t.enter("125mm,0,0");
+    for p in expected.iter_mut().flatten() {
+        if (3.0..=4.0).contains(&p[0]) {
+            p[0] += 0.125;
+        }
+    }
+    assert_eq!(t.edges(), expected);
+    check_clipboard_annotation_rows(&original, &t.saved_scene());
+}
+
+#[test]
+fn mixed_explode_annotations_context_keeps_the_measured_panel_and_guide_outside() {
+    for guide_only in [false, true] {
+        let mut t = clipboard_annotated_panels();
+        let original = t.saved_scene();
+        for _ in 0..3 {
+            t.click(3.5, 0.5);
+        }
+        regroup_shortcut(&mut t, Key::G, false);
+        if guide_only {
+            t.modified(0.25, 1., Modifiers::CTRL);
+            assert!(t.app.selected_guides.keys().copied().eq([0]));
+        } else {
+            pick_clipboard_annotations(&mut t, false);
+        }
+        let flat = explode_with_project_rows(&mut t, Some([3.5, 0.5, 0.]));
+        check_clipboard_annotation_rows(&original, &flat);
+        assert_eq!(flat["groups"].as_array().unwrap().len(), 4);
+        assert_eq!(t.app.selected.len(), 1);
+        assert_eq!(t.edges().len(), 16);
+        t.reopen();
+        assert_eq!(t.saved_scene(), flat);
+    }
+}
+
+#[test]
+fn mixed_explode_annotations_measured_child_preserves_paint_layer_and_live_endpoint_paths() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_material","name":"Clay","rgb":[190,95,57]},
+        {"op":"define_layer","name":"Panels"},
+        {"op":"activate_layer","name":"Panels"},
+        {"op":"rectangle","as":"sheet","size":[2,2]},
+        {"op":"paint","target":{"ref":"sheet"},"material":"Clay"},
+        {"op":"activate_layer","name":"Layer 0"},
+        {"op":"add_guide","point":[0.25,1.,0]}
+    ]));
+    t.key(Key::D);
+    t.click(1., 0.);
+    t.click(1., 0.5);
+    t.key(Key::Space);
+    let original = t.saved_scene();
+    for _ in 0..3 {
+        t.click(1., 1.);
+    }
+    regroup_shortcut(&mut t, Key::G, false);
+    let grouped = t.saved_scene();
+    t.app.run(&t.ctx, Action::SelectAll);
+    t.step(vec![]);
+    assert_eq!(t.app.annotations.selected_dimensions, [0]);
+    assert!(t.app.selected_guides.keys().copied().eq([0]));
+    let flat = explode_with_project_rows(&mut t, None);
+    assert_eq!(flat["layers"], original["layers"]);
+    assert_eq!(flat["groups"][0]["layer"], "Panels");
+    assert_eq!(flat["groups"][0]["material"]["mat"], "Clay");
+    for end in ["a", "b"] {
+        let nested = &grouped["dimensions"][0]["anchors"][end];
+        let anchor = &flat["dimensions"][0]["anchors"][end];
+        assert_ne!(nested["path"], anchor["path"]);
+        assert_eq!(anchor["path"], json!([flat["groups"][0]["uid"]]));
+        assert_eq!(anchor["proto"], flat["groups"][0]["proto"]);
+        assert_eq!(flat["dimensions"][0][end], original["dimensions"][0][end]);
+    }
+    t.reopen();
+    assert_eq!(t.saved_scene(), flat);
+    t.view(crate::viewport::CubeFace::Top);
+    t.click(2., 1.);
+    t.key(Key::M);
+    t.enter("125mm,0,0");
+    let moved = t.saved_scene();
+    assert_eq!(moved["dimensions"][0]["b"], json!([2.125, 0., 0.]));
+    assert_eq!(moved["dimensions"][0]["a"], flat["dimensions"][0]["a"]);
+    assert_eq!(moved["guides"], original["guides"]);
+}
+
+#[test]
+fn mixed_explode_annotations_never_promotes_a_component_or_a_second_owner() {
+    for kind in ["instance", "face", "group"] {
+        let mut t = clipboard_annotated_panels();
+        if kind == "group" {
+            for _ in 0..3 {
+                t.click(3.5, 0.5);
+            }
+            regroup_shortcut(&mut t, Key::G, false);
+        }
+        t.click(7.5, 0.5);
+        if kind != "instance" {
+            regroup_shortcut(&mut t, Key::G, false);
+            t.modified(3.5, 0.5, Modifiers::CTRL);
+            assert_eq!(t.app.selected.len(), 2);
+            assert_eq!(t.app.local_selection(), kind == "face");
+        }
+        pick_clipboard_annotations(&mut t, true);
+        let before = t.saved_scene();
+        let owners = t.app.selected.clone();
+        let revision = t.app.modeling.revision().unwrap().to_owned();
+        assert!(!t.app.enabled(Action::Explode, &t.ctx));
+        regroup_shortcut(&mut t, Key::G, true);
+        assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+        assert_eq!(t.saved_scene(), before);
+        assert_eq!(t.app.selected, owners);
+        assert_eq!(t.app.annotations.selected_dimensions, [0]);
+        assert_eq!(t.app.annotations.selected_labels, [0]);
+        assert!(t.app.selected_guides.keys().copied().eq([0]));
+    }
+}
+
+#[test]
+fn mixed_explode_annotations_stale_rows_never_cross_edit_scope_or_release_an_image() {
+    for kind in ["changed", "nested", "image"] {
+        let mut t = if kind == "image" {
+            let mut t = reference_move_fixture();
+            t.key(Key::X);
+            t.point([0.2, 0.6, 0.]);
+            t.point([0.6, 0.8, 0.]);
+            t.submit_text(Some("Survey note"));
+            t.context_item([2.25, 0.25, 0.], "Make Group");
+            assert!(t.app.picture_to_release().is_some());
+            t
+        } else {
+            let mut t = clipboard_annotated_panels();
+            for _ in 0..3 {
+                t.click(3.5, 0.5);
+            }
+            regroup_shortcut(&mut t, Key::G, false);
+            if kind == "nested" {
+                regroup_shortcut(&mut t, Key::G, false);
+                t.app.run(&t.ctx, Action::EnterGroup);
+                t.step(vec![]);
+                t.time += 0.8;
+                t.click(3.5, 0.5);
+                assert_eq!(t.app.edit_path.len(), 1);
+            }
+            t
+        };
+        assert!(t.app.enabled(Action::Explode, &t.ctx));
+        let before = t.saved_scene();
+        let revision = t.app.modeling.revision().unwrap().to_owned();
+        // Normal picking hides project labels inside a group. Inject the old
+        // row to check that command dispatch also guards the editing context.
+        t.app.annotations.selected_labels.push(usize::from(kind == "changed"));
+        assert!(!t.app.enabled(Action::Explode, &t.ctx), "{kind}");
+        regroup_shortcut(&mut t, Key::G, true);
+        assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+        assert_eq!(t.saved_scene(), before);
+    }
+}
+
+fn check_measured_panel_explode(mixed: bool) {
+    // One owner has two adjacent panels and a detached wire at x = 2.5.
+    let mut t = if mixed { mixed_drawing() } else { InputTest::new() };
+    t.key(Key::D);
+    t.click(1.5, 0.);
+    t.click(1.5, 0.5);
+    t.key(Key::Space);
+    if mixed {
+        t.key(Key::X);
+        t.point([2., 1., 0.]);
+        t.point([1.5, 0.75, 0.]);
+        t.submit_text(Some("Facade"));
+        t.key(Key::Space);
+    }
+    let initial = t.saved_scene();
+    let owner = initial["groups"][0]["uid"].as_str().unwrap();
+    let add_rows = |t: &mut InputTest, guide: usize| {
+        let (x, y) = if guide == 0 { (0.25, 0.25) } else { (1.5, 0.25) };
+        t.modified(x, y, Modifiers::CTRL);
+        t.modified(1.5, 0.5, Modifiers::CTRL);
+        let note = t.text_block(0);
+        t.modified_block(note, note, Modifiers::CTRL);
+        assert!(t.app.selected_guides.keys().copied().eq([guide]));
+        assert_eq!(t.app.annotations.selected_dimensions, [0]);
+        assert_eq!(t.app.annotations.selected_labels, [0]);
+    };
+    t.click(0.5, 0.5);
+    if mixed {
+        // Match the first annotation-explode-history gesture. A single
+        // face leaves its boundary on the stationary mesh.
+        add_rows(&mut t, 0);
+        assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 0, 1]);
+    } else {
+        t.click(0.5, 0.5);
+        assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 4, 1]);
+    }
+    regroup_shortcut(&mut t, Key::G, false);
+    let grouped = t.saved_scene();
+    let shell = t.app.selected.clone();
+    assert_eq!(shell.len(), 1);
+    assert_ne!(shell[0], owner);
+    assert_eq!(grouped["groups"].as_array().unwrap().len(), 2);
+    assert_eq!(grouped["groups"][0]["uid"], owner);
+    if mixed {
+        // The guide on the right is a new pick. Undo must not restore
+        // the first point merely because it participated in Ctrl+G.
+        add_rows(&mut t, 1);
+    }
+    assert!(t.app.enabled(Action::Explode, &t.ctx));
+    regroup_shortcut(&mut t, Key::G, true);
+    let flat = t.saved_scene();
+    assert_eq!(flat["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(flat["groups"][0]["uid"], owner);
+    assert_eq!(flat["protos"][0]["faces"].as_array().unwrap().len(), 2);
+    assert_eq!(flat["dimensions"], grouped["dimensions"]);
+    assert_eq!(flat["guides"], initial["guides"]);
+    assert_eq!(flat["text_labels"], initial["text_labels"]);
+    for end in ["a", "b"] {
+        let a = &flat["dimensions"][0]["anchors"][end];
+        assert_eq!(a["path"], json!([owner]));
+        assert_eq!(a["proto"], flat["groups"][0]["proto"]);
+        assert!(a["edge"].is_number());
+        assert_eq!(flat["dimensions"][0][end], initial["dimensions"][0][end]);
+    }
+    let check_release = |t: &InputTest| {
+        assert_eq!(t.app.selected, [owner]);
+        assert!(t.app.selected_guides.is_empty());
+        assert!(t.app.annotations.selected_dimensions.is_empty());
+        assert!(t.app.annotations.selected_labels.is_empty());
+        let rows = t.app.part_selection.as_deref().expect("only the released panel");
+        assert!(rows.partial() && rows.matches(&t.app.selected));
+        assert_eq!(rows.counts(), [0, 4, 1]);
+        // Check the selected footprint as well as row counts. Selecting
+        // the measured neighbor instead would also yield four edges.
+        let (corner, lines) = t.app.viewport.clip_preview(&t.app.selected, Some(rows)).unwrap();
+        assert_eq!(corner, [0., 0., 0.]);
+        assert_eq!(lines.len(), 4);
+        for x in [0., 1.] {
+            assert!(lines.iter().any(|e| e.contains(&[x, 0., 0.]) && e.contains(&[x, 1., 0.])));
+            assert!(lines.iter().any(|e| e.contains(&[0., x, 0.]) && e.contains(&[1., x, 0.])));
+        }
+    };
+    check_release(&t);
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), grouped);
+    assert_eq!(t.app.selected, shell);
+    assert!(!t.app.local_selection());
+    if mixed {
+        assert!(t.app.selected_guides.keys().copied().eq([1]));
+        assert_eq!(t.app.annotations.selected_dimensions, [0]);
+        assert_eq!(t.app.annotations.selected_labels, [0]);
+    } else {
+        assert!(t.app.selected_guides.is_empty());
+        assert!(t.app.annotations.selected_dimensions.is_empty());
+        assert!(t.app.annotations.selected_labels.is_empty());
+    }
+    regroup_shortcut(&mut t, Key::Y, false);
+    assert_eq!(t.saved_scene(), flat);
+    check_release(&t);
+
+    t.reopen();
+    assert_eq!(t.saved_scene(), flat);
+    t.view(crate::viewport::CubeFace::Top);
+    let mut expected = t.edges();
+    assert_eq!(expected.len(), 8);
+    assert_eq!(expected.iter().filter(|e| e.iter().all(|p| p[0] == 1.)).count(), 1);
+    t.click(1., 0.5);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 1, 0]);
+    t.key(Key::M);
+    t.enter("125mm,0,0");
+    for p in expected.iter_mut().flatten() {
+        if p[0] == 1. {
+            p[0] += 0.125;
+        }
+    }
+    assert_eq!(t.edges(), expected);
+    let moved = t.saved_scene();
+    let line = &moved["dimensions"][0];
+    for end in ["a", "b"] {
+        let old = &flat["dimensions"][0];
+        let x = if old[end][0] == 1. { 1.125 } else { 2. };
+        assert_eq!(line[end], json!([x, 0., 0.]));
+        for key in ["path", "proto", "edge", "end"] {
+            assert_eq!(line["anchors"][end][key], old["anchors"][end][key]);
+        }
+    }
+    assert_eq!(moved["guides"], initial["guides"]);
+    assert_eq!(moved["text_labels"], initial["text_labels"]);
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), flat);
+    regroup_shortcut(&mut t, Key::Y, false);
+    t.reopen();
+    assert_eq!(t.saved_scene(), moved);
+}
+
+#[test]
+fn measured_explode_in_place_preserves_the_stationary_owner_and_rejoins_the_seam() {
+    check_measured_panel_explode(false);
+}
+
+#[test]
+fn measured_explode_mixed_undo_restores_the_second_point_dimension_and_leader() {
+    check_measured_panel_explode(true);
+}
+
+fn unique_measured_instance() -> InputTest {
+    let mut t = InputTest::drawing(json!([
+        {"op":"rectangle","size":[2,2]},
+        {"op":"rectangle","origin":[3,0,0],"as":"panel","name":"Panel","size":[1,1]},
+        {"op":"make_component","target":{"ref":"panel"}},
+        {"op":"instance","target":{"ref":"panel"},"origin":[5,0,0],"name":"Panel"},
+        {"op":"instance","target":{"ref":"panel"},"origin":[7,0,0],"name":"Panel","as":"measured"},
+        {"op":"add_dimension","target":{"ref":"measured"},"binding":{"kind":"span","axis":"x"},"offset":[0,-0.375,0]},
+        {"op":"add_guide","point":[0.25,1.,0]}
+    ]));
+    t.app.chinese = false;
+    t.key(Key::X);
+    t.point([0.75, 1.5, 0.]);
+    t.point([1.25, 1.5, 0.]);
+    t.submit_text(Some("Facade"));
+    t.key(Key::Space);
+    t
+}
+
+fn unique_pick_notes(t: &mut InputTest) {
+    let scene = t.saved_scene();
+    let d = &scene["dimensions"][0];
+    let p: [f32; 3] = std::array::from_fn(|i| {
+        ((d["a"][i].as_f64().unwrap() + d["b"][i].as_f64().unwrap()) * 0.5
+            + d["offset"][i].as_f64().unwrap()) as f32
+    });
+    t.modified(p[0], p[1], Modifiers::CTRL);
+    let note = t.text_block(0);
+    t.modified_block(note, note, Modifiers::CTRL);
+    assert_eq!(t.app.annotations.selected_dimensions, [0]);
+    assert_eq!(t.app.annotations.selected_labels, [0]);
+}
+
+fn component_from_edit_menu(t: &mut InputTest, command: &str) {
+    let frame = |t: &mut InputTest, events| {
+        t.time += 0.1;
+        t.ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100., 1000.))),
+            time: Some(t.time), events, ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let button = ui.button("FORMO");
+                crate::chrome::menu(&button).show(|ui| t.app.main_menu(ui));
+            });
+        })
+    };
+    for label in ["FORMO", "Edit", command] {
+        frame(t, vec![]);
+        let mut output = frame(t, vec![]);
+        if label == command {
+            // The submenu initially shows ten rows. Scroll over the list
+            // and let the wheel motion settle before reading the target.
+            let over = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Copy Geometry Only" =>
+                    Some(text.pos + text.galley.size() * 0.5),
+                _ => None,
+            }).unwrap();
+            frame(t, vec![Input::PointerMoved(over)]);
+            frame(t, vec![Input::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., -380.),
+                modifiers: Modifiers::NONE,
+            }]);
+            for _ in 0..15 {
+                output = frame(t, vec![]);
+            }
+        }
+        let pos = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == label
+                && shape.clip_rect.contains(text.pos + text.galley.size() * 0.5) =>
+                Some(text.pos + text.galley.size() * 0.5),
+            _ => None,
+        }).unwrap_or_else(|| {
+            let visible = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some((text.galley.text(), text.pos, shape.clip_rect)),
+                _ => None,
+            }).collect::<Vec<_>>();
+            let target = t.ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-context-unique")));
+            panic!("missing {label} at {target:?} in the main menu {visible:?}")
+        });
+        let button = |pressed| Input::PointerButton {
+            pos, pressed, button: PointerButton::Primary, modifiers: Modifiers::NONE,
+        };
+        frame(t, vec![Input::PointerMoved(pos)]);
+        if label == "Edit" {
+            // Hover opens the nested menu.
+            continue;
+        }
+        frame(t, vec![button(true)]);
+        frame(t, vec![button(false)]);
+        if label == "Make Unique" {
+            assert!(t.app.busy, "menu click missed at {pos:?} {:?}", t.app.error);
+        }
+    }
+    t.wait_for_model();
+    t.step(vec![]);
+}
+
+#[test]
+fn mixed_unique_annotations_menu_and_context_keep_each_row_and_rename_only_the_target() {
+    for kind in ["guide", "notes", "face", "edge"] {
+        let mut t = unique_measured_instance();
+        let before = t.saved_scene();
+        let target = before["groups"][3]["uid"].as_str().unwrap().to_owned();
+        if kind == "edge" {
+            t.click(2., 1.);
+            t.modified(7.5, 0.5, Modifiers::CTRL);
+        } else {
+            t.click(7.5, 0.5);
+            if kind == "face" {
+                t.modified(1., 1., Modifiers::CTRL);
+            }
+        }
+        if kind != "guide" {
+            unique_pick_notes(&mut t);
+        }
+        if matches!(kind, "guide" | "edge") {
+            t.modified(0.25, 1., Modifiers::CTRL);
+            assert!(t.app.selected_guides.keys().copied().eq([0]));
+        }
+        if matches!(kind, "face" | "edge") {
+            let counts = t.app.part_selection.as_ref().unwrap().counts();
+            assert_eq!(counts, if kind == "face" { [0, 0, 1] } else { [0, 1, 0] });
+        }
+        let selection = |t: &InputTest| (
+            t.app.selected.clone(),
+            t.app.part_selection.as_ref().filter(|p| p.partial()).map(|p| p.split_owners()),
+            t.app.selected_guides.keys().copied().collect::<Vec<_>>(),
+            t.app.annotations.selected_dimensions.clone(),
+            t.app.annotations.selected_labels.clone(),
+        );
+        let rows = selection(&t);
+        assert_eq!(t.app.component_targets(), [target.clone()]);
+        assert!(t.app.enabled(Action::MakeUnique, &t.ctx));
+        match kind {
+            "notes" => component_from_edit_menu(&mut t, "Make Unique"),
+            "face" => t.context_item([1., 1., 0.], "Make Unique"),
+            "edge" => t.context_item([2., 1., 0.], "Make Unique"),
+            _ => t.context_item([7.5, 0.5, 0.], "Make Unique"),
+        }
+        let detached = t.saved_scene();
+        assert_eq!(selection(&t), rows);
+        assert_eq!(detached["guides"], before["guides"]);
+        assert_eq!(detached["text_labels"], before["text_labels"]);
+        let groups = detached["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 4);
+        assert_eq!(groups[..3], before["groups"].as_array().unwrap()[..3]);
+        assert_eq!(groups[3]["uid"], target);
+        assert_eq!(groups[3]["name"], "Panel #2", "selection {kind}");
+        assert_eq!(groups[3]["xform"], before["groups"][3]["xform"]);
+        assert_eq!(groups[1]["proto"], groups[2]["proto"]);
+        assert_ne!(groups[2]["proto"], groups[3]["proto"]);
+        let mut expected = before["dimensions"][0].clone();
+        for end in ["a", "b"] {
+            assert_eq!(expected["anchors"][end]["path"], json!([target]));
+            assert_eq!(expected["anchors"][end]["proto"], groups[1]["proto"]);
+            expected["anchors"][end]["proto"] = groups[3]["proto"].clone();
+            // The endpoint proof includes the definition index. Reopen checks the new binding.
+            let proof = &detached["dimensions"][0]["anchors"][end]["proof"];
+            assert!(proof.as_str().is_some_and(|value| !value.is_empty()));
+            assert_ne!(proof, &expected["anchors"][end]["proof"]);
+            expected["anchors"][end]["proof"] = proof.clone();
+        }
+        assert_eq!(detached["dimensions"][0], expected);
+        regroup_shortcut(&mut t, Key::Z, false);
+        assert_eq!(t.saved_scene(), before);
+        assert_eq!(selection(&t), rows);
+        regroup_shortcut(&mut t, Key::Y, false);
+        assert_eq!(t.saved_scene(), detached);
+        assert_eq!(selection(&t), rows);
+        t.reopen();
+        assert_eq!(t.saved_scene(), detached);
+    }
+}
+
+#[test]
+fn mixed_unique_annotations_reopened_private_edge_and_original_family_edit_separately() {
+    let mut t = unique_measured_instance();
+    t.click(7.5, 0.5);
+    unique_pick_notes(&mut t);
+    t.modified(0.25, 1., Modifiers::CTRL);
+    t.context_item([7.5, 0.5, 0.], "Make Unique");
+    let detached = t.saved_scene();
+    t.reopen();
+    assert_eq!(t.saved_scene(), detached);
+    t.view(crate::viewport::CubeFace::Top);
+    let mut expected = t.edges();
+    for (x, instances) in [(8., 1), (6., 2)] {
+        t.time += 0.8;
+        t.click(x - 0.5, 0.5);
+        t.click(x - 0.5, 0.5);
+        assert_eq!(t.app.edit_instances, Some(instances));
+        t.click(x, 0.5);
+        assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 1, 0]);
+        t.key(Key::M);
+        t.enter("125mm,0,0");
+        for p in expected.iter_mut().flatten() {
+            if p[0] == x || (instances == 2 && p[0] == 4.) {
+                p[0] += 0.125;
+            }
+        }
+        t.key(Key::Space);
+        t.app.run(&t.ctx, Action::LeaveGroup);
+        t.step(vec![]);
+        assert!(t.app.edit_path.is_empty());
+        assert_eq!(t.edges(), expected);
+        let scene = t.saved_scene();
+        let line = &scene["dimensions"][0];
+        assert!(["a", "b"].iter().any(|&k| line[k][0] == 8.125));
+        assert!(["a", "b"].iter().any(|&k| line[k][0] == 7.));
+        for end in ["a", "b"] {
+            let owner = &scene["groups"][3];
+            assert_eq!(line["anchors"][end]["path"], json!([owner["uid"]]));
+            assert_eq!(line["anchors"][end]["proto"], owner["proto"]);
+        }
+        assert_eq!(scene["guides"], detached["guides"]);
+        assert_eq!(scene["text_labels"], detached["text_labels"]);
+    }
+    let edited = t.saved_scene();
+    t.reopen();
+    assert_eq!(t.saved_scene(), edited);
+}
+
+#[test]
+fn unique_vertex_clipped_endpoint_cannot_reappear_at_the_section_boundary() {
+    use formo_api::{Element, ElementKind::Vertex};
+    use formo_core::model::CopiedSelection;
+    let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[2,2]}]));
+    t.click(0., 0.);
+    let id = t.app.objects[0].id.clone();
+    let left = t.app.part_selection.as_ref().unwrap().vertices[0].0;
+    t.click(2., 0.);
+    let right = t.app.part_selection.as_ref().unwrap().vertices[0].0;
+    assert_ne!(left, right);
+    let restore = |t: &InputTest, points: &[usize]| {
+        t.app.viewport.regroup_parts(CopiedSelection {
+            whole: vec![],
+            parts: std::collections::BTreeMap::from([(id.clone(), points.iter().map(
+                |&index| Element { kind: Vertex, index },
+            ).collect())]),
+        })
+    };
+    assert_eq!(restore(&t, &[left, right]).unwrap().counts(), [2, 0, 0]);
+    t.app.run(&t.ctx, Action::SectionBox);
+    t.step(vec![]);
+    t.key(Key::Escape);
+    t.app.edit(&t.ctx, json!({"op":"section_box_edit","id":1,"face":0,"value":1.5}));
+    t.step(vec![]);
+    assert!(restore(&t, &[left]).is_none());
+    assert!(restore(&t, &[left, right]).is_none());
+    let exposed = restore(&t, &[right]).unwrap();
+    assert_eq!(exposed.vertex().unwrap().to_array(), [2., 0., 0.]);
+}
+
+#[test]
+fn unique_vertex_keeps_only_the_original_corner_and_moves_one_instance_after_redo() {
+    for with_notes in [false, true] {
+        let mut t = unique_measured_instance();
+        let before = t.saved_scene();
+        t.click(2., 2.);
+        t.modified(7.5, 0.5, Modifiers::CTRL);
+        if with_notes {
+            unique_pick_notes(&mut t);
+        } else {
+            t.modified(0.25, 1., Modifiers::CTRL);
+        }
+        let selection = |t: &InputTest| {
+            let part = t.app.part_selection.as_ref().unwrap();
+            assert!(part.matches(&t.app.selected));
+            assert_eq!(part.counts(), [1, 0, 0]);
+            assert_eq!(part.id, t.app.objects[0].id);
+            assert!(!part.whole);
+            assert_eq!(part.vertices[0].1.to_array(), [2., 2., 0.]);
+            assert_eq!(part.others.len(), 1);
+            assert!(part.others[0].closed());
+            assert_eq!(part.others[0].id, t.app.objects[3].id);
+            assert_eq!(t.app.selected_guides.len(), usize::from(!with_notes));
+            assert_eq!(t.app.annotations.selected_labels.len(), usize::from(with_notes));
+            assert_eq!(t.app.annotations.selected_dimensions.len(), usize::from(with_notes));
+            (part.split_owners(), part.vertices.clone(), part.grip.segments.clone())
+        };
+        let original = selection(&t);
+        assert!(t.app.enabled(Action::MakeUnique, &t.ctx));
+        t.context_item([2., 2., 0.], "Make Unique");
+        assert_eq!(selection(&t), original);
+        let detached = t.saved_scene();
+        assert_eq!(detached["protos"][0], before["protos"][0]);
+        assert_eq!(detached["groups"][1]["proto"], detached["groups"][2]["proto"]);
+        assert_ne!(detached["groups"][2]["proto"], detached["groups"][3]["proto"]);
+        regroup_shortcut(&mut t, Key::Z, false);
+        assert_eq!(t.saved_scene(), before);
+        assert_eq!(selection(&t), original);
+        regroup_shortcut(&mut t, Key::Y, false);
+        assert_eq!(t.saved_scene(), detached);
+        assert_eq!(selection(&t), original);
+        let mut expected = t.edges();
+        for p in expected.iter_mut().flatten() {
+            if *p == [2., 2., 0.] || p[0] >= 7. {
+                p[0] += 0.125;
+            }
+        }
+        t.key(Key::M);
+        t.enter("125mm,0,0");
+        assert_eq!(t.edges(), expected);
+        let moved = t.saved_scene();
+        let line = &moved["dimensions"][0];
+        for end in ["a", "b"] {
+            assert_eq!(line["anchors"][end]["path"], json!([moved["groups"][3]["uid"]]));
+            assert_eq!(line["anchors"][end]["proto"], moved["groups"][3]["proto"]);
+            assert_eq!(line[end][0].as_f64(), Some(detached["dimensions"][0][end][0].as_f64().unwrap() + 0.125));
+        }
+        t.reopen();
+        assert_eq!(t.saved_scene(), moved);
+        assert_eq!(t.edges(), expected);
+    }
+}
+
+#[test]
+fn mixed_unique_annotations_notes_only_loose_rows_and_stale_selection_cannot_detach() {
+    for kind in ["notes", "loose", "vertex", "dimension", "label"] {
+        let mut t = unique_measured_instance();
+        if matches!(kind, "loose" | "vertex") {
+            t.click(2., if kind == "vertex" { 2. } else { 1. });
+        } else if matches!(kind, "dimension" | "label") {
+            t.click(7.5, 0.5);
+        }
+        unique_pick_notes(&mut t);
+        assert_eq!(t.app.component_targets().is_empty(), matches!(kind, "notes" | "loose" | "vertex"));
+        if kind == "vertex" {
+            assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [1, 0, 0]);
+        }
+        // Simulate the annotation list changing after the viewport pick.
+        if kind == "dimension" {
+            t.app.annotations.selected_dimensions[0] = 1;
+        } else if kind == "label" {
+            t.app.annotations.selected_labels[0] = 1;
+        }
+        let before = t.saved_scene();
+        let revision = t.app.modeling.revision().unwrap().to_owned();
+        let ids = t.app.selected.clone();
+        let parts = t.app.part_selection.as_ref().map(|p| p.split_owners());
+        assert!(!t.app.enabled(Action::MakeUnique, &t.ctx), "{kind}");
+        t.app.run(&t.ctx, Action::MakeUnique);
+        t.step(vec![]);
+        assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+        assert_eq!(t.saved_scene(), before);
+        assert_eq!(t.app.selected, ids);
+        assert_eq!(t.app.part_selection.as_ref().map(|p| p.split_owners()), parts);
+    }
+}
+
+fn replace_panel_fixture() -> InputTest {
+    let mut t = InputTest::drawing(json!([
+        {"op":"rectangle","size":[2,2]},
+        {"op":"rectangle","origin":[3,0,0],"as":"panel","name":"Panel","size":[1,1]},
+        {"op":"make_component","target":{"ref":"panel"}},
+        {"op":"rectangle","origin":[5,0,0],"as":"door","name":"Door","size":[1.5,1]},
+        {"op":"make_component","target":{"ref":"door"}},
+        {"op":"instance","target":{"ref":"panel"},"origin":[7,0,0],"name":"Panel"},
+        {"op":"add_dimension","target":{"ref":"panel"},"binding":{"kind":"span","axis":"x"},"offset":[0,-0.375,0]},
+        {"op":"add_guide","point":[0.25,1.,0]}
+    ]));
+    t.app.chinese = false;
+    t.key(Key::X);
+    t.point([0.75, 1.5, 0.]);
+    t.point([1.25, 1.5, 0.]);
+    t.submit_text(Some("Facade"));
+    t.key(Key::Space);
+    t
+}
+
+#[test]
+fn mixed_replace_menu_context_and_card_restore_local_rows_and_move_only_the_picks() {
+    for (x, y, counts) in [
+        (2., 2., [1, 0, 0]),
+        (2., 1., [0, 1, 0]),
+        (1., 1., [0, 0, 1]),
+    ] {
+        let mut t = replace_panel_fixture();
+        let before = t.saved_scene();
+        let target = t.app.objects[3].id.clone();
+        t.click(x, y);
+        t.modified(7.5, 0.5, Modifiers::CTRL);
+        unique_pick_notes(&mut t);
+        t.modified(0.25, 1., Modifiers::CTRL);
+        let selection = |t: &InputTest| {
+            let p = t.app.part_selection.as_ref().unwrap();
+            assert!(p.matches(&t.app.selected) && !p.whole);
+            assert_eq!(p.counts(), counts);
+            assert_eq!(p.id, t.app.objects[0].id);
+            assert_eq!(p.others.len(), 1);
+            assert!(p.others[0].closed());
+            assert_eq!(p.others[0].id, target);
+            assert!(t.app.selected_guides.keys().copied().eq([0]));
+            assert_eq!(t.app.annotations.selected_dimensions, [0]);
+            assert_eq!(t.app.annotations.selected_labels, [0]);
+            (p.split_owners(), p.vertices.clone(), p.grip.segments.clone())
+        };
+        let rows = selection(&t);
+        assert!(t.app.enabled(Action::ReplaceComponent, &t.ctx));
+        assert_eq!(t.app.component_targets(), [target.clone()]);
+        if counts[2] == 1 {
+            t.library_button("Door", 0, PointerButton::Secondary);
+        } else {
+            if counts[0] == 1 {
+                t.context_item([x, y, 0.], "Replace Component…");
+            } else {
+                component_from_edit_menu(&mut t, "Replace Component…");
+            }
+            t.library_click("Door", 0);
+            assert!(!t.app.component_placement_active());
+        }
+        t.library_click("Replace Selected", 0);
+        assert_eq!(selection(&t), rows);
+        let after = t.saved_scene();
+        check_clipboard_annotation_rows(&before, &after);
+        let groups = after["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 4);
+        assert_eq!(groups[..3], before["groups"].as_array().unwrap()[..3]);
+        assert_eq!(before["groups"][3]["proto"], groups[1]["proto"]);
+        assert_ne!(groups[1]["proto"], groups[2]["proto"]);
+        assert_eq!(groups[3]["proto"], groups[2]["proto"]);
+        assert_eq!(groups[3]["uid"], target);
+        assert_eq!(groups[3]["xform"], before["groups"][3]["xform"]);
+        assert_eq!(t.app.objects[3].bounds, Some([[7., 0., 0.], [8.5, 1., 0.]]));
+        for (key, expected) in [(Key::Z, &before), (Key::Y, &after)] {
+            regroup_shortcut(&mut t, key, false);
+            assert_eq!(&t.saved_scene(), expected);
+            assert_eq!(selection(&t), rows);
+        }
+
+        let mut expected = t.edges();
+        for point in expected.iter_mut().flatten() {
+            let loose = match counts {
+                [1, 0, 0] => *point == [2., 2., 0.],
+                [0, 1, 0] => point[0] == 2.,
+                _ => point[0] <= 2.,
+            };
+            if loose || point[0] >= 7. {
+                point[0] += 0.125;
+            }
+        }
+        t.key(Key::M);
+        t.enter("125mm,0,0");
+        assert_eq!(t.edges(), expected);
+        let moved = t.saved_scene();
+        assert_eq!(moved["guides"][0]["point"][0], 0.375);
+        t.reopen();
+        assert_eq!(t.saved_scene(), moved);
+        assert_eq!(t.edges(), expected);
+        t.app.select([target], Modifiers::NONE);
+        expand_instances(&mut t);
+        assert_eq!(t.app.selected, [t.app.objects[2].id.clone(), t.app.objects[3].id.clone()]);
+    }
+}
+
+#[test]
+fn mixed_replace_plain_group_and_whole_mesh_stay_independent_of_the_selected_component() {
+    let (mut t, ids, parent) = tree_instance_fixture();
+    t.app.chinese = false;
+    t.app.select([parent.clone(), ids[4].clone()], Modifiers::NONE);
+    assert!(!t.app.enabled(Action::ReplaceComponent, &t.ctx));
+    t.modified(4.5, 0.5, Modifiers::CTRL);
+    assert_eq!(t.app.component_targets(), [ids[2].clone()]);
+    let selected = |t: &InputTest| {
+        let mut list = t.app.selected.clone();
+        list.sort();
+        list
+    };
+    let mut rows = vec![parent.clone(), ids[4].clone(), ids[2].clone()];
+    rows.sort();
+    assert_eq!(selected(&t), rows);
+    let before = t.saved_scene();
+    t.library_button("Leaf", 1, PointerButton::Secondary);
+    t.library_click("Replace Selected", 0);
+    let after = t.saved_scene();
+    assert_ne!(after, before);
+    assert_eq!(selected(&t), rows);
+    for id in [parent, ids[4].clone()] {
+        let row = |scene: &Value| scene["groups"].as_array().unwrap()
+            .iter().find(|r| r["uid"] == id).unwrap().clone();
+        assert_eq!(row(&after), row(&before));
+    }
+    for (key, expected) in [(Key::Z, &before), (Key::Y, &after)] {
+        regroup_shortcut(&mut t, key, false);
+        assert_eq!(&t.saved_scene(), expected);
+        assert_eq!(selected(&t), rows);
+    }
+    t.reopen();
+    t.app.select([ids[2].clone()], Modifiers::NONE);
+    expand_instances(&mut t);
+    assert_eq!(t.app.selected, ids[2..4]);
+}
+
+#[test]
+fn mixed_replace_dialog_rechecks_rows_even_with_identical_component_and_owner_ids() {
+    let mut t = replace_panel_fixture();
+    let before = t.saved_scene();
+    let pick = |t: &mut InputTest, x| {
+        t.click(x, 1.);
+        t.modified(7.5, 0.5, Modifiers::CTRL);
+    };
+    pick(&mut t, 2.);
+    let ids = t.app.selected.clone();
+    let original = t.app.part_selection.as_ref().unwrap().split_owners();
+    t.app.run(&t.ctx, Action::ReplaceComponent);
+    t.library_click("Door", 0);
+    let hint = "Selection changed. Restore the original selection or cancel.";
+    for change in ["face", "guide", "notes"] {
+        pick(&mut t, if change == "face" { 1. } else { 2. });
+        if change == "guide" {
+            t.modified(0.25, 1., Modifiers::CTRL);
+        } else if change == "notes" {
+            unique_pick_notes(&mut t);
+        }
+        assert_eq!(t.app.selected, ids);
+        assert_eq!(t.app.component_targets(), [t.app.objects[3].id.clone()]);
+        let changed = t.app.part_selection.as_ref().unwrap().split_owners();
+        assert_eq!(original == changed, change != "face");
+        assert!(replacement_labels(&mut t).iter().any(|s| s == hint), "{change}");
+        t.library_click("Replace Selected", 0);
+        assert_eq!(t.saved_scene(), before);
+        assert_eq!(t.app.part_selection.as_ref().unwrap().split_owners(), changed);
+        assert_eq!(t.app.selected_guides.len(), usize::from(change == "guide"));
+        assert_eq!(t.app.annotations.selected_dimensions.len(), usize::from(change == "notes"));
+        assert_eq!(t.app.annotations.selected_labels.len(), usize::from(change == "notes"));
+    }
+    pick(&mut t, 2.);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().split_owners(), original);
+    assert!(!replacement_labels(&mut t).iter().any(|s| s == hint));
+    t.library_click("Replace Selected", 0);
+    assert_ne!(t.saved_scene(), before);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().split_owners(), original);
+}
+
+#[test]
+fn mixed_replace_card_rechecks_the_original_pick_before_using_the_context_command() {
+    let mut t = replace_panel_fixture();
+    let before = t.saved_scene();
+    t.click(2., 1.);
+    t.modified(7.5, 0.5, Modifiers::CTRL);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 1, 0]);
+    t.library_button("Door", 0, PointerButton::Secondary);
+    // Change the companion while the menu is open. The component is
+    // still a valid target, but the reviewed pick no longer exists.
+    t.app.select([t.app.objects[3].id.clone()], Modifiers::NONE);
+    assert!(t.app.enabled(Action::ReplaceComponent, &t.ctx));
+    t.library_click("Replace Selected", 0);
+    assert_eq!(t.saved_scene(), before);
+    t.library_button("Door", 0, PointerButton::Secondary);
+    t.library_click("Replace Selected", 0);
+    assert_ne!(t.saved_scene(), before);
+}
+
+#[test]
+fn mixed_replace_never_promotes_a_stale_local_pick_to_a_component_target() {
+    let mut t = replace_panel_fixture();
+    let before = t.saved_scene();
+    t.click(2., 1.);
+    // Simulate a refreshed owner list with an obsolete edge still in
+    // the pick. A component cannot be selected by a local edge here.
+    let target = t.app.objects[3].id.clone();
+    t.app.selected = vec![target.clone()];
+    std::sync::Arc::make_mut(t.app.part_selection.as_mut().unwrap()).id = target;
+    assert!(t.app.local_selection());
+    assert!(!t.app.enabled(Action::ReplaceComponent, &t.ctx));
+    t.app.run(&t.ctx, Action::ReplaceComponent);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn mixed_replace_notes_without_a_component_or_with_stale_rows_stay_disabled() {
+    let mut t = replace_panel_fixture();
+    let before = t.saved_scene();
+    t.app.run(&t.ctx, Action::SelectNone);
+    t.step(vec![]);
+    unique_pick_notes(&mut t);
+    t.modified(0.25, 1., Modifiers::CTRL);
+    assert!(t.app.component_targets().is_empty());
+    assert!(!t.app.enabled(Action::ReplaceComponent, &t.ctx));
+
+    t.modified(7.5, 0.5, Modifiers::CTRL);
+    assert_eq!(t.app.component_targets(), [t.app.objects[3].id.clone()]);
+    assert_eq!(t.app.annotations.selected_dimensions, [0]);
+    assert_eq!(t.app.annotations.selected_labels, [0]);
+    assert!(t.app.enabled(Action::ReplaceComponent, &t.ctx));
+    // Simulate an annotation list refreshed between selection and dispatch.
+    t.app.annotations.selected_dimensions[0] = 1;
+    assert!(!t.app.enabled(Action::ReplaceComponent, &t.ctx));
+    t.app.annotations.selected_dimensions[0] = 0;
+    t.app.annotations.selected_labels[0] = 1;
+    assert!(!t.app.enabled(Action::ReplaceComponent, &t.ctx));
+    assert_eq!(t.saved_scene(), before);
 }

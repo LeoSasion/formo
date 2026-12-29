@@ -264,6 +264,19 @@ impl Suites {
                     | "guide-component-history"
                     | "guide-clipboard-copy"
                     | "guide-clipboard-cut"
+                    | "annotation-clipboard-copy"
+                    | "annotation-clipboard-cut"
+                    | "annotation-group-history"
+                    | "annotation-component-history"
+                    | "annotation-move-copy"
+                    | "annotation-move-array"
+                    | "annotation-rotate-copy"
+                    | "annotation-rotate-array"
+                    | "annotation-explode-history"
+                    | "annotation-explode-separated"
+                    | "annotation-unique-history"
+                    | "annotation-unique-vertex"
+                    | "mixed-replace"
                     | "group-delete-history"
                     | "instance-cut-history"
                     | "child-copy-history"
@@ -352,6 +365,9 @@ struct Replay {
     suite_start: Instant,
     clipboard_checkpoint: Option<Instant>,
     last_input_time: Option<f64>,
+    // Renderer replies can arrive during a skipped frame. Keep shared image
+    // handles until the next scripted step without sending the event twice.
+    step_screenshots: Vec<Event>,
     old_save: Option<u64>,
     selection_edit: Option<Instant>,
     blocked: Option<mpsc::Sender<()>>,
@@ -3880,7 +3896,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 16688 {
+        while n == 0 && self.clipboard_phase < 17660 {
             let (name, end) = match self.clipboard_phase {
                 // These selectors jump only to isolated project boundaries.
                 // An unfiltered run or an explicit clipboard request always
@@ -4156,7 +4172,20 @@ impl Replay {
                 16278..=16363 => ("solid-transfer", 16364),
                 16364..=16449 => ("solid-insert", 16450),
                 16450..=16568 => ("terrain-transfer", 16569),
-                _ => ("terrain-insert", 16688),
+                16569..=16687 => ("terrain-insert", 16688),
+                16688..=16745 => ("annotation-clipboard-copy", 16746),
+                16746..=16814 => ("annotation-clipboard-cut", 16815),
+                16815..=16861 => ("annotation-group-history", 16862),
+                16862..=16917 => ("annotation-component-history", 16918),
+                16918..=16977 => ("annotation-move-copy", 16978),
+                16978..=17059 => ("annotation-move-array", 17060),
+                17060..=17160 => ("annotation-rotate-copy", 17161),
+                17161..=17283 => ("annotation-rotate-array", 17284),
+                17284..=17353 => ("annotation-explode-history", 17354),
+                17354..=17434 => ("annotation-explode-separated", 17435),
+                17435..=17502 => ("annotation-unique-history", 17503),
+                17503..=17576 => ("annotation-unique-vertex", 17577),
+                _ => ("mixed-replace", 17660),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4239,12 +4268,38 @@ impl Replay {
                 "group-delete-history" | "instance-cut-history" | "hover-delete-group" => {
                     self.whole_removal_cycle(ctx, raw, self.clipboard_phase + 60 - end, name)?;
                 }
+                "annotation-unique-history" | "annotation-unique-vertex" => {
+                    let length = if name == "annotation-unique-vertex" { 74 } else { 68 };
+                    self.annotation_unique_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "annotation-explode-history" | "annotation-explode-separated" => {
+                    let length = if name == "annotation-explode-history" { 70 } else { 81 };
+                    self.annotation_explode_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "annotation-rotate-copy" | "annotation-rotate-array" => {
+                    let length = if name == "annotation-rotate-copy" { 101 } else { 123 };
+                    self.annotation_rotate_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "annotation-move-copy" | "annotation-move-array" => {
+                    let length = if name == "annotation-move-copy" { 60 } else { 82 };
+                    self.annotation_move_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "annotation-clipboard-copy" | "annotation-clipboard-cut" => {
+                    let length = if name == "annotation-clipboard-copy" { 58 } else { 69 };
+                    self.annotation_clipboard_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
                 "guide-clipboard-copy" | "guide-clipboard-cut" => {
                     let length = if name == "guide-clipboard-copy" { 34 } else { 45 };
                     self.guide_clipboard_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
                 }
-                "guide-group-history" | "guide-component-history" => {
-                    self.guide_container_cycle(ctx, raw, self.clipboard_phase + 32 - end, name)?;
+                "guide-group-history" | "guide-component-history"
+                | "annotation-group-history" | "annotation-component-history" => {
+                    let length = match name {
+                        "annotation-group-history" => 47,
+                        "annotation-component-history" => 56,
+                        _ => 32,
+                    };
+                    self.guide_container_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
                 }
                 "motion-values" | "motion-coordinates" => {
                     self.motion_values_cycle(ctx, raw, name, self.clipboard_phase + 58 - end)?
@@ -4296,6 +4351,7 @@ impl Replay {
                     ctx, raw, self.clipboard_phase + 28 - end, name == "group-explode-selection",
                 )?,
                 "mixed-unique" => self.mixed_unique_cycle(ctx, raw, self.clipboard_phase - 14621)?,
+                "mixed-replace" => self.mixed_replace_cycle(ctx, raw, self.clipboard_phase - 17577, name)?,
                 "group-feedback" => self.group_feedback_cycle(ctx, raw, self.clipboard_phase - 14452, "group-feedback.fm")?,
                 "selection-nested-boundary" => self.selection_nested_boundary_cycle(ctx, raw, self.clipboard_phase - 14412)?,
                 "selection-boundary" => self.selection_boundary_cycle(ctx, raw, self.clipboard_phase - 14283)?,
@@ -4826,6 +4882,19 @@ impl Replay {
                     | "guide-component-history"
                     | "guide-clipboard-copy"
                     | "guide-clipboard-cut"
+                    | "annotation-clipboard-copy"
+                    | "annotation-clipboard-cut"
+                    | "annotation-group-history"
+                    | "annotation-component-history"
+                    | "annotation-move-copy"
+                    | "annotation-move-array"
+                    | "annotation-rotate-copy"
+                    | "annotation-rotate-array"
+                    | "annotation-explode-history"
+                    | "annotation-explode-separated"
+                    | "annotation-unique-history"
+                    | "annotation-unique-vertex"
+                    | "mixed-replace"
                     | "group-delete-history"
                     | "instance-cut-history"
                     | "child-copy-history"
@@ -5608,35 +5677,140 @@ impl Replay {
     }
 }
 
-// Only the replay window may opt out of shell activation. Winit can rebuild
-// its extended style when showing the window, so check it after creation too.
+// Keep the QA surface renderable for GPU readback without presenting it to
+// the user. Install before eframe's first ShowWindow, which rewrites styles.
 #[cfg(windows)]
-fn background_window(window: &impl eframe::wgpu::rwh::HasWindowHandle) -> std::io::Result<()> {
-    use eframe::wgpu::rwh::RawWindowHandle;
+mod passive_window {
+    use eframe::{egui, wgpu::rwh::{HasWindowHandle, RawWindowHandle}};
+    use std::io::{Error, Result};
     use windows_sys::Win32::{
-        Foundation::HWND,
-        UI::WindowsAndMessaging::{
-            GWL_EXSTYLE, GetWindowLongW, SetWindowLongW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-            WS_EX_TOOLWINDOW,
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        UI::{
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::*,
         },
     };
-    let RawWindowHandle::Win32(handle) = window.window_handle().map_err(std::io::Error::other)?.as_raw() else {
-        return Err(std::io::Error::other("Expected a Win32 replay window"));
-    };
-    // SAFETY: the caller owns this live eframe window on its event thread.
-    // Preserve all unrelated style bits, including pointer passthrough.
-    unsafe {
-        let hwnd = handle.hwnd.get() as HWND;
-        let current = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-        let desired = (current | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
-        if current != desired {
-            SetWindowLongW(hwnd, GWL_EXSTYLE, desired as i32);
-            if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 != desired {
-                return Err(std::io::Error::other("Cannot disable replay window activation"));
+
+    fn style(bits: u32) -> u32 {
+        (bits | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT)
+            & !(WS_EX_APPWINDOW | WS_EX_TOPMOST)
+    }
+
+    fn place(pos: &mut WINDOWPOS) {
+        pos.flags |= SWP_NOACTIVATE;
+        if pos.flags & SWP_SHOWWINDOW != 0 || pos.flags & SWP_NOZORDER == 0 {
+            pos.flags &= !SWP_NOZORDER;
+            pos.hwndInsertAfter = HWND_BOTTOM;
+        }
+    }
+
+    unsafe extern "system" fn guard(
+        hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, id: usize, _: usize,
+    ) -> LRESULT {
+        // SAFETY: installed only on our own HWND on its creating thread.
+        // Windows lends these writable structures for the duration of each message.
+        unsafe {
+            match msg {
+                WM_STYLECHANGING if w as i32 == GWL_EXSTYLE && l != 0 => {
+                    let change = &mut *(l as *mut STYLESTRUCT);
+                    change.styleNew = style(change.styleNew);
+                }
+                WM_WINDOWPOSCHANGING if l != 0 => place(&mut *(l as *mut WINDOWPOS)),
+                WM_MOUSEACTIVATE => return MA_NOACTIVATEANDEAT as LRESULT,
+                WM_NCDESTROY => { RemoveWindowSubclass(hwnd, Some(guard), id); }
+                _ => {}
+            }
+            DefSubclassProc(hwnd, msg, w, l)
+        }
+    }
+
+    pub(super) fn check(window: &impl HasWindowHandle, install: bool) -> Result<()> {
+        let RawWindowHandle::Win32(handle) = window.window_handle().map_err(Error::other)?.as_raw() else {
+            return Err(Error::other("Expected a Win32 replay window"));
+        };
+        // SAFETY: eframe owns this live window. No handles leave the event thread.
+        unsafe {
+            let hwnd = handle.hwnd.get() as HWND;
+            if install {
+                if IsWindowVisible(hwnd) != 0 || SetWindowSubclass(hwnd, Some(guard), 1, 0) == 0 {
+                    return Err(Error::other("Cannot protect replay before first show"));
+                }
+                let bits = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                SetWindowLongW(hwnd, GWL_EXSTYLE, style(bits) as i32);
+                if SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA) == 0 ||
+                    SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
+                        SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_FRAMECHANGED) == 0 {
+                    return Err(Error::last_os_error());
+                }
+            }
+            let current = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            let mut alpha = 255;
+            let mut flags = 0;
+            if current != style(current) || GetForegroundWindow() == hwnd
+                || GetLayeredWindowAttributes(hwnd, std::ptr::null_mut(), &mut alpha, &mut flags) == 0
+                || flags & LWA_ALPHA == 0 || alpha != 0
+            {
+                return Err(Error::other("Replay lost passive window protection"));
+            }
+        }
+        if install {
+            eprintln!("Background replay protected before first show: bottom, alpha=0, no activation, mouse passthrough");
+        }
+        Ok(())
+    }
+
+    pub(super) struct PassiveOutput;
+
+    impl egui::Plugin for PassiveOutput {
+        fn debug_name(&self) -> &'static str { "Passive replay output" }
+
+        fn output_hook(&mut self, output: &mut egui::FullOutput) {
+            use egui::ViewportCommand::*;
+            // Keep egui events inside the test, away from the OS clipboard,
+            // browser, real pointer and the user's foreground window.
+            output.platform_output.commands.clear();
+            output.viewport_output.retain(|id, _| *id == egui::ViewportId::ROOT);
+            for view in output.viewport_output.values_mut() {
+                view.commands.retain(|cmd| !matches!(cmd,
+                    Focus | RequestUserAttention(_) | CursorPosition(_) | CursorGrab(_)
+                    | CursorVisible(_) | WindowLevel(_) | MousePassthrough(_) | Visible(_)
+                    | StartDrag | BeginResize(_)
+                ));
             }
         }
     }
-    Ok(())
+
+    #[test]
+    fn replay_window_keeps_passive_styles_and_bottom_during_first_show() {
+        let flags = style(WS_EX_APPWINDOW | WS_EX_TOPMOST | WS_EX_ACCEPTFILES);
+        assert_eq!(flags, WS_EX_ACCEPTFILES | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+            | WS_EX_LAYERED | WS_EX_TRANSPARENT);
+        for f in [SWP_SHOWWINDOW | SWP_NOZORDER, SWP_FRAMECHANGED] {
+            let mut pos = WINDOWPOS { flags: f, hwndInsertAfter: HWND_TOPMOST, ..Default::default() };
+            place(&mut pos);
+            assert_eq!(pos.hwndInsertAfter, HWND_BOTTOM);
+            assert_eq!(pos.flags, (f | SWP_NOACTIVATE) & !SWP_NOZORDER);
+        }
+    }
+
+    #[test]
+    fn replay_window_filters_external_actions_but_keeps_readback() {
+        use egui::ViewportCommand::*;
+        let ctx = egui::Context::default();
+        ctx.add_plugin(PassiveOutput);
+        let output = ctx.run(Default::default(), |ctx| {
+            ctx.copy_text("qa".into());
+            for cmd in [
+                Focus, MousePassthrough(false), WindowLevel(egui::WindowLevel::AlwaysOnTop),
+                CursorPosition(egui::Pos2::ZERO), Screenshot(Default::default()), Close,
+            ] {
+                ctx.send_viewport_cmd(cmd);
+            }
+        });
+        assert!(output.platform_output.commands.is_empty());
+        assert!(matches!(output.viewport_output[&egui::ViewportId::ROOT].commands.as_slice(),
+            [Screenshot(_), Close]));
+    }
 }
 
 impl App for Replay {
@@ -5673,7 +5847,15 @@ impl App for Replay {
         }
         raw.focused = true;
         raw.modifiers = Modifiers::NONE;
-        let outcome = match self.drive(ctx, raw) {
+        let phase = self.clipboard_phase;
+        if self.stage == 0 {
+            self.step_screenshots.extend(raw.events.iter().cloned());
+        }
+        let result = self.drive(ctx, raw);
+        if phase != self.clipboard_phase || self.stage != 0 {
+            self.step_screenshots.clear();
+        }
+        let outcome = match result {
             Ok(false) => return,
             Ok(true) => Ok(()),
             Err(error) => Err(format!("stage {}: {error}", self.stage)),
@@ -5683,7 +5865,7 @@ impl App for Replay {
     }
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         #[cfg(windows)]
-        if self.background && !self.app.closing && let Err(error) = background_window(frame) {
+        if self.background && !self.app.closing && let Err(error) = passive_window::check(frame, false) {
             let _ = self.done.send(Err(error.to_string()));
             self.app.finish_close(ctx);
             return;
@@ -5783,7 +5965,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(move |cc| {
             #[cfg(windows)]
             if background {
-                background_window(cc)?;
+                passive_window::check(cc, true)?;
+                cc.egui_ctx.add_plugin(passive_window::PassiveOutput);
             }
             let mut app = Workbench::standalone(cc, Some(path.clone()))?;
             if suites.includes("group-display") {
@@ -5803,6 +5986,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 suite_start: Instant::now(),
                 clipboard_checkpoint: None,
                 last_input_time: None,
+                step_screenshots: Vec::new(),
                 old_save: None,
                 selection_edit: None,
                 blocked: None,

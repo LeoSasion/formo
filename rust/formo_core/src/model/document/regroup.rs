@@ -132,47 +132,447 @@ pub(super) fn measure_branch(
 
 pub(super) struct RegroupPick {
     guides: Box<[usize]>,
+    dimensions: Box<[usize]>,
+    labels: Box<[usize]>,
+    kind: PickKind,
+}
+
+enum PickKind {
     // Rename + MakeComponent promotes a root in place. There is no created ID.
-    promoted: Option<String>,
+    Regroup { promoted: Option<String> },
+    // Both definition commands preserve the original placement IDs.
+    MakeUnique(super::CopiedSelection),
+    Replace(super::CopiedSelection),
+}
+
+impl RegroupPick {
+    fn rows(
+        &self,
+        geometry: &super::CopiedSelection,
+    ) -> (super::CopiedSelection, Vec<usize>, Vec<usize>, Vec<usize>) {
+        (
+            geometry.clone(),
+            self.guides.to_vec(),
+            self.dimensions.to_vec(),
+            self.labels.to_vec(),
+        )
+    }
 }
 
 impl Document {
-    /// Top-level workbench gesture. Guides stay outside the new wrapper.
+    /// Top-level workbench gesture. Guides stay outside the affected wrapper.
     /// Their storage indices are meaningful only in this transaction's history.
     pub fn execute_regroup_gesture(
         &mut self,
         request: formo_api::Request,
         guides: Vec<usize>,
     ) -> formo_api::Reply {
-        let promoted = match self.check_regroup_pick(&request, &guides) {
+        self.execute_regroup_gesture_with_annotations(request, guides, Vec::new(), Vec::new())
+    }
+
+    /// Preserve companion rows when grouping, making a component or dissolving
+    /// one wrapper. Only undo restores the original selection with these rows.
+    pub fn execute_regroup_gesture_with_annotations(
+        &mut self,
+        request: formo_api::Request,
+        guides: Vec<usize>,
+        dimensions: Vec<usize>,
+        labels: Vec<usize>,
+    ) -> formo_api::Reply {
+        let promoted = match self.check_regroup_pick(&request, &guides, &dimensions, &labels) {
             Ok(id) => id,
             Err(error) => return self.ctx.reply().failed(error),
         };
         let reply = self.execute_gesture(request);
+        self.bind_pick(
+            reply,
+            PickKind::Regroup { promoted },
+            guides,
+            dimensions,
+            labels,
+        )
+    }
+
+    fn bind_pick(
+        &mut self,
+        reply: formo_api::Reply,
+        kind: PickKind,
+        guides: Vec<usize>,
+        dimensions: Vec<usize>,
+        labels: Vec<usize>,
+    ) -> formo_api::Reply {
         if let [event] = reply.events.as_slice() {
             if self.live_history_entry(event).is_some() {
-                self.undo.back_mut().expect("committed regroup").regroup_pick =
-                    Some(Box::new(RegroupPick {
-                        guides: guides.into_boxed_slice(),
-                        promoted,
-                    }));
+                let entry = self.undo.back_mut().expect("committed workbench gesture");
+                entry.regroup_pick = Some(Box::new(RegroupPick {
+                    guides: guides.into_boxed_slice(),
+                    dimensions: dimensions.into_boxed_slice(),
+                    labels: labels.into_boxed_slice(),
+                    kind,
+                }));
             }
         }
         reply
+    }
+
+    /// Detach the selected top-level components without moving their
+    /// companion rows. Only this native gesture retains the mixed pick.
+    pub fn execute_make_unique_gesture(
+        &mut self,
+        request: formo_api::Request,
+        geometry: super::CopiedSelection,
+        guides: Vec<usize>,
+        dimensions: Vec<usize>,
+        labels: Vec<usize>,
+    ) -> formo_api::Reply {
+        if guides.is_empty() && dimensions.is_empty() && labels.is_empty() {
+            return self.ctx.reply().failed(Failure::new(
+                "selection",
+                "Select a guide, dimension or leader with the components.",
+            ));
+        }
+        if let Err(error) = self
+            .check_unique_pick(&request, &geometry)
+            .and_then(|_| self.check_retained_guides(&guides))
+            .and_then(|_| self.check_retained_annotations(&dimensions, &labels))
+        {
+            return self.ctx.reply().failed(error);
+        }
+        let reply = self.execute_gesture(request);
+        self.bind_pick(
+            reply,
+            PickKind::MakeUnique(geometry),
+            guides,
+            dimensions,
+            labels,
+        )
+    }
+
+    /// Replace only the selected component definitions. Keep companion
+    /// occurrences, individual rows and annotations out of the model edit.
+    #[allow(clippy::too_many_arguments)]
+    pub fn replace_components_with_selection(
+        &mut self,
+        base: &str,
+        ids: &[String],
+        source: &str,
+        geometry: super::CopiedSelection,
+        guides: Vec<usize>,
+        dimensions: Vec<usize>,
+        labels: Vec<usize>,
+    ) -> formo_api::Reply {
+        if self.ctx.editing_group || ids.is_empty() || ids.len() > formo_api::MAX_STEPS {
+            return self.ctx.reply().failed(Failure::new(
+                "scope",
+                "Select top-level components outside group editing.",
+            ));
+        }
+        if base != self.ctx.revision() {
+            return self.ctx.reply().failed(Failure::new(
+                "conflict",
+                "Select the current components again.",
+            ));
+        }
+        let targets: HashSet<_> = ids.iter().collect();
+        if targets.len() != ids.len()
+            || geometry.whole.len() == ids.len()
+                && geometry.parts.is_empty()
+                && guides.is_empty()
+                && dimensions.is_empty()
+                && labels.is_empty()
+        {
+            return self.ctx.reply().failed(Failure::new(
+                "selection",
+                "Select each component once, along with its companion rows.",
+            ));
+        }
+        if let Err(error) = self
+            .check_component_pick(targets, &geometry)
+            .and_then(|_| self.check_retained_guides(&guides))
+            .and_then(|_| self.check_retained_annotations(&dimensions, &labels))
+            .and_then(|_| self.check_replacement_source(source))
+        {
+            return self.ctx.reply().failed(error);
+        }
+        let reply = self.replace_components(base, ids, source);
+        self.bind_pick(
+            reply,
+            PickKind::Replace(geometry),
+            guides,
+            dimensions,
+            labels,
+        )
+    }
+
+    // A picture component has no selectable mesh rows. Guard live,
+    // nested-only and unplaced sources before running the existing planner.
+    fn check_replacement_source(&self, source: &str) -> Result<()> {
+        let mesh = if let Some(&index) = self.index.get(source) {
+            let owner = self.objects[index]
+                .source_id()
+                .ok_or_else(hierarchy::missing)?;
+            self.local_mesh(owner)?
+        } else if let Some(stored) = self.nested.get(source) {
+            &stored.mesh
+        } else {
+            self.kept
+                .iter()
+                .find(|c| c.object.id == source)
+                .and_then(|row| row.mesh.as_ref())
+                .ok_or_else(hierarchy::missing)?
+        };
+        if mesh.pictures().is_some() {
+            return fail("reference_image", "Choose a component without pictures.");
+        }
+        Ok(())
+    }
+
+    fn check_unique_pick(
+        &self,
+        request: &formo_api::Request,
+        geometry: &super::CopiedSelection,
+    ) -> Result<()> {
+        use formo_api::{Action, EditTargets, ObjectEdit, Step, Target};
+        let invalid = || {
+            Failure::new(
+                "selection",
+                "Select the current top-level components and visible rows again.",
+            )
+        };
+        if request.action != Action::Apply || self.ctx.editing_group {
+            return fail("scope", "Make top-level components unique.");
+        }
+        if request.base.as_deref() != Some(self.ctx.revision().as_str()) {
+            return fail("conflict", "Select the current components again.");
+        }
+        if request.steps.len() > formo_api::MAX_STEPS {
+            return fail("limit", "Select fewer objects together.");
+        }
+
+        // The native name allocator may rename only a subset of the
+        // detached occurrences. Never accept aliases or edits to siblings.
+        let (steps, rename) = match request.steps.as_slice() {
+            [
+                steps @ ..,
+                Step::EditObjects {
+                    targets: EditTargets::Items(items),
+                    edit: ObjectEdit::Rename { names },
+                },
+            ] if !items.is_empty() && items.len() == names.len() => (steps, items.as_slice()),
+            steps => (steps, &[][..]),
+        };
+        let mut targets = HashSet::new();
+        for step in steps {
+            let Step::MakeUnique {
+                target: Target::Id { id },
+            } = step
+            else {
+                return Err(invalid());
+            };
+            if !targets.insert(id) {
+                return Err(invalid());
+            }
+        }
+        if targets.is_empty() || rename.len() > targets.len() {
+            return Err(invalid());
+        }
+        let mut renamed = HashSet::new();
+        for target in rename {
+            let Target::Id { id } = target else {
+                return Err(invalid());
+            };
+            if !targets.contains(id) || !renamed.insert(id) {
+                return Err(invalid());
+            }
+        }
+        self.check_component_pick(targets, geometry)
+    }
+
+    // Every selected component must be a complete target. Companions
+    // remain read-only, including loose geometry sharing a visible point.
+    fn check_component_pick(
+        &self,
+        mut targets: HashSet<&String>,
+        geometry: &super::CopiedSelection,
+    ) -> Result<()> {
+        use formo_api::ElementKind;
+        let invalid = || {
+            Failure::new(
+                "selection",
+                "Select the current top-level components and visible rows again.",
+            )
+        };
+        if geometry.whole.len() + geometry.parts.len() > formo_api::MAX_OBJECT_EDITS {
+            return fail("limit", "Select fewer objects together.");
+        }
+        let mut whole = HashSet::new();
+        for id in &geometry.whole {
+            let row = &self.objects[*self.index.get(id).ok_or_else(invalid)?];
+            let o = &row.object;
+            if !whole.insert(id)
+                || !o.editable
+                || o.hidden
+                || o.locked
+                || self
+                    .ctx
+                    .blocked_layers
+                    .contains(o.layer.as_deref().unwrap_or(formo_api::DEFAULT_LAYER))
+            {
+                return Err(invalid());
+            }
+            if let Some(owner) = row.source_id() {
+                if !targets.remove(id)
+                    || row.container.is_some()
+                    || self.local_mesh(owner)?.pictures().is_some()
+                {
+                    return Err(invalid());
+                }
+            } else if let Some(mesh) = row.mesh.as_ref() {
+                if !self.loose(o, mesh)
+                    || mesh.has_hidden_elements()
+                    || mesh.attributes().is_some_and(|a| {
+                        a.edges.iter().any(|e| e.protected) || a.faces.iter().any(|f| f.protected)
+                    })
+                {
+                    return Err(invalid());
+                }
+            } else if row.children().is_empty() {
+                return Err(invalid());
+            }
+        }
+        if !targets.is_empty() {
+            return Err(invalid());
+        }
+
+        // These rows do not enter the modeling steps. Resolve them on the
+        // live loose mesh and bound the retained rows like a topology batch.
+        let mut left = 131_072usize;
+        let mut seen = HashSet::new();
+        for (id, elements) in &geometry.parts {
+            let row = &self.objects[*self.index.get(id).ok_or_else(invalid)?];
+            let mesh = row
+                .mesh
+                .as_ref()
+                .filter(|m| self.loose(&row.object, m))
+                .ok_or_else(invalid)?;
+            if whole.contains(id) || elements.is_empty() || elements.len() > left {
+                return Err(invalid());
+            }
+            left -= elements.len();
+            let wire = mesh.wire();
+            let attrs = mesh.attributes();
+            let protected_edge = |index: usize| {
+                attrs.is_some_and(|a| {
+                    a.edges
+                        .binary_search_by_key(&index, |r| r.edge)
+                        .is_ok_and(|i| a.edges[i].protected)
+                })
+            };
+            // Endpoint picks use first-use ordinals, not wire point slots.
+            // Resolve the order and eligible incident edges once per owner.
+            // A face alone or a hidden/soft seam cannot supply a vertex hit.
+            let mut order = Vec::new();
+            let mut endpoints = Vec::new();
+            if elements.iter().any(|e| e.kind == ElementKind::Vertex) {
+                order = crate::model::profile::first_use(&wire).ok_or_else(invalid)?;
+                endpoints.resize(wire.points.len(), false);
+                for (i, &[a, b]) in wire.edges.iter().enumerate() {
+                    if u16::try_from(i).is_ok() // viewport source_edge
+                        && wire.flags(i) & 3 == 0
+                        && !protected_edge(i)
+                        && wire.points[a] != wire.points[b]
+                    {
+                        endpoints[a] = true;
+                        endpoints[b] = true;
+                    }
+                }
+            }
+            seen.clear();
+            for &e in elements {
+                let valid = match e.kind {
+                    ElementKind::Vertex => order.get(e.index).is_some_and(|&v| endpoints[v]),
+                    ElementKind::Edge => {
+                        e.index < wire.edges.len()
+                            && wire.flags(e.index) & 2 == 0
+                            && !protected_edge(e.index)
+                    }
+                    ElementKind::Face => {
+                        e.index < wire.faces.len()
+                            && !attrs.is_some_and(|a| {
+                                a.faces
+                                    .binary_search_by_key(&e.index, |r| r.face)
+                                    .is_ok_and(|i| a.faces[i].hidden || a.faces[i].protected)
+                            })
+                    }
+                };
+                if !valid || !seen.insert(e) {
+                    return Err(invalid());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Definition handoff changes ownership, never the selected occurrence
+    /// IDs or the geometry of independent companions, on either history side.
+    pub fn make_unique_rows_with_annotations(
+        &self,
+        event: &formo_api::Event,
+        path: &[String],
+    ) -> Option<(super::CopiedSelection, Vec<usize>, Vec<usize>, Vec<usize>)> {
+        if !path.is_empty() {
+            return None;
+        }
+        let pick = self.live_history_entry(event)?.regroup_pick.as_ref()?;
+        let PickKind::MakeUnique(geometry) = &pick.kind else {
+            return None;
+        };
+        Some(pick.rows(geometry))
+    }
+
+    /// Replacement changes definitions, not the occurrence IDs or the
+    /// observed indices of independent companions. Keep the original order.
+    pub fn replacement_rows_with_annotations(
+        &self,
+        event: &formo_api::Event,
+        path: &[String],
+    ) -> Option<(super::CopiedSelection, Vec<usize>, Vec<usize>, Vec<usize>)> {
+        if !path.is_empty() {
+            return None;
+        }
+        let pick = self.live_history_entry(event)?.regroup_pick.as_ref()?;
+        let PickKind::Replace(geometry) = &pick.kind else {
+            return None;
+        };
+        Some(pick.rows(geometry))
     }
 
     fn check_regroup_pick(
         &self,
         request: &formo_api::Request,
         guides: &[usize],
+        dimensions: &[usize],
+        labels: &[usize],
     ) -> Result<Option<String>> {
         use formo_api::{Action, Step, Target, TopologyEdit::EraseElements};
         if request.action != Action::Apply || self.ctx.editing_group {
-            return fail("scope", "Group a top-level workbench selection.");
+            return fail("scope", "Use a top-level workbench selection.");
         }
         // The normal dispatch gate additionally checks the exact aliases,
         // handles and detached rows before any component or group write.
         let promoted = match request.steps.as_slice() {
+            [Step::Ungroup { id }]
+                if !guides.is_empty() || !dimensions.is_empty() || !labels.is_empty() => {
+                if request.base.as_deref() != Some(self.ctx.revision().as_str()) {
+                    return fail("conflict", "Select the current group and companion rows again.");
+                }
+                if !self.is_container(id) {
+                    return fail("placement", "Select a top-level group to dissolve.");
+                }
+                // The native plan owns the original wrapper and the lift/weld
+                // mapping. Never treat the wrapper as an in-place promotion.
+                None
+            }
             [Step::GroupObjects { .. } | Step::ComponentElements { .. }] => None,
             [Step::GroupElements { .. }, rest @ ..]
                 if rest.iter().all(|s| matches!(s, Step::EditTopology {
@@ -186,10 +586,11 @@ impl Document {
             }
             _ => return fail(
                 "invalid_request",
-                "Group or make a component from the current selection.",
+                "Group, make a component or dissolve one selected group.",
             ),
         };
         self.check_retained_guides(guides)?;
+        self.check_retained_annotations(dimensions, labels)?;
         Ok(promoted)
     }
 
@@ -220,29 +621,50 @@ impl Document {
         guides.is_empty().then_some(geometry)
     }
 
-    /// Selection for the live native regroup event, in its immediate parent.
-    /// An unprovable weld clears selection instead of selecting the survivor.
+    /// Never restore only part of a selection containing annotations.
     pub fn regroup_rows(
         &self,
         event: &formo_api::Event,
         path: &[String],
     ) -> Option<(super::CopiedSelection, Vec<usize>)> {
+        let (geometry, guides, dimensions, labels) =
+            self.regroup_rows_with_annotations(event, path)?;
+        (dimensions.is_empty() && labels.is_empty()).then_some((geometry, guides))
+    }
+
+    /// Selection for the live native regroup event, in its immediate parent.
+    /// An unprovable weld clears selection instead of selecting the survivor.
+    pub fn regroup_rows_with_annotations(
+        &self,
+        event: &formo_api::Event,
+        path: &[String],
+    ) -> Option<(super::CopiedSelection, Vec<usize>, Vec<usize>, Vec<usize>)> {
         let entry = self.live_history_entry(event)?;
         let undo = event.action == formo_api::Action::Undo;
         let receipt = &entry.receipt;
         let patch = &entry.patch;
-        let mut selection = super::CopiedSelection::default();
-        let mut guides = Vec::new();
+        let mut rows = (
+            super::CopiedSelection::default(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let (selection, guides, dimensions, labels) = &mut rows;
         if let Some(pick) = &entry.regroup_pick {
+            let PickKind::Regroup { promoted } = &pick.kind else {
+                return None;
+            };
             if !path.is_empty() {
                 return None;
             }
             if undo {
                 guides.extend_from_slice(&pick.guides);
+                dimensions.extend_from_slice(&pick.dimensions);
+                labels.extend_from_slice(&pick.labels);
             }
-            if let Some(id) = &pick.promoted {
+            if let Some(id) = promoted {
                 selection.whole.push(id.clone());
-                return Some((selection, guides));
+                return Some(rows);
             }
         }
         if let Some(plan) = &patch.regroup {
@@ -251,7 +673,7 @@ impl Document {
             }
             if plan.grouping != undo {
                 selection.whole.push(plan.root.id.clone());
-                return Some((selection, guides));
+                return Some(rows);
             }
             let joined = patch.joined.as_ref();
             if patch.regroup_parts.is_none()
@@ -275,13 +697,13 @@ impl Document {
             if !undo {
                 let [wrapper] = receipt.forward.created.as_slice() else { return None; };
                 selection.whole.push(wrapper.clone());
-                return Some((selection, guides));
+                return Some(rows);
             }
         }
         if let Some(parts) = &patch.regroup_parts {
             selection.parts.clone_from(parts);
         }
-        Some((selection, guides))
+        Some(rows)
     }
 }
 

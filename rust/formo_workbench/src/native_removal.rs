@@ -21,7 +21,7 @@ pub(super) struct Confirmation {
     instances: Vec<(String, String)>,
     guides: Vec<(usize, String)>,
     // Part of the original pick, never part of a cut's deletion list.
-    retained_guides: Vec<usize>,
+    retained: Option<crate::native::ReviewedRows>,
     labels: Vec<(usize, String)>,
     dimensions: Vec<(usize, String)>,
     path: Vec<String>,
@@ -70,7 +70,7 @@ impl Confirmation {
             revision: revision.into(),
             ids: ids.to_vec(),
             guides: Vec::new(),
-            retained_guides: Vec::new(),
+            retained: None,
             labels,
             dimensions,
             path: vec![],
@@ -84,8 +84,21 @@ impl Confirmation {
         })
     }
 
-    fn same_guides(&self, current: &crate::viewport::GuideSelection) -> bool {
-        current.keys().eq(self.guides.iter().map(|(i, _)| i).chain(&self.retained_guides))
+    fn same_rows(&self, app: &Workbench) -> bool {
+        let guides = app.selected_guides.keys();
+        let labels = &app.annotations.selected_labels;
+        let dimensions = &app.annotations.selected_dimensions;
+        if let Some(rows) = &self.retained {
+            self.cut.is_some()
+                && guides.eq(&rows.guides)
+                && labels == &rows.labels
+                && dimensions == &rows.dimensions
+                && app.can_cut_native()
+        } else {
+            guides.eq(self.guides.iter().map(|(i, _)| i))
+                && labels.iter().eq(self.labels.iter().map(|(i, _)| i))
+                && dimensions.iter().eq(self.dimensions.iter().map(|(i, _)| i))
+        }
     }
 
     fn same_parts(&self, current: Option<&Arc<PartSelection>>) -> bool {
@@ -657,9 +670,13 @@ impl Workbench {
         else {
             return;
         };
-        let dims = &self.annotations.selected_dimensions;
-        let indices = &self.annotations.selected_labels;
-        let removing_guides = if cut.is_some() { 0 } else { self.selected_guides.len() };
+        // Keep the deletion budget and the actual removal list independent
+        // from project rows retained solely for review and undo.
+        let (dims, indices, removing_guides): (&[usize], &[usize], _) = if cut.is_some() {
+            (&[], &[], 0)
+        } else {
+            (&self.annotations.selected_dimensions, &self.annotations.selected_labels, self.selected_guides.len())
+        };
         if self.selected.len() + removing_guides + indices.len() + dims.len()
             > formo_api::MAX_REMOVALS
         {
@@ -841,7 +858,12 @@ impl Workbench {
             }
         }
         if cut.is_some() {
-            confirmation.retained_guides.extend(self.selected_guides.keys().copied());
+            if self.geometry_with_project_rows() {
+                if !self.can_retain_project_rows() {
+                    return;
+                }
+                confirmation.retained = Some(self.selected_project_rows());
+            }
             confirmation.cut = cut;
         } else {
             for index in self.selected_guides.keys() {
@@ -944,17 +966,7 @@ impl Workbench {
             )
             || self.python_console.edit_ids != state.path
             || !state.same_parts(self.part_selection.as_ref())
-            || !self
-                .annotations
-                .selected_labels
-                .iter()
-                .eq(state.labels.iter().map(|(i, _)| i))
-            || !self
-                .annotations
-                .selected_dimensions
-                .iter()
-                .eq(state.dimensions.iter().map(|(i, _)| i))
-            || !state.same_guides(&self.selected_guides)
+            || !state.same_rows(self)
             || state.hover.is_some()
                 && (!self.same_hover_target(state) || !self.hover_scope_available())
         {
@@ -983,13 +995,13 @@ impl Workbench {
                 parts,
             }
         } else if state.parts.is_some()
-            || !state.retained_guides.is_empty()
+            || state.retained.is_some()
             || !state.path.is_empty()
             || !state.guides.is_empty()
             || !state.labels.is_empty()
             || !state.dimensions.is_empty()
         {
-            let reviewed = (!state.retained_guides.is_empty() || state
+            let reviewed = (state.retained.is_some() || state
                 .parts
                 .as_ref()
                 .is_some_and(|p| p.parts().any(|part| part.closed()))
@@ -1002,15 +1014,15 @@ impl Workbench {
             Job::ConfirmedErase {
                 reviewed,
                 path: state.path.clone(),
-                guides: if state.retained_guides.is_empty() {
-                    crate::native::ReviewedGuides::Remove(
-                        state.guides.iter().map(|(i, _)| *i).collect(),
-                    )
+                extras: if let Some(rows) = state.retained.take() {
+                    crate::native::ReviewedExtras::KeepForCut(rows)
                 } else {
-                    crate::native::ReviewedGuides::KeepForCut(state.retained_guides.clone())
+                    crate::native::ReviewedExtras::Remove(crate::native::ReviewedRows {
+                        guides: state.guides.iter().map(|(i, _)| *i).collect(),
+                        labels: state.labels.iter().map(|(i, _)| *i).collect(),
+                        dimensions: state.dimensions.iter().map(|(i, _)| *i).collect(),
+                    })
                 },
-                labels: state.labels.iter().map(|(i, _)| *i).collect(),
-                dimensions: state.dimensions.iter().map(|(i, _)| *i).collect(),
                 whole,
                 session: state.session.clone(),
                 base: state.revision.clone(),
@@ -1041,17 +1053,7 @@ impl Workbench {
             || !self.is_native()
             || self.python_console.edit_ids != state.path
             || !state.same_parts(self.part_selection.as_ref())
-            || !self
-                .annotations
-                .selected_labels
-                .iter()
-                .eq(state.labels.iter().map(|(i, _)| i))
-            || !self
-                .annotations
-                .selected_dimensions
-                .iter()
-                .eq(state.dimensions.iter().map(|(i, _)| i))
-            || !state.same_guides(&self.selected_guides)
+            || !state.same_rows(self)
             || state.hover.is_some()
                 && (!self.same_hover_target(state) || !self.hover_scope_available())
             || !state.still_current(
@@ -1069,7 +1071,7 @@ impl Workbench {
             self.t("Replace members with parts?", "用零件替换原成员？")
         } else if state.remove_group {
             self.t("Remove the entire group?", "移除整个组？")
-        } else if !state.retained_guides.is_empty() {
+        } else if state.retained.is_some() {
             self.t("Cut geometry only?", "仅剪切几何体？")
         } else if state.cut.is_some() {
             self.t("Cut selected geometry?", "剪切所选几何？")
@@ -1142,8 +1144,18 @@ impl Workbench {
             }
             return;
         }
-        if !state.retained_guides.is_empty() {
-            let n = state.retained_guides.len();
+        if let Some(rows) = &state.retained
+            && (!rows.dimensions.is_empty() || !rows.labels.is_empty())
+        {
+            let (d, l) = (rows.dimensions.len(), rows.labels.len());
+            ui.strong(if self.chinese {
+                format!("保留 {d} 个尺寸、{l} 个引线文字，不复制也不删除。")
+            } else {
+                format!("Dimensions kept: {d}, labels kept: {l}. They will not be copied or deleted.")
+            });
+        }
+        if let Some(rows) = &state.retained && !rows.guides.is_empty() {
+            let n = rows.guides.len();
             ui.strong(if self.chinese {
                 format!("{n} 个辅助对象将留在原位，不会被复制或删除。")
             } else if n == 1 {
@@ -1209,13 +1221,13 @@ impl Workbench {
                 faces,
                 self.t("faces", "个面")
             ));
-            if !state.remove_group && (state.retained_guides.is_empty() || points > 0 || edges > 0) {
+            if !state.remove_group && (state.retained.is_none() || points > 0 || edges > 0) {
                 ui.label(self.t("Removing points or edges can also remove incident edges and faces. A shared planar seam joins compatible faces.",
                 "删除点或边也可能移除相连的边和面。删除共面分界边会合并相容的面。"));
             }
         }
         let total = state.ids.len() + state.labels.len() + state.dimensions.len() + state.guides.len();
-        let summary = if state.retained_guides.is_empty() {
+        let summary = if state.retained.is_none() {
             format!("{total} {}", self.t("selected", "项已选内容"))
         } else if self.chinese {
             format!("涉及 {total} 个对象")

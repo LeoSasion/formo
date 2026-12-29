@@ -871,8 +871,52 @@ impl Workbench {
                         if command["op"] == "component_unique" {
                             self.name_unique_components(&mut request);
                         }
-                        let regroup = matches!(command["op"].as_str(), Some("make_group" | "component_make"));
-                        self.submit_native_edit(ctx, request, update, regroup);
+                        use crate::native::RetainedRows;
+                        let retained = match command["op"].as_str() {
+                            Some("component_unique") if self.geometry_with_project_rows() => {
+                                if !self.can_retain_project_rows() || !self.hidden_selection.is_empty() {
+                                    return;
+                                }
+                                let (whole, parts) = match &self.part_selection {
+                                    Some(p) if p.matches(&self.selected) => p.split_owners(),
+                                    Some(_) => return,
+                                    None => (self.selected.clone(), Default::default()),
+                                };
+                                Some(RetainedRows::Unique {
+                                    geometry: formo_core::model::CopiedSelection { whole, parts },
+                                    rows: self.selected_project_rows(),
+                                })
+                            }
+                            Some("make_group" | "component_make" | "explode") if self.geometry_with_project_rows() => {
+                                if !self.can_retain_project_rows() {
+                                    return;
+                                }
+                                Some(RetainedRows::Regroup(self.selected_project_rows()))
+                            }
+                            Some("rotate" | "rotate_guide") if self.has_selected_annotations()
+                                && command["copy"] == false =>
+                            {
+                                Some(RetainedRows::Rotation {
+                                    dimensions: self.annotations.selected_dimensions.clone(),
+                                    labels: self.annotations.selected_labels.clone(),
+                                })
+                            }
+                            // Paste and array revisions have their own frozen sources.
+                            // Only the first placement can restore the original annotation picks.
+                            Some("move" | "move_guide" | "rotate" | "rotate_guide") if self.has_selected_annotations()
+                                && command["copy"] == true
+                                && command.get("first_copy_revision").is_none()
+                                && matches!(&self.pending_gesture,
+                                    Some(Gesture::CopyCommitted(seed)) if !seed.pasted && seed.frozen.is_none()) =>
+                            {
+                                Some(RetainedRows::Copy {
+                                    dimensions: self.annotations.selected_dimensions.clone(),
+                                    labels: self.annotations.selected_labels.clone(),
+                                })
+                            }
+                            _ => None,
+                        };
+                        self.submit_native_edit(ctx, request, update, retained);
                     }
                     Err(error) => {
                         self.error = Some(error);
@@ -895,7 +939,7 @@ impl Workbench {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn submit_native(&mut self, ctx: &Context, request: formo_api::Request, update: Update) {
-        self.submit_native_edit(ctx, request, update, false);
+        self.submit_native_edit(ctx, request, update, None);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -904,7 +948,7 @@ impl Workbench {
         ctx: &Context,
         mut request: formo_api::Request,
         update: Update,
-        regroup: bool,
+        retained: Option<crate::native::RetainedRows>,
     ) {
         if self.busy || !self.is_native() {
             return;
@@ -913,14 +957,8 @@ impl Workbench {
             if request.base.is_none() {
                 request.base = Some(revision.to_owned());
             }
-            let job = if regroup && self.edit_path.is_empty() && self.geometry_and_guides() {
-                // Guides stay in the document root. They belong to the
-                // pre-gesture selection, never to the new group definition.
-                crate::native::Job::RegroupWithGuides {
-                    session,
-                    request,
-                    guides: self.selected_guides.keys().copied().collect(),
-                }
+            let job = if let Some(rows) = retained {
+                crate::native::Job::EditWithRetainedRows { session, request, rows }
             } else if self.edit_path.is_empty() {
                 crate::native::Job::Command { session, request }
             } else {
@@ -1302,11 +1340,16 @@ impl Workbench {
                                 && self.modeling.revision()!=snapshot.revision.as_deref()
                                 && self.session.as_ref()==Some(&snapshot.session);
                             let input_tool=self.tool;
-                            if changed && repeat == Some(Action::MakeGroup) && self.geometry_and_guides() {
-                                self.command_notice = Some((
-                                    ctx.input(|i| i.time) + 3.0,
-                                    self.t("Geometry grouped. Guides stayed in place.", "几何体已建组，辅助对象留在原位。").into(),
-                                ));
+                            if changed && repeat == Some(Action::MakeGroup) && self.geometry_with_project_rows() {
+                                let notice = if self.has_selected_annotations() {
+                                    self.t(
+                                        "Geometry grouped. Annotations and guides stayed in place.",
+                                        "几何体已建组，标注和辅助对象留在原位。",
+                                    )
+                                } else {
+                                    self.t("Geometry grouped. Guides stayed in place.", "几何体已建组，辅助对象留在原位。")
+                                };
+                                self.command_notice = Some((ctx.input(|i| i.time) + 3.0, notice.into()));
                                 ctx.request_repaint_after(std::time::Duration::from_secs(3));
                             }
                             #[cfg(not(target_arch = "wasm32"))]
@@ -2397,7 +2440,7 @@ impl Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         if !matches!(
             tool,
-            Tool::Move | Tool::Select | Tool::Orbit | Tool::Pan | Tool::Zoom | Tool::ZoomWindow
+            Tool::Move | Tool::Rotate | Tool::Select | Tool::Orbit | Tool::Pan | Tool::Zoom | Tool::ZoomWindow
         ) {
             self.annotations.selected_labels.clear();
             self.annotations.selected_dimensions.clear();
