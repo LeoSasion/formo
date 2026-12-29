@@ -23478,7 +23478,7 @@ fn native_model_insert_preserves_clipboard_and_uses_source_origin() {
     for cancel in [true,false] {
         assert!(t.app.enabled(Action::InsertModel,&t.ctx));
         t.app.run(&t.ctx,Action::InsertModel);
-        t.modal_button(&name);
+        t.modal_button(t.app.t("Untitled.fm", "未命名.fm"));
         t.library_frame(vec![]);
         assert!(t.app.model_insert_active(),"{:?}",t.app.error);
         t.hover([0.5,0.,0.]);
@@ -47382,7 +47382,6 @@ fn check_single_root_insertion(mut t: InputTest, edit_after_reopen: fn(&mut Inpu
     let source = t.app.session.clone().unwrap();
     let revision = t.app.modeling.revision().unwrap().to_owned();
     let saved = t.app.native.as_ref().unwrap().save(&source, &revision, None).unwrap();
-    let name = t.app.document_name.clone();
     t.clipboard_key(Key::C);
     let clip = t.app.current_clip().unwrap().frozen.clone().unwrap();
     t.app.create_project(&t.ctx, DocumentAction::New);
@@ -47391,7 +47390,7 @@ fn check_single_root_insertion(mut t: InputTest, edit_after_reopen: fn(&mut Inpu
     let before = t.saved_scene();
     for cancel in [true, false] {
         t.app.run(&t.ctx, Action::InsertModel);
-        t.modal_button(&name);
+        t.modal_button(t.app.t("Untitled.fm", "未命名.fm"));
         t.library_frame(vec![]);
         assert!(t.app.model_insert_active(), "{:?}", t.app.error);
         t.hover([0.5, 0., 0.]);
@@ -47466,7 +47465,6 @@ fn lettering_transfer_never_wraps_signs_or_imports_terrain_with_survey() {
             editable_sign_fixture()
         };
         t.app.chinese = false;
-        let name = t.app.document_name.clone();
         t.clipboard_key(Key::C);
         assert!(t.app.current_clip().is_some());
         t.app.create_project(&t.ctx, DocumentAction::New);
@@ -47477,13 +47475,13 @@ fn lettering_transfer_never_wraps_signs_or_imports_terrain_with_survey() {
         // Model insertion would wrap the board and lettering in a parent.
         // A survey must remain in its source document, even for a single terrain.
         t.app.run(&t.ctx, Action::InsertModel);
-        t.modal_button(&name);
+        t.modal_button("Untitled.fm");
         assert!(!t.app.model_insert_active());
         let error = t.app.error.take().unwrap();
         assert!(error.contains(if terrain { "linked data" } else { "Copy the sign" }), "{error}");
         t.app.chinese = true;
         t.app.run(&t.ctx, Action::InsertModel);
-        t.modal_button(&name);
+        t.modal_button("未命名.fm");
         assert!(!t.app.model_insert_active());
         let error = t.app.error.take().unwrap();
         assert!(error.contains(if terrain { "关联数据" } else { "单独复制立体字组" }), "{error}");
@@ -47665,7 +47663,6 @@ fn terrain_transfer_refuses_group_editing_and_wrapping_a_multi_object_model() {
     t.key(Key::Space);
     let model = t.saved_scene();
     assert_eq!(model["groups"].as_array().unwrap().len(), 2);
-    let name = t.app.document_name.clone();
     t.app.create_project(&t.ctx, DocumentAction::New);
     t.step(vec![]);
     t.view(crate::viewport::CubeFace::Top);
@@ -47674,7 +47671,7 @@ fn terrain_transfer_refuses_group_editing_and_wrapping_a_multi_object_model() {
     for chinese in [false, true] {
         t.app.chinese = chinese;
         t.app.run(&t.ctx, Action::InsertModel);
-        t.modal_button(&name);
+        t.modal_button(t.app.t("Untitled.fm", "未命名.fm"));
         assert!(!t.app.model_insert_active());
         let error = t.app.error.take().unwrap();
         assert!(error.to_lowercase().contains(t.app.t("terrain", "地形")), "{error}");

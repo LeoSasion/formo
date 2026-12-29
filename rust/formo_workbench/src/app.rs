@@ -773,6 +773,18 @@ impl Workbench {
         if self.chinese { chinese } else { english }
     }
 
+    // Translate only a new project's placeholder. A file on disk can have
+    // exactly the same name and must keep it across language changes.
+    fn untitled_label(&self, name: &str, path: Option<&std::path::Path>) -> Option<&'static str> {
+        (path.is_none() && matches!(name, "未命名.fm" | "Untitled.fm"))
+            .then(|| self.t("Untitled.fm", "未命名.fm"))
+    }
+
+    fn document_label(&self) -> &str {
+        self.untitled_label(&self.document_name, self.document_path.as_deref())
+            .unwrap_or(&self.document_name)
+    }
+
     fn begin(&mut self) {
         self.command_notice = None;
         // A newer operation owns the busy state and any follow-up action.
@@ -3602,9 +3614,10 @@ impl Workbench {
     }
 
     fn header(&mut self, ctx: &Context) {
+        const MARGIN: i8 = 12;
         egui::TopBottomPanel::top("caption")
             .exact_height(chrome::CAPTION_HEIGHT)
-            .frame(chrome::strip(ctx).inner_margin(egui::Margin::symmetric(12, 0)))
+            .frame(chrome::strip(ctx).inner_margin(egui::Margin::symmetric(MARGIN, 0)))
             .show(ctx, |ui| {
                 let bar = ui.max_rect();
                 let width = chrome::layout_width(ctx);
@@ -3613,16 +3626,11 @@ impl Workbench {
                 let labels = chrome::sidebar_labels(width, self.imports.navigation.sidebar_labels);
                 let overflow = compact;
                 let trailing_edge = bar.right() - chrome::WINDOW_CONTROLS_SPACE;
+                // Keep room for Search through Language without eliding a short
+                // English filename when all three workspace labels are visible.
+                let actions_width = if overflow { 126.0 } else { 344.0 };
                 let right = Rect::from_min_max(
-                    egui::pos2(
-                        trailing_edge
-                            - if overflow {
-                                126.0
-                            } else {
-                                370.0
-                            },
-                        bar.top(),
-                    ),
+                    egui::pos2(trailing_edge - actions_width, bar.top()),
                     egui::pos2(trailing_edge, bar.bottom()),
                 );
                 let left = Rect::from_min_max(bar.min, egui::pos2(right.left(), bar.bottom()));
@@ -3635,12 +3643,10 @@ impl Workbench {
                 );
                 leading.set_clip_rect(left);
                 leading.spacing_mut().item_spacing.x = if narrow { 9.0 } else { 6.0 };
-                if !narrow {
-                    leading.add_space(if compact { 4.0 } else { 12.0 });
-                }
+                let brand_size = if compact { 32.0 } else { 38.0 };
                 let menu_label = self.t("Main Menu", "主菜单");
                 let brand_menu = if narrow {
-                    let button = self.icons.image("foldline", 32.0).map_or_else(
+                    let button = self.icons.image("foldline", brand_size).map_or_else(
                         || egui::Button::new("☰"),
                         egui::Button::image,
                     );
@@ -3650,7 +3656,15 @@ impl Workbench {
                     });
                     response.on_hover_text(menu_label)
                 } else {
-                    if let Some(icon) = self.icons.image("foldline", if compact { 32.0 } else { 38.0 }) {
+                    // Align the mark with the tool rail when the full header fits.
+                    let inset = if compact {
+                        4.0
+                    } else {
+                        let rail = chrome::RailLayout::new(width, labels);
+                        (rail.width() - brand_size) * 0.5 - f32::from(MARGIN)
+                    };
+                    leading.add_space(inset);
+                    if let Some(icon) = self.icons.image("foldline", brand_size) {
                         leading.add(icon);
                     }
                     leading.label(RichText::new("FORMO · 方墨").font(FontId::new(
@@ -3669,15 +3683,14 @@ impl Workbench {
                         egui::pos2(brand_menu.rect.right(), bar.bottom()),
                     ))
                     .show(|ui| self.main_menu(ui));
-                leading.add_space(0.0);
-                vertical_rule(&mut leading, 34.0);
+                vertical_rule(&mut leading, 28.0);
                 leading.add_space(3.0);
                 let status_font = FontId::proportional(if compact { 16.0 } else { 18.0 });
                 let saved = self.t("✓ Saved", "✓ 已保存");
                 let unsaved = self.t("Unsaved", "未保存");
                 let status_text = labels && !compact;
                 let status_width = if !status_text && self.session.is_some() {
-                    20.0 + leading.spacing().item_spacing.x
+                    28.0 + leading.spacing().item_spacing.x
                 } else if self.session.is_some() {
                     let text_width = [saved, unsaved]
                         .into_iter()
@@ -3731,10 +3744,11 @@ impl Workbench {
                 } else {
                     34.0 + 2.0 * gap + 8.0
                 };
+                let placeholder = self.untitled_label(&self.document_name, self.document_path.as_deref());
                 let title = if self.document_name.is_empty() {
                     self.t("Untitled", "未命名")
                 } else {
-                    &self.document_name
+                    placeholder.unwrap_or(&self.document_name)
                 };
                 let caption_size = if compact { 17.0 } else { 20.0 };
                 let title_padding = 16.0;
@@ -3795,8 +3809,7 @@ impl Workbench {
                     });
                 }
                 if status_width > 0.0 {
-                    let changed = self.dirty
-                        || self.document_name == "Untitled.fm" && self.document_path.is_none();
+                    let changed = self.dirty || placeholder.is_some();
                     let (status, color) = if changed {
                         (unsaved, chrome::colors(ui).marker)
                     } else {
@@ -3831,7 +3844,7 @@ impl Workbench {
                     };
                     response.on_hover_text(status);
                 }
-                vertical_rule(&mut leading, 34.0);
+                vertical_rule(&mut leading, 28.0);
                 if mode_menu {
                     let response = self.icon_button(
                         &mut leading,
@@ -3862,13 +3875,6 @@ impl Workbench {
                         let response = self.caption_action(
                             &mut leading, icon, label, enabled, show_mode_text, Some(selected),
                         );
-                        if selected && show_mode_text {
-                            leading.painter().hline(
-                                response.rect.left() + 3.0..=response.rect.right() - 3.0,
-                                bar.top() + 11.0,
-                                Stroke::new(2.0_f32, chrome::colors(ui).ink),
-                            );
-                        }
                         if response.clicked() {
                             self.switch_workspace(ctx, action);
                         }
@@ -3914,7 +3920,7 @@ impl Workbench {
                     if language.clicked() {
                         self.switch_language();
                     }
-                    vertical_rule(&mut trailing, 34.0);
+                    vertical_rule(&mut trailing, 28.0);
                     let export = self.caption_action(
                         &mut trailing,
                         "file_export",
@@ -4226,7 +4232,6 @@ impl Workbench {
             .resizable(false)
             .frame(chrome::strip(ctx).inner_margin(rail.margin))
             .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y = 3.0;
                 chrome::tool_rail(
                     ui,
                     "workbench-tools",
@@ -4312,14 +4317,30 @@ impl Workbench {
         text: bool,
         workspace: Option<bool>,
     ) -> egui::Response {
-        let compact = ui.ctx().content_rect().width() < chrome::COMPACT_WIDTH;
+        let compact = chrome::layout_width(ui.ctx()) < chrome::COMPACT_WIDTH;
         let response = if text {
             let caption = RichText::new(label).size(if compact { 16.0 } else { 17.0 });
             let button = egui::Button::opt_image_and_text(
-                self.icons.image(icon, 21.0),
+                self.icons.image(icon, 24.0),
                 Some(caption.into()),
             );
-            ui.add_enabled(enabled, button.frame_when_inactive(false))
+            if let Some(selected) = workspace {
+                let background = ui.painter().add(egui::Shape::Noop);
+                let response = ui.add_enabled(
+                    enabled,
+                    button
+                        .min_size(Vec2::new(0.0, Self::caption_mode_size(compact).y))
+                        .fill(egui::Color32::TRANSPARENT)
+                        .stroke(Stroke::NONE),
+                );
+                ui.painter().set(
+                    background,
+                    chrome::horizontal_control_background(&response, response.rect, selected),
+                );
+                response
+            } else {
+                ui.add_enabled(enabled, button.frame_when_inactive(false))
+            }
         } else {
             let size = if workspace.is_some() {
                 Self::caption_mode_size(compact)
@@ -4340,12 +4361,12 @@ impl Workbench {
                 let center = rect.center();
                 if icon == "globe" {
                     let stroke = Stroke::new(1.5_f32, ui.visuals().text_color());
-                    ui.painter().circle_stroke(center, 8.5, stroke);
+                    ui.painter().circle_stroke(center, 9.5, stroke);
                     ui.painter()
-                        .add(egui::Shape::ellipse_stroke(center, Vec2::new(3.7, 8.5), stroke));
-                    ui.painter().hline(center.x - 8.5..=center.x + 8.5, center.y, stroke);
-                } else if let Some(image) = self.icons.image(icon, 22.0) {
-                    image.paint_at(ui, Rect::from_center_size(center, Vec2::splat(22.0)));
+                        .add(egui::Shape::ellipse_stroke(center, Vec2::new(4.0, 9.5), stroke));
+                    ui.painter().hline(center.x - 9.5..=center.x + 9.5, center.y, stroke);
+                } else if let Some(image) = self.icons.image(icon, 26.0) {
+                    image.paint_at(ui, Rect::from_center_size(center, Vec2::splat(26.0)));
                 }
                 response
             })
@@ -4410,9 +4431,13 @@ impl Workbench {
     fn common_commands(&mut self, ui: &mut Ui, ctx: &Context) -> f32 {
         ui.spacing_mut().item_spacing.x = 0.0;
         let width = chrome::layout_width(ctx);
-        let cell: f32 = if chrome::narrow_workspace(width) { 65.0 }
-            else if width < chrome::COMPACT_WIDTH { 66.0 } else { 76.0 };
-        let cell = cell.min(((ui.available_width() - 52.0) / 8.0).max(44.0));
+        let narrow = chrome::narrow_workspace(width);
+        let cell: f32 = if narrow { 65.0 }
+            else if width < chrome::COMPACT_WIDTH { 66.0 } else { 68.0 };
+        // Eight common commands, two dividers and the leading inset.
+        let gap = if narrow { 8.0 } else { 18.0 };
+        let fixed = 4.0 + 2.0 * (2.0 * gap + 1.0);
+        let cell = cell.min(((ui.available_width() - fixed) / 8.0).max(44.0));
         ui.add_space(4.0);
         for (icon, action) in [
             ("new_file", Action::New),
@@ -4422,14 +4447,14 @@ impl Workbench {
             ("redo", Action::Redo),
         ] {
             if action == Action::Undo {
-                command_divider(ui);
+                command_divider(ui, gap);
             }
             if self.command_button(ui, icon, action.label(self), self.enabled(action, ctx),
                 cell, &self.shortcuts.label(action, ctx)) {
                 self.run(ctx, action);
             }
         }
-        command_divider(ui);
+        command_divider(ui, gap);
         cell
     }
 
@@ -4439,11 +4464,12 @@ impl Workbench {
             egui::Button::new("").frame_when_inactive(false)
                 .min_size(Vec2::new(width, 46.0)),
         );
-        let center = response.rect.center();
+        // On very small windows keep the chevron clear of the artwork.
+        let center = response.rect.center() - Vec2::X * (29.0 - width / 2.0).max(0.0);
         if let Some(image) = self.icons.image(icon, 36.0) {
             image.paint_at(ui, Rect::from_center_size(center, Vec2::splat(36.0)));
         }
-        let mark = response.rect.right_bottom() - Vec2::new(9.0, 10.0);
+        let mark = response.rect.right_center() - Vec2::X * 8.5;
         ui.painter().add(egui::Shape::convex_polygon(
             vec![mark + Vec2::new(-4.0, -2.0), mark + Vec2::new(4.0, -2.0), mark + Vec2::new(0.0, 3.0)],
             if enabled { chrome::colors(ui).ink } else { chrome::colors(ui).muted }, Stroke::NONE,
@@ -4503,13 +4529,18 @@ impl Workbench {
                     let message = RichText::new(error).color(chrome::colors(ui).error);
                     ui.add(egui::Label::new(message).selectable(true).wrap());
                 }
-                ui.heading(self.t("Open a project", "打开项目"));
-                ui.label(self.t(
-                    "Open a FORMO project or create a model.",
-                    "打开已有的 FORMO 工程，或新建模型。",
-                ));
-                ui.add_space(9.0);
-                let size = Vec2::new(112.0, 40.0);
+                ui.label(RichText::new(self.t("Open a project", "打开项目")).font(chrome::medium(24.0)));
+                ui.add_space(7.0);
+                ui.label(
+                    RichText::new(self.t(
+                        "Open a FORMO project or create a model.",
+                        "打开已有的 FORMO 工程，或新建模型。",
+                    ))
+                    .color(chrome::colors(ui).muted),
+                );
+                ui.add_space(21.0);
+                ui.spacing_mut().item_spacing.x = 16.0;
+                let size = Vec2::new(126.0, 42.0);
                 let width = 2.0 * size.x + ui.spacing().item_spacing.x;
                 ui.allocate_ui_with_layout(
                     Vec2::new(width.min(ui.available_width()), size.y),
@@ -4564,7 +4595,7 @@ impl Workbench {
         egui::TopBottomPanel::top("views")
             .exact_height(chrome::VIEW_STRIP_HEIGHT)
             .frame(chrome::strip(ui.ctx()).fill(chrome::colors(ui).panel).inner_margin(egui::Margin {
-                left: 6,
+                left: if self.views.is_empty() { 22 } else { 6 },
                 ..egui::Margin::ZERO
             }))
             .show_inside(ui, |ui| {
@@ -5319,7 +5350,7 @@ fn header_follows_sidebar_labels_and_keeps_workspace_icons_by_the_file() {
             })
         };
         let icon_rect = |name: &str| {
-            let image = app.icons.image(name, 22.0).unwrap();
+            let image = app.icons.image(name, 26.0).unwrap();
             let egui::ImageSource::Texture(texture) = image.source(&ctx) else {
                 panic!("missing caption texture for {name}");
             };
@@ -5334,6 +5365,16 @@ fn header_follows_sidebar_labels_and_keeps_workspace_icons_by_the_file() {
             assert_eq!(has_text(text), labels && width != 700.0, "{text} at {width}");
         }
         let model = icon_rect("model");
+        let palette = chrome::context_colors(&ctx);
+        assert!(output.shapes.iter().any(|s| {
+            let egui::Shape::Vec(parts) = &s.shape else { return false };
+            let [egui::Shape::Rect(fill), egui::Shape::Rect(mark), ..] = parts.as_slice() else {
+                return false;
+            };
+            fill.fill == palette.active && fill.rect.contains_rect(model)
+                && mark.fill == palette.marker
+                && mark.rect == Rect::from_min_size(fill.rect.min, Vec2::new(fill.rect.width(), 3.0))
+        }), "missing workspace fill or top marker at {width}, labels {labels}");
         assert!(model.right() < icon_rect("present").left());
         assert!(icon_rect("present").right() < icon_rect("sheet_pages").left());
         if width == 700.0 {
@@ -5358,7 +5399,7 @@ fn header_follows_sidebar_labels_and_keeps_workspace_icons_by_the_file() {
             let globe = output.shapes.iter().any(|s| matches!(s.shape, egui::Shape::Ellipse(_)));
             assert_eq!(globe, !labels);
             if !labels {
-                assert_eq!(model.size(), Vec2::splat(22.0));
+                assert_eq!(model.size(), Vec2::splat(26.0));
                 let backgrounds: Vec<_> = output.shapes.iter()
                     .map(|s| s.shape.visual_bounding_rect())
                     .filter(|r| r.contains(model.center()))
@@ -5366,6 +5407,101 @@ fn header_follows_sidebar_labels_and_keeps_workspace_icons_by_the_file() {
                 assert!(backgrounds.iter().any(|rect|
                     rect.size() == Vec2::new(54.0, 42.0) && rect.center() == model.center()
                 ), "icon {model:?}, backgrounds {backgrounds:?}");
+            }
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn header_localizes_a_new_project_without_renaming_a_saved_file() {
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+    app.session = Some("header-test".into());
+    app.imports.navigation.sidebar_labels = true;
+    for name in ["未命名.fm", "Untitled.fm"] {
+        app.document_name = name.into();
+        for saved in [false, true] {
+            app.document_path = saved.then(|| PathBuf::from(name));
+            for chinese in [true, false] {
+                app.chinese = chinese;
+                let expected = if saved { name } else { app.t("Untitled.fm", "未命名.fm") };
+                assert_eq!(app.document_label(), expected);
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1463., 823.))),
+                    ..Default::default()
+                };
+                let output = ctx.run(input, |ctx| app.header(ctx));
+                let shown = |text: &str| output.shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == text && !t.galley.elided)
+                });
+                assert!(shown(expected), "missing or clipped {expected}, saved={saved}, Chinese={chinese}");
+                assert_eq!(shown(app.t("✓ Saved", "✓ 已保存")), saved);
+                assert_eq!(shown(app.t("Unsaved", "未保存")), !saved);
+                assert_eq!(app.document_name, name);
+                assert!(!app.dirty);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn header_keeps_workspace_actions_clear_of_long_titles_and_search() {
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, String::new()).unwrap();
+    app.session = Some("header-test".into());
+    app.document_name = format!("{}.fm", "住宅改造方案 Apartment renovation ".repeat(4));
+    for (width, height, scale) in [
+        (819., 600., 1.), (820., 600., 1.), (1449., 900., 1.), (1450., 900., 1.),
+        (1280., 720., 0.875), (1920., 1080., 1.125),
+    ] {
+        if ctx.zoom_factor() != scale {
+            // egui resizes the previous frame on the first pass at a new scale.
+            ctx.set_zoom_factor(scale);
+            let _ = ctx.run(Default::default(), |_| {});
+        }
+        for (chinese, labels) in [(false, true), (true, true), (false, false), (true, false)] {
+            app.chinese = chinese;
+            app.imports.navigation.sidebar_labels = labels;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO, Vec2::new(width, height) / scale,
+                )),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| app.header(ctx));
+            let title = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == app.document_name => Some(t),
+                _ => None,
+            }).expect("missing project name");
+            assert!(title.galley.elided);
+            let mut end = title.pos.x + title.galley.size().x;
+            for icon in ["model", "present", "sheet_pages", "search", "panel_browser"] {
+                let image = app.icons.image(icon, 26.).unwrap();
+                let egui::ImageSource::Texture(texture) = image.source(&ctx) else { panic!() };
+                let item = output.shapes.iter().find(|s| s.shape.texture_id() == texture.id)
+                    .unwrap_or_else(|| panic!("missing {icon} at {width}, labels {labels}"));
+                let rect = item.shape.visual_bounding_rect();
+                assert!(rect.left() > end && item.clip_rect.contains_rect(rect),
+                    "{icon} overlaps or clips at {width}, labels {labels}, Chinese {chinese}");
+                end = rect.right();
+            }
+            if width / scale >= chrome::COMPACT_WIDTH {
+                for label in if chinese {
+                    ["模型", "演示", "图纸", "导出", "分享"]
+                } else {
+                    ["Model", "Present", "Sheets", "Export", "Share"]
+                } {
+                    let visible = output.shapes.iter().any(|s| {
+                        matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label
+                            && !t.galley.elided && t.galley.rows.len() == 1
+                            && s.clip_rect.contains_rect(Rect::from_min_size(t.pos, t.galley.size())))
+                    });
+                    assert_eq!(visible, labels, "{label} at {width}");
+                }
             }
         }
     }
@@ -5384,6 +5520,7 @@ fn toolbar_geometry_in_the_native_workbench_tracks_labels_and_window_size() {
         (1920., 1080., true, 108., 45.),
         (1680., 960., false, 80., 40.),
         (1280., 720., false, 70., 35.),
+        (1280., 720., true, 84., 35.),
         (760., 640., true, 70., 35.),
     ] {
         app.imports.navigation.sidebar_labels = labels;
@@ -5409,7 +5546,7 @@ fn toolbar_geometry_in_the_native_workbench_tracks_labels_and_window_size() {
         // This catches a growing inspector, an extra toolbar row or a new inset.
         let scale = ctx.zoom_factor();
         let left = if labels && width >= 820. { 132. } else { 108. };
-        let right = if width < 820. { 0. } else if width / scale < 1450. { 302. } else { 402. };
+        let right = if width < 820. { 0. } else if width == 1280. { 366. } else { 402. };
         let bounds = Rect::from_min_max(
             egui::pos2(left, 126.),
             egui::pos2(width / scale - right, height / scale - 48.),
@@ -5425,7 +5562,7 @@ fn toolbar_geometry_in_the_native_workbench_tracks_labels_and_window_size() {
                     && (r.rect.max - expected.max).abs().max_elem() <= 1.0)
             }), "workbench at {width} × {height}, labels {labels}, expected {expected:?}");
         }
-        let image = app.icons.image("select", 48.).unwrap();
+        let image = app.icons.rail_image("select").unwrap();
         let egui::ImageSource::Texture(texture) = image.source(&ctx) else {
             panic!("missing select texture");
         };
@@ -5752,7 +5889,7 @@ impl eframe::App for Workbench {
                 ui.label(format!(
                     "{} {}",
                     self.t("Save changes to", "保存更改至"),
-                    self.document_name
+                    self.document_label()
                 ));
                 chrome::dialog_actions(ui, |ui| {
                     if ui
@@ -5923,9 +6060,8 @@ fn vertical_rule(ui: &mut Ui, height: f32) {
     ui.painter().rect_filled(rect, 0, chrome::colors(ui).line);
 }
 
-fn command_divider(ui: &mut Ui) {
-    let gap = if chrome::narrow_workspace(chrome::layout_width(ui.ctx())) { 8.0 } else { 11.0 };
+fn command_divider(ui: &mut Ui, gap: f32) {
     ui.add_space(gap);
-    vertical_rule(ui, 36.0);
+    vertical_rule(ui, 28.0);
     ui.add_space(gap);
 }

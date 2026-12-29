@@ -1507,7 +1507,6 @@ impl Workbench {
                     (Tool::Pan, "pan", self.t("Pan", "平移")),
                     (Tool::Zoom, "zoom", self.t("Zoom", "缩放")),
                 ];
-                ui.spacing_mut().item_spacing.y = 3.0;
                 chrome::tool_rail(ui, "sheet-tools", tools.len(), self.chinese, rail, |ui| {
                     for (tool, icon, label) in tools {
                         let selected = self.sheets.tool == tool;

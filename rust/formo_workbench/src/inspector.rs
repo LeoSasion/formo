@@ -1957,11 +1957,11 @@ impl Workbench {
                 egui::WidgetType::CollapsingHeader,
                 true,
                 expanded,
-                &self.document_name,
+                self.document_label(),
             )
         });
         chrome::paint_control(ui, &root, root.rect, false);
-        self.group_drop(ui, &root, root_rect, None, &self.document_name.clone());
+        self.group_drop(ui, &root, root_rect, None, &self.document_label().to_owned());
         let painter = ui.painter();
         let disclosure = if expanded {
             [
@@ -1989,12 +1989,12 @@ impl Workbench {
         row_label(
             ui,
             root.rect,
-            &self.document_name,
+            self.document_label(),
             46.0,
             chrome::medium(text_size),
             chrome::colors(ui).ink,
         );
-        root.on_hover_text(&self.document_name);
+        root.on_hover_text(self.document_label());
         if !expanded && !self.outliner_filter.active(self.search.trim()) {
             return;
         }

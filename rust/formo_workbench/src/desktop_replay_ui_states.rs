@@ -111,7 +111,8 @@ impl Replay {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         eprintln!("ui-states {n}");
         match n {
-            1..=3 => click(ctx, raw, n - 1, "qa-main-menu")?,
+            1 => capture("home"),
+            2..=4 => click(ctx, raw, n - 2, "qa-main-menu")?,
             5 => {
                 find("Camera", "相机")?;
                 capture("menu");

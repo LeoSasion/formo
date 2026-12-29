@@ -185,12 +185,15 @@ impl Workbench {
         let wall_dimensions = [t("Length", "长"), t("Thick.", "厚"), t("Height", "高")];
         let local = self.local_selection();
         let state = self.construction.get_or_insert_with(|| Inputs::new(cn));
-        // Keep the starter form open for successive creations. In a populated
-        // project, a group or Paint, prioritise the tree and palette. Remember
-        // an explicit disclosure choice separately in each context.
+        // Open the form for a new document and successive creations. With
+        // no document, keep the inactive form out of the way. Remember an
+        // explicit disclosure choice separately in each context.
         let paint = self.tool == super::Tool::Paint;
         let inside = !self.edit_path.is_empty();
-        let starter = !paint && !inside && (self.objects.is_empty() || state.created_from_form);
+        let starter = self.session.is_some()
+            && !paint
+            && !inside
+            && (self.objects.is_empty() || state.created_from_form);
         let section = egui::Id::new(("native construction", &self.session, starter, inside, paint));
         let mut submit = None;
         ui.scope(|ui| {
@@ -534,11 +537,37 @@ impl Workbench {
 }
 
 #[test]
+fn building_form_defaults_to_open_only_after_starting_a_document() {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+    app.chinese = false;
+    for open in [false, true, false] {
+        app.session = open.then(|| "new-document".into());
+        let frame = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.set_width(317.);
+                app.native_building(ui);
+            });
+        });
+        let visible = |label: &str| {
+            frame.shapes.iter().any(|entry| {
+                matches!(&entry.shape, egui::Shape::Text(t) if t.galley.text() == label)
+            })
+        };
+        assert!(visible("Building · mm"));
+        assert_eq!(visible("Create"), open);
+    }
+}
+
+#[test]
 fn building_form_keeps_the_inspector_width_for_every_page() {
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());
     let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+    app.session = Some("building-test".into());
     for (scale, width) in [
+        (0.875, 317.),
         (0.875, 361.),
         (0.875, 271.),
         (1., 361.),
@@ -637,7 +666,8 @@ fn building_form_aligns_painted_values_and_text_fields() {
     let ctx = egui::Context::default();
     let cc = eframe::CreationContext::_new_kittest(ctx.clone());
     let mut app = Workbench::build(&cc, "native:".into()).unwrap();
-    for (scale, width) in [(0.875, 260.), (1., 350.), (1.125, 271.), (1.25, 361.)] {
+    app.session = Some("building-test".into());
+    for (scale, width) in [(0.875, 260.), (0.875, 317.), (1., 350.), (1.125, 271.), (1.25, 361.)] {
         ctx.set_pixels_per_point(scale);
         for cn in [false, true] {
             app.chinese = cn;

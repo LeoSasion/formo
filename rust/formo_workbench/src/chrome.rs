@@ -33,6 +33,8 @@ pub(crate) const STATUS_HEIGHT: f32 = 48.0;
 const LABELED_TILE_SIDE: f32 = 96.0;
 const ICON_TILE_SIDE: f32 = 80.0;
 const TOOL_ICON_SIDE: f32 = 40.0;
+// The 24-unit SVG grid includes padding around its 20-unit artwork area.
+const TOOL_TEXTURE_SIDE: f32 = TOOL_ICON_SIDE * 24.0 / 20.0;
 pub(crate) const SIDEBAR_TAB_ICON: f32 = 22.0;
 pub(crate) const SIDEBAR_TAB_LARGE_ICON: f32 = 26.0;
 const MODEL_TAB_START_INSET: f32 = 6.0;
@@ -88,13 +90,31 @@ impl RailLayout {
     pub fn width(self) -> f32 {
         self.tile + f32::from(self.margin.left + self.margin.right)
     }
+
+    fn row_gap(self, available: f32, count: usize) -> f32 {
+        // In the taller layout the labeled rail fits all eight default tools.
+        // Interpolate in half-points between the two reference window heights.
+        let height = available + f32::from(self.margin.top + self.margin.bottom);
+        let range = (720.0 / 0.875 - CAPTION_HEIGHT - STATUS_HEIGHT)
+            ..=(1080.0 / 1.125 - CAPTION_HEIGHT - STATUS_HEIGHT);
+        let spacing = if self.labels { 8.0..=4.5 } else { 6.0..=10.0 };
+        let preferred = (egui::remap_clamp(height, range, spacing) * 2.0).round() * 0.5;
+
+        // Extra whitespace must never push a complete row below the fold.
+        let (original, _) = tool_rail_viewport(available, self.tile, 3.0, count);
+        let (spaced, _) = tool_rail_viewport(available, self.tile, preferred, count);
+        if spaced < original { 3.0 } else { preferred }
+    }
 }
 
 pub(crate) fn inspector_width(window_width: f32) -> f32 {
     if window_width < COMPACT_WIDTH {
         302.0
     } else {
-        402.0
+        // Keep the space to the left of the inspector at its launch width
+        // while the labeled inspector can still give up some padding.
+        const LAUNCH_REMAINDER: f32 = 1500.0 - 402.0;
+        (window_width - LAUNCH_REMAINDER).round().clamp(366.0, 402.0)
     }
 }
 
@@ -105,7 +125,7 @@ pub(crate) fn inspector_labels(window_width: f32, preferred: bool) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SidebarTabCaption {
     Hidden,
-    Beside(f32),
+    Beside { inset: f32, gap: f32 },
 }
 
 pub(crate) fn model_tabs(
@@ -115,16 +135,13 @@ pub(crate) fn model_tabs(
     let width = ui.available_width();
     let row = VIEW_STRIP_HEIGHT;
     let (_, strip) = ui.allocate_space(Vec2::new(width, row));
-    let labels = labels.filter(|_| width >= 396.0);
-    let options_width = if labels.is_some() { 30.0 } else { 32.0 };
-    let options = egui::Rect::from_min_size(
-        strip.right_top() - Vec2::X * options_width,
-        Vec2::new(options_width, row),
-    );
-    let usable = strip.width() - options_width - 2.0;
-    let (minimums, caption) = labels.map_or(([0.0; 4], SidebarTabCaption::Hidden), |labels| {
+    let available = strip.width() - 2.0;
+    let mut options_width = 44.0;
+    let mut minimums = [0.0; 4];
+    let mut caption = SidebarTabCaption::Hidden;
+    if let Some(labels) = labels.filter(|_| width >= 360.0) {
         // A change of active tab must not move the other hit targets.
-        let text_widths = labels.map(|label| {
+        let contents = labels.map(|label| {
             [false, true]
                 .map(|selected| {
                     ui.painter()
@@ -134,21 +151,31 @@ pub(crate) fn model_tabs(
                 })
                 .into_iter()
                 .fold(0.0, f32::max)
-        });
-        let beside = text_widths.map(|width| {
-            MODEL_TAB_START_INSET
                 + SIDEBAR_TAB_ICON
-                + SIDEBAR_TAB_LABEL_GAP
-                + width
-                + MODEL_TAB_END_INSET
         });
-        if beside.iter().sum::<f32>() <= usable {
-            (beside, SidebarTabCaption::Beside(MODEL_TAB_START_INSET))
-        } else {
-            ([0.0; 4], SidebarTabCaption::Hidden)
+        // Share the remaining space between the menu and all four tabs.
+        // Shrink the menu before tightening the icon-to-label gap.
+        let spare = available - contents.iter().sum::<f32>();
+        let padding = MODEL_TAB_START_INSET + SIDEBAR_TAB_LABEL_GAP + MODEL_TAB_END_INSET;
+        let menu = (spare - 4.0 * padding).clamp(32.0, options_width);
+        let per_tab = ((spare - menu) / 4.0).floor();
+        if per_tab >= 6.0 {
+            let (inset, gap) = if per_tab >= padding {
+                (MODEL_TAB_START_INSET, SIDEBAR_TAB_LABEL_GAP)
+            } else {
+                let inset = (per_tab / 3.0).floor();
+                (inset, per_tab - 2.0 * inset)
+            };
+            minimums = contents;
+            options_width = menu;
+            caption = SidebarTabCaption::Beside { inset, gap };
         }
-    });
-    let extra = (usable - minimums.iter().sum::<f32>()) / 4.0;
+    }
+    let options = egui::Rect::from_min_size(
+        strip.right_top() - Vec2::X * options_width,
+        Vec2::new(options_width, row),
+    );
+    let extra = (available - options_width - minimums.iter().sum::<f32>()) / 4.0;
     let mut left = strip.left() + 2.0;
     let tabs = std::array::from_fn(|index| {
         let tab_width = minimums[index] + extra;
@@ -304,8 +331,40 @@ pub(crate) fn document_bold_family() -> FontFamily {
 
 pub(crate) struct Icons {
     textures: HashMap<String, TextureHandle>,
+    rail: HashMap<&'static str, (String, TextureHandle)>,
+    rail_pixels: u32,
     ink: Color32,
     marker: Color32,
+}
+
+fn rail_pixels(ctx: &Context) -> u32 {
+    (TOOL_TEXTURE_SIDE * ctx.pixels_per_point())
+        .round()
+        .clamp(1.0, 512.0) as u32
+}
+
+fn rail_stroke(key: &str, pixels: u32) -> f32 {
+    if key == "select" {
+        return 1.7;
+    }
+    // Keep thin details legible at small sizes without thickening larger icons.
+    egui::remap_clamp(pixels as f32, 42.0..=54.0, 1.55..=1.45)
+}
+
+fn icon_mask(paths: &str, side: u32, stroke: f32) -> egui::ColorImage {
+    // White alpha masks take their tint at paint time, including during theme previews.
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g color="#ffffff" stroke="currentColor" stroke-width="{stroke}" fill="none" stroke-linecap="round" stroke-linejoin="round">{paths}</g></svg>"##
+    );
+    let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).unwrap();
+    let mut pixels = resvg::tiny_skia::Pixmap::new(side, side).unwrap();
+    let scale = side as f32 / 24.0;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixels.as_mut(),
+    );
+    egui::ColorImage::from_rgba_premultiplied([side as usize; 2], pixels.data())
 }
 
 impl Icons {
@@ -313,6 +372,14 @@ impl Icons {
         let colors = context_colors(ctx);
         self.ink = colors.ink;
         self.marker = colors.marker;
+        let side = rail_pixels(ctx);
+        if self.rail_pixels != side {
+            self.rail_pixels = side;
+            for (key, (paths, texture)) in &mut self.rail {
+                let image = icon_mask(paths, side, rail_stroke(key, side));
+                texture.set(image, egui::TextureOptions::LINEAR);
+            }
+        }
     }
 
     pub fn new(ctx: &Context) -> Self {
@@ -418,30 +485,42 @@ impl Icons {
             "window_close",
         ];
         let mut icons = HashMap::new();
+        let mut rail = HashMap::new();
+        let side = rail_pixels(ctx);
         for key in keys {
             let Some(parts) = catalog["glyphs"][key].as_array() else {
                 continue;
             };
             let paths: String = parts.iter().filter_map(serde_json::Value::as_str).collect();
-            // A single alpha mask survives the entire appearance preview.
-            let ink = "#ffffff";
-            let svg = format!(
-                r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g color="{ink}" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round">{paths}</g></svg>"##
-            );
-            let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).unwrap();
-            let mut pixels = resvg::tiny_skia::Pixmap::new(48, 48).unwrap();
-            resvg::render(
-                &tree,
-                resvg::tiny_skia::Transform::from_scale(2.0, 2.0),
-                &mut pixels.as_mut(),
-            );
-            let image = egui::ColorImage::from_rgba_premultiplied([48, 48], pixels.data());
+            let image = icon_mask(&paths, 48, 1.7);
             icons.insert(
                 key.to_owned(),
                 ctx.load_texture(key, image, egui::TextureOptions::LINEAR),
             );
+            if matches!(
+                key,
+                "select" | "line" | "rectangle" | "pushpull" | "move" | "rotate" | "tape" | "orbit"
+            ) {
+                let image = icon_mask(&paths, side, rail_stroke(key, side));
+                let texture =
+                    ctx.load_texture(format!("rail-{key}"), image, egui::TextureOptions::LINEAR);
+                rail.insert(key, (paths, texture));
+            }
         }
-        Self { textures: icons, ink: colors.ink, marker: colors.marker }
+        Self {
+            textures: icons,
+            rail,
+            rail_pixels: side,
+            ink: colors.ink,
+            marker: colors.marker,
+        }
+    }
+
+    pub(crate) fn rail_image(&self, key: &str) -> Option<egui::Image<'static>> {
+        let Some((_, texture)) = self.rail.get(key) else {
+            return self.image(key, TOOL_TEXTURE_SIDE);
+        };
+        Some(egui::Image::new((texture.id(), Vec2::splat(TOOL_TEXTURE_SIDE))).tint(self.ink))
     }
 
     pub fn image(&self, key: &str, size: f32) -> Option<egui::Image<'static>> {
@@ -514,7 +593,8 @@ pub(crate) fn tool_rail(
     rail: RailLayout,
     draw_rows: impl FnOnce(&mut egui::Ui),
 ) {
-    let gap = ui.spacing().item_spacing.y;
+    let gap = rail.row_gap(ui.available_height(), count);
+    ui.spacing_mut().item_spacing.y = gap;
     let pitch = rail.tile + gap;
     let (height, overflow) = tool_rail_viewport(ui.available_height(), rail.tile, gap, count);
     // Keep the first tool across label changes and clamp before drawing a taller viewport.
@@ -1037,18 +1117,16 @@ pub(crate) fn paint_sidebar_tool(
     } else {
         center
     };
-    // The 24-unit SVG grid includes padding around its 20-unit artwork area.
-    let texture_side = TOOL_ICON_SIDE * 24.0 / 20.0;
-    if let Some(icon) = icons.image(icon, texture_side) {
+    if let Some(icon) = icons.rail_image(icon) {
         icon.paint_at(
             ui,
-            egui::Rect::from_center_size(icon_center, Vec2::splat(texture_side)),
+            egui::Rect::from_center_size(icon_center, Vec2::splat(TOOL_TEXTURE_SIDE)),
         );
     }
     if let Some((label, font)) = label {
         let color = if response.enabled() { colors(ui).ink } else { colors(ui).muted };
         let caption = tool_caption(ui, label, font, color);
-        let anchor = center + Vec2::Y * ((texture_side + 6.0) / 2.0);
+        let anchor = center + Vec2::Y * ((TOOL_TEXTURE_SIDE + 6.0) / 2.0);
         ui.painter()
             .galley(anchor - caption.size() * 0.5, caption, color);
     }
@@ -1063,7 +1141,9 @@ pub(crate) fn sidebar_tab(
     selected: bool,
     label_inset: Option<f32>,
 ) -> egui::Response {
-    let caption = label_inset.map_or(SidebarTabCaption::Hidden, SidebarTabCaption::Beside);
+    let caption = label_inset.map_or(SidebarTabCaption::Hidden, |inset| {
+        SidebarTabCaption::Beside { inset, gap: SIDEBAR_TAB_LABEL_GAP }
+    });
     sidebar_tab_with_caption(ui, rect, id, icon, label, selected, caption)
 }
 
@@ -1084,12 +1164,12 @@ pub(crate) fn sidebar_tab_with_caption(
         .add(horizontal_control_background(&response, rect, selected));
     let (icon_center, text) = match caption {
         SidebarTabCaption::Hidden => (rect.center(), None),
-        SidebarTabCaption::Beside(inset) => {
+        SidebarTabCaption::Beside { inset, gap } => {
             let start = rect.left_center() + Vec2::X * inset;
             (
                 start + Vec2::X * SIDEBAR_TAB_ICON / 2.0,
                 Some((
-                    start + Vec2::X * (SIDEBAR_TAB_ICON + SIDEBAR_TAB_LABEL_GAP),
+                    start + Vec2::X * (SIDEBAR_TAB_ICON + gap),
                     egui::Align2::LEFT_CENTER,
                 )),
             )
@@ -1119,6 +1199,30 @@ pub(crate) fn accent(painter: &egui::Painter, area: egui::Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_rail_masks_follow_physical_pixels_without_resizing_shared_icons() {
+        let ctx = Context::default();
+        let mut icons = Icons::new(&ctx);
+        let line = icons.rail["line"].1.id();
+        assert_eq!(icons.rail.len(), 8);
+        assert_ne!(line, icons.textures["line"].id());
+        assert!(!icons.rail.contains_key("zoom"));
+        for (scale, side, stroke) in [(0.875, 42, 1.55), (1.0, 48, 1.5), (1.125, 54, 1.45)] {
+            ctx.set_pixels_per_point(scale);
+            let _ = ctx.run(egui::RawInput::default(), |ctx| icons.sync_theme(ctx));
+            assert_eq!(icons.rail_pixels, side);
+            assert_eq!(rail_stroke("line", side), stroke);
+            assert_eq!(rail_stroke("select", side), 1.7);
+            for (key, (_, texture)) in &icons.rail {
+                assert_eq!(texture.size(), [side as usize; 2]);
+                assert_eq!(icons.textures[*key].size(), [48; 2]);
+            }
+            let next = ctx.run(egui::RawInput::default(), |ctx| icons.sync_theme(ctx));
+            assert_eq!(icons.rail["line"].1.id(), line);
+            assert!(!next.textures_delta.set.iter().any(|(id, _)| *id == line));
+        }
+    }
 
     #[test]
     fn ui_headings_cover_both_languages_without_changing_body_or_document_weight() {
@@ -1217,7 +1321,6 @@ mod tests {
                 .exact_width(rail.width())
                 .frame(strip(ctx).inner_margin(rail.margin))
                 .show(ctx, |ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
                     tool_rail(ui, "test-tools", 8, false, rail, |ui| {
                         let clip = ui.clip_rect();
                         assert_eq!(clip.height(), 412.0);
@@ -1299,7 +1402,6 @@ mod tests {
                     .resizable(false)
                     .frame(strip(ctx).inner_margin(rail.margin))
                     .show(ctx, |ui| {
-                        ui.spacing_mut().item_spacing.y = 3.0;
                         tool_rail(ui, "tools", 8, false, rail, |ui| {
                             for index in 0..8 {
                                 let response = ui.add(
@@ -1358,14 +1460,40 @@ mod tests {
             assert_eq!(rail.width(), if rail.labels { 132.0 } else { 108.0 });
             assert_eq!(CAPTION_HEIGHT + COMMAND_HEIGHT + VIEW_STRIP_HEIGHT, 173.0);
             assert_eq!(inspector_width(width), right);
-            assert_eq!(inspector_labels(width, true), right == 402.0);
+            assert_eq!(inspector_labels(width, true), width >= COMPACT_WIDTH);
             let margin = rail.margin;
             assert_eq!((margin.left, margin.right, margin.top), (inset, inset, top));
             let available =
                 height - CAPTION_HEIGHT - STATUS_HEIGHT - f32::from(margin.top + margin.bottom);
-            let (visible, overflow) = tool_rail_viewport(available, rail.tile, 3.0, 8);
-            assert_eq!(visible, rows as f32 * (tile + 3.0) - 3.0);
+            let gap = rail.row_gap(available, 8);
+            let (visible, overflow) = tool_rail_viewport(available, rail.tile, gap, 8);
+            assert_eq!(visible, rows as f32 * (tile + gap) - gap);
             assert_eq!(overflow, rows < 8);
+        }
+    }
+
+    #[test]
+    fn tool_rail_spacing_preserves_visible_tools_at_both_window_sizes() {
+        for (height, labels, expected_gap, rows) in [
+            (720.0 / 0.875, true, 8.0, 6),
+            (720.0 / 0.875, false, 6.0, 8),
+            (1080.0 / 1.125, true, 4.5, 8),
+            (1080.0 / 1.125, false, 10.0, 8),
+        ] {
+            let rail = RailLayout::new(1500.0, labels);
+            let available = height - CAPTION_HEIGHT - STATUS_HEIGHT
+                - f32::from(rail.margin.top + rail.margin.bottom);
+            let gap = rail.row_gap(available, 8);
+            assert_eq!(gap, expected_gap);
+            assert_eq!(
+                tool_rail_viewport(available, rail.tile, gap, 8),
+                (rows as f32 * (rail.tile + gap) - gap, rows < 8),
+            );
+            // Keep a custom rail fully visible even at its exact fit threshold.
+            for count in 2..=12 {
+                let exact = (rail.tile + 3.0) * count as f32 - 3.0;
+                assert_eq!(rail.row_gap(exact, count), 3.0);
+            }
         }
     }
 
@@ -1373,73 +1501,70 @@ mod tests {
     fn model_tabs_fit_every_label_in_one_row() {
         let ctx = Context::default();
         setup(&ctx);
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            let english = ["Structure", "Layers", "Scenes", "Display"];
-            let chinese = ["结构", "图层", "场景", "显示"];
-            egui::CentralPanel::default().show(ctx, |ui| {
-                for (width, labels, expected_caption) in [
-                    (302.0, None, SidebarTabCaption::Hidden),
-                    (302.0, Some(english), SidebarTabCaption::Hidden),
-                    (360.0, Some(english), SidebarTabCaption::Hidden),
-                    (
-                        396.0,
-                        Some(english),
-                        SidebarTabCaption::Beside(MODEL_TAB_START_INSET),
-                    ),
-                    (302.0, Some(chinese), SidebarTabCaption::Hidden),
-                    (
-                        402.0,
-                        Some(chinese),
-                        SidebarTabCaption::Beside(MODEL_TAB_START_INSET),
-                    ),
-                ] {
-                    ui.allocate_ui(Vec2::new(width, VIEW_STRIP_HEIGHT), |ui| {
-                        ui.set_width(width);
-                        let (strip, slots, options, caption) = model_tabs(ui, labels);
-                        assert_eq!(strip.height(), VIEW_STRIP_HEIGHT);
-                        assert_eq!(caption, expected_caption);
-                        assert_eq!(options.top(), strip.top());
-                        assert_eq!(options.right(), strip.right());
-                        assert!((slots[3].right() - options.left()).abs() < 0.01);
-                        for slot in slots {
-                            assert_eq!(slot.top(), strip.top());
-                            assert_eq!(slot.bottom(), strip.bottom());
-                        }
-                        let Some(labels) = labels else { return };
-                        for (label, slot) in labels.into_iter().zip(slots) {
-                            let width = [false, true]
-                                .map(|selected| {
-                                    ctx.fonts_mut(|fonts| {
-                                        fonts
-                                            .layout_no_wrap(
-                                                label.to_owned(),
-                                                sidebar_tab_font(selected),
-                                                INK,
-                                            )
-                                            .size()
-                                            .x
-                                    })
-                                })
-                                .into_iter()
-                                .fold(0.0, f32::max);
-                            let minimum = match caption {
-                                SidebarTabCaption::Beside(inset) => {
-                                    inset
-                                        + SIDEBAR_TAB_ICON
-                                        + SIDEBAR_TAB_LABEL_GAP
-                                        + width
-                                        + MODEL_TAB_END_INSET
+        let english = ["Structure", "Layers", "Scenes", "Display"];
+        let chinese = ["结构", "图层", "场景", "显示"];
+        for (window, scale, expected) in [
+            (1080.0, 0.875, 302.0),
+            (1280.0, 0.875, 366.0),
+            (1500.0, 1.0, 402.0),
+            (1920.0, 1.125, 402.0),
+        ] {
+            ctx.set_pixels_per_point(scale);
+            let width = inspector_width(window / scale);
+            assert_eq!(width, expected);
+            for labels in [english, chinese] {
+                for preferred in [false, true] {
+                    let show = inspector_labels(window / scale, preferred);
+                    assert_eq!(show, preferred && width >= 366.0);
+                    let mut previous = None;
+                    for active in 0..4 {
+                        let mut slots = [egui::Rect::NOTHING; 4];
+                        let frame = ctx.run(egui::RawInput::default(), |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                ui.set_width(width);
+                                let (strip, tabs, options, caption) =
+                                    model_tabs(ui, show.then_some(labels));
+                                assert_eq!(caption != SidebarTabCaption::Hidden, show);
+                                assert_eq!(strip.height(), VIEW_STRIP_HEIGHT);
+                                assert_eq!(options.top(), strip.top());
+                                assert_eq!(options.right(), strip.right());
+                                assert!(options.width() >= 32.0);
+                                assert!((tabs[3].right() - options.left()).abs() < 0.01);
+                                slots = tabs;
+                                for (index, rect) in tabs.into_iter().enumerate() {
+                                    assert_eq!(rect.top(), strip.top());
+                                    assert_eq!(rect.bottom(), strip.bottom());
+                                    assert!(rect.width() >= SIDEBAR_TAB_LARGE_ICON);
+                                    sidebar_tab_with_caption(
+                                        ui,
+                                        rect,
+                                        ui.id().with(index),
+                                        None,
+                                        labels[index],
+                                        index == active,
+                                        caption,
+                                    );
                                 }
-                                SidebarTabCaption::Hidden => SIDEBAR_TAB_LARGE_ICON,
-                            };
-                            assert!(
-                                minimum <= slot.width() + 0.01,
-                                "{label} does not fit {slot:?}"
-                            );
+                            });
+                        });
+                        if let Some(old) = previous.replace(slots) {
+                            assert_eq!(old, slots, "tab moved on selection");
                         }
-                    });
+                        for (label, slot) in labels.into_iter().zip(slots) {
+                            let text = frame.shapes.iter().find_map(|entry| match &entry.shape {
+                                egui::Shape::Text(t) if t.galley.text() == label => Some(t),
+                                _ => None,
+                            });
+                            assert_eq!(text.is_some(), show, "{label} at {width}");
+                            if let Some(text) = text {
+                                let end = text.pos.x + text.galley.size().x;
+                                assert!(text.pos.x >= slot.left() + SIDEBAR_TAB_ICON + 2.0);
+                                assert!(end <= slot.right(), "{label} ends at {end} in {slot:?}");
+                            }
+                        }
+                    }
                 }
-            });
-        });
+            }
+        }
     }
 }

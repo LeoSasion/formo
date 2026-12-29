@@ -941,9 +941,10 @@ impl Workbench {
         egui::ScrollArea::vertical().max_height(280.).show(ui, |ui| {
             for project in self.projects.inactive.iter().rev() {
                 let path = project.path.as_ref().map(|p| p.display().to_string());
-                if project_row(ui, &project.name,
+                let label = self.untitled_label(&project.name, project.path.as_deref()).unwrap_or(&project.name);
+                if project_row(ui, label,
                     if project.dirty { self.t("Unsaved", "未保存") } else { "" },
-                    false, !self.busy, path.as_deref().unwrap_or(&project.name))
+                    false, !self.busy, path.as_deref().unwrap_or(label))
                 {
                     chosen = Some((project.session.clone(), project.name.clone()));
                 }
@@ -1015,24 +1016,25 @@ impl Workbench {
         if active {
             if project_row(
                 ui,
-                &self.document_name,
+                self.document_label(),
                 "✓",
                 true,
                 !self.busy,
-                &self.document_name,
+                self.document_label(),
             ) {
                 ui.close();
             }
         }
         let mut switch = None;
         for project in self.projects.inactive.iter().rev() {
+            let label = self.untitled_label(&project.name, project.path.as_deref()).unwrap_or(&project.name);
             if project_row(
                 ui,
-                &project.name,
+                label,
                 if project.dirty { dirty_label } else { "" },
                 false,
                 !self.busy,
-                &project.name,
+                label,
             ) {
                 switch = Some(project.session.clone());
             }

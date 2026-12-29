@@ -27,6 +27,9 @@
 
 ## 工作台主题与布局复核
 
+- 2026-12-29 将首页建议版合入开发工作台。打开空白项目，切换中英文、工具栏文字和深浅主题，依次核对 1280 × 720 和 1920 × 1080 的[整窗截图](D:/formo-validation-9e7c13bc/home-layout-20261229-1308/index.html)。三枚工作区按钮紧随文件名，选中项保留淡填充和上横线。左栏图标分别为 35 和 45 px，方格大小不变。建模右栏四个页签按两种字重分配宽度。新文件显示本地化的未命名标题和未保存状态，磁盘上的同名文件保留原名。
+- [工作台库](D:/formo-validation-9e7c13bc/home-layout-20261229-1308/workbench-final-all.txt)通过 1829 项，忽略 59 项。Windows DX12、NVIDIA RTX PRO 6000 后台串行回放，[R1](D:/formo-validation-9e7c13bc/home-layout-20261229-1308/qa/home-r1-results.json) 和 [R2](D:/formo-validation-9e7c13bc/home-layout-20261229-1308/qa/home-r2-results.json) 合计 16 种布局，另含修正后 720p 英文浅色带字的重复验证。每档在打开菜单前增加首页截图。六套关联回放检查场景、剖切盒、三种模型插入和外观设置。[启动与关闭画面](D:/formo-validation-9e7c13bc/home-layout-20261229-1308/startup/startup-results.json)另计，不算输入回放。未进行真人鼠标、发行包或干净系统验收。
+
 - 2026-12-29 在上次工作台改动的基础上，统一菜单、对话框和右栏的留白。检查[材质库](D:/formo-validation-9e7c13bc/whitespace-20261229-0252/before-after.html#new-color)和[建筑构件](D:/formo-validation-9e7c13bc/whitespace-20261229-0252/before-after.html#top)。1920 宽窗口中，材质库约从 1032 × 454 收为 868 × 522 px。位置和尺寸共用三列，测试含长数值编辑。已有模型、组内和涂装默认收起构件，B 将材质和吸管移到顶部。检查分组、图层筛选及跨项目滚动后能否继续操作。
 - 本轮工作台库测试通过 1824 项，忽略 59 项。[后台增量回放](D:/formo-validation-9e7c13bc/whitespace-20261229-0252/ui-checks.md)跨开发构建通过 61 个相关套件，另测四档 `ui-states`，含 1280 中文。Windows DX12 下四档俯视截图的顶栏、左栏、视口和底栏与上版对应区域逐像素相同。本轮未重跑全部桌面套件，普通鼠标实测仍待验。
 - 在开发版用 `FORMO_QA_SUITES=ui-states` 选跑 82 步。用独立空白工程切换菜单和顶部视图，模拟将 FM 和不支持的文件悬停在窗口上，不实际打开。检查工具栏设置、显示、样式、水印、组件、材质、快捷键、单位和偏好设置。点**新建纯色**后直接输入名称。打开相机设置，点击**关闭**，核对文档修订、对象、工具和面板。每次使用新的隔离目录并保持 `FORMO_QA_BACKGROUND=1`。
