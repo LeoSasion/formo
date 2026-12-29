@@ -203,9 +203,7 @@ fn host_can_interrupt_activation_a_callback_and_its_confirmed_plan() {
         assert_eq!(calls.load(Relaxed), at);
     }
 
-    // Calibrate on the same compiled guest. Reject once while preparing the
-    // tool response and once inside the subsequent recipe generation.
-    let confirm = |at| {
+    let confirm = |reg: &Registry, at| {
         let stop = Cancellation::default();
         let calls = AtomicUsize::new(0);
         let cutoff = AtomicUsize::new(usize::MAX);
@@ -244,10 +242,18 @@ fn host_can_interrupt_activation_a_callback_and_its_confirmed_plan() {
         );
         calls.load(Relaxed)
     };
-    let checkpoints = confirm(usize::MAX);
-    assert!(checkpoints >= 10);
-    confirm(3);
-    confirm(checkpoints - 2);
+    // Wasmi charges lazy translation on first use. Calibrate the response
+    // and recipe interruption points separately for fresh and reused modules.
+    let cold = confirm(&registry(), usize::MAX);
+    assert!(cold >= 10);
+    confirm(&registry(), 3);
+    confirm(&registry(), cold - 2);
+
+    confirm(&reg, usize::MAX);
+    let warm = confirm(&reg, usize::MAX);
+    assert!(warm >= 10);
+    confirm(&reg, 3);
+    confirm(&reg, warm - 2);
 }
 
 #[test]
