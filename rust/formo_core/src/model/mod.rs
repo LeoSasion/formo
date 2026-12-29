@@ -1005,7 +1005,12 @@ fn dispatch_with<H: Host>(
 ) -> Result<Reply> {
     use Action::*;
     control.check()?;
-    if request.steps.iter().any(|s| matches!(s, Step::PlaceReferenceImage { .. } | Step::SetReferenceOpacity { .. }))
+    if request.steps.iter().any(|s| matches!(s,
+        Step::PlaceReferenceImage { .. } | Step::SetReferenceOpacity { .. }
+        | Step::MoveReferenceImage { .. } | Step::ResizeReferenceImage { .. }
+        | Step::RotateReferenceImage { .. }
+        | Step::ScaleReferenceImage { .. } | Step::SetReferenceLock { .. }
+    ))
         && (request.steps.len() != 1 || source.entry != EventEntry::Workbench
             || source.plugin_command.is_some() || !access.resources || request.base.is_none())
     {

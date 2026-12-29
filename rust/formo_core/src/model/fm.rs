@@ -69,6 +69,30 @@ pub(super) const LINE_TEXT_FORMAT: u8 = 30;
 pub(super) const KEPT_FORMAT: u8 = 31;
 pub(super) const REFERENCE_FORMAT: u8 = 32;
 pub(super) const FADED_REFERENCE_FORMAT: u8 = 33;
+pub(super) const RESIZED_REFERENCE_FORMAT: u8 = 34;
+const STRETCHED_REFERENCE_FORMAT: u8 = 35;
+const LOCKED_REFERENCE_FORMAT: u8 = 36;
+
+// The two plane vectors already carry the size. Older files require them
+// to agree with the material tile, including stretched placements.
+pub(super) fn reference_format(
+    rows: &[super::textures::Reference],
+    textures: &super::textures::Library,
+) -> Option<u8> {
+    if rows.is_empty() {
+        None
+    } else if rows.iter().any(|r| r.locked) {
+        Some(LOCKED_REFERENCE_FORMAT)
+    } else if rows.iter().any(|r| textures.get(&r.material).is_some_and(|tile| !r.matches_tile_or_pixels(tile))) {
+        Some(STRETCHED_REFERENCE_FORMAT)
+    } else if rows.iter().any(|r| textures.get(&r.material).is_some_and(|tile| !r.valid(tile.metres))) {
+        Some(RESIZED_REFERENCE_FORMAT)
+    } else if rows.iter().any(|r| r.opacity != 100) {
+        Some(FADED_REFERENCE_FORMAT)
+    } else {
+        Some(REFERENCE_FORMAT)
+    }
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
@@ -624,11 +648,8 @@ pub(super) fn snapshot<'a>(
     };
     File {
         app_version: workbench.map_or(env!("CARGO_PKG_VERSION"), |m| &m.version),
-        igz_format: if reference_images.iter().any(|r| r.opacity != 100) {
-            FADED_REFERENCE_FORMAT
-        } else if !reference_images.is_empty() {
-            REFERENCE_FORMAT
-        } else if kept.is_empty() { scene_format } else { KEPT_FORMAT },
+        igz_format: reference_format(reference_images, textures)
+            .unwrap_or(if kept.is_empty() { scene_format } else { KEPT_FORMAT }),
         scene_format: (!kept.is_empty() || !reference_images.is_empty()).then_some(scene_format),
         base_format: (include_colors
             || include_lin

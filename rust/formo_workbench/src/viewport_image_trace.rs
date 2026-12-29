@@ -13,11 +13,13 @@ impl Geometry {
         }
     }
 
-    pub(super) fn image_hit(&self, ray: Ray) -> Option<(f32, &material::ReferenceImage)> {
+    pub(super) fn image_hit(
+        &self, ray: Ray, accept: impl Fn(&material::ReferenceImage) -> bool,
+    ) -> Option<(f32, &material::ReferenceImage)> {
         // Match Qt's tie break: the last image drawn wins at equal depths.
         let mut closest = ray.limit;
         let mut hit = None;
-        for image in &self.reference_images {
+        for image in self.reference_images.iter().filter(|im| accept(im)) {
             let [a, b, c, d] = image.corners.map(Vec3::from_array);
             let Some(depth) = ray.triangle([a, b, c]).or_else(|| ray.triangle([a, c, d])) else {
                 continue;
@@ -30,21 +32,33 @@ impl Geometry {
         hit
     }
 
-    pub(super) fn front_image(&self, ray: Ray, face: Option<f32>) -> Option<(f32, &material::ReferenceImage)> {
+    pub(super) fn front_image(
+        &self, ray: Ray, face: Option<f32>, selectable_only: bool,
+    ) -> Option<(f32, &material::ReferenceImage)> {
         // Coplanar faces take precedence over the underlay (Qt image_in_front_of).
-        self.image_hit(ray).filter(|(depth, _)| {
+        // Filter before choosing the nearest hit. A locked scan can also
+        // cover another editable scan, while tracing still needs its plane.
+        self.image_hit(ray, |_image| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if selectable_only && _image.source.as_ref().is_some_and(|r| r.locked) {
+                return false;
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _ = selectable_only;
+            true
+        }).filter(|(depth, _)| {
             face.is_none_or(|d| *depth < d - 1e-4_f32.max(1e-5 * d.abs()))
         })
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn reference_under(&self, ray: Ray) -> Option<&material::ReferenceImage> {
-        self.front_image(ray, self.first_hit(ray).map(|hit| hit.0)).map(|(_, image)| image)
+        self.front_image(ray, self.first_hit(ray).map(|hit| hit.0), true).map(|(_, image)| image)
     }
 
     pub(super) fn trace_surface(&self, ray: Ray) -> Option<ConstructionHit<'_>> {
         let face = self.surface_depth(ray);
-        let Some((depth, image)) = self.front_image(ray, face.as_ref().map(|p| p.0)) else {
+        let Some((depth, image)) = self.front_image(ray, face.as_ref().map(|p| p.0), false) else {
             return face.map(|(_, hit)| hit);
         };
         let [a, b, _, d] = image.corners.map(Vec3::from_array);

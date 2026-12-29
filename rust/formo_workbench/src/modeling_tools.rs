@@ -140,6 +140,12 @@ pub(super) struct LocalEdit {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(super) enum RotationTarget {
+    Parts(RotationSelection),
+    Image(Box<super::reference_image::SelectedReference>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) struct RotationSelection {
     session: String,
     revision: String,
@@ -208,6 +214,7 @@ pub(super) struct SegmentInput {
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
 pub(super) struct ScaleInput {
+    pub image: bool,
     pub id: String,
     pub grip: ScaleGrip,
     pub uniform: bool,
@@ -316,6 +323,8 @@ pub(super) enum Gesture {
     },
     // Pending only. A failed request never advances the repeat distance.
     ScaleCommitted,
+    #[cfg(not(target_arch = "wasm32"))]
+    ReferenceUnlocked(String),
     ProfileCommitted(DrawnProfile, Option<usize>),
     CopyCommitted(super::ArraySeed),
     PickLinked,
@@ -326,6 +335,11 @@ pub(super) enum Gesture {
     MoveGuide {
         source: LocalEdit,
         grip: crate::viewport::LinkedGrip,
+    },
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    MoveReference {
+        grip: crate::viewport::LinkedGrip,
+        revision: String,
     },
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     MoveSection {
@@ -344,9 +358,14 @@ pub(super) enum Gesture {
         preview_angle: Option<f64>,
         outline: Option<Vec<[Vec3; 2]>>,
         #[cfg(not(target_arch = "wasm32"))]
-        selection: Option<RotationSelection>,
+        selection: Option<RotationTarget>,
     },
-    Scale { grip: ScaleGrip, source: Option<LocalEdit> },
+    Scale {
+        grip: ScaleGrip,
+        source: Option<LocalEdit>,
+        #[cfg(not(target_arch = "wasm32"))]
+        image: Option<Box<super::reference_image::SelectedReference>>,
+    },
     Offset {
         id: String,
         reference: OffsetReference,
@@ -393,7 +412,7 @@ impl Gesture {
     pub(super) fn moving_freely(&self) -> bool {
         matches!(
             self,
-            Self::Move { .. } | Self::MoveLinked { .. } | Self::MoveGuide { .. } | Self::MoveSection { .. }
+            Self::Move { .. } | Self::MoveLinked { .. } | Self::MoveGuide { .. } | Self::MoveSection { .. } | Self::MoveReference { .. }
         )
     }
 
@@ -590,6 +609,7 @@ impl Workbench {
                     segments: sides,
                 }
             }
+            (Tool::Move, Gesture::MoveReference { grip, .. }) => ViewportTool::Move(Some(grip.anchor.display())),
             (Tool::Move, Gesture::PickLinked) => ViewportTool::MoveLinked(None),
             (Tool::Move, Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. }) => {
                 ViewportTool::MoveLinked(Some(grip))
@@ -726,6 +746,8 @@ impl Workbench {
             self.error = Some(self.t("Pick the section again.", "请重新选取剖面。").into());
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.grab_reference(ctx, &response) { return; }
         #[cfg(not(target_arch = "wasm32"))]
         if self.grab_section(ctx, &response) { return; }
         #[cfg(not(target_arch = "wasm32"))]
@@ -953,7 +975,7 @@ impl Workbench {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.tool == Tool::Select && response.clicked && let Some((_, image)) = &response.reference_pick {
+        if matches!(self.tool, Tool::Select | Tool::Scale) && response.clicked && let Some((_, image)) = &response.reference_pick {
             self.select_reference(image, ctx.input(|i| i.modifiers));
             return;
         }
@@ -1384,7 +1406,18 @@ impl Workbench {
                             let Some(pick) = self.bind_pick(&id, slot) else { return };
                             Some(pick)
                         } else { None };
-                        self.gesture = Gesture::Scale { grip, source };
+                        self.gesture = Gesture::Scale {
+                            grip, source,
+                            #[cfg(not(target_arch = "wasm32"))]
+                            image: None,
+                        };
+                    } else {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let Some(pick) = self.current_reference().filter(|p| self.can_edit_reference(p)) {
+                            self.gesture = Gesture::Scale {
+                                grip, source: None, image: Some(Box::new(pick.clone())),
+                            };
+                        }
                     }
                 } else if !matches!(self.gesture, Gesture::Scale { .. }) {
                     self.select(object, ctx.input(|input| input.modifiers));
@@ -1522,6 +1555,7 @@ impl Workbench {
                 Gesture::Move { .. }
                     | Gesture::MoveGuide { .. }
                     | Gesture::MoveSection { .. }
+                    | Gesture::MoveReference { .. }
                     | Gesture::MoveBoundary { .. }
                     | Gesture::Rotate { .. }
                     | Gesture::Scale { .. }
@@ -1555,6 +1589,10 @@ impl Workbench {
     }
 
     pub(super) fn apply_scale(&mut self, ctx: &Context, grip: ScaleGrip, factor: [f64; 3]) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.current_reference().is_some() || matches!(self.gesture, Gesture::Scale { image: Some(_), .. }) {
+            return self.scale_reference(ctx, grip, factor);
+        }
         let native = self.is_native();
         let preview = factor.map(|v| v as f32);
         if native {
@@ -1613,6 +1651,7 @@ impl Workbench {
         {
             let id = self.selected[0].clone();
             let profile = DrawnProfile::Scale(Box::new(ScaleInput {
+                image: false,
                 id,
                 grip,
                 spans,
@@ -2815,6 +2854,10 @@ impl Workbench {
     }
 
     pub(super) fn move_linked(&mut self, ctx: &Context, delta: [f64;3]) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Gesture::MoveReference { revision, .. } = &self.gesture {
+            return self.move_reference(ctx, &revision.clone(), delta);
+        }
         if let Gesture::MoveSection { motion, .. } = &self.gesture {
             if glam::DVec3::from(delta).length() >= 0.0001 {
                 let edit = formo_api::SectionEdit::Translate { id: motion.id, delta };
@@ -2882,6 +2925,10 @@ impl Workbench {
         else {
             return;
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(RotationTarget::Image(image)) = selection {
+            return self.rotate_reference(ctx, image.clone(), *center, degrees);
+        }
         if let Some(motion) = self.gesture.section_motion() {
             let edit = motion.rotation(*center, degrees);
             self.edit_gesture(ctx, json!({"op":"section_motion","edit":edit}), Gesture::Idle);
@@ -2904,7 +2951,10 @@ impl Workbench {
             return;
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let Some(bound) = selection.as_ref().filter(|s| {
+                let Some(bound) = selection.as_ref().and_then(|target| match target {
+                    RotationTarget::Parts(bound) => Some(bound),
+                    RotationTarget::Image(_) => None,
+                }).filter(|s| {
                     self.session.as_ref() == Some(&s.session)
                         && self.modeling.revision() == Some(s.revision.as_str())
                         && s.part.matches(ids)
@@ -2963,7 +3013,7 @@ impl Workbench {
         let point = pick.display();
         match &mut self.gesture {
             Gesture::PickLinked => {}
-            Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. } => {
+            Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. } | Gesture::MoveReference { grip, .. } => {
                 let delta = self.viewport.linked_delta(grip.anchor, pick);
                 self.move_linked(ctx, delta.to_array());
             }
@@ -3061,7 +3111,7 @@ impl Workbench {
                                     };
                                     lines.extend(grip.segments.into_iter().map(|(edge, _)| edge));
                                 }
-                                (Some(lines), Some(selection))
+                                (Some(lines), Some(RotationTarget::Parts(selection)))
                             } else {
                                 (None, None)
                             };
@@ -3579,8 +3629,34 @@ impl Workbench {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(image) = self.current_reference() {
-            let hint = if self.can_edit_reference(image) {
-                self.t("Right-click to change opacity. Esc deselects.", "右键调整不透明度，Esc 取消选择。")
+            let hint = if self.tool == Tool::Rotate && self.can_edit_reference(image) {
+                if self.alternate_mode {
+                    self.t("Image copying is unavailable. Turn off copy mode.", "暂不支持复制图片，请关闭复制模式。")
+                } else {
+                    match self.gesture {
+                        Gesture::Rotate { arm: Some(_), .. } => self.t("Pick the final direction or enter an angle.", "指定旋转方向或输入角度。"),
+                        Gesture::Rotate { .. } => self.t("Pick a starting direction.", "指定起始方向。"),
+                        _ => self.t("Pick the center or drag to set the axis.", "指定旋转中心，或拖动设置转轴。"),
+                    }
+                }
+            } else if self.tool == Tool::Scale && self.can_edit_reference(image) {
+                if matches!(self.gesture, Gesture::Scale { .. }) {
+                    self.t("Pick the destination or enter a factor or length. Negative factors mirror.",
+                        "指定目标点，或输入倍率或长度。负倍率可镜像。")
+                } else {
+                    self.t("Drag a corner for proportions or a side to stretch. Ctrl toggles center. Shift toggles uniform.",
+                        "拖角点等比缩放，拖边中点拉伸。Ctrl 切换中心，Shift 切换等比。")
+                }
+            } else if self.tool == Tool::Move && self.can_edit_reference(image) {
+                if self.alternate_mode {
+                    self.t("Image copying is unavailable. Turn off copy mode.", "暂不支持复制图片，请关闭复制模式。")
+                } else if matches!(self.gesture, Gesture::MoveReference { .. }) {
+                    self.t("Pick the destination or enter a distance. Esc cancels.", "指定目标点或输入距离，Esc 取消移动。")
+                } else {
+                    self.t("Pick a base point or drag the image.", "指定基点或拖动图片。")
+                }
+            } else if self.can_edit_reference(image) {
+                self.t("Right-click to change size or opacity. Esc deselects.", "右键调整尺寸或不透明度，Esc 取消选择。")
             } else {
                 self.t("Image on a locked layer.", "图片所在图层已锁定。")
             };

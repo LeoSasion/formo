@@ -39,6 +39,7 @@ pub enum ProfileValue {
         ids: Vec<String>,
         angle: f64,
     },
+    ScaleReference { material: String, factors: [f64; 2] },
     /// Replacement factors in the original scale command's local frame.
     Scale {
         id: String,
@@ -70,6 +71,7 @@ pub enum ProfileValue {
 
 #[derive(Clone)]
 pub(super) enum Drawing {
+    ScaleReference { material: String, anchor: [f64; 2], factors: [f64; 2] },
     Terrain(std::sync::Arc<formo_api::TerrainEdit>),
     Scale {
         id: String,
@@ -221,6 +223,8 @@ pub(super) fn original(request: &Request) -> Option<Box<Drawing>> {
                         | formo_api::TerrainEdit::Points { .. }
                         | formo_api::TerrainEdit::PointsWithRim { .. }
                 ) => Drawing::Terrain(std::sync::Arc::new(edit.clone())),
+        Step::ScaleReferenceImage { ref material, anchor, factors } if request.steps.len() == 1 =>
+            Drawing::ScaleReference { material: material.clone(), anchor, factors },
         Step::Scale {
             target: formo_api::Target::Id { ref id },
             anchor,
@@ -751,6 +755,24 @@ impl Document {
         drawing: &mut Drawing,
         previous: std::sync::Arc<Changes>,
     ) -> Result<Reply> {
+        if let Drawing::ScaleReference { material, anchor, factors } = drawing {
+            let ProfileValue::ScaleReference { material: selected, factors: next } = value else {
+                return Err(conflict());
+            };
+            if family.is_some() || !path.is_empty() || !previous.reference_images_changed
+                || *material != selected || *factors == next
+            {
+                return Err(conflict());
+            }
+            let mut request = Request::new(Action::Apply);
+            request.unit = Unit::M;
+            request.base = Some(base.to_owned());
+            request.steps.push(Step::ScaleReferenceImage {
+                material: selected, anchor: *anchor, factors: next,
+            });
+            *factors = next;
+            return self.on_original(|doc| Ok(doc.dispatch_gesture(request, Some(&previous))));
+        }
         if let Drawing::Motion(selection) = &*drawing {
             if family.is_some() || selection.parent != path || !self.can_revise_motion() {
                 return Err(conflict());
@@ -885,7 +907,7 @@ impl Document {
                     }
                 }
             }
-            Drawing::Motion(_) => unreachable!("motion replay handled above"),
+            Drawing::ScaleReference { .. } | Drawing::Motion(_) => unreachable!("motion replay handled above"),
             Drawing::BoundEdit {
                 handle, original, ..
             } => {

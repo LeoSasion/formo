@@ -1057,6 +1057,26 @@ pub enum Step {
         u: [f64; 3],
         v: [f64; 3],
     },
+    /// Translate a single placed reference in request units. Existing paints stay fixed.
+    MoveReferenceImage { material: String, delta: [f64; 3] },
+    /// Rotate the image plane about a world axis through the pivot in request units.
+    RotateReferenceImage {
+        material: String,
+        pivot: [f64; 3],
+        axis: RotationAxis,
+        #[schemars(range(min = i32::MIN, max = i32::MAX))]
+        degrees: f64,
+    },
+    /// Scale along the two picture axes about a fractional anchor in the plane.
+    ScaleReferenceImage {
+        material: String,
+        anchor: [f64; 2],
+        factors: [f64; 2],
+    },
+    /// Fit one placed reference to a width in request units using its pixel aspect.
+    ResizeReferenceImage { material: String, width: f64 },
+    /// Lock this picture for tracing, independently of its layer.
+    SetReferenceLock { material: String, locked: bool },
     /// Set the display opacity of one placed reference without modifying its pixels.
     SetReferenceOpacity { material: String, percent: u8 },
     /// Workbench image and tile dimensions, independent of the request unit.
@@ -1662,6 +1682,11 @@ impl Step {
                 ..
             } | Self::DefineMaterial { .. }
                 | Self::PlaceReferenceImage { .. }
+                | Self::MoveReferenceImage { .. }
+                | Self::ResizeReferenceImage { .. }
+                | Self::RotateReferenceImage { .. }
+                | Self::ScaleReferenceImage { .. }
+                | Self::SetReferenceLock { .. }
                 | Self::SetReferenceOpacity { .. }
                 | Self::SetMaterialTexture { .. }
                 | Self::SetMaterialColor { .. }

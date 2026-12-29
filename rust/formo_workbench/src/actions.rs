@@ -166,7 +166,8 @@ impl NameTarget {
 
 pub(super) enum Dialog {
     #[cfg(not(target_arch = "wasm32"))]
-    ReferenceOpacity {
+    ReferenceProperty {
+        field: super::reference_image::Property,
         pick: super::reference_image::SelectedReference,
         text: String,
         focus: bool,
@@ -2192,6 +2193,8 @@ impl Workbench {
             && self.dialog.is_none()
         {
             #[cfg(not(target_arch = "wasm32"))]
+            self.bind_locked_image_menu(response);
+            #[cfg(not(target_arch = "wasm32"))]
             let part = response
                 .interact_pointer_pos()
                 .filter(|_| self.tool == super::Tool::Select)
@@ -2255,6 +2258,10 @@ impl Workbench {
                 self.menu_item(ui, ToggleSectionBox);
                 self.menu_item(ui, CameraSettings);
                 self.menu_item(ui, LockView);
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.unlock_image_menu(ui, response.id) {
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -2828,8 +2835,8 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Rail(editor) => finished = self.rail_editor(ui, editor),
             #[cfg(not(target_arch = "wasm32"))]
-            Dialog::ReferenceOpacity { pick, text, focus } => {
-                finished = self.reference_opacity_form(ui, pick, text, focus);
+            Dialog::ReferenceProperty { field, pick, text, focus } => {
+                finished = self.reference_property_form(ui, *field, pick, text, focus);
             }
             Dialog::Shortcuts => self.shortcut_editor(ui, &mut finished),
         });

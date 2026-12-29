@@ -16,7 +16,7 @@ pub(super) struct SurfaceAsset {
     alpha: bool,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
-    tile: Option<Arc<formo_core::model::textures::Tile>>,
+    pub(super) tile: Option<Arc<formo_core::model::textures::Tile>>,
 }
 
 #[derive(Clone, serde::Deserialize)]
@@ -182,6 +182,7 @@ pub(super) struct SurfaceDraws {
     textures: HashMap<String, wgpu::BindGroup>,
     opaque: Batches,
     images: Batches,
+    image_preview: Option<super::ImagePreview>,
     direct_opaque: bool,
     shared_opaque: Option<Arc<SharedFaceDraw>>,
     translucent: Batches,
@@ -231,6 +232,7 @@ impl SurfaceDraws {
             textures: HashMap::new(),
             opaque: Batches::default(),
             images: Batches::default(),
+            image_preview: None,
             direct_opaque: false,
             shared_opaque: None,
             translucent: Batches::default(),
@@ -324,19 +326,7 @@ impl SurfaceDraws {
             }
         }
         if !geometry.reference_images.is_empty() || self.has_images() {
-            let images: Vec<_> = geometry
-                .reference_images
-                .iter()
-                .filter(|image| self.textures.contains_key(&image.texture))
-                .map(|image| (image.texture.as_str(), image.vertices()))
-                .collect();
-            self.images.upload(
-                device,
-                queue,
-                images
-                    .iter()
-                    .map(|(id, vertices)| (Some(*id), vertices.as_slice())),
-            );
+            self.upload_images(device, queue, geometry, None);
         }
         self.last_placed_order = None;
         self.transparent_faces.clear();
@@ -563,6 +553,27 @@ impl SurfaceDraws {
                 (face.texture.as_deref(), face.vertices.as_slice())
             }),
         );
+    }
+
+    pub(super) fn preview_images(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, geometry: &Geometry, preview: Option<super::ImagePreview>) {
+        if self.image_preview != preview {
+            self.upload_images(device, queue, geometry, preview);
+        }
+    }
+
+    fn upload_images(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, geometry: &Geometry, preview: Option<super::ImagePreview>) {
+        let images: Vec<_> = geometry.reference_images.iter().enumerate()
+            .filter(|(_, image)| self.textures.contains_key(&image.texture))
+            .map(|(index, image)| {
+                let vertices = if let Some((_, corners)) = preview.filter(|(i, _)| *i == index) {
+                    ReferenceImage { corners, ..image.clone() }.vertices()
+                } else {
+                    image.vertices()
+                };
+                (image.texture.as_str(), vertices)
+            }).collect();
+        self.images.upload(device, queue, images.iter().map(|(id, vertices)| (Some(*id), vertices.as_slice())));
+        self.image_preview = preview;
     }
 
     pub fn clear_texture(&self, render: &mut wgpu::RenderPass<'_>) {

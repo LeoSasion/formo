@@ -159,6 +159,30 @@ impl Geometry {
         )
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn picture_bounds(row: &formo_core::model::textures::Reference) -> (Bounds, Mat3) {
+        let [o, u, v] = [row.origin, row.u, row.v].map(glam::DVec3::from);
+        let x = u.normalize();
+        let z = u.cross(v).normalize();
+        let basis = glam::DMat3::from_cols(x, z.cross(x), z);
+        let start = basis.transpose() * o;
+        let end = start + glam::DVec3::new(u.length(), v.length(), 0.);
+        (Bounds { min: start.as_vec3(), max: end.as_vec3() }, basis.as_mat3())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn picture_scale_at(
+        row: &formo_core::model::textures::Reference, grip: ScaleGrip, cursor: CursorProjection,
+        about_center: bool, uniform: bool,
+    ) -> Option<[f32; 3]> {
+        let [o, u, v] = [row.origin, row.u, row.v].map(glam::DVec3::from);
+        let [x, y, _] = grip.fractions(about_center);
+        let fixed = o + u * x + v * y;
+        let [a,b,_] = grip.direction.map(f64::from);
+        let arm = (u * a + v * b) * if about_center { 0.5 } else { 1. };
+        relative_scale(grip, cursor, fixed, arm, about_center, uniform)
+    }
+
     pub(super) fn scale_bounds(&self, selection: &[String]) -> Option<(Bounds, Mat3)> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.native_scale() {
@@ -202,18 +226,7 @@ impl Geometry {
             let arm = pose.frame.apply(std::array::from_fn(|i| {
                 f64::from(grip.direction[i]) * extent[i] * if about_center { 0.5 } else { 1. }
             }));
-            // Subtract the true pivot before narrowing to the viewport
-            // basis. Never estimate a short arm by differencing distant
-            // rounded world-space handle positions.
-            let mut frame = cursor.frame;
-            frame.eye_position = (frame.eye_position.as_dvec3() - glam::DVec3::from(fixed)).as_vec3();
-            let relative = ScaleGrip {
-                center: [0.; 3],
-                fixed: [0.; 3],
-                handle: arm.map(|v| v as f32),
-                ..grip
-            };
-            return scale_factors(relative, frame.ray(cursor.rect, cursor.pointer), about_center, uniform);
+            return relative_scale(grip, cursor, fixed.into(), arm.into(), about_center, uniform);
         }
         #[cfg(target_arch = "wasm32")]
         let _ = selection;
@@ -344,6 +357,24 @@ pub(super) fn nearest_handle(cursor: CursorProjection, handles: &[ScaleGrip]) ->
         })
         .min_by(|a, b| a.0.total_cmp(&b.0).then(b.1.total_cmp(&a.1)))
         .map(|(_, _, grip)| grip)
+}
+
+// Subtract the true pivot before narrowing to the viewport basis. Never
+// infer a short arm by subtracting two rounded world-space handles.
+#[cfg(not(target_arch = "wasm32"))]
+fn relative_scale(
+    grip: ScaleGrip, cursor: CursorProjection, fixed: glam::DVec3, arm: glam::DVec3,
+    about_center: bool, uniform: bool,
+) -> Option<[f32; 3]> {
+    let mut frame = cursor.frame;
+    frame.eye_position = (frame.eye_position.as_dvec3() - fixed).as_vec3();
+    let relative = ScaleGrip {
+        center: [0.; 3],
+        fixed: [0.; 3],
+        handle: arm.as_vec3().to_array(),
+        ..grip
+    };
+    scale_factors(relative, frame.ray(cursor.rect, cursor.pointer), about_center, uniform)
 }
 
 pub(super) fn scale_factors(

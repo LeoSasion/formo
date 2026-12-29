@@ -6,6 +6,45 @@
 
 下表中的路径相对 `rust/formo_workbench/src`。输入指无窗口 egui 事件。离屏指独立 GPU 像素验证。窗口回放在 Windows 原生窗口注入 egui 事件。普通窗口键鼠、窗口回放、离屏和无窗口结果分别记录。均为本地开发版。
 
+## M304 · 锁定单张底图并穿透选择
+
+- D16n。锁定后清除底图选中态，选择、M、Q、S 跳过锁定图，仍可沿底图及边界推断。叠图先排除锁定图再比较深度。与旧版一致，有面时优先按可选内容取样，无面时可取露出的锁定图。右键在下方对象的菜单内按名解锁，成功后选中图片。同层的其他图保持可编辑，图层锁和可见性继续生效。
+- 单图锁写入 FM 36，旧构建无法打开。最后一张解锁后按现有数据使用 FM 32 至 35。内核 material_images、history、fm_attributes 共 49 项通过，覆盖失效版本、权限、锁定期间变换与改值拒绝、预览、撤销重做、重新读入和版本误标。工作台无窗口 1243 通过、52 默认忽略。API 6 和 CLI connected_room 通过。桌面、回放、CLI 和 WebAssembly 库编译通过，后者保留既有 set_scene 未使用警告。
+- 后台增量 qa-20261226-141336 完成 114 步，核对右键菜单截图。底图比网格高 250 mm，重开后同一位置点选得到下方的面，矩形起点仍在图上。解锁后自动选中，撤销恢复原状态。qa-20261226-141638 第二次初始化 DX12 成功，16 套通过，含参考图、取样、贴图定位、选择、图层、焦点、保存历史和连续房间。排除 replay.fm，18 份 FM 与 141336、140348 和先前样本归一一致。Windows DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，未取得系统焦点。普通键鼠和其他后端仍待验。
+- 141408 在前 10 套通过后停于 reference-move 的首次取样检查，未计整批通过。当时有无窗口测试并行运行，原因未确定。将吸管启用、样本状态、场景与镜头一致性分开断言，未改生产取样行为。停止并行测试后复测通过。
+- 本地调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M304-20261226-141619/formo_workbench.exe`，打开同目录 reference-lock.fm。42 份 FM 经 CLI 只读核验，哈希不变。检查点 `checkpoint/formo-M304-20261226-141619`。接续先核对期间修改，再做 D16o 炸开图片。本次 Goal 周期禁止置顶或抢焦点，优先无窗口测试，窗口回放仅限 FORMO_QA_BACKGROUND=1。日常增量，图片大类完成后后台全量。Alpha 范围不变。
+
+## M303 · 参考图片手柄缩放和镜像
+
+本次 Goal 周期内用户正在使用电脑。不得弹出置顶、抢焦点或切换到测试窗口。优先无窗口测试，窗口回放仅限能保持后台的模式，设置 FORMO_QA_BACKGROUND=1 并保留系统焦点保护。可能影响前台的验收留待以后。
+- D16m。对照旧版 tools/scale.py 的拖动、输入和重复改值，以及 core/history.py 的 ScaleImagePlanesCommand。根层级单图可先选再按 S，也可按 S 再点图。拖角点等比，边中点单轴，Ctrl 切换中心，Shift 切换等比，负倍率镜像。可键入实际尺寸或倍率。完成后直接输入新值沿用原固定点和初始尺寸，多次修正只占一个撤销位置。
+- 内核 material_images 31、history 和 fm_attributes 共 17 项通过。工作台无窗口 1241 通过、52 默认忽略。含旋转后局部轴、与网格边重合的手柄、锁定图层、修正失败的回滚、旧格式误标、共享像素、历史与重开。API 6 项和 CLI connected_room 通过。独立桌面、回放、CLI 和 WebAssembly 库编译通过，后者仍有既有 set_scene 未使用警告。
+- 后台增量 qa-20261226-135816 通过 120 步，DX12 第三次初始化成功。扩展后的 qa-20261226-140016 通过 130 步，含拖动后连续输入 800 mm 和 0.75 倍、一步撤销、重做、镜像、重开再取样。检查预览与镜像截图及像素。qa-20261226-140348 第二次初始化 DX12 成功，18 套通过，覆盖参考图、取样、几何与实例缩放、单位、公式、图层、历史、焦点恢复及连续房间。排除 replay.fm，20 份 FM 与 140016、135020 及先前通过样本归一一致。通过的回放均为 Windows DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，未取得系统焦点。普通鼠标及其他后端待验。
+- qa-20261226-140059 在完成 16 套后，连续房间第 272 步收到系统焦点，立即中止，不计整批通过。仅在 Windows 后台回放窗口设置 WS_EX_NOACTIVATE 和 WS_EX_TOOLWINDOW，取消任务栏入口并复核窗口样式。原有系统焦点检查仍然有效。后续 18 套含 pointer-return 和 focus-return。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M303-20261226-140243/formo_workbench.exe`，同目录 reference-scale.fm。41 份 FM 经 CLI 只读核验，哈希不变。独立拉伸且不符合图块尺寸和像素比例的底图使用 FM 35，旧版本无法打开。检查点 `checkpoint/formo-M303-20261226-140243`。接续先核对期间改动，再查 D16n 单图锁定及 D16o 炸开。日常增量，图片大类结束再全量。Alpha 范围不变。
+
+## M302 · 旋转参考图片
+
+- D16l。原生工作台在根层级选单张图片按 Q，或按 Q 从露出的部分直接指定中心。拖动可定轴，方向键可锁轴，支持预览、点击确认、输入带符号角度和 Esc。沿用旧版 tools/rotate.py 的中心与双边向量语义。已有面贴图保持原样，再取样时用新方向。复制图片、混选及图片组仍未开放。
+- 工作台无窗口 1237 通过、52 默认忽略。内核 material_images、history、fm_attributes 共 46 项通过，覆盖斜轴、毫米中心、尺寸和透明度、图层、拒绝失效请求和重开。API 6 项及 CLI connected_room 通过。桌面、回放、CLI 和 WebAssembly 库编译成功，后者保留既有 set_scene 未使用警告。
+- 首轮暴露俯视时量角器侧对镜头，空白处无法指定起始方向。修正后沿可见直径取方向。回放从图片内侧吸附到底边中点，将正视切换和重开比较分开。后台增量 qa-20261226-135003 完成 131 步，qa-20261226-135020 的 15 套通过，含图片、取样、几何与剖面旋转、焦点恢复、历史和连续房间。检查预览、确认、立起后的正视截图与像素。排除 replay.fm，21 份 FM 对照 135003、133807、132622、131333 和 123555 归一一致。Windows DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，未取得系统焦点。普通鼠标和其他后端待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M302-20261226-135121/formo_workbench.exe`，同目录 reference-turn.fm。40 份 FM 经 CLI 只读核验，哈希不变。本地 `checkpoint/formo-M302-20261226-135121`。恢复先核对期间修改，再从 D16m 图片手柄缩放继续。日常增量，图片大类结束再全量。Alpha 范围不变。
+
+## M301 · 参考图片按实际宽度定标
+
+- D16k。旧版 `views/main_window.py::_on_image_size` 调用 `core/image_plane.py::scaled`，即使放置时拉伸过也恢复像素比例。原生版右键和实体信息可输入宽度，沿用长度单位和计算式，显示对应高度。Esc、非法值及尺寸未变不写历史。固定原点和方向，只改两条图片边向量。已有涂装和材质图块保持原样，再取样时用新尺寸。
+- 工作台无窗口 1234 通过、52 默认忽略。内核 material_images 28、fm_attributes 和 history 共 17 项通过。覆盖错标格式、拉伸后复原比例、斜放、精度、隐藏与锁定、失效版本、撤销重做、重开后继续移动和调淡。底图尺寸与图块不同才用 FM 34。API 6 和 CLI connected_room 通过。独立桌面、回放、CLI 及 WebAssembly 库编译成功，后者仍有既有 set_scene 未使用警告。
+- 后台增量 qa-20261226-133551 跑完 121 步，发现 625 mm 显示成 0.63 m 和不透明度一行被遮挡。修正后 133807 的 11 套通过，核对对话框、实体信息、像素、两面独立映射、历史、重开、单位、计算式、图层、图钉及连续房间。排除 replay.fm，13 份 FM 与 133551、132622、131333 和 123555 的对应文件归一后一致。两次均为 Windows DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，未获取系统焦点。普通鼠标和其他后端仍待验。
+- 本地调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M301-20261226-134002/formo_workbench.exe`，打开同目录 reference-size.fm。39 份 FM 经 CLI 只读核验，哈希不变。检查点 `checkpoint/formo-M301-20261226-134002`。恢复先核对期间修改，再从 D16l 的 Q 旋转底图继续。日常增量，图片大类完成后全量。Alpha 范围不变。
+
+## M300 · 用 M 移动单张参考图片
+
+- D16j。旧版 `tools/move.py` 和 `core/history.py` 的 MoveImagePlanesCommand 用基点和位移改变图片原点。原生根层级支持先选图按 M、空选按 M 后点图、两次点选和直接拖动。面与底图共面时优先选面。预选图片时基点可在图外。支持方向键、距离及三维坐标，Esc 取消预览。复制模式明确拒绝，不能借移动图片修改背后几何。
+- 修复了跨帧拖动时选择动作清掉按下状态、松开后位置回退的问题。预览只更新图片顶点和选框。移动时复验原点、文档版本、图层和显示精度。已有涂装保留，再取样按新原点定位。未改 FM 版本。
+- 工作台无窗口 1233 通过，52 默认忽略。material_images 26、API 6、CLI connected_room 通过。独立桌面、回放、CLI 和 WebAssembly 库编译成功，WebAssembly 仍提示已有 set_scene 未使用。CLI 只读查询 38 份 FM，哈希不变。
+- 后台增量 qa-20261226-132536 的 reference-move 共 101 步，核对预览、取消、确认的图片位置和已涂面像素、单次撤销重做、保存及关闭重开。132622 共 11 套通过，含图片与吸管、移动数值和坐标、分屏、指针和焦点恢复、保存历史、连续房间和分面。排除 replay.fm，13 份 FM 与 132536、131333 及 123555 归一后一致。Windows DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，两轮均未获得系统焦点。第二轮 DX12 第三次尝试启动成功。普通鼠标、其他后端和显卡待验。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M300-20261226-132944/formo_workbench.exe`，同目录打开 reference-move.fm。本地 `checkpoint/formo-M300-20261226-132944`。重启先检查期间变化，从 D16k 实际宽度继续。复制、多图混选、旋转、缩放和炸开仍分开核对。日常增量，图片大类完成后全量。未改变 Alpha 范围。
+
 ## M299 · 单选参考图片与不透明度
 
 - D16i。旧版 views/main_window.py::_on_image_opacity 用 5% 至 100%，tools/paint.py::_sample_image 带走取样时的透明度。原生版现可点选图片露出部分，右键或从实体信息调整。Esc、未确认的输入和重复值不写模型。选图与选面独立。调淡后保留选框，图层隐藏或被截面切过时隐藏。
@@ -413,7 +452,12 @@
 |D16g|用吸管从单独放置的参考图片吸取贴图|tools/paint.py 的 _sample_image 比较图像和面遮挡，沿图片平面取纹理、实际尺寸和透明度|M297。原生“文件 → 导入参考图片”按两点或尺寸放在当前图层。reference_image.rs、viewport_image_trace.rs、viewport_native.rs、modeling_tools.rs 和内核 textures::Reference 复用平面投影与单一事务。原生 PNG/JPEG、透明像素、贴面优先、图层隐藏、共面相位、撤销与 FM 32 重开见 native_reference_image、material_images、reference-image。独立透明度调节、旧 Qt 图片组与系统文件选择框另列。|
 |D16h|偏心拖红钉、按 Ctrl 松开绿钉、提钉 Esc、切走窗口、定位中右键|tools/texture_position.py 的 _held_drag_point、on_cancel 和 context_menu|M296。viewport.rs、viewport_texture_position.rs、view_grid.rs、actions.rs、texture_position.rs。native_texture 输入测试验证同帧松键、吸附、取消、翻转、旋转与单次提交，texture-pins 后台回放验证菜单、历史和重开。普通鼠标待验。|
 |D16i|点选单独的参考图片，右键调整不透明度，吸管取样并涂到另一面|400d6bda^ 的 views/main_window.py::_on_image_opacity 接受 5% 至 100%，步长 5%，tools/paint.py::_sample_image 取用当前透明度|M299。viewport_image_trace.rs、reference_image.rs、actions.rs、inspector.rs 与内核 textures、batch。单选与几何分开，右键和实体信息共用对话框。调淡后用 FM 33，原图像素及已涂面不变。native_reference_image、material_images、reference-opacity 核对取消、独立透明度、原像素透明、单次历史和重开。详见[说明](rust-standalone.md)。|
-|D16j|选底图按 M 或空选 M 点图，移动后取样。另查右键尺寸、旋转、缩放和炸开|400d6bda^ 的 tools/move.py、core/history.py 的 MoveImagePlanesCommand 与 views/main_window.py 的图像右键菜单|M299 对照。原生版还不能改变已放图片的位置。接续从预选及空选移动开始，保持边向量与已涂面，复核锁定、重开与共享关系。调整图片尺寸、旋转、缩放、混选和炸开分开核对。|
+|D16j|选底图按 M 或空选 M 点图，移动后取样。另查右键尺寸、旋转、缩放和炸开|400d6bda^ 的 tools/move.py、core/history.py 的 MoveImagePlanesCommand 与 views/main_window.py 的图像右键菜单|M300。reference_image.rs、viewport.rs、viewport_material.rs、tool_values.rs 与内核 textures、batch。单图预选 M 或空选 M 点图，可拖动、分两次点选、锁轴或输入位移。图片移动后重采样使用新原点。material_images、native_reference_image_move、reference-move 核对遮挡、取消、快慢拖、共享纹理、涂装、历史和重开。旋转和缩放见 D16l、D16m。多图混选、复制和炸开另查。|
+|D16k|单选底图，右键按实际宽度等比调整，随后取样涂装|400d6bda^ 的 views/main_window.py::_on_image_size 和 TransformImagePlaneCommand 固定原点，宽度按米输入，保持比例|M301。reference_image.rs、actions.rs、inspector.rs 复用文档单位和数值计算，右键及实体信息均可改宽。textures、batch 和 fm 固定原点、恢复原像素比例，尺寸独立于材质时用 FM 34。reference_width、native_reference_image_resize 和 reference-size 验证权限、取消、尺寸精度、重采样、历史和重开。|
+|D16l|选中图片按 Q，指定中心和转轴，把平面底图转成立面，检验方向、比例和新取样|400d6bda^ 的 tools/rotate.py 调用 core/history.py 的 RotateImagePlanesCommand。原点绕中心转动，两条边向量跟随转动|M302 原生根层级单图。reference_image、viewport、modeling_tools 与内核 textures 共用同一旋转计算。支持预选、直接拾取、拖轴、锁轴、输入角度和 Esc。保留已有面 UV，复制模式和锁定图层拒绝写入。普通鼠标待验。|
+|D16m|选一张底图按 S，拖动缩放手柄，检查固定点、像素比例、取样、历史和重开|400d6bda^ 的 tools/scale.py 将锚点、倍率和局部坐标轴传给 core/history.py 的 ScaleImagePlanesCommand|M303。viewport_edit、reference_image 和内核 textures、document/redraw 支持单图局部轴八手柄、Ctrl 中心、Shift 等比、数值、镜像及连续改值，一次撤销。原涂装不变。D16k 恢复像素比例，S 可独立拉伸。material_images、native_reference_image_scale 和 reference-scale 覆盖。普通鼠标待验。|
+|D16n|右键锁定底图，在图上绘制，点选穿透，重开后右键解锁|400d6bda^ 的 views/main_window.py::_on_toggle_image_lock、_unlock_image 和 core/image_plane.py::to_dict。views/viewport/image_planes.py::pick_image_plane 跳过锁定图，projection.py 仍用 image_plane_at 推断。旧版 tools/paint.py 在无面处仍能取样。|M304。viewport_image_trace.rs 在比较深度前过滤不可选底图。actions.rs、reference_image.rs 与内核 batch、fm 负责菜单、权限、历史和保存。锁定后主动取消选中，保留绘图平面与边界，右键按名解锁即选中。material_images、native_reference_image_lock、reference-lock 覆盖同层隔离、两图重叠、穿透、取样、重开和改动回滚。普通鼠标待验。|
+|D16o|右键炸开底图，查看正反纹理和已有相邻几何，一步撤销|400d6bda^ 的 views/main_window.py::_on_explode_image 和 core/image_plane.py::as_group。转成独立组内的双面贴图面，继承图层|待迁移。核对旧版图片成组与组件入口、透明度、镜像、已有材质和权限要求。保护原文件及历史。|
 |U3|B 涂装与 Alt 取色|新 UI 现有材质栏|brush_and_eyedropper 通过，正反面分别涂色，重开后两侧和相邻面独立。brush_uses_all 验证跨网格选面整批撤销|
 |V1|拖动阈值、指针丢失、切换视口|views/viewport/interaction.py|viewport.rs 的 transform_drag、viewport_uses_owned_gestures 和 view_grid.rs 的 split_snapshots、layout_preserves 覆盖。已禁止非活动窗格悬停递交局部拾取或拖动。普通窗口最小化恢复和跨窗格拖动见 V1b，按住鼠标切窗待验|
 |V1a|预选面，M 按住拖动，窗口失焦和恢复后立即松手。另试按下时失焦，恢复后稍晚才松手|V1 取消手势的约定。一次输入可能包含失焦、恢复和松手，最后的焦点值不能判断手势是否连续|M212。旧路径会误提交一次移动，按下和失焦同帧时还可能误选面。view_grid.rs 发现失焦事件就中断这帧的窗格输入，viewport.rs 忽略旧松手。interrupted_drag、interrupted_press 先失败后通过，覆盖再次拖动、撤销、Shift 调焦和下一次单击。系统实际切窗仍待手测。|

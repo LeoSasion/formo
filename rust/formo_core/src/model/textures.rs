@@ -101,6 +101,8 @@ impl Tile {
 #[serde(deny_unknown_fields)]
 pub struct Reference {
     pub material: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
     #[serde(default = "opaque", skip_serializing_if = "is_opaque")]
     pub opacity: u8,
     pub layer: String,
@@ -115,10 +117,134 @@ fn is_opaque(value: &u8) -> bool { *value == opaque() }
 impl Reference {
     pub(super) const MAX_COUNT: usize = 256;
 
-    pub fn corners(&self) -> [[f32; 3]; 4] {
+    pub fn size(&self) -> [f64; 2] {
+        [self.u, self.v].map(|a| a.into_iter().map(|x| x * x).sum::<f64>().sqrt())
+    }
+
+    fn fitted_size(width: f64, [w, h]: [u32; 2]) -> [f64; 2] {
+        [width, width * f64::from(h) / f64::from(w)]
+    }
+
+    /// Qt's image-size action restores the raster's original proportions, even
+    /// after free placement. Never rescale the shared material tile or pixels.
+    pub fn resized(&self, width: f64, pixels: [u32; 2]) -> Option<Self> {
+        let [w, h] = self.size();
+        let wanted = Self::fitted_size(width, pixels);
+        let mut resized = self.clone();
+        resized.u = self.u.map(|x| x * (width / w));
+        resized.v = self.v.map(|x| x * (wanted[1] / h));
+        (resized.valid(wanted) && resized.precise_corners()).then_some(resized)
+    }
+
+    fn plane_points(&self) -> [[f64; 3]; 4] {
         use sculta_core::math::Vec3 as V;
         let [o, u, v] = [self.origin, self.u, self.v].map(V::from_array);
-        [o, o + u, o + u + v, o + v].map(|p| p.to_array().map(|x| x as f32))
+        [o, o + u, o + u + v, o + v].map(|p| p.to_array())
+    }
+
+    fn precise_corners(&self) -> bool {
+        self.plane_points().into_iter().all(|p| {
+            super::geometry::precise_point(p, "Image corner loses precision.").is_ok()
+        })
+    }
+
+    /// Preview and commit use the same signed turn. FM stores the precise
+    /// plane, while the viewport must represent each independently turned corner.
+    pub fn rotated(
+        &self,
+        pivot: [f64; 3],
+        axis: formo_api::RotationAxis,
+        degrees: f64,
+        tile: &Tile,
+    ) -> Result<Self> {
+        if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&degrees) || degrees % 360. == 0. {
+            return fail("rotation", "Use a nonzero turn in the supported degree range.");
+        }
+        let turn = super::geometry::Orientation::about(axis, degrees)?;
+        let mut next = self.clone();
+        next.origin = turn.pivoted(self.origin, pivot)?.1;
+        next.u = turn.apply(self.u);
+        next.v = turn.apply(self.v);
+        if !next.valid(self.size()) || !next.valid_for_tile(tile) || !next.precise_corners() {
+            return fail("precision", "The rotated image loses its size or location.");
+        }
+        let corners = next.corners();
+        for (start, end) in self.plane_points().into_iter().zip(corners) {
+            let (_, exact) = turn.pivoted(start, pivot)?;
+            if (0..3).any(|i| (f64::from(end[i]) - exact[i]).abs() >= 0.00005) {
+                return fail("precision", "A rotated image corner loses precision.");
+            }
+        }
+        if corners == self.corners() {
+            return fail("unchanged", "Reference rotation is unchanged at display precision.");
+        }
+        Ok(next)
+    }
+
+    /// Fractional coordinates stay relative to the original plane even for
+    /// mirrored axes. Preview and commit never derive a pivot from screen pixels.
+    pub fn scaled(&self, anchor: [f64; 2], factors: [f64; 2]) -> Result<Self> {
+        use sculta_core::math::Vec3 as V;
+        if !anchor.iter().all(|v| (0.0..=1.).contains(v))
+            || !factors.iter().all(|v| v.is_finite() && *v != 0.)
+        {
+            return fail("scale", "Use a fixed point on the picture and nonzero factors.");
+        }
+        let [o, u, v] = [self.origin, self.u, self.v].map(V::from_array);
+        let [x, y] = anchor;
+        let [a, b] = factors;
+        let pivot = o + u * x + v * y;
+        let mut next = self.clone();
+        next.origin = (o + u * (x * (1. - a)) + v * (y * (1. - b))).to_array();
+        next.u = (u * a).to_array();
+        next.v = (v * b).to_array();
+        let [w, h] = self.size();
+        if !next.valid([w * a.abs(), h * b.abs()]) || !next.precise_corners() {
+            return fail("precision", "Check the picture dimensions and corner precision.");
+        }
+        let corners = next.corners();
+        for ([s,t], p) in [[0.,0.], [1.,0.], [1.,1.], [0.,1.]].into_iter().zip(corners) {
+            let target = (pivot + u * ((s - x) * a) + v * ((t - y) * b)).to_array();
+            if (0..3).any(|i| (f64::from(p[i]) - target[i]).abs() >= 0.00005) {
+                return fail("precision", "A scaled image corner loses precision.");
+            }
+        }
+        if corners == self.corners() {
+            return fail("unchanged", "Image scale is unchanged at display precision.");
+        }
+        Ok(next)
+    }
+
+    pub(super) fn valid_for_tile(&self, tile: &Tile) -> bool {
+        self.valid(tile.metres) || (self.valid(self.size()) && self.precise_corners())
+    }
+
+    pub(super) fn matches_tile_or_pixels(&self, tile: &Tile) -> bool {
+        self.valid(tile.metres)
+            || (self.valid(Self::fitted_size(self.size()[0], tile.pixels)) && self.precise_corners())
+    }
+
+    /// Retain the precise plane and require the same visible displacement at all four corners.
+    pub fn translated(&self, delta: [f64; 3], tile: &Tile) -> Option<Self> {
+        if delta.iter().map(|d| d * d).sum::<f64>() <= 1e-8 {
+            return None;
+        }
+        let mut moved = self.clone();
+        moved.origin = std::array::from_fn(|i| self.origin[i] + delta[i]);
+        if !moved.valid_for_tile(tile) {
+            return None;
+        }
+        for (old, new) in self.corners().into_iter().zip(moved.corners()) {
+            super::geometry::point(new.map(f64::from)).ok()?;
+            if (0..3).any(|i| (f64::from(new[i]) - f64::from(old[i]) - delta[i]).abs() >= 0.00005) {
+                return None;
+            }
+        }
+        Some(moved)
+    }
+
+    pub fn corners(&self) -> [[f32; 3]; 4] {
+        self.plane_points().map(|p| p.map(|x| x as f32))
     }
 
     pub(super) fn valid(&self, metres: [f64; 2]) -> bool {
@@ -127,7 +253,7 @@ impl Reference {
         if !(5..=100).contains(&self.opacity) {
             return false;
         }
-        let lengths = [u, v].map(|a| a.dot(a).sqrt());
+        let lengths = self.size();
         if !lengths.into_iter().zip(metres).all(|(l, m)| {
             (0.0001..=1e5).contains(&l) && (l - m).abs() <= 1e-6 * l
         }) || u.dot(v).abs() > 1e-6 * lengths[0] * lengths[1] {

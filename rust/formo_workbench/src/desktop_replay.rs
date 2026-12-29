@@ -177,6 +177,11 @@ impl Suites {
                     | "reference-image"
                     | "solid-mixed"
                     | "reference-opacity"
+                    | "reference-move"
+                    | "reference-size"
+                    | "reference-turn"
+                    | "reference-scale"
+                    | "reference-lock"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -3760,7 +3765,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 12523 {
+        while n == 0 && self.clipboard_phase < 13120 {
             let (name, end) = match self.clipboard_phase {
                 0..=1129 => ("clipboard", 1130),
                 1130..=1162 => ("scenes", 1163),
@@ -3964,7 +3969,12 @@ impl Replay {
                 12216..=12276 => ("texture-pins", 12277),
                 12277..=12337 => ("reference-image", 12338),
                 12338..=12401 => ("solid-mixed", 12402),
-                _ => ("reference-opacity", 12523),
+                12402..=12522 => ("reference-opacity", 12523),
+                12523..=12623 => ("reference-move", 12624),
+                12624..=12744 => ("reference-size", 12745),
+                12745..=12875 => ("reference-turn", 12876),
+                12876..=13005 => ("reference-scale", 13006),
+                _ => ("reference-lock", 13120),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4101,7 +4111,12 @@ impl Replay {
                     self.brick_detail_cycle(ctx, raw, name, self.clipboard_phase - (end - steps))?
                 }
                 "reference-image" => self.reference_image_cycle(ctx, raw, self.clipboard_phase - 12277, "reference-image.fm")?,
-                "reference-opacity" => self.reference_opacity_cycle(ctx, raw, self.clipboard_phase - 12402)?,
+                "reference-move" => self.reference_move_cycle(ctx, raw, self.clipboard_phase - 12523)?,
+                "reference-opacity" => self.reference_property_cycle(ctx, raw, self.clipboard_phase - 12402, false)?,
+                "reference-lock" => self.reference_lock_cycle(ctx, raw, self.clipboard_phase - 13006)?,
+                "reference-scale" => self.reference_scale_cycle(ctx, raw, self.clipboard_phase - 12876)?,
+                "reference-turn" => self.reference_turn_cycle(ctx, raw, self.clipboard_phase - 12745)?,
+                "reference-size" => self.reference_property_cycle(ctx, raw, self.clipboard_phase - 12624, true)?,
                 "texture-pins" => self.texture_pins_cycle(ctx, raw, self.clipboard_phase - 12216)?,
                 "paint-sample" => self.paint_sample_cycle(ctx, raw, self.clipboard_phase - 12177)?,
                 "terrain-build" => self.terrain_build_cycle(ctx, raw, self.clipboard_phase - 12063)?,
@@ -4449,6 +4464,11 @@ impl Replay {
                     | "reference-image"
                     | "solid-mixed"
                     | "reference-opacity"
+                    | "reference-move"
+                    | "reference-size"
+                    | "reference-turn"
+                    | "reference-scale"
+                    | "reference-lock"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -5254,6 +5274,37 @@ impl Replay {
     }
 }
 
+// Only the replay window may opt out of shell activation. Winit can rebuild
+// its extended style when showing the window, so check it after creation too.
+#[cfg(windows)]
+fn background_window(window: &impl eframe::wgpu::rwh::HasWindowHandle) -> std::io::Result<()> {
+    use eframe::wgpu::rwh::RawWindowHandle;
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongW, SetWindowLongW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW,
+        },
+    };
+    let RawWindowHandle::Win32(handle) = window.window_handle().map_err(std::io::Error::other)?.as_raw() else {
+        return Err(std::io::Error::other("Expected a Win32 replay window"));
+    };
+    // SAFETY: the caller owns this live eframe window on its event thread.
+    // Preserve all unrelated style bits, including pointer passthrough.
+    unsafe {
+        let hwnd = handle.hwnd.get() as HWND;
+        let current = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let desired = (current | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
+        if current != desired {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, desired as i32);
+            if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 != desired {
+                return Err(std::io::Error::other("Cannot disable replay window activation"));
+            }
+        }
+    }
+    Ok(())
+}
+
 impl App for Replay {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         self.app.clear_color(visuals)
@@ -5284,6 +5335,12 @@ impl App for Replay {
         self.app.finish_close(ctx);
     }
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if self.background && !self.app.closing && let Err(error) = background_window(frame) {
+            let _ = self.done.send(Err(error.to_string()));
+            self.app.finish_close(ctx);
+            return;
+        }
         self.app.update(ctx, frame);
         ctx.request_repaint();
     }
@@ -5324,6 +5381,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let options = eframe::NativeOptions {
         viewport: if background {
             viewport.with_active(false)
+                .with_taskbar(false)
                 .with_window_level(egui::WindowLevel::AlwaysOnBottom)
                 .with_mouse_passthrough(true)
         } else {
@@ -5356,6 +5414,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         "FORMO · Desktop replay",
         options,
         Box::new(move |cc| {
+            #[cfg(windows)]
+            if background {
+                background_window(cc)?;
+            }
             let mut app = Workbench::standalone(cc, Some(path.clone()))?;
             if suites.includes("group-display") {
                 let settings = app.imports.group_edit;

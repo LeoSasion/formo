@@ -2629,16 +2629,31 @@ impl Workbench {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(image) = self.current_reference().cloned() {
-            field(ui, self.t("Reference image", "参考图片"), &image.material, None, false);
-            field(ui, self.t("Layer", "图层"), &image.layer, None, false);
+            // Keep both property controls visible below the outliner.
+            let field = |ui: &mut Ui, label: &str, value: &str, dropdown| {
+                field_with_height(ui, label, value, None, dropdown, 34.)
+            };
+            field(ui, self.t("Reference image", "参考图片"), &image.material, false);
+            field(ui, self.t("Layer", "图层"), &image.layer, false);
+            use super::reference_image::Property;
+            let allowed = self.can_edit_reference_property(&image);
+            let [w,h] = image.size.map(|m| self.reference_dimension(m));
+            let size = field(ui, self.t("Image size", "图片尺寸"), &format!("{w} × {h}"), allowed);
+            #[cfg(feature = "qa-benchmark")]
+            if ui.clip_rect().contains(size.rect.center()) {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-ref-entity-size"), size.rect.center()));
+            }
+            if size.clicked() {
+                self.edit_reference_property(image.clone(), Property::Size);
+            }
             let percent = format!("{}%", image.opacity);
-            let opacity = field(ui, self.t("Opacity", "不透明度"), &percent, None, self.can_edit_reference(&image));
+            let opacity = field(ui, self.t("Opacity", "不透明度"), &percent, allowed);
             #[cfg(feature = "qa-benchmark")]
             if ui.clip_rect().contains(opacity.rect.center()) {
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-ref-entity-opacity"), opacity.rect.center()));
             }
             if opacity.clicked() {
-                self.edit_reference_opacity(image);
+                self.edit_reference_property(image, Property::Opacity);
             }
             return;
         }
@@ -3353,9 +3368,20 @@ fn field(
     paint: Option<&Material>,
     dropdown: bool,
 ) -> egui::Response {
+    field_with_height(ui, label, value, paint, dropdown, 41.)
+}
+
+fn field_with_height(
+    ui: &mut Ui,
+    label: &str,
+    value: &str,
+    paint: Option<&Material>,
+    dropdown: bool,
+    height: f32,
+) -> egui::Response {
     let compact = compact_outliner(ui);
     let font = FontId::proportional(if compact { 16.0 } else { 17.0 });
-    let (id, row) = ui.allocate_space(egui::vec2(ui.available_width(), 41.0));
+    let (id, row) = ui.allocate_space(egui::vec2(ui.available_width(), height));
     let start = row.left() + (row.width() * 0.39).round();
     let area = row.with_min_x(start);
     let response = ui.interact(

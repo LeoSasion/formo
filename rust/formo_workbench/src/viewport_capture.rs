@@ -250,6 +250,7 @@ impl Viewport {
             photo,
             None,
             None,
+            None,
             Vec::new(),
         );
         if photo.is_none_or(|photo| photo.show_model) {

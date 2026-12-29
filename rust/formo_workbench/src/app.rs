@@ -2225,6 +2225,16 @@ impl Workbench {
 
     fn finish_gesture(&mut self, line_closed: bool) {
         if let Some(gesture) = self.pending_gesture.take() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Gesture::ReferenceUnlocked(material) = &gesture
+                && self.tool == Tool::Select && !self.selected_while_busy
+                && let Some((_, row)) = self.viewport.visible_reference(material)
+                && !row.locked
+            {
+                self.select_reference(&row.clone(), egui::Modifiers::NONE);
+                self.gesture = Gesture::Idle;
+                return;
+            }
             self.clear_single_use_mode();
             self.plane = Default::default();
             self.viewport.axis_lock = None;
@@ -2311,7 +2321,11 @@ impl Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         self.stop_tracing();
         self.north.cancel();
+        #[cfg(not(target_arch = "wasm32"))]
+        let keep = matches!(tool, Tool::Move | Tool::Select | Tool::Rotate | Tool::Scale).then(|| self.current_reference().cloned()).flatten();
         self.reference_image = Default::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        { self.reference_image.selected = keep; }
         self.follow_me = None;
         #[cfg(not(target_arch = "wasm32"))]
         self.walkthrough.close();
@@ -3882,7 +3896,7 @@ impl Workbench {
                     return None;
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                if self.current_reference().is_some() {
+                if self.current_reference().is_some() && matches!(self.gesture, Gesture::Idle) {
                     self.reference_image.selected = None;
                     return None;
                 }

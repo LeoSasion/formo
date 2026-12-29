@@ -1341,6 +1341,31 @@ impl Workbench {
         let selectable = self.is_native() && self.edit_path.is_empty() && !self.busy;
         #[cfg(not(target_arch = "wasm32"))]
         let picking_move_base = matches!(tool, ViewportTool::Move(None));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let active_image = matches!(self.gesture, super::Gesture::Idle | super::Gesture::MoveReference { .. }
+                | super::Gesture::Scale { image: Some(_), .. }
+                | super::Gesture::Rotate { selection: Some(super::modeling_tools::RotationTarget::Image(_)), .. });
+            self.viewport.reference_motion = (selectable && active_image
+                && matches!(tool, ViewportTool::Move(_) | ViewportTool::Rotate { .. } | ViewportTool::Scale { .. })
+                && (!matches!(tool, ViewportTool::Scale { .. }) || self.current_reference().is_none_or(|p| self.can_edit_reference(p)))
+                && selection.is_empty() && self.part_selection.is_none() && self.edit_instances.is_none()
+                && self.selected_guides.is_empty() && self.hidden_selection.is_empty()
+                && self.annotations.selected_plane.is_none()
+                && self.annotations.selected_labels.is_empty() && self.annotations.selected_dimensions.is_empty())
+                .then(|| crate::viewport::ReferenceMotion {
+                    material: self.current_reference().map(|p| p.material.clone()),
+                    start: match &self.gesture {
+                        super::Gesture::MoveReference { grip, .. } => Some(grip.anchor),
+                        _ => None,
+                    },
+                    target: self.value_point,
+                    turn: match &self.gesture {
+                        super::Gesture::Rotate { center, preview_angle: Some(angle), .. } => Some((*center, *angle)),
+                        _ => None,
+                    },
+                });
+        }
         let response = self.viewport.show_parts(
             ui,
             selection,
@@ -1378,7 +1403,7 @@ impl Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let pointer = (interactive && self.is_native() && !self.busy
-                && picking_move_base
+                && picking_move_base && self.current_reference().is_none() && response.reference_pick.is_none()
                 && self.tool == Tool::Move && matches!(self.gesture, super::Gesture::Idle)
                 && self.edit_instances.is_none() && self.part_selection.is_none()
                 && self.selected_guides.is_empty() && self.hidden_selection.is_empty()

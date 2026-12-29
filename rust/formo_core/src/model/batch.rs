@@ -1598,6 +1598,31 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(())
     }
 
+    fn edit_reference(
+        &mut self,
+        name: &str,
+        unlocking: bool,
+        edit: impl FnOnce(&mut super::textures::Reference, &super::textures::Tile) -> Result<()>,
+    ) -> Result<Outcome> {
+        let rows = self.host.reference_images().unwrap_or_default();
+        let Some(index) = rows.iter().position(|r| r.material == name) else {
+            return fail("reference_image", "Pick a placed reference image.");
+        };
+        self.writable_layer(&rows[index].layer)?;
+        if rows[index].locked != unlocking {
+            return fail("reference_lock", "Check the image lock before editing.");
+        }
+        let tile = self.host.textures().and_then(|library| library.get(name))
+            .ok_or_else(|| Failure::new("reference_image", "Keep the reference texture."))?;
+        let material = self.material(name)?.ok_or_else(|| {
+            Failure::new("missing_material", "Keep the reference material.")
+        })?;
+        let mut placed = rows.to_vec();
+        edit(&mut placed[index], tile)?;
+        self.patch.reference_images = Some(placed);
+        Ok(Outcome::Material { material })
+    }
+
     // Resolve once for all targets. A reference's only copy of the original
     // pixels must never change when the model receives faded paint.
     fn reference_paint(&mut self, source: &str, percent: u8) -> Result<String> {
@@ -2688,26 +2713,42 @@ impl<'a, H: Host> Batch<'a, H> {
                 material.name = new;
                 Ok(Outcome::Material { material })
             }
-            Step::SetReferenceOpacity { material, percent } => {
-                let rows = self.host.reference_images().unwrap_or_default();
-                let Some(index) = rows.iter().position(|r| r.material == material) else {
-                    return fail("reference_image", "Pick a placed reference image.");
-                };
-                self.writable_layer(&rows[index].layer)?;
+            Step::MoveReferenceImage { material, delta } => self.edit_reference(&material, false, |row, tile| {
+                *row = row.translated(delta.map(|x| x * scale), tile)
+                    .ok_or_else(|| Failure::new("precision", "Check the distance and precision at the image corners."))?;
+                Ok(())
+            }),
+            Step::ScaleReferenceImage { material, anchor, factors } => self.edit_reference(&material, false, |row, _| {
+                *row = row.scaled(anchor, factors)?;
+                Ok(())
+            }),
+            Step::RotateReferenceImage { material, pivot, axis, degrees } => self.edit_reference(&material, false, |row, tile| {
+                *row = row.rotated(pivot.map(|x| x * scale), axis, degrees, tile)?;
+                Ok(())
+            }),
+            Step::ResizeReferenceImage { material, width } => self.edit_reference(&material, false, |row, tile| {
+                let resized = row.resized(width * scale, tile.pixels)
+                    .ok_or_else(|| Failure::new("precision", "Check the image width, height and corner precision."))?;
+                if resized.corners() == row.corners() {
+                    return fail("unchanged", "Reference size is unchanged at display precision.");
+                }
+                *row = resized;
+                Ok(())
+            }),
+            Step::SetReferenceLock { material, locked } => self.edit_reference(&material, !locked, |row, _| {
+                row.locked = locked;
+                Ok(())
+            }),
+            Step::SetReferenceOpacity { material, percent } => self.edit_reference(&material, false, |row, _| {
                 if !(5..=100).contains(&percent) {
                     return fail("opacity", "Enter a percentage between 5 and 100.");
                 }
-                if rows[index].opacity == percent {
+                if row.opacity == percent {
                     return fail("unchanged", "Reference opacity is unchanged.");
                 }
-                let material = self.material(&material)?.ok_or_else(|| {
-                    Failure::new("missing_material", "Keep the reference material.")
-                })?;
-                let mut placed = rows.to_vec();
-                placed[index].opacity = percent;
-                self.patch.reference_images = Some(placed);
-                Ok(Outcome::Material { material })
-            }
+                row.opacity = percent;
+                Ok(())
+            }),
             Step::PlaceReferenceImage { name: label, image, origin, u, v } => {
                 let name = name(label)?;
                 let layer = self.active_layer().to_owned();
@@ -2723,7 +2764,7 @@ impl<'a, H: Host> Batch<'a, H> {
                 }
                 let metres = |p: [f64; 3]| p.map(|v| v * scale);
                 let row = super::textures::Reference {
-                    material: name.clone(), layer, opacity: 100,
+                    material: name.clone(), layer, opacity: 100, locked: false,
                     origin: metres(origin), u: metres(u), v: metres(v),
                 };
                 if !row.valid(image.metres) {

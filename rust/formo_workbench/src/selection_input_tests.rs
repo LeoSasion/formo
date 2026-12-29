@@ -17378,6 +17378,444 @@ fn native_texture_copy_array_group_and_erase_keep_original_stationary() {
     }
 }
 
+fn reference_move_fixture() -> InputTest {
+    let mut t = InputTest::new();
+    t.app.test_reference_image(&Workbench::test_stripe_png(), "Survey.png");
+    t.step(vec![]);
+    t.click(1.5, 0.);
+    t.click(2.5, 0.5);
+    t.step(vec![]);
+    t.view(crate::viewport::CubeFace::Top);
+    t
+}
+
+#[test]
+fn native_reference_image_rotate_preselected_upright_cancel_history_and_reopen() {
+    use crate::viewport::CubeFace;
+    let mut t = reference_move_fixture();
+    let before = t.saved_scene();
+    t.click(2.25,0.25);
+    t.key(Key::Q);
+    for cancel in [true,false] {
+        assert!(t.app.current_reference().is_some());
+        t.key(Key::ArrowRight);
+        t.click(1.,0.);
+        t.click(1.,1.);
+        assert!(matches!(&t.app.gesture,Gesture::Rotate { center, arm: Some(_), .. }
+            if center.normal == [1.,0.,0.] && center.position == [1.,0.,0.]));
+        assert!(t.app.selected.is_empty() && t.app.part_selection.is_none());
+        if cancel {
+            t.hover([2.,0.5,0.]);
+            t.key(Key::Escape);
+            assert_eq!(t.saved_scene(),before);
+        } else {
+            t.enter("+90°");
+        }
+    }
+    t.step(vec![]);
+    let mut expected = before.clone();
+    expected["reference_images"][0]["v"] = json!([0.,0.,0.5]);
+    assert_eq!(t.saved_scene(),expected);
+    assert!(t.app.current_reference().is_some(), "an in-place turn keeps selection");
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),before);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(),expected);
+    t.view(CubeFace::Front);
+    t.key(Key::Space);
+    t.point([2.25,0.,0.25]);
+    assert!(t.app.current_reference().is_some());
+    t.key(Key::M);
+    t.point([2.25,0.,0.25]);
+    t.enter("<0;0;250mm>");
+    expected["reference_images"][0]["origin"] = json!([1.5,0.,0.25]);
+    assert_eq!(t.saved_scene(),expected);
+}
+
+#[test]
+fn native_reference_image_rotate_direct_mouse_updates_mapping_and_skips_occluded_images() {
+    let mut t = reference_move_fixture();
+    let before = t.saved_scene();
+    t.key(Key::Q);
+    t.click(1.75,0.25);
+    assert!(t.app.current_reference().is_none() && t.app.part_selection.is_some());
+    t.key(Key::Space);
+    t.key(Key::Escape);
+    t.key(Key::Q);
+    t.key(Key::ArrowUp);
+    t.click(2.25,0.25);
+    assert!(t.app.current_reference().is_some() && t.app.selected.is_empty());
+    t.click(2.5,0.25);
+    t.hover([2.25,0.75,0.]);
+    assert_eq!(t.saved_scene(),before);
+    t.click(2.25,0.75);
+    let turned = t.saved_scene();
+    let row = &turned["reference_images"][0];
+    assert_eq!(turned["protos"],before["protos"]);
+    assert_eq!(turned["material_images"],before["material_images"]);
+    for (key,expected) in [("origin",[2.5,-0.5,0.]),("u",[0.,1.,0.]),("v",[-0.5,0.,0.])] {
+        for (a,b) in row[key].as_array().unwrap().iter().zip(expected) {
+            assert!((a.as_f64().unwrap()-b).abs()<1e-5,"{key} {row}");
+        }
+    }
+    t.key(Key::B);
+    t.app.paint_sample_armed = true;
+    t.click(2.25,0.25);
+    t.click(0.5,0.5);
+    let after = t.saved_scene();
+    let uv = after["protos"][0]["faces"][0]["front_uv"].as_array().unwrap();
+    for (q,p) in uv.iter().zip([0.,1.,0.,0.5,-2.,0.,0.,5.]) {
+        assert!((q.as_f64().unwrap()-p).abs()<1e-5, "{uv:?}");
+    }
+}
+
+#[test]
+fn native_reference_image_scale_grips_keep_fractional_anchor_and_reopen() {
+    for (handle,text,centered,uniform,o,u,v) in [
+        ([2.5,0.25],"1500mm",false,false,[1.5,0.],1.5,0.5),
+        ([2.5,0.25],"-1",true,false,[2.5,0.],-1.,0.5),
+        ([2.,0.5],"750mm",false,true,[1.25,0.],1.5,0.75),
+        ([2.5,0.5],"0.5",false,false,[1.5,0.],0.5,0.25),
+        ([2.5,0.5],"=-2;1.5",false,false,[1.5,0.],-2.,0.75),
+    ] {
+        let mut t = reference_move_fixture();
+        let mut expected = t.saved_scene();
+        t.click(2.25,0.25);
+        t.key(Key::S);
+        assert!(t.app.current_reference().is_some(),"{text}");
+        t.click(handle[0],handle[1]);
+        assert!(matches!(t.app.gesture,Gesture::Scale { .. }),"{text}");
+        if centered {
+            crate::CONTROL_PRESS.set(true);
+            t.step(vec![]);
+            assert!(t.app.alternate_mode);
+        }
+        if uniform {
+            t.with_modifiers(vec![],false,Modifiers::SHIFT);
+            t.step(vec![]);
+            assert!(t.app.scale_uniform);
+        }
+        t.enter(text);
+        t.step(vec![]);
+        let image = &mut expected["reference_images"][0];
+        image["origin"] = json!([o[0],o[1],0.]);
+        image["u"] = json!([u,0.,0.]);
+        image["v"] = json!([0.,v,0.]);
+        assert_eq!(t.saved_scene(),expected,"{text}");
+        assert!(t.app.current_reference().is_some());
+        t.reopen();
+        assert_eq!(t.saved_scene(),expected);
+    }
+}
+
+#[test]
+fn native_reference_image_scale_rotated_picture_uses_local_grips_over_mesh() {
+    let mut t = reference_move_fixture();
+    t.click(2.25,0.25);
+    t.key(Key::Q);
+    t.key(Key::ArrowUp);
+    t.click(2.,0.5);
+    t.click(2.5,0.5);
+    t.enter("+90°");
+    t.step(vec![]);
+    t.key(Key::S);
+    // The midpoint of the top edge now scales the image's U axis.
+    t.click(2.25,1.);
+    t.enter("750mm");
+    t.step(vec![]);
+    let before = t.saved_scene();
+    assert_eq!(before["reference_images"][0]["u"],json!([0.,0.75,0.]));
+    // The V grip lies exactly on the vertical mesh boundary.
+    t.click(2.,0.375);
+    t.enter("2");
+    t.step(vec![]);
+    let scene = t.saved_scene();
+    assert_eq!(scene["reference_images"][0]["v"],json!([-1.,0.,0.]));
+    assert_eq!(scene["reference_images"][0]["origin"],json!([2.5,0.,0.]));
+    assert_eq!(scene["protos"],before["protos"]);
+}
+
+#[test]
+fn native_reference_image_scale_retype_replaces_one_stroke_from_original() {
+    let mut t = reference_move_fixture();
+    let before = t.saved_scene();
+    t.click(2.25,0.25);
+    t.key(Key::S);
+    t.click(2.5,0.25);
+    for (text, width) in [("0.8",0.8),("1.5",1.5),("625mm",0.625)] {
+        t.enter(text);
+        t.step(vec![]);
+        assert!(t.app.last_scale_grip().is_some(),"{text}");
+        let row = &t.saved_scene()["reference_images"][0];
+        assert_eq!(row["u"],json!([width,0.,0.]));
+        assert_eq!(row["origin"],json!([1.5,0.,0.]));
+    }
+    let final_scene = t.saved_scene();
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),before);
+    assert!(t.app.last_scale_grip().is_none());
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),final_scene);
+}
+
+#[test]
+fn native_reference_image_scale_direct_preview_drag_history_and_paint() {
+    let mut t = reference_move_fixture();
+    let before = t.saved_scene();
+    t.key(Key::S);
+    t.click(2.25,0.25);
+    assert!(t.app.current_reference().is_some() && t.app.selected.is_empty());
+    t.click(2.5,0.25);
+    t.hover([2.25,0.25,0.]);
+    t.key(Key::Escape);
+    assert_eq!(t.saved_scene(),before);
+    assert!(t.app.current_reference().is_some());
+    let a = t.app.viewport.replay_position([2.5,0.25,0.]).unwrap();
+    let b = t.app.viewport.replay_position([2.25,0.25,0.]).unwrap();
+    t.block_drag(a,b);
+    t.step(vec![]);
+    let after = t.saved_scene();
+    let size = t.app.current_reference().unwrap().size;
+    assert!((size[0]-0.75).abs()<1e-5 && size[1]==0.5,"{size:?}");
+    assert_eq!(after["protos"],before["protos"]);
+    assert_eq!(after["material_images"],before["material_images"]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),before);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(),after);
+    t.key(Key::B);
+    t.app.paint_sample_armed = true;
+    t.click(2.125,0.25);
+    t.click(0.5,0.5);
+    let result = t.saved_scene();
+    let uv = result["protos"][0]["faces"][0]["front_uv"].as_array().unwrap();
+    for (q,p) in uv.iter().zip([4./3.,0.,0.,-2.,0.,2.,0.,0.]) {
+        assert!((q.as_f64().unwrap()-p).abs()<1e-5,"{uv:?}");
+    }
+}
+
+#[test]
+fn native_reference_image_rotate_axis_drag_binds_press_and_refuses_copy() {
+    let mut t = reference_move_fixture();
+    let before = t.saved_scene();
+    t.key(Key::Q);
+    t.app.alternate_mode = true;
+    t.process_input(t.pointer_events([2.25,0.25,0.],Modifiers::NONE));
+    assert!(t.app.error.take().is_some_and(|s| s.contains("copying")));
+    t.key(Key::Space);
+    t.key(Key::Escape);
+    t.key(Key::Q);
+    let a = t.app.viewport.replay_position([2.25,0.25,0.]).unwrap();
+    let b = t.app.viewport.replay_position([1.75,0.25,0.]).unwrap();
+    t.block_drag(a,b);
+    assert!(t.app.current_reference().is_some() && t.app.selected.is_empty());
+    let Gesture::Rotate { center, .. } = &t.app.gesture else { panic!("no image pivot") };
+    assert!((center.position[0]-2.25).abs()<1e-5 && center.normal[0] < -0.999);
+    t.click(2.25,0.75);
+    assert!(matches!(t.app.gesture, Gesture::Rotate { arm: Some(_), .. }));
+    t.enter("-90");
+    assert_eq!(t.saved_scene()["protos"],before["protos"]);
+    assert!(t.app.current_reference().is_some());
+    let row = &t.saved_scene()["reference_images"][0];
+    assert!((row["v"][2].as_f64().unwrap()-0.5).abs()<1e-5,"{row}");
+}
+
+#[test]
+fn native_reference_image_resize_menu_units_cancel_reopen_and_sample() {
+    let mut t = reference_move_fixture();
+    let before = t.saved_scene();
+    for metres in [0.625, 0.00015, 1.23456789] {
+        let text = t.app.reference_dimension(metres);
+        let parsed = t.app.units.document.parse_native("length", &text).unwrap();
+        assert!((parsed-metres).abs()<1e-9, "{text}");
+    }
+    let exposed = [2.25,0.25,0.];
+    for (text, key) in [(None,Key::Enter),(Some("2m"),Key::Escape),(Some("-1"),Key::Enter),(Some("0.15mm"),Key::Enter)] {
+        t.context_item(exposed, "Image size…");
+        t.dialog_input(key,text);
+        assert_eq!(t.saved_scene(),before);
+        if key == Key::Enter && text.is_some() {
+            assert!(t.app.dialog.is_some());
+            t.dialog_key(Key::Escape,None);
+        }
+        assert!(t.app.dialog.is_none());
+    }
+    t.context_item(exposed, "Image size…");
+    t.dialog_key(Key::Enter,Some("=750mm*2"));
+    t.step(vec![]);
+    let mut expected = before.clone();
+    expected["reference_images"][0]["u"] = json!([1.5,0.,0.]);
+    expected["reference_images"][0]["v"] = json!([0.,0.75,0.]);
+    assert_eq!(t.saved_scene(),expected);
+    assert_eq!(t.app.current_reference().unwrap().size,[1.5,0.75]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),before);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(),expected);
+    t.view(crate::viewport::CubeFace::Top);
+    t.key(Key::B);
+    t.app.paint_sample_armed = true;
+    t.click(2.25,0.625);
+    t.click(0.5,0.5);
+    let after = t.saved_scene();
+    let uv = after["protos"][0]["faces"][0]["front_uv"].as_array().unwrap();
+    for (q,p) in uv.iter().zip([2./3.,0.,0.,-1.,0.,4./3.,0.,0.]) {
+        assert!((q.as_f64().unwrap()-p).abs()<1e-5, "{uv:?}");
+    }
+    assert_eq!(after["material_images"],before["material_images"]);
+}
+
+#[test]
+fn native_reference_image_move_preselected_typed_cancel_and_reopen() {
+    for input in ["<0;250mm;0>", "250mm"] {
+        let mut t = reference_move_fixture();
+        let before = t.saved_scene();
+        t.click(2.25,0.25);
+        t.key(Key::M);
+        assert!(t.app.current_reference().is_some());
+        t.click(0.,0.);
+        assert!(matches!(t.app.gesture,Gesture::MoveReference { .. }),"{:?}",t.app.error);
+        t.hover([0.,0.5,0.]);
+        assert_eq!(t.saved_scene(),before);
+        t.key(Key::Escape);
+        assert!(matches!(t.app.gesture,Gesture::Idle) && t.app.current_reference().is_some());
+        assert_eq!(t.saved_scene(),before);
+        t.click(0.,0.);
+        t.key(Key::ArrowLeft);
+        t.enter(input);
+        t.step(vec![]);
+        let mut expected = before.clone();
+        expected["reference_images"][0]["origin"] = json!([1.5,0.25,0.]);
+        assert_eq!(t.saved_scene(),expected,"{input} {:?}",t.app.error);
+        assert!(t.app.current_reference().is_some());
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(),before);
+        t.app.run(&t.ctx,Action::Redo);
+        t.step(vec![]);
+        t.reopen();
+        assert_eq!(t.saved_scene(),expected);
+        t.view(crate::viewport::CubeFace::Top);
+        t.key(Key::B);
+        t.app.paint_sample_armed = true;
+        t.click(2.25,0.5);
+        t.click(0.5,0.5);
+        let painted = t.saved_scene();
+        let uv = painted["protos"][0]["faces"][0]["front_uv"].as_array().unwrap();
+        for (q, p) in uv.iter().zip([1.,0.,0.,-1.5,0.,2.,0.,-0.5]) {
+            assert!((q.as_f64().unwrap() - p).abs() < 1e-5, "{uv:?}");
+        }
+    }
+}
+
+#[test]
+fn native_reference_image_move_obeys_occlusion_lock_and_copy_mode() {
+    let mut t = reference_move_fixture();
+    t.key(Key::M);
+    t.click(1.75,0.25);
+    assert!(t.app.current_reference().is_none());
+    t.key(Key::Space);
+    t.key(Key::Escape);
+    t.key(Key::M);
+    t.app.alternate_mode = true;
+    let before = t.saved_scene();
+    t.process_input(t.pointer_events([2.25,0.25,0.],Modifiers::NONE));
+    assert!(t.app.error.as_deref().is_some_and(|s| s.contains("copying")));
+    assert!(t.app.current_reference().is_some() && matches!(t.app.gesture,Gesture::Idle));
+    assert_eq!(t.saved_scene(),before);
+    for locked in [false,true] {
+        let mut t = InputTest::drawing(json!([
+            {"op":"rectangle","size":[1,1]},
+            {"op":"define_layer","name":"Survey"},
+            {"op":"activate_layer","name":"Survey"}
+        ]));
+        for step in [json!({"op":"place_reference_image","name":"Scan",
+            "origin":[0,0,0.5],"u":[1,0,0],"v":[0,1,0],
+            "image":{"pixels":[1,1],"metres":[1,1],"rgba":"/wAAfw=="}}),
+            json!({"op":"set_layer_state","name":"Survey","locked":true})].into_iter().take(if locked { 2 } else { 1 }) {
+            let req = serde_json::from_value(json!({"version":1,"action":"apply","unit":"m","steps":[step]})).unwrap();
+            t.app.submit_native(&t.ctx,req,crate::api::Update::Edited {select_result:false,line:false});
+            t.step(vec![]);
+            assert!(t.app.error.is_none(),"{:?}", t.app.error);
+        }
+        let before = t.saved_scene();
+        t.key(Key::M);
+        t.process_input(t.pointer_events([0.5,0.5,0.],Modifiers::NONE));
+        assert!(t.app.current_reference().is_some() && t.app.selected.is_empty());
+        if locked {
+            assert!(t.app.error.as_deref().is_some_and(|s| s.contains("locked")));
+            assert!(matches!(t.app.gesture,Gesture::Idle));
+            assert_eq!(t.saved_scene(),before);
+            t.app.error = None;
+            t.key(Key::Space);
+            t.key(Key::Escape);
+            t.key(Key::Q);
+            t.process_input(t.pointer_events([0.5,0.5,0.],Modifiers::NONE));
+            assert!(t.app.error.as_deref().is_some_and(|s| s.contains("locked")));
+            assert!(t.app.current_reference().is_some() && t.app.selected.is_empty());
+            assert!(matches!(t.app.gesture,Gesture::Idle));
+            assert_eq!(t.saved_scene(),before);
+            t.key(Key::S);
+            assert!(t.app.current_reference().is_some());
+            t.click(0.5,0.5);
+            assert!(matches!(t.app.gesture,Gesture::Idle));
+            assert_eq!(t.saved_scene(),before);
+        } else {
+            let Gesture::MoveReference { grip, .. } = &t.app.gesture else { panic!("missing reference grip") };
+            assert!((grip.anchor.position[2]-0.5).abs()<1e-5);
+            t.enter("250mm,0,0");
+            t.step(vec![]);
+            let after = t.saved_scene();
+            assert_eq!(after["reference_images"][0]["origin"],json!([0.25,0.,0.5]));
+            assert_eq!(after["protos"],before["protos"]);
+        }
+    }
+}
+
+#[test]
+fn native_reference_image_move_direct_click_and_drag() {
+    for mode in 0..3 {
+        let mut t = reference_move_fixture();
+        let before = t.saved_scene();
+        t.key(Key::M);
+        let a = t.app.viewport.replay_position([2.25,0.25,0.]).unwrap();
+        let b = t.app.viewport.replay_position([2.25,0.75,0.]).unwrap();
+        if mode == 0 {
+            t.click(2.25,0.25);
+            assert!(matches!(t.app.gesture,Gesture::MoveReference { .. }));
+            t.click(2.25,0.75);
+        } else if mode == 1 {
+            t.block_drag(a,b);
+        } else {
+            t.step(vec![Input::PointerMoved(a),pin_button(a,true,Modifiers::NONE)]);
+            t.step(vec![Input::PointerMoved(b)]);
+            assert!(matches!(t.app.gesture,Gesture::MoveReference { .. }));
+            assert_eq!(t.saved_scene(),before);
+            t.step(vec![pin_button(b,false,Modifiers::NONE)]);
+        }
+        t.step(vec![]);
+        let after = t.saved_scene();
+        assert_eq!(after["protos"],before["protos"]);
+        let origin = &after["reference_images"][0]["origin"];
+        assert!((origin[1].as_f64().unwrap()-0.5).abs()<1e-5,"{mode} {origin} {:?}",t.app.error);
+        assert_eq!(origin[0],1.5);
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(),before);
+    }
+}
+
 #[test]
 fn native_reference_image_opacity_select_cancel_sample_and_reopen() {
     let mut t = InputTest::new();
@@ -17528,6 +17966,90 @@ fn native_reference_image_typed_size_same_name_and_shift_release() {
     assert_eq!(rows[1]["v"][1], 1.);
     t.reopen();
     assert_eq!(t.saved_scene(), scene);
+}
+
+#[test]
+fn native_reference_image_lock_click_through_trace_sample_and_unlock_after_reopen() {
+    let mut t = reference_move_fixture();
+    t.click(2.25,0.25);
+    t.key(Key::M);
+    t.click(2.25,0.25);
+    t.enter("<0;0;250mm>");
+    t.step(vec![]);
+    t.key(Key::Space);
+    let original = t.saved_scene();
+    t.context_item([2.25,0.25,0.25],"Lock image");
+    t.step(vec![]);
+    let mut locked = original.clone();
+    locked["reference_images"][0]["locked"] = json!(true);
+    assert_eq!(t.saved_scene(),locked);
+    assert!(t.app.current_reference().is_none());
+    t.click(1.75,0.25);
+    assert!(t.app.part_selection.is_some() && t.app.current_reference().is_none());
+    t.key(Key::Escape);
+    t.key(Key::B);
+    t.app.paint_sample_armed = true;
+    t.click(1.75,0.25);
+    assert!(t.app.paint_default && t.app.paint_material.is_none());
+    t.app.paint_sample_armed = true;
+    t.click(2.25,0.25);
+    assert_eq!(t.app.paint_material.as_deref(),Some("Survey"));
+    t.key(Key::R);
+    t.click(1.75,0.25);
+    assert!(matches!(&t.app.gesture, Gesture::Drawing(p, _) if (p.position[2]-0.25).abs()<1e-5));
+    t.key(Key::Escape);
+    t.key(Key::Space);
+    assert_eq!(t.saved_scene(),locked);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),original);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(),locked);
+    t.click(2.25,0.25);
+    assert!(t.app.current_reference().is_none());
+    t.context_item([1.75,0.25,0.25],"Unlock image · Survey");
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),original);
+    assert!(t.app.selected.is_empty() && t.app.part_selection.is_none());
+    assert!(t.app.current_reference().is_some());
+    t.key(Key::M);
+    t.click(2.25,0.25);
+    t.enter("<0;125mm;0>");
+    t.step(vec![]);
+    let moved = t.saved_scene();
+    assert_eq!(moved["reference_images"][0]["origin"],json!([1.5,0.125,0.25]));
+    assert_eq!(moved["protos"],original["protos"]);
+}
+
+#[test]
+fn native_reference_image_lock_skips_direct_tools_and_keeps_underlying_picture_editable() {
+    let mut t = reference_move_fixture();
+    let step = json!({"op":"place_reference_image","name":"Upper",
+        "origin":[1.5,0,0.25],"u":[1,0,0],"v":[0,0.5,0],
+        "image":{"pixels":[1,1],"metres":[1,0.5],"rgba":"/wAAfw=="}});
+    let request = serde_json::from_value(json!({"version":1,"action":"apply","unit":"m","steps":[step]})).unwrap();
+    t.app.submit_native(&t.ctx,request,crate::api::Update::Edited {select_result:false,line:false});
+    t.step(vec![]);
+    t.key(Key::Space);
+    t.context_item([2.25,0.25,0.25],"Lock image");
+    t.step(vec![]);
+    let locked = t.saved_scene();
+    assert_eq!(locked["reference_images"][1]["locked"],true);
+    for key in [Key::Space,Key::M,Key::Q,Key::S] {
+        t.key(Key::Space);
+        t.key(Key::Escape);
+        t.key(key);
+        t.click(2.25,0.25);
+        assert_eq!(t.app.current_reference().map(|p|p.material.as_str()),Some("Survey"),"{key:?}");
+        t.key(Key::Escape);
+        assert_eq!(t.saved_scene(),locked);
+    }
+    t.key(Key::Space);
+    t.context_item([2.25,0.25,0.25],"Unlock image · Upper");
+    t.step(vec![]);
+    assert_eq!(t.app.current_reference().map(|p|p.material.as_str()),Some("Upper"));
 }
 
 #[test]
@@ -25362,6 +25884,11 @@ impl InputTest {
     }
 
     fn dialog_key(&mut self, key: Key, text: Option<&str>) {
+        self.dialog_input(key, text);
+        assert!(self.app.dialog.is_none());
+    }
+
+    fn dialog_input(&mut self, key: Key, text: Option<&str>) {
         for events in [
             vec![],
             text.into_iter().map(|s| Input::Text(s.into())).collect(),
@@ -25390,7 +25917,6 @@ impl InputTest {
             );
         }
         self.step(vec![]);
-        assert!(self.app.dialog.is_none());
     }
 }
 

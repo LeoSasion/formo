@@ -1004,11 +1004,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         mut scene,
     } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
     let igz_format = match (igz_format, scene_format, scene.kept_components.is_empty()) {
-        (super::fm::FADED_REFERENCE_FORMAT, Some(format), _) if scene.reference_images.iter().any(|r| r.opacity != 100)
-            && format < super::fm::KEPT_FORMAT => format,
-        (super::fm::REFERENCE_FORMAT, Some(format), _) if !scene.reference_images.is_empty()
-            && scene.reference_images.iter().all(|r| r.opacity == 100)
-            && format < super::fm::KEPT_FORMAT => format,
+        (version, Some(format), _) if format < super::fm::KEPT_FORMAT
+            && Some(version) == super::fm::reference_format(&scene.reference_images, &scene.material_images) => format,
         _ if !scene.reference_images.is_empty() => return Err(unsupported()),
         (super::fm::KEPT_FORMAT, Some(format), false) if format < super::fm::KEPT_FORMAT => format,
         (format, None, true) if format < super::fm::KEPT_FORMAT => format,
@@ -1304,7 +1301,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     if scene.reference_images.len() > super::textures::Reference::MAX_COUNT
         || scene.reference_images.iter().any(|row| {
             !names.contains(row.layer.as_str()) || !placed.insert(&row.material)
-                || !scene.material_images.get(&row.material).is_some_and(|t| row.valid(t.metres))
+                || !scene.material_images.get(&row.material).is_some_and(|t| row.valid_for_tile(t))
         })
     {
         return Err(unsupported());

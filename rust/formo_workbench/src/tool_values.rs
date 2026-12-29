@@ -367,7 +367,8 @@ impl Workbench {
         value: formo_core::model::ProfileValue,
     ) -> bool {
         // Revising a local edge must not select its entire owner.
-        let select_result = !matches!(profile, DrawnProfile::Motion { .. } | DrawnProfile::Terrain { .. });
+        let select_result = !matches!(profile, DrawnProfile::Motion { .. } | DrawnProfile::Terrain { .. })
+            && !matches!(&profile, DrawnProfile::Scale(spec) if spec.image);
         self.pending_gesture = Some(Gesture::ProfileCommitted(profile, sides));
         self.native_snapshot(
             ctx,
@@ -390,7 +391,13 @@ impl Workbench {
         let (base, DrawnProfile::Scale(spec)) = self.last_drawing.as_ref()? else {
             return None;
         };
-        (self.selected == std::slice::from_ref(&spec.id)
+        let same = if spec.image {
+            self.selected.is_empty() && self.current_reference()
+                .is_some_and(|p| p.material == spec.id && self.can_edit_reference(p))
+        } else {
+            self.selected == std::slice::from_ref(&spec.id) && self.current_reference().is_none()
+        };
+        (same
             && self.hidden_selection.is_empty()
             && self.edit_path.is_empty()
             && self.modeling.revision() == Some(base.as_str()))
@@ -563,7 +570,7 @@ impl Workbench {
                 let distance = self.value_point.map_or(0., |p| start.distance(p.display().position.into()));
                 (self.t("Length", "长度"), self.units.length(distance))
             }
-            (Tool::Move, Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. }) => {
+            (Tool::Move, Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. } | Gesture::MoveReference { grip, .. }) => {
                 let distance = self.value_point.map_or(0., |p| {
                     self.viewport.linked_delta(grip.anchor, p).length()
                 });
@@ -929,6 +936,7 @@ impl Workbench {
         uniform: bool,
         text: &str,
     ) -> Option<[f64; 3]> {
+        let image = self.current_reference().is_some();
         let comma = self.units.document.decimal_comma();
         // Keep the original explicit X,Y,Z form. A semicolon also works
         // with decimal commas and separates lengths with their own units.
@@ -939,7 +947,7 @@ impl Workbench {
             .take(4)
             .map(str::trim)
             .collect();
-        if fields.len() > 3 {
+        if fields.len() > 3 || image && fields.len() > 2 {
             return None;
         }
         let mut entries = fields.into_iter().map(|field| {
@@ -953,7 +961,7 @@ impl Workbench {
                 return None;
             }
             let value = entry.number;
-            if value <= 0. || absolute && !formo_core::model::display::placement_fits(0., value) {
+            if value == 0. || value < 0. && (!image || absolute) || absolute && !formo_core::model::display::placement_fits(0., value) {
                 return None;
             }
             values.push(value);
@@ -982,7 +990,7 @@ impl Workbench {
     #[cfg(not(target_arch = "wasm32"))]
     fn active_move_origin(&self) -> Option<[f64; 3]> {
         match &self.gesture {
-            Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } => {
+            Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveReference { grip, .. } => {
                 Some(grip.anchor.position)
             }
             Gesture::Move { anchor, .. } => Some(anchor.position.map(f64::from)),
@@ -1265,7 +1273,7 @@ impl Workbench {
         if self.tracing_path()
             || matches!(
                 self.gesture,
-                Gesture::MoveLinked { .. } | Gesture::MoveGuide { .. } | Gesture::MoveSection { .. }
+                Gesture::MoveLinked { .. } | Gesture::MoveGuide { .. } | Gesture::MoveSection { .. } | Gesture::MoveReference { .. }
             )
             || self.is_native() && matches!(self.gesture, Gesture::Move { .. })
         {
@@ -1381,6 +1389,11 @@ impl Workbench {
             let Some(f) = self.grip_input(spec.grip, spec.spans, spec.uniform, text) else {
                 return false;
             };
+            if spec.image {
+                return self.revise_profile(ctx, formo_core::model::ProfileValue::ScaleReference {
+                    material: spec.id.clone(), factors: [f[0], f[1]],
+                });
+            }
             let factors = std::array::from_fn(|i| spec.original_scale[i] * f[i]);
             let id = spec.id.clone();
             return self
@@ -1389,7 +1402,8 @@ impl Workbench {
         if let (Tool::Scale, Gesture::Scale { grip, .. }) = (&self.tool, &self.gesture) {
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() {
-                let Some(extent) = self.viewport.native_scale_spans(&self.selected) else {
+                let Some(extent) = self.current_reference().map(|p| [p.size[0], p.size[1], 0.])
+                    .or_else(|| self.viewport.native_scale_spans(&self.selected)) else {
                     return false;
                 };
                 let Some(factor) = self.grip_input(*grip, extent, self.scale_uniform, text) else {
@@ -1788,7 +1802,7 @@ impl Workbench {
                     );
                 }
             }
-            (Tool::Move, Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. }) => {
+            (Tool::Move, Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. } | Gesture::MoveReference { grip, .. }) => {
                 let delta = match values {
                     [x,y,z] => [*x,*y,*z],
                     [distance] => {

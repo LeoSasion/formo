@@ -7750,38 +7750,545 @@ impl Replay {
         Ok(fm["scene"].take())
     }
 
-    pub(super) fn reference_opacity_cycle(
+    pub(super) fn reference_lock_cycle(
         &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
     ) -> Result<(), String> {
-        let file = "reference-opacity.fm";
+        let file = "reference-lock.fm";
+        if n < 60 { return self.reference_image_cycle(ctx,raw,n,file); }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing reference lock snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let exposed = [2.25,0.25,0.];
+        let covered = [1.75,0.25,0.];
+        match n {
+            60 => {
+                self.app.run(ctx,Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx,Action::Parallel);
+                self.app.run(ctx,Action::FitModel);
+                key(raw,Key::Space,plain);
+            }
+            61..=63 | 65..=67 => self.pointer(raw,exposed,button(n-if n<64 {61} else {65}))?,
+            64 => key(raw,Key::M,plain),
+            68 => raw.events.push(Event::Text("<0;0;250mm>".into())),
+            69 => key(raw,Key::Enter,plain),
+            71 => {
+                let mut expected = recall("painted")?;
+                expected["reference_images"][0]["origin"][2] = json!(0.25);
+                check(self.stored_view_scene()? == expected,"raise scan above mesh")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("raised"),expected));
+                key(raw,Key::Space,plain);
+            }
+            73 | 104 => {
+                let at = if n==73 {exposed} else {covered};
+                let pos = self.app.viewport.replay_position(at).ok_or("image menu position")?;
+                raw.events.push(Event::PointerMoved(pos));
+                raw.events.extend([true,false].map(|pressed| Event::PointerButton {
+                    pos, pressed, button:PointerButton::Secondary, modifiers:plain,
+                }));
+            }
+            75..=77 => click(ctx,raw,n-75,"qa-ref-lock")?,
+            79 => {
+                let mut expected = recall("raised")?;
+                expected["reference_images"][0]["locked"] = json!(true);
+                check(self.app.current_reference().is_none() && self.stored_view_scene()?==expected,
+                    "lock only the picture and release the selection")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("locked"),expected));
+                key(raw,Key::Z,ctrl);
+            }
+            80 => {
+                check(self.stored_view_scene()?==recall("raised")?,"undo scan lock")?;
+                key(raw,Key::Y,ctrl);
+            }
+            81 => {
+                check(self.stored_view_scene()?==recall("locked")?,"redo scan lock")?;
+                key(raw,Key::S,ctrl);
+            }
+            84 | 113 => {
+                check(!self.app.dirty,"saved locked image")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            87 => self.child_values_cycle(ctx,raw,46,file)?,
+            88 => {
+                check(self.stored_view_scene()?==recall("locked")?,"reopen locked image")?;
+                key(raw,Key::Space,plain);
+            }
+            89..=91 | 95..=97 => self.pointer(raw,covered,button(n-if n<92 {89} else {95}))?,
+            92 => {
+                check(self.app.current_reference().is_none() && self.app.part_selection.is_some(),
+                    "select the underlying face through the scan")?;
+                key(raw,Key::Escape,plain);
+            }
+            94 => key(raw,Key::R,plain),
+            98 => {
+                check(matches!(&self.app.gesture, crate::app::Gesture::Drawing(p, _) if (p.position[2]-0.25).abs()<1e-5),
+                    "locked image retains its drawing plane")?;
+                key(raw,Key::Escape,plain);
+            }
+            99 => key(raw,Key::Space,plain),
+            100..=102 => self.pointer(raw,exposed,button(n-100))?,
+            103 => check(self.app.current_reference().is_none() && self.stored_view_scene()?==recall("locked")?,
+                "no accidental image pick or edit")?,
+            106 => {
+                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                        std::path::PathBuf::from(dir).join("reference-lock-menu.png"),
+                    )));
+                }
+            }
+            107..=109 => click(ctx,raw,n-107,"qa-ref-unlock")?,
+            111 => {
+                check(self.stored_view_scene()?==recall("raised")?
+                    && self.app.current_reference().is_some_and(|row| row.material=="Survey")
+                    && self.app.selected.is_empty() && self.app.part_selection.is_none(),
+                    "unlock and reselect from the underlying face menu")?;
+                key(raw,Key::Z,ctrl);
+            }
+            112 => check(self.stored_view_scene()?==recall("locked")?,"undo unlock restores saved scan")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_scale_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        let file = "reference-scale.fm";
+        if n < 60 { return self.reference_image_cycle(ctx, raw, n, file); }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing image scale snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let capture = |name| {
+            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    std::path::PathBuf::from(dir).join(name),
+                )));
+            }
+        };
+        for event in &raw.events {
+            let Event::Screenshot { image, user_data, .. } = event else { continue };
+            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+            let Some(name @ ("reference-scale-preview.png" | "reference-scale.png")) =
+                path.file_name().and_then(|p| p.to_str()) else { continue };
+            let pixel = |x| -> Result<_, String> {
+                let p = self.app.viewport.replay_position([x,0.14,0.]).ok_or("scale probe outside viewport")? * ctx.pixels_per_point();
+                let (x,y) = (p.x as usize,p.y as usize);
+                check(x < image.size[0] && y < image.size[1], "scale probe outside frame")?;
+                Ok(image[(x,y)])
+            };
+            let sample = pixel(2.1)?;
+            let gap = pixel(2.35)?;
+            let flipped = name == "reference-scale.png";
+            let (high,low) = if flipped { (sample.r(),sample.b()) } else { (sample.b(),sample.r()) };
+            check(high > low.saturating_add(80) && gap.r().abs_diff(gap.b())<24 && gap.g()>120,
+                &format!("{name} scaled pixels {sample:?} {gap:?}"))?;
+            ctx.data_mut(|d| d.insert_temp(saved.with(name),true));
+        }
+        let right = [2.5,0.25,0.];
+        let target = [2.25,0.25,0.];
+        match n {
+            60 => {
+                self.app.run(ctx,Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx,Action::Parallel);
+                self.app.run(ctx,Action::FitModel);
+                key(raw,Key::Space,plain);
+            }
+            61..=63 => self.pointer(raw,target,button(n-61))?,
+            64 => key(raw,Key::S,plain),
+            65..=67 => self.pointer(raw,right,button(n-65))?,
+            68 => self.pointer(raw,target,None)?,
+            70 => {
+                check(self.stored_view_scene()?==recall("painted")?,"grip preview changed the model")?;
+                capture("reference-scale-preview.png");
+            }
+            73 => key(raw,Key::Escape,plain),
+            74 => check(self.app.current_reference().is_some() && self.stored_view_scene()?==recall("painted")?,
+                "cancel image grip without losing image")?,
+            75..=76 => self.pointer(raw,right,button(n-75))?,
+            77 => self.pointer(raw,target,None)?,
+            78 => self.pointer(raw,target,Some(false))?,
+            80 => {
+                let scene = self.stored_view_scene()?;
+                let mut expected = recall("painted")?;
+                let width = scene["reference_images"][0]["u"][0].as_f64().ok_or("width after drag")?;
+                expected["reference_images"][0]["u"][0] = json!(width);
+                check((width-0.75).abs()<1e-5 && scene==expected,"drag one image side only")?;
+                ctx.data_mut(|d|d.insert_temp(saved.with("scaled"),scene));
+            }
+            81 => raw.events.push(Event::Text("800mm".into())),
+            82 | 85 => key(raw,Key::Enter,plain),
+            84 => {
+                let current = self.stored_view_scene()?;
+                check(current["reference_images"][0]["u"][0]==0.8,"retype width on original span")?;
+                raw.events.push(Event::Text("0.75".into()));
+            }
+            87 => {
+                let mut expected = recall("scaled")?;
+                expected["reference_images"][0]["u"][0] = json!(0.75);
+                check(self.stored_view_scene()?==expected,"replace scale with original factor")?;
+                ctx.data_mut(|d|d.insert_temp(saved.with("scaled"),expected));
+                key(raw,Key::Z,ctrl);
+            }
+            88 => {
+                check(self.stored_view_scene()?==recall("painted")?,"one undo restores pre-drag picture")?;
+                key(raw,Key::Y,ctrl);
+            }
+            89 => check(self.stored_view_scene()?==recall("scaled")?,"redo corrected width")?,
+            91..=93 => self.pointer(raw,target,button(n-91))?,
+            94 => crate::note_control_press(true),
+            95 => raw.events.push(Event::Text("-1".into())),
+            96 => key(raw,Key::Enter,plain),
+            98 => {
+                let scene = self.stored_view_scene()?;
+                let mut expected = recall("scaled")?;
+                let row = &mut expected["reference_images"][0];
+                let w = row["u"][0].as_f64().ok_or("image width")?;
+                row["origin"][0] = json!(1.5+w);
+                row["u"][0] = json!(-w);
+                check(scene==expected && self.app.current_reference().is_some(),"mirror about image center")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("mirror"),scene));
+                capture("reference-scale.png");
+            }
+            101 => key(raw,Key::Z,ctrl),
+            102 => {
+                check(self.stored_view_scene()?==recall("scaled")?,"undo image mirror")?;
+                key(raw,Key::Y,ctrl);
+            }
+            103 => {
+                check(self.stored_view_scene()?==recall("mirror")?,"redo image mirror")?;
+                key(raw,Key::S,ctrl);
+            }
+            106 | 129 => {
+                check(!self.app.dirty, "save stretched image")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            109 | 126 => self.child_values_cycle(ctx,raw,46,file)?,
+            110 => {
+                check(self.stored_view_scene()?==recall("mirror")?, "reopen stretched image")?;
+                key(raw,Key::B,plain);
+            }
+            111..=113 => click(ctx,raw,n-111,"qa-paint-sample")?,
+            114..=116 => self.pointer(raw,[2.1,0.25,0.],button(n-114))?,
+            117..=119 => self.pointer(raw,[1.5,0.75,0.],button(n-117))?,
+            120 => {
+                let scene = self.stored_view_scene()?;
+                let original = recall("mirror")?;
+                let faces = &scene["protos"][0]["faces"];
+                let uv = faces[1]["front_uv"].as_array().ok_or("missing mirrored UV")?;
+                check(faces[0]==original["protos"][0]["faces"][0] && faces[1]["mat"]=="Survey"
+                    && scene["material_images"]==original["material_images"] && uv.len()==8
+                    && uv.iter().zip([-4./3.,0.,0.,3.,0.,2.,0.,0.]).all(|(v,x)| v.as_f64().is_some_and(|q| (q-x).abs()<1e-5)),
+                    "old paint fixed and new mirror sampled after reopen")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("both"),scene));
+                key(raw,Key::S,ctrl);
+            }
+            123 => self.app.run(ctx,Action::CloseProject),
+            128 => {
+                check(self.stored_view_scene()?==recall("both")?,"reopen mirrored paint")?;
+                for name in ["reference-scale-preview.png","reference-scale.png"] {
+                    check(ctx.data(|d| d.get_temp::<bool>(saved.with(name)))==Some(true),name)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_turn_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        use crate::viewport::CubeFace;
+        let file = "reference-turn.fm";
+        if n < 60 { return self.reference_image_cycle(ctx, raw, n, file); }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing turn snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let capture = |name| {
+            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    std::path::PathBuf::from(dir).join(name),
+                )));
+            }
+        };
+        for event in &raw.events {
+            let Event::Screenshot { image, user_data, .. } = event else { continue };
+            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+            let Some(name @ ("reference-turn-preview.png" | "reference-turn.png" | "reference-turn-front.png")) =
+                path.file_name().and_then(|p| p.to_str()) else { continue };
+            let pixel = |world| -> Result<_, String> {
+                let p = self.app.viewport.replay_position(world).ok_or("turn probe outside viewport")? * ctx.pixels_per_point();
+                let (x,y) = (p.x as usize,p.y as usize);
+                check(x < image.size[0] && y < image.size[1], "turn probe outside frame")?;
+                Ok(image[(x,y)])
+            };
+            let probe = |v| if name == "reference-turn-front.png" { [2.27,0.,v] } else { [2.27,v,0.] };
+            let blue = pixel(probe(0.75))?;
+            let red = pixel(probe(0.25))?;
+            check(blue.b() > blue.r().saturating_add(80) && red.r() > red.b().saturating_add(80),
+                &format!("{name} turn pixels {blue:?} {red:?}"))?;
+            ctx.data_mut(|d| d.insert_temp(saved.with(name),true));
+        }
+        let check_plane = |scene: &serde_json::Value, upright: bool| -> Result<(), String> {
+            let row = &scene["reference_images"][0];
+            let u = if upright { [0.,0.,1.] } else { [0.,1.,0.] };
+            for (key,expected) in [("origin",[2.5,0.,0.]),("u",u),("v",[-0.5,0.,0.])] {
+                check(row[key].as_array().is_some_and(|p| p.len()==3 && p.iter().zip(expected)
+                    .all(|(a,b)| a.as_f64().is_some_and(|x| (x-b).abs()<1e-5))),
+                    &format!("turned image {key} {row}"))?;
+            }
+            Ok(())
+        };
+        match n {
+            60 => {
+                self.app.run(ctx,Action::Standard(CubeFace::Top));
+                self.app.run(ctx,Action::Parallel);
+                self.app.run(ctx,Action::FitModel);
+                key(raw,Key::Space,plain);
+            }
+            61..=63 => self.pointer(raw,[2.25,0.25,0.],button(n-61))?,
+            64 | 105 => key(raw,Key::Q,plain),
+            65 | 79 => key(raw,Key::ArrowUp,plain),
+            66..=68 | 80..=82 => self.pointer(raw,[2.,0.5,0.],button(if n<70 {n-66} else {n-80}))?,
+            69..=71 | 83..=85 => self.pointer(raw,[2.5,0.5,0.],button(if n<72 {n-69} else {n-83}))?,
+            72 | 86..=88 => self.pointer(raw,[2.,1.,0.],button(n.saturating_sub(86)))?,
+            74 => {
+                check(self.stored_view_scene()? == recall("painted")?, "image preview left a model edit")?;
+                capture("reference-turn-preview.png");
+            }
+            77 => key(raw,Key::Escape,plain),
+            78 => check(self.app.current_reference().is_some() && self.stored_view_scene()? == recall("painted")?,
+                "cancel the turn and retain the reference")?,
+            90 => {
+                let scene = self.stored_view_scene()?;
+                check_plane(&scene,false)?;
+                let mut expected = recall("painted")?;
+                expected["reference_images"] = scene["reference_images"].clone();
+                check(scene == expected && self.app.current_reference().is_some(), "rotate only the reference")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("flat"),scene));
+                capture("reference-turn.png");
+            }
+            93 => key(raw,Key::B,plain),
+            94..=96 => click(ctx,raw,n-94,"qa-paint-sample")?,
+            97..=99 => self.pointer(raw,[2.25,0.75,0.],button(n-97))?,
+            100..=102 => self.pointer(raw,[1.5,0.75,0.],button(n-100))?,
+            103 => {
+                let scene = self.stored_view_scene()?;
+                let original = recall("painted")?;
+                let faces = &scene["protos"][0]["faces"];
+                let uv = faces[1]["front_uv"].as_array().ok_or("missing rotated UV")?;
+                check(faces[0]==original["protos"][0]["faces"][0] && faces[1]["mat"]=="Survey"
+                    && scene["material_images"]==original["material_images"] && uv.len()==8
+                    && uv.iter().zip([0.,1.,0.,0.,-2.,0.,0.,5.]).all(|(v,x)| v.as_f64().is_some_and(|q| (q-x).abs()<1e-5)),
+                    "preserve old paint and resample the rotated image")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("both"),scene));
+                key(raw,Key::Space,plain);
+            }
+            106 => key(raw,Key::ArrowRight,plain),
+            // Hit the visible side of the border, then snap to its midpoint.
+            107..=109 => self.pointer(raw,[2.25,0.002,0.],button(n-107))?,
+            110..=112 => {
+                check(self.app.current_reference().is_some() && matches!(self.app.gesture,
+                    crate::app::Gesture::Rotate { center, .. } if center.normal[0] > 0.999 && center.position[1].abs() < 1e-5),
+                    &format!("Q image pivot, tool {:?}, error {:?}",self.app.tool,self.app.error))?;
+                self.pointer(raw,[2.25,0.75,0.],button(n-110))?;
+            }
+            113 => {
+                check(matches!(self.app.gesture, crate::app::Gesture::Rotate { arm: Some(_), .. }), "edge-on initial radius")?;
+                raw.events.push(Event::Text("+90°".into()));
+            }
+            114 => key(raw,Key::Enter,plain),
+            116 => {
+                let scene = self.stored_view_scene()?;
+                check_plane(&scene,true)?;
+                let mut expected = recall("both")?;
+                expected["reference_images"] = scene["reference_images"].clone();
+                check(scene==expected, "stand image upright without moving the mesh")?;
+                ctx.data_mut(|d|d.insert_temp(saved.with("upright"),scene));
+                key(raw,Key::Z,ctrl);
+            }
+            117 => {
+                check(self.stored_view_scene()?==recall("both")?, "undo upright image")?;
+                key(raw,Key::Y,ctrl);
+            }
+            118 => {
+                check(self.stored_view_scene()?==recall("upright")?, "redo upright image")?;
+                self.app.run(ctx,Action::Standard(CubeFace::Front));
+                self.app.run(ctx,Action::FitModel);
+            }
+            120 => {
+                let front = self.stored_view_scene()?;
+                let mut expected = recall("upright")?;
+                for field in ["camera", "views"] {
+                    expected[field] = front[field].clone();
+                }
+                check(front == expected && front["camera"]["pitch"] == 0.0, "inspect upright image from Front")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("front"),front));
+                capture("reference-turn-front.png");
+            }
+            122 => key(raw,Key::S,ctrl),
+            124 | 130 => {
+                check(!self.app.dirty, "save upright image")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            127 => self.child_values_cycle(ctx,raw,46,file)?,
+            129 => {
+                check(self.stored_view_scene()?==recall("front")?, "reopen upright image and front view")?;
+                for name in ["reference-turn-preview.png","reference-turn.png","reference-turn-front.png"] {
+                    check(ctx.data(|d| d.get_temp::<bool>(saved.with(name)))==Some(true), name)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_move_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        let file = "reference-move.fm";
         if n < 60 {
             return self.reference_image_cycle(ctx, raw, n, file);
         }
         let saved = egui::Id::new(file);
         let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
-            .ok_or("missing opacity snapshot");
+            .ok_or("missing image move snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let exposed = [2.25, 0.25, 0.];
+        let end = [2.25, 0.75, 0.];
+        let capture = |name| {
+            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    std::path::PathBuf::from(dir).join(name),
+                )));
+            }
+        };
+        for event in &raw.events {
+            let Event::Screenshot { image, user_data, .. } = event else { continue };
+            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+            let Some(name @ ("reference-move.png" | "reference-move-cancel.png" | "reference-move-preview.png")) =
+                path.file_name().and_then(|p| p.to_str()) else { continue };
+            let pixel = |world| -> Result<_, String> {
+                let p = self.app.viewport.replay_position(world).ok_or("missing image probe")? * ctx.pixels_per_point();
+                let (x, y) = (p.x as usize, p.y as usize);
+                check(x < image.size[0] && y < image.size[1], "image probe outside frame")?;
+                Ok(image[(x, y)])
+            };
+            let a = pixel([2.31, 0.19, 0.])?;
+            let b = pixel([2.31, 0.69, 0.])?;
+            let painted = pixel([0.25, 0.75, 0.])?;
+            let (photo, blank) = if name == "reference-move-cancel.png" { (a,b) } else { (b,a) };
+            check(photo.b() > photo.r().saturating_add(80) && blank.r().abs_diff(blank.b()) < 24
+                && painted.b() > painted.r().saturating_add(80),
+                &format!("{name} image, empty, paint {photo:?} {blank:?} {painted:?}"))?;
+            ctx.data_mut(|d| d.insert_temp(saved.with(name), true));
+        }
+        match n {
+            60 => {
+                self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+                key(raw, Key::Space, Modifiers::NONE);
+            }
+            61..=63 => self.pointer(raw, exposed, button(n-61))?,
+            64 | 80 => key(raw, Key::M, Modifiers::NONE),
+            65..=67 => self.pointer(raw, exposed, button(n-65))?,
+            68 => self.pointer(raw, end, None)?,
+            70 => {
+                check(self.stored_view_scene()? == recall("painted")?, "preview is transient")?;
+                capture("reference-move-preview.png");
+            }
+            73 | 78 => key(raw, Key::Escape, Modifiers::NONE),
+            75 => capture("reference-move-cancel.png"),
+            79 => check(self.app.current_reference().is_none() && self.stored_view_scene()? == recall("painted")?,
+                "cancel image motion and clear selection")?,
+            81..=82 => self.pointer(raw, exposed, button(n-81))?,
+            83..=84 => self.pointer(raw, end, if n == 83 { None } else { Some(false) })?,
+            86 => {
+                let moved = self.stored_view_scene()?;
+                let mut expected = recall("painted")?;
+                let origin = &moved["reference_images"][0]["origin"];
+                check(origin[1].as_f64().is_some_and(|y| (y-0.5).abs()<1e-5), &format!("image drag {origin} {:?}",self.app.error))?;
+                expected["reference_images"][0]["origin"][1] = origin[1].clone();
+                check(moved == expected, "only image origin changed")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("moved"), moved));
+                capture("reference-move.png");
+            }
+            89 => {
+                for name in ["reference-move-preview.png", "reference-move-cancel.png", "reference-move.png"] {
+                    check(ctx.data(|d| d.get_temp::<bool>(saved.with(name))) == Some(true), name)?;
+                }
+                key(raw, Key::Z, ctrl);
+            }
+            90 => {
+                check(self.stored_view_scene()? == recall("painted")?, "undo reference move")?;
+                key(raw, Key::Y, ctrl);
+            }
+            91 => {
+                check(self.stored_view_scene()? == recall("moved")?, "redo reference move")?;
+                key(raw, Key::S, ctrl);
+            }
+            94 | 100 => {
+                check(!self.app.dirty, "saved reference move")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            97 => self.child_values_cycle(ctx, raw, 46, file)?,
+            99 => check(self.stored_view_scene()? == recall("moved")?, "reopen reference move")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_property_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16, resize: bool,
+    ) -> Result<(), String> {
+        let (file, menu, property, entry, value, png, dialog) = if resize {
+            ("reference-size.fm", "qa-ref-size", "qa-ref-entity-size", "qa-ref-width", "1250mm",
+                "reference-size.png", "reference-size-dialog.png")
+        } else {
+            ("reference-opacity.fm", "qa-ref-opacity", "qa-ref-entity-opacity", "qa-ref-percent", "40",
+                "reference-opacity.png", "reference-opacity-dialog.png")
+        };
+        if n < 60 {
+            return self.reference_image_cycle(ctx, raw, n, file);
+        }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing image snapshot");
         let button = |i| [None, Some(true), Some(false)][usize::from(i)];
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let exposed = [2.25, 0.25, 0.];
         for event in &raw.events {
             let Event::Screenshot { image, user_data, .. } = event else { continue };
             let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
-            if !path.ends_with("reference-opacity.png") { continue; }
+            if !path.ends_with(png) { continue; }
             let pixel = |world| -> Result<_, String> {
-                let p = self.app.viewport.replay_position(world).ok_or("missing opacity probe")?
+                let p = self.app.viewport.replay_position(world).ok_or("missing image probe")?
                     * ctx.pixels_per_point();
                 let (x, y) = (p.x as usize, p.y as usize);
-                check(x < image.size[0] && y < image.size[1], "opacity probe bounds")?;
+                check(x < image.size[0] && y < image.size[1], "image probe bounds")?;
                 Ok(image[(x, y)])
             };
-            let faded = pixel(exposed)?;
+            let photo = pixel(if resize { [2.42,0.56,0.] } else { exposed })?;
             let painted = pixel([0.25, 0.75, 0.])?;
             let face = pixel([1.75, 0.25, 0.])?;
-            check(faded.g() > painted.g().saturating_add(65)
-                && faded.b() > faded.r().saturating_add(20)
+            let reference_ok = if resize {
+                photo.b() > photo.r().saturating_add(80)
+            } else {
+                photo.g() > painted.g().saturating_add(65) && photo.b() > photo.r().saturating_add(20)
+            };
+            check(reference_ok
                 && face.r().abs_diff(face.b()) < 24 && painted.b() > painted.r().saturating_add(80),
-                &format!("independent opacity pixels {faded:?} {painted:?} {face:?}"))?;
-            ctx.data_mut(|d| d.insert_temp(saved.with("faded-pixels"), true));
+                &format!("independent reference pixels {photo:?} {painted:?} {face:?}"))?;
+            ctx.data_mut(|d| d.insert_temp(saved.with("property-pixels"), true));
         }
         match n {
             60 => {
@@ -7800,72 +8307,88 @@ impl Replay {
                     pos, pressed, button: PointerButton::Secondary, modifiers: Modifiers::NONE,
                 }));
             }
-            66..=68 => click(ctx, raw, n - 66, "qa-ref-opacity")?,
-            79..=81 => click(ctx, raw, n - 79, "qa-ref-entity-opacity")?,
+            66..=68 => click(ctx, raw, n - 66, menu)?,
+            79..=81 => click(ctx, raw, n - 79, property)?,
             70..=74 | 83..=87 => {
-                number(ctx, raw, n - if n < 75 {70} else {83}, "qa-ref-percent", "40")?;
-                if n == 72 && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                number(ctx, raw, n - if n < 75 {70} else {83}, entry, value)?;
+                if n == 74 && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join("reference-opacity-dialog.png"),
+                        std::path::PathBuf::from(dir).join(dialog),
                     )));
                 }
             }
             75 | 88 => {
                 check(self.app.dialog.is_some() && self.stored_view_scene()? == recall("painted")?,
-                    "opacity draft makes no transaction")?;
+                    "property draft makes no transaction")?;
                 key(raw, if n == 75 {Key::Escape} else {Key::Enter}, Modifiers::NONE);
             }
-            76 => check(self.app.dialog.is_none() && !self.app.dirty, "cancel opacity without changing model")?,
+            76 => check(self.app.dialog.is_none() && !self.app.dirty, "cancel property change without changing model")?,
             90 => {
                 let scene = self.stored_view_scene()?;
                 let original = recall("painted")?;
-                check(self.app.current_reference().is_some_and(|p| p.opacity == 40)
-                    && scene["reference_images"][0]["opacity"] == 40
-                    && scene["protos"] == original["protos"]
-                    && scene["material_images"] == original["material_images"],
-                    "fade the reference alone")?;
-                ctx.data_mut(|d| d.insert_temp(saved.with("faded"), scene));
+                let mut expected = original.clone();
+                let row = &mut expected["reference_images"][0];
+                if resize {
+                    row["u"] = json!([1.25,0.,0.]);
+                    row["v"] = json!([0.,0.625,0.]);
+                    check(self.app.current_reference().is_some_and(|p| p.size == [1.25,0.625]),
+                        &format!("size and selection after resize {:?}",self.app.error))?;
+                } else {
+                    row["opacity"] = json!(40);
+                    check(self.app.current_reference().is_some_and(|p| p.opacity == 40), "selection after opacity")?;
+                }
+                check(scene == expected, "change only the requested image property")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("changed"), scene));
                 if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
-                        std::path::PathBuf::from(dir).join("reference-opacity.png"),
+                        std::path::PathBuf::from(dir).join(png),
                     )));
                 }
             }
             95 => {
-                check(ctx.data(|d| d.get_temp::<bool>(saved.with("faded-pixels"))) == Some(true), "missing opacity pixel check")?;
+                check(ctx.data(|d| d.get_temp::<bool>(saved.with("property-pixels"))) == Some(true), "missing image pixel check")?;
                 key(raw, Key::Z, ctrl);
             }
             96 => {
-                check(self.stored_view_scene()? == recall("painted")?, "undo opacity")?;
+                check(self.stored_view_scene()? == recall("painted")?, "undo property")?;
                 key(raw, Key::Y, ctrl);
             }
             97 => {
-                check(self.stored_view_scene()? == recall("faded")?, "redo opacity")?;
+                check(self.stored_view_scene()? == recall("changed")?, "redo property")?;
                 key(raw, Key::B, Modifiers::NONE);
             }
             99..=101 => click(ctx, raw, n-99, "qa-paint-sample")?,
-            102..=104 => self.pointer(raw, exposed, button(n-102))?,
+            102..=104 => self.pointer(raw, if resize { [2.42,0.56,0.] } else { exposed }, button(n-102))?,
             105..=107 => self.pointer(raw, [1.5, 0.75, 0.], button(n-105))?,
             109 => {
                 let scene = self.stored_view_scene()?;
                 let faces = &scene["protos"][0]["faces"];
-                check(faces[0] == recall("painted")?["protos"][0]["faces"][0]
-                    && faces[1]["mat"] == "Survey · 40%" && faces[1]["front_uv"].is_array()
-                    && scene["material_images"][1][1]["rgba"] == "/wAAZgAA/2Y=",
-                    "sample faded pixels onto a second face")?;
+                let original = recall("painted")?;
+                check(faces[0] == original["protos"][0]["faces"][0], "keep original paint")?;
+                if resize {
+                    let uv = faces[1]["front_uv"].as_array().ok_or("missing resized mapping")?;
+                    check(faces[1]["mat"] == "Survey" && scene["material_images"] == original["material_images"]
+                        && uv.len() == 8 && uv.iter().zip([0.8,0.,0.,-1.2,0.,1.6,0.,0.])
+                            .all(|(v,x)| v.as_f64().is_some_and(|q| (q-x).abs()<1e-5)),
+                        "sample resized image onto the second face with its own mapping")?;
+                } else {
+                    check(faces[1]["mat"] == "Survey · 40%" && faces[1]["front_uv"].is_array()
+                        && scene["material_images"][1][1]["rgba"] == "/wAAZgAA/2Y=",
+                        "sample faded pixels onto a second face")?;
+                }
                 ctx.data_mut(|d| d.insert_temp(saved.with("both"), scene));
                 key(raw, Key::Z, ctrl);
             }
             110 => {
-                check(self.stored_view_scene()? == recall("faded")?, "undo paint and derived material together")?;
+                check(self.stored_view_scene()? == recall("changed")?, "undo second paint and any derived material together")?;
                 key(raw, Key::Y, ctrl);
             }
             111 => {
-                check(self.stored_view_scene()? == recall("both")?, "redo faded paint")?;
+                check(self.stored_view_scene()? == recall("both")?, "redo second paint")?;
                 key(raw, Key::S, ctrl);
             }
             114 | 120 => {
-                check(!self.app.dirty, "saved opacity project")?;
+                check(!self.app.dirty, "saved image project")?;
                 self.app.run(ctx, Action::CloseProject);
             }
             117 => self.child_values_cycle(ctx, raw, 46, file)?,
@@ -7882,7 +8405,15 @@ impl Replay {
         n: u16,
         file: &str,
     ) -> Result<(), String> {
-        let png = if file == "reference-image.fm" { "reference-image.png" } else { "reference-opacity-before.png" };
+        let png = match file {
+            "reference-image.fm" => "reference-image.png",
+            "reference-move.fm" => "reference-move-before.png",
+            "reference-size.fm" => "reference-size-before.png",
+            "reference-lock.fm" => "reference-lock-before.png",
+            "reference-scale.fm" => "reference-scale-before.png",
+            "reference-turn.fm" => "reference-turn-before.png",
+            _ => "reference-opacity-before.png",
+        };
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let saved = egui::Id::new(file);
         let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
@@ -7967,10 +8498,18 @@ impl Replay {
             30 => check(self.stored_view_scene()? == recall("placed")?, "reopen before sampling")?,
             33 => key(raw, Key::B, Modifiers::NONE),
             35..=37 => click(ctx, raw, n - 35, "qa-paint-sample")?,
-            38..=40 => self.pointer(raw, [2.25, 0.25, 0.], button(n - 38))?,
-            41 => check(self.app.paint_material.as_deref() == Some("Survey")
-                && self.app.paint_sample.is_some() && !self.app.paint_sample_armed
-                && self.stored_view_scene()? == recall("placed")?, "one-shot sample on exposed image")?,
+            38..=40 => {
+                check(self.app.paint_sample_armed, &format!("{file} {n} eyedropper not armed, tool {:?}", self.app.tool))?;
+                self.pointer(raw, [2.25, 0.25, 0.], button(n - 38))?;
+            }
+            41 => {
+                check(self.app.paint_material.as_deref() == Some("Survey")
+                    && self.app.paint_sample.is_some() && !self.app.paint_sample_armed,
+                    &format!("{file} sample on exposed image, tool {:?}, material {:?}, sample {}, armed {}",
+                        self.app.tool, self.app.paint_material, self.app.paint_sample.is_some(), self.app.paint_sample_armed))?;
+                check(self.stored_view_scene()? == recall("placed")?,
+                    &format!("{file} one-shot sample changed the saved scene or view"))?;
+            }
             42..=44 => self.pointer(raw, [0.5, 0.5, 0.], button(n - 42))?,
             46 => {
                 let model = self.stored_view_scene()?;
