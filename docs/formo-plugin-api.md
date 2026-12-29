@@ -69,6 +69,8 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 
 只有能处理同一事件内全部父级变更的观察器才应声明 `Observer::MULTIPLE_PARENT_CHANGES = true`。声明使用 `EventQuery::schema_with_reparentings()` 的 `x-formo-event-page` 标记。旧观察器读到含多组解组的匹配页时，宿主在调用前返回 `resync_required`，保留原游标。请重新读取当前模型再接续。只接受原查询声明的旧宿主无法注册新版示例插件。
 
+通过 `ChangesSince` 读取事件的 [Extension](../rust/formo_plugin_api/src/extension.rs) 也要单独声明支持。遍历 `Changes::parent_changes()` 处理提交、撤销和重做中的每一次父级变化后，才可设置 `Extension::MULTIPLE_PARENT_CHANGES = true`。SDK 会在命令输入模式中生成 `x-formo-event-page` 值为 `2` 的标记，授权范围保持不变。默认值为 `false`。只要一次读取中有一页包含多父级变化，未声明支持的扩展就会收到 `resync_required`。宿主不会用这一批数据调用 `resume`，也不会提交依赖它的写操作。调用方需要重新读取模型并刷新游标。
+
 [Model Info 示例](../rust/plugins/model_info/src/lib.rs)实现 [Observer](../rust/formo_plugin_api/src/observer.rs)，用 `export_plugin!("formo.info", observers = [Activity], views = [Monitor], documents = [Lifetime]);` 注册。它按一页事务统计涉及的不同对象数、顶层对象净增减、撤销与重做次数、变化主题。用 `Changes::top_level_delta()` 统计顶层净变化。两件[编成一组](formo-api.md#编组和解组已有构件)时会新增父组、移入两件，净变化为 −1。解组或撤销编组时为 +1。累计统计由调用方按游标维护。原插件的体积、分类和面板等功能仍须单独验收。
 
 1. 用下方构建命令生成 `formo_model_info.wasm`。本机在 `FORMO_WASM_PLUGINS` 中声明绝对路径，或启动 `formo mcp --plugin rust/target/wasm32-unknown-unknown/release/formo_model_info.wasm`。读取无需授予建模写权限。
