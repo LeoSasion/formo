@@ -7601,6 +7601,145 @@ impl Replay {
         Ok(())
     }
 
+    // The editor prepares outlines asynchronously. Only proceed once the
+    // actual dialog controls are visible and the new preview can be accepted.
+    pub(super) fn solid_text_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<bool, String> {
+        let file = "solid-text.fm";
+        let path = self.path.with_file_name(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let snapshot = || -> Result<serde_json::Value, String> {
+            let bytes = self.app.native.as_ref().unwrap().save(
+                self.app.session.as_deref().unwrap(),
+                self.app.modeling.revision().unwrap(),
+                None,
+            )?;
+            let mut file: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            Ok(file["scene"]["groups"].take())
+        };
+        let original = egui::Id::new("qa-sign-original");
+        let updated = egui::Id::new("qa-sign-updated");
+        let recall = |id| ctx.data(|d| d.get_temp::<serde_json::Value>(id)).ok_or("missing saved sign");
+        match n {
+            0 | 23 | 49 => {
+                if n == 0 {
+                    fs::File::create_new(&path)
+                        .and_then(|mut f| f.write_all(&Document::default().export_fm()))
+                        .map_err(|e| e.to_string())?;
+                }
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: file.into(),
+                    bytes: fs::read(&path).map_err(|e| e.to_string())?,
+                    path: Some(path),
+                });
+            }
+            1 => self.app.replay_recipe(ctx, json!({
+                "version":1,"action":"apply","unit":"m","steps":[{"op":"box","size":[4,3,2]}]
+            }))?,
+            2 | 24 => self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Right)),
+            3 | 25 => {
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            29 => {
+                check(self.app.solid_text_target().is_some() && self.app.enabled(Action::EnterGroup, ctx),
+                    "pick the reopened sign as a group")?;
+                self.app.run(ctx, Action::EnterGroup);
+            }
+            30..=32 => self.pointer(raw, [4.05, 1.5, 1.125], button(n - 30))?,
+            4 | 33 => {
+                if n == 33 {
+                    check(self.app.edit_path.len() == 1 && self.app.part_selection.is_some(),
+                        "pick the letter itself inside the sign")?;
+                }
+                let action = if n == 4 { Action::NewSolidText } else { Action::EditSolidText };
+                check(self.app.enabled(action, ctx), "enable the sign editor after a viewport pick")?;
+                ctx.data_mut(|d| d.remove::<egui::Pos2>(egui::Id::new("qa-sign-text")));
+                self.app.run(ctx, action);
+            }
+            5..=9 | 34..=38 => {
+                check(self.app.edit_path.is_empty() && self.app.solid_text_modal(), "open the 3D text editor at the root")?;
+                if ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-sign-text"))).is_none() {
+                    return Ok(false);
+                }
+                let (start, text) = if n < 10 { (5, "I") } else { (34, "O8墙") };
+                number(ctx, raw, n - start, "qa-sign-text", text)?;
+            }
+            10..=12 | 39..=41 => {
+                check(self.app.solid_text_modal(), "wait for the sign preview")?;
+                if ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-sign-apply"))).is_none() {
+                    return Ok(false);
+                }
+                click(ctx, raw, n - if n < 13 { 10 } else { 39 }, "qa-sign-apply")?;
+            }
+            13..=15 => {
+                check(self.app.solid_text_placement(), "preview the sign on the right wall")?;
+                self.pointer(raw, [4., 1.5, 1.], button(n - 13))?;
+                if n == 15 {
+                    raw.events.push(Event::PointerGone);
+                }
+            }
+            16 => {
+                let groups = snapshot()?;
+                check(groups[1]["text3d"]["settings"]["text"] == "I"
+                    && groups[1]["children"].as_array().is_some_and(|c| c.len() == 1),
+                    "create one letter on the wall")?;
+                let host = self.app.native.as_ref().unwrap();
+                let doc = host.run(crate::native::Job::Refresh(self.app.session.clone().unwrap()))?;
+                let mesh = doc.mesh.ok_or("missing sign geometry")?;
+                let points = mesh.edges.iter().flat_map(|edge| edge.points);
+                check(points.clone().any(|[x,y,z]| (x-4.05).abs() < 1e-5
+                    && (y-1.5).abs() < 0.2 && (z-1.).abs() < 1e-5)
+                    && points.filter(|p| p[0] > 4.).all(|p| (p[0]-4.05).abs() < 1e-5),
+                    "extrude along the released face normal")?;
+                ctx.data_mut(|d| d.insert_temp(original, groups));
+                key(raw, Key::Z, ctrl);
+            }
+            17 => {
+                check(snapshot()? == json!([recall(original)?[0]]), "undo just the sign")?;
+                key(raw, Key::Y, ctrl);
+            }
+            18 | 44 => {
+                check(snapshot()? == recall(if n == 18 { original } else { updated })?, "redo the sign")?;
+                key(raw, Key::S, ctrl);
+            }
+            21 | 47 | 51 => {
+                check(!self.app.dirty, "save before closing the sign project")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            26..=28 => {
+                if n == 26 {
+                    check(snapshot()? == recall(original)?, "reopen the first sign")?;
+                }
+                self.pointer(raw, [4.05, 1.5, 1.125], button(n - 26))?;
+            }
+            42 => {
+                let groups = snapshot()?;
+                let old = recall(original)?;
+                check(groups[0] == old[0] && groups[1]["uid"] == old[1]["uid"]
+                    && groups[1]["xform"] == old[1]["xform"]
+                    && groups[1]["text3d"]["settings"]["text"] == "O8墙"
+                    && groups[1]["children"].as_array().is_some_and(|c| c.len() == 3),
+                    "keep the sign placement and wall when rebuilding the letters")?;
+                ctx.data_mut(|d| d.insert_temp(updated, groups));
+                key(raw, Key::Z, ctrl);
+            }
+            43 => {
+                check(snapshot()? == recall(original)? && !self.app.dirty, "undo the letter rebuild")?;
+                key(raw, Key::Y, ctrl);
+            }
+            50 => check(snapshot()? == recall(updated)?, "reopen the rebuilt letters")?,
+            _ => {}
+        }
+        Ok(true)
+    }
+
     pub(super) fn annotation_values_cycle(
         &mut self,
         ctx: &Context,

@@ -167,6 +167,7 @@ impl Suites {
                     | "aid-values"
                     | "annotation-values"
                     | "leader-ime"
+                    | "solid-text"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -3749,7 +3750,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 11758 {
+        while n == 0 && self.clipboard_phase < 11810 {
             let (name, end) = match self.clipboard_phase {
                 0..=1129 => ("clipboard", 1130),
                 1130..=1162 => ("scenes", 1163),
@@ -3943,7 +3944,8 @@ impl Replay {
                 11575..=11614 => ("part-skins", 11615),
                 11615..=11680 => ("brick-scale", 11681),
                 11681..=11696 => ("pointer-return", 11697),
-                _ => ("leader-ime", 11758),
+                11697..=11757 => ("leader-ime", 11758),
+                _ => ("solid-text", 11810),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4078,6 +4080,11 @@ impl Replay {
                 | "brick-perforated" | "brick-precast" => {
                     let steps = if name == "brick-honeycomb" { 71 } else { 79 };
                     self.brick_detail_cycle(ctx, raw, name, self.clipboard_phase - (end - steps))?
+                }
+                "solid-text" => {
+                    if !self.solid_text_cycle(ctx, raw, self.clipboard_phase - 11758)? {
+                        return Ok(false);
+                    }
                 }
                 "annotation-values" | "leader-ime" => {
                     let start = if name == "annotation-values" { 6855 } else { 11697 };
@@ -4399,6 +4406,7 @@ impl Replay {
                     | "aid-values"
                     | "annotation-values"
                     | "leader-ime"
+                    | "solid-text"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"

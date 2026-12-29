@@ -6,6 +6,17 @@
 
 下表中的路径相对 `rust/formo_workbench/src`。输入指无窗口 egui 事件。离屏指独立 GPU 像素验证。窗口回放在 Windows 原生窗口注入 egui 事件。普通窗口键鼠、窗口回放、离屏和无窗口结果分别记录。均为本地开发版。
 
+## M281–282 · 立体文字贴面与组内入口
+
+试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M282-20261225-005316/formo_workbench.exe`。同目录 solid-text-first.fm 为右墙单字 I，solid-text.fm 为整行改成 O8墙 后的结果，solid-text-wall.fm 为另加一行 FORMO · 方墨 的普通窗口样本。见 D13、D13a、D13b 和[操作说明](rust-standalone.md)。开发版基于 aa8d41f8 与本地变更，Alpha 范围不变。
+
+- M281。native_lettering_uses_release_for_both_anchor_and_support 修复前在松手后同帧移开时生成了不同的边。修复后顶面正常松手、松手后移开或离窗的全部边相同。solid_text.rs 使用 viewport.rs 中放置点的同一次拾取，保留真实支承与自由点的区别。新增可独立选跑的 solid-text 窗口回放。qa-20261225-004414 在 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition 通过，右视图放置、松手后离窗、重开后外层点字改字、历史和第二次重开。
+- M282。tests/test_text3d_letters.py 的 test_edit_3d_text_reaches_the_container_from_a_letter_inside 是旧入口依据。原生在字组内单击命中的是字面。现提供明确的退出组命令，仅在有效字组的直接子级进入，按原文档、版本和范围完成切换后重新检查整组可编辑性。改字仍需单独确认。native_lettering_edit_from_selected_letter_exits_only_the_pristine_sign 原先命令禁用，改后右键、取消、延迟应答前变更选区和历史通过。补测时修正了关闭弹窗后尚未刷新画面就尝试第二次拾取的测试顺序。单字上色会禁用该入口。
+- 52 步 solid-text 通过组内入口修改右墙文字，核对外挤 50 mm、墙体、字组 ID 与变换、撤销重做和两次保存重开。qa-20261225-004957 为 DX12 Microsoft Basic Render Driver 软件回放，独显初始化失败。独显 qa-20261225-005130 增量 solid-text、pointer-return、library-insert、library-nested、guide-group、tree-child、tree-paint、tree-layer、guide-array、save-history、group-display、room 12 套通过，含连续建筑和相邻墙洞口。14 份 FM 按既有 ID 归一规则一致，solid-text 与 004414 对照，pointer-return 与旧全量的 focus-return 对照。工作台 1195 通过、52 默认忽略。formo_core 的 lettering 三项通过。独立构建和 WASM 检查通过，仍有 set_scene 未使用警告。CLI 只读检查 17 份试用 FM，哈希不变。未做大类全量或干净机验证。
+- 普通窗口使用同一 NVIDIA 独显。os-input-20261225-005336 双击 I、右键退出组并编辑，输入 O8墙，核实预览并 Esc。F3 新建立体文字、点右墙、撤销重做并保存。原模型和原字组未变，新增 8 个字形子组，背面 X=4 m。005605 重开新文件，从 F 右键进入编辑器，试斜体后取消。辅助功能树一度报告菜单或确认按钮禁用，菜单能点开，斜体预览后按 Tab 读到确认可用。普通窗口未确认替换，实际重建由窗口回放和内核验证。
+- 兼容限制。qt-sign-20261225-005746 通过本机旧 Qt 离屏生成并重开 I 与 O8墙 的格式 1 样本，各含一份无文字参数的几何对照。当前 CLI 拒绝全部 4 份且源文件未变。formats/igz.py 保存的是参数和原字形指纹，原生 FM 8 需要逐字身份和原始拓扑记录。对照也失败，尚不能将拒绝原因归结为单一字段。没有重新标记单字为未编辑、绕过保护或转换用户文件。
+- 接续时先核对工作区和单客户端状态。下一项 D14 起伏、平台、投影和设高的鼠标落点与预览。旧 Qt 字组、复杂混排及普通窗口替换确认继续单列。保留 D11i、V1a、D1e、D12k 和 D11aa 的待验项。继续受影响场景增量 E2E，大类完成后再全量。
+
 ## M279–280 · 选中色和状态栏
 
 试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M280-20261225-003522/formo_workbench.exe`。打开同目录的 `selection-ink.fm`，分别点矩形的角、内部的辅助点和面。操作见[指南](rust-standalone.md)。这是基于 `aa8d41f8` 加本地变更的开发构建。Alpha 范围不变。
@@ -281,7 +292,9 @@
 |D1j|参考点引出的轴线与可见直边内部相交，点第一点|400d6bda^ 的 core/snap.py 中 _edge_from_point_crossing|M89。SnapLine 复核原有限直边、剖切区间及可见性。提示线保留边的拾取身份。已测 R 边界、L 加 Ctrl 分面、深度错开、中点优先和 Shift 下投影落点重新拾取。line-align 验证原边只分一次、三边共点。|
 |D1k|跨墙对齐窗户高度，不额外画辅助线|400d6bda^ 的 core/snap.py 中 _in_plane_with_point_snap|M89。将落点投影到参考点等坐标平面与目标支承面的交线上，再查原实例和可见面。L 面内轮廓与 R 保留原支承。已测平行墙、斜墙。line_dwell_perpendicular_window_sills 在垂直相接的两墙先后打通窗口，重开后窗台均为 900 毫米。见[指南](rust-standalone.md)。|
 |D1l|L 首点前在高处中点停留，用 Shift 或方向键锁住参考点的轴线，再移开并落点|400d6bda^ 的 tests/test_dwell_point_3d_snap_1095.py 中 test_a_shift_lock_before_the_first_click_anchors_on_the_dwell 和 test_an_axis_lock_before_the_first_click_anchors_on_the_dwell|M89。Qt 测试覆盖了不同配置。core/inference.py 默认关闭 _DWELL_ARROW 和 _STICKY_AXIS。方向键保留自由起点并锁下一段，Shift 沿已显示的参考轴线固定第一点。已测松开、Esc、Ctrl 分面、线段方向、历史和重开。保留默认关闭的 20 度延迟脱轴行为。|
-|D13|立体文字预览、贴面放置和再编辑|core/text3d.py、scripts/workbench_solid_text.py、tests/test_text3d_letters.py 和 solid_text.rs|“绘制”菜单与右键沿用原编辑器，原生后台读取字体，工作台和内核共用轮廓预览与提交。native_lettering、lettering 和连续建筑覆盖中英文、带孔和多笔画、平面与挤出、贴墙、逐字封组、改字确认、尺寸和材质保护、历史与 FM 8 重开。当前限外层整组改字。旧 Qt 立体字、复杂混排和真实桌面待验。详见[操作说明](rust-standalone.md)|
+|D13|立体文字预览、贴面放置和再编辑|core/text3d.py、scripts/workbench_solid_text.py、tests/test_text3d_letters.py 和 solid_text.rs|“绘制”菜单与右键沿用原编辑器，原生后台读取字体，工作台和内核共用轮廓预览与提交。native_lettering、lettering 和连续建筑覆盖中英文、带孔和多笔画、平面与挤出、贴墙、逐字封组、改字确认、尺寸和材质保护、历史与 FM 8 重开。M281–282 普通窗口贴面、改字预览和取消已验，提交替换见回放。旧 Qt 格式 1 样本拒绝，复杂混排待验。详见[操作说明](rust-standalone.md)|
+|D13a|在面上松手后立即移动或离开窗口|预览与提交共用原落点和支承，保留 V1a 事件顺序|M281 修复按帧末位置重新拾取。viewport.rs、viewport_rotation.rs 和 solid_text.rs。native_lettering_uses_release 与 solid-text 通过|
+|D13b|双击进字组，右键单字，选退出组并编辑立体文字|Qt test_edit_3d_text_reaches_the_container_from_a_letter_inside。仅外层确认替换，单字已改则禁止|M282 已恢复。actions.rs、app.rs、solid_text.rs。原范围、选区和版本校验通过才打开。普通窗口预览取消、52 步回放确认和文字保护测试见顶部|
 |D14|地形网格、起伏、创建平台、投影边线、等高线建面、测量点建面和设置高程|tools/terrain.py、scripts/workbench_terrain.py、terrain_sculpt.rs、viewport_terrain.rs 和 tests/test_workbench_terrain.py|“地形”面板已接入内核。native_terrain、terrain_tools 与连续建筑验证两点击、格距与高差、取消、起伏、投影、平台、辅助点与相连散线高程、两种建面、显示线、层锁、材质、尺寸、历史与 FM 9 重开。对照 SketchUp 的[起伏](https://help.sketchup.com/en/sketchup/sculpting-and-fine-tuning-terrain)和[平台及投影](https://help.sketchup.com/en/sketchup/placing-models-and-objects-your-terrain)。当前平台只接受独立水平面，投影限完全落在地形内，等高线建面沿用网格格距。详细[限制](rust-standalone.md)。普通窗口手感待验，逐点预览见 D14b|
 |D14b|起伏点地面后上下移动，Esc 或点第二次|core/terrain_mesh.py 的 deform_preview 绘制每条受影响的边。原生此前只绘制两个圆和高差线|viewport_terrain.rs 用地形子网格的 PickSource，还原顶点高差并按剖切平面裁剪。预览和提交复用 terrain.rs 的余弦权重与存储检查。native_terrain_grid、grid_brush_history、downward_brush、continuous_room 覆盖半径中点、取消、正负方向、逐边对比、剖切、历史与重开。限可编辑地形组，最多 8192 条原始边|
 |D15|测量文件导入、地理定位、地形纵断面及地理路径|scripts/workbench_terrain.py、scripts/workbench_site.py、georef/profile.py、tools/geopath.py|地形面板、site.rs、site_trace.rs、terrain.rs 已接入 formo_core。native_survey、site_survey 与 continuous_room 覆盖模拟文件选择、原测点、局部与 UTM 高程、离线转换、两点击剖面、CSV 内容、Y 绘制与移动节点、E 确认与取消、历史、引用保护和 FM 10 重开。仅测试内存模型，系统文件框和实窗待验。地名搜索与地图抓取不在离线范围。见[操作](rust-standalone.md#导入测量点定位与绘制纵断面)|

@@ -1,5 +1,11 @@
 # Rust 迁移阶段审查
 
+## M281–282 立体文字的落点、贴面和改字
+
+- 对照 core/text3d.py、formats/igz.py、tests/test_text3d_letters.py。原生放置从同一个拾取结果取得精确锚点与支承法线。进入字组后右键可退出并改整行，经原生 ChangeScope 成功应答和外层状态复核再打开编辑器。没有在组内写整行或放宽替换权限。formo_core 原有字体轮廓、替换、尺寸保护与历史路径保留。
+- 新增 solid-text 可选窗口回放。桌面工作台 1195 项通过、52 默认忽略，内核 lettering 3 项通过。独显增量 12 套、14 份 FM 一致，另记软件单套通过。普通窗口覆盖双击、组内右键、预览取消、右墙贴字、撤销重做、保存和重开，未通过普通窗口提交替换。4 个旧 Qt 格式样本仍拒绝读取，见[检查表](desktop-interaction-audit.md)。
+- 开发版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M282-20261225-005316/formo_workbench.exe`，SHA-256 `2647ED8B197EECB8FF60D03FCADAB46D39856C329E5B4819C8B198BC9BA4AEDC`。CLI 只读核验 17 份样本。继续前核对工作区，接续 D14 地形工具，保持增量选跑与大类全量规则。未发布或推送。
+
 ## M278–280 剖切盒和选中反馈
 
 - 基于 aa8d41f8 及未提交变更。M278 在 view_grid.rs 保留先松手后离窗的有效捕获，仍拒绝先离窗后松手。M279 对照旧 Qt 辅助线、尺寸和文字绘制，修复 viewport.rs 的局部选中色。M280 让没有几何体的选区也显示数量，复用 inspector.rs 的中英文计数，去掉 appearance.rs 中重复的色值。未改文档命令、授权、存储结构或几何计算。

@@ -1100,7 +1100,7 @@ impl Workbench {
             self.command(
                 ctx,
                 json!({"op":"leave_all_groups"}),
-                Update::Context { save: Some(mode) },
+                Update::Context(api::AfterScope::Save(mode)),
             );
             return;
         }
@@ -1284,7 +1284,25 @@ impl Workbench {
                             }
                             #[cfg(not(target_arch = "wasm32"))]
                             let counts = snapshot.instance_counts.filter(|_| !self.selected_while_busy);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let sign = if matches!(update, Update::Context(api::AfterScope::EditSign))
+                                && !self.selected_while_busy
+                                && self.session.as_ref() == Some(&snapshot.session)
+                                && self.modeling.revision() == snapshot.revision.as_deref()
+                            {
+                                self.solid_text_target()
+                            } else {
+                                None
+                            };
                             self.apply_snapshot(snapshot, update, render);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some(id) = sign
+                                && self.edit_path.is_empty()
+                                && self.outliner_groups.iter().any(|g| g.id == id && g.solid_text)
+                            {
+                                self.select([id.clone()], egui::Modifiers::NONE);
+                                self.open_solid_text(ctx, Some(id));
+                            }
                             #[cfg(not(target_arch = "wasm32"))]
                             if let Some((elsewhere, skipped)) = counts {
                                 self.show_instance_counts(ctx, elsewhere, skipped);
@@ -1312,7 +1330,7 @@ impl Workbench {
                             if !self.is_native() && matches!(update, Update::Demo | Update::Replaced | Update::Opened) {
                                 self.check_video(ctx);
                             }
-                            if let Update::Context { save: Some(mode) } = update {
+                            if let Update::Context(api::AfterScope::Save(mode)) = update {
                                 self.save(ctx, mode);
                             }
                         }
@@ -1808,7 +1826,7 @@ impl Workbench {
             let keep_frame = self.is_native()
                 && matches!(
                     update,
-                    Update::Context { .. } | Update::SceneShown | Update::GroupDisplay
+                    Update::Context(_) | Update::SceneShown | Update::GroupDisplay
                 )
                 || native_edit && !replaced;
             self.viewport
@@ -1846,7 +1864,7 @@ impl Workbench {
             }
         }
         let changed_context = snapshot.instance_counts.is_some() || self.edit_path != snapshot.edit_path
-            || matches!(update, Update::Context { .. } | Update::OutlinerPicked);
+            || matches!(update, Update::Context(_) | Update::OutlinerPicked);
         #[cfg(not(target_arch = "wasm32"))]
         if self.python_console.edit_ids != snapshot.edit_ids {
             self.solid_inspector = Default::default();
@@ -2056,7 +2074,7 @@ impl Workbench {
             | Update::Replaced
             | Update::Opened
             | Update::Edited { .. }
-            | Update::Context { .. }
+            | Update::Context(_)
             | Update::GroupDisplay
             | Update::Clipboard => {}
         }
@@ -2330,7 +2348,7 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn native_scope(&mut self, ctx: &Context, to: Vec<String>) {
+    fn native_scope(&mut self, ctx: &Context, to: Vec<String>, after: api::AfterScope) {
         if self.busy {
             return;
         }
@@ -2346,7 +2364,7 @@ impl Workbench {
                 from,
                 to,
             },
-            Update::Context { save: None },
+            Update::Context(after),
         );
     }
 
@@ -2408,7 +2426,7 @@ impl Workbench {
             } else if path.pop().is_none() {
                 return;
             }
-            self.native_scope(ctx, path);
+            self.native_scope(ctx, path, api::AfterScope::None);
             return;
         }
         let command = if let Some(id) = entering {
@@ -2416,7 +2434,7 @@ impl Workbench {
         } else {
             json!({"op":"leave_group"})
         };
-        self.command(ctx, command, Update::Context { save: None });
+        self.command(ctx, command, Update::Context(api::AfterScope::None));
     }
 
     fn double_click_group(&mut self, ctx: &Context, id: Option<&str>) -> bool {

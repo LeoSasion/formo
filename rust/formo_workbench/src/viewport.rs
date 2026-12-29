@@ -2241,19 +2241,6 @@ impl Viewport {
         }
     }
 
-    pub(crate) fn solid_text_normal(&self, pixel: Option<Pos2>) -> Option<[f64; 3]> {
-        let rect = self.last_rect;
-        let pixel = pixel.filter(|pixel| rect.contains(*pixel))?;
-        let frame = self.camera.frame(rect, self.geometry.bounds);
-        let (_, triangle) = self.geometry.first_hit(frame.ray(rect, pixel))?;
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some([_, normal]) = self.geometry.pick_plane(triangle) {
-            return Some(normal);
-        }
-        let [a, b, c] = triangle.points.map(Vec3::from_array);
-        (b - a).cross(c - a).try_normalize().map(|n| n.as_dvec3().to_array())
-    }
-
     pub(crate) fn draw_solid_text_preview(
         &self,
         painter: &egui::Painter,
@@ -3157,6 +3144,7 @@ impl Viewport {
                     | ViewportTool::MoveBoundary(_)
                     | ViewportTool::Tape { .. }
                     | ViewportTool::TapeGuide { .. }
+                    | ViewportTool::GuidePoint
                     | ViewportTool::Sketch { .. }
                     | ViewportTool::Circle(_)
                     | ViewportTool::GuideCircle(_)
@@ -3474,7 +3462,13 @@ impl Viewport {
             let delta = glam::DVec3::from(p.position) - Vec3::from(plane.position).as_dvec3();
             p.position = (origin + dir * dir.dot(delta)).to_array();
         }
-        let mut plane_surface = anchor.map(|p| p.normal);
+        // Guide-point placement (including 3D text) keeps the actual face
+        // under the pick, even at a snapped edge. A free point has a
+        // construction plane but no supporting face.
+        let mut plane_surface = anchor
+            .filter(|_| !matches!(tool, ViewportTool::GuidePoint)
+                || construction.is_some_and(|hit| hit.source.face.is_some()))
+            .map(|p| p.normal);
         let mut drag_axis = None;
         if let Some(cursor) = projection {
             if let Some(press) = dial_press
@@ -7084,7 +7078,6 @@ impl Geometry {
             return Some(ConstructionHit {
                 source: rotation::PickRefs {
                     edge: Some(hit.edge),
-                    #[cfg(not(target_arch = "wasm32"))]
                     face: surface.and_then(|s| s.source.face),
                 },
                 edge: (matches!(hit.inference, Inference::Edge)
@@ -7155,7 +7148,6 @@ impl Geometry {
         Some((depth, ConstructionHit {
             source: rotation::PickRefs {
                 edge: None,
-                #[cfg(not(target_arch = "wasm32"))]
                 face: Some(triangle),
             },
             region: triangle.region,

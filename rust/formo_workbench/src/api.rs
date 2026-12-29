@@ -294,13 +294,19 @@ impl SaveMode {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) enum AfterScope {
+    None,
+    Save(SaveMode),
+    #[cfg(not(target_arch = "wasm32"))]
+    EditSign,
+}
+
+#[derive(Clone, Copy)]
 pub(crate) enum Update {
     Demo,
     Replaced,
     Opened,
-    Context {
-        save: Option<SaveMode>,
-    },
+    Context(AfterScope),
     OutlinerPicked,
     OutlinerHistory,
     // Local preference changes refresh a native snapshot without a model edit.

@@ -632,6 +632,8 @@ impl Action {
             Dimension => ("Place Dimension", "添加尺寸标注"),
             TextLabel => ("Place Text Label", "添加文字标注"),
             NewSolidText => ("3D Text…", "立体文字…"),
+            EditSolidText if app.is_native() && !app.edit_path.is_empty() =>
+                ("Exit Group and Edit 3D Text…", "退出组并编辑立体文字…"),
             EditSolidText => ("Edit 3D Text…", "编辑立体文字…"),
             Present => ("Presentation", "演示"),
             CopyPath => ("Copy Saved File Path", "复制已保存文件路径"),
@@ -1072,7 +1074,6 @@ impl Workbench {
                     | ToggleSectionBox
                     | TextLabel
                     | NewSolidText
-                    | EditSolidText
                     | North
                     | NewLayer
                     | NewScene
@@ -1479,6 +1480,11 @@ impl Workbench {
             TextLabel => self.start_annotation(super::annotations::AnnotationTool::Text, ctx),
             NewSolidText => self.open_solid_text(ctx, None),
             EditSolidText => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.is_native() && !self.edit_path.is_empty() {
+                    self.native_scope(ctx, Vec::new(), crate::api::AfterScope::EditSign);
+                    return;
+                }
                 if let Some(target) = self.solid_text_target() {
                     self.open_solid_text(ctx, Some(target));
                 }

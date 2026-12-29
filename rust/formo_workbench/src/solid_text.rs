@@ -130,6 +130,29 @@ impl Workbench {
             return None;
         };
         let row = self.outliner_groups.iter().find(|group| group.id == *id)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            // Inside a pristine sign a click picks a letter's face. Only
+            // the explicit exit-and-edit command can use its parent.
+            if self.part_selection.as_ref().is_some_and(|p| {
+                self.edit_path.is_empty() || !p.matches(&self.selected)
+            }) || !self.hidden_selection.is_empty()
+                || !self.selected_guides.is_empty()
+                || !self.annotations.selected_dimensions.is_empty()
+                || !self.annotations.selected_labels.is_empty()
+                || self.edit_instances.is_some() || row.locked || row.hidden
+            {
+                return None;
+            }
+            if !self.edit_path.is_empty() {
+                let [sign] = self.python_console.edit_ids.as_slice() else {
+                    return None;
+                };
+                if row.parent.as_ref() != Some(sign) || row.depth != 1 || row.component {
+                    return None;
+                }
+            }
+        }
         if row.solid_text && !row.locked && !row.hidden {
             return Some(row.id.clone());
         }
@@ -362,9 +385,17 @@ impl Workbench {
                     } else {
                         self.t("Place text", "放置文字")
                     };
-                    proceed |= ui
-                        .add_enabled(ready && !self.busy, chrome::dialog_primary(label))
-                        .clicked();
+                    let apply = ui.add_enabled(ready && !self.busy, chrome::dialog_primary(label));
+                    #[cfg(feature = "qa-benchmark")]
+                    ui.data_mut(|d| {
+                        let id = egui::Id::new("qa-sign-apply");
+                        if apply.enabled() {
+                            d.insert_temp(id, apply.rect.center());
+                        } else {
+                            d.remove::<egui::Pos2>(id);
+                        }
+                    });
+                    proceed |= apply.clicked();
                     cancel |= ui
                         .add(chrome::dialog_secondary(self.t("Cancel", "取消")))
                         .clicked();
@@ -456,9 +487,11 @@ impl Workbench {
 
     fn text_form(&self, ui: &mut Ui, fields: &mut Fields, fonts: &[String], width: f32) {
         ui.label(RichText::new(self.t("Text", "文字")).color(chrome::MUTED));
-        ui.add(chrome::dialog_input(
+        let _input = ui.add(chrome::dialog_input(
             egui::TextEdit::singleline(&mut fields.text).char_limit(120),
         ));
+        #[cfg(feature = "qa-benchmark")]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-sign-text"), _input.rect.center()));
         ui.label(RichText::new(self.t("Typeface", "字体")).color(chrome::MUTED));
         chrome::combo_box("solid-text-font")
             .width(width)
@@ -491,14 +524,11 @@ impl Workbench {
 
     pub(super) fn paint_solid_text_placement(&self, ui: &Ui, response: &ViewportResponse) {
         if let (Some(preview), Some(point)) = (&self.solid_text.placement, response.point) {
-            let normal = self
-                .viewport
-                .solid_text_normal(ui.ctx().pointer_hover_pos());
             self.viewport.draw_solid_text_preview(
                 ui.painter(),
                 &preview.edges,
                 point.position,
-                normal,
+                response.plane_surface,
             );
         }
     }
@@ -516,7 +546,7 @@ impl Workbench {
             && !self.busy
         {
             let preview = self.solid_text.placement.take().unwrap();
-            let normal = self.viewport.solid_text_normal(ctx.pointer_hover_pos());
+            let normal = response.plane_surface;
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(data) = preview.native {
                 self.commit_text(

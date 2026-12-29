@@ -30137,6 +30137,9 @@ fn native_lettering_individual_paint_blocks_rebuild_until_undo() {
     let painted = t.saved_scene();
     assert_ne!(painted, original);
     t.key(Key::Space);
+    t.time += 0.8;
+    t.point([0.5, 0.53, 0.05]);
+    assert!(!t.app.enabled(Action::EditSolidText, &t.ctx));
     t.key(Key::Escape);
     t.app.select([id.clone()], Modifiers::NONE);
     assert!(t.app.solid_text_target().is_none());
@@ -30151,6 +30154,97 @@ fn native_lettering_individual_paint_blocks_rebuild_until_undo() {
     assert_eq!(t.saved_scene(), painted);
     t.app.select([id], Modifiers::NONE);
     assert!(t.app.solid_text_target().is_none());
+}
+
+#[test]
+fn native_lettering_edit_from_selected_letter_exits_only_the_pristine_sign() {
+    let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[1,1]}]));
+    t.app.chinese = false;
+    t.lettering_dialog(false, Some("I"));
+    t.point([0.5, 0.4, 0.]);
+    t.key(Key::Space);
+    t.view(crate::viewport::CubeFace::Top);
+    let original = t.saved_scene();
+    let sign = &original["groups"][1];
+    let id = sign["uid"].as_str().unwrap();
+    let p = [0.5, 0.53, 0.05];
+    t.time += 0.8;
+    t.point(p);
+    t.point(p);
+    assert_eq!(t.app.python_console.edit_ids, [id]);
+    assert!(!t.app.enabled(Action::NewSolidText, &t.ctx));
+    t.time += 0.8;
+    t.point(p);
+    assert_eq!(t.app.solid_text_target().as_deref(), Some(id));
+    assert!(t.app.enabled(Action::EditSolidText, &t.ctx));
+    assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 0, 1]);
+    t.app.chinese = true;
+    assert_eq!(Action::EditSolidText.label(&t.app), "退出组并编辑立体文字…");
+    t.app.chinese = false;
+    t.context_item(p, "Exit Group and Edit 3D Text…");
+    t.step(vec![]);
+    assert!(t.app.edit_path.is_empty() && t.app.solid_text_modal());
+    assert_eq!(t.app.selected, [id]);
+    t.key(Key::Escape);
+    assert!(!t.app.solid_text_modal());
+    assert_eq!(t.saved_scene(), original);
+
+    // A selection change while leaving the group must not open a stale editor.
+    t.step(vec![]);
+    assert_eq!(t.app.selected, [id]);
+    assert!(t.app.enabled(Action::EnterGroup, &t.ctx));
+    t.app.run(&t.ctx, Action::EnterGroup);
+    t.wait_for_model();
+    t.step(vec![]);
+    assert_eq!(t.app.python_console.edit_ids, [id]);
+    t.time += 0.8;
+    t.point(p);
+    assert!(t.app.enabled(Action::EditSolidText, &t.ctx), "{:?}", t.app.selected);
+    t.app.run(&t.ctx, Action::EditSolidText);
+    assert!(t.app.busy);
+    t.app.select([], Modifiers::NONE);
+    t.wait_for_model();
+    assert!(t.app.edit_path.is_empty() && !t.app.solid_text_modal());
+    assert_eq!(t.saved_scene(), original);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene()["groups"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn native_lettering_uses_release_for_both_anchor_and_support() {
+    let mut t = InputTest::drawing(json!([{"op":"box","size":[4,3,1]}]));
+    t.app.chinese = false;
+    let before = t.saved_scene();
+    let point = [2., 1.5, 1.];
+    let pixel = t.app.viewport.replay_position(point).unwrap();
+    let mut expected = None;
+    for later in [None, Some(Input::PointerMoved(egui::pos2(24., 40.))), Some(Input::PointerGone)] {
+        t.lettering_dialog(false, Some("I"));
+        t.hover(point);
+        assert_eq!(t.saved_scene(), before);
+        let mut events = InputTest::modified_block_events(pixel, pixel, Modifiers::NONE);
+        events.extend(later);
+        t.step(events);
+        assert!(!t.app.solid_text_placement());
+        let placed = t.saved_scene();
+        assert_eq!(placed["groups"][1]["text3d"]["settings"]["text"], "I");
+        let edges = t.edges();
+        if let Some(reference) = &expected {
+            assert_eq!(&edges, reference, "late motion changed the placement");
+        } else {
+            assert!(edges.iter().flatten().any(|p| (p[2] - 1.05).abs() < 0.0001));
+            expected = Some(edges);
+        }
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(), before);
+        t.app.run(&t.ctx, Action::Redo);
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(), placed);
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+    }
 }
 
 #[test]

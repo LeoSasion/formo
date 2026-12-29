@@ -272,7 +272,6 @@ impl PickKey {
 #[derive(Clone, Copy, Default)]
 pub(super) struct PickRefs<'a> {
     pub(super) edge: Option<&'a Edge>,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) face: Option<&'a Triangle>,
 }
 
