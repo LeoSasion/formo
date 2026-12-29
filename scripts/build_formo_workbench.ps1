@@ -17,9 +17,12 @@ if ($Standalone) {
 }
 $originalPath = $env:Path
 $originalStrip = $env:CARGO_PROFILE_RELEASE_STRIP
+$originalCheckout = $env:FORMO_CHECKOUT_ROOT
 
 Push-Location -LiteralPath $workbench
 try {
+    # Also cover worktrees using an explicit target directory without .cargo/config.toml.
+    $env:FORMO_CHECKOUT_ROOT = (Resolve-Path -LiteralPath '../..').Path
     if ($IsWindows -or $env:OS -eq 'Windows_NT') {
         $hostTriple = (& rustc -vV | Select-String '^host: (.+)$').Matches.Groups[1].Value
         if ($hostTriple -like '*-windows-gnu') {
@@ -30,10 +33,13 @@ try {
             $env:Path = "$env:Path;$bin"
         }
     }
-    $targetDirectory = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+    # Follow Cargo's project configuration and any explicit build override.
+    $metadata = & cargo metadata --format-version 1 --no-deps --locked
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the Cargo output directory.' }
+    $targetDirectory = ($metadata | ConvertFrom-Json).target_directory
+    if (!$targetDirectory) { throw 'Cargo returned no output directory.' }
     if ($Target -in @('Desktop', 'Both')) {
-        # Override Cargo's local build.target-dir for both binaries. A stale
-        # service executable may still exist at the old default location.
+        # The CLI and desktop use different manifests. Keep their binaries together.
         $nativeTarget = $env:CARGO_BUILD_TARGET
         if ($Standalone -and !$nativeTarget) { $nativeTarget = $hostTriple }
         $nativeArgs = @('--target-dir', $targetDirectory)
@@ -96,5 +102,6 @@ try {
 } finally {
     $env:Path = $originalPath
     $env:CARGO_PROFILE_RELEASE_STRIP = $originalStrip
+    $env:FORMO_CHECKOUT_ROOT = $originalCheckout
     Pop-Location
 }

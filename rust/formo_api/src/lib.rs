@@ -5,6 +5,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+// Every FORMO binary depends on this crate. Track the checkout when sharing
+// a target directory, even if the other checkout has older source mtimes.
+// This leaves third-party dependencies reusable and embeds no local path.
+const _: Option<&str> = option_env!("FORMO_CHECKOUT_ROOT");
+
 mod attributes;
 mod bricks;
 pub use bricks::BrickLibrary;
