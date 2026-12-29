@@ -311,7 +311,9 @@ impl Geometry {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some([origin, normal]) = hit.source.face.and_then(|t| self.pick_plane(t)) {
             anchor.normal = normal;
-            if matches!(hit.inference, Some(Inference::Face)) {
+            // The area-weighted face center is also computed in display
+            // precision. Keep its in-plane position on the picked occurrence.
+            if matches!(hit.inference, Some(Inference::Face | Inference::FaceCenter)) {
                 let p = DVec3::from(anchor.position);
                 let n = DVec3::from(normal);
                 anchor.position = (p - n * (p - DVec3::from(origin)).dot(n)).to_array();

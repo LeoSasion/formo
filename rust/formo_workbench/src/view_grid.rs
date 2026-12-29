@@ -1343,6 +1343,7 @@ impl Workbench {
         };
         self.viewport.plane_hint = self.plane.hint(&self.viewport);
         self.viewport.rectangle_lock = self.plane.rectangle;
+        self.viewport.rotated_baseline = self.plane.rotated_baseline;
         #[cfg(not(target_arch = "wasm32"))]
         self.viewport.arc_start.clone_from(&self.plane.arc_start);
         let copy = self.alternate_mode

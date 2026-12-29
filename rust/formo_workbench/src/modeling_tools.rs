@@ -129,6 +129,9 @@ impl Tool {
 #[path = "drawing_plane.rs"]
 mod drawing_plane;
 pub(super) use drawing_plane::DrawingPlane;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "rotated_support.rs"]
+mod rotated_support;
 
 /// A face, edge or scale cage slot is local to the supplying document
 /// and revision. The command layer rechecks topology handles for subelements.
@@ -1353,6 +1356,17 @@ impl Workbench {
                     if self.tool == Tool::ChangeAxes && self.is_native() {
                         self.axes_click(ctx, response.anchor.unwrap_or_else(|| point.into()));
                     } else {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if self.tool == Tool::RotatedRectangle && self.is_native()
+                            && matches!(self.gesture, Gesture::Idle)
+                        {
+                            self.plane.rotated_start = rotated_support::RotatedStart::capture(
+                                self, response.anchor.unwrap_or_else(|| point.into()),
+                                response.plane_surface, response.partition_target,
+                            );
+                            self.plane.rotated_tilt = None;
+                            self.plane.rotated_bearing = None;
+                        }
                         #[cfg(not(target_arch = "wasm32"))]
                         if self.tool == Tool::TwoPointArc {
                             if matches!(self.gesture, Gesture::Idle) {
@@ -2726,6 +2740,9 @@ impl Workbench {
                 *second = Some(point.position);
                 if mode == SketchMode::RotatedRectangle {
                     self.plane.rectangle = Default::default();
+                    self.plane.rotated_pinned = false;
+                    self.plane.cancel_rotated_alt();
+                    self.viewport.axis_lock = None;
                     self.value_point = Some(point.into());
                 }
             }
@@ -2756,13 +2773,25 @@ impl Workbench {
             let points = mode.contour(*start, Vec3::from_array(base), cursor, segments);
             if points.is_empty() {
                 self.plane.typed_sides[1] = None;
+                #[cfg(not(target_arch = "wasm32"))]
+                { self.plane.rotated_tilt = None; }
                 self.error = Some(self.t("Choose a point off the reference line.", "请选择基准线以外的点。").to_owned());
                 return;
             }
             let points: Vec<_> = points.into_iter().map(|p| p.to_array()).collect();
             match mode {
+                #[cfg(not(target_arch = "wasm32"))]
                 SketchMode::RotatedRectangle if native => {
-                    json!({"op":"rotated_rectangle","points":points,"typed":std::mem::take(&mut self.plane.typed_sides)})
+                    let typed = [self.plane.typed_sides[0], self.plane.typed_sides[1].take()];
+                    let tilt = self.plane.rotated_tilt.take();
+                    let normal = start.normal;
+                    match self.rotated_command(&points, normal, typed, tilt) {
+                        Ok(command) => command,
+                        Err(message) => {
+                            self.error = Some(message);
+                            return;
+                        }
+                    }
                 }
                 SketchMode::RotatedRectangle => json!({"op":"rotated_rectangle", "points":points}),
                 SketchMode::Axes => {
@@ -4185,6 +4214,12 @@ impl Workbench {
             (Tool::ChangeAxes, Gesture::Sketch { .. } | Gesture::ChangeAxes { .. }) =>
                 ("Click along the new red axis.", "单击新红轴方向上的点。"),
             (Tool::ChangeAxes, _) => ("Click the new origin.", "单击新原点。"),
+            (Tool::RotatedRectangle, Gesture::Sketch { second: Some(_), .. }) if self.is_native() =>
+                ("Click or enter width;angle (500mm;90). Shift holds the angle. Tap Alt to set or clear zero.",
+                 "单击或输入宽度;角度（500mm;90）。按住 Shift 固定夹角，轻按 Alt 设置或清除临时基线。"),
+            (Tool::RotatedRectangle, Gesture::Sketch { second: None, .. }) if self.is_native() =>
+                ("Click or enter length;angle (1500mm;30). Shift holds direction. Tap Alt to pin the plane, then use arrows.",
+                 "单击或输入长度;角度（1500mm;30）。按住 Shift 固定方向，轻按 Alt 锁面后用方向键对齐。"),
             (Tool::RotatedRectangle, Gesture::Sketch { second: Some(_), .. }) =>
                 ("Set the width. Hold Shift to keep the angle.", "确定宽度，按住 Shift 固定夹角。"),
             (Tool::RotatedRectangle, Gesture::Sketch { second: None, .. }) =>

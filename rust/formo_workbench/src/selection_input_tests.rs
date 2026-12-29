@@ -47,6 +47,20 @@ mod show_edge;
 mod selection_feedback;
 #[path = "selection_input_tests/cut_covered_corners.rs"]
 mod cut_covered_corners;
+#[path = "selection_input_tests/rotated_values.rs"]
+mod rotated_values;
+#[path = "selection_input_tests/rotated_front.rs"]
+mod rotated_front;
+#[path = "selection_input_tests/rotated_inset.rs"]
+mod rotated_inset;
+#[path = "selection_input_tests/rotated_scope.rs"]
+mod rotated_scope;
+#[path = "selection_input_tests/rotated_border.rs"]
+mod rotated_border;
+#[path = "selection_input_tests/rotated_axes.rs"]
+mod rotated_axes;
+#[path = "selection_input_tests/rotated_alt.rs"]
+mod rotated_alt;
 
 struct InputTest {
     ctx: Context,

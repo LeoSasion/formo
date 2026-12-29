@@ -43,6 +43,24 @@ mod fit_reference;
 mod cut_corner;
 #[path = "desktop_replay_member_corner.rs"]
 mod member_corner;
+#[path = "desktop_replay_rotated_values.rs"]
+mod rotated_values;
+#[path = "desktop_replay_rotated_front.rs"]
+mod rotated_front;
+#[path = "desktop_replay_rotated_inset.rs"]
+mod rotated_inset;
+#[path = "desktop_replay_rotated_scope.rs"]
+mod rotated_scope;
+#[path = "desktop_replay_rotated_lock.rs"]
+mod rotated_lock;
+#[path = "desktop_replay_rotated_border.rs"]
+mod rotated_border;
+#[path = "desktop_replay_rotated_axes.rs"]
+mod rotated_axes;
+#[path = "desktop_replay_rotated_placed.rs"]
+mod rotated_placed;
+#[path = "desktop_replay_rotated_alt.rs"]
+mod rotated_alt;
 #[path = "desktop_replay_inset.rs"]
 mod inset;
 #[path = "desktop_replay_preferences.rs"]
@@ -389,6 +407,15 @@ impl Suites {
                     | "fit-reference"
                     | "cut-corner"
                     | "member-corner"
+                    | "rotated-values"
+                    | "rotated-front"
+                    | "rotated-inset"
+                    | "rotated-scope"
+                    | "rotated-lock"
+                    | "rotated-border"
+                    | "rotated-axes"
+                    | "rotated-placed"
+                    | "rotated-alt"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -3944,6 +3971,10 @@ impl Replay {
             return Err("replay suite timed out".into());
         }
         if let Some(error) = &self.app.error
+            && !(self.stage == 0
+                && matches!(self.clipboard_phase.checked_sub(20591), Some(13 | 14))
+                && self.app.value_invalid && self.app.value_text == "1m;90"
+                && rotated_lock::overlap_message(error))
             && !(self.stage == 0 && (self.clipboard_phase == 18548 + 31
                 || self.clipboard_phase == 18807 + 15)
                 && (error.starts_with("图层模板未导入")
@@ -4037,7 +4068,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 20394 {
+        while n == 0 && self.clipboard_phase < 20799 {
             let (name, end) = match self.clipboard_phase {
                 // These selectors jump only to isolated project boundaries.
                 // An unfiltered run or an explicit clipboard request always
@@ -4369,7 +4400,16 @@ impl Replay {
                 20187..=20244 => ("explode-complete", 20245),
                 20245..=20306 => ("fit-reference", 20307),
                 20307..=20348 => ("cut-corner", 20349),
-                _ => ("member-corner", 20394),
+                20349..=20393 => ("member-corner", 20394),
+                20394..=20436 => ("rotated-values", 20437),
+                20437..=20477 => ("rotated-front", 20478),
+                20478..=20528 => ("rotated-inset", 20529),
+                20529..=20590 => ("rotated-scope", 20591),
+                20591..=20621 => ("rotated-lock", 20622),
+                20622..=20667 => ("rotated-border", 20668),
+                20668..=20723 => ("rotated-axes", 20724),
+                20724..=20755 => ("rotated-placed", 20756),
+                _ => ("rotated-alt", 20799),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4541,6 +4581,15 @@ impl Replay {
                 "fit-reference" => self.fit_reference_cycle(ctx, raw, self.clipboard_phase - 20245)?,
                 "cut-corner" => self.cut_corner_cycle(ctx, raw, self.clipboard_phase - 20307)?,
                 "member-corner" => self.member_corner_cycle(ctx, raw, self.clipboard_phase - 20349)?,
+                "rotated-values" => self.rotated_values_cycle(ctx, raw, self.clipboard_phase - 20394)?,
+                "rotated-front" => self.rotated_front_cycle(ctx, raw, self.clipboard_phase - 20437)?,
+                "rotated-inset" => self.rotated_inset_cycle(ctx, raw, self.clipboard_phase - 20478)?,
+                "rotated-scope" => self.rotated_scope_cycle(ctx, raw, self.clipboard_phase - 20529)?,
+                "rotated-lock" => self.rotated_lock_cycle(ctx, raw, self.clipboard_phase - 20591)?,
+                "rotated-border" => self.rotated_border_cycle(ctx, raw, self.clipboard_phase - 20622)?,
+                "rotated-axes" => self.rotated_axes_cycle(ctx, raw, self.clipboard_phase - 20668)?,
+                "rotated-placed" => self.rotated_placed_cycle(ctx, raw, self.clipboard_phase - 20724)?,
+                "rotated-alt" => self.rotated_alt_cycle(ctx, raw, self.clipboard_phase - 20756)?,
                 "weld-history" => self.welded_history_cycle(ctx, raw, self.clipboard_phase - 14922)?,
                 "guide-history-array" | "guide-history-weld" | "guide-history-delete" => {
                     self.guide_history_cycle(ctx, raw, self.clipboard_phase + 34 - end, name)?;
@@ -5203,6 +5252,15 @@ impl Replay {
                     | "fit-reference"
                     | "cut-corner"
                     | "member-corner"
+                    | "rotated-values"
+                    | "rotated-front"
+                    | "rotated-inset"
+                    | "rotated-scope"
+                    | "rotated-lock"
+                    | "rotated-border"
+                    | "rotated-axes"
+                    | "rotated-placed"
+                    | "rotated-alt"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"

@@ -6,6 +6,9 @@
 use super::Document;
 #[path = "parts.rs"]
 mod parts;
+#[path = "rotated_border.rs"]
+mod rotated_border;
+pub use rotated_border::BorderContact;
 pub use parts::{Part, PartList, CutLine};
 #[path = "arc_hint.rs"]
 mod arc_hint;
@@ -101,6 +104,140 @@ pub fn rotated_rectangle(
         size: [w, h],
         plane: Some(plane),
     })
+}
+
+/// Face a three-click rectangle toward the drawing plane. Keep the picked
+/// first corner and the original winding when the panel stands upright.
+pub fn rotated_rectangle_facing(
+    corners: [[f64; 3]; 4],
+    typed: [Option<f64>; 2],
+    normal: [f64; 3],
+) -> Result<formo_api::Step> {
+    use sculta_core::math::Vec3;
+    let n = geometry::direction(normal)
+        .ok_or_else(|| Failure::new("plane", "Choose a valid drawing plane."))?;
+    if !corners.iter().flatten().all(|v| v.is_finite()) {
+        return crate::model::fail("precision", "Choose four finite rectangle corners.");
+    }
+    let original = rotated_rectangle(corners, typed)?;
+    // Newell's area vector for a quadrilateral, independent of translation.
+    let [a, b, c, d] = corners.map(Vec3::from_array);
+    let (ac, bd) = (c - a, d - b);
+    let area = ac.cross(bd);
+    let facing = area.dot(n);
+    let mut tolerance = 1e-12_f64;
+    if facing.abs() < area.cross(n).len()
+        && corners.iter().flatten().all(|&x| x == f64::from(x as f32))
+    {
+        // At a translated origin, rounding each displayed endpoint can tilt
+        // an upright width. Project the half-ulp errors onto the signed area
+        // before deciding its sign. Neither length nor vertex checks use it.
+        let error = |p: Vec3, q: Vec3, gradient: Vec3| {
+            let (p, q, g) = (p.to_array(), q.to_array(), gradient.to_array());
+            (0..3)
+                .map(|i| (p[i].abs() + q[i].abs()) * g[i].abs())
+                .sum::<f64>()
+        };
+        let rounding = error(a, c, bd.cross(n)) + error(b, d, n.cross(ac));
+        tolerance = tolerance.max(f64::from(f32::EPSILON) * (0.5 * rounding + 4. * area.len()));
+    }
+    if facing < -tolerance {
+        let [a, b, c, d] = corners;
+        rotated_rectangle([a, d, c, b], [typed[1], typed[0]])
+    } else {
+        Ok(original)
+    }
+}
+
+/// Recover a coplanar three-click outline at the picked world anchor.
+/// A clearly off-surface outline remains a standalone profile.
+/// An uncertain fit must not silently turn a face edit into a new object.
+pub fn rotated_rectangle_inset(
+    mut corners: [[f64; 3]; 4],
+    typed: [Option<f64>; 2],
+    drawing: [f64; 3],
+    anchor: [f64; 3],
+    support: [f64; 3],
+) -> Result<Option<[[f64; 3]; 4]>> {
+    use sculta_core::math::Vec3;
+    let invalid = || Failure::new("plane", "Choose a valid drawing plane.");
+    let precision = || Failure::new("precision", "Cannot keep the rectangle on the picked face.");
+    let formo_api::Step::Rectangle {
+        size,
+        plane: Some(mut plane),
+        ..
+    } = rotated_rectangle_facing(corners, typed, drawing)?
+    else {
+        return Err(invalid());
+    };
+    Mesh::rectangle(size[0], size[1])?;
+    let origin = Vec3::from_array(anchor);
+    if !anchor.iter().all(|v| v.is_finite())
+        || (Vec3::from_array(corners[0]) - origin).len() >= DISPLAY_TOLERANCE_M
+    {
+        return Err(precision());
+    }
+    let drawing = geometry::direction(drawing).ok_or_else(invalid)?;
+    let mut n = geometry::direction(support).ok_or_else(invalid)?;
+    // Accept the dial's actual f32 representation, not any nearby locked axis.
+    let display =
+        geometry::direction(n.to_array().map(|v| f64::from(v as f32))).ok_or_else(invalid)?;
+    let parallel = |axis: Vec3| drawing.cross(axis).len() < 1e-12;
+    let displayed = corners.iter().flatten().all(|&v| v == f64::from(v as f32));
+    let mut uncertain = false;
+    for p in corners {
+        let delta = Vec3::from_array(p) - origin;
+        let height = delta.dot(n).abs();
+        // Account for rounding of the world endpoint and the dial displacement
+        // separately. Neither can grant more than the file precision limit.
+        let projection = p
+            .into_iter()
+            .zip(n.to_array())
+            .map(|(a, b)| (a * b).abs())
+            .sum::<f64>();
+        let noise = if displayed {
+            f64::from(f32::EPSILON) * (projection + 4. * delta.len())
+        } else {
+            32. * f64::EPSILON * (projection + delta.len())
+        };
+        if height > DISPLAY_TOLERANCE_M + noise {
+            return Ok(None);
+        }
+        uncertain |= height >= DISPLAY_TOLERANCE_M || height > noise;
+    }
+    // A locked dial can rotate the width back onto the original sheet.
+    // It authorizes neither a partition nor a second, coincident face.
+    if !parallel(n) && !parallel(display) {
+        return crate::model::fail(
+            "coincident_plane",
+            "The locked plane would leave a duplicate face.",
+        );
+    }
+    if uncertain {
+        return Err(precision());
+    }
+    if n.dot(drawing) < 0. {
+        n = n * -1.;
+    }
+    // The facing step keeps A and C fixed, swapping B and D together with
+    // the two typed lengths. Retain its first axis on the exact support.
+    let [a, b, _, d] = corners.map(Vec3::from_array);
+    if (b - a).cross(d - a).dot(Vec3::from_array(plane.normal)) < 0. {
+        corners.swap(1, 3);
+    }
+    plane.normal = n.to_array();
+    let exact = sketch_rectangle_on_plane(anchor, corners[2], plane, Some(size), false)?;
+    for (point, preview) in exact.into_iter().zip(corners) {
+        let preview = Vec3::from_array(preview);
+        let stored = Vec3::from_array(geometry::point(point)?);
+        if (Vec3::from_array(point) - preview).len() >= DISPLAY_TOLERANCE_M
+            || (stored - preview).len() >= DISPLAY_TOLERANCE_M
+            || (stored - origin).dot(n).abs() >= DISPLAY_TOLERANCE_M
+        {
+            return Err(precision());
+        }
+    }
+    Ok(Some(exact))
 }
 
 /// Ordered, signed work-plane corners for both a standalone profile and an

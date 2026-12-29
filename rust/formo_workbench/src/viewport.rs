@@ -1351,6 +1351,16 @@ impl ScaleGrip {
 mod cube_labels;
 #[path = "viewport_dial.rs"]
 mod dial;
+impl Viewport {
+    pub(crate) fn rotated_rectangle_direction(
+        &self,
+        start: ConstructionPoint,
+        second: Option<[f32; 3]>,
+        degrees: f64,
+    ) -> Option<glam::DVec3> {
+        dial::rotated_rectangle_direction(start, second, degrees, self.geometry.drawing_frame)
+    }
+}
 #[path = "viewport_rotation.rs"]
 mod rotation;
 pub use rotation::PlaneAnchor;
@@ -1372,6 +1382,7 @@ mod arc;
 pub(crate) use arc::{ArcStart, Corner as ArcCornerPick};
 #[path = "viewport_feedback.rs"]
 mod feedback;
+pub(crate) use dial::width_baseline;
 pub(crate) use feedback::set_typed_value;
 
 type ImagePreview = Arc<std::collections::BTreeMap<usize, [[f32; 3]; 4]>>;
@@ -1407,6 +1418,7 @@ pub struct Viewport {
     recording: snapshot::Recorder,
     pub(crate) plane_hint: Option<[f64; 3]>,
     pub(crate) rectangle_lock: RectangleLock,
+    pub(crate) rotated_baseline: Option<f64>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) arc_start: Option<ArcStart>,
     drag_origin: Option<Pos2>,
@@ -1547,6 +1559,7 @@ impl Viewport {
             recording: snapshot::Recorder::default(),
             plane_hint: None,
             rectangle_lock: RectangleLock::Free,
+            rotated_baseline: None,
             #[cfg(not(target_arch = "wasm32"))]
             arc_start: None,
             drag_origin: None,
@@ -3480,10 +3493,11 @@ impl Viewport {
                     ViewportTool::Sketch {
                         mode: SketchMode::RotatedRectangle,
                         start: Some(start),
-                        second: Some(position),
+                        second,
                         ..
                     },
                 ) if !matches!(self.rectangle_lock, RectangleLock::Direction(_)) => {
+                    let position = second.unwrap_or(start.position);
                     Some(self.geometry.locked_point_with(
                         cursor,
                         ConstructionPoint { position, ..start },
@@ -3744,6 +3758,19 @@ impl Viewport {
                 if let Some(pivot) = anchor.as_mut().filter(|_| tool.placing_origin()) {
                     pivot.normal = self.plane_hint.unwrap_or(pivot.normal);
                     hit.point.normal = pivot.display().normal;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if matches!(tool, ViewportTool::Sketch {
+                        mode: SketchMode::RotatedRectangle, start: None, ..
+                    }) && matches!(hit.inference, Some(Inference::Face | Inference::FaceCenter))
+                        && hit.source.face.is_some()
+                    {
+                        // Use the same on-plane corner for the gauge and the inset.
+                        // A raw ray depth can lie several display ulps off a slope.
+                        let raw = Vec3::from(hit.point.position).as_dvec3();
+                        if raw.distance(glam::DVec3::from(pivot.position)) < 0.00005 {
+                            hit.point.position = pivot.display().position;
+                        }
+                    }
                 }
                 let exact = !matches!(hit.inference, None | Some(Inference::Face));
                 if let ViewportTool::Sketch {
@@ -3759,7 +3786,9 @@ impl Viewport {
                     }
                     hit.point.position = projected;
                 } else {
-                    (hit.point, dial_degrees) = dial::snap(tool, cursor, hit.point, exact);
+                    (hit.point, dial_degrees) = dial::snap(
+                        tool, cursor, hit.point, exact, self.geometry.drawing_frame, self.rotated_baseline,
+                    );
                     if !exact && matches!(tool, ViewportTool::Rotate { center: Some(_), .. }) {
                         anchor = Some(hit.point.into());
                     }
@@ -4343,10 +4372,10 @@ impl Viewport {
             if let Some(preview) = &arc_preview {
                 preview.paint(&painter, frame, rect);
             } else {
-                draw_tool_preview(&painter, frame, rect, bounds, tool, point, preview_ink);
+                draw_tool_preview(&painter, frame, rect, &self.geometry, tool, point, preview_ink, self.rotated_baseline);
             }
             #[cfg(target_arch = "wasm32")]
-            draw_tool_preview(&painter, frame, rect, bounds, tool, point, preview_ink);
+            draw_tool_preview(&painter, frame, rect, &self.geometry, tool, point, preview_ink, self.rotated_baseline);
         }
         if let ViewportTool::Offset { reference } = tool {
             offset_reference = offset_candidate.map(|(_, anchor)| anchor);
@@ -4826,7 +4855,7 @@ impl Viewport {
         let cue = construction;
         feedback::draw(&painter, frame, rect, tool, pointer, cue,
             &self.length_format, self.chinese, extrude_height.map(|h| h as f32), offset_distance,
-            live_scale.or(scale_factor), &self.geometry);
+            live_scale.or(scale_factor), &self.geometry, self.rotated_baseline);
         if let Some(cube) = cube {
             draw_orientation(&painter, self.camera.cube_frame(frame), cube, self.chinese, &mut self.cube_labels);
         }
@@ -5096,6 +5125,19 @@ impl Viewport {
                 .zip(construction)
                 .map(|(cursor, hit)| match tool {
                     ViewportTool::Rectangle(None) => self.geometry.rectangle_target(cursor, hit),
+                    ViewportTool::Sketch {
+                        mode: SketchMode::RotatedRectangle,
+                        start: None,
+                        ..
+                    } => {
+                        // A prelocked dial changes the drawing normal only.
+                        // Resolve the original edge on the surface under the pick.
+                        let mut original = hit;
+                        if let Some(surface) = plane_surface {
+                            original.point.normal = surface.map(|v| v as f32);
+                        }
+                        self.geometry.rotated_rectangle_target(cursor, original)
+                    }
                     ViewportTool::Line { start, outline, .. } if (selection.len() == 1
                         || selection.is_empty() && (!outline.is_empty()
                             || hit.object.is_some_and(|id| self.geometry.editable_sources.contains_key(id))))
@@ -5836,16 +5878,19 @@ fn draw_camera_frame(painter: &egui::Painter, canvas: Rect, aspect: f32) -> Rect
     frame
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_tool_preview(
     painter: &egui::Painter,
     frame: Frame,
     rect: Rect,
-    bounds: Bounds,
+    geometry: &Geometry,
     tool: ViewportTool<'_>,
     point: Option<ConstructionPoint>,
     ink: Option<Color32>,
+    baseline: Option<f64>,
 ) {
-    if dial::paint(painter, frame, rect, tool, point) { return; }
+    if dial::paint(painter, frame, rect, tool, point, geometry.drawing_frame, baseline) { return; }
+    let bounds = geometry.bounds;
     let stroke = Stroke::new(1.5_f32, ink.unwrap_or(MARKER));
     if let ViewportTool::Line { outline, .. } = tool && outline.len() >= 2 {
         draw_path(
@@ -11026,6 +11071,7 @@ mod tests {
             recording: snapshot::Recorder::default(),
             plane_hint: None,
             rectangle_lock: RectangleLock::Free,
+            rotated_baseline: None,
             #[cfg(not(target_arch = "wasm32"))]
             arc_start: None,
             drag_origin: None,
@@ -11151,6 +11197,7 @@ mod tests {
             recording: snapshot::Recorder::default(),
             plane_hint: None,
             rectangle_lock: RectangleLock::Free,
+            rotated_baseline: None,
             #[cfg(not(target_arch = "wasm32"))]
             arc_start: None,
             drag_origin: None,

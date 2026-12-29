@@ -4478,6 +4478,11 @@ impl Workbench {
         self.tape_hover_requested = false;
         let control_press = crate::CONTROL_PRESS.replace(false);
         let alt_press = crate::ALT_PRESS.replace(false);
+        // An editor, popup or interrupted frame must consume an Alt hold. Only
+        // restore the pending tap when this gesture actually gets plane input.
+        let rotated_tap = ctx.input(|i| self.plane.rotated_alt_tap(i, alt_press));
+        let pending_alt = self.plane.rotated_alt;
+        self.plane.cancel_rotated_alt();
         let mut alt_tap = std::mem::take(&mut self.alt_tap);
         self.alt_tap.consume_hold(ctx.input(|i| i.modifiers.alt));
         let drawing_line = self.is_native()
@@ -4701,6 +4706,23 @@ impl Workbench {
                 && !self.tools_open && self.annotation_viewport_tool().is_none()
                 && !self.paste_pending && !self.component_placement_active()
             {
+                if self.tool == Tool::RotatedRectangle && self.is_native()
+                    && let Gesture::Sketch { start, second } = self.gesture
+                {
+                    self.plane.rotated_alt = pending_alt;
+                    if rotated_tap {
+                        if let Some(base) = second {
+                            if self.plane.rotated_baseline.take().is_none() {
+                                self.plane.rotated_baseline = self.value_point.and_then(|cursor| {
+                                    crate::viewport::width_baseline(start, base, cursor.display().position)
+                                });
+                            }
+                        } else {
+                            self.plane.rotated_pinned = !self.plane.rotated_pinned;
+                            self.viewport.axis_lock = None;
+                        }
+                    }
+                }
                 self.plane_input(input);
             }
             if matches!(self.tool, Tool::Line | Tool::Move | Tool::Flip)

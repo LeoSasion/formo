@@ -189,6 +189,15 @@ impl RowTargets {
             })
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn same_drawing_selection(&self, app: &Workbench) -> bool {
+        self.ids == app.selected
+            && self.plane == app.annotations.selected_plane
+            && self.pictures.as_slice() == app.reference_selection()
+            && self.parent.len() == app.edit_path.len()
+            && self.same_members(app)
+    }
+
     pub(super) fn current(&self, app: &Workbench, ctx: &Context, action: Action) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if self.parent != app.python_console.edit_ids

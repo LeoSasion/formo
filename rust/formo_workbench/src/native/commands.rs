@@ -1285,13 +1285,20 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
                 edit,
             }]
         }
-        "rotated_rectangle" => vec![
-            formo_core::model::display::rotated_rectangle(
-                read(body, "points")?,
-                read(body, "typed")?,
-            )
-            .map_err(super::failure)?,
-        ],
+        "rotated_rectangle" => {
+            let points = read(body, "points")?;
+            let typed = read(body, "typed")?;
+            let step = if body.get("normal").is_some() {
+                formo_core::model::display::rotated_rectangle_facing(
+                    points,
+                    typed,
+                    read(body, "normal")?,
+                )
+            } else {
+                formo_core::model::display::rotated_rectangle(points, typed)
+            };
+            vec![step.map_err(super::failure)?]
+        }
         "rectangle" => vec![rectangle(
             read(body, "start")?,
             read(body, "end")?,
@@ -2036,16 +2043,26 @@ pub(crate) fn measurement(kind: &str, text: &str, bare: f64, decimal_comma: bool
 pub(super) fn literal(kind: &str, field: &str, bare: f64) -> Option<f64> {
     let (number, factor) = match kind {
         "length" => return length_metres(field, bare).filter(|v| v.is_finite()),
-        "angle" => {
+        "angle" | "angle_degrees" => {
+            // The rectangle dials work in degrees. A trip through radians
+            // can turn an exact half turn into an apparent off-plane width.
+            let degrees = kind == "angle_degrees";
             if let Some(n) = field.strip_suffix("grad") {
+                if degrees {
+                    let grads = n.trim().parse::<f64>().ok()?;
+                    let angle = grads * 0.9;
+                    // A rounded quarter turn cannot stand in for a near miss.
+                    return (angle.is_finite() && (angle % 90. != 0. || grads % 100. == 0.))
+                        .then_some(angle);
+                }
                 (n, std::f64::consts::PI / 200.)
             } else if let Some(n) = field.strip_suffix("rad") {
-                (n, 1.)
+                (n, if degrees { 1_f64.to_degrees() } else { 1. })
             } else if let Some(n) = field
                 .strip_suffix("deg")
                 .or_else(|| field.strip_suffix('°'))
             {
-                (n, std::f64::consts::PI / 180.)
+                (n, if degrees { 1. } else { std::f64::consts::PI / 180. })
             } else {
                 (field, bare)
             }

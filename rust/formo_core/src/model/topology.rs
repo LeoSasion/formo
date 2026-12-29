@@ -22,7 +22,7 @@ pub(super) mod subset;
 pub(super) use linked::connected_vertices;
 mod offset;
 mod opening;
-pub(super) use opening::edit_controls;
+pub(super) use opening::{edit_controls, rectangle_rim};
 pub use opening::{Opening, Panel, Rim};
 mod pull;
 mod scaling;

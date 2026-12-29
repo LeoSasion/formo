@@ -10,6 +10,7 @@ use super::super::{
 };
 mod chain;
 mod contact;
+pub(in crate::model) use contact::rectangle_rim;
 mod slide;
 use super::connectivity::SurfaceGraph;
 use super::pull::same_seam;
@@ -530,7 +531,9 @@ pub(super) fn inset(
         if span.chain != contact.chain {
             return Err(size());
         }
+        let first_new = mesh.points.len();
         let cut = span.cut(mesh, face, attrs)?;
+        cut.check_sides(mesh, first_new, contact.corners, axis)?;
         mesh.faces.push(vec![cut.panel()]);
         return Ok(cut.changes);
     }

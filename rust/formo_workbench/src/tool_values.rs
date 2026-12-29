@@ -766,6 +766,12 @@ impl Workbench {
             {
                 response.clone().on_hover_text(placeholder);
             }
+            if self.is_native() && self.tool == Tool::RotatedRectangle {
+                response.clone().on_hover_text(self.t(
+                    "Enter a length along the preview, or length;angle (1500mm;30), then width;angle (500mm;90). The width angle is in degrees from the temporary baseline when set.",
+                    "输入单个长度沿预览方向绘制，或先输入长度;角度（1500mm;30），再输入宽度;角度（500mm;90）。设置临时基线后，宽度角从基线起算，单位为度。",
+                ));
+            }
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() && self.tool == Tool::Move && self.move_origin().is_some() {
                 response.clone().on_hover_text(self.t(
@@ -826,7 +832,9 @@ impl Workbench {
             }
             if response.lost_focus()
                 && ui.input(|i| i.key_pressed(Key::Escape))
-                && (self.north.active || matches!(self.tool, Tool::Line | Tool::Move | Tool::Zoom) || self.value_text.trim_start().starts_with('='))
+                && (self.north.active || matches!(self.tool, Tool::Line | Tool::Move | Tool::Zoom)
+                    || self.is_native() && self.tool == Tool::RotatedRectangle
+                    || self.value_text.trim_start().starts_with('='))
             {
                 self.value_text.clear();
                 self.value_invalid = false;
@@ -873,10 +881,12 @@ impl Workbench {
                     self.value_text = text;
                     self.value_invalid = true;
                     focus(true, &self.value_text);
-                    self.error = Some(
-                        self.t("Check the value and try again.", "请检查输入数值后重试。")
-                            .to_owned(),
-                    );
+                    if self.tool != Tool::RotatedRectangle || self.error.is_none() {
+                        self.error = Some(
+                            self.t("Check the value and try again.", "请检查输入数值后重试。")
+                                .to_owned(),
+                        );
+                    }
                 }
             }
         });
@@ -1434,6 +1444,32 @@ impl Workbench {
         }
         match (&self.tool, &self.gesture) {
             #[cfg(not(target_arch = "wasm32"))]
+            (Tool::RotatedRectangle, Gesture::Sketch { .. })
+                if self.is_native() && text.contains([';', '；']) =>
+            {
+                // A pair mixes units. Sending both fields through the length
+                // parser would also scale the angle in a millimetre document.
+                if self.busy || self.session.is_none() {
+                    return false;
+                }
+                let Some((side, angle)) = text.split_once([';', '；']) else {
+                    return false;
+                };
+                let units = &self.units.document;
+                let Some(side) = units.parse_native("length", side) else {
+                    return false;
+                };
+                let Ok(angle) = crate::native::calculation::parse(
+                    "angle_degrees",
+                    &crate::app::units::calculation_field(text, angle.trim()),
+                    1.,
+                    units.decimal_comma(),
+                ) else {
+                    return false;
+                };
+                return self.finish_tool_value(ctx, text, &[side, angle.number]);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             (Tool::Rectangle, Gesture::Idle) if self.last_drawing.is_some() => {
                 if let Some((w, h)) = measure_pair(text) {
                     self.parse_measurements(
@@ -1930,43 +1966,103 @@ impl Workbench {
                 self.sketch_click(ctx, end);
                 self.plane.typed_arc_end = Some(target);
             }
-            (Tool::RotatedRectangle, Gesture::Sketch { start, second: None }) => {
-                if value.abs() < 0.0001 {
+            (Tool::RotatedRectangle, Gesture::Sketch { start, second }) => {
+                if value.abs() <= 0.0001 || values.len() > 2 {
                     return false;
                 }
-                self.plane.typed_sides[0]=Some(entered);
-                self.sketch_click(ctx, at_distance(*start, self.value_point.map(|p| p.display()), value));
-            }
-            (Tool::RotatedRectangle, Gesture::Sketch { start, second: Some(base) }) => {
-                if value.abs() < 0.0001 {
-                    return false;
-                }
-                let origin = Vec3::from_array(start.position);
-                let base = Vec3::from_array(*base);
-                let axis = (base - origin).normalize_or_zero();
-                let midpoint = origin.midpoint(base);
-                let normal = Vec3::from_array(start.normal);
-                let default = normal.cross(axis).normalize_or_zero();
-                let mut direction = self.value_point.map_or(default, |contact| {
-                    let offset = Vec3::from_array(contact.display().position) - midpoint;
-                    (offset - axis * offset.dot(axis)).normalize_or(default)
+                let (start, second) = (*start, *second);
+                let origin = Vec3::from(start.position);
+                let base = second.map(Vec3::from).unwrap_or(origin);
+                let cursor = self.value_point.map(|p| p.display());
+                // The temporary zero only changes the second dial. Keep the
+                // physical tilt for the support and stored-precision checks.
+                let angle = values.get(1).map(|&degrees| {
+                    match (second, self.plane.rotated_baseline) {
+                        (Some(_), Some(zero)) => zero + degrees % 360.,
+                        _ => degrees,
+                    }
                 });
-                if text.starts_with('+') {
-                    direction = default;
-                }
-                if direction.length_squared() < 0.5 {
+                let direction = if let Some(degrees) = angle {
+                    if second.is_some() && entered < 0. {
+                        return false;
+                    }
+                    let Some(d) = self.viewport.rotated_rectangle_direction(start, second, degrees) else {
+                        return false;
+                    };
+                    d
+                } else if second.is_some() {
+                    let axis = (base - origin).normalize_or_zero();
+                    let flat = Vec3::from(start.normal).cross(axis).normalize_or_zero();
+                    // A signed scalar still follows the cursor. An explicit
+                    // '+' keeps the existing flat-width shortcut.
+                    cursor.filter(|_| !text.starts_with('+')).map_or(flat, |contact| {
+                        let offset = Vec3::from(contact.position) - origin.midpoint(base);
+                        (offset - axis * offset.dot(axis)).normalize_or(flat)
+                    }).as_dvec3()
+                } else {
+                    let Some(d) = cursor
+                        .and_then(|p| (Vec3::from(p.position) - origin).as_dvec3().try_normalize())
+                        .or_else(|| self.viewport.rotated_rectangle_direction(start, None, 0.))
+                    else {
+                        return false;
+                    };
+                    d
+                };
+                let Some(direction) = direction.try_normalize() else {
+                    return false;
+                };
+                let delta = direction * entered;
+                let end = (base.as_dvec3() + delta).as_vec3();
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.is_native()
+                    && (!formo_core::model::display::placement_fits(0., entered)
+                        || !rotated_side_fits(start, second, end, delta))
+                {
+                    self.error = Some(self.t(
+                        "The side length and direction cannot be stored within 0.05 mm. Try a nearer origin.",
+                        "边长和方向无法保证 0.05 毫米精度，请在更靠近原点的位置绘制。",
+                    ).into());
                     return false;
                 }
-                self.plane.typed_sides[1]=Some(entered);
-                self.sketch_click(ctx, ConstructionPoint {
-                    position: (midpoint + direction * value).to_array(),
-                    ..*start
-                });
+                self.plane.typed_sides[usize::from(second.is_some())] = Some(entered);
+                #[cfg(not(target_arch = "wasm32"))]
+                if second.is_some() {
+                    self.plane.rotated_tilt = angle;
+                } else {
+                    self.plane.rotated_bearing = values.get(1).map(|_| direction.to_array());
+                }
+                self.sketch_click(ctx, ConstructionPoint { position: end.to_array(), ..start });
+                // Keep a refused width selected so the next entry corrects
+                // the same base instead of starting another rectangle.
+                if self.is_native() && second.is_some() && !self.busy && self.error.is_some() {
+                    return false;
+                }
             }
             _ => return false,
         }
         true
     }
+}
+
+// Check the actual displayed displacement, including the width projected
+// perpendicular to the base, before advancing either dial or storing a side.
+#[cfg(not(target_arch = "wasm32"))]
+fn rotated_side_fits(
+    start: ConstructionPoint,
+    second: Option<[f32; 3]>,
+    end: Vec3,
+    delta: glam::DVec3,
+) -> bool {
+    let fits = |a: Vec3, b: Vec3| {
+        segment_fits(a.as_dvec3(), delta)
+            && a.distance(b) > 0.0001
+            && (b.as_dvec3() - a.as_dvec3()).distance(delta) < 0.00005
+    };
+    let Some(base) = second else {
+        return fits(start.position.into(), end);
+    };
+    let corners = crate::sketch::SketchMode::RotatedRectangle.contour(start, base.into(), end, 4);
+    matches!(corners.as_slice(), [a, b, c, d] if fits(*a, *d) && fits(*b, *c))
 }
 
 fn number(text: &str) -> Option<f64> {

@@ -1322,7 +1322,7 @@ impl Workbench {
             }
         }
         if let Some(parts) = &state.parts {
-            let [_, edges, faces] = parts.counts();
+            let [selected_points, edges, faces] = parts.counts();
             let points: usize = parts
                 .parts()
                 .filter(|p| !state.complete_members.contains(&p.id))
@@ -1338,6 +1338,15 @@ impl Workbench {
                 faces,
                 self.t(if faces == 1 { "face" } else { "faces" }, "个面")
             ));
+            let included = selected_points - points;
+            if included > 0 && state.cut.is_none() {
+                ui.label(if self.chinese {
+                    format!("另有 {included} 个附选顶点随组内成员整件删除，不计入上方单独删除的点数。")
+                } else {
+                    let noun = if included == 1 { "vertex" } else { "vertices" };
+                    format!("The point count above excludes {included} selected {noun} removed with entire group members.")
+                });
+            }
             if state.cut_covered_corners {
                 ui.label(if self.chinese {
                     format!("附选顶点 {points} 个。仅剪切所选边和面，不单独删除这些顶点。")

@@ -15,7 +15,96 @@ pub(super) struct Span {
     pub corners: [Point; 4],
 }
 
+/// Recover the directed contact side for viewport visibility checks. The
+/// commit additionally validates clearance, other loops and swept contacts.
+pub(in crate::model) fn rectangle_rim(
+    wire: &super::WireMesh,
+    face: usize,
+    diagonal: [Point; 2],
+    editable: impl Fn(usize) -> bool,
+) -> Result<Option<([Point; 4], Vec<usize>)>> {
+    let outer = wire.faces.get(face).ok_or_else(unsupported)?;
+    let Ok(frame) = Rect::support(&wire.points, outer) else {
+        return Ok(None);
+    };
+    let k = frame.axis;
+    let [mut low, mut high] = super::WireMesh::bounds_of(&diagonal);
+    low[k] = frame.low[k];
+    high[k] = frame.low[k];
+    let mut area = Rect { low, high, ..frame };
+    let Some(raw) = Span::matching(&wire.points, outer, area, None)? else {
+        return Ok(None);
+    };
+    area.check_span()?;
+    area.low = super::precise_point(low, super::PRECISION)?;
+    area.high = super::precise_point(high, super::PRECISION)?;
+    let stored = Span::matching(&wire.points, outer, area, None)?.ok_or_else(size)?;
+    if stored.chain != raw.chain {
+        return Err(size());
+    }
+    let mut needed = stored.chain.edges().map(pair).collect::<HashSet<_>>();
+    for (i, &edge) in wire.edges.iter().enumerate() {
+        if needed.remove(&pair(edge)) && (wire.flags(i) != 0 || !editable(i)) {
+            return Err(unsupported());
+        }
+    }
+    if !needed.is_empty() {
+        return Err(unsupported());
+    }
+    Ok(Some((stored.corners, stored.chain.vertices)))
+}
+
 impl Span {
+    fn matching(
+        points: &[Point],
+        outer: &[usize],
+        local: Rect,
+        existing: Option<usize>,
+    ) -> Result<Option<Self>> {
+        let mut selected = None;
+        for (j, edge) in boundary(outer).enumerate() {
+            if existing.is_some() && j + 1 != outer.len() {
+                continue;
+            }
+            let [p, q] = edge.map(|i| points[i]);
+            let mut corners = local.corners();
+            for _ in 0..4 {
+                let [a, b, _, _] = corners;
+                let [u, v] = local.axes();
+                let (along, across) = if a[u] == b[u] { (v, u) } else { (u, v) };
+                if p[across] == q[across] && (a[across] - p[across]).abs() < WELD / 2. {
+                    let mut snapped = corners;
+                    snapped[0][across] = p[across];
+                    snapped[1][across] = p[across];
+                    if let Some(chain) =
+                        Chain::locate(points, outer, j, [snapped[0], snapped[1]], along)
+                    {
+                        // During a move only the old, reconstructed interval is
+                        // available. Neither end may absorb another split.
+                        if existing.is_some()
+                            && (chain.vertices.len() != 2 || chain.neighbors != [None, None])
+                        {
+                            return Err(size());
+                        }
+                        if selected
+                            .replace(Self {
+                                chain,
+                                corners: snapped,
+                            })
+                            .is_some()
+                        {
+                            return Err(unsupported());
+                        }
+                        break;
+                    }
+                }
+                corners.rotate_left(1);
+            }
+        }
+        Ok(selected)
+    }
+
+
     /// Match one straight boundary interval in the original direction. For a
     /// width change restore just the replaced span for the containment test.
     pub(super) fn locate(
@@ -47,47 +136,7 @@ impl Span {
         local.high[k] = support.low[k];
         local.sign = support.sign;
         local.check_span()?;
-        let mut selected = None;
-        for (j, edge) in boundary(outer).enumerate() {
-            if existing.is_some() && j + 1 != outer.len() {
-                continue;
-            }
-            let [p, q] = edge.map(|i| m.points[i]);
-            let mut corners = local.corners();
-            for _ in 0..4 {
-                let [a, b, _, _] = corners;
-                let [u, v] = local.axes();
-                let (along, across) = if a[u] == b[u] { (v, u) } else { (u, v) };
-                if p[across] == q[across] && (a[across] - p[across]).abs() < WELD / 2. {
-                    let mut snapped = corners;
-                    snapped[0][across] = p[across];
-                    snapped[1][across] = p[across];
-                    if let Some(chain) =
-                        Chain::locate(&m.points, outer, j, [snapped[0], snapped[1]], along)
-                    {
-                        // During a move only the old, reconstructed interval is
-                        // available. Neither end may absorb another split.
-                        if existing.is_some()
-                            && (chain.vertices.len() != 2 || chain.neighbors != [None, None])
-                        {
-                            return Err(size());
-                        }
-                        if selected
-                            .replace(Self {
-                                chain,
-                                corners: snapped,
-                            })
-                            .is_some()
-                        {
-                            return Err(unsupported());
-                        }
-                        break;
-                    }
-                }
-                corners.rotate_left(1);
-            }
-        }
-        let span = selected.ok_or_else(size)?;
+        let span = Self::matching(&m.points, outer, local, existing)?.ok_or_else(size)?;
         let [low, high] = super::WireMesh::bounds_of(&span.corners);
         let rect = Rect { low, high, ..local };
         // Exclude only the contact chain and its two verified tangents. All other margins and holes are
@@ -178,6 +227,35 @@ pub(super) struct Cut {
     pub changes: Vec<Relation>,
 }
 impl Cut {
+    pub(super) fn check_sides(
+        &self,
+        m: &mut MeshTopology,
+        first_new: usize,
+        [a, b, c, d]: [Point; 4],
+        axis: usize,
+    ) -> Result<()> {
+        use super::super::edit::check_panel_sides;
+        check_panel_sides(m, self.rim, axis)?;
+        let stored = self.rim.map(|i| m.points[i]);
+        let requested = [a, d, c, b];
+        if requested == stored {
+            return Ok(());
+        }
+        // Check the same incidence before rounding. Keep reused junctions and
+        // all their other incident edges exactly at their original positions.
+        let install = |m: &mut MeshTopology, points: [Point; 4]| {
+            for (i, p) in self.rim.into_iter().zip(points) {
+                if i >= first_new {
+                    m.points[i] = p;
+                }
+            }
+        };
+        install(m, requested);
+        let checked = check_panel_sides(m, self.rim, axis);
+        install(m, stored);
+        checked
+    }
+
     pub fn panel(&self) -> Vec<usize> {
         self.rim
             .iter()

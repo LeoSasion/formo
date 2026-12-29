@@ -23,6 +23,25 @@ use formo_api::{
 };
 use sculta_core::math::Vec3;
 
+/// A boundary panel already shares its base. Only its three new sides must
+/// be clear of other edges, apart from actual common endpoint identities.
+pub(super) fn check_panel_sides(
+    mesh: &MeshTopology,
+    [a, d, c, b]: [usize; 4],
+    axis: usize,
+) -> Result<()> {
+    let mut normal = [0.; 3];
+    normal[axis] = 1.;
+    Contacts::find_all(
+        mesh,
+        &[[a, d], [d, c], [c, b]],
+        false,
+        Vec3::from_array(mesh.points[a]),
+        Vec3::from_array(normal),
+    )?;
+    Ok(())
+}
+
 pub(super) fn relation(kind: ElementKind, index: usize, targets: Vec<usize>) -> Relation {
     Relation {
         source: Element { kind, index },

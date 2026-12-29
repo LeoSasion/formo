@@ -182,6 +182,7 @@ fn caption(
     area.expand(2.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn readout(
     tool: ViewportTool<'_>,
     point: Option<Vec3>,
@@ -190,6 +191,8 @@ fn readout(
     height: Option<f32>,
     offset: Option<f32>,
     scale: Option<[f32; 3]>,
+    drawing_frame: Option<[[f64; 3]; 4]>,
+    baseline: Option<f64>,
 ) -> Option<(Option<Vec3>, String)> {
     let len = |d: f32| units.format(f64::from(d));
     let dist = |a: Vec3, b: Vec3| (Some(a.midpoint(b)), len(a.distance(b)));
@@ -315,7 +318,7 @@ fn readout(
             let p = point?;
             match mode {
                 SketchMode::RotatedRectangle => {
-                    let degrees = dial::rectangle_degrees(start, second, p.to_array());
+                    let degrees = dial::rectangle_degrees(start, second, p.to_array(), drawing_frame, baseline);
                     if let Some(b) = second.map(Vec3::from) {
                         let base = (b - a).normalize_or_zero();
                         let width = p - b - base * base.dot(p - b);
@@ -402,6 +405,7 @@ pub(super) fn draw(
     offset: Option<f32>,
     scale: Option<[f32; 3]>,
     geometry: &Geometry,
+    baseline: Option<f64>,
 ) {
     if hit.is_none()
         && height.is_none()
@@ -551,7 +555,7 @@ pub(super) fn draw(
     } else {
         units
     };
-    if let Some((world, text)) = readout(tool, point, units, chinese, height, offset, scale)
+    if let Some((world, text)) = readout(tool, point, units, chinese, height, offset, scale, geometry.drawing_frame, baseline)
         && let Some(at) = world.and_then(|p| frame.screen(rect, p)).or(pointer)
     {
         let input = painter
@@ -596,7 +600,7 @@ mod tests {
         let units = LengthFormat::default();
         let cursor = Vec3::new(3.0, 4.0, 12.0);
         let measure =
-            |tool| readout(tool, Some(cursor), &units, false, Some(-1.25), None, None).unwrap();
+            |tool| readout(tool, Some(cursor), &units, false, Some(-1.25), None, None, None, None).unwrap();
         assert_eq!(measure(ViewportTool::Move(Some(ORIGIN))).1, "13.00 m");
         assert_eq!(
             measure(ViewportTool::GuideCircle(Some(ORIGIN))).1,
@@ -648,12 +652,33 @@ mod tests {
             None,
             None,
             None,
+            None,
+            None,
         )
         .unwrap()
         .1;
         assert_eq!(text, "-90.0°");
         assert!(cue(Inference::Axis(ModelAxis::Z), false).is_none());
         assert_eq!(cue(Inference::Midpoint, true).unwrap().0, "中点");
+    }
+
+    #[test]
+    fn rotated_axes_readout_uses_the_red_axis_as_zero() {
+        let frame = [Vec3::ZERO, Vec3::Y, Vec3::NEG_X, Vec3::Z]
+            .map(|p| p.as_dvec3().to_array());
+        let tool = ViewportTool::Sketch {
+            mode: SketchMode::RotatedRectangle,
+            start: Some(ORIGIN),
+            second: None,
+            segments: 12,
+        };
+        for (cursor, angle) in [(Vec3::Y, 0.), (Vec3::NEG_X, 90.)] {
+            let units = LengthFormat::default();
+            let (_, text) = readout(
+                tool, Some(cursor), &units, false, None, None, None, Some(frame), None,
+            ).unwrap();
+            assert_eq!(text, format!("1.00 m  ·  {}", units.angle(angle)));
+        }
     }
 
     #[test]
@@ -670,6 +695,8 @@ mod tests {
             Some(far.into()),
             &units,
             true,
+            None,
+            None,
             None,
             None,
             None,
@@ -691,9 +718,16 @@ mod tests {
             None,
             None,
             None,
+            None,
+            None,
         )
         .unwrap();
         assert_eq!(text, "1.00 m × 2.00 m  ·  90.0°");
+        let (_, text) = readout(
+            rotated, Some(Vec3::X + Vec3::Z * 2.0), &units, false,
+            None, None, None, None, Some(30.0),
+        ).unwrap();
+        assert_eq!(text, "1.00 m × 2.00 m  ·  60.0°");
     }
 
     #[test]
