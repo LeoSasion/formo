@@ -66,6 +66,587 @@ fn scale_figure_is_initial_content_and_retains_units_and_first_undo() {
 }
 
 #[test]
+fn model_insert_legacy_archive_requires_exact_attachments_and_explicit_initial_marker() {
+    use std::io::{Cursor, Read, Write};
+    use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
+    let input = include_bytes!("fixtures/qt-insert-picture.igz");
+    let pixels = include_bytes!("../../../resources/textures/checker.png");
+    let mut zip = ZipArchive::new(Cursor::new(input.as_slice())).unwrap();
+    let mut bytes = Vec::new();
+    zip.by_name("document.json")
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .unwrap();
+    let file: Value = serde_json::from_slice(&bytes).unwrap();
+    let key = file["scene"]["groups"][0]["faces"][0]["texture"]["embed"]
+        .as_str()
+        .unwrap();
+    let archive = |file: &Value, names: &[&str]| {
+        let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+        out.start_file("document.json", SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(&serde_json::to_vec(file).unwrap()).unwrap();
+        for name in names {
+            out.start_file(
+                *name,
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+            )
+            .unwrap();
+            out.write_all(pixels).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    };
+    let decode = |b: &[u8], metres| {
+        assert_eq!(b, pixels);
+        Some(formo_api::TextureImage {
+            pixels: [1, 1],
+            metres,
+            rgba: "/wAA/w==".into(),
+        })
+    };
+    let mut calls = 0;
+    let src = Document::from_insert_file(input, |b, m| {
+        calls += 1;
+        decode(b, m)
+    })
+    .unwrap();
+    assert_eq!(calls, 1);
+    let stored = src.export_fm();
+    let loaded = Document::from_fm(&stored).unwrap();
+    assert!(loaded.initial_figure().is_some());
+    let mut dest = Document::default();
+    let before = dest.export_fm();
+    let base = dest.status().revision;
+    let clip = dest
+        .prepare_model_insert(&base, &loaded, &loaded.status().revision, "Two".into())
+        .unwrap();
+    let reply = dest.paste_geometry(&base, &[], &clip, [1., 2., 0.]);
+    assert!(reply.ok && reply.events.len() == 1, "{reply:?}");
+    let saved = dest.export_fm();
+    let scene: Value = serde_json::from_slice(&saved).unwrap();
+    let children = scene["scene"]["groups"][0]["children"].as_array().unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0]["name"], "Marker");
+    assert_eq!(children[0]["picture"]["face_me"], true);
+    assert_eq!(children[0]["picture"]["material"], "Marker (2)");
+    assert!(scene.get("initial_figure").is_none());
+    assert_eq!(Document::from_fm(&saved).unwrap().export_fm(), saved);
+    apply(&mut dest, json!([]), "undo", false, true);
+    assert_eq!(dest.export_fm(), before);
+    assert!(Document::from_insert_file(input, |_, _| None).is_err());
+    for names in [vec![], vec![key, "extra"], vec!["textures/missing.png"]] {
+        assert!(Document::from_insert_file(&archive(&file, &names), decode).is_err());
+    }
+    for (field, v) in [
+        ("billboard", json!("mesh")),
+        ("locked", json!(true)),
+        ("ext", json!({"scale_figure":true})),
+        ("ifc", json!({})),
+        ("source", json!("model.igz")),
+    ] {
+        let mut bad = file.clone();
+        bad["scene"]["groups"][1][field] = v;
+        assert!(
+            Document::from_insert_file(&archive(&bad, &[key]), decode).is_err(),
+            "{field}"
+        );
+    }
+    let mut bad = file.clone();
+    bad["scene"]["groups"][0]["faces"][0]["texture"]["sw"] = json!(1.1);
+    assert!(Document::from_insert_file(&archive(&bad, &[key]), decode).is_err());
+    for path in [
+        "textures/../x.png",
+        "textures/other/file.png",
+        "textures/..",
+        "outside.png",
+    ] {
+        let mut bad = file.clone();
+        for i in 0..2 {
+            bad["scene"]["groups"][i]["faces"][0]["texture"]["embed"] = json!(path);
+        }
+        assert!(Document::from_insert_file(&archive(&bad, &[path]), decode).is_err());
+    }
+    let mut corrupt = archive(&file, &[key]);
+    let start = corrupt
+        .windows(pixels.len())
+        .position(|part| part == pixels)
+        .unwrap();
+    corrupt[start + 5] ^= 1;
+    assert!(
+        Document::from_insert_file(&corrupt, |_, _| panic!("decoded corrupt attachment")).is_err()
+    );
+}
+
+#[test]
+fn model_insert_reads_the_old_loose_scene_only_as_geometry_and_keeps_every_boundary() {
+    let bytes = include_bytes!("../../../examples/pestanas-prueba.igz");
+    let original: Value = serde_json::from_slice(bytes).unwrap();
+    assert!(Document::from_fm(bytes).is_err());
+    let source = Document::from_insert_file(bytes, |_, _| None).unwrap();
+    let mut dest = Document::default();
+    let before = dest.export_fm();
+    let base = dest.status().revision;
+    let clip = dest
+        .prepare_model_insert(&base, &source, &source.status().revision, "Library".into())
+        .unwrap();
+    let reply = dest.paste_geometry(&base, &[], &clip, [2., 0., 0.]);
+    assert!(reply.ok && reply.events.len() == 1, "{reply:?}");
+    let inserted = dest.export_fm();
+    let saved: Value = serde_json::from_slice(&inserted).unwrap();
+    let group = &saved["scene"]["groups"][0];
+    let proto = &saved["scene"]["protos"][group["children"][0]["proto"].as_u64().unwrap() as usize];
+    for k in ["edges", "faces"] {
+        assert_eq!(proto[k], original["scene"][k], "{k}");
+    }
+    assert_eq!(group["xform"][12], 2.);
+    assert_eq!(Document::from_fm(&inserted).unwrap().export_fm(), inserted);
+    apply(&mut dest, json!([]), "undo", false, true);
+    assert_eq!(dest.export_fm(), before);
+    apply(&mut dest, json!([]), "redo", false, true);
+    assert_eq!(dest.export_fm(), inserted);
+    for (key, value) in [
+        ("dimensions", json!([{}])),
+        ("plugin_data", json!([{}])),
+        ("text_labels", json!([{}])),
+        ("ifc", json!({})),
+        ("unsupported", json!(true)),
+    ] {
+        let mut bad = original.clone();
+        bad["scene"][key] = value;
+        assert!(
+            Document::from_insert_file(&serde_json::to_vec(&bad).unwrap(), |_, _| None).is_err()
+        );
+    }
+    let mut bad = original.clone();
+    bad["scene"]["edges"].as_array_mut().unwrap().remove(0);
+    assert!(Document::from_insert_file(&serde_json::to_vec(&bad).unwrap(), |_, _| None).is_err());
+    for invalid in [
+        json!({"igz_format":2,"app_version":"0.6.0","scene":original["scene"]}),
+        json!({"igz_format":1,"app_version":"0.6.0","scene":{"faces":[],"edges":[
+            {"a":[8192.0003,0.,0.],"b":[8193.,0.,0.]}
+        ]}}),
+    ] {
+        assert!(
+            Document::from_insert_file(&serde_json::to_vec(&invalid).unwrap(), |_, _| None)
+                .is_err()
+        );
+    }
+    let mut bad = original;
+    bad["scene"]["faces"][0]["vertices"][0][0] = json!(0.000001);
+    assert!(Document::from_insert_file(&serde_json::to_vec(&bad).unwrap(), |_, _| None).is_err());
+}
+
+#[test]
+fn model_insert_names_a_default_group_after_the_file_without_changing_the_source() {
+    for (name, expected) in [("Group", "Arch"), ("组", "Arch"), ("Group 7", "Arch"),
+        ("Group 7B", "Group 7B"), ("门洞", "门洞")] {
+        let mut source = Document::default();
+        let made = apply(&mut source, json!([{"op":"rectangle","size":[500,500]}]),
+            "apply", false, true);
+        let ids = &made["events"][0]["changes"]["created"];
+        apply(&mut source, json!([{"op":"group_objects","name":name,"ids":ids}]),
+            "apply", true, true);
+        let original = source.export_fm();
+        let mut dest = Document::default();
+        let base = dest.status().revision;
+        let clip = dest.prepare_model_insert(&base, &source, &source.status().revision, "Arch".into()).unwrap();
+        assert!(dest.paste_geometry(&base, &[], &clip, [0.;3]).ok);
+        let bytes = dest.export_fm();
+        let saved: Value = serde_json::from_slice(&bytes).unwrap();
+        let row = &saved["scene"]["groups"][0];
+        assert_eq!(row["name"],expected);
+        assert!(row["children"][0].get("children").is_none());
+        assert_eq!(Document::from_fm(&bytes).unwrap().export_fm(),bytes);
+        assert_eq!(source.export_fm(),original);
+    }
+}
+
+#[test]
+fn model_insert_preserves_one_group_pose_layer_and_children_without_an_outer_group() {
+    let mut source = Document::default();
+    apply(&mut source, json!([
+        {"op":"define_layer","name":"Doors"},
+        {"op":"define_material","name":"Stone","rgb":[50,60,70]}
+    ]), "apply", false, true);
+    let made = apply(&mut source, json!([
+        {"op":"rectangle","size":[500,500]},
+        {"op":"rectangle","origin":[1000,0,0],"size":[500,500]}
+    ]), "apply", false, true);
+    let ids = &made["events"][0]["changes"]["created"];
+    apply(&mut source, json!([{"op":"activate_layer","name":"Doors"}]), "apply", false, true);
+    let grouped = apply(&mut source, json!([
+        {"op":"group_objects","name":"Stone arch","ids":ids}
+    ]), "apply", true, true);
+    let root = &grouped["events"][0]["changes"]["created"][0];
+    apply(&mut source, json!([
+        {"op":"rotate","target":{"id":root},"degrees":90,"axis":"z","pivot":[0,0,0]},
+        {"op":"translate","target":{"id":root},"delta":[1000,2000,-500]},
+        {"op":"paint","target":{"id":root},"material":"Stone"}
+    ]), "apply", false, true);
+    let input = source.export_fm();
+    let original: Value = serde_json::from_slice(&input).unwrap();
+    let group = &original["scene"]["groups"][0];
+    let mut dest = Document::default();
+    apply(&mut dest, json!([
+        {"op":"define_material","name":"Stone","rgb":[25,30,35]},
+        {"op":"define_layer","name":"Site"},
+        {"op":"activate_layer","name":"Site"}
+    ]), "apply", false, true);
+    let before = dest.export_fm();
+    let base = dest.status().revision;
+    let clip = dest.prepare_model_insert(&base,&source,&source.status().revision,"Building".into()).unwrap();
+    let reply = dest.paste_geometry(&base,&[],&clip,[3.,0.,0.]);
+    assert!(reply.ok && reply.events.len()==1,"{reply:?}");
+    let bytes = dest.export_fm();
+    let saved: Value = serde_json::from_slice(&bytes).unwrap();
+    let row = &saved["scene"]["groups"][0];
+    assert_eq!(row["name"],"Stone arch");
+    assert_ne!(row["uid"],group["uid"]);
+    assert_eq!(row["layer"],"Doors");
+    assert_eq!(row["material"]["mat"],"Stone (2)");
+    let mut transform = group["xform"].clone();
+    transform[12] = json!(transform[12].as_f64().unwrap()+3.);
+    assert_eq!(row["xform"],transform);
+    assert_eq!(row["children"].as_array().unwrap().len(),2);
+    for i in 0..2 {
+        assert_ne!(row["children"][i]["uid"],group["children"][i]["uid"]);
+        assert_eq!(row["children"][i]["xform"],group["children"][i]["xform"]);
+    }
+    assert_eq!(Document::from_fm(&bytes).unwrap().export_fm(),bytes);
+    apply(&mut dest,json!([]),"undo",false,true);
+    assert_eq!(dest.export_fm(),before);
+    apply(&mut dest,json!([]),"redo",false,true);
+    assert_eq!(dest.export_fm(),bytes);
+    assert_eq!(source.export_fm(),input);
+}
+
+#[test]
+fn model_insert_rewrites_only_incoming_material_references_and_reuses_numbered_matches() {
+    let mut source = Document::default();
+    apply(&mut source,json!([
+        {"op":"define_material","name":"Brick","rgb":[34,45,56]},
+        {"op":"define_material","name":"Brick (2)","rgb":[56,34,45]},
+        image("Brick", RED_BLUE)
+    ]),"apply",false,true);
+    let id = apply(&mut source,json!([{"op":"build_mesh","mesh":{
+        "points":[[0,0,0],[1000,0,0],[2000,0,0],[0,1000,0],[1000,1000,0],[2000,1000,0]],
+        "faces":[[[0,1,4,3]],[[1,2,5,4]]]},
+        "attributes":{"edges":[{"edge":0,"material":"Brick"}],
+            "faces":[{"face":0,"material":"Brick","double_sided":true},
+                     {"face":1,"material":"Brick (2)","back_material":"Brick"}]}}]),
+        "apply", false, true)["events"][0]["changes"]["created"][0].clone();
+    for (back, uv) in [(false,json!([1.,0.,0.,0.25,0.,2.,0.,-0.1])),
+        (true,json!([0.,1.,0.,0.1,-1.,0.,0.,0.]))] {
+        let step = position(&mut source,&id,back,uv);
+        apply(&mut source,step,"apply",false,true);
+    }
+    apply(&mut source,json!([
+        {"op":"make_component","target":{"id":id}},
+        {"op":"paint","target":{"id":id},"material":"Brick"},
+        {"op":"instance","target":{"id":id},"origin":[3000,0,0]}
+    ]),"apply",false,true);
+    let input = source.export_fm();
+    let src:Value = serde_json::from_slice(&input).unwrap();
+    let mut dest = Document::default();
+    apply(&mut dest,json!([
+        {"op":"define_material","name":"Brick","rgb":[34,45,56]},
+        image("Brick","AAAA/wAA//8=")
+    ]),"apply",false,true);
+    let original = dest.export_fm();
+    for n in 0..2 {
+        let base = dest.status().revision;
+        let clip = dest.prepare_model_insert(&base,&source,&source.status().revision,"Model".into()).unwrap();
+        let result = dest.paste_geometry(&base,&[],&clip,[0.,n as f64 * 3.,0.]);
+        assert!(result.ok,"{result:?}");
+        let file = dest.export_fm();
+        let obj:Value = serde_json::from_slice(&file).unwrap();
+        let scene = &obj["scene"];
+        let rows = &scene["groups"][n]["children"];
+        assert_eq!(rows[0]["proto"],rows[1]["proto"]);
+        let expected:Value = serde_json::from_str(&src["scene"]["protos"][0].to_string()
+            .replace("\"Brick\"","\"Brick (3)\"")).unwrap();
+        let proto = rows[0]["proto"].as_u64().unwrap() as usize;
+        assert_eq!(scene["protos"][proto],expected);
+        assert_eq!(rows[0]["material"]["mat"],"Brick (3)");
+        assert_eq!(scene["material_images"].as_array().unwrap().len(),2);
+        assert_eq!(scene["material_images"][0][1]["rgba"],"AAAA/wAA//8=");
+        assert_eq!(scene["material_images"][1][0],"Brick (3)");
+        assert_eq!(scene["material_images"][1][1]["rgba"],RED_BLUE);
+        let reopened = Document::from_fm(&file).unwrap();
+        assert_eq!(reopened.export_fm(),file);
+        let path = [scene["groups"][n]["uid"].as_str().unwrap().to_owned(),
+                    rows[0]["uid"].as_str().unwrap().to_owned()];
+        reopened.capture_family_geometry(&reopened.status().revision,&path,2,
+            &[formo_api::Element {kind:formo_api::ElementKind::Face,index:0}]).unwrap();
+        apply(&mut dest,json!([]),"undo",false,true);
+        if n == 0 { assert_eq!(dest.export_fm(),original); }
+        apply(&mut dest,json!([]),"redo",false,true);
+        assert_eq!(dest.export_fm(),file);
+        dest = reopened;
+    }
+    let mut array = Document::from_fm(&original).unwrap();
+    let base = array.status().revision;
+    let clip = array.prepare_model_insert(&base,&source,&source.status().revision,"Array".into()).unwrap();
+    let placed = array.paste_geometry_array(&base,&[],&clip,&[[0.;3],[3.,0.,0.]]);
+    assert!(placed.ok && placed.events.len()==1,"{placed:?}");
+    let next = array.paste_geometry(&placed.revision,&[],&clip,[6.,0.,0.]);
+    assert!(next.ok,"{next:?}");
+    let file = array.export_fm();
+    let scene: Value = serde_json::from_slice(&file).unwrap();
+    let groups = scene["scene"]["groups"].as_array().unwrap();
+    assert_eq!(groups.len(),3);
+    for row in groups {
+        for child in row["children"].as_array().unwrap() {
+            assert_eq!(child["proto"],groups[0]["children"][0]["proto"]);
+        }
+    }
+    assert_eq!(Document::from_fm(&file).unwrap().export_fm(),file);
+    apply(&mut array,json!([]),"undo",false,true);
+    apply(&mut array,json!([]),"undo",false,true);
+    assert_eq!(array.export_fm(),original);
+    assert_eq!(source.export_fm(),input);
+}
+
+#[test]
+fn model_insert_numbers_long_names_without_overwriting_another_source_key() {
+    let prefix = "墙".repeat(116);
+    let a = format!("{prefix}左侧墙面");
+    let b = format!("{prefix}右侧墙面");
+    let mut source = Document::default();
+    let mut dest = Document::default();
+    for (i,key) in [&a,&b].into_iter().enumerate() {
+        apply(&mut source,json!([
+            {"op":"define_material","name":key,"rgb":[12,120,15+i]},
+            {"op":"rectangle","size":[300,200],"origin":[1000*i,0,0],"as":"piece"},
+            {"op":"paint","target":{"ref":"piece"},"material":key}
+        ]),"apply",false,true);
+        apply(&mut dest,json!([{"op":"define_material","name":key,"rgb":[99,99,99]}]),"apply",false,true);
+    }
+    for n in 0..2 {
+        let base = dest.status().revision;
+        let clip = dest.prepare_model_insert(&base,&source,&source.status().revision,"Layer".into()).unwrap();
+        let reply = dest.paste_geometry(&base,&[],&clip,[0.,n as f64,0.]);
+        assert!(reply.ok,"{reply:?}");
+        let bytes = dest.export_fm();
+        let saved: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(saved["scene"]["materials"].as_array().unwrap().len(),4);
+        let children = &saved["scene"]["groups"][n]["children"];
+        for i in 0..2 {
+            assert_eq!(children[i]["material"]["mat"],format!("{prefix} ({})",i+2));
+        }
+        dest = Document::from_fm(&bytes).unwrap();
+        assert_eq!(dest.export_fm(),bytes);
+    }
+}
+
+#[test]
+fn model_insert_rebuilds_shared_members_and_checks_resources_and_layers() {
+    let mut source = Document::default();
+    let mut dest = Document::default();
+    let layer = json!([{"op":"define_layer","name":"Stone"}]);
+    apply(&mut source,layer.clone(),"apply",false,true);
+    apply(&mut dest,layer.clone(),"apply",false,true);
+    let resources = json!([
+        {"op":"define_material","name":"Brick","rgb":[34,45,56]},image("Brick",RED_BLUE)
+    ]);
+    apply(&mut source,resources.clone(),"apply",false,true);
+    apply(&mut source,json!([
+        {"op":"activate_layer","name":"Stone"},
+        {"op":"rectangle","as":"p","size":[1000,1000]},
+        {"op":"make_component","target":{"ref":"p"}},
+        {"op":"instance","target":{"ref":"p"},"as":"second","origin":[2000,0,0]},
+        {"op":"paint","target":{"ref":"second"},"material":"Brick"}
+    ]),"apply",false,true);
+    let prepare = |src: &Document, dest: &Document| {
+        dest.prepare_model_insert(&dest.status().revision,src,&src.status().revision,"Pair".into())
+    };
+    let before = source.export_fm();
+    let mut conflict = resources.clone();
+    conflict[1]["image"]["metres"] = json!([1.6,0.8]);
+    let mut other = Document::default();
+    apply(&mut other,layer,"apply",false,true);
+    apply(&mut other,conflict,"apply",false,true);
+    let original = other.export_fm();
+    let remapped = prepare(&source,&other).unwrap();
+    let result = other.paste_geometry(&other.status().revision,&[],&remapped,[1.,0.,0.]);
+    assert!(result.ok,"{result:?}");
+    assert_eq!(other.textures().get("Brick").unwrap().metres,[1.6,0.8]);
+    assert_eq!(other.textures().get("Brick (2)").unwrap().metres,[0.8,0.4]);
+    let new_scene:Value = serde_json::from_slice(&other.export_fm()).unwrap();
+    assert_eq!(new_scene["scene"]["groups"][0]["children"][1]["material"]["mat"],"Brick (2)");
+    apply(&mut other,json!([]),"undo",false,true);
+    assert_eq!(other.export_fm(),original);
+    let mut blank = Document::default();
+    let empty = blank.export_fm();
+    let initial = prepare(&source,&blank).unwrap();
+    let reply = blank.paste_geometry(&blank.status().revision,&[],&initial,[1.,0.,0.]);
+    assert!(reply.ok && reply.events.len()==1,"{reply:?}");
+    let once = blank.export_fm();
+    let inserted:Value = serde_json::from_slice(&once).unwrap();
+    assert_eq!(inserted["scene"]["material_images"][0][1]["rgba"],RED_BLUE);
+    assert_eq!(inserted["scene"]["layers"][1]["name"],"Stone");
+    let denied = blank.execute_json(Access { resources:false, ..Access::OWNER },
+        &serde_json::to_vec(&json!({"version":1,"action":"undo","base":blank.status().revision,"steps":[]})).unwrap());
+    assert!(!denied.ok && denied.events.is_empty());
+    assert_eq!(blank.export_fm(),once);
+    apply(&mut blank,json!([]),"undo",false,true);
+    assert_eq!(blank.export_fm(),empty);
+    apply(&mut blank,json!([]),"redo",false,true);
+    assert_eq!(blank.export_fm(),once);
+    assert_eq!(Document::from_fm(&once).unwrap().export_fm(),once);
+    let mut array = Document::default();
+    let seed = prepare(&source,&array).unwrap();
+    let first = array.paste_geometry(&array.status().revision,&[],&seed,[2.,0.,0.]);
+    assert!(first.ok);
+    let second = array.paste_geometry(&first.revision,&[],&seed,[4.,0.,0.]);
+    assert!(second.ok,"{second:?}");
+    let two = array.export_fm();
+    let replace = |d: &mut Document, resources:bool, delta| d.replace_paste_array(
+        Access {resources,remove:true,..Access::OWNER}, &first.revision,2,&second.revision,
+        &[],&seed,&[[delta,0.,0.]],
+    );
+    assert!(!replace(&mut array,false,2.).ok);
+    assert_eq!(array.export_fm(),two);
+    assert!(!replace(&mut array,true,1e100).ok);
+    assert_eq!(array.export_fm(),two);
+    let result = replace(&mut array,true,2.);
+    assert!(result.ok && result.events.len()==1,"{result:?}");
+    let one = array.export_fm();
+    let after:Value = serde_json::from_slice(&one).unwrap();
+    assert_eq!(after["scene"]["groups"].as_array().unwrap().len(),1);
+    assert_eq!(after["scene"]["material_images"],inserted["scene"]["material_images"]);
+    assert_eq!(after["scene"]["layers"],inserted["scene"]["layers"]);
+    apply(&mut array,json!([]),"undo",false,true);
+    assert_eq!(array.export_fm(),two);
+    apply(&mut array,json!([]),"redo",false,false);
+    apply(&mut array,json!([]),"redo",true,true);
+    assert_eq!(array.export_fm(),one);
+    apply(&mut dest,resources,"apply",false,true);
+    let clip = prepare(&source,&dest).unwrap();
+    assert!(clip.creates_definitions());
+    let base = dest.status().revision;
+    let pasted = dest.paste_geometry_array(&base,&[],&clip,&[[3.,0.,0.],[6.,0.,0.]]);
+    assert!(pasted.ok && pasted.events.len()==1,"{pasted:?}");
+    let saved = dest.export_fm();
+    let scene:Value = serde_json::from_slice(&saved).unwrap();
+    let groups = scene["scene"]["groups"].as_array().unwrap();
+    assert_eq!(groups.len(),2);
+    for g in groups {
+        let children = g["children"].as_array().unwrap();
+        assert_eq!(children.len(),2);
+        assert!(children[1]["material"].is_object());
+        for child in children {
+            assert_eq!(child["layer"],"Stone");
+            assert_eq!(child["component"],true);
+            assert_eq!(child["proto"],groups[0]["children"][0]["proto"]);
+        }
+    }
+    assert_eq!(Document::from_fm(&saved).unwrap().export_fm(),saved);
+    assert_eq!(source.export_fm(),before);
+    apply(&mut dest,json!([{"op":"set_layer_state","name":"Stone","locked":true}]),"apply",false,true);
+    let locked = dest.export_fm();
+    assert!(!dest.paste_geometry(&dest.status().revision,&[],&clip,[9.,0.,0.]).ok);
+    assert_eq!(dest.export_fm(),locked);
+    let id = serde_json::from_slice::<Value>(&before).unwrap()["scene"]["groups"][0]["uid"].clone();
+    apply(&mut source,json!([{"op":"add_dimension","target":{"id":id},
+        "binding":{"kind":"span","axis":"x"},"offset":[0,200,0]}]),"apply",false,true);
+    assert!(prepare(&source,&Document::from_fm(&saved).unwrap()).is_err());
+}
+
+#[test]
+fn model_insert_identifies_only_the_initial_occurrence_after_reopen() {
+    let source = Document::with_scale_figure(None, "Engineer".into(), formo_api::TextureImage {
+        pixels: [2,1], metres: [2.,1.], rgba: "/wAA/wAA//8=".into(),
+    }, [0.;3]).unwrap();
+    let original = source.export_fm();
+    let scene: Value = serde_json::from_slice(&original).unwrap();
+    let uid = scene["scene"]["groups"][0]["uid"].as_str().unwrap();
+    assert_eq!(scene["igz_format"],40);
+    assert_eq!(scene["initial_figure"],uid);
+    let source_id = uid.to_owned();
+    let mut source = Document::from_fm(&original).unwrap();
+    let mut target = Document::default();
+    let base = target.status().revision;
+    let prepare = |src: &Document, dest: &Document| {
+        dest.prepare_model_insert(&dest.status().revision, src, &src.status().revision, "Room".into())
+    };
+    assert!(prepare(&source,&target).is_err());
+    for (field, value) in [("initial_figure",json!("missing")),("initial_figure",Value::Null),
+                           ("igz_format",json!(39))] {
+        let mut bad = scene.clone();
+        bad[field] = value;
+        assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
+    }
+    let old = source.status().revision;
+    apply(&mut source,json!([{"op":"rectangle","size":[500,400]}]),"apply",false,true);
+    assert!(target.prepare_model_insert(&base,&source,&old,"Room".into()).is_err());
+    let bytes = source.export_fm();
+    let source_again = Document::from_fm(&bytes).unwrap();
+    let prepared = prepare(&source_again,&target).unwrap();
+    let before = target.export_fm();
+    assert!(prepared.groups_only());
+    let result = target.paste_geometry(&base,&[],&prepared,[3.,0.,0.]);
+    assert!(result.ok && result.events.len()==1,"{result:?}");
+    let pasted = target.export_fm();
+    let model:Value = serde_json::from_slice(&pasted).unwrap();
+    assert_eq!(model["scene"]["groups"][0]["name"],"Room");
+    assert_eq!(model["scene"]["groups"][0]["children"].as_array().unwrap().len(),1);
+    assert!(model.get("initial_figure").is_none());
+    assert_eq!(Document::from_fm(&pasted).unwrap().export_fm(),pasted);
+    apply(&mut target,json!([]),"undo",false,true);
+    assert_eq!(target.export_fm(),before);
+    apply(&mut target,json!([]),"redo",false,true);
+    assert_eq!(target.export_fm(),pasted);
+    assert_eq!(source_again.export_fm(),bytes);
+
+    // Explicit clipboard operations never exclude the initial occurrence.
+    let revision = source.status().revision;
+    let clip = source.capture_geometry(&revision,&[],vec![(source_id.clone(),vec![])]).unwrap();
+    assert!(source.paste_geometry(&revision,&[],&clip,[0.;3]).ok);
+    let twin = Document::from_fm(&source.export_fm()).unwrap();
+    assert_eq!(twin.initial_figure(),Some(source_id.as_str()));
+    let mut blank = Document::default();
+    let prepared = prepare(&twin,&blank).unwrap();
+    let result = blank.paste_geometry(&blank.status().revision,&[],&prepared,[0.;3]);
+    assert!(result.ok,"{result:?}");
+    let copied = blank.export_fm();
+    assert_eq!(Document::from_fm(&copied).unwrap().export_fm(),copied);
+    let model:Value = serde_json::from_slice(&copied).unwrap();
+    assert_eq!(model["igz_format"],39);
+    assert!(model.get("initial_figure").is_none());
+    assert_eq!(model["scene"]["material_images"],scene["scene"]["material_images"]);
+    let mut solid = Document::default();
+    apply(&mut solid,json!([{"op":"define_material","name":"Engineer","rgb":[1,2,3]}]),"apply",false,true);
+    let snapshot = solid.export_fm();
+    let staged = prepare(&twin,&solid).unwrap();
+    let reply = solid.paste_geometry(&solid.status().revision,&[],&staged,[4.,0.,0.]);
+    assert!(reply.ok,"{reply:?}");
+    let file = solid.export_fm();
+    let imported:Value = serde_json::from_slice(&file).unwrap();
+    let child = &imported["scene"]["groups"][0]["children"][1];
+    assert_eq!(child["picture"]["material"],"Engineer (2)");
+    assert_eq!(child["name"],"Engineer");
+    assert!(imported.get("initial_figure").is_none());
+    assert_eq!(Document::from_fm(&file).unwrap().export_fm(),file);
+    apply(&mut solid,json!([]),"undo",false,true);
+    assert_eq!(solid.export_fm(),snapshot);
+    let mut matching = Document::from_fm(&original).unwrap();
+    let frozen = prepare(&twin,&matching).unwrap();
+    assert!(matching.paste_geometry(&matching.status().revision,&[],&frozen,[4.,0.,0.]).ok);
+    let combined = matching.export_fm();
+    let data:Value = serde_json::from_slice(&combined).unwrap();
+    assert_eq!(data["initial_figure"],source_id);
+    let children = data["scene"]["groups"][1]["children"].as_array().unwrap();
+    assert_eq!(children.len(),2);
+    assert_eq!(children[1]["picture"],scene["scene"]["groups"][0]["picture"]);
+    assert_ne!(children[1]["uid"],source_id);
+    assert_eq!(Document::from_fm(&combined).unwrap().export_fm(),combined);
+    let mut bad:Value = serde_json::from_slice(&bytes).unwrap();
+    bad["initial_figure"] = bad["scene"]["groups"][1]["uid"].clone();
+    assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
+}
+
+#[test]
 fn face_me_placement_is_a_single_upright_group_with_protected_pixels() {
     let mut d = Document::default();
     let steps = json!([{"op":"place_face_me_image","name":"Tree",

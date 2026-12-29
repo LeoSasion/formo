@@ -168,6 +168,8 @@ impl NameTarget {
 
 pub(super) enum Dialog {
     #[cfg(not(target_arch = "wasm32"))]
+    InsertModel(super::projects::ModelInsert),
+    #[cfg(not(target_arch = "wasm32"))]
     ScaleFigure(Box<super::scale_figure::Gallery>),
     #[cfg(not(target_arch = "wasm32"))]
     ReviewReference(Vec<super::reference_image::SelectedReference>, super::reference_image::Decision),
@@ -249,6 +251,8 @@ pub(super) enum Action {
     ImportFaceMe,
     #[cfg(not(target_arch = "wasm32"))]
     InsertFigure,
+    #[cfg(not(target_arch = "wasm32"))]
+    InsertModel,
     Save,
     SaveAs,
     Demo,
@@ -380,6 +384,8 @@ const FILE: &[Action] = &[
     ImportFaceMe,
     #[cfg(not(target_arch = "wasm32"))]
     InsertFigure,
+    #[cfg(not(target_arch = "wasm32"))]
+    InsertModel,
     Save,
     SaveAs,
     CloseProject,
@@ -612,6 +618,8 @@ impl Action {
             ImportStl => ("Import STL…", "导入 STL…"),
             ImportGlb => ("Import GLB…", "导入 GLB…"),
             #[cfg(not(target_arch = "wasm32"))]
+            InsertModel => ("Insert Model…", "插入模型…"),
+            #[cfg(not(target_arch = "wasm32"))]
             InsertFigure => ("Insert Scale Figure…", "插入比例人物…"),
             #[cfg(not(target_arch = "wasm32"))]
             ImportFaceMe => ("Import Face-Me Image…", "导入始终朝向相机的图片…"),
@@ -799,7 +807,7 @@ impl Action {
         // The independent host cannot present service-only commands as
         // available. Menus, keyboard shortcuts and search share this gate.
         #[cfg(not(target_arch = "wasm32"))]
-        if matches!(self, CustomizeRail | ImportFaceMe | InsertFigure) {
+        if matches!(self, CustomizeRail | ImportFaceMe | InsertFigure | InsertModel) {
             return app.is_native();
         }
         if matches!(
@@ -1048,7 +1056,7 @@ impl Workbench {
             return false;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if matches!(action, ImportFaceMe | InsertFigure) {
+        if matches!(action, ImportFaceMe | InsertFigure | InsertModel) {
             return self.edit_path.is_empty() && self.enabled(ImportImage, _ctx);
         }
         if action == Preferences {
@@ -1484,6 +1492,8 @@ impl Workbench {
             ImportImage => self.choose_reference_image(ctx, false),
             #[cfg(not(target_arch = "wasm32"))]
             ImportFaceMe => self.choose_reference_image(ctx, true),
+            #[cfg(not(target_arch = "wasm32"))]
+            InsertModel => self.choose_model_insert(),
             #[cfg(not(target_arch = "wasm32"))]
             InsertFigure => self.dialog = Some(Dialog::ScaleFigure(Box::default())),
             Demo => self.request_document_action(ctx, DocumentAction::Demo),
@@ -2903,6 +2913,8 @@ impl Workbench {
             Dialog::ReplaceSolids(state) => finished = self.solid_confirmation_form(ui, state),
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Rail(editor) => finished = self.rail_editor(ui, editor),
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::InsertModel(state) => finished = self.insert_model_dialog(ui, state),
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::ScaleFigure(gallery) => finished = self.figure_dialog(ui,gallery),
             #[cfg(not(target_arch = "wasm32"))]

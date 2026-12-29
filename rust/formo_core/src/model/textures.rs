@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub const MAX_SIDE: u32 = 2048;
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]
 pub struct Tile {
@@ -826,6 +826,29 @@ impl Library {
         }
         Ok(())
     }
+    /// Reserve against all pending imports as well as the live library.
+    /// The temporary index shares immutable pixels with the original.
+    pub(super) fn import_tiles<'a>(
+        &self,
+        tiles: impl Iterator<Item = (&'a str, &'a Arc<Tile>)>,
+    ) -> Result<Vec<Change>> {
+        let mut pending = self.clone();
+        let mut changes = Vec::new();
+        for (name, tile) in tiles {
+            if pending.get(name).is_some() {
+                return fail("material_conflict", "Never overwrite an existing image on insertion.");
+            }
+            pending.check(name, tile)?;
+            pending.0.insert(name.to_owned(), Arc::clone(tile));
+            changes.push(Change {
+                name: name.to_owned(),
+                exchange: Some(Arc::clone(tile)),
+                removing: false,
+            });
+        }
+        Ok(changes)
+    }
+
     pub(super) fn add_sample(&self, name: String, tile: Tile) -> Result<Change> {
         if self.get(&name).is_some() {
             return fail("material_exists", "Do not replace a texture while sampling.");

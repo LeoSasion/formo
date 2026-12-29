@@ -3769,6 +3769,11 @@ impl Workbench {
         if let Some(hint) = self.annotation_hint() {
             return hint.into();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.model_insert_active() {
+            return self.t("Click to place the model origin. Esc cancels.",
+                          "单击放置模型原点。按 Esc 取消。").into();
+        }
         if self.component_placement_active() {
             return self
                 .t(

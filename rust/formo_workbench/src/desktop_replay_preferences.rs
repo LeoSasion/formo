@@ -7750,6 +7750,271 @@ impl Replay {
         Ok(fm["scene"].take())
     }
 
+    pub(super) fn model_file_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16, suite: &str,
+    ) -> Result<bool, String> {
+        let (file, input, legacy) = match suite {
+            "model-legacy" => ("model-legacy.fm", "pestanas-prueba.igz",
+                Some(include_bytes!("../../../examples/pestanas-prueba.igz").as_slice())),
+            "model-picture" => ("model-picture.fm", "qt-insert-picture.igz",
+                Some(include_bytes!("../../formo_core/tests/fixtures/qt-insert-picture.igz").as_slice())),
+            _ => ("model-file.fm", "arch-source.fm", None),
+        };
+        let path = self.path.with_file_name(input);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let id = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(key)))
+            .ok_or("missing model file snapshot");
+        let capture = |name| {
+            let output = self.path.with_file_name(name);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(output)));
+        };
+        match n {
+            0..=3 => self.reference_image_cycle(ctx,raw,n,file)?,
+            4 if legacy.is_some() => {
+                let bytes = legacy.unwrap();
+                fs::File::create_new(&path).and_then(|mut f|f.write_all(bytes)).map_err(|e|e.to_string())?;
+                ctx.data_mut(|d|d.insert_temp(id.with("original"),bytes.to_vec()));
+                if suite=="model-picture" {
+                    self.app.run(ctx,Action::Standard(crate::viewport::CubeFace::Front));
+                    self.app.run(ctx,Action::FitModel);
+                }
+            }
+            4 => {
+                let mut doc = Document::default();
+                let mut apply = |steps| {
+                    let request = json!({"version":1,"unit":"m","base":doc.status().revision,
+                        "action":"apply","steps":steps});
+                    let reply = doc.execute_json(formo_core::model::Access::OWNER,request.to_string().as_bytes());
+                    check(reply.ok,"prepare isolated model file")?;
+                    Ok::<_, String>(json!(reply)["events"][0]["changes"]["created"].clone())
+                };
+                let ids = apply(json!([
+                    {"op":"rectangle","origin":[-0.75,0.25,0.],"size":[0.5,0.5]},
+                    {"op":"rectangle","origin":[0.25,0.25,0.],"size":[0.5,0.5]}
+                ]))?;
+                let roots = apply(json!([{"op":"group_objects","name":"Arch","ids":ids}]))?;
+                apply(json!([{"op":"translate","target":{"id":roots[0]},"delta":[0.125,0.,0.25]}]))?;
+                let bytes = doc.export_fm();
+                fs::File::create_new(&path).and_then(|mut f|f.write_all(&bytes)).map_err(|e|e.to_string())?;
+                ctx.data_mut(|d|d.insert_temp(id.with("original"),bytes));
+            }
+            5 | 15 => {
+                if n == 5 && suite=="model-picture" {
+                    let before = self.stored_view_scene()?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("before"),before));
+                }
+                check(self.app.enabled(Action::InsertModel,ctx),"insert a model from a file")?;
+                self.app.run(ctx,Action::InsertModel);
+                ctx.data_mut(|d|d.insert_temp(egui::Id::new("qa-model-file"),
+                    egui::DroppedFile {path:Some(path.clone()),..Default::default()}));
+            }
+            7..=9 | 17..=19 => {
+                if n == 7 && legacy.is_none() { capture("file-choice.png"); }
+                click(ctx,raw,n-if n<15 {7} else {17},"qa-model-browse")?;
+            }
+            10 | 20 => {
+                if !self.app.model_insert_active() {
+                    let elapsed = ctx.data_mut(|d|d.get_temp_mut_or_insert_with(
+                        id.with(("wait",n)),std::time::Instant::now).elapsed());
+                    check(elapsed.as_secs()<15,"model file not ready")?;
+                    return Ok(false);
+                }
+                self.pointer(raw,[1.,0.,0.],None)?;
+            }
+            11 => key(raw,Key::Escape,Modifiers::NONE),
+            13 => check(!self.app.model_insert_active() && self.stored_view_scene()?==recall("before")?,
+                "cancel file insertion without changing the target")?,
+            21 => capture(match suite {
+                "model-legacy" => "legacy-preview.png",
+                "model-picture" => "picture-preview.png",
+                _ => "file-preview.png",
+            }),
+            22..=24 => self.pointer(raw,[1.,0.,0.],[None,Some(true),Some(false)][usize::from(n-22)])?,
+            26 => {
+                let scene = self.stored_view_scene()?;
+                let row = &scene["groups"][1];
+                check(scene["groups"].as_array().is_some_and(|g|g.len()==2)
+                    && json!(self.app.selected)==json!([row["uid"]])
+                    && scene["views"]==recall("before")?["views"],"file selection and views")?;
+                let child=&row["children"][0];
+                match suite {
+                    "model-legacy" => {
+                        let index=child["proto"].as_u64().ok_or("missing legacy prototype")?;
+                        let mesh=&scene["protos"][index as usize];
+                        let src:serde_json::Value=serde_json::from_slice(legacy.unwrap()).map_err(|e|e.to_string())?;
+                        check(row["name"]=="pestanas-prueba" && row["xform"][12]==1.
+                            && mesh["edges"]==src["scene"]["edges"] && mesh["faces"]==src["scene"]["faces"],
+                            "all original Qt scene edges and loops")?;
+                        capture("legacy-placed.png");
+                    }
+                    "model-picture" => {
+                        check(row["name"]=="qt-insert-picture" && row["xform"][12]==1.
+                            && row["children"].as_array().is_some_and(|c|c.len()==1)
+                            && child["name"]=="Marker" && child["picture"]["face_me"]==true
+                            && child["picture"]["material"]=="Marker (2)"
+                            && scene["material_images"][0][1]["pixels"]==json!([128,128]),
+                            "retain the manual picture and its embedded checker")?;
+                        capture("picture-placed.png");
+                    }
+                    _ => {
+                        check(row["name"]=="Arch" && row["xform"][12]==1.125 && row["xform"][14]==0.25
+                            && row["children"].as_array().is_some_and(|c|c.len()==2),
+                            "file origin and single-group hierarchy")?;
+                        capture("file-placed.png");
+                    }
+                }
+                ctx.data_mut(|d|d.insert_temp(id.with("placed"),scene));
+            }
+            27 => key(raw,Key::Z,ctrl),
+            28 => {
+                check(self.stored_view_scene()?==recall("before")?,"undo file insertion")?;
+                key(raw,Key::Y,ctrl);
+            }
+            30 => {
+                check(self.stored_view_scene()?==recall("placed")?,"redo file insertion")?;
+                key(raw,Key::S,ctrl);
+            }
+            32 | 38 => self.app.run(ctx,Action::CloseProject),
+            34 => self.child_values_cycle(ctx,raw,46,file)?,
+            35 if suite=="model-picture" => self.app.run(ctx,Action::FindObject),
+            36 => {
+                check(self.stored_view_scene()?==recall("placed")?,"file insertion after reopening")?;
+                if suite=="model-picture" {
+                    raw.events.push(Event::Text("图片".into()));
+                }
+                let original = ctx.data(|d|d.get_temp::<Vec<u8>>(id.with("original"))).ok_or("original file")?;
+                check(fs::read(path).map_err(|e|e.to_string())?==original,"source file remained intact")?;
+                if suite=="model-legacy" {
+                    self.app.run(ctx,Action::Isometric);
+                    self.app.run(ctx,Action::FitModel);
+                }
+            }
+            37 if suite=="model-legacy" => capture("legacy-reopened.png"),
+            37 if suite=="model-picture" => {
+                let saved = recall("placed")?;
+                let outer = &saved["groups"][1];
+                let parent = outer["uid"].as_str().ok_or("missing picture parent")?;
+                let child = outer["children"][0]["uid"].as_str().ok_or("missing picture")?;
+                check(self.app.search=="图片" && !self.app.dirty && self.app.selected.is_empty(),
+                    "search pictures without editing or selecting")?;
+                for query in [self.app.search.as_str(), "image"] {
+                    let rows = self.app.matching_groups(query);
+                    check(rows.hits.len()==1 && rows.hits.contains(child)
+                        && rows.parents.len()==1 && rows.parents.contains(parent),
+                        "find just the picture and retain the outer group path")?;
+                }
+                capture("picture-filter.png");
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    pub(super) fn model_insert_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        let file = "model-insert.fm";
+        let source = "model-origin.fm";
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let id = egui::Id::new(file);
+        let recall = |key| ctx.data(|d|d.get_temp::<serde_json::Value>(id.with(key)))
+            .ok_or("missing model insertion snapshot");
+        let capture = |name| {
+            let path = self.path.with_file_name(name);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        match n {
+            0 => {
+                let doc = Document::with_scale_figure(None,"Engineer".into(),formo_api::TextureImage {
+                    pixels: [2,1], metres: [2.,1.], rgba: "/wAA/wAA//8=".into(),
+                }, [-0.65,-0.6,0.]).map_err(|e|e.message)?;
+                fs::File::create_new(self.path.with_file_name(source))
+                    .and_then(|mut f| f.write_all(&doc.export_fm())).map_err(|e|e.to_string())?;
+                self.child_values_cycle(ctx,raw,46,source)?;
+            }
+            1 => self.app.replay_recipe(ctx,json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"define_layer","name":"Facade"},
+                {"op":"activate_layer","name":"Facade"},
+                {"op":"define_material","name":"Inset","rgb":[30,130,160]},
+                {"op":"rectangle","as":"east","origin":[0.25,0.25,0.],"size":[0.5,0.5]},
+                {"op":"paint","target":{"ref":"east"},"material":"Inset"},
+                {"op":"rectangle","origin":[-0.75,0.25,0.],"size":[0.5,0.5]}
+            ]}))?,
+            2 => key(raw,Key::S,ctrl),
+            4 => {
+                let model = self.stored_view_scene()?;
+                check(!self.app.dirty && model["groups"].as_array().is_some_and(|g|g.len()==3),
+                    "source contains figure and two panels")?;
+                ctx.data_mut(|d|d.insert_temp(id.with("source"),model));
+            }
+            5 | 7..=8 => self.reference_image_cycle(ctx,raw,n-5,file)?,
+            6 => self.reference_surface(ctx,vec![
+                json!({"op":"define_material","name":"Inset","rgb":[175,65,35]})
+            ])?,
+            9 | 17 => {
+                check(self.app.enabled(Action::InsertModel,ctx),"insert an open project")?;
+                self.app.run(ctx,Action::InsertModel);
+            }
+            11..=13 | 19..=21 => {
+                let key = egui::Id::new(("qa-insert-model",source.to_owned()));
+                let pos = ctx.data(|d|d.get_temp::<egui::Pos2>(key)).ok_or("source model choice")?;
+                ctx.data_mut(|d|d.insert_temp(egui::Id::new("qa-model-source"),pos));
+                if n == 11 { capture("model-list.png"); }
+                click(ctx,raw,n-if n<17 {11} else {19},"qa-model-source")?;
+            }
+            14 | 22 => {
+                check(self.app.model_insert_active(),"model placement active")?;
+                self.pointer(raw,[1.,0.,0.],None)?;
+            }
+            15 => key(raw,Key::Escape,Modifiers::NONE),
+            16 => check(!self.app.model_insert_active() && self.stored_view_scene()?==recall("before")?,
+                "cancel model placement without history")?,
+            23 => capture("model-preview.png"),
+            24..=26 => self.pointer(raw,[1.,0.,0.],[None,Some(true),Some(false)][usize::from(n-24)])?,
+            28 => {
+                let scene = self.stored_view_scene()?;
+                let row = &scene["groups"][1];
+                check(scene["groups"].as_array().is_some_and(|g|g.len()==2)
+                    && row["name"]=="model-origin" && row["xform"][12]==1.
+                    && row["children"][0]["layer"]=="Facade" && row["children"][1]["layer"]=="Facade"
+                    && row["children"][0]["material"]["mat"]=="Inset (2)"
+                    && row["children"][0]["material"]["color"]==recall("source")?["groups"][1]["material"]["color"]
+                    && scene["materials"][0]==recall("before")?["materials"][0]
+                    && scene["materials"][1]["name"]=="Inset (2)"
+                    && scene["camera"]["perspective"]==false
+                    && scene["camera"]==recall("before")?["camera"]
+                    && scene["views"]==recall("before")?["views"]
+                    && scene["layers"][1]["name"]=="Facade"
+                    && scene["material_images"]==recall("before")?["material_images"]
+                    && row["children"].as_array().is_some_and(|c|c.len()==2 && c.iter().all(|r|r.get("picture").is_none()))
+                    && json!(self.app.selected)==json!([row["uid"]]), "model is one selected group without template figure")?;
+                ctx.data_mut(|d|d.insert_temp(id.with("placed"),scene));
+                // Screenshots are rendered after input dispatch. Keep the
+                // selected group visible until the next frame.
+                capture("model-placed.png");
+            }
+            29 => key(raw,Key::Z,ctrl),
+            30 => {
+                check(self.stored_view_scene()?==recall("before")?,"undo model insertion")?;
+                key(raw,Key::Y,ctrl);
+            }
+            32 => {
+                check(self.stored_view_scene()?==recall("placed")?,"redo model insertion")?;
+                key(raw,Key::S,ctrl);
+            }
+            34 | 40 => self.app.run(ctx,Action::CloseProject),
+            36 | 42 => {
+                check(self.stored_view_scene()?==recall("source")? && !self.app.dirty,"source project intact")?;
+                if n==36 { self.child_values_cycle(ctx,raw,46,file)?; }
+                else { self.app.run(ctx,Action::CloseProject); }
+            }
+            38 => check(self.stored_view_scene()?==recall("placed")?,"model insertion after FM reopen")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(super) fn scale_figure_cycle(
         &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
     ) -> Result<bool, String> {
@@ -9378,6 +9643,16 @@ impl Replay {
         Ok(())
     }
 
+    // Finish setting up the target in one frame so the following camera
+    // actions cannot be superseded by a pending recipe update.
+    fn reference_surface(&mut self, ctx: &Context, mut steps: Vec<serde_json::Value>) -> Result<(), String> {
+        steps.push(json!({"op":"build_mesh","mesh":{
+            "points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0],[2.5,0,0],[2.5,1,0]],
+            "edges":[[1,4],[6,7]],"faces":[[[0,1,4,3]],[[1,2,5,4]]]
+        }}));
+        self.app.replay_recipe(ctx,json!({"version":1,"action":"apply","unit":"m","steps":steps}))
+    }
+
     pub(super) fn reference_image_cycle(
         &mut self,
         ctx: &Context,
@@ -9430,10 +9705,7 @@ impl Replay {
         let button = |i| [None, Some(true), Some(false)][usize::from(i)];
         match n {
             0 => self.child_values_cycle(ctx, raw, 0, file)?,
-            1 => self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
-                {"op":"build_mesh","mesh":{"points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0],[2.5,0,0],[2.5,1,0]],
-                 "edges":[[1,4],[6,7]],"faces":[[[0,1,4,3]],[[1,2,5,4]]]}}
-            ]}))?,
+            1 => self.reference_surface(ctx, Vec::new())?,
             2 | 32 => {
                 self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
                 self.app.run(ctx, Action::Parallel);

@@ -20243,6 +20243,11 @@ fn native_rail_preferences_filter_tools_and_cancel_without_writing() {
 
 impl InputTest {
     fn modal_button(&mut self, label: &str) {
+        self.click_modal_button(label);
+        assert!(self.app.dialog.is_none(), "button {label}");
+    }
+
+    fn click_modal_button(&mut self, label: &str) {
         let mut modal = |events| {
             self.time += 0.06;
             self.ctx.run(
@@ -20279,7 +20284,6 @@ impl InputTest {
         };
         modal(vec![Input::PointerMoved(pos), button(true)]);
         modal(vec![button(false)]);
-        assert!(self.app.dialog.is_none(), "button {label} at {pos:?}");
     }
 
     fn clipboard_key(&mut self, key: Key) {
@@ -21666,6 +21670,175 @@ fn native_clipboard_pastes_a_group_inside_another_group_without_flattening_or_li
             .flatten()
             .all(|p| p[2] == 0. || (3. - 1e-6..=4. + 1e-6).contains(&p[0]))
     );
+}
+
+#[test]
+fn native_model_insert_file_cancel_error_replacement_and_placement() {
+    let mut t = InputTest::new();
+    t.app.chinese = false;
+    let before = t.saved_scene();
+    let target = t.app.session.clone();
+    let src = InputTest::drawing(json!([
+        {"op":"rectangle","origin":[0.25,0.,0.],"size":[0.5,0.5]}
+    ]));
+    let bytes = src.app.native.as_ref().unwrap().save(src.app.session.as_deref().unwrap(),
+        src.app.modeling.revision().unwrap(),None).unwrap();
+    let choose = |t: &mut InputTest, data: &[u8]| {
+        t.app.run(&t.ctx,Action::InsertModel);
+        t.ctx.data_mut(|d|d.insert_temp(egui::Id::new("qa-model-file"),egui::DroppedFile {
+            name:"Panel.fm".into(),bytes:Some(data.into()),..Default::default()
+        }));
+        t.click_modal_button("Choose File…");
+    };
+    let poll = |t: &mut InputTest| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while t.app.dialog.is_some() {
+            assert!(std::time::Instant::now()<end,"pending file preview");
+            t.time += 0.016;
+            let _ = t.ctx.run(egui::RawInput { time:Some(t.time), ..Default::default() },
+                |ctx| t.app.dialogs(ctx));
+            std::thread::yield_now();
+        }
+    };
+    choose(&mut t,b"invalid FM");
+    poll(&mut t);
+    assert!(t.app.error.take().is_some());
+    assert!(!t.app.component_placement_active());
+    assert_eq!(t.saved_scene(),before);
+
+    choose(&mut t,&bytes);
+    t.app.dialog = None;
+    t.app.run(&t.ctx,Action::InsertModel);
+    t.modal_button("Cancel");
+    assert!(!t.app.component_placement_active());
+    assert_eq!(t.saved_scene(),before);
+
+    choose(&mut t,&bytes);
+    t.app.session = Some("another project".into());
+    poll(&mut t);
+    t.app.session = target.clone();
+    assert!(!t.app.component_placement_active());
+    assert_eq!(t.saved_scene(),before);
+
+    for cancel in [true,false] {
+        choose(&mut t,&bytes);
+        poll(&mut t);
+        assert!(t.app.model_insert_active(),"{:?}",t.app.error);
+        t.hover([1.,0.,0.]);
+        assert_eq!(t.saved_scene(),before);
+        if cancel {
+            t.key(Key::Escape);
+            assert!(!t.app.model_insert_active());
+        } else {
+            t.click(1.,0.);
+            t.step(vec![]);
+        }
+    }
+    assert_eq!(t.app.session,target);
+    let after = t.saved_scene();
+    let placed = &after["groups"][1];
+    assert_eq!(placed["name"],"Panel");
+    assert_eq!(placed["xform"][12],1.);
+    assert_eq!(placed["children"].as_array().unwrap().len(),1);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),before);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(),after);
+}
+
+#[test]
+fn native_model_insert_legacy_reopens_as_a_movable_group() {
+    let mut t = InputTest::new();
+    let file = crate::api::PickedFile {
+        name: "pestanas-prueba.igz".into(),
+        bytes: include_bytes!("../../../examples/pestanas-prueba.igz").to_vec(),
+        path: None,
+    };
+    let preview = t.app.native.as_ref().unwrap().file_insert_preview(
+        t.app.session.as_deref().unwrap(), t.app.modeling.revision().unwrap(), file, false,
+    ).unwrap();
+    assert_eq!(preview.mesh.len(), 39);
+    assert!(preview.live.is_none() && preview.figures.is_empty());
+    t.app.start_model_insert(&t.ctx, preview);
+    t.click(1., 0.);
+    t.step(vec![]);
+    let placed = t.saved_scene();
+    assert_eq!(placed["groups"][1]["xform"][12], 1.);
+    t.reopen();
+    t.view(crate::viewport::CubeFace::Top);
+    t.click(5., 3.);
+    assert_eq!(t.app.selected.len(), 1);
+    t.key(Key::M);
+    t.click(5., 3.);
+    t.hover([6., 3., 0.]);
+    t.enter("1000mm");
+    t.step(vec![]);
+    let mut moved = placed.clone();
+    moved["groups"][1]["xform"][12] = json!(2.);
+    let actual = t.saved_scene();
+    assert_eq!(actual["groups"][1]["xform"], moved["groups"][1]["xform"], "{:?}", t.app.error);
+    assert_eq!(actual, moved);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), placed);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), moved);
+}
+
+#[test]
+fn native_model_insert_preserves_clipboard_and_uses_source_origin() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"rectangle","origin":[0.25,0.,0.],"size":[0.5,0.5]},
+        {"op":"rectangle","origin":[1.25,0.,0.],"size":[0.5,0.5]}
+    ]));
+    assert!(t.app.enabled(Action::InsertModel,&t.ctx));
+    t.click(0.5,0.25);
+    t.clipboard_key(Key::C);
+    let source = t.app.session.clone().unwrap();
+    let name = t.app.document_name.clone();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    let source_bytes = t.app.native.as_ref().unwrap().save(&source,&revision,None).unwrap();
+    t.app.create_project(&t.ctx, DocumentAction::New);
+    t.step(vec![]);
+    t.view(crate::viewport::CubeFace::Top);
+    let before = t.saved_scene();
+    for cancel in [true,false] {
+        assert!(t.app.enabled(Action::InsertModel,&t.ctx));
+        t.app.run(&t.ctx,Action::InsertModel);
+        t.modal_button(&name);
+        assert!(t.app.component_placement_active(),"{:?}",t.app.error);
+        t.hover([0.5,0.,0.]);
+        assert_eq!(t.saved_scene(),before);
+        if cancel {
+            t.key(Key::Escape);
+            assert!(!t.app.component_placement_active());
+            assert_eq!(t.saved_scene(),before);
+        } else {
+            t.click(0.5,0.);
+            t.step(vec![]);
+        }
+    }
+    let placed = t.saved_scene();
+    assert_eq!(placed["groups"].as_array().unwrap().len(),1,"{:?}",t.app.error);
+    let group = &placed["groups"][0];
+    assert_eq!(group["children"].as_array().unwrap().len(),2);
+    assert_eq!(group["name"],api::document_stem(&name));
+    assert!((group["xform"][12].as_f64().unwrap()-0.5).abs()<1e-5);
+    assert_eq!(json!(t.app.selected),json!([group["uid"]]));
+    assert_eq!(t.app.current_clip().unwrap().session,source);
+    t.enter("2x");
+    assert_eq!(t.saved_scene()["groups"].as_array().unwrap().len(),2);
+    t.replace_array("1x");
+    assert_eq!(t.saved_scene()["groups"].as_array().unwrap().len(),1);
+    let after = t.saved_scene();
+    t.reopen();
+    assert_eq!(t.saved_scene(),after);
+    assert_eq!(t.app.native.as_ref().unwrap().save(&source,&revision,None).unwrap(),source_bytes);
 }
 
 #[test]

@@ -489,12 +489,31 @@ The native reader preserves verified solid colors, front and back assignments, l
 
 To rename a material, select it in Material Library, enter an unused name and choose Rename Material. The command leaves paint assignments on the current selection unchanged. Submit color, tile size or image edits separately. A native recipe can use `{"op":"rename_material","name":"Brick","new_name":"Slate"}` as its only step with resource write permission. Renaming keeps palette order, both texture mappings and group inheritance. Images with identical filenames from different folders can be embedded in separate materials and retain their own pixels on reopen.
 
+#### Insert a model
+
+In the native development build, leave group editing and choose **File → Insert Model…** in the destination project. Select an open project to include its unsaved changes. Or click **Choose File…** to load a saved FM or compatible IGZ file without opening another project. The file preview uses the snapshot read from disk.
+
+Click in the viewport to place the source origin. Esc cancels. Ctrl+Z undoes the group and its new resources together. The source and existing clipboard stay intact.
+
+- A single independent group keeps its layer, transform and hierarchy. The file stem replaces the default names `组`, `Group` and `Group` followed by a space and digits. The file has no marker to distinguish manually entered names with these exact patterns. Other names stay intact.
+- Multiple groups or loose geometry go into an independent group named after the source file on the active destination layer. Children keep their original layers. Shared leaf components retain local links within the destination. There is no live link between projects. For a placement away from the origin, type `2x` to continue the array.
+- Insertion skips the figure placed automatically in a new model while it remains a top-level object. Manually inserted figures, copies and figures inside other groups travel with the model. Ordinary Ctrl+C uses the explicit selection. Earlier files without a marker keep every figure.
+- Geometry brings its missing writable layers, paints and textures. Layers with the same name must have matching settings. Ordinary cross-project paste still requires matching paints and textures.
+- Insertion reuses a material if its name, color, texture pixels and physical size match. Otherwise the incoming material receives a suffix such as ` (2)` or ` (3)`, skipping names in use by the source model. Inserting the same model again can reuse a matching numbered entry. Existing paint in the destination stays unchanged.
+- Insert 1 to 255 top-level objects and up to 256 new layers and paints combined. Scenes, cameras, guides and section settings stay in the source. Dimensions, labels, loose reference images, survey records, plugin data and protected geometry can prevent insertion. Custom PAT and LIN references and some special containers remain unsupported. The file limit is 64 MiB.
+
+**Legacy IGZ**  Keep the original. Only Insert Model can bring geometry from certain Qt 0.x files into a destination FM. Open and recovery still use native validation.
+
+- Format 1 JSON and format 2 ZIP support plain edges and faces with complete boundaries, simple groups and upright rectangular groups with embedded pictures (`billboard: true`). The preview shows the picture before placement. Only an initial figure explicitly marked `ext.scale_figure: true` is omitted. Unmarked copies remain even with identical names, images and positions.
+- JSON is limited to 4 MiB and expanded ZIP contents to 64 MiB. Up to 64 PNG, JPEG or WebP attachments are allowed, each at most 16 MiB and 2048 pixels per axis. Native pictures have a combined RGBA budget of 32 MiB.
+- Insertion stops for missing edges, inadequate precision, external attachments, unsupported paint or layer data, dimensions, IFC, `billboard: "mesh"` and format 3 binary geometry. Use the original application to save a separate geometry copy if needed.
+
 #### Insert a scale figure
 
 - In the native development build, choose **File → Insert Scale Figure…**. Select a portrait, move the mouse to preview the figure and click its base point to place it at the listed height. Esc cancels and Ctrl+Z undoes placement. A front or oblique view works well. Select the figure and press M to move it.
 - **Preferences → Scale figure** applies to new documents. The default is blank. Choosing a portrait enables **Start with a scale figure**. Save the preference to place it 0.65 m left and 0.60 m in front of the origin in future documents. The new model starts clean. Undo applies to your own edits. Clear the checkbox and save to return to blank documents.
 - Choose **Choose image…** on the same page for a personal PNG, JPEG or WebP. Set a name and a height from 300 to 3,000 mm. Saving keeps one local copy per file in the `figures` folder under application preferences. An unavailable copy falls back to the Engineer. Models store their own pixels, so they travel without the preferences folder. Changing the default leaves current and reopened documents alone.
-- The five bundled portraits use the [existing catalogue and heights](../../../resources/components/people.json). See the [asset sources](../../../resources/components/SOURCES.md). Figures require FM 39 like other camera-facing pictures.
+- The five bundled portraits use the [existing catalogue and heights](../../../resources/components/people.json). See the [asset sources](../../../resources/components/SOURCES.md). Manually placed figures use FM 39. A model with an initial figure marker uses FM 40, which older builds cannot read.
 
 #### Place a camera-facing picture
 
@@ -502,7 +521,7 @@ In the native development build, choose **File → Import Face-Me Image…** and
 
 - Pictures stay upright and turn around their feet during orbit. In perspective each faces the eye. In parallel projection they all face the same direction. A top view shows them edge-on. Switch to Front or Right to select them.
 - Search for **image** in the model tree to find these groups. Use M to move. One Ctrl+Z undoes placement. Ordinary reference pictures remain on their original planes. Camera-facing groups cannot be exploded or tipped over. Picking uses the full rectangle including transparent pixels.
-- The file requires **FM 39**. Keep originals for older builds. The image size limits below still apply. Legacy Qt picture groups, silhouette meshes and IFC classifications remain unsupported for import.
+- Files without an initial figure marker use **FM 39**. Keep originals for older builds. The image size limits below still apply. Legacy Qt picture groups, silhouette meshes and IFC classifications remain unsupported for import.
 
 #### Place and sample a reference image
 

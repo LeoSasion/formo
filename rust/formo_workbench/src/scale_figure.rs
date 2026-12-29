@@ -45,6 +45,11 @@ fn picture(key: &str) -> Option<&'static [u8]> {
     }
 }
 
+pub(crate) fn decode_insert(bytes: &[u8], metres: [f64; 2]) -> Option<formo_api::TextureImage> {
+    let tile = materials::load_image_tile(bytes, true).ok()?;
+    Some(texture(&tile, metres))
+}
+
 pub(super) fn texture(tile: &Tile, metres: [f64; 2]) -> formo_api::TextureImage {
     use base64::Engine;
     formo_api::TextureImage {

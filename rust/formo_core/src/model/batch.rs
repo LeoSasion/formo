@@ -931,7 +931,36 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(id)
     }
 
-    fn placement_record(
+    pub(super) fn model_resources(&mut self, additions: &super::ModelResources) -> Result<()> {
+        let mut tiles = Vec::new();
+        for layer in &additions.layers {
+            self.control.check()?;
+            match self.layer(&layer.name)? {
+                Some(current) if current == *layer => continue,
+                Some(_) => return fail("layer", "Keep the imported layer settings unchanged."),
+                None => self.patch.layers.push(layer.clone()),
+            }
+        }
+        for (material, image) in &additions.paints {
+            self.control.check()?;
+            // Continuations reuse the first insertion. After withdrawal,
+            // array replacement supplies exactly the original resources.
+            if self.material(&material.name)?.is_some() {
+                continue;
+            }
+            self.patch.materials.push(material.clone());
+            if let Some(tile) = image {
+                tiles.push((material.name.as_str(), tile));
+            }
+        }
+        if !tiles.is_empty() {
+            let library = self.host.textures().ok_or_else(|| Failure::new("texture", "Missing library."))?;
+            self.patch.texture_changes.extend(library.import_tiles(tiles.into_iter())?);
+        }
+        Ok(())
+    }
+
+    pub(super) fn placement_record(
         &self,
         id: String,
         label: Option<String>,

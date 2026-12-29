@@ -5,6 +5,7 @@ pub(super) mod array;
 pub use array::CopiedSelection;
 mod assembly;
 mod clipboard;
+mod legacy_insert;
 pub(super) mod curve_ids;
 mod family;
 pub use clipboard::GeometryClip;
@@ -55,6 +56,8 @@ struct HistoryEntry {
 }
 
 pub struct Document {
+    // Only the occurrence placed by the new-model template. Clones get fresh IDs.
+    initial_figure: Option<String>,
     ctx: Context,
     journal: super::Journal,
     projections: super::analysis::Reuse<std::sync::Weak<super::geometry::WireMesh>>,
@@ -94,6 +97,7 @@ impl Default for Document {
     fn default() -> Self {
         let id = Uuid::new_v4().simple().to_string();
         Self {
+            initial_figure: None,
             workbench: None,
             curves: Default::default(),
             view: display::FileView::default(),
@@ -166,8 +170,15 @@ impl Document {
         let mut batch = super::batch::Batch::new(&doc, formo_api::Unit::M, false, &control);
         batch.step(formo_api::Step::PlaceFaceMeImage { name, image, origin }, None)?;
         let (patch, _) = batch.finish();
+        doc.initial_figure = Some(patch.created.first().ok_or_else(super::hierarchy::missing)?.object.id.clone());
         doc.stage(patch, true)?;
         Ok(doc)
+    }
+
+    /// Only a standalone root may be left out of an inserted model. A
+    /// nested figure travels with its group. History can restore the root.
+    pub fn initial_figure(&self) -> Option<&str> {
+        self.initial_figure.as_deref().filter(|id| self.index.contains_key(*id))
     }
 
     pub const DEFAULT_UNDO_LIMIT: u16 = 200;
@@ -696,6 +707,7 @@ impl Document {
     pub fn from_fm(bytes: &[u8]) -> Result<Self> {
         let scene = super::fm_input::read(bytes)?;
         let mut doc = Self {
+            initial_figure: scene.initial_figure,
             workbench: scene.workbench,
             curves: scene.curves,
             view: scene.view,
@@ -886,6 +898,7 @@ impl Document {
             &dimensions,
             &self.plugin_data,
             super::fm::Presentation {
+                initial_figure: self.initial_figure.as_deref(),
                 kept: &self.kept,
                 guides: &self.guides,
                 sections: &self.sections,

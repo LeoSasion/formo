@@ -13,6 +13,19 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+pub(crate) struct InsertFigure {
+    pub(crate) base: [f64; 3],
+    pub(crate) size: [f32; 2],
+    pub(crate) tile: Arc<formo_core::model::textures::Tile>,
+}
+
+pub(crate) struct ModelPreview {
+    pub(crate) figures: Vec<InsertFigure>,
+    pub(crate) live: Option<(String, String)>,
+    pub(crate) clip: Arc<formo_core::model::GeometryClip>,
+    pub(crate) mesh: Vec<[[f32; 3]; 2]>,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Projects {
     documents: Arc<Mutex<HashMap<String, Project>>>,
@@ -116,6 +129,7 @@ pub(crate) enum Job {
         chinese: bool,
     },
     PasteGeometry {
+        inserted_source: Option<(String, String)>,
         session: String,
         base: String,
         path: Vec<String>,
@@ -358,6 +372,9 @@ fn failure(error: Failure) -> String {
     match error.code.as_str() {
         "dimension_style" => return "请检查尺寸样式的单位、精度、端点、字号和基线行距。".into(),
         "document_units" => return "请按 Ctrl+U 选择支持的文档单位和精度。".into(),
+        "legacy_insert" => return "无法完整保留旧模型中的几何、图片附件或引用，未插入任何内容。".into(),
+        "model_size" => return "除初始人物外，源模型需要有 1 至 255 个顶层对象。".into(),
+        "protected_model" => return "请保留原项目中的尺寸、文字、参考底图及关联数据，当前无法整组插入。".into(),
         "material_conflict" => return "两个项目中的材质、贴图和实际尺寸需要一致，请核对后再粘贴。".into(),
         "rotation_connected" => return "无法安全转动相邻面。请先分割受影响的面，沿共边转动，或三击选整个连通片。".into(),
         "move_contact" => return "移动或旋转范围内有其他几何，请调整选区、基点或距离。".into(),
@@ -696,6 +713,99 @@ impl Projects {
         formo_core::model::GroupRemovalReview::ElementsOnly
     }
 
+    pub(crate) fn model_insert_preview(
+        &self,
+        session: &str,
+        base: &str,
+        source: &str,
+        name: String,
+        chinese: bool,
+    ) -> Result<ModelPreview, String> {
+        let projects = self.lock()?;
+        let target = projects.get(session).ok_or("Closed project")?;
+        let original = projects.get(source).ok_or("Closed source project")?;
+        if !original.scope.ids.is_empty() || original.scope.family.is_some() {
+            return Err(if chinese { "请先退出源项目的组编辑。" } else {
+                "Leave group editing in the source project first."
+            }.into());
+        }
+        Self::prepare_insert(target, base, &original.document, Some(source), name, chinese)
+    }
+
+    /// Decode a read-only snapshot without registering a project, recovery
+    /// owner, recent file or live source link. Do not hold the project lock
+    /// while validating the file or preparing the drawing.
+    pub(crate) fn file_insert_preview(
+        &self, session: &str, base: &str, file: crate::api::PickedFile, chinese: bool,
+    ) -> Result<ModelPreview, String> {
+        let name = crate::api::document_stem(&file.name).to_owned();
+        let explain = |e: Failure| if chinese { failure(e) } else { e.message };
+        let mut doc = Document::from_insert_file(&file.bytes, crate::app::scale_figure::decode_insert)
+            .map_err(explain)?;
+        drop(file);
+        doc.bind_drawing(DISPLAY_LIMITS).map_err(explain)?;
+        let projects = self.lock()?;
+        let target = projects.get(session).ok_or("Closed project")?;
+        Self::prepare_insert(target, base, &doc, None, name, chinese)
+    }
+
+    fn prepare_insert(
+        target: &Project, base: &str, doc: &Document, live: Option<&str>,
+        name: String, chinese: bool,
+    ) -> Result<ModelPreview, String> {
+        if !target.scope.ids.is_empty() || target.scope.family.is_some() {
+            return Err(if chinese { "请先退出目标项目的组编辑。" } else {
+                "Leave group editing in the destination project first."
+            }.into());
+        }
+        let revision = doc.status().revision;
+        let clip = target.document.prepare_model_insert(base, doc, &revision, name)
+            .map_err(|e| if chinese { failure(e) } else { e.message })?;
+        let drawing = doc.window_drawing().map_err(failure)?;
+        let mut edges = Vec::new();
+        let skipped = doc.initial_figure();
+        let mut figures = Vec::new();
+        let tiles: HashMap<_,_> = drawing.textures.iter().collect();
+        for item in &drawing.items {
+            if Some(item.root) == skipped { continue; }
+            let Some(index) = item.definition else { continue };
+            let definition = &drawing.definitions[index];
+            if !item.visible || !item.editable || definition.has_hidden_elements() {
+                return Err(if chinese { "请先检查源模型中的隐藏或锁定几何。" } else {
+                    "Check hidden or locked geometry in the source model."
+                }.into());
+            }
+            for picture in definition.pictures.unwrap_or_default() {
+                let placed = picture.placed(&item.world).map_err(failure)?;
+                if picture.face_me {
+                    let tile = tiles.get(&picture.material).ok_or("Missing image")?;
+                    figures.push(InsertFigure {
+                        base: std::array::from_fn(|i| placed.origin[i] + placed.u[i] * 0.5),
+                        size: placed.size().map(|v| v as f32),
+                        tile: Arc::clone(tile),
+                    });
+                } else {
+                    let corners = placed.corners();
+                    edges.extend((0..4).map(|i| [corners[i], corners[(i+1)%4]]));
+                }
+            }
+            for (i, pair) in definition.edges().iter().enumerate() {
+                if !definition.hidden(i) {
+                    edges.push(pair.map(|v| item.world.transform_point(definition.points()[v]).map(|x|x as f32)));
+                }
+            }
+        }
+        if edges.is_empty() && figures.is_empty() {
+            return Err(if chinese { "没有可预览的模型内容。" } else { "No model geometry to preview." }.into());
+        }
+        Ok(ModelPreview {
+            figures,
+            live: live.map(|id| (id.to_owned(), revision)),
+            clip: Arc::new(clip),
+            mesh: edges,
+        })
+    }
+
     pub(crate) fn capture_geometry(
         &self,
         session: &str,
@@ -962,6 +1072,7 @@ impl Projects {
                 return project.snapshot(ids);
             }
             Job::PasteGeometry {
+                inserted_source,
                 session,
                 base,
                 path,
@@ -970,6 +1081,14 @@ impl Projects {
                 replacement,
             } => {
                 let mut projects = self.lock()?;
+                if let Some((source, revision)) = inserted_source {
+                    let original = projects.get(&source).ok_or("源项目已关闭。")?;
+                    if source == session || !path.is_empty() || !original.scope.ids.is_empty()
+                        || original.scope.family.is_some() || original.document.status().revision != revision
+                    {
+                        return Err("源项目已更改，请重新选择要插入的模型。".into());
+                    }
+                }
                 let project = projects.get_mut(&session).ok_or("文档已关闭")?;
                 if project.scope.ids != path {
                     return Err("编辑范围已更改，请重新粘贴。".into());

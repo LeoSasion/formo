@@ -969,6 +969,14 @@ impl ClipPlacements<'_> {
     }
 }
 
+/// Only bound, native project insertions can introduce absent resources.
+/// Shared tiles stay immutable. Ordinary copy/paste still requires a match.
+struct ModelResources {
+    base: String,
+    layers: Vec<Layer>,
+    paints: Vec<(Material, Option<Arc<textures::Tile>>)>,
+}
+
 enum GestureMode<'a> {
     Normal,
     GroupCopies,
@@ -988,6 +996,7 @@ enum GestureMode<'a> {
     ChildProperty(&'a [String], Option<&'a str>),
     Family,
     Paste {
+        resources: Option<&'a ModelResources>,
         rows: &'a [Creation],
         definitions: &'a [Option<usize>],
         family: Option<usize>,
@@ -1053,7 +1062,13 @@ fn dispatch_with<H: Host>(
             );
         }
     }
-    let writes_resources = write && steps.iter().any(Step::writes_resources);
+    let importing = matches!(mode, GestureMode::Paste { resources: Some(_), .. });
+    if importing && (source.entry != EventEntry::Workbench || source.plugin_command.is_some()
+        || !access.write || !steps.is_empty() || action != Apply)
+    {
+        return fail("permission", "Import model resources in a native workbench placement.");
+    }
+    let writes_resources = write && (importing || steps.iter().any(Step::writes_resources));
     if !access.read
         || (requires_write_grant && !access.write)
         || (history && !access.history)
@@ -1635,6 +1650,7 @@ fn dispatch_with<H: Host>(
         let mut record_writes = std::collections::BTreeMap::new();
         let mut topology = false;
         if let GestureMode::Paste {
+            resources,
             rows,
             definitions,
             family,
@@ -1642,6 +1658,9 @@ fn dispatch_with<H: Host>(
             placements,
         } = mode
         {
+            if let Some(additions) = resources {
+                batch.model_resources(additions)?;
+            }
             if let Some(count) = family {
                 let ClipPlacements::Translate(deltas) = placements else {
                     return fail("scope", "Paste translated geometry in a component.");

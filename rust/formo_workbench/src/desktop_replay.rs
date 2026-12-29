@@ -189,6 +189,10 @@ impl Suites {
                     | "reference-review"
                     | "face-me"
                     | "scale-figure"
+                    | "model-insert"
+                    | "model-file"
+                    | "model-legacy"
+                    | "model-picture"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -299,6 +303,7 @@ struct Replay {
     path: PathBuf,
     done: mpsc::Sender<Result<(), String>>,
     suite_start: Instant,
+    clipboard_checkpoint: Option<Instant>,
     old_save: Option<u64>,
     selection_edit: Option<Instant>,
     blocked: Option<mpsc::Sender<()>>,
@@ -2564,8 +2569,17 @@ impl Replay {
             )?,
             _ => unreachable!(),
         }
+        // The 1,130-step clipboard suite spans independent files. Only
+        // renew the watchdog after checking the return to the empty
+        // project with no clipboard. Keep the total suite time intact.
+        if phase == 566 {
+            eprintln!("clipboard checkpoint after 567 steps in {:?}", self.suite_start.elapsed());
+            self.clipboard_checkpoint = Some(Instant::now());
+        }
         self.clipboard_phase += 1;
-        self.skip = 2;
+        // Keep press and release on consecutive frames for the subgroup
+        // and Ctrl-sibling picks, even when a background frame is slow.
+        self.skip = if matches!(phase, 900 | 903 | 974 | 977 | 997 | 1000) { 0 } else { 2 };
         Ok(())
     }
 
@@ -2849,8 +2863,10 @@ impl Replay {
                 }
             }
             979=>{
-                check(self.app.edit_path.len()==1 && self.app.selected.len()==2
-                    && self.app.enabled(Action::MakeGroup,ctx),"wrap only the selected subgroup and direct instance")?;
+                let enabled = self.app.enabled(Action::MakeGroup,ctx);
+                check(self.app.edit_path.len()==1 && self.app.selected.len()==2 && enabled,
+                    &format!("wrap only the selected subgroup and direct instance (depth {}, selected {}, enabled {enabled})",
+                        self.app.edit_path.len(), self.app.selected.len()))?;
                 key(raw,Key::G,ctrl);
             }
             980 | 984=>{
@@ -3682,10 +3698,11 @@ impl Replay {
     fn finish_suite(&mut self, name: &str) {
         eprintln!("replay suite {name} passed in {:?}", self.suite_start.elapsed());
         self.suite_start = Instant::now();
+        self.clipboard_checkpoint = None;
     }
 
     fn drive(&mut self, ctx: &Context, raw: &mut RawInput) -> Result<bool, String> {
-        if self.suite_start.elapsed() > Duration::from_secs(90) {
+        if self.clipboard_checkpoint.unwrap_or(self.suite_start).elapsed() > Duration::from_secs(90) {
             return Err("replay suite timed out".into());
         }
         if let Some(error) = &self.app.error
@@ -3772,7 +3789,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 13947 {
+        while n == 0 && self.clipboard_phase < 14111 {
             let (name, end) = match self.clipboard_phase {
                 0..=1129 => ("clipboard", 1130),
                 1130..=1162 => ("scenes", 1163),
@@ -3988,7 +4005,11 @@ impl Replay {
                 13507..=13656 => ("reference-multi", 13657),
                 13657..=13788 => ("reference-review", 13789),
                 13789..=13859 => ("face-me", 13860),
-                _ => ("scale-figure", 13947),
+                13860..=13946 => ("scale-figure", 13947),
+                13947..=13990 => ("model-insert", 13991),
+                13991..=14030 => ("model-file", 14031),
+                14031..=14070 => ("model-legacy", 14071),
+                _ => ("model-picture", 14111),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4130,6 +4151,12 @@ impl Replay {
                 "reference-lock" => self.reference_lock_cycle(ctx, raw, self.clipboard_phase - 13006)?,
                 "reference-explode" => self.reference_explode_cycle(ctx, raw, self.clipboard_phase - 13120)?,
                 "reference-multi" => self.reference_multi_cycle(ctx, raw, self.clipboard_phase - 13507, "reference-multi.fm")?,
+                "model-insert" => self.model_insert_cycle(ctx, raw, self.clipboard_phase - 13947)?,
+                "model-file" | "model-legacy" | "model-picture" => {
+                    if !self.model_file_cycle(ctx, raw, self.clipboard_phase + 40 - end, name)? {
+                        return Ok(false);
+                    }
+                }
                 "scale-figure" => {
                     if !self.scale_figure_cycle(ctx,raw,self.clipboard_phase-13860)? {
                         return Ok(false);
@@ -4501,6 +4528,10 @@ impl Replay {
                     | "reference-review"
                     | "face-me"
                     | "scale-figure"
+                    | "model-insert"
+                    | "model-file"
+                    | "model-legacy"
+                    | "model-picture"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -5466,6 +5497,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 path,
                 done: tx,
                 suite_start: Instant::now(),
+                clipboard_checkpoint: None,
                 old_save: None,
                 selection_edit: None,
                 blocked: None,

@@ -6,9 +6,10 @@ use crate::model::{
     batch::Batch, hierarchy, textures::Tile, Access, ClipPlacements, GestureMode, RequestControl,
 };
 use formo_api::{Action, Element, EventEntry, EventOrigin, EventSource, Reply, Request, Unit};
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
 
 pub struct GeometryClip {
+    resources: Option<Box<crate::model::ModelResources>>,
     id: uuid::Uuid,
     document: String,
     state: u64,
@@ -40,6 +41,7 @@ pub(super) struct Paste<'a> {
 impl Paste<'_> {
     pub(super) fn mode(&self) -> GestureMode<'_> {
         GestureMode::Paste {
+            resources: self.clip.resources.as_deref(),
             rows: &self.clip.rows,
             definitions: &self.clip.definitions,
             family: self.family,
@@ -124,6 +126,212 @@ impl GeometryClip {
 }
 
 impl Document {
+    /// Prepare the visible model as one independent group at the source
+    /// origin. The source may be open or a decoded file snapshot. Paste
+    /// allocates all destination IDs and rechecks the destination layers.
+    pub fn prepare_model_insert(
+        &self,
+        base: &str,
+        source: &Document,
+        source_base: &str,
+        name: String,
+    ) -> Result<GeometryClip> {
+        if self.ctx.revision() != base || source.ctx.revision() != source_base
+            || self.ctx.document_id == source.ctx.document_id
+        {
+            return fail("conflict", "Choose another open model at its current revision.");
+        }
+        if !source.dimensions.is_empty() || !source.labels.is_empty()
+            || !source.reference_images.is_empty() || !source.plugin_data.is_empty()
+            || !source.site.routes.is_empty() || !source.site.markers.is_empty()
+            || !source.site.surveys.is_empty() || source.site.datum.is_some()
+        {
+            return fail("protected_model", "Keep dimensions, labels, reference images and linked data in their original project.");
+        }
+        let skip = source.initial_figure();
+        let count = source.objects.len() - usize::from(skip.is_some());
+        if !(1..=formo_api::MAX_GROUP_MEMBERS).contains(&count) {
+            return fail("model_size", "Insert 1 to 255 objects apart from the initial figure.");
+        }
+        let control = RequestControl::default();
+        let mut reader = Batch::new(source, Unit::M, true, &control);
+        let mut children = Vec::with_capacity(count);
+        for root in &source.objects {
+            if Some(root.object.id.as_str()) != skip {
+                children.push(reader.capture_row(&[], root.object.id.clone(), &[], None)?);
+            }
+        }
+        // An existing independent group already provides the isolation
+        // boundary. Stamp its pose relative to the file origin just once.
+        let single = children.len() == 1 && children[0].container.is_some();
+        let roots = if single {
+            // Native Make Group uses a localized placeholder. Old projects
+            // used a numbered one. Only replace these exact patterns.
+            let label = &mut children[0].object.name;
+            if matches!(label.as_str(), "Group" | "组")
+                || label.strip_prefix("Group ").is_some_and(|n| {
+                    !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+                })
+            {
+                *label = crate::model::batch::name(name)?;
+            }
+            children
+        } else {
+            let target = Batch::new(self, Unit::M, true, &control);
+            let mut object = target.placement_record(
+                uuid::Uuid::new_v4().simple().to_string(), Some(name), [0.; 3], "", None,
+            )?;
+            object.child_count = children.len();
+            vec![Creation {
+                object,
+                mesh: None,
+                container: Some(Box::new(hierarchy::Container {
+                    source: None,
+                    text: None,
+                    terrain: None,
+                    children,
+                })),
+            }]
+        };
+        let clip = source.freeze_geometry(roots)?;
+        if !clip.permits_transfer(&[]) {
+            return fail("limit", "Reduce the nesting depth before inserting the model.");
+        }
+        // Detach families while their original palette and definitions can
+        // still be verified. Only then bind the frozen tree to its destination.
+        let mut local = if clip.component_selection() {
+            if !source.retains_clip_owners(&clip) {
+                return fail("conflict", "Check the source component definitions.");
+            }
+            source.map_definitions(source, &clip, &Default::default())?
+        } else {
+            clip
+        };
+        local.fresh_import = true;
+        local.document = self.ctx.document_id.clone();
+        local.state = self.history_state;
+        self.bind_model_resources(source, &mut local, base, single)?;
+        Ok(local)
+    }
+
+    fn bind_model_resources(
+        &self, source: &Document, clip: &mut GeometryClip, base: &str, source_root: bool,
+    ) -> Result<()> {
+        let mut layers = HashSet::new();
+        // Only synthetic wrappers belong to the destination active layer.
+        let rows = if source_root { &clip.rows[..] } else { clip.rows[0].children() };
+        for row in hierarchy::walk(rows) {
+            layers.extend(row.object.layer.iter());
+            if let Some(mesh) = &row.mesh {
+                if let Some(images) = mesh.pictures() {
+                    layers.extend(images.iter().map(|image| &image.layer));
+                }
+                if let Some(attrs) = mesh.attributes() {
+                    layers.extend(attrs.edges.iter().filter_map(|e| e.layer.as_ref()));
+                    layers.extend(attrs.faces.iter().filter_map(|f| f.layer.as_ref()));
+                }
+            }
+        }
+        let mut additions = crate::model::ModelResources {
+            base: base.to_owned(), layers: Vec::new(), paints: Vec::new(),
+        };
+        let existing: std::collections::HashMap<_,_> =
+            self.layers.iter().map(|l| (&l.name,l)).collect();
+        for layer in source.layers.iter().filter(|l| layers.contains(&l.name)) {
+            if !layer.writable() || layer.pat.is_some() || layer.lin.is_some() {
+                return fail("layer", "Check locked layers and external pattern definitions.");
+            }
+            if let Some(other) = existing.get(&layer.name) {
+                if *other != layer {
+                    return fail("layer", "Match the layer settings in both projects.");
+                }
+            } else {
+                additions.layers.push(layer.clone());
+            }
+        }
+        let tiles: std::collections::HashMap<_,_> = self.textures.iter().collect();
+        clip.paints.sort_by_key(|(name,_,_)| source.materials.get_index_of(name));
+        // Reserve even later source keys. An incoming "Brick (2)" must
+        // keep its own identity when "Brick" conflicts in this project.
+        let mut reserved: HashSet<_> = clip.paints.iter().map(|p| p.0.clone()).collect();
+        let mut names = HashMap::new();
+        let mut probes = 1_000_000usize;
+        for (key, rgb, image) in &mut clip.paints {
+            let conflicts = |label: &String| {
+                self.materials.get(label).is_some_and(|color| {
+                    color != rgb || match (tiles.get(label), image.as_ref()) {
+                        (None, None) => false,
+                        (Some(a), Some(b)) => a.metres != b.metres || a.pixels != b.pixels || a.rgba != b.rgba,
+                        _ => true,
+                    }
+                })
+            };
+            if conflicts(key) {
+                for n in 2.. {
+                    if probes == 0 {
+                        return fail("limit", "Reduce the number of colliding material names.");
+                    }
+                    probes -= 1;
+                    let suffix = format!(" ({n})");
+                    let candidate = key.chars().take(120 - suffix.len()).collect::<String>() + &suffix;
+                    if !reserved.contains(&candidate) && !conflicts(&candidate) {
+                        reserved.insert(candidate.clone());
+                        names.insert(std::mem::replace(key, candidate.clone()), candidate);
+                        break;
+                    }
+                }
+            }
+            if self.materials.contains_key(key.as_str()) {
+                *image = tiles.get(&*key).copied().cloned();
+            } else {
+                let channels = crate::paint::rgb8(*rgb);
+                if crate::paint::normalized(channels) != *rgb {
+                    return fail("material_conflict", "Keep the original colour precision.");
+                }
+                additions.paints.push((formo_api::Material {
+                    name: key.clone(), rgb: Some(channels),
+                },image.clone()));
+            }
+        }
+        let count = additions.layers.len() + additions.paints.len();
+        if count > formo_api::MAX_STEPS {
+            return fail("limit","Insert at most 256 new layers and materials at a time.");
+        }
+        if !names.is_empty() {
+            // Preserve one immutable mesh per detached definition, including
+            // when all the numbered materials already exist on a repeat insert.
+            let mut slots = clip.definitions.iter();
+            let mut mapped = HashMap::<usize, crate::model::Mesh>::new();
+            hierarchy::visit_mut(&mut clip.rows, true, &mut |row, _| {
+                let family = slots.next().copied().flatten();
+                if let Some(key) = &mut row.object.material {
+                    if let Some(name) = names.get(key) {
+                        *key = name.clone();
+                    }
+                }
+                if let Some(mesh) = &mut row.mesh {
+                    if let Some(shared) = family.and_then(|id| mapped.get(&id)) {
+                        *mesh = shared.clone();
+                    } else {
+                        *mesh = super::ResourceKind::Material.remap_mesh(mesh, |key| {
+                            names.get(key).map(String::as_str)
+                        })?;
+                        if let Some(id) = family {
+                            mapped.insert(id, mesh.clone());
+                        }
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        if count > 0 {
+            let control = RequestControl::default();
+            Batch::new(self, Unit::M, true, &control).model_resources(&additions)?;
+            clip.resources = Some(Box::new(additions));
+        }
+        Ok(())
+    }
+
     /// Resolve all indices in one observed revision. Independent geometry
     /// survives source changes. Shared occurrences recheck the definition.
     pub fn capture_geometry(
@@ -498,6 +706,7 @@ impl Document {
             paints.push((name.clone(), *rgb, images.get(name).map(|t| Arc::clone(t))));
         }
         Ok(GeometryClip {
+            resources: None,
             id: uuid::Uuid::new_v4(),
             document: self.ctx.document_id.clone(),
             state: self.history_state,
@@ -715,7 +924,19 @@ impl Document {
                 "Copy again from the current document and component definition.",
             ));
         }
+        let initial = clip.resources.as_ref().filter(|r| r.base == self.ctx.revision());
+        if clip.resources.as_ref().is_some_and(|r| {
+            !path.is_empty() || family.is_some() || (initial.is_none() &&
+                r.layers.iter().any(|l| !self.layers.contains(l)))
+        }) {
+            return self.ctx.reply().failed(formo_api::Failure::new(
+                "conflict", "Insert at the top level with unchanged project layers.",
+            ));
+        }
         if clip.paints.iter().any(|(name, rgb, image)| {
+            if initial.is_some_and(|r| r.paints.iter().any(|(m,_)| m.name == *name)) {
+                return self.materials.contains_key(name) || self.textures.get(name).is_some();
+            }
             self.materials.get(name) != Some(rgb)
                 || match (self.textures.get(name), image.as_deref()) {
                     (None, None) => false,
@@ -809,6 +1030,7 @@ impl Document {
                 return self.ctx.reply().failed(error);
             }
             GestureMode::Paste {
+                resources: clip.resources.as_deref(),
                 rows: &linked,
                 definitions: &[],
                 family,

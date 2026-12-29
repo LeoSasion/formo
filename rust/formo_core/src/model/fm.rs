@@ -75,6 +75,7 @@ const LOCKED_REFERENCE_FORMAT: u8 = 36;
 pub(super) const PICTURE_FORMAT: u8 = 37;
 pub(super) const MULTI_PICTURE_FORMAT: u8 = 38;
 pub(super) const FACE_ME_FORMAT: u8 = 39;
+pub(super) const INITIAL_FIGURE_FORMAT: u8 = 40;
 
 // The two plane vectors already carry the size. Older files require them
 // to agree with the material tile, including stretched placements.
@@ -177,6 +178,7 @@ pub(super) fn needs_terrain_format(entry: &Creation) -> bool {
 }
 
 pub(super) struct Presentation<'a> {
+    pub initial_figure: Option<&'a str>,
     pub kept: &'a [Creation],
     pub text_labels: &'a [super::leaders::Leader],
     pub sections: &'a [super::cuts::Section],
@@ -205,6 +207,8 @@ pub(super) fn snapshot<'a>(
     struct File<'a, G, M, P> {
         app_version: &'a str,
         igz_format: u8,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        initial_figure: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         scene_format: Option<u8>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -556,6 +560,7 @@ pub(super) fn snapshot<'a>(
     };
     let groups = objects.iter().map(move |entry| writer.group(entry));
     let Presentation {
+        initial_figure: template,
         kept,
         workbench,
         curves,
@@ -587,11 +592,16 @@ pub(super) fn snapshot<'a>(
     let mut igz_format = 1;
     let mut max_pictures = 0;
     let mut face_me = false;
+    let mut initial_figure = None;
     let mut scaled_instances = false;
     for entry in super::hierarchy::walk(objects).chain(kept) {
         if let Some(rows) = entry.mesh.as_ref().and_then(Mesh::pictures) {
             max_pictures = max_pictures.max(rows.len());
-            face_me |= rows.iter().any(|row| row.face_me);
+            let upright = rows.iter().any(|row| row.face_me);
+            face_me |= upright;
+            if upright && template == Some(entry.object.id.as_str()) {
+                initial_figure = template;
+            }
         }
         scaled_instances |= entry.object.instance_scale.is_some();
         if entry.container.as_ref().is_some_and(|c| c.text.is_some()) {
@@ -664,7 +674,10 @@ pub(super) fn snapshot<'a>(
     };
     File {
         app_version: workbench.map_or(env!("CARGO_PKG_VERSION"), |m| &m.version),
-        igz_format: if face_me {
+        initial_figure,
+        igz_format: if initial_figure.is_some() {
+            INITIAL_FIGURE_FORMAT
+        } else if face_me {
             FACE_ME_FORMAT
         } else if max_pictures > 1 {
             MULTI_PICTURE_FORMAT

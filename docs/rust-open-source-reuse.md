@@ -2,6 +2,10 @@
 
 [迁移路线图](workbench-rust-migration.md) · [项目规则](../AGENTS.md) · [行为契约](../rust/RULES.md) · [已有计算入口](../benchmarks/results/workbench-rust-migration/kernel-map.md) · [关键调用与失败边界](rust-source-audit.md) · [实测证据](../benchmarks/results/reuse/README.md)
 
+## 旧模型插入
+
+M316 的[旧版插入读取](../rust/formo_core/src/model/document/legacy_insert.rs)复用 resource_zip 的原始成员名、文件头、长度与 CRC 校验，只按用途传入不同的字节上限。旧 Qt 的环直接存坐标，原生 BuildMesh 允许补边。为避免在读取时补出原件没有的边，先用 linework::key 精确索引已有端点，逐段核对外圈和洞边，再交给同一 Batch。朝向图片使用已有图像解码、PlaceFaceMeImage、贴图预算和视口绘制。插入仍走 prepare_model_insert 与 paste_geometry。无新压缩、几何或图片依赖。
+
 ## 场景序列与视频
 
 M217–218。复用 `camera_timeline::frames`、`saved_render`、`CaptureTarget`、`png`、`image` 的 JPEG 编码以及 `tempfile` 的无覆盖提交。已有 MKV 客户端依赖文档服务，旧 Qt 编码器依赖 Qt Multimedia。现有依赖没有 Matroska 写入器。开发版只实现单路、逐帧可独立解码的 [Motion JPEG](https://www.matroska.org/technical/codec_specs.html#v_mjpeg)，按 [RFC 9559](https://www.rfc-editor.org/rfc/rfc9559.html) 写已知长度段、时间戳、关键帧和索引。文件通常比帧间压缩视频大。无音轨，透明背景用 PNG 序列。独立解码工具仅在验证目录使用，不增加运行时依赖。

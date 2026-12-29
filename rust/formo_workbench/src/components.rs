@@ -183,12 +183,22 @@ struct Placement {
 
 #[cfg(not(target_arch = "wasm32"))]
 struct NativePlacement {
-    from_definition: bool,
-    source: String,
+    source: NativeSource,
     revision: String,
     session: String,
     offset: [f64; 3],
     mesh: Vec<[[f32; 3]; 2]>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum NativeSource {
+    Instance(String),
+    Definition(String),
+    Model {
+        figures: Vec<(crate::native::InsertFigure, egui::TextureHandle)>,
+        live: Option<(String, String)>,
+        clip: std::sync::Arc<formo_core::model::GeometryClip>,
+    },
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1095,8 +1105,11 @@ impl Workbench {
             }
         };
         let preview = NativePlacement {
-            from_definition: matches!(entry.insertion, Some(Insertion::Definition)),
-            source,
+            source: if matches!(entry.insertion, Some(Insertion::Definition)) {
+                NativeSource::Definition(source)
+            } else {
+                NativeSource::Instance(source)
+            },
             offset,
             mesh,
             revision: self.modeling.revision()?.to_owned(),
@@ -1115,6 +1128,38 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn start_model_insert(&mut self, ctx: &Context, model: crate::native::ModelPreview) {
+        let (Some(session), Some(base)) = (&self.session, self.modeling.revision()) else { return };
+        let crate::native::ModelPreview { live, clip, mesh, figures } = model;
+        let mut textures = HashMap::new();
+        let figures = figures.into_iter().map(|figure| {
+            let texture = textures.entry(figure.tile.id.clone())
+                .or_insert_with(|| super::materials::tile_handle(ctx, &figure.tile));
+            (figure, texture.clone())
+        }).collect();
+        let id = live.as_ref().map(|(id, _)| id.clone()).unwrap_or_default();
+        let placement = Placement {
+            component: ComponentKey { source: Source::Document, id },
+            preview: None,
+            native: Some(NativePlacement {
+                source: NativeSource::Model { live, clip, figures },
+                offset: [0.;3],
+                mesh,
+                session: session.clone(),
+                revision: base.to_owned(),
+            }),
+        };
+        self.set_tool(Tool::Select);
+        self.components.placement = Some(placement);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn model_insert_active(&self) -> bool {
+        self.components.placement.as_ref().and_then(|p| p.native.as_ref())
+            .is_some_and(|p| matches!(p.source,NativeSource::Model { .. }))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn commit_library_instance(&mut self, ctx: &Context, response: &ViewportResponse) {
         let Some(position) = insertion_point(response) else {
             return;
@@ -1130,13 +1175,19 @@ impl Workbench {
             return;
         }
         let origin = std::array::from_fn(|i| position[i] - preview.offset[i]);
-        if preview.from_definition {
+        if let NativeSource::Model { live, clip, .. } = preview.source {
+            let ids: Vec<_> = clip.source_labels().map(|(_,id)|id).collect();
+            let command = json!({"op":"paste","copy":true,"ids":ids,"delta":origin});
+            self.submit_paste(ctx,command,clip,None,live);
+            return;
+        }
+        if let NativeSource::Definition(id) = preview.source {
             self.native_snapshot(
                 ctx,
                 crate::native::Job::PlaceDefinition {
                     session: preview.session,
                     base: preview.revision,
-                    id: preview.source,
+                    id,
                     origin,
                 },
                 api::Update::Edited {
@@ -1148,8 +1199,9 @@ impl Workbench {
         }
         let mut request = formo_api::Request::new(formo_api::Action::Apply);
         request.base = Some(preview.revision);
+        let NativeSource::Instance(id) = preview.source else { return };
         request.steps.push(formo_api::Step::Instance {
-            target: formo_api::Target::Id { id: preview.source },
+            target: formo_api::Target::Id { id },
             alias: None,
             name: None,
             origin,
@@ -1434,6 +1486,13 @@ impl Workbench {
             .and_then(|p| p.native.as_ref())
             && let Some(point) = insertion_point(response)
         {
+            if let NativeSource::Model { figures, .. } = &preview.source {
+                for (figure, texture) in figures {
+                    let base = glam::DVec3::from(figure.base) + glam::DVec3::from(point);
+                    self.viewport.draw_figure_frame(ui.painter(), base.as_vec3(), figure.size,
+                        figure.tile.foot_fraction(), Some(texture.id()));
+                }
+            }
             self.viewport.draw_placement(
                 ui.painter(),
                 preview.mesh.iter().copied(),

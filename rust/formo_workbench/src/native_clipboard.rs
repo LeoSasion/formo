@@ -358,7 +358,7 @@ impl Workbench {
         let command = json!({"ids":ids,"copy":true,"op":"paste","delta":delta});
         self.set_tool(Tool::Select);
         self.paste_pending = false;
-        self.submit_paste(ctx, command, frozen, None);
+        self.submit_paste(ctx, command, frozen, None, None);
     }
 
     // Closed children cannot be addressed by CopyElements. Use the same
@@ -397,7 +397,7 @@ impl Workbench {
         } else {
             json!({"op":"paste","ids":ids,"copy":true,"delta":command["delta"]})
         };
-        self.submit_paste(ctx, command, frozen, None);
+        self.submit_paste(ctx, command, frozen, None, None);
     }
 
     pub(super) fn continue_paste_array(
@@ -409,15 +409,16 @@ impl Workbench {
         let Some(frozen) = self.array_seed.as_ref().and_then(|s| s.frozen.clone()) else {
             return;
         };
-        self.submit_paste(ctx, command, frozen, replacement);
+        self.submit_paste(ctx, command, frozen, replacement, None);
     }
 
-    fn submit_paste(
+    pub(super) fn submit_paste(
         &mut self,
         ctx: &egui::Context,
         command: Value,
         frozen: std::sync::Arc<formo_core::model::GeometryClip>,
         replacement: Option<(String, usize)>,
+        inserted_source: Option<(String, String)>,
     ) {
         let (Some(session), Some(base)) = (&self.session, self.modeling.revision()) else {
             return;
@@ -468,6 +469,7 @@ impl Workbench {
             )
         };
         let job = crate::native::Job::PasteGeometry {
+            inserted_source,
             session: session.clone(),
             base: base.to_owned(),
             path: self.python_console.edit_ids.clone(),

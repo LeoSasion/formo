@@ -41,7 +41,13 @@ fn name(i: usize) -> String {
 }
 
 fn read(archive: &mut ZipArchive<Cursor<&[u8]>>, path: &str) -> Result<Vec<u8>> {
-    // A raw name lookup selects the exact ASCII member. Read by index, as
+    read_limited(archive, path, MAX_DOCUMENT_DATA_BYTES)
+}
+
+pub(super) fn read_limited(
+    archive: &mut ZipArchive<Cursor<&[u8]>>, path: &str, limit: usize,
+) -> Result<Vec<u8>> {
+    // A raw name lookup selects the exact encoded member. Read by index, as
     // by_name_raw would also bypass decompression and the checksum reader.
     let index = archive
         .index_for_name_raw(path.as_bytes())
@@ -61,8 +67,12 @@ fn read(archive: &mut ZipArchive<Cursor<&[u8]>>, path: &str) -> Result<Vec<u8>> 
         return Err(invalid(()));
     }
     let len = file.size();
-    if len > MAX_DOCUMENT_DATA_BYTES as u64 {
-        return fail("limit", "Limit each payload and manifest to 64 KiB.");
+    if len > limit as u64 {
+        return fail("limit", if limit == MAX_DOCUMENT_DATA_BYTES {
+            "Limit each payload and manifest to 64 KiB."
+        } else {
+            "Archive entry exceeds its size limit."
+        });
     }
     let mut bytes = Vec::with_capacity(len as usize);
     // Read through EOF for zip's CRC check. Do not trust the advertised length alone.

@@ -96,6 +96,14 @@ impl Default for Projects {
     }
 }
 
+// The receiver belongs to this specific dialog. Closing or replacing the
+// dialog drops the receiver, including late picker or validation results.
+pub(super) struct ModelInsert {
+    session: String,
+    base: String,
+    pending: Option<mpsc::Receiver<Result<Option<crate::native::ModelPreview>, String>>>,
+}
+
 impl Projects {
     pub(super) fn inactive_session(&self, session: &str) -> bool {
         self.inactive.iter().any(|p| p.session == session)
@@ -839,6 +847,121 @@ impl Workbench {
                 ctx.request_repaint_after(wait);
             }
         }
+    }
+
+    pub(super) fn choose_model_insert(&mut self) {
+        let (Some(session), Some(base)) = (&self.session, self.modeling.revision()) else { return };
+        self.dialog = Some(super::actions::Dialog::InsertModel(ModelInsert {
+            session: session.clone(),
+            base: base.to_owned(),
+            pending: None,
+        }));
+    }
+
+    fn pick_insert_file(&self, ctx: &Context, state: &mut ModelInsert) {
+        let Some(host) = self.native.clone() else { return };
+        let (send, recv) = mpsc::channel();
+        state.pending = Some(recv);
+        let session = state.session.clone();
+        let base = state.base.clone();
+        let chinese = self.chinese;
+        let repaint = ctx.clone();
+        let receive = move |result: Result<Vec<PickedFile>, String>| {
+            let preview = result.and_then(|mut files| {
+                files.pop().map(|file| host.file_insert_preview(&session, &base, file, chinese)).transpose()
+            });
+            if send.send(preview).is_ok() {
+                repaint.request_repaint();
+            }
+        };
+        let limit = api::model_byte_limit(true);
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        {
+            let picked = ctx.data_mut(|d| d.remove_temp::<egui::DroppedFile>(egui::Id::new("qa-model-file")));
+            if let Some(file) = picked {
+                api::read_dropped_assets(vec![file], limit, receive);
+                return;
+            }
+            if cfg!(test) || std::env::var_os("FORMO_QA_BACKGROUND").is_some() {
+                receive(Ok(Vec::new()));
+                return;
+            }
+        }
+        api::pick_assets("FORMO model", api::DOCUMENT_EXTENSIONS, false, limit, receive);
+    }
+
+    pub(super) fn insert_model_dialog(&mut self, ui: &mut Ui, state: &mut ModelInsert) -> bool {
+        if self.busy || self.session.as_deref() != Some(&state.session)
+            || self.modeling.revision() != Some(&state.base)
+            || !self.edit_path.is_empty() || ui.input(|i| i.key_pressed(Key::Escape))
+        {
+            return true;
+        }
+        ui.set_width(chrome::dialog_width(ui.ctx(), 480.));
+        chrome::dialog_title(ui, self.t("Insert Model", "插入模型"));
+        if let Some(receiver) = &state.pending {
+            let result = receiver.try_recv();
+            ui.label(self.t("Waiting for a model…", "正在等待模型…"));
+            let mut cancel = false;
+            chrome::dialog_actions(ui, |ui| {
+                cancel = ui.add(chrome::dialog_secondary(self.t("Cancel","取消"))).clicked();
+            });
+            if cancel { return true; }
+            match result {
+                Ok(Ok(Some(preview))) => self.start_model_insert(ui.ctx(), preview),
+                Ok(Ok(None)) => state.pending = None,
+                Ok(Err(error)) => self.error = Some(error),
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.error = Some(self.t("Could not load model.", "无法载入模型。").into());
+                }
+            }
+            ui.ctx().request_repaint();
+            return state.pending.is_some();
+        }
+        ui.label(self.t(
+            "Choose a file or an open project. Click to place its origin. The initial scale figure stays in the source.",
+            "选择文件或已打开的项目，单击放置模型原点。初始比例人物留在源项目。",
+        ));
+        ui.add_space(12.);
+        let mut chosen = None;
+        egui::ScrollArea::vertical().max_height(280.).show(ui, |ui| {
+            for project in self.projects.inactive.iter().rev() {
+                let path = project.path.as_ref().map(|p| p.display().to_string());
+                if project_row(ui, &project.name,
+                    if project.dirty { self.t("Unsaved", "未保存") } else { "" },
+                    false, !self.busy, path.as_deref().unwrap_or(&project.name))
+                {
+                    chosen = Some((project.session.clone(), project.name.clone()));
+                }
+                #[cfg(feature = "qa-benchmark")]
+                {
+                    let pos = ui.min_rect().left_bottom() + egui::vec2(35., -16.);
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new(("qa-insert-model",project.name.clone())),pos));
+                }
+            }
+        });
+        let mut close = false;
+        chrome::dialog_actions(ui, |ui| {
+            let file = ui.add(chrome::dialog_primary(self.t("Choose File…", "选择文件…")));
+            #[cfg(feature = "qa-benchmark")]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-model-browse"),file.rect.center()));
+            if file.clicked() {
+                self.pick_insert_file(ui.ctx(), state);
+            }
+            close = ui.add(chrome::dialog_secondary(self.t("Cancel","取消"))).clicked();
+        });
+        if let Some((source, name)) = chosen {
+            let Some(host) = &self.native else { return true };
+            match host.model_insert_preview(
+                &state.session, &state.base, &source, api::document_stem(&name).into(), self.chinese,
+            ) {
+                Ok(preview) => self.start_model_insert(ui.ctx(), preview),
+                Err(error) => self.error = Some(error),
+            }
+            return true;
+        }
+        close
     }
 
     pub(super) fn project_menu(&mut self, ui: &mut Ui) {

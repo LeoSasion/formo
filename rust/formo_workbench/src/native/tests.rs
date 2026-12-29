@@ -25,6 +25,29 @@ fn save(projects: &Projects, snapshot: &Snapshot) -> Result<Vec<u8>, String> {
     )
 }
 
+#[test]
+fn model_insert_preview_decodes_one_unmarked_image_without_writing() {
+    let host = Projects::default();
+    let target = host.run(Job::New).unwrap();
+    let before = save(&host, &target).unwrap();
+    let file = crate::api::PickedFile {
+        name: "qt-insert-picture.igz".into(),
+        bytes: include_bytes!("../../../formo_core/tests/fixtures/qt-insert-picture.igz").to_vec(),
+        path: None,
+    };
+    let preview = host.file_insert_preview(
+        &target.session, target.revision.as_deref().unwrap(), file, false,
+    ).unwrap();
+    assert!(preview.mesh.is_empty() && preview.live.is_none());
+    assert_eq!(preview.figures.len(), 1);
+    let figure = &preview.figures[0];
+    assert_eq!(figure.base, [0.; 3]);
+    assert_eq!(figure.size, [1.; 2]);
+    assert_eq!(figure.tile.pixels, [128; 2]);
+    assert_eq!(figure.tile.rgba.len(), 128 * 128 * 4);
+    assert_eq!(save(&host, &target).unwrap(), before);
+}
+
 fn revise_pull(
     host: &Projects,
     snapshot: &Snapshot,

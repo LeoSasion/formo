@@ -12,6 +12,59 @@ pub(in crate::model) enum ResourceKind {
 }
 
 impl ResourceKind {
+    /// Apply a single substitution per original key, preserving UVs and side ownership.
+    pub(super) fn remap_mesh<'a>(
+        self,
+        mesh: &Mesh,
+        lookup: impl Fn(&str) -> Option<&'a str>,
+    ) -> Result<Mesh> {
+        if let Some(images) = mesh.pictures() {
+            let mut revised = images.to_vec();
+            for picture in &mut revised {
+                let key = match self {
+                    Self::Layer => &mut picture.layer,
+                    Self::Material => &mut picture.material,
+                };
+                if let Some(name) = lookup(key) {
+                    *key = name.to_owned();
+                }
+            }
+            return Ok(Mesh::from_pictures(revised));
+        }
+        let Some(attrs) = mesh.attributes() else { return Ok(mesh.clone()) };
+        if !self.references(attrs).any(|(key, _)| lookup(key).is_some()) {
+            return Ok(mesh.clone());
+        }
+        let mut table = attrs.clone();
+        let replace = |value: &mut Option<String>| {
+            if let Some(new) = value.as_deref().and_then(&lookup) {
+                *value = Some(new.to_owned());
+            }
+        };
+        for edge in &mut table.edges {
+            match self {
+                ResourceKind::Layer => replace(&mut edge.layer),
+                ResourceKind::Material => replace(&mut edge.material),
+            }
+        }
+        for face in &mut table.faces {
+            match self {
+                ResourceKind::Layer => replace(&mut face.layer),
+                ResourceKind::Material => {
+                    replace(&mut face.material);
+                    replace(&mut face.back_material);
+                }
+            }
+        }
+        // Renaming may expand an otherwise admissible file past the
+        // per-definition attribute budget used by the FM reader.
+        let counts = mesh.local();
+        attributes::check_mapped(&table, counts.edges, counts.faces)?;
+        let mut next = mesh.clone();
+        next.set_attributes(table);
+        Ok(next)
+    }
+
     fn placement(self, row: &Creation) -> Option<&str> {
         match self {
             Self::Layer => row.object.layer.as_deref(),
@@ -112,44 +165,7 @@ impl ResourceRename {
         // must share the very same immutable edits on both sides of history.
         // In particular, reversing a preview must restore the original handles.
         let revised = |mesh: &Mesh| -> Result<[Mesh; 2]> {
-            if let Some(images) = mesh.pictures() {
-                let mut revised = images.to_vec();
-                for picture in revised.iter_mut().filter(|p| picture_uses(p)) {
-                    match kind {
-                        ResourceKind::Layer => picture.layer = new.to_owned(),
-                        ResourceKind::Material => picture.material = new.to_owned(),
-                    }
-                }
-                return Ok([mesh.clone(), Mesh::from_pictures(revised)]);
-            }
-            let mut table = mesh.attributes().unwrap().clone();
-            let replace = |value: &mut Option<String>| {
-                if let Some(label) = value.as_mut().filter(|s| s.as_str() == old) {
-                    *label = new.to_owned();
-                }
-            };
-            for edge in &mut table.edges {
-                match kind {
-                    ResourceKind::Layer => replace(&mut edge.layer),
-                    ResourceKind::Material => replace(&mut edge.material),
-                }
-            }
-            for face in &mut table.faces {
-                match kind {
-                    ResourceKind::Layer => replace(&mut face.layer),
-                    ResourceKind::Material => {
-                        replace(&mut face.material);
-                        replace(&mut face.back_material);
-                    }
-                }
-            }
-            // Renaming may expand an otherwise admissible file past the
-            // per-definition attribute budget used by the FM reader.
-            let counts = mesh.local();
-            attributes::check_mapped(&table, counts.edges, counts.faces)?;
-            let mut next = mesh.clone();
-            next.set_attributes(table);
-            Ok([mesh.clone(), next])
+            Ok([mesh.clone(), kind.remap_mesh(mesh, |key| (key == old).then_some(new))?])
         };
         let mut meshes = BTreeMap::new();
         for (id, nested) in &doc.nested {

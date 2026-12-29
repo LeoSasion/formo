@@ -121,6 +121,7 @@ pub(super) struct Workbench {
 }
 
 pub(super) struct Loaded {
+    pub initial_figure: Option<String>,
     pub view: FileView,
     pub workbench: Option<Workbench>,
     pub curves: super::fm::CurveTable,
@@ -149,6 +150,7 @@ pub(super) struct Loaded {
 
 #[derive(Deserialize)]
 struct File {
+    initial_figure: Option<String>,
     app_version: String,
     igz_format: u8,
     scene_format: Option<u8>,
@@ -1031,6 +1033,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     }
     let (text, blocks) = mesh_blocks(bytes).map_err(|_| unsupported())?;
     let File {
+        initial_figure,
         app_version,
         igz_format,
         scene_format,
@@ -1039,7 +1042,11 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         layout,
         mut scene,
     } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
-    let figures = igz_format == super::fm::FACE_ME_FORMAT;
+    let marked = igz_format == super::fm::INITIAL_FIGURE_FORMAT;
+    if marked != initial_figure.is_some() {
+        return Err(unsupported());
+    }
+    let figures = marked || igz_format == super::fm::FACE_ME_FORMAT;
     let grouped_pictures = figures || matches!(igz_format, super::fm::PICTURE_FORMAT | super::fm::MULTI_PICTURE_FORMAT);
     let multiple = igz_format == super::fm::MULTI_PICTURE_FORMAT;
     let igz_format = match (igz_format, scene_format, scene.kept_components.is_empty()) {
@@ -1404,6 +1411,13 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         }
         kept.push(row);
     }
+    if initial_figure.as_deref().is_some_and(|id| {
+        !super::hierarchy::walk(&objects).any(|row| row.object.id == id
+            && row.mesh.as_ref().and_then(|mesh| mesh.pictures())
+                .is_some_and(|images| matches!(images, [image] if image.face_me)))
+    }) {
+        return Err(unsupported());
+    }
     if grouped_pictures != (reader.max_pictures > 0) || reader.face_me != figures
         || (!figures && multiple != (reader.max_pictures > 1)) {
         return Err(unsupported());
@@ -1459,6 +1473,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         })
         .collect();
     Ok(Loaded {
+        initial_figure,
         hatch_patterns: scene.hatch_patterns,
         line_types: super::lin::Styles {
             custom: scene.line_types,
