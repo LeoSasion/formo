@@ -41,18 +41,95 @@ impl Workbench {
     pub(super) fn can_copy_native(&self) -> bool {
         !self.selected.is_empty()
             && self.hidden_selection.is_empty()
-            && self.selected_guides.is_empty()
-            && self.annotations.selected_labels.is_empty()
-            && self.annotations.selected_dimensions.is_empty()
+            && (!self.geometry_with_project_rows() || self.can_retain_project_rows())
             && self.part_selection.as_ref().map_or_else(
                 || !self.local_selection(),
-                |part| {
-                    part.matches(&self.selected)
-                        && part
-                            .parts()
-                            .all(|p| p.closed() || p.has_geometry() && p.vertices.is_empty())
-                },
+                |pick| pick.matches(&self.selected) && self.viewport.can_copy_parts(pick),
             )
+    }
+
+    pub(super) fn vertex_clipboard_hint(&self, cut: bool) -> Option<&'static str> {
+        let pick = self.part_selection.as_deref()?;
+        if !self.is_native()
+            || self.busy
+            || self.session.is_none()
+            || self.modeling.revision().is_none()
+            || self.sheets_active()
+            || self.dialog.is_some()
+            || self.confirm.is_some()
+            || self.document_modal()
+            || !self.hidden_selection.is_empty()
+            || self.geometry_with_project_rows()
+            || self.annotations.selected_plane.is_some()
+            || !self.reference_image.selected.is_empty()
+            || self.python_console.edit_ids.len() != self.edit_path.len()
+            || !pick.matches(&self.selected)
+            || !pick.parts().any(|p| !p.vertices.is_empty())
+            || cut && (self.selected.len() > formo_api::MAX_REMOVALS || self.can_cut_native())
+            || !cut && self.viewport.can_copy_parts(pick)
+        {
+            return None;
+        }
+        // Only diagnose current loose rows. A missing source, a closed
+        // placement or another blocked row can disable the command itself.
+        if self.edit_instances.is_some()
+            && (self.selected.len() != 1
+                || self.selected.first() != self.python_console.edit_ids.last())
+        {
+            return None;
+        }
+        if pick.parts().any(|p| {
+            p.closed()
+                || p.vertices.is_empty() && !p.has_geometry()
+                || !self.editable_member_rows(p)
+                || !self
+                    .layer_owner(&p.id)
+                    .is_some_and(|o| o.editable && !o.hidden && !o.locked)
+        }) {
+            return None;
+        }
+        Some(if cut {
+            self.t(
+                "To cut with vertices selected, select part of one loose mesh at the project root. Each vertex must belong to a selected edge or face.",
+                "带顶点剪切时，请只选项目顶层一个散件的局部边面。每个顶点都须属于所选边或面。",
+            )
+        } else {
+            self.t(
+                "A vertex cannot be copied alone. Select an adjoining edge or face, or deselect the vertex.",
+                "顶点不能单独复制。请选中它所在的边或面，或取消选择该顶点。",
+            )
+        })
+    }
+
+    // Explain a scope restriction from the same frozen selection used at paste.
+    // Never infer a binding from a matching object ID in the active project.
+    pub(super) fn paste_scope_hint(&self) -> Option<&'static str> {
+        if !self.is_native() || self.busy || self.sheets_active() {
+            return None;
+        }
+        let session = self.session.as_ref()?;
+        let clip = self.clip.as_ref()?;
+        let geometry = clip.frozen.as_deref()?;
+        if !geometry.root_only() {
+            return None;
+        }
+        if session != &clip.session {
+            if !self.projects.inactive_session(&clip.session) {
+                return None;
+            }
+            if geometry.local_only() {
+                return Some(self.t(
+                    "Terrain linked to survey points or a profile can only be pasted at the root of the source project.",
+                    "地形关联了测量点或纵断面，只能粘贴到源项目顶层。",
+                ));
+            }
+        }
+        (!self.python_console.edit_ids.is_empty() || self.edit_instances.is_some()).then(|| {
+            self.t(
+                "Exit group or component editing and paste at the project root.",
+                "请退出组或组件编辑，再粘贴到项目顶层。",
+            )
+        })
     }
 
     pub(super) fn current_clip(&self) -> Option<&Clip> {
@@ -120,7 +197,9 @@ impl Workbench {
                 inside = selected.contains(&row.id);
                 roots += usize::from(inside);
             }
-            if inside && (row.hidden || row.locked || row.solid_text) {
+            if inside && (row.hidden || row.locked || row.protected_text
+                || row.depth > 0 && row.solid_text)
+            {
                 return false;
             }
             if row.component {
@@ -176,17 +255,45 @@ impl Workbench {
     }
 
     pub(super) fn can_cut_native(&self) -> bool {
+        if !self.can_copy_native() {
+            return false;
+        }
+        if let Some(pick) = self.part_selection.as_deref()
+            && pick.parts().any(|row| !row.vertices.is_empty())
+        {
+            // Copy already checked each vertex against this occurrence's
+            // selected edges and face rings. Only the dedicated cut review
+            // can omit those vertices from the erase operation.
+            return self.is_native()
+                && self.edit_path.is_empty()
+                && self.python_console.edit_ids.is_empty()
+                && self.edit_instances.is_none()
+                && !self.sheets_active()
+                && self.idle_context_pick()
+                && !self.preview_active()
+                && !self.geometry_with_project_rows()
+                && self.annotations.selected_plane.is_none()
+                && self.reference_image.selected.is_empty()
+                && pick.others.is_empty()
+                && !pick.whole
+                && self.layer_owner(&pick.id).is_some_and(|owner| {
+                    owner.placement.is_some() && owner.editable && !owner.hidden && !owner.locked
+                })
+                && self.layers.iter().any(|layer| {
+                    layer.name == formo_api::DEFAULT_LAYER && layer.visible && !layer.locked
+                })
+                && self.editable_member_rows(pick)
+                && self.viewport.copy_source(&pick.id).is_some_and(|source| {
+                    !source.selection_covers_mesh(pick.edges.len(), pick.faces.len())
+                });
+        }
         if self.edit_instances.is_some() {
-            return self.can_copy_native()
-                && self.selected.len() == 1
+            return self.selected.len() == 1
                 && self.selected.first() == self.python_console.edit_ids.last()
                 && self
                     .part_selection
                     .as_ref()
                     .is_some_and(|p| p.partial() && !p.whole && p.others.is_empty());
-        }
-        if !self.can_copy_native() {
-            return false;
         }
         if !self.edit_path.is_empty() && !self.local_selection() {
             return self.editable_child_selection(formo_api::MAX_REMOVALS);
@@ -229,7 +336,7 @@ impl Workbench {
                 let Some(index) = self
                     .outliner_groups
                     .iter()
-                    .position(|g| &g.id == id && g.depth == 0 && !g.solid_text)
+                    .position(|g| &g.id == id && g.depth == 0 && !g.protected_text)
                 else {
                     return false;
                 };
@@ -247,7 +354,10 @@ impl Workbench {
             })
     }
 
-    fn freeze_selection(&self) -> Option<std::sync::Arc<formo_core::model::GeometryClip>> {
+    fn freeze_selection(
+        &self,
+        purpose: crate::native::CapturePurpose,
+    ) -> Option<std::sync::Arc<formo_core::model::GeometryClip>> {
         let selection = if let Some(p) = self.part_selection.as_ref().filter(|p| p.partial()) {
             if p.others.is_empty() {
                 vec![(p.id.clone(), p.elements())]
@@ -276,10 +386,16 @@ impl Workbench {
             self.modeling.revision()?,
             &self.python_console.edit_ids,
             selection,
+            purpose,
         )
     }
 
     pub(super) fn capture_clip(&self) -> Option<Clip> {
+        if !self.can_copy_native() {
+            return None;
+        }
+        // Only picked model rows contribute to the reference corner,
+        // preview, paste recipe and subsequent array placements.
         let part = self.part_selection.as_deref().filter(|p| p.partial());
         let (reference, mesh) = self.viewport.clip_preview(&self.selected, part)?;
         let command = match part {
@@ -295,12 +411,20 @@ impl Workbench {
                 cmd
             }
         };
-        let frozen = self.freeze_selection();
-        if !self.edit_path.is_empty()
-            && part.is_some_and(|p| p.parts().any(|p| p.closed()))
-            && frozen.is_none()
-        {
-            return None;
+        let frozen = self.freeze_selection(crate::native::CapturePurpose::Clipboard);
+        if frozen.is_none() {
+            // A live move recipe cannot preserve a rejected container snapshot
+            // (for example lettering with a painted glyph). Keep the old clip.
+            let picked: std::collections::HashSet<_> = self.selected.iter().collect();
+            if self.geometry_with_project_rows()
+                || !self.edit_path.is_empty()
+                    && part.is_some_and(|p| p.parts().any(|p| p.closed()))
+                || self.outliner_groups.iter().any(|row| {
+                    row.parent.as_ref().is_some_and(|id| picked.contains(id))
+                })
+            {
+                return None;
+            }
         }
         Some(Clip {
             frozen,
@@ -315,14 +439,18 @@ impl Workbench {
 
     pub(super) fn copy_native(&mut self) {
         self.paste_pending = false;
-        self.clip = self.capture_clip();
-        self.error = self.clip.is_none().then(|| {
-            self.t(
-                "Select visible edges, faces or whole objects to copy.",
-                "请选择可见的边、面或完整对象进行复制。",
-            )
-            .to_owned()
-        });
+        let Some(clip) = self.capture_clip() else {
+            self.error = Some(
+                self.t(
+                    "Could not copy this selection. The clipboard is unchanged.",
+                    "无法复制当前选区，剪贴板内容未变。",
+                )
+                .to_owned(),
+            );
+            return;
+        };
+        self.clip = Some(clip);
+        self.error = None;
     }
 
     pub(super) fn start_native_paste(&mut self) {
@@ -358,7 +486,7 @@ impl Workbench {
         let command = json!({"ids":ids,"copy":true,"op":"paste","delta":delta});
         self.set_tool(Tool::Select);
         self.paste_pending = false;
-        self.submit_paste(ctx, command, frozen, None);
+        self.submit_paste(ctx, command, frozen, None, None);
     }
 
     // Closed children cannot be addressed by CopyElements. Use the same
@@ -367,6 +495,7 @@ impl Workbench {
         let rotate = command["op"] == "rotate";
         if (!rotate && command["op"] != "move")
             || command["copy"] != true
+            || self.geometry_with_project_rows()
             || !self.can_copy_native()
         {
             self.error = Some(
@@ -378,7 +507,7 @@ impl Workbench {
             );
             return;
         }
-        let Some(frozen) = self.freeze_selection().filter(|clip| {
+        let Some(frozen) = self.freeze_selection(crate::native::CapturePurpose::MemberCopy).filter(|clip| {
             clip.includes_group() && clip.permits_path(&self.python_console.edit_ids)
         }) else {
             self.error = Some(
@@ -397,7 +526,7 @@ impl Workbench {
         } else {
             json!({"op":"paste","ids":ids,"copy":true,"delta":command["delta"]})
         };
-        self.submit_paste(ctx, command, frozen, None);
+        self.submit_paste(ctx, command, frozen, None, None);
     }
 
     pub(super) fn continue_paste_array(
@@ -409,15 +538,16 @@ impl Workbench {
         let Some(frozen) = self.array_seed.as_ref().and_then(|s| s.frozen.clone()) else {
             return;
         };
-        self.submit_paste(ctx, command, frozen, replacement);
+        self.submit_paste(ctx, command, frozen, replacement, None);
     }
 
-    fn submit_paste(
+    pub(super) fn submit_paste(
         &mut self,
         ctx: &egui::Context,
         command: Value,
         frozen: std::sync::Arc<formo_core::model::GeometryClip>,
         replacement: Option<(String, usize)>,
+        inserted_source: Option<(String, String)>,
     ) {
         let (Some(session), Some(base)) = (&self.session, self.modeling.revision()) else {
             return;
@@ -468,6 +598,7 @@ impl Workbench {
             )
         };
         let job = crate::native::Job::PasteGeometry {
+            inserted_source,
             session: session.clone(),
             base: base.to_owned(),
             path: self.python_console.edit_ids.clone(),

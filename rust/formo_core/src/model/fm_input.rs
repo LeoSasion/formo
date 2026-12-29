@@ -6,6 +6,10 @@ mod display;
 use super::{
     batch::name,
     fail,
+    fm::{
+        BRICK_LIBRARY_FORMAT, LAYER_FOLDER_FORMAT, LAYER_OPACITY_FORMAT, LAYER_PEN_FORMAT,
+        LAYER_PRINT_FORMAT, QT_CUT_FORMAT, SECTION_FORMAT, SECTION_LAYER_FORMAT,
+    },
     geometry::{Cylinder, Point},
     hierarchy::{Container, Pose, MAX_DEPTH},
     Creation, Mesh, Result,
@@ -13,9 +17,9 @@ use super::{
 use crate::jsondoc::{mesh_blocks, Block};
 pub use display::FileView;
 pub(super) use display::{Camera, Lens, Views};
-use formo_api::{Failure, Layer, Object, DEFAULT_LAYER};
+use formo_api::{Failure, Layer, LayerFolder, Object, DEFAULT_LAYER};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 pub const MAX_NATIVE_FILE_BYTES: usize = 64 * 1024 * 1024;
@@ -107,9 +111,56 @@ impl CurveBlocks {
     }
 }
 
+// Preserve missing vs empty tables until the original Qt encoding passes
+// the document proof. The native table always contains every named folder.
+#[derive(Serialize)]
+pub(super) struct LegacyLayerFolders {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) layer_folders: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) layer_folder_parents: Option<BTreeMap<String, String>>,
+}
+
+impl LegacyLayerFolders {
+    pub(super) fn convert(self, layers: &[Layer]) -> Result<Vec<LayerFolder>> {
+        let mut names = self.layer_folders.unwrap_or_default();
+        let mut parents = self.layer_folder_parents.unwrap_or_default();
+        // Qt folders_of appends implicit folders on the first layer that
+        // mentions them. Parent links alone do not declare either endpoint.
+        let mut seen: HashSet<&str> = names.iter().map(String::as_str).collect();
+        let mut implicit = Vec::new();
+        for folder in layers.iter().filter_map(|l| l.folder.as_deref()) {
+            if seen.insert(folder) {
+                if seen.len() > super::layer_folders::MAX_FOLDERS {
+                    return Err(unsupported());
+                }
+                implicit.push(folder.to_owned());
+            }
+        }
+        names.extend(implicit);
+        let folders: Vec<_> = names
+            .into_iter()
+            .map(|name| LayerFolder {
+                parent: parents.remove(&name),
+                name,
+            })
+            .collect();
+        if !parents.is_empty() {
+            return Err(unsupported());
+        }
+        super::layer_folders::validate(&folders, layers).map_err(|_| unsupported())?;
+        Ok(folders)
+    }
+}
+
 pub(super) struct Workbench {
     // Only populated while reproducing the source for the open proof.
+    pub legacy_pens: bool,
+    pub legacy_opacity: Option<Vec<bool>>,
+    pub legacy_bricks: bool,
+    pub legacy_print: bool,
     pub legacy_hatch_options: bool,
+    pub legacy_layer_folders: Option<LegacyLayerFolders>,
     pub legacy_scenes: Option<Box<super::scenes::qt::Legacy>>,
     pub version: String,
     pub plain: bool,
@@ -121,6 +172,8 @@ pub(super) struct Workbench {
 }
 
 pub(super) struct Loaded {
+    pub bricks: formo_api::BrickLibrary,
+    pub initial_figure: Option<String>,
     pub view: FileView,
     pub workbench: Option<Workbench>,
     pub curves: super::fm::CurveTable,
@@ -129,6 +182,7 @@ pub(super) struct Loaded {
     pub namespace: String,
     pub materials: super::Palette,
     pub layers: Vec<Layer>,
+    pub layer_folders: Vec<LayerFolder>,
     pub hatch_patterns: super::pat::Library,
     pub line_types: super::lin::Styles,
     pub plugin_data: super::data::Records,
@@ -138,6 +192,7 @@ pub(super) struct Loaded {
     pub sections: Vec<super::cuts::Section>,
     pub named_scenes: super::scenes::Book,
     pub textures: super::textures::Library,
+    pub reference_images: Vec<super::textures::Reference>,
     pub site: super::survey::Book,
     pub text_labels: Vec<super::leaders::Leader>,
     pub objects: Vec<Creation>,
@@ -148,8 +203,15 @@ pub(super) struct Loaded {
 
 #[derive(Deserialize)]
 struct File {
+    initial_figure: Option<String>,
     app_version: String,
     igz_format: u8,
+    pen_content_format: Option<u8>,
+    opacity_content_format: Option<u8>,
+    brick_content_format: Option<u8>,
+    print_content_format: Option<u8>,
+    layer_content_format: Option<u8>,
+    content_format: Option<u8>,
     scene_format: Option<u8>,
     base_format: Option<u8>,
     #[serde(default)]
@@ -161,11 +223,16 @@ struct File {
 #[derive(Deserialize)]
 struct Scene {
     #[serde(default)]
+    bricks: formo_api::BrickLibrary,
+    #[serde(default)]
     hatch_patterns: super::pat::Library,
     #[serde(default)]
     line_types: super::lin::Library,
     #[serde(default)]
     linetype_colors: super::lin::Colors,
+    section_planes: Option<Vec<super::cuts::qt::Plane>>,
+    section_boxes: Option<Vec<super::cuts::qt::BoxCut>>,
+    section_view: Option<super::scenes::qt::SectionView>,
     saved_views: Option<Vec<super::scenes::qt::Saved>>,
     display_style: Option<super::scenes::qt::Style>,
     shadows: Option<super::scenes::qt::Shadows>,
@@ -179,6 +246,9 @@ struct Scene {
     kept_components: Vec<Group>,
     #[serde(default)]
     layers: Vec<LayerName>,
+    native_layer_folders: Option<Vec<LayerFolder>>,
+    layer_folders: Option<Vec<String>>,
+    layer_folder_parents: Option<BTreeMap<String, String>>,
     active_layer: Option<String>,
     #[serde(default)]
     north_deg: f64,
@@ -192,6 +262,8 @@ struct Scene {
     site: super::survey::Book,
     #[serde(default)]
     material_images: super::textures::Library,
+    #[serde(default)]
+    reference_images: Vec<super::textures::Reference>,
     #[serde(default)]
     text_labels: Vec<super::leaders::Leader>,
     #[serde(default)]
@@ -217,9 +289,12 @@ struct Proto {
 }
 
 #[derive(Deserialize)]
-struct LayerName {
+pub(super) struct LayerName {
+    folder: Option<String>,
     #[serde(default)]
     linetype: Option<super::fm::LineKey>,
+    lineweight: Option<f64>,
+    cut_weight: Option<f64>,
     color: Option<formo_api::LayerColor>,
     hatch_color: Option<formo_api::HatchColor>,
     hatch_ground: Option<formo_api::HatchColor>,
@@ -237,6 +312,94 @@ struct LayerName {
     name: String,
     visible: Option<bool>,
     locked: Option<bool>,
+    opacity: Option<f64>,
+    printable: Option<bool>,
+}
+
+pub(super) fn qt_opaque(layers: &[LayerName]) -> Vec<bool> {
+    layers.iter().map(|l| l.opacity == Some(1.)).collect()
+}
+
+pub(super) fn decode_layer(
+    entry: LayerName,
+    line_types: &super::lin::Library,
+    hatch_patterns: &super::pat::Library,
+) -> Result<Layer> {
+    let opacity = entry.opacity.unwrap_or(1.);
+    if !Layer::valid_opacity(opacity)
+        || entry.lineweight.is_some_and(|mm| !Layer::valid_pen_mm(mm))
+        || entry.cut_weight.is_some_and(|mm| !Layer::valid_pen_mm(mm))
+        || entry.printable == Some(true)
+        || entry
+            .color
+            .is_some_and(|color| !color.rgba().into_iter().all(|c| (0.0..=1.0).contains(&c)))
+    {
+        return Err(unsupported());
+    }
+    let (linetype, lin) = match entry.linetype {
+        Some(super::fm::LineKey::Custom(s)) => {
+            let key = s
+                .strip_prefix("lin:")
+                .filter(|k| line_types.contains_key(*k))
+                .ok_or_else(unsupported)?;
+            (formo_api::LineType::Continuous, Some(key.to_owned()))
+        }
+        Some(super::fm::LineKey::Builtin(kind)) => (kind, None),
+        None => (formo_api::LineType::Continuous, None),
+    };
+    let (pattern, pat) = match entry.hatch {
+        Some(super::fm::HatchKey::Imported(s)) => {
+            let key = s
+                .strip_prefix("pat:")
+                .filter(|k| hatch_patterns.contains_key(*k))
+                .ok_or_else(unsupported)?;
+            (Some(formo_api::HatchPattern::Pat), Some(key.to_owned()))
+        }
+        Some(super::fm::HatchKey::Builtin(formo_api::HatchPattern::Pat)) => {
+            return Err(unsupported())
+        }
+        Some(super::fm::HatchKey::Builtin(pattern)) => (Some(pattern), None),
+        None => (None, None),
+    };
+    Ok(Layer {
+        name: name(entry.name)?,
+        folder: entry.folder,
+        pat,
+        linetype,
+        lin,
+        visible: entry.visible.unwrap_or(true),
+        locked: entry.locked.unwrap_or(false),
+        lineweight: entry.lineweight,
+        cut_weight: entry.cut_weight,
+        opacity,
+        printable: entry.printable.unwrap_or(true),
+        color: entry.color,
+        hatch: match pattern {
+            None if entry.brick.is_some()
+                || entry.joints.is_some()
+                || entry.mortar
+                || entry.hatch_on_paper.is_some()
+                || entry.hatch_cross =>
+            {
+                return Err(unsupported());
+            }
+            Some(pattern) => super::cuts::checked_hatch(formo_api::LayerHatch {
+                pattern,
+                on_paper: entry.hatch_on_paper,
+                cross: entry.hatch_cross,
+                ink: entry.hatch_color,
+                ground: entry.hatch_ground,
+                offset_mm: entry.hatch_offset,
+                brick_mm: entry.brick,
+                joints: entry.joints,
+                mortar: entry.mortar,
+                angle: entry.hatch_angle.unwrap_or(0.),
+                scale: entry.hatch_scale.unwrap_or(1.),
+            })
+            .map_err(|_| unsupported())?,
+            None => None,
+        },
+    })
 }
 
 #[derive(Deserialize)]
@@ -252,6 +415,8 @@ struct Reference {
 
 #[derive(Deserialize)]
 struct Group {
+    picture: Option<super::textures::Reference>,
+    pictures: Option<Vec<super::textures::Reference>>,
     #[serde(default)]
     children: Vec<Group>,
     uid: String,
@@ -691,6 +856,9 @@ struct Owner {
 }
 
 struct Reader<'a> {
+    picture_library: Option<&'a super::textures::Library>,
+    max_pictures: usize,
+    face_me: bool,
     texture_source: Option<&'a super::textures::Library>,
     source: &'a [u8],
     protos: &'a [Proto],
@@ -709,6 +877,31 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn group(&mut self, group: Group, parent: Option<Pose>, depth: usize) -> Result<Creation> {
         let leaf = group.children.is_empty();
+        let pictures = match (group.picture, group.pictures) {
+            (None, None) => None,
+            (Some(picture), None) => Some(vec![picture]),
+            (None, Some(rows)) if (2..=super::textures::Reference::MAX_COUNT).contains(&rows.len()) => Some(rows),
+            _ => return Err(unsupported()),
+        };
+        if let Some(images) = &pictures {
+            let mut names = HashSet::new();
+            let figure = images.iter().any(|p| p.face_me);
+            self.face_me |= figure;
+            if !leaf || group.proto != self.owners.len() || group.ext.is_some()
+                || (figure && (images.len() != 1 || !self.picture_library.and_then(|l| l.get(&images[0].material))
+                    .is_some_and(|t| images[0].valid_figure(t.metres, t.pixels))))
+                || (!figure && ((images.len() == 1 && images[0].origin != [0.; 3])
+                    || images[0].origin.iter().any(|v| v.abs() >= 0.00005)))
+                || images.iter().any(|picture| picture.locked
+                    || !names.insert(&picture.material)
+                    || !self.layers.contains(picture.layer.as_str())
+                    || !self.picture_library.and_then(|l| l.get(&picture.material))
+                        .is_some_and(|tile| picture.valid_for_tile(tile)))
+            {
+                return Err(unsupported());
+            }
+            self.max_pictures = self.max_pictures.max(images.len());
+        }
         if group
             .terrain
             .is_some_and(|t| leaf || !t.valid() || group.text3d.is_some())
@@ -770,7 +963,10 @@ impl Reader<'_> {
         // occur on containers. A standalone leaf still needs real geometry.
         let (mesh, source) = if group.proto == self.owners.len() {
             let block = self.protos.get(group.proto).ok_or_else(unsupported)?.block;
-            let mesh = if let Some(index) = block {
+            let mesh = if let Some(images) = pictures {
+                if block.is_some() { return Err(unsupported()); }
+                Some(Mesh::from_pictures(images))
+            } else if let Some(index) = block {
                 let block = self.blocks.get(index).ok_or_else(unsupported)?;
                 let (mesh, assigned) = primitive(block, group.ext, self)?;
                 if let Some(meta) = self.workbench.as_mut() {
@@ -907,6 +1103,9 @@ impl Reader<'_> {
                 _ => {}
             }
             if let Some(source_mesh) = &owner.mesh {
+                if source_mesh.pictures().is_some() && (!leaf || group.ext.is_some()) {
+                    return Err(unsupported());
+                }
                 world.placed(source_mesh.extent())?;
             } else if leaf {
                 return Err(unsupported());
@@ -992,15 +1191,134 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     }
     let (text, blocks) = mesh_blocks(bytes).map_err(|_| unsupported())?;
     let File {
+        initial_figure,
         app_version,
         igz_format,
+        pen_content_format,
+        opacity_content_format,
+        brick_content_format,
+        print_content_format,
+        layer_content_format,
+        content_format,
         scene_format,
         base_format,
         curve_ids,
         layout,
         mut scene,
     } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
+    // Check the outer dialect before unwrapping native content formats.
+    // A legacy table cannot replace or augment a native table.
+    let outer = igz_format;
+    let legacy_v1 = outer == 1
+        && scene.dimension_style.is_some()
+        && scene.sections.is_empty()
+        && scene.named_scenes.empty();
+    let has_pens = scene
+        .layers
+        .iter()
+        .any(|l| l.lineweight.is_some() || l.cut_weight.is_some());
+    let legacy_pens = legacy_v1 && has_pens;
+    let opacity_format = match (outer, pen_content_format, has_pens) {
+        (LAYER_PEN_FORMAT, Some(inner), true) if (1..LAYER_PEN_FORMAT).contains(&inner) => inner,
+        (1, None, true) if legacy_v1 => 1,
+        (version, None, false) if version < LAYER_PEN_FORMAT => version,
+        _ => return Err(unsupported()),
+    };
+    let has_opacity = scene.layers.iter().any(|l| l.opacity.is_some());
+    let legacy_opacity = (legacy_v1 && has_opacity).then(|| qt_opaque(&scene.layers));
+    let brick_format = match (opacity_format, opacity_content_format, has_opacity) {
+        (LAYER_OPACITY_FORMAT, Some(inner), true)
+            if (1..LAYER_OPACITY_FORMAT).contains(&inner)
+                && !scene.layers.iter().any(|l| l.opacity == Some(1.)) =>
+        {
+            inner
+        }
+        (1, None, true) if legacy_v1 => 1,
+        (version, None, false) if version < LAYER_OPACITY_FORMAT => version,
+        _ => return Err(unsupported()),
+    };
+    let legacy_bricks = legacy_v1 && !scene.bricks.is_empty();
+    let print_format = match (brick_format, brick_content_format, scene.bricks.is_empty()) {
+        (BRICK_LIBRARY_FORMAT, Some(inner), false) if (1..BRICK_LIBRARY_FORMAT).contains(&inner) => {
+            inner
+        }
+        (1, None, false) if legacy_v1 => 1,
+        (version, None, true) if version < BRICK_LIBRARY_FORMAT => version,
+        _ => return Err(unsupported()),
+    };
+    let unprinted = scene.layers.iter().any(|l| l.printable == Some(false));
+    let legacy_print = legacy_v1 && unprinted;
+    let folder_format = match (print_format, print_content_format, unprinted) {
+        (LAYER_PRINT_FORMAT, Some(inner), true) if (1..LAYER_PRINT_FORMAT).contains(&inner) => inner,
+        (1, None, true) if legacy_v1 => 1,
+        (version, None, false) if version < LAYER_PRINT_FORMAT => version,
+        _ => return Err(unsupported()),
+    };
+    let legacy_folders = scene.layer_folders.is_some()
+        || scene.layer_folder_parents.is_some()
+        || (folder_format != LAYER_FOLDER_FORMAT && scene.layers.iter().any(|l| l.folder.is_some()));
+    if legacy_folders
+        && (!legacy_v1
+            || scene.layer_folders.as_ref().map_or(0, Vec::len) > super::layer_folders::MAX_FOLDERS
+            || scene.layer_folder_parents.as_ref().map_or(0, BTreeMap::len)
+                > super::layer_folders::MAX_FOLDERS)
+    {
+        return Err(unsupported());
+    }
+    let legacy_cuts = scene.section_planes.is_some()
+        || scene.section_boxes.is_some()
+        || scene.section_view.is_some();
+    if legacy_cuts
+        && (!legacy_v1
+            || scene.section_planes.as_ref().map_or(0, Vec::len)
+                + scene.section_boxes.as_ref().map_or(0, Vec::len)
+                > super::cuts::MAX_SECTIONS)
+    {
+        return Err(unsupported());
+    }
+    let (igz_format, layer_folders) = match (
+        folder_format,
+        layer_content_format,
+        scene.native_layer_folders,
+    ) {
+        (LAYER_FOLDER_FORMAT, Some(inner), Some(rows))
+            if (1..LAYER_FOLDER_FORMAT).contains(&inner)
+                && !rows.is_empty()
+                && rows.len() <= super::layer_folders::MAX_FOLDERS =>
+        {
+            (inner, rows)
+        }
+        (version, None, None) if version < LAYER_FOLDER_FORMAT => (version, Vec::new()),
+        _ => return Err(unsupported()),
+    };
+    let layered = scene.sections.iter().any(|s| s.layer.is_some());
+    let minimum = super::fm::qt_cut_minimum(&scene.named_scenes, &scene.sections);
+    let igz_format = match (igz_format, content_format, layered, minimum) {
+        (QT_CUT_FORMAT, Some(inner), _, Some(min))
+            if (min..SECTION_LAYER_FORMAT).contains(&inner) =>
+        {
+            inner
+        }
+        (SECTION_LAYER_FORMAT, Some(inner), true, None)
+            if (SECTION_FORMAT..SECTION_LAYER_FORMAT).contains(&inner) =>
+        {
+            inner
+        }
+        (version, None, false, None) if version < SECTION_LAYER_FORMAT => version,
+        _ => return Err(unsupported()),
+    };
+    let marked = igz_format == super::fm::INITIAL_FIGURE_FORMAT;
+    if marked != initial_figure.is_some() {
+        return Err(unsupported());
+    }
+    let figures = marked || igz_format == super::fm::FACE_ME_FORMAT;
+    let grouped_pictures = figures || matches!(igz_format, super::fm::PICTURE_FORMAT | super::fm::MULTI_PICTURE_FORMAT);
+    let multiple = igz_format == super::fm::MULTI_PICTURE_FORMAT;
     let igz_format = match (igz_format, scene_format, scene.kept_components.is_empty()) {
+        (_, Some(format), _) if grouped_pictures && format < super::fm::KEPT_FORMAT => format,
+        (version, Some(format), _) if format < super::fm::KEPT_FORMAT
+            && Some(version) == super::fm::reference_format(&scene.reference_images, &scene.material_images) => format,
+        _ if !scene.reference_images.is_empty() => return Err(unsupported()),
         (super::fm::KEPT_FORMAT, Some(format), false) if format < super::fm::KEPT_FORMAT => format,
         (format, None, true) if format < super::fm::KEPT_FORMAT => format,
         _ => return Err(unsupported()),
@@ -1139,6 +1457,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             return Err(unsupported());
         }
         let legacy = super::scenes::qt::Legacy {
+            section_planes: scene.section_planes,
+            section_boxes: scene.section_boxes,
+            section_view: scene.section_view,
             saved_views: scene.saved_views,
             display_style: scene.display_style,
             shadows: scene.shadows,
@@ -1146,17 +1467,26 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             scene_folder_parents: scene.scene_folder_parents,
             scene_animation: scene.scene_animation,
         };
-        if legacy.present() && (igz_format != 1 || !scene.named_scenes.empty()) {
+        let legacy_hatch_options = (line_types || explicit_options || !scene.hatch_patterns.is_empty())
+            && !lin_format
+            && !line_format
+            && !hatch_options
+            && !pat_format;
+        if (legacy.present() && (outer != 1 || !scene.named_scenes.empty()))
+            || (outer >= LAYER_PRINT_FORMAT && legacy_hatch_options)
+        {
             return Err(unsupported());
         }
         Some(Workbench {
-            legacy_hatch_options: (line_types
-                || explicit_options
-                || !scene.hatch_patterns.is_empty())
-                && !lin_format
-                && !line_format
-                && !hatch_options
-                && !pat_format,
+            legacy_pens,
+            legacy_opacity,
+            legacy_bricks,
+            legacy_print,
+            legacy_layer_folders: legacy_folders.then_some(LegacyLayerFolders {
+                layer_folders: scene.layer_folders,
+                layer_folder_parents: scene.layer_folder_parents,
+            }),
+            legacy_hatch_options,
             legacy_scenes: legacy.present().then(|| Box::new(legacy)),
             version: app_version,
             plain: layout.is_some(),
@@ -1186,76 +1516,23 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     }
     let mut layers = Vec::with_capacity(scene.layers.len().max(1));
     for entry in scene.layers {
-        if entry
-            .color
-            .is_some_and(|color| !color.rgba().into_iter().all(|c| (0.0..=1.0).contains(&c)))
-        {
-            return Err(unsupported());
-        }
-        let (linetype, lin) = match entry.linetype {
-            Some(super::fm::LineKey::Custom(s)) => {
-                let key = s
-                    .strip_prefix("lin:")
-                    .filter(|k| scene.line_types.contains_key(*k))
-                    .ok_or_else(unsupported)?;
-                (formo_api::LineType::Continuous, Some(key.to_owned()))
-            }
-            Some(super::fm::LineKey::Builtin(kind)) => (kind, None),
-            None => (formo_api::LineType::Continuous, None),
-        };
-        let (pattern, pat) = match entry.hatch {
-            Some(super::fm::HatchKey::Imported(s)) => {
-                let key = s
-                    .strip_prefix("pat:")
-                    .filter(|k| scene.hatch_patterns.contains_key(*k))
-                    .ok_or_else(unsupported)?;
-                (Some(formo_api::HatchPattern::Pat), Some(key.to_owned()))
-            }
-            Some(super::fm::HatchKey::Builtin(formo_api::HatchPattern::Pat)) => {
-                return Err(unsupported())
-            }
-            Some(super::fm::HatchKey::Builtin(pattern)) => (Some(pattern), None),
-            None => (None, None),
-        };
-        layers.push(Layer {
-            name: name(entry.name)?,
-            pat,
-            linetype,
-            lin,
-            visible: entry.visible.unwrap_or(true),
-            locked: entry.locked.unwrap_or(false),
-            color: entry.color,
-            hatch: match pattern {
-                None if entry.brick.is_some() || entry.joints.is_some() || entry.mortar
-                    || entry.hatch_on_paper.is_some() || entry.hatch_cross => {
-                    return Err(unsupported());
-                }
-                Some(pattern) => super::cuts::checked_hatch(formo_api::LayerHatch {
-                    pattern,
-                    on_paper: entry.hatch_on_paper,
-                    cross: entry.hatch_cross,
-                    ink: entry.hatch_color,
-                    ground: entry.hatch_ground,
-                    offset_mm: entry.hatch_offset,
-                    brick_mm: entry.brick,
-                    joints: entry.joints,
-                    mortar: entry.mortar,
-                    angle: entry.hatch_angle.unwrap_or(0.),
-                    scale: entry.hatch_scale.unwrap_or(1.),
-                })
-                .map_err(|_| unsupported())?,
-                None => None,
-            },
-        });
+        layers.push(decode_layer(entry, &scene.line_types, &scene.hatch_patterns)?);
     }
     if layers.is_empty() {
         layers.push(Layer::new(DEFAULT_LAYER.into()));
+    }
+    if !legacy_folders {
+        super::layer_folders::validate(&layer_folders, &layers).map_err(|_| unsupported())?;
     }
     let names: HashSet<_> = layers.iter().map(|layer| layer.name.as_str()).collect();
     let invalid_layer = |s: &str| s == DEFAULT_LAYER || !names.contains(s);
     if layers[0].name != DEFAULT_LAYER
         || names.len() != layers.len()
         || scene.active_layer.as_deref().is_some_and(invalid_layer)
+        || scene
+            .sections
+            .iter()
+            .any(|s| s.layer.as_deref().is_some_and(invalid_layer))
     {
         return Err(unsupported());
     }
@@ -1291,6 +1568,15 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             return Err(unsupported());
         }
     }
+    let mut placed = HashSet::new();
+    if scene.reference_images.len() > super::textures::Reference::MAX_COUNT
+        || scene.reference_images.iter().any(|row| {
+            row.face_me || !names.contains(row.layer.as_str()) || !placed.insert(&row.material)
+                || !scene.material_images.get(&row.material).is_some_and(|t| row.valid_for_tile(t))
+        })
+    {
+        return Err(unsupported());
+    }
     if !scene.material_images.is_empty()
         && (igz_format < super::fm::TEXTURE_FORMAT
             || scene
@@ -1310,6 +1596,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         return Err(unsupported());
     }
     let mut reader = Reader {
+        picture_library: grouped_pictures.then_some(&scene.material_images),
+        max_pictures: 0,
+        face_me: false,
         texture_source: (igz_format >= super::fm::POSITION_FORMAT)
             .then_some(&scene.material_images),
         source: bytes,
@@ -1337,7 +1626,11 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         .collect::<Result<Vec<_>>>()?;
     let mut kept = Vec::new();
     for group in scene.kept_components {
-        if !group.children.is_empty() || !group.component || group.proto != reader.owners.len() {
+        // A retained mesh can carry the same baked factors as a live one.
+        // Require the scale-aware base format and the normal group checks.
+        if !group.children.is_empty() || !group.component || group.proto != reader.owners.len()
+            || (group.scale_factors.is_some() && igz_format < super::fm::SCALE_FORMAT)
+        {
             return Err(unsupported());
         }
         let row = reader.group(group, None, 0)?;
@@ -1345,6 +1638,17 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             return Err(unsupported());
         }
         kept.push(row);
+    }
+    if initial_figure.as_deref().is_some_and(|id| {
+        !super::hierarchy::walk(&objects).any(|row| row.object.id == id
+            && row.mesh.as_ref().and_then(|mesh| mesh.pictures())
+                .is_some_and(|images| matches!(images, [image] if image.face_me)))
+    }) {
+        return Err(unsupported());
+    }
+    if grouped_pictures != (reader.max_pictures > 0) || reader.face_me != figures
+        || (!figures && multiple != (reader.max_pictures > 1)) {
+        return Err(unsupported());
     }
     if !lin_format
         && !line_format
@@ -1397,6 +1701,8 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         })
         .collect();
     Ok(Loaded {
+        bricks: scene.bricks,
+        initial_figure,
         hatch_patterns: scene.hatch_patterns,
         line_types: super::lin::Styles {
             custom: scene.line_types,
@@ -1411,10 +1717,12 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         workbench,
         namespace: scene.ifc_namespace,
         layers,
+        layer_folders,
         north_deg: scene.north_deg,
         guides: scene.guides,
         sections: scene.sections,
         named_scenes: scene.named_scenes,
+        reference_images: scene.reference_images,
         textures: scene.material_images,
         site: scene.site,
         text_labels: scene.text_labels,

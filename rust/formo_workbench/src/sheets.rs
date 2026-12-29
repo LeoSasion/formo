@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::{Action, Workbench};
 use crate::{
     api,
-    chrome::{self, INK, LINE, MARKER, MUTED, PANEL, PAPER},
+    chrome::{self, LINE, MARKER, MUTED, PAPER},
 };
 
 #[derive(Clone, Deserialize)]
@@ -797,13 +797,17 @@ impl Workbench {
         }
         egui::TopBottomPanel::top("sheet-tabs")
             .exact_height(chrome::VIEW_STRIP_HEIGHT)
-            .frame(chrome::strip().fill(PANEL).inner_margin(egui::Margin {
+            .frame(chrome::strip(ctx).fill(chrome::context_colors(ctx).panel).inner_margin(egui::Margin {
                 left: 6,
                 ..egui::Margin::ZERO
             }))
             .show(ctx, |ui| self.sheet_tabs(ui));
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(Color32::from_rgb(230, 228, 224)))
+            .frame(egui::Frame::new().fill(if ctx.theme() == egui::Theme::Dark {
+                chrome::context_colors(ctx).field
+            } else {
+                Color32::from_rgb(230, 228, 224)
+            }))
             .show(ctx, |ui| {
                 if let Some(sheet) = &sheet {
                     self.sheet_canvas(ui, sheet);
@@ -851,7 +855,7 @@ impl Workbench {
         let ideal: Vec<_> = tabs
             .iter()
             .map(|(name, font)| {
-                let text = ui.painter().layout_no_wrap(name.clone(), font.clone(), INK);
+                let text = ui.painter().layout_no_wrap(name.clone(), font.clone(), chrome::colors(ui).ink);
                 // Allow for rounding on both edges of the button's inner text rect.
                 (text.size().x.ceil() + 2.0 * (inset + 1.0)).clamp(80.0, 260.0)
             })
@@ -1013,7 +1017,7 @@ impl Workbench {
                     let caption = ui.painter().layout_no_wrap(
                         label.to_owned(),
                         FontId::proportional(16.0),
-                        INK,
+                        chrome::colors(ui).ink,
                     );
                     let width = (caption.size().x + 20.0 + 8.0 + 32.0).max(88.0);
                     let tab = ui.add(button.frame(false).min_size(Vec2::new(width, 41.0)));
@@ -1055,13 +1059,13 @@ impl Workbench {
                     align,
                     title,
                     FontId::proportional(14.0),
-                    MUTED,
+                    chrome::colors(ui).muted,
                 );
             }
             ui.painter().hline(
                 header.x_range(),
                 header.bottom(),
-                Stroke::new(1.0_f32, LINE),
+                Stroke::new(1.0_f32, chrome::colors(ui).line),
             );
             let notice = self.error.as_ref().or(self.sheets.notice.as_ref());
             let max_height = (ctx.content_rect().height()
@@ -1083,7 +1087,7 @@ impl Workbench {
                             ui.painter().hline(
                                 row.x_range(),
                                 row.top(),
-                                Stroke::new(1.0_f32, LINE),
+                                Stroke::new(1.0_f32, chrome::colors(ui).line),
                             );
                         }
                         let check = Rect::from_center_size(
@@ -1162,7 +1166,7 @@ impl Workbench {
                                         Align2::CENTER_CENTER,
                                         self.t("Unavailable", "暂无预览"),
                                         FontId::proportional(13.0),
-                                        MUTED,
+                                        chrome::colors(ui).muted,
                                     );
                                 }
                                 None => egui::Spinner::new().paint_at(
@@ -1190,7 +1194,7 @@ impl Workbench {
                                 Align2::LEFT_CENTER,
                                 text,
                                 FontId::proportional(17.0),
-                                INK,
+                                chrome::colors(ui).ink,
                             );
                         }
                         for (up, offset, label) in [
@@ -1330,10 +1334,10 @@ impl Workbench {
     fn sheet_bottom(&mut self, ctx: &Context) {
         egui::TopBottomPanel::bottom("sheet-workbench-bottom")
             .exact_height(chrome::STATUS_HEIGHT)
-            .frame(chrome::strip().inner_margin(egui::Margin::symmetric(12, 0)))
+            .frame(chrome::strip(ctx).inner_margin(egui::Margin::symmetric(12, 0)))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    let narrow = chrome::narrow_workspace(ctx.content_rect().width());
+                    let narrow = chrome::narrow_workspace(chrome::layout_width(ctx));
                     let font = FontId::proportional(if narrow { 15.0 } else { 16.0 });
                     let set = self.t("Sheet set", "图纸集");
                     let toggle = self.sheet_footer_button(ui, set, Some("sheet_pages"), &font);
@@ -1414,7 +1418,7 @@ impl Workbench {
     ) -> egui::Response {
         let text = ui
             .painter()
-            .layout_no_wrap(label.to_owned(), font.clone(), INK);
+            .layout_no_wrap(label.to_owned(), font.clone(), chrome::colors(ui).ink);
         let inset = if icon.is_some() { 36.0 } else { 8.0 };
         let (rect, response) = ui.allocate_exact_size(
             Vec2::new(inset + text.size().x + 34.0, 36.0),
@@ -1431,7 +1435,7 @@ impl Workbench {
         ui.painter().galley(
             rect.left_center() + Vec2::new(inset, -text.size().y / 2.0),
             text,
-            INK,
+            chrome::colors(ui).ink,
         );
         if let Some(arrow) = self.icons.image("chevron_down", 16.0) {
             arrow.paint_at(
@@ -1445,7 +1449,7 @@ impl Workbench {
     fn sheet_tools(&mut self, ctx: &Context, has_sheet: bool) {
         egui::TopBottomPanel::top("sheet-workbench-top")
             .exact_height(chrome::COMMAND_HEIGHT)
-            .frame(chrome::strip())
+            .frame(chrome::strip(ctx))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     let width = self.common_commands(ui, ctx);
@@ -1486,18 +1490,14 @@ impl Workbench {
     }
 
     fn sheet_rail(&mut self, ctx: &Context, has_sheet: bool) {
-        let show_labels = chrome::sidebar_labels(
-            ctx.content_rect().width(),
+        let rail = chrome::RailLayout::new(
+            chrome::layout_width(ctx),
             self.imports.navigation.sidebar_labels,
         );
         egui::SidePanel::left("sheet-workbench-rail")
-            .exact_width(chrome::rail_width(self.chinese))
+            .exact_width(rail.width())
             .resizable(false)
-            .frame(
-                chrome::strip()
-                    .fill(PANEL)
-                    .inner_margin(chrome::rail_margin(ctx.content_rect().width())),
-            )
+            .frame(chrome::strip(ctx).fill(chrome::context_colors(ctx).panel).inner_margin(rail.margin))
             .show(ctx, |ui| {
                 let tools = [
                     (Tool::Select, "select", self.t("Select", "选择")),
@@ -1507,8 +1507,7 @@ impl Workbench {
                     (Tool::Pan, "pan", self.t("Pan", "平移")),
                     (Tool::Zoom, "zoom", self.t("Zoom", "缩放")),
                 ];
-                ui.spacing_mut().item_spacing.y = 3.0;
-                chrome::tool_rail(ui, "sheet-tools", tools.len(), self.chinese, |ui| {
+                chrome::tool_rail(ui, "sheet-tools", tools.len(), self.chinese, rail, |ui| {
                     for (tool, icon, label) in tools {
                         let selected = self.sheets.tool == tool;
                         let enabled = has_sheet && (tool != Tool::View || !self.views.is_empty());
@@ -1516,7 +1515,7 @@ impl Workbench {
                             enabled,
                             egui::Button::new("")
                                 .frame(false)
-                                .min_size(Vec2::splat(chrome::TOOL_TILE_SIDE)),
+                                .min_size(Vec2::splat(rail.tile)),
                         );
                         button.widget_info(|| {
                             egui::WidgetInfo::selected(
@@ -1532,7 +1531,7 @@ impl Workbench {
                             selected,
                             &self.icons,
                             icon,
-                            show_labels.then(|| {
+                            rail.labels.then(|| {
                                 let size = if tool == Tool::Dimension && !self.chinese {
                                     16.0
                                 } else {
@@ -1541,7 +1540,7 @@ impl Workbench {
                                 (label, FontId::proportional(size))
                             }),
                         );
-                        if chrome::sidebar_hint(button, label, !show_labels).clicked() {
+                        if chrome::sidebar_hint(button, label, !rail.labels).clicked() {
                             self.sheets.tool(tool);
                             if tool == Tool::View {
                                 self.sheets.page = Page::View;
@@ -1566,7 +1565,7 @@ impl Workbench {
         egui::SidePanel::right("sheet-workbench-sidebar")
             .exact_width(width)
             .resizable(false)
-            .frame(chrome::strip().fill(PANEL))
+            .frame(chrome::strip(ctx).fill(chrome::context_colors(ctx).panel))
             .show(ctx, |ui| {
                 let show_labels =
                     chrome::inspector_labels(window_width, self.imports.navigation.sidebar_labels);
@@ -1593,7 +1592,7 @@ impl Workbench {
                     let text = ui.painter().layout_no_wrap(
                         label.to_owned(),
                         FontId::proportional(14.0),
-                        INK,
+                        chrome::colors(ui).ink,
                     );
                     let padding = (cell - icon_size - 8.0 - text.size().x) * 0.5;
                     if chrome::sidebar_tab(
@@ -1664,7 +1663,7 @@ impl Workbench {
                 ui.painter().hline(
                     strip.x_range(),
                     strip.bottom() - 0.5,
-                    Stroke::new(1.0_f32, LINE),
+                    Stroke::new(1.0_f32, chrome::colors(ui).line),
                 );
                 let Some(sheet) = sheet else {
                     return;
@@ -1672,7 +1671,7 @@ impl Workbench {
                 egui::TopBottomPanel::bottom("sheet-export")
                     .exact_height(78.0)
                     .show_separator_line(false)
-                    .frame(egui::Frame::new().fill(PANEL).inner_margin(egui::Margin {
+                    .frame(egui::Frame::new().fill(chrome::colors(ui).panel).inner_margin(egui::Margin {
                         left: inset,
                         right: inset - 6,
                         ..egui::Margin::ZERO
@@ -1682,7 +1681,7 @@ impl Workbench {
                         ui.painter().hline(
                             body.x_range(),
                             body.top() + 0.5,
-                            Stroke::new(1.0_f32, LINE),
+                            Stroke::new(1.0_f32, chrome::colors(ui).line),
                         );
                         ui.horizontal_centered(|ui| {
                             ui.spacing_mut().item_spacing.x = 12.0;
@@ -1690,13 +1689,7 @@ impl Workbench {
                             let enabled = !self.busy && !self.sheets.exporting;
                             let pdf = ui.add_enabled(
                                 enabled && self.sheet_can_export(sheet, Format::Pdf),
-                                egui::Button::new(
-                                    RichText::new(self.t("Export PDF", "导出 PDF"))
-                                        .font(chrome::medium(17.0))
-                                        .color(Color32::WHITE),
-                                )
-                                .fill(INK)
-                                .min_size(size),
+                                chrome::dialog_primary(self.t("Export PDF", "导出 PDF")).min_size(size),
                             );
                             if pdf.clicked() {
                                 self.export_sheet(ctx, Format::Pdf);
@@ -1940,7 +1933,7 @@ impl Workbench {
         let Some(item) = selected else {
             ui.label(
                 RichText::new(self.t("Select a view on this sheet.", "选择图纸中的视图。"))
-                    .color(MUTED),
+                    .color(chrome::colors(ui).muted),
             );
             self.sheet_summary(ui, sheet, wide);
             return;
@@ -2002,7 +1995,7 @@ impl Workbench {
                         .update_while_editing(false),
                 );
             });
-            let narrow = chrome::narrow_workspace(ui.ctx().content_rect().width());
+            let narrow = chrome::narrow_workspace(chrome::layout_width(ui.ctx()));
             let mut position_fields = |ui: &mut Ui| {
                 for (axis, label) in [
                     self.t("Position X", "水平位置"),
@@ -2035,11 +2028,13 @@ impl Workbench {
             if narrow {
                 ui.add_space(6.0);
                 ui.separator();
-                egui::CollapsingHeader::new(
-                    RichText::new(self.t("Position", "位置")).font(chrome::medium(18.0)),
-                )
-                .id_salt("sheet-view-position")
-                .show_unindented(ui, position_fields);
+                chrome::section(
+                    ui,
+                    egui::Id::new("sheet-view-position"),
+                    self.t("Position", "位置"),
+                    false,
+                    position_fields,
+                );
             }
             if item.problem.as_deref() == Some("raster") {
                 vector = ui
@@ -2548,7 +2543,7 @@ impl Workbench {
                     self.t("Automatically display measured value", "自动显示测量值"),
                 );
                 if *setting {
-                    ui.label(RichText::new(value).color(MUTED));
+                    ui.label(RichText::new(value).color(chrome::colors(ui).muted));
                     automatic = true;
                 }
             }
@@ -2572,7 +2567,7 @@ impl Workbench {
                         "Enter for a new line · Ctrl+Enter to apply",
                         "Enter 换行 · Ctrl+Enter 应用",
                     ))
-                    .color(MUTED),
+                    .color(chrome::colors(ui).muted),
                 );
             }
             chrome::dialog_actions(ui, |ui| {
@@ -2759,22 +2754,24 @@ fn sheet_text_preview(
 fn sheet_check_style(ui: &mut Ui, checked: bool) {
     ui.spacing_mut().icon_width = 15.0;
     ui.spacing_mut().icon_width_inner = 9.0;
+    let colors = chrome::colors(ui);
     let field = &mut ui.visuals_mut().widgets.inactive;
     field.corner_radius = 0.into();
-    field.bg_fill = if checked { INK } else { PAPER };
-    field.bg_stroke = Stroke::new(1.0_f32, if checked { INK } else { MUTED });
-    field.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
+    field.bg_fill = if checked { colors.ink } else { colors.paper };
+    field.bg_stroke = Stroke::new(1.0_f32, if checked { colors.ink } else { colors.muted });
+    field.fg_stroke = Stroke::new(1.5_f32, colors.paper);
 }
 
 fn sheet_checkbox(ui: &mut Ui, value: &mut bool, label: &str) {
     ui.scope(|ui| {
         sheet_check_style(ui, *value);
-        ui.checkbox(value, RichText::new(label).color(INK));
+        ui.checkbox(value, RichText::new(label).color(chrome::colors(ui).ink));
     });
 }
 
 fn sheet_form_style(ui: &mut Ui) {
     let wide = ui.available_width() > 300.0;
+    let colors = chrome::colors(ui);
     let style = ui.style_mut();
     style.spacing.item_spacing = if wide {
         Vec2::new(15.0, 9.0)
@@ -2785,8 +2782,8 @@ fn sheet_form_style(ui: &mut Ui) {
     style.spacing.icon_spacing = 10.0;
     style.drag_value_text_style = egui::TextStyle::Body;
     let field = &mut style.visuals.widgets.inactive;
-    field.weak_bg_fill = PANEL;
-    field.bg_fill = PANEL;
+    field.weak_bg_fill = colors.panel;
+    field.bg_fill = colors.panel;
     field.bg_stroke = Stroke::NONE;
 }
 

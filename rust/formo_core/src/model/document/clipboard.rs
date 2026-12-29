@@ -6,9 +6,181 @@ use crate::model::{
     batch::Batch, hierarchy, textures::Tile, Access, ClipPlacements, GestureMode, RequestControl,
 };
 use formo_api::{Action, Element, EventEntry, EventOrigin, EventSource, Reply, Request, Unit};
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::{HashMap, HashSet}, sync::Arc};
+
+/// A validated, private source for a library card. Decoding and building its
+/// wire preview need no access to an open editing session.
+pub struct StarterModel {
+    source: Document,
+    name: String,
+    edges: Vec<[[f32; 3]; 2]>,
+}
+
+impl StarterModel {
+    pub fn decode(bytes: &[u8], name: String) -> Result<Self> {
+        let source = super::legacy_insert::starter::source(bytes, name.clone())?;
+        let wire = source.objects[0].mesh.as_ref().ok_or_else(hierarchy::missing)?.wire();
+        let edges = wire.edges.iter().map(|e| e.map(|i| wire.points[i].map(|v| v as f32))).collect();
+        Ok(Self { source, name, edges })
+    }
+
+    /// Resolve resources only after rechecking the original destination revision.
+    pub fn bind(self, dest: &Document, base: &str) -> Result<(GeometryClip, Vec<[[f32; 3]; 2]>)> {
+        dest.check_starter_scope(base)?;
+        let revision = self.source.ctx.revision();
+        let clip = dest.prepare_insert(base, &self.source, &revision, self.name, true)?;
+        Ok((clip, self.edges))
+    }
+}
+
+// A direct M/Q copy and a clipboard paste can stamp identical geometry.
+// Only the gesture has an observed selection to restore on its first undo.
+struct MemberCopy {
+    revision: String,
+    parent: Vec<String>,
+    selection: Arc<super::CopiedSelection>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClipScope {
+    Anywhere,
+    // Independent native signs and terrain already provide their own isolation.
+    Root,
+    // Terrain with survey or profile bindings stays in its source project.
+    ProjectRoot,
+}
+
+// Preserve only the named layers referenced by this clip and their ancestor
+// links. Two leaves with matching names and immediate parents can still sit
+// in different branches. Unfiled layers must not acquire a folder on transfer.
+#[derive(Clone, Default)]
+struct LayerPaths {
+    layers: HashMap<String, (Option<String>, bool)>,
+    folders: HashMap<String, Option<String>>,
+    // Untagged owners, edges and faces use Layer 0. This is not a request
+    // to import its other style settings or replace the destination layer.
+    default_printable: Option<bool>,
+    // An insertion wrapper can reuse a name from the source. Both
+    // bindings must then survive until the last repeated placement.
+    bricks: HashMap<String, Vec<BoundBrick>>,
+    // Insertion requires named source layers to match, even when nothing
+    // needs importing. Ordinary clipboard copies use the receiving style.
+    // Built-in line colours are project settings, separate from Layer.
+    matched: HashMap<String, (formo_api::Layer, Option<[f64; 3]>)>,
+}
+
+// Cross-project transfers retain the receiving layer's style. Compare only
+// matching masonry families when at least one side uses a project size.
+// A material, unrelated hatch or unused library entry is not a dependency.
+#[derive(Clone, Copy)]
+struct BoundBrick {
+    pattern: formo_api::HatchPattern,
+    size: formo_api::BrickSize,
+    from_project: bool,
+}
+
+impl BoundBrick {
+    fn read(doc: &Document, layer: &formo_api::Layer) -> Option<Self> {
+        let hatch = layer.hatch.filter(|h| h.pattern.is_brick())?;
+        let resolved = doc.bricks.resolve(hatch);
+        Some(Self {
+            pattern: hatch.pattern,
+            size: resolved.brick_mm.unwrap_or_else(|| hatch.pattern.default_brick_size()),
+            from_project: hatch.brick_mm.is_none() && resolved.brick_mm.is_some(),
+        })
+    }
+}
+
+impl LayerPaths {
+    fn record_brick(&mut self, doc: &Document, layer: &formo_api::Layer) {
+        if let Some(size) = BoundBrick::read(doc, layer) {
+            self.bricks.entry(layer.name.clone()).or_default().push(size);
+        }
+    }
+
+    fn check_brick(&self, doc: &Document, layer: &formo_api::Layer) -> Result<()> {
+        if let Some(sizes) = self.bricks.get(&layer.name) {
+            let Some(now) = BoundBrick::read(doc, layer) else { return Ok(()) };
+            if sizes.iter().any(|original| {
+                (original.from_project || now.from_project)
+                    && original.pattern.same_brick_kind(now.pattern)
+                    && original.size != now.size
+            }) {
+                return fail("layer_bricks", "Match the inherited brick sizes in both projects.");
+            }
+        }
+        Ok(())
+    }
+
+    fn capture(&mut self, doc: &Document, names: &HashSet<&String>) -> Result<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        for layer in doc.layers.iter().filter(|l| names.contains(&l.name)) {
+            self.record_brick(doc, layer);
+            self.layers.insert(layer.name.clone(), (layer.folder.clone(), layer.printable));
+            let mut key = layer.folder.as_ref();
+            while let Some(name) = key {
+                if self.folders.contains_key(name) {
+                    break;
+                }
+                let folder = doc.layer_folders.iter().find(|f| &f.name == name)
+                    .ok_or_else(hierarchy::missing)?;
+                self.folders.insert(name.clone(), folder.parent.clone());
+                key = folder.parent.as_ref();
+            }
+        }
+        Ok(())
+    }
+
+    fn check(&self, doc: &Document, pending: &[formo_api::Layer], allow_missing: bool) -> Result<()> {
+        if self.default_printable.is_some_and(|print| print != doc.layers[0].printable) {
+            return fail("layer_print", "Match default layer printing in both projects.");
+        }
+        if self.default_printable.is_some() {
+            self.check_brick(doc, &doc.layers[0])?;
+        }
+        if self.layers.is_empty() {
+            return Ok(());
+        }
+        let matches = self.folders.iter().all(|(name, parent)| {
+            doc.layer_folders.iter().any(|row| &row.name == name && &row.parent == parent)
+        });
+        let mut found = 0;
+        let mut filed = 0;
+        for layer in doc.layers.iter().chain(pending) {
+            if let Some((expected, printable)) = self.layers.get(&layer.name) {
+                if expected != &layer.folder {
+                    return fail("layer_folder", "Match the layer folder in both projects.");
+                }
+                if *printable != layer.printable {
+                    return fail("layer_print", "Match layer printing in both projects.");
+                }
+                self.check_brick(doc, layer)?;
+                if let Some((bound, colour)) = self.matched.get(&layer.name) {
+                    if bound != layer || doc.lines.color(layer) != *colour {
+                        return fail("conflict", "Insert with unchanged project layer settings and line colours.");
+                    }
+                }
+                found += 1;
+                filed += usize::from(expected.is_some());
+            }
+        }
+        // A destination may lack an unfiled layer at clipboard binding,
+        // but every reference must resolve before any placement.
+        if !matches || filed != self.layers.values().filter(|(path, _)| path.is_some()).count() {
+            return fail("layer_folder", "Match the layer folder path in both projects.");
+        }
+        if !allow_missing && found != self.layers.len() {
+            return fail("missing_layer", "Restore the referenced layers before pasting.");
+        }
+        Ok(())
+    }
+}
 
 pub struct GeometryClip {
+    member_copy: Option<Box<MemberCopy>>,
+    resources: Option<Box<crate::model::ModelResources>>,
     id: uuid::Uuid,
     document: String,
     state: u64,
@@ -26,6 +198,11 @@ pub struct GeometryClip {
     depth: usize,
     // Keep the root classification when import strips source IDs.
     groups_only: bool,
+    scope: ClipScope,
+    // Undoing a survey import can free a slot for an unrelated import.
+    // A clip may reuse that slot only while it denotes the very same record.
+    surveys: Vec<(usize, std::sync::Weak<crate::model::survey::Survey>)>,
+    layer_paths: Arc<LayerPaths>,
     rows: Vec<Creation>,
     paints: Vec<(String, [f64; 3], Option<Arc<Tile>>)>,
 }
@@ -40,6 +217,7 @@ pub(super) struct Paste<'a> {
 impl Paste<'_> {
     pub(super) fn mode(&self) -> GestureMode<'_> {
         GestureMode::Paste {
+            resources: self.clip.resources.as_deref(),
             rows: &self.clip.rows,
             definitions: &self.clip.definitions,
             family: self.family,
@@ -48,8 +226,8 @@ impl Paste<'_> {
         }
     }
 
-    pub(super) fn series(&self) -> super::array::Series {
-        super::array::Series::paste(self.clip.id, self.path, self.placements)
+    pub(super) fn series(&self, source: Option<Arc<super::CopiedSelection>>) -> super::array::Series {
+        super::array::Series::paste(self.clip.id, self.path, self.placements, source)
     }
 }
 
@@ -98,22 +276,39 @@ impl GeometryClip {
                 .any(|row| row.container.is_some() || row.source_id().is_some())
     }
 
+    /// The snapshot includes a sign or terrain that cannot be nested.
+    pub fn root_only(&self) -> bool {
+        self.scope != ClipScope::Anywhere
+    }
+
+    /// A survey or profile bound at capture restricts this clip to its source.
+    pub fn local_only(&self) -> bool {
+        self.scope == ClipScope::ProjectRoot
+    }
+
     /// A cross-project transfer rebuilds every family in the destination.
     /// Destination-local array seeds cannot be used as transfer sources.
     pub fn permits_transfer(&self, path: &[String]) -> bool {
-        path.len() + self.depth <= hierarchy::MAX_DEPTH
+        let allowed = match self.scope {
+            ClipScope::Anywhere => true,
+            ClipScope::Root => path.is_empty() && !self.fresh_import,
+            ClipScope::ProjectRoot => false,
+        };
+        allowed
+            && path.len() + self.depth <= hierarchy::MAX_DEPTH
             && (self.independent() || self.component_selection())
     }
 
     /// The selection must fit under at least one parent. Linked and
     /// detached curves are resolved separately during document admission.
     pub fn permits_embedding(&self) -> bool {
-        self.depth < hierarchy::MAX_DEPTH
+        !self.root_only() && self.depth < hierarchy::MAX_DEPTH
     }
 
     /// An independent copy may enter another group, never its own subtree.
     pub fn permits_path(&self, path: &[String]) -> bool {
-        path.len() + self.depth <= hierarchy::MAX_DEPTH
+        (path.is_empty() || !self.root_only())
+            && path.len() + self.depth <= hierarchy::MAX_DEPTH
             && (path.is_empty()
                 || self.fresh_import
                 || !self
@@ -124,6 +319,281 @@ impl GeometryClip {
 }
 
 impl Document {
+    /// Prepare the visible model as one independent group at the source
+    /// origin. The source may be open or a decoded file snapshot. Paste
+    /// allocates all destination IDs and rechecks the destination layers.
+    pub fn prepare_model_insert(
+        &self,
+        base: &str,
+        source: &Document,
+        source_base: &str,
+        name: String,
+    ) -> Result<GeometryClip> {
+        self.prepare_insert(base, source, source_base, name, false)
+    }
+
+    /// Check a session-local library binding against the original owner.
+    /// Replacing the occurrence with a different family invalidates it.
+    pub fn is_root_definition(&self, id: &str) -> bool {
+        self.index.get(id).is_some_and(|&at| self.objects[at].source_id() == Some(id))
+    }
+
+    /// Prepare one bundled definition. The returned preview and pending
+    /// clip share the same local coordinates and bottom-centre anchor.
+    pub fn prepare_starter_insert(&self, base: &str, bytes: &[u8], name: String)
+        -> Result<(GeometryClip, Vec<[[f32; 3]; 2]>)>
+    {
+        self.check_starter_scope(base)?;
+        StarterModel::decode(bytes, name)?.bind(self, base)
+    }
+
+    fn check_starter_scope(&self, base: &str) -> Result<()> {
+        if self.ctx.revision() != base || self.ctx.editing_group {
+            return fail("conflict", "Leave group editing and choose the component again.");
+        }
+        Ok(())
+    }
+
+    fn prepare_insert(
+        &self, base: &str, source: &Document, source_base: &str, name: String, starter: bool,
+    ) -> Result<GeometryClip> {
+        if self.ctx.revision() != base || source.ctx.revision() != source_base
+            || self.ctx.document_id == source.ctx.document_id
+        {
+            return fail("conflict", "Choose another open model at its current revision.");
+        }
+        if !source.dimensions.is_empty() || !source.labels.is_empty()
+            || !source.reference_images.is_empty() || !source.plugin_data.is_empty()
+            || !source.site.routes.is_empty() || !source.site.markers.is_empty()
+            || !source.site.surveys.is_empty() || source.site.datum.is_some()
+        {
+            return fail("protected_model", "Keep dimensions, labels, reference images and linked data in their original project.");
+        }
+        let skip = source.initial_figure();
+        let count = source.objects.len() - usize::from(skip.is_some());
+        if !(1..=formo_api::MAX_GROUP_MEMBERS).contains(&count) {
+            return fail("model_size", "Insert 1 to 255 objects apart from the initial figure.");
+        }
+        let control = RequestControl::default();
+        let mut reader = Batch::new(source, Unit::M, true, &control);
+        let mut children = Vec::with_capacity(count);
+        for root in &source.objects {
+            if Some(root.object.id.as_str()) != skip {
+                children.push(reader.capture_row(&[], root.object.id.clone(), &[], None)?);
+            }
+        }
+        // An existing independent group already provides the isolation
+        // boundary. Stamp its pose relative to the file origin just once.
+        let single = children.len() == 1 && (children[0].container.is_some() || starter);
+        let terrain = children.iter().any(|row| {
+            row.container
+                .as_ref()
+                .is_some_and(|group| group.terrain.is_some())
+        });
+        if terrain && (!single || starter) {
+            return fail(
+                "model_terrain",
+                "Copy unbound terrain separately and paste it at the project root.",
+            );
+        }
+        let lettering = children.iter().any(|row| {
+            row.container
+                .as_ref()
+                .is_some_and(|group| group.text.is_some())
+        });
+        if lettering && (!single || starter) {
+            return fail(
+                "model_lettering",
+                "The model contains lettering and other objects. Copy the sign and paste it at the project root.",
+            );
+        }
+        let roots = if lettering || terrain {
+            // A sign or terrain named "Group" still has an authored label.
+            children
+        } else if single {
+            // Native Make Group uses a localized placeholder. Old projects
+            // used a numbered one. Only replace these exact patterns.
+            let label = &mut children[0].object.name;
+            if matches!(label.as_str(), "Group" | "组")
+                || label.strip_prefix("Group ").is_some_and(|n| {
+                    !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+                })
+            {
+                *label = crate::model::batch::name(name)?;
+            }
+            children
+        } else {
+            let target = Batch::new(self, Unit::M, true, &control);
+            let mut object = target.placement_record(
+                uuid::Uuid::new_v4().simple().to_string(), Some(name), [0.; 3], "", None,
+            )?;
+            // Its destination layer is bound below, never against a source
+            // layer with a coincidentally matching name.
+            object.layer = None;
+            object.child_count = children.len();
+            vec![Creation {
+                object,
+                mesh: None,
+                container: Some(Box::new(hierarchy::Container {
+                    source: None,
+                    text: None,
+                    terrain: None,
+                    children,
+                })),
+            }]
+        };
+        let rebind_root = starter || !single;
+        let clip = source.freeze_rows(roots, None, rebind_root)?;
+        if clip.local_only() {
+            return fail(
+                "model_terrain",
+                "Keep surveyed or profiled terrain in its original project.",
+            );
+        }
+        if !clip.permits_transfer(&[]) {
+            return fail("limit", "Reduce the nesting depth before inserting the model.");
+        }
+        // Detach families while their original palette and definitions can
+        // still be verified. Only then bind the frozen tree to its destination.
+        let mut local = if clip.component_selection() {
+            if !source.retains_clip_owners(&clip) {
+                return fail("conflict", "Check the source component definitions.");
+            }
+            source.map_definitions(source, &clip, &Default::default())?
+        } else {
+            clip
+        };
+        local.fresh_import = true;
+        local.document = self.ctx.document_id.clone();
+        local.state = self.history_state;
+        self.bind_model_resources(source, &mut local, base)?;
+        if rebind_root {
+            local.rows[0].object.layer = self.ctx.active_layer.clone();
+            let paths = Arc::make_mut(&mut local.layer_paths);
+            if let Some(name) = &self.ctx.active_layer {
+                paths.capture(self, &HashSet::from([name]))?;
+            } else {
+                paths.default_printable = Some(self.layers[0].printable);
+                paths.record_brick(self, &self.layers[0]);
+            }
+        }
+        Ok(local)
+    }
+
+    fn bind_model_resources(
+        &self, source: &Document, clip: &mut GeometryClip, base: &str,
+    ) -> Result<()> {
+        let mut additions = crate::model::ModelResources {
+            base: base.to_owned(), layers: Vec::new(), paints: Vec::new(),
+        };
+        let existing: std::collections::HashMap<_,_> =
+            self.layers.iter().map(|l| (&l.name,l)).collect();
+        let mut matched = HashMap::new();
+        for layer in source.layers.iter().filter(|l| clip.layer_paths.layers.contains_key(&l.name)) {
+            if !layer.writable() || layer.pat.is_some() || layer.lin.is_some() {
+                return fail("layer", "Check locked layers and external pattern definitions.");
+            }
+            let colour = source.lines.color(layer);
+            if self.lines.color(layer) != colour {
+                return fail("layer", "Match the line type colours in both projects.");
+            }
+            if let Some(other) = existing.get(&layer.name) {
+                if *other != layer {
+                    return fail("layer", "Match the layer settings in both projects.");
+                }
+            } else {
+                additions.layers.push(layer.clone());
+            }
+            matched.insert(layer.name.clone(), (layer.clone(), colour));
+        }
+        if !matched.is_empty() {
+            Arc::make_mut(&mut clip.layer_paths).matched = matched;
+        }
+        // Insertion may supply a missing layer, but never create a directory.
+        clip.layer_paths.check(self, &additions.layers, false)?;
+        let tiles: std::collections::HashMap<_,_> = self.textures.iter().collect();
+        clip.paints.sort_by_key(|(name,_,_)| source.materials.get_index_of(name));
+        // Reserve even later source keys. An incoming "Brick (2)" must
+        // keep its own identity when "Brick" conflicts in this project.
+        let mut reserved: HashSet<_> = clip.paints.iter().map(|p| p.0.clone()).collect();
+        let mut names = HashMap::new();
+        let mut probes = 1_000_000usize;
+        for (key, rgb, image) in &mut clip.paints {
+            let conflicts = |label: &String| {
+                self.materials.get(label).is_some_and(|color| {
+                    color != rgb || match (tiles.get(label), image.as_ref()) {
+                        (None, None) => false,
+                        (Some(a), Some(b)) => a.metres != b.metres || a.pixels != b.pixels || a.rgba != b.rgba,
+                        _ => true,
+                    }
+                })
+            };
+            if conflicts(key) {
+                for n in 2.. {
+                    if probes == 0 {
+                        return fail("limit", "Reduce the number of colliding material names.");
+                    }
+                    probes -= 1;
+                    let suffix = format!(" ({n})");
+                    let candidate = key.chars().take(120 - suffix.len()).collect::<String>() + &suffix;
+                    if !reserved.contains(&candidate) && !conflicts(&candidate) {
+                        reserved.insert(candidate.clone());
+                        names.insert(std::mem::replace(key, candidate.clone()), candidate);
+                        break;
+                    }
+                }
+            }
+            if self.materials.contains_key(key.as_str()) {
+                *image = tiles.get(&*key).copied().cloned();
+            } else {
+                let channels = crate::paint::rgb8(*rgb);
+                if crate::paint::normalized(channels) != *rgb {
+                    return fail("material_conflict", "Keep the original colour precision.");
+                }
+                additions.paints.push((formo_api::Material {
+                    name: key.clone(), rgb: Some(channels),
+                },image.clone()));
+            }
+        }
+        let count = additions.layers.len() + additions.paints.len();
+        if count > formo_api::MAX_STEPS {
+            return fail("limit","Insert at most 256 new layers and materials at a time.");
+        }
+        if !names.is_empty() {
+            // Preserve one immutable mesh per detached definition, including
+            // when all the numbered materials already exist on a repeat insert.
+            let mut slots = clip.definitions.iter();
+            let mut mapped = HashMap::<usize, crate::model::Mesh>::new();
+            hierarchy::visit_mut(&mut clip.rows, true, &mut |row, _| {
+                let family = slots.next().copied().flatten();
+                if let Some(key) = &mut row.object.material {
+                    if let Some(name) = names.get(key) {
+                        *key = name.clone();
+                    }
+                }
+                if let Some(mesh) = &mut row.mesh {
+                    if let Some(shared) = family.and_then(|id| mapped.get(&id)) {
+                        *mesh = shared.clone();
+                    } else {
+                        *mesh = super::ResourceKind::Material.remap_mesh(mesh, |key| {
+                            names.get(key).map(String::as_str)
+                        })?;
+                        if let Some(id) = family {
+                            mapped.insert(id, mesh.clone());
+                        }
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        if count > 0 {
+            let control = RequestControl::default();
+            Batch::new(self, Unit::M, true, &control).model_resources(&additions)?;
+            clip.resources = Some(Box::new(additions));
+        }
+        Ok(())
+    }
+
     /// Resolve all indices in one observed revision. Independent geometry
     /// survives source changes. Shared occurrences recheck the definition.
     pub fn capture_geometry(
@@ -131,6 +601,30 @@ impl Document {
         base: &str,
         path: &[String],
         selection: Vec<(String, Vec<Element>)>,
+    ) -> Result<GeometryClip> {
+        self.capture_rows(base, path, selection, false)
+    }
+
+    /// Capture a direct move-copy or rotate-copy in an open ordinary group.
+    /// Retain the validated rows separately from the frozen placement mesh.
+    pub fn capture_member_copy(
+        &self,
+        base: &str,
+        path: &[String],
+        selection: Vec<(String, Vec<Element>)>,
+    ) -> Result<GeometryClip> {
+        if path.is_empty() {
+            return fail("scope", "Select direct children in an open group.");
+        }
+        self.capture_rows(base, path, selection, true)
+    }
+
+    fn capture_rows(
+        &self,
+        base: &str,
+        path: &[String],
+        selection: Vec<(String, Vec<Element>)>,
+        member_copy: bool,
     ) -> Result<GeometryClip> {
         if self.ctx.revision() != base || path.len() > hierarchy::MAX_DEPTH {
             return fail("conflict", "Select geometry in the current revision.");
@@ -155,13 +649,33 @@ impl Document {
         let mut batch = Batch::new(self, Unit::M, true, &control);
         let mut seen = HashSet::new();
         let mut rows = Vec::with_capacity(selection.len());
+        let mut picked = member_copy.then(super::CopiedSelection::default);
         for (id, elements) in selection {
             if !seen.insert(id.clone()) {
                 return fail("selection", "Select each source only once.");
             }
-            rows.push(batch.capture_row(path, id, &elements, inherited)?);
+            let row = batch.capture_row(path, id, &elements, inherited)?;
+            if let Some(pick) = &mut picked {
+                if elements.is_empty() {
+                    pick.whole.push(row.object.id.clone());
+                } else {
+                    pick.parts.insert(row.object.id.clone(), elements);
+                }
+            }
+            rows.push(row);
         }
-        self.freeze_geometry(rows)
+        let mut clip = self.freeze_geometry(rows)?;
+        if let Some(selection) = picked {
+            if !clip.includes_group() {
+                return fail("scope", "Select a subgroup or component instance.");
+            }
+            clip.member_copy = Some(Box::new(MemberCopy {
+                revision: base.to_owned(),
+                parent: path.to_vec(),
+                selection: Arc::new(selection),
+            }));
+        }
+        Ok(clip)
     }
 
     /// Copy selected elements out of an open leaf component. Read local
@@ -185,6 +699,22 @@ impl Document {
         self.freeze_geometry(vec![row])
     }
 
+    fn accepts_transfer(&self, source: &Document, clip: &GeometryClip) -> bool {
+        source.ctx.document_id == clip.document
+            && clip.permits_transfer(&[])
+            && (clip.scope != ClipScope::Root || self.ctx.document_id != source.ctx.document_id)
+    }
+
+    // Unlike model insertion, ordinary paste cannot add missing resources.
+    // Same-project copies continue to follow the original layers after moves.
+    fn check_transfer_paths(&self, source: &Document, clip: &GeometryClip) -> Result<()> {
+        if self.ctx.document_id != source.ctx.document_id {
+            clip.layer_paths.check(source, &[], false)?;
+            clip.layer_paths.check(self, &[], true)?;
+        }
+        Ok(())
+    }
+
     /// Explicit transfer between two open native projects. The ordinary
     /// paste methods still reject foreign handles. Resolve paint by content
     /// before minting a destination-local clip, never by name alone.
@@ -193,15 +723,16 @@ impl Document {
         source: &Document,
         clip: &GeometryClip,
     ) -> Result<GeometryClip> {
-        if source.ctx.document_id != clip.document || !clip.independent() {
+        if !clip.independent() || !self.accepts_transfer(source, clip) {
             return fail(
                 "conflict",
                 "Copy independent geometry from an open project.",
             );
         }
+        self.check_transfer_paths(source, clip)?;
         self.check_clip_paints(clip)?;
-        let mut local = self.freeze_geometry(clip.rows.clone())?;
-        local.fresh_import = self.ctx.document_id != source.ctx.document_id;
+        let mut local = self.freeze_rows(clip.rows.clone(), Some(clip), false)?;
+        local.fresh_import = clip.fresh_import || self.ctx.document_id != source.ctx.document_id;
         Ok(local)
     }
 
@@ -280,6 +811,8 @@ impl Document {
     /// Rebind each surviving family to the same owner as the reviewed
     /// removal. Only families with no remaining placements need a new mesh.
     pub fn prepare_root_cut(&self, clip: &GeometryClip) -> Result<GeometryClip> {
+        // Only shared leaves change owners here. Freezing again preserves
+        // the placement restrictions of signs and terrain.
         if clip.state != self.history_state
             || clip.document != self.ctx.document_id
             || clip.owners.is_empty()
@@ -321,6 +854,9 @@ impl Document {
         clip: &GeometryClip,
         live: &std::collections::HashMap<&str, &str>,
     ) -> Result<GeometryClip> {
+        if !self.retains_surveys(clip) {
+            return fail("conflict", "Review the terrain survey again.");
+        }
         let mut staged = self.map_definitions(self, clip, live)?;
         staged.staged_cut = staged.creates_definitions();
         Ok(staged)
@@ -330,6 +866,7 @@ impl Document {
     /// The workbench publishes it only after the confirmed edit succeeds.
     pub fn prepare_component_cut(&self, clip: &GeometryClip) -> Result<GeometryClip> {
         if clip.owners.is_empty()
+            || clip.root_only()
             || !clip.definitions.is_empty()
             || clip.document != self.ctx.document_id
             || clip.state != self.history_state
@@ -374,8 +911,8 @@ impl Document {
         source: &Document,
         clip: &GeometryClip,
     ) -> Result<GeometryClip> {
-        if source.ctx.document_id != clip.document
-            || !clip.component_selection()
+        if !clip.component_selection()
+            || !self.accepts_transfer(source, clip)
             || !source.retains_clip_owners(clip)
         {
             return fail(
@@ -383,6 +920,7 @@ impl Document {
                 "Copy whole components again from the open source project.",
             );
         }
+        self.check_transfer_paths(source, clip)?;
         self.check_clip_paints(clip)?;
         self.map_definitions(source, clip, &std::collections::HashMap::new())
     }
@@ -430,9 +968,9 @@ impl Document {
             row.object.prototype_id = None;
             Ok(())
         })?;
-        let mut local = self.freeze_geometry(rows)?;
+        let mut local = self.freeze_rows(rows, Some(clip), false)?;
         local.groups_only = clip.groups_only;
-        local.fresh_import = fresh_import;
+        local.fresh_import = clip.fresh_import || fresh_import;
         if !first.is_empty() || !clip.definitions.is_empty() {
             local.definitions = keys
                 .into_iter()
@@ -464,23 +1002,106 @@ impl Document {
     }
 
     pub(super) fn freeze_geometry(&self, rows: Vec<Creation>) -> Result<GeometryClip> {
+        self.freeze_rows(rows, None, false)
+    }
+
+    // Retargeting component owners or importing a clip never changes the
+    // original terrain bindings. An identical UID in the destination may
+    // have its own profiles, unrelated to the incoming placement.
+    fn freeze_rows(
+        &self,
+        rows: Vec<Creation>,
+        original: Option<&GeometryClip>,
+        rebind_root: bool,
+    ) -> Result<GeometryClip> {
         let mut names = std::collections::BTreeSet::new();
+        let mut layers = HashSet::new();
+        let mut uses_default = false;
         let mut owners = HashSet::new();
         let mut depth = 0;
+        let mut scope = original.map_or(ClipScope::Anywhere, |clip| clip.scope);
+        let mut surveys = original.map_or_else(Vec::new, |clip| clip.surveys.clone());
+        let mut terrain_ids = HashSet::new();
         let mut pending: Vec<_> = rows.iter().map(|r| (r, 0)).collect();
         while let Some((row, level)) = pending.pop() {
             depth = depth.max(level);
+            if let Some(group) = &row.container {
+                if group.text.is_some() || group.terrain.is_some() {
+                    if level != 0 {
+                        return fail(
+                            "placement",
+                            "Keep lettering and terrain at the project root.",
+                        );
+                    }
+                    if scope == ClipScope::Anywhere {
+                        scope = ClipScope::Root;
+                    }
+                }
+                if let Some(display) = group.terrain {
+                    if let Some(index) = display.survey {
+                        scope = ClipScope::ProjectRoot;
+                        if original.is_none() {
+                            let record = self
+                                .site
+                                .surveys
+                                .get(index)
+                                .ok_or_else(hierarchy::missing)?;
+                            surveys.push((index, Arc::downgrade(record)));
+                        }
+                    } else if original.is_none() && !self.site.routes.is_empty() {
+                        terrain_ids.insert(row.object.id.as_str());
+                    }
+                }
+            }
             pending.extend(row.children().iter().map(|r| (r, level + 1)));
             if let Some(id) = row.source_id() {
                 owners.insert(id.to_owned());
             }
             names.extend(row.object.material.iter());
+            if original.is_none() && !(rebind_root && level == 0) {
+                layers.extend(row.object.layer.iter());
+                uses_default |= row.object.layer.is_none();
+            }
+            if let Some(mesh) = row.mesh.as_ref().filter(|_| original.is_none() && !uses_default) {
+                // Attributes are sparse. Missing rows and rows containing
+                // only paint both depend on the default layer.
+                let count = mesh.local();
+                uses_default = match mesh.attributes() {
+                    None => count.edges > 0 || count.faces > 0,
+                    Some(attrs) => {
+                        attrs.edges.len() < count.edges
+                            || attrs.faces.len() < count.faces
+                            || attrs.edges.iter().any(|e| e.layer.is_none())
+                            || attrs.faces.iter().any(|f| f.layer.is_none())
+                    }
+                };
+            }
+            if let Some(images) = row.mesh.as_ref().and_then(|mesh| mesh.pictures()) {
+                names.extend(images.iter().map(|image| &image.material));
+                if original.is_none() {
+                    layers.extend(images.iter().map(|image| &image.layer));
+                }
+            }
             if let Some(attrs) = row.mesh.as_ref().and_then(|mesh| mesh.attributes()) {
+                if original.is_none() {
+                    layers.extend(attrs.edges.iter().filter_map(|e| e.layer.as_ref()));
+                    layers.extend(attrs.faces.iter().filter_map(|f| f.layer.as_ref()));
+                }
                 names.extend(attrs.edges.iter().filter_map(|e| e.material.as_ref()));
                 for face in &attrs.faces {
                     names.extend(face.material.iter().chain(&face.back_material));
                 }
             }
+        }
+        if !terrain_ids.is_empty()
+            && self
+                .site
+                .routes
+                .iter()
+                .filter_map(|r| r.terrain_id.as_deref())
+                .any(|id| terrain_ids.contains(id))
+        {
+            scope = ClipScope::ProjectRoot;
         }
         let images: std::collections::HashMap<_, _> = self
             .textures
@@ -494,7 +1115,20 @@ impl Document {
             };
             paints.push((name.clone(), *rgb, images.get(name).map(|t| Arc::clone(t))));
         }
+        let layer_paths = if let Some(clip) = original {
+            Arc::clone(&clip.layer_paths)
+        } else {
+            let mut paths = LayerPaths::default();
+            paths.capture(self, &layers)?;
+            if uses_default {
+                paths.default_printable = Some(self.layers[0].printable);
+                paths.record_brick(self, &self.layers[0]);
+            }
+            Arc::new(paths)
+        };
         Ok(GeometryClip {
+            member_copy: None,
+            resources: None,
             id: uuid::Uuid::new_v4(),
             document: self.ctx.document_id.clone(),
             state: self.history_state,
@@ -503,6 +1137,9 @@ impl Document {
             staged_cut: false,
             fresh_import: false,
             depth,
+            scope,
+            surveys,
+            layer_paths,
             groups_only: rows
                 .iter()
                 .all(|r| r.container.is_some() || r.source_id().is_some()),
@@ -652,6 +1289,14 @@ impl Document {
         )
     }
 
+    fn retains_surveys(&self, clip: &GeometryClip) -> bool {
+        clip.surveys.iter().all(|(index, original)| {
+            self.site.surveys.get(*index).is_some_and(|current| {
+                original.upgrade().is_some_and(|saved| Arc::ptr_eq(current, &saved))
+            })
+        })
+    }
+
     /// A Make Unique on the first occurrence can leave its ID and mesh
     /// unchanged while handing the original definition to another owner.
     /// Never retarget a frozen placement across such a split or history gap.
@@ -706,13 +1351,37 @@ impl Document {
                 "Paste outside the original group.",
             ));
         }
+        if !self.retains_surveys(clip) {
+            return self.ctx.reply().failed(formo_api::Failure::new(
+                "conflict",
+                "The survey changed. Copy the terrain again.",
+            ));
+        }
         if clip.document != self.ctx.document_id || !self.retains_clip_owners(clip) {
             return self.ctx.reply().failed(formo_api::Failure::new(
                 "conflict",
                 "Copy again from the current document and component definition.",
             ));
         }
+        let initial = clip.resources.as_ref().filter(|r| r.base == self.ctx.revision());
+        if clip.fresh_import {
+            let pending = initial.map_or(&[][..], |r| r.layers.as_slice());
+            if let Err(error) = clip.layer_paths.check(self, pending, false) {
+                return self.ctx.reply().failed(error);
+            }
+        }
+        if clip.resources.as_ref().is_some_and(|r| {
+            !path.is_empty() || family.is_some() || (initial.is_none() &&
+                r.layers.iter().any(|l| !self.layers.contains(l)))
+        }) {
+            return self.ctx.reply().failed(formo_api::Failure::new(
+                "conflict", "Insert at the top level with unchanged project layers.",
+            ));
+        }
         if clip.paints.iter().any(|(name, rgb, image)| {
+            if initial.is_some_and(|r| r.paints.iter().any(|(m,_)| m.name == *name)) {
+                return self.materials.contains_key(name) || self.textures.get(name).is_some();
+            }
             self.materials.get(name) != Some(rgb)
                 || match (self.textures.get(name), image.as_deref()) {
                     (None, None) => false,
@@ -734,7 +1403,12 @@ impl Document {
         }
         // Only an immediately continued paste series can reuse destination
         // owners. Relayout above withdraws all old placements and starts fresh.
-        let series = plan.series();
+        // Extensions have a new revision. Their undo selects the prior
+        // copies through the confirmed array prefix, never the old source.
+        let source = clip.member_copy.as_ref()
+            .filter(|m| family.is_none() && m.parent == path && m.revision == base)
+            .map(|m| Arc::clone(&m.selection));
+        let series = plan.series(source);
         let prior = if clip.definitions.is_empty() {
             None
         } else {
@@ -806,6 +1480,7 @@ impl Document {
                 return self.ctx.reply().failed(error);
             }
             GestureMode::Paste {
+                resources: clip.resources.as_deref(),
                 rows: &linked,
                 definitions: &[],
                 family,

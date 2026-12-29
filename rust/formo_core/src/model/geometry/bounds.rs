@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 pub(in crate::model) struct Extent {
     pub stats: Measurement,
     wire: Option<Arc<WireMesh>>,
+    pictures: Option<Arc<[super::super::textures::Reference]>>,
 }
 
 impl Mesh {
@@ -18,6 +19,7 @@ impl Mesh {
         Extent {
             stats: self.local(),
             wire: self.wire_mesh.clone(),
+            pictures: self.edits.as_ref().and_then(|e| e.pictures.clone()),
         }
     }
 }
@@ -26,7 +28,7 @@ impl Mesh {
 #[cfg(feature = "python")]
 impl From<Measurement> for Extent {
     fn from(stats: Measurement) -> Self {
-        Self { stats, wire: None }
+        Self { stats, wire: None, pictures: None }
     }
 }
 
@@ -71,7 +73,8 @@ impl Extent {
         let [lo, hi] = self.stats.bounds;
         let points = self.wire.as_ref().map_or(&[][..], |w| &w.points[..]);
         let corners = if self.wire.is_some() { 0 } else { 8 };
-        points.iter().copied().chain((0..corners).map(move |mask| {
+        let supports = self.pictures.as_deref().unwrap_or_default().iter().flat_map(|image| image.plane_points());
+        points.iter().copied().chain(supports).chain((0..corners).map(move |mask| {
             std::array::from_fn(|i| if mask & (1 << i) == 0 { lo[i] } else { hi[i] })
         }))
     }
@@ -109,6 +112,12 @@ impl Extent {
                 }
             }
             [min, max]
+        } else if self.pictures.is_some() {
+            let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+            for p in self.points() {
+                crate::include_position(&mut bounds, orientation.apply(p));
+            }
+            bounds
         } else if let Some(wire) = &self.wire {
             wire.oriented_bounds(orientation)?
         } else {
@@ -191,6 +200,9 @@ impl Pose {
                 );
             }
         }
+        for image in extent.pictures.as_deref().unwrap_or_default() {
+            image.placed(&self.into())?;
+        }
         let aligned = self.orientation.aligned() && self.orientation.stretch.is_none();
         let mut geometry = extent.project(self.orientation, aligned)?;
         for (i, delta) in self.origin.into_iter().enumerate() {
@@ -207,7 +219,7 @@ impl Pose {
             geometry.bounds[0][i] = min;
             geometry.bounds[1][i] = max;
         }
-        if (!aligned || self.exact_origin.is_some() || self.orientation.stretch.is_some())
+        if (!aligned || extent.pictures.is_some() || self.exact_origin.is_some() || self.orientation.stretch.is_some())
             && !projects_accurately(
                 &self.into(),
                 self.exact_origin.unwrap_or(self.origin),

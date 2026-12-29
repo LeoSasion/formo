@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A trusted interactive gesture may extend a neighboring loose mesh.
 //! Run before receipts, dimensions and FM admission, in the original patch.
-use super::{Document, Patch, Removal, Result};
+use super::{Document, Patch, Regroup, Removal, Result};
 use crate::model::{
     attributes, fail,
     geometry::{placed, Orientation, Point},
@@ -228,10 +228,22 @@ impl Document {
                 | Step::GroupMembers { .. }
                 | Step::UngroupMember { .. }]
                 | [Step::GroupElements { .. }, ..]
-        );
+        ) || request.steps.len() > 1
+            && request
+                .steps
+                .iter()
+                .all(|s| matches!(s, Step::Ungroup { .. }));
+        // The legacy container has no public leaf prototype. Only the
+        // native, revision-bound single command may split the entire tree.
+        let unique_container = request.action == Action::Apply
+            && request.base.is_some()
+            && matches!(request.steps.as_slice(),
+                [Step::MakeUnique { target: formo_api::Target::Id { id } }]
+                if self.index.get(id).is_some_and(|&i| self.objects[i].container.is_some()));
         let eligible = request.action == Action::Apply
             && (matches!(request.steps.last(), Some(Step::PlaceMember { .. }))
                 || linked
+                || unique_container
                 || regroup
                 || linked_placements
                 || matches!(model,
@@ -274,7 +286,7 @@ impl Document {
                             ..
                         }]
                 ));
-        if previous_motion.is_some() && (regroup || array || scoped) {
+        if previous_motion.is_some() && (regroup || array || scoped || unique_container) {
             return self.ctx.reply().failed(formo_api::Failure::new(
                 "conflict",
                 "Please select the original moving elements again.",
@@ -295,6 +307,8 @@ impl Document {
                     super::redraw::motion_mode(changes)
                 } else if array {
                     super::super::GestureMode::GroupCopies
+                } else if unique_container {
+                    super::super::GestureMode::UniqueContainer
                 } else if regroup {
                     super::super::GestureMode::Regroup
                 } else {
@@ -324,6 +338,9 @@ impl Document {
                             return Ok(false);
                         }
                         return doc.join_edited_members(patch, results, false);
+                    }
+                    if !patch.additional_regroups.is_empty() {
+                        return Regroup::join_many(doc, patch, results);
                     }
                     let Some(mut group) = patch.regroup.take() else {
                         return doc.join_drawing(patch, results, bound.as_deref(), draw_wire);
@@ -379,7 +396,8 @@ impl Document {
     }
 
     pub(super) fn loose(&self, o: &Object, mesh: &Mesh) -> bool {
-        o.prototype_id.is_none() && !self.shared.contains_key(&o.id) && self.editable_leaf(o, mesh)
+        mesh.pictures().is_none() && o.prototype_id.is_none()
+            && !self.shared.contains_key(&o.id) && self.editable_leaf(o, mesh)
     }
 
     pub(super) fn editable_leaf(&self, o: &Object, mesh: &Mesh) -> bool {
@@ -390,6 +408,7 @@ impl Document {
             && o.child_count == 0
             && !blocked(o.layer.as_deref().unwrap_or(DEFAULT_LAYER))
             && !blocked(DEFAULT_LAYER)
+            && mesh.pictures().is_none_or(|images| images.iter().all(|p| !blocked(&p.layer)))
             && mesh
                 .attributes()
                 .is_none_or(|a| !attributes::assigned_layers(a).any(blocked))
@@ -460,13 +479,44 @@ impl Document {
             return Ok(false);
         }
         let created = !patch.created.is_empty();
-        let lifted = matches!(results.as_slice(), [Outcome::Reparented { .. }]);
+        let multi = !patch.additional_regroups.is_empty();
+        let released = patch.edited.len();
+        let mut pairs = Vec::new();
+        let mut lifted_rows = match results.as_slice() {
+            [Outcome::Reparented { ids, .. }] => Some(super::array::LiftedRows::new(ids)),
+            _ if multi => {
+                let ids = patch
+                    .edited
+                    .iter()
+                    .map(|e| e.after.id.clone())
+                    .collect::<Vec<_>>();
+                Some(super::array::LiftedRows::new(&ids))
+            }
+            _ => None,
+        };
+        let lifted = lifted_rows.is_some();
         let mut placements: std::collections::HashMap<_, _> = patch
             .edited
             .iter()
             .enumerate()
             .map(|(i, e)| (e.after.id.clone(), i))
             .collect();
+        // Only a root dissolve may choose a measured neighbor over a lifted
+        // member. Freeze the stationary set before earlier contacts add edits.
+        let mut anchored = std::collections::HashSet::<&str>::new();
+        if self.ctx.has_dimensions
+            && (multi
+                || matches!(results.as_slice(), [Outcome::Reparented { parent, .. }]
+                if parent.before.is_some() && parent.after.is_none() && parent.path.is_empty()))
+        {
+            anchored.extend(
+                self.dimensions
+                    .iter()
+                    .flat_map(|d| d.anchor_leaf_ids())
+                    .filter(|id| !placements.contains_key(*id)),
+            );
+        }
+        let mut measured_hosts = std::collections::HashSet::new();
         let mut joined = std::collections::BTreeSet::new();
         let mut work = 4_194_304usize;
         let mut topology_left = 131_072usize;
@@ -571,6 +621,15 @@ impl Document {
                 if joined.contains(id) {
                     continue;
                 }
+                // Each released member must test its own original bounds once.
+                // Absorbing a later one now could miss a neighbor at its far end.
+                if multi
+                    && placements
+                        .get(id)
+                        .is_some_and(|&i| i > index && i < released)
+                {
+                    continue;
+                }
                 let o = placements
                     .get(id)
                     .map_or(&item.object, |&i| &patch.edited[i].after);
@@ -609,7 +668,16 @@ impl Document {
                     && !placements.contains_key(id)
                     && !next.has_rims()
                     && other.authored_curve();
-                let first = (created || restore_arc || stationary_arc) && result.is_none();
+                // Straight loose meshes use the same checked dissolve plan,
+                // with the measured mesh as the base. Its original vertices
+                // and every incident split still pass through transfer_vertices.
+                let measured = lifted
+                    && result.is_none()
+                    && anchored.contains(id.as_str())
+                    && !next.has_rims()
+                    && !other.has_rims();
+                let keep_stationary = restore_arc || stationary_arc || measured;
+                let first = (created || keep_stationary) && result.is_none();
                 let plan = if draw_wire
                     && first
                     && patch.created.len() == 1
@@ -623,7 +691,7 @@ impl Document {
                     )?
                 } else if restore_arc {
                     topology::join::reunite((o, other), (&owner, &next), &mut work)?
-                } else if stationary_arc {
+                } else if keep_stationary {
                     topology::join::plan((o, other), (&owner, &next), &mut work, lifted)?
                 } else if first {
                     topology::join::new_leaf((o, other), (&owner, &next), &mut work)?
@@ -633,8 +701,33 @@ impl Document {
                 let Some(mut plan) = plan else {
                     continue;
                 };
+                // Once these meshes join, one UID cannot represent two
+                // different scene masks, even when lifting only one group.
+                if lifted && self.scenes.views.iter().any(|view| view.hidden(&owner) != view.hidden(o)) {
+                    return fail(
+                        "protected",
+                        "A saved scene shows only one side of this shared edge.",
+                    );
+                }
+                if multi {
+                    if !Regroup::can_weld(&next) || !Regroup::can_weld(other) {
+                        return fail(
+                            "protected",
+                            "Explode protected or curved contacts separately.",
+                        );
+                    }
+                    pairs.push(if first {
+                        [owner.id.clone(), o.id.clone()]
+                    } else {
+                        [o.id.clone(), owner.id.clone()]
+                    });
+                }
+                let incoming_owner = (lifted && first).then(|| owner.id.clone());
                 if first {
-                    if restore_arc || stationary_arc {
+                    if keep_stationary {
+                        if measured && !self.plugin_data.is_empty() {
+                            measured_hosts.insert(id.as_str());
+                        }
                         if let [Outcome::Reparented { parent, ids }] = results.as_mut_slice() {
                             parent.joined.push([owner.id.clone(), o.id.clone()]);
                             parent.members.clone_from(ids);
@@ -669,7 +762,7 @@ impl Document {
                 }
                 // A previously edited source needs composition of its own
                 // changes. Leave the selection unresolved in that case.
-                let incoming = if created && !first && !patch.geometry.contains_key(id) {
+                let incoming = if lifted || created && !first && !patch.geometry.contains_key(id) {
                     plan.incoming.take()
                 } else {
                     None
@@ -689,7 +782,14 @@ impl Document {
                         &change,
                     )?;
                 }
-                if let Some(rows) = incoming {
+                if lifted {
+                    let source = incoming_owner.as_deref().unwrap_or(id);
+                    if lifted_rows.as_mut().is_some_and(|rows| {
+                        rows.join(&owner.id, source, &change, incoming.as_ref()).is_none()
+                    }) {
+                        lifted_rows = None;
+                    }
+                } else if let Some(rows) = incoming {
                     contacts.push(Contact {
                         owner: owner.id.clone(),
                         source: id.clone(),
@@ -750,6 +850,11 @@ impl Document {
             }
             return Ok(false);
         }
+        if !measured_hosts.is_empty() {
+            // These survivors no longer pass through Removal::plan. Check
+            // declared plugin links once, and only for confirmed contacts.
+            crate::model::data::check_relocation(self, &self.plugin_data, &measured_hosts)?;
+        }
         if !joined.is_empty() {
             // The relocation guard covers shared sources, dimensions,
             // plugin references and FM curve identifiers before publication.
@@ -766,6 +871,12 @@ impl Document {
             plan.contacts = contacts;
             patch.attribute_topics.include(plan.topics);
             patch.joined = Some(Box::new(plan));
+        }
+        if let Some(rows) = lifted_rows {
+            rows.remember(patch);
+        }
+        if multi {
+            Regroup::record_welds(patch, results, pairs)?;
         }
         if !lifted {
             changed.extend(patch.created.iter().map(|c| Outcome::Object {

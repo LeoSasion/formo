@@ -277,6 +277,11 @@ impl Mesh {
         {
             return fail("curve", "Keep the original visible wire edges.");
         }
+        if crate::model::topology::circular::closed(&wire.edges, &roles) {
+            crate::model::topology::circular::verify(wire, &roles)?;
+            wire.edge_roles = roles;
+            return Ok(());
+        }
         // Loose branches can meet a curve at any vertex. Only edges on
         // surfaces contribute to the incidence of a swept wall.
         let incidence = &wire.explicit.as_ref().unwrap().incidence;

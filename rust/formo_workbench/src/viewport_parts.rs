@@ -3,6 +3,20 @@
 //! GPU membership and motion grips never become saved model data.
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+type StyleEdges = std::collections::BTreeMap<String, Vec<usize>>;
+
+// The two context commands share one incidence query. Weak identities keep
+// neither an old selection nor an old drawing alive, even across pane changes.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default)]
+struct EdgeStyleCache {
+    drawing: std::sync::Weak<Geometry>,
+    selection: std::sync::Weak<PartSelection>,
+    soften: Option<Arc<StyleEdges>>,
+    harden: Option<Arc<StyleEdges>>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct PartSelection {
     pub id: String,
@@ -22,6 +36,11 @@ pub(crate) struct PartSelection {
     pub opening: Option<BoundaryGrip>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) dimension_vertices: std::sync::OnceLock<Vec<bool>>,
+    // Mixed picks only. This mask excludes explicitly picked vertices.
+    #[cfg(not(target_arch = "wasm32"))]
+    copy_vertices: std::sync::OnceLock<Vec<bool>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    edge_styles: std::sync::OnceLock<Arc<std::sync::Mutex<EdgeStyleCache>>>,
     #[cfg(not(target_arch = "wasm32"))]
     pixel: Pos2,
     #[cfg(not(target_arch = "wasm32"))]
@@ -47,6 +66,12 @@ impl PartSelection {
 
     pub(crate) fn partial(&self) -> bool {
         self.parts().any(|part| !part.whole)
+    }
+
+    // A complete loose mesh still moves as a whole. Compacting it to an
+    // owner ID during selection would lose explicitly selected vertices.
+    pub(crate) fn requires_element_rows(&self) -> bool {
+        self.parts().any(|part| !part.whole || !part.vertices.is_empty())
     }
 
     pub(crate) fn counts(&self) -> [usize; 3] {
@@ -84,6 +109,37 @@ impl PartSelection {
         };
         combined.center = bounds.center();
         BoundaryPick::Selected(Arc::new(combined))
+    }
+
+    // History rows have no click position. Reattach the original world hits
+    // to freshly resolved rows, retaining the primary owner across UID sorting.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn with_prior_hits<'a>(
+        self: Arc<Self>,
+        hits: impl Iterator<Item = (&'a str, Option<PlaneAnchor>)>,
+    ) -> Arc<Self> {
+        let order: std::collections::HashMap<_, _> = hits.enumerate()
+            .map(|(i, (id, hit))| (id, (i, hit)))
+            .collect();
+        if order.len() != self.others.len() + 1 || self.parts().any(|p| {
+            order.get(p.id.as_str()).is_none_or(|(_, hit)| hit.is_none() != p.closed())
+        }) {
+            return self;
+        }
+        let mut first = Arc::unwrap_or_clone(self);
+        let center = first.center;
+        let mut rows = std::mem::take(&mut first.others);
+        rows.push(Arc::new(first));
+        rows.sort_unstable_by_key(|p| order[p.id.as_str()].0);
+        for row in &mut rows {
+            if let Some(anchor) = order[row.id.as_str()].1 {
+                Arc::make_mut(row).grip.anchor = anchor;
+            }
+        }
+        let mut primary = Arc::unwrap_or_clone(rows.remove(0));
+        primary.center = center;
+        primary.others = rows;
+        Arc::new(primary)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -137,15 +193,23 @@ impl PartSelection {
                 index,
                 kind: ElementKind::Vertex,
             })
-            .chain(self.edges.iter().map(|&index| Element {
+            .chain(self.edge_face_elements())
+            .collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn edge_face_elements(&self) -> impl Iterator<Item = formo_api::Element> {
+        use formo_api::{Element, ElementKind};
+        self.edges
+            .iter()
+            .map(|&index| Element {
                 index,
                 kind: ElementKind::Edge,
-            }))
+            })
             .chain(self.faces.iter().map(|&index| Element {
                 index,
                 kind: ElementKind::Face,
             }))
-            .collect()
     }
 
     pub(crate) fn has_geometry(&self) -> bool {
@@ -291,6 +355,8 @@ impl Geometry {
         };
         let mut part = PartSelection {
             dimension_vertices: Default::default(),
+            copy_vertices: Default::default(),
+            edge_styles: Default::default(),
             vertices,
             id,
             others: vec![],
@@ -315,6 +381,36 @@ impl Geometry {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Geometry {
+    // Right-clicking an endpoint of a selected edge keeps the same command
+    // target. A face alone does not select its rim. Compare vertex ordinals
+    // in this occurrence rather than positions shared by different objects.
+    fn selected_endpoint(&self, part: &PartSelection, vertex: usize) -> bool {
+        if part.whole || part.vertices.iter().any(|&(i, _)| i == vertex) {
+            return true;
+        }
+        if part.edges.is_empty() {
+            return false;
+        }
+        let Some(source) = self
+            .editable_sources
+            .get(&part.id)
+            .and_then(|&i| self.pick_sources.get(i))
+        else {
+            return false;
+        };
+        let edges: Vec<_> = part
+            .edges
+            .iter()
+            .map(|&index| formo_api::Element {
+                kind: formo_api::ElementKind::Edge,
+                index,
+            })
+            .collect();
+        source
+            .selection_vertices(&edges)
+            .is_some_and(|mask| mask.get(vertex) == Some(&true))
+    }
+
     fn update_parts(&self, part: &mut PartSelection) -> bool {
         let Some(source) = self
             .editable_sources
@@ -330,6 +426,8 @@ impl Geometry {
         part.whole = self.drawing_frame.is_none()
             && source.selection_covers_mesh(part.edges.len(), part.faces.len());
         part.dimension_vertices.take();
+        part.copy_vertices.take();
+        part.edge_styles.take();
         part.grip.folds = source.selection_folds(&elements);
         part.grip.elements = elements;
         part.grip.connected = false;
@@ -347,7 +445,7 @@ impl Geometry {
     }
 
     // Closed placements have an identity and a world outline, never mesh
-    // row numbers. Resolve all of them in one pass over the visible strokes.
+    // row numbers. Keep preview strokes separate from the visible bounds.
     fn closed_rows<'a>(
         &self,
         ids: impl IntoIterator<Item = &'a str>,
@@ -357,7 +455,7 @@ impl Geometry {
             if !self.closed_owners.contains(id) {
                 return None;
             }
-            rows.insert(id, Vec::new());
+            rows.insert(id, (Vec::new(), None::<Bounds>));
         }
         if rows.is_empty() {
             return Some(vec![]);
@@ -365,14 +463,30 @@ impl Geometry {
         for edge in &self.line_segments {
             if !edge.outside
                 && !edge.decorative
-                && let Some(lines) = edge.object.as_deref().and_then(|id| rows.get_mut(id))
+                && let Some((lines, _)) = edge.object.as_deref().and_then(|id| rows.get_mut(id))
             {
                 lines.push((self.pick_edge(edge).map(|p| p.as_vec3()), [true; 2]));
             }
         }
+        // Hiding even a few edges can shrink the placement to a single
+        // line or leave no strokes at all. Include displayed faces without
+        // turning hidden edges or tessellation diagonals into preview lines.
+        for t in &self.triangles {
+            if t.native_face && !t.outside
+                && let Some((_, bounds)) = t.object.as_deref().and_then(|id| rows.get_mut(id))
+            {
+                for p in t.points.map(Vec3::from_array) {
+                    let b = bounds.get_or_insert(Bounds { min: p, max: p });
+                    b.min = b.min.min(p);
+                    b.max = b.max.max(p);
+                }
+            }
+        }
         rows.into_iter()
-            .map(|(id, segments)| {
-                let bounds = edit::bounds_of(segments.iter().flat_map(|(line, _)| *line))?;
+            .map(|(id, (segments, faces))| {
+                let lines = segments.iter().flat_map(|(line, _)| *line);
+                let corners = faces.into_iter().flat_map(|b| [b.min, b.max]);
+                let bounds = edit::bounds_of(lines.chain(corners))?;
                 let center = bounds.center();
                 Some(Arc::new(PartSelection {
                     id: id.to_owned(),
@@ -385,6 +499,8 @@ impl Geometry {
                     faces: vec![],
                     opening: None,
                     dimension_vertices: Default::default(),
+                    copy_vertices: Default::default(),
+                    edge_styles: Default::default(),
                     clicks: 0,
                     additive: false,
                     pixel: Pos2::ZERO,
@@ -417,7 +533,7 @@ impl Geometry {
     ) -> Option<BoundaryPick> {
         if pick.is_none()
             && (mods.ctrl || mods.shift)
-            && previous.is_some_and(PartSelection::partial)
+            && previous.is_some_and(PartSelection::requires_element_rows)
             && !hits.is_empty()
         {
             let Some(added) = self.closed_rows(hits.iter().map(String::as_str)) else {
@@ -440,7 +556,7 @@ impl Geometry {
             return pick;
         }
         let Some(Selected(mut next)) = pick else {
-            return if previous.is_some_and(|p| p.partial()) && pick.is_none() {
+            return if previous.is_some_and(PartSelection::requires_element_rows) && pick.is_none() {
                 Some(IncompatibleParts)
             } else {
                 pick
@@ -641,7 +757,7 @@ impl Geometry {
         if self.editable_sources.is_empty() {
             return None;
         }
-        let mut edges = std::collections::BTreeMap::<&str, Vec<usize>>::new();
+        let mut rows = std::collections::BTreeMap::<&str, (Vec<usize>, Vec<usize>)>::new();
         for e in &self.line_segments {
             let (Some(id), Some(index)) = (e.object.as_deref(), e.source_edge) else {
                 continue;
@@ -657,21 +773,47 @@ impl Geometry {
             } else {
                 area.contains(a) && area.contains(b)
             } {
-                edges.entry(id).or_default().push(usize::from(index));
+                rows.entry(id).or_default().0.push(usize::from(index));
             }
         }
-        if edges.is_empty() {
+        if crossing && rows.is_empty() {
+            return None;
+        }
+        let mut visible = std::collections::HashSet::new();
+        for t in &self.triangles {
+            let (Some(id), Some(index)) = (t.object.as_deref(), t.source_face) else {
+                continue;
+            };
+            let face = usize::from(index);
+            if crossing {
+                if rows.contains_key(id) {
+                    visible.insert((id, face));
+                }
+                continue;
+            }
+            // A visible face can have hidden or softened rims. For a window,
+            // test its original outer loop once, independent of drawn strokes
+            // and any new triangle corners generated by section clipping.
+            let Some(&source) = self.editable_sources.get(id) else {
+                continue;
+            };
+            if !visible.insert((id, face)) {
+                continue;
+            }
+            let source = &self.pick_sources[source];
+            if !source.face_attributes(face).is_some_and(|a| a.hidden)
+                && source.face_corners(face).all(|p| {
+                    frame.screen(rect, Vec3::from_array(p.map(|v| v as f32)))
+                        .is_some_and(|p| area.contains(p))
+                })
+            {
+                rows.entry(id).or_default().1.push(face);
+            }
+        }
+        if rows.is_empty() {
             return None;
         }
         let owners: std::collections::HashSet<_> = owners.iter().map(String::as_str).collect();
-        let mut visible = std::collections::HashSet::new();
-        for t in &self.triangles {
-            if let (Some(id), Some(f)) = (t.object.as_deref(), t.source_face)
-                && edges.contains_key(id)
-            {
-                visible.insert((id, usize::from(f)));
-            }
-        }
         let mut picked = Vec::new();
         // A complete leaf inside an open group is still editable geometry.
         // Preserve its original rows for M, regroup and confirmed deletion.
@@ -681,14 +823,18 @@ impl Geometry {
         let foreign: Vec<_> = owners
             .iter()
             .copied()
-            .filter(|id| !edges.contains_key(id))
+            .filter(|id| !rows.contains_key(id))
             .collect();
-        for (id, mut indices) in edges {
+        for (id, (mut indices, mut faces)) in rows {
             indices.sort_unstable();
             indices.dedup();
             let source = &self.pick_sources[self.editable_sources[id]];
-            let mut faces = source.faces_at_edges(&indices, crossing);
-            faces.retain(|&i| visible.contains(&(id, i)));
+            if crossing {
+                faces = source.faces_at_edges(&indices, true);
+                faces.retain(|&i| visible.contains(&(id, i)));
+            } else {
+                faces.sort_unstable();
+            }
             keep_rows |=
                 !source.selection_covers_mesh(indices.len(), faces.len()) || !owners.contains(id);
             match self.edge_selection(id, indices, faces, area.center())? {
@@ -715,18 +861,37 @@ impl Geometry {
         faces: Vec<usize>,
         pixel: Pos2,
     ) -> Option<BoundaryPick> {
+        self.row_selection(id, Vec::new(), indices, faces, pixel)
+    }
+
+    fn row_selection(
+        &self,
+        id: &str,
+        vertices: Vec<(usize, [f64; 3])>,
+        indices: Vec<usize>,
+        faces: Vec<usize>,
+        pixel: Pos2,
+    ) -> Option<BoundaryPick> {
         let source = self.pick_sources.get(*self.editable_sources.get(id)?)?;
-        let (kind, index, anchor) = if let Some(&edge) = indices.first() {
-            ("edge", edge, edge)
+        let (kind, index, position) = if let Some(&(vertex, point)) = vertices.first() {
+            ("vertex", vertex, point)
+        } else if let Some(&edge) = indices.first() {
+            ("edge", edge, source.edge(edge)?[0])
         } else {
             let face = *faces.first()?;
-            ("face", face, *source.face_edges(&[face], true)?.first()?)
+            let edge = *source.face_edges(&[face], true)?.first()?;
+            ("face", face, source.edge(edge)?[0])
         };
         let mut part = PartSelection {
             dimension_vertices: Default::default(),
+            copy_vertices: Default::default(),
+            edge_styles: Default::default(),
             id: id.to_owned(),
             others: vec![],
-            vertices: vec![],
+            vertices: vertices
+                .into_iter()
+                .map(|(i, p)| (i, DVec3::from(p).as_vec3()))
+                .collect(),
             edges: indices,
             faces,
             clicks: 0,
@@ -745,7 +910,7 @@ impl Geometry {
                 segments: vec![],
                 elements: vec![],
                 anchor: PlaneAnchor {
-                    position: source.edge(anchor)?[0],
+                    position,
                     x_hint: None,
                     normal: [0., 0., 1.],
                 },
@@ -758,8 +923,69 @@ impl Geometry {
     }
 }
 
+impl Viewport {
+    pub(crate) fn can_copy_parts(&self, pick: &PartSelection) -> bool {
+        pick.parts().all(|p| self.can_copy_part(p))
+    }
+
+    pub(crate) fn can_copy_part(&self, part: &PartSelection) -> bool {
+        if part.vertices.is_empty() {
+            return part.closed() || part.has_geometry();
+        }
+        #[cfg(target_arch = "wasm32")]
+        return part.closed();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !part.has_geometry() || part.closed() {
+                return false;
+            }
+            let Some(source) = self
+                .geometry
+                .editable_sources
+                .get(&part.id)
+                .and_then(|&slot| self.geometry.pick_sources.get(slot))
+            else {
+                return false;
+            };
+            // Exclude the explicit vertices themselves from the mask. Only
+            // original edge ends and face rings in this occurrence count.
+            let mask = part.copy_vertices.get_or_init(|| {
+                let rows: Vec<_> = part.edge_face_elements().collect();
+                source.selection_vertices(&rows).unwrap_or_default()
+            });
+            part.vertices.iter().all(|&(i, _)| mask.get(i) == Some(&true))
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl Viewport {
+    pub(crate) fn loose_layer_names(&self, id: &str) -> &[String] {
+        self.geometry.loose_layers.get(id).map_or(&[], |names| names.as_ref())
+    }
+
+    /// A partial selection refers to original row indices, never to the
+    /// triangles or cap strokes that happen to cover them in this view.
+    pub(crate) fn visit_part_layers(&self, part: &PartSelection, mut visit: impl FnMut(&str)) {
+        let Some(source) = self.geometry.editable_sources.get(&part.id)
+            .and_then(|&slot| self.geometry.pick_sources.get(slot))
+        else { return };
+        for &edge in &part.edges {
+            if let Some(layer) = source.edge_attributes(edge).and_then(|r| r.layer.as_deref()) {
+                visit(layer);
+            } else if source.edge(edge).is_some() {
+                visit(formo_api::DEFAULT_LAYER);
+            }
+        }
+        for &face in &part.faces {
+            if let Some(layer) = source.face_attributes(face).and_then(|r| r.layer.as_deref()) {
+                visit(layer);
+            } else if source.face_corners(face).next().is_some() {
+                visit(formo_api::DEFAULT_LAYER);
+            }
+        }
+    }
+
     pub(crate) fn painted_face(&self, id: &str, face: usize) -> Option<formo_api::FaceAttributes> {
         let source = self
             .geometry
@@ -811,26 +1037,73 @@ impl Viewport {
 
     pub(crate) fn edges_to_style(
         &self,
-        selected: &PartSelection,
+        selected: &Arc<PartSelection>,
         soften: bool,
-    ) -> Option<std::collections::BTreeMap<String, Vec<usize>>> {
-        let mut changes = std::collections::BTreeMap::new();
+    ) -> Option<Arc<StyleEdges>> {
+        if selected.others.is_empty() && selected.edges.is_empty() && selected.faces.len() < 2 {
+            return None;
+        }
+        let mut cache = selected.edge_styles.get_or_init(Default::default).lock().ok()?;
+        let drawing = Arc::downgrade(&self.geometry);
+        let selection = Arc::downgrade(selected);
+        if !cache.drawing.ptr_eq(&drawing) || !cache.selection.ptr_eq(&selection) {
+            *cache = self.edge_style_changes(selected).unwrap_or_default();
+            cache.drawing = drawing;
+            cache.selection = selection;
+        }
+        if soften { cache.soften.clone() } else { cache.harden.clone() }
+    }
+
+    fn edge_style_changes(&self, selected: &PartSelection) -> Option<EdgeStyleCache> {
+        let mut soften = Some(StyleEdges::new());
+        let mut harden = Some(StyleEdges::new());
         for part in selected.parts() {
             let source = self
                 .geometry
                 .pick_sources
                 .get(*self.geometry.editable_sources.get(&part.id)?)?;
-            let edges: Vec<_> = part
-                .edges
-                .iter()
-                .copied()
-                .filter(|&i| source.visible_edge_softness(i) == Some(!soften))
-                .collect();
-            if !edges.is_empty() {
-                changes.insert(part.id.clone(), edges);
+            let mut edges = if part.faces.len() >= 2 {
+                source.internal_face_edges(&part.faces)?
+            } else {
+                Vec::new()
+            };
+            if !part.edges.is_empty() {
+                edges.extend_from_slice(&part.edges);
+                edges.sort_unstable();
+                edges.dedup();
+            }
+            let mut hard = Vec::new();
+            let mut soft = Vec::new();
+            for i in edges {
+                let Some(is_soft) = source.visible_edge_softness(i) else {
+                    // Reject stale indices. A hidden edge is valid, but
+                    // Restore would reveal it as well as hardening it.
+                    source.edge(i)?;
+                    continue;
+                };
+                if source.edge_attributes(i).is_some_and(|a| a.protected) {
+                    // Reject this entire operation across all owners, not
+                    // just the protected seam. The other mode is independent.
+                    if is_soft { harden = None } else { soften = None }
+                } else if is_soft {
+                    soft.push(i);
+                } else {
+                    hard.push(i);
+                }
+            }
+            if !hard.is_empty() && let Some(rows) = &mut soften {
+                rows.insert(part.id.clone(), hard);
+            }
+            if !soft.is_empty() && let Some(rows) = &mut harden {
+                rows.insert(part.id.clone(), soft);
             }
         }
-        (!changes.is_empty()).then_some(changes)
+        let changes = |rows: Option<StyleEdges>| rows.filter(|r| !r.is_empty()).map(Arc::new);
+        Some(EdgeStyleCache {
+            soften: changes(soften),
+            harden: changes(harden),
+            ..Default::default()
+        })
     }
 
     /// The placement handle is the minimum world corner, including hole
@@ -997,7 +1270,8 @@ impl Viewport {
             && match p.grip.kind {
                 "face" => prev.faces.contains(&p.grip.index),
                 "edge" => prev.edges.contains(&p.grip.index),
-                _ => prev.vertices.iter().any(|&(v, _)| v == p.grip.index),
+                "vertex" => self.geometry.selected_endpoint(prev, p.grip.index),
+                _ => false,
             }
         {
             return Some(BoundaryPick::Selected(Arc::clone(group)));
@@ -1012,6 +1286,23 @@ impl Viewport {
                 .dimensions
                 .iter()
                 .any(|d| d.editable && d.source.is_some())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn selected_guides_editable(&self, guides: &GuideSelection) -> bool {
+        self.visit_guide_layers(guides, |_| {})
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn visit_guide_layers(&self, guides: &GuideSelection, mut visit: impl FnMut(&str)) -> bool {
+        guides.is_empty() || self.geometry.guides.iter()
+            .filter(|g| g.id.is_some())
+            .filter_map(|g| {
+                let index = g.native_index.filter(|i| guides.contains_key(i))?;
+                visit(g.layer.as_deref().unwrap_or(formo_api::DEFAULT_LAYER));
+                Some(index)
+            })
+            .eq(guides.keys().copied())
     }
 
     pub(crate) fn select_guide_rows(&self, include: impl Fn(usize) -> bool) -> GuideSelection {
@@ -1099,14 +1390,110 @@ impl Viewport {
         &self,
         rows: formo_core::model::CopiedSelection,
     ) -> Option<Arc<PartSelection>> {
-        let mut ids = rows.whole;
-        ids.extend(rows.parts.keys().cloned());
+        self.visible_parts(rows.whole, &rows.parts, false)
+    }
+
+    // A copy may intentionally select just its visible rows. Restoring a
+    // regroup instead requires every original row in this exact edit scope.
+    // Never let an incomplete match become a move of the entire owner.
+    pub(crate) fn regroup_parts(
+        &self,
+        rows: formo_core::model::CopiedSelection,
+    ) -> Option<Arc<PartSelection>> {
+        if rows.parts.is_empty() {
+            return None;
+        }
+        let count = rows.whole.len() + rows.parts.len();
+        let selected = self.visible_parts(rows.whole, &rows.parts, true)?;
+        if selected.parts().count() != count {
+            return None;
+        }
+        for owner in selected.parts() {
+            if let Some(expected) = rows.parts.get(&owner.id) {
+                // select_rows intersects the input with visible original
+                // indices and deduplicates them. Any missing row changes
+                // the count, including repeated vertices and stale faces.
+                if expected.len() != owner.vertices.len() + owner.edges.len() + owner.faces.len() {
+                    return None;
+                }
+            } else if !owner.closed() {
+                // A complete leaf in an open group is still a local row.
+                let g = &self.geometry;
+                let source = g.pick_sources.get(*g.editable_sources.get(&owner.id)?)?;
+                if !source.selection_covers_mesh(owner.edges.len(), owner.faces.len()) {
+                    return None;
+                }
+            }
+        }
+        Some(selected)
+    }
+
+    fn visible_parts(
+        &self,
+        mut ids: Vec<String>,
+        parts: &std::collections::BTreeMap<String, Vec<formo_api::Element>>,
+        restore_vertices: bool,
+    ) -> Option<Arc<PartSelection>> {
+        ids.extend(parts.keys().cloned());
+        let filter = RowFilter {
+            parts,
+            restore_vertices,
+        };
         let BoundaryPick::Selected(parts) =
-            self.geometry.select_rows(&ids, false, &[], None, Some(&rows.parts))?
+            self.geometry
+                .select_rows(&ids, false, &[], None, Some(filter))?
         else {
             return None;
         };
         Some(parts)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct RowFilter<'a> {
+    parts: &'a std::collections::BTreeMap<String, Vec<formo_api::Element>>,
+    restore_vertices: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct VertexRows<'a> {
+    source: &'a formo_core::model::display::PickSource,
+    endpoints: Vec<[usize; 2]>,
+    points: std::collections::BTreeMap<usize, Option<[f64; 3]>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl VertexRows<'_> {
+    fn observe(&mut self, scene: &Geometry, line: &Edge, edge: usize) {
+        if line.outside || line.decorative || line.soft || line.points[0] == line.points[1] {
+            return;
+        }
+        let Some((source, index)) = line.pick_key.source(scene) else {
+            return;
+        };
+        if !std::ptr::eq(source, self.source)
+            || index != edge
+            || source.visible_edge_softness(edge) != Some(false)
+        {
+            return;
+        }
+        let Some(ends) = self.endpoints.get(edge) else {
+            return;
+        };
+        let Some(points) = source.edge(edge) else {
+            return;
+        };
+        let caps = line.caps.unwrap_or([true; 2]);
+        for side in 0..2 {
+            // A section cut may expose just one real endpoint. Its
+            // intersection with the other end cannot supply a vertex.
+            if caps[side]
+                && points[side].map(|x| x as f32) == line.points[side]
+                && let Some(slot) = self.points.get_mut(&ends[side])
+            {
+                *slot = Some(points[side]);
+            }
+        }
     }
 }
 
@@ -1118,9 +1505,33 @@ impl Geometry {
         invert: bool,
         old: &[String],
         previous: Option<&PartSelection>,
-        copied: Option<&std::collections::BTreeMap<String, Vec<formo_api::Element>>>,
+        filter: Option<RowFilter<'_>>,
     ) -> Option<BoundaryPick> {
         let g = self;
+        let mut vertices = std::collections::BTreeMap::new();
+        if let Some(filter) = filter.as_ref().filter(|f| f.restore_vertices) {
+            for (id, elements) in filter.parts {
+                let points: std::collections::BTreeMap<_, _> = elements
+                    .iter()
+                    .filter(|e| e.kind == formo_api::ElementKind::Vertex)
+                    .map(|e| (e.index, None))
+                    .collect();
+                if !points.is_empty() {
+                    // First-use ordinals are private to the original mesh.
+                    // Resolve once per occurrence, then scan visible lines once.
+                    let source = g.pick_sources.get(*g.editable_sources.get(id)?)?;
+                    let endpoints = source.bevel_vertices()?;
+                    vertices.insert(
+                        id.as_str(),
+                        VertexRows {
+                            source,
+                            endpoints,
+                            points,
+                        },
+                    );
+                }
+            }
+        }
         let mut hits = std::collections::BTreeMap::new();
         let mut closed = vec![];
         let excluded: std::collections::HashSet<_> = old.iter().collect();
@@ -1142,7 +1553,11 @@ impl Geometry {
             if let (Some(id), Some(index)) = (line.object.as_deref(), line.source_edge)
                 && let Some((edges, _)) = hits.get_mut(id)
             {
-                edges.push(usize::from(index));
+                let index = usize::from(index);
+                edges.push(index);
+                if let Some(rows) = vertices.get_mut(id) {
+                    rows.observe(g, line, index);
+                }
             }
         }
         for triangle in &g.triangles {
@@ -1152,14 +1567,17 @@ impl Geometry {
                 faces.push(usize::from(index));
             }
         }
-        if let Some(copied) = copied {
-            use formo_api::{Element, ElementKind::{Edge, Face}};
-            for (id, elements) in copied {
+        if let Some(filter) = filter {
+            use formo_api::{
+                Element,
+                ElementKind::{Edge, Face},
+            };
+            for (id, elements) in filter.parts {
                 let (edges, faces) = hits.get_mut(id.as_str())?;
                 let include: std::collections::HashSet<_> = elements.iter().copied().collect();
                 edges.retain(|&index| include.contains(&Element { kind: Edge, index }));
                 faces.retain(|&index| include.contains(&Element { kind: Face, index }));
-                if edges.is_empty() && faces.is_empty() {
+                if edges.is_empty() && faces.is_empty() && !vertices.contains_key(id.as_str()) {
                     return None;
                 }
             }
@@ -1184,7 +1602,15 @@ impl Geometry {
         }
         let mut parts = Vec::new();
         for (id, (mut edges, mut faces)) in hits {
-            if edges.is_empty() && faces.is_empty() {
+            let points = match vertices.remove(id) {
+                Some(rows) => rows
+                    .points
+                    .into_iter()
+                    .map(|(index, point)| Some((index, point?)))
+                    .collect::<Option<Vec<_>>>()?,
+                None => Vec::new(),
+            };
+            if points.is_empty() && edges.is_empty() && faces.is_empty() {
                 continue;
             }
             edges.sort_unstable();
@@ -1192,7 +1618,7 @@ impl Geometry {
             faces.sort_unstable();
             faces.dedup();
             match g
-                .edge_selection(id, edges, faces, Pos2::ZERO)
+                .row_selection(id, points, edges, faces, Pos2::ZERO)
                 .unwrap_or(BoundaryPick::Blocked)
             {
                 BoundaryPick::Selected(part) => parts.push(part),

@@ -23,7 +23,7 @@ pub(in crate::model) struct Relocation {
     pub material_change: bool,
     slots: Slots,
     replacements: Vec<Object>,
-    transfers: Vec<families::Transfer>,
+    pub(super) transfers: Vec<families::Transfer>,
 }
 
 struct Parent<'a> {
@@ -222,7 +222,7 @@ impl Relocation {
                     world,
                     destination.len(),
                     &budget,
-                    &mut linked,
+                    regroup::BranchFamilies::CheckNow(&mut linked),
                     |o, m| {
                         if m.attributes().is_some_and(|a| {
                             a.faces.iter().any(|f| f.protected || f.hidden)

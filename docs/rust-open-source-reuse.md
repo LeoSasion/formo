@@ -2,6 +2,14 @@
 
 [迁移路线图](workbench-rust-migration.md) · [项目规则](../AGENTS.md) · [行为契约](../rust/RULES.md) · [已有计算入口](../benchmarks/results/workbench-rust-migration/kernel-map.md) · [关键调用与失败边界](rust-source-audit.md) · [实测证据](../benchmarks/results/reuse/README.md)
 
+## 内置组件的边界和原始绘制面
+
+M317 对照 Qt 的 PlaceGroupTool、core/triangulate.py 与原组件数据。直接 BuildMesh 会拒绝超出平面容差的多边形，统一从首点连线会穿过部分凹多边形。仅对内置资源中超差的面复用 facegeom::triangles、drawing_vector、triangulation::projected_triangles 和 earcut。analysis::intact 检查原环和内部边出现次数。沿直线回到首点的零面积扇尾只在原支承边上恢复分点。新对角线不得覆盖原边、其他面的分割或改变绕向。中心重定位用 precise_point，最终仍交给 BuildMesh。保留源文件和许可。无新依赖。
+
+## 旧模型插入
+
+M316 的[旧版插入读取](../rust/formo_core/src/model/document/legacy_insert.rs)复用 resource_zip 的原始成员名、文件头、长度与 CRC 校验，只按用途传入不同的字节上限。旧 Qt 的环直接存坐标，原生 BuildMesh 允许补边。为避免在读取时补出原件没有的边，先用 linework::key 精确索引已有端点，逐段核对外圈和洞边，再交给同一 Batch。朝向图片使用已有图像解码、PlaceFaceMeImage、贴图预算和视口绘制。插入仍走 prepare_model_insert 与 paste_geometry。无新压缩、几何或图片依赖。
+
 ## 场景序列与视频
 
 M217–218。复用 `camera_timeline::frames`、`saved_render`、`CaptureTarget`、`png`、`image` 的 JPEG 编码以及 `tempfile` 的无覆盖提交。已有 MKV 客户端依赖文档服务，旧 Qt 编码器依赖 Qt Multimedia。现有依赖没有 Matroska 写入器。开发版只实现单路、逐帧可独立解码的 [Motion JPEG](https://www.matroska.org/technical/codec_specs.html#v_mjpeg)，按 [RFC 9559](https://www.rfc-editor.org/rfc/rfc9559.html) 写已知长度段、时间戳、关键帧和索引。文件通常比帧间压缩视频大。无音轨，透明背景用 PNG 序列。独立解码工具仅在验证目录使用，不增加运行时依赖。
@@ -28,6 +36,8 @@ M80 复用 formo_core 的 Drawing、Focus 已解析的实例范围、原有边�
 
 ## 贴图图片与投影
 
+朝向相机的图片复用 [Tile 与 Reference](../rust/formo_core/src/model/textures.rs) 的像素、尺寸及刚性放置校验。原有固定平面不能按视口转向。沿用 [Frame 的视线与眼点](../rust/formo_workbench/src/viewport_image_trace.rs)，用 glam 计算竖直四角，显示、选择和框选共用。透明图支点按旧版 views/viewport/billboards.py 的底部 5% 可见带确定，用标准库 OnceLock 在不可变像素上缓存一次。直接读取 RGBA，无需额外的图像分析库或数值依赖。
+
 [柔化边展开](../rust/formo_core/src/model/textures.rs)复用显式边界、邻面法向、sculta_core 向量和原生贴图校验。按切线、面内垂线与法向变换局部梯度，保持公共边两端的映射。已有投影只处理独立平面，不保留转角接缝。无需新增依赖。
 
 [原生定位](../rust/formo_workbench/src/native_texture_position.rs)复用既有图钉交互、glam 向量与 formo_api 的正交放置。局部 UV 梯度在原始面平面内求逆，面环和法向来自原生拾取源。既有仿射映射足以描述移动、旋转、缩放和错切。黄钉的透视变形需要投影分母，暂不写入仿射格式。本轮没有新增依赖。
@@ -48,6 +58,8 @@ M80 复用 formo_core 的 Drawing、Focus 已解析的实例范围、原有边�
 
 ## 三角网地形
 
+M292 对照旧版 core/terrain_build.py 的 peel_long_rim。已有三角剖分给出完整外包面，按全部边长过滤会误删内部对角线。复用现有有向边、平面距离和 check_plan。对测量点生成的三角网按反向边找邻面，从外缘逐层处理超长边。保留测点顺序，压缩新曲面上未用的顶点，入库前按实际存储坐标复核。仍限 2048 个合并测点，无新依赖。
+
 [地形内核](../rust/formo_core/src/model/terrain.rs)与旧 Python 接口共用 [Bowyer–Watson 三角剖分](../rust/formo_core/src/terrain_triangulation.rs)、余弦权重和水平剖切。现有剖切只生成显示线，无法在网格中留下分割和引用。[平台与投影](../rust/formo_core/src/model/topology/edit/imprint.rs)复用拓扑边拆分、面属性继承、点在多边形内判定和有序历史，在三角面内插入端点并切分相交边。直接重剖整个点集可能改变无关分割。这里保留原始边、逐段核对投影连通性，并在存储前后检查平面覆盖。
 
 网格起伏沿用三层余弦插值，使用有种子的本地数列，未追求 NumPy 逐样本一致。等高线建面沿用固定节点与红黑超松弛迭代，在原生网格上限内直接求解并检查收敛。没有新增依赖。
@@ -55,6 +67,8 @@ M80 复用 formo_core 的 Drawing、Focus 已解析的实例范围、原有边�
 ## 立体文字
 
 Qt 的 QTextLayout 与 QPainterPath 依赖旧运行时。现有 ab_glyph 路径面向界面字形，不能直接提供整行字形簇和系统字体匹配。原生工作台用 [fontdb 0.23.0](https://github.com/RazrFalcon/fontdb)（MIT，启用 fs，关闭内存映射）读取系统和内置字体，用 [rustybuzz 0.20.1](https://github.com/harfbuzz/rustybuzz)（MIT）排版并通过其 ttf-parser 读取轮廓。沿用已锁定的 [kurbo 0.11.3](https://github.com/linebender/kurbo)（MIT 或 Apache-2.0）以 em 的 1/640 为容差折线化。字体查询与预览在后台运行。字体回退会分段，复杂混排、连字和可变字体不能保证逐字等同 Qt。
+
+双向文字的阅读顺序先用 [unicode-bidi 0.3.18](https://github.com/servo/unicode-bidi)（MIT 或 Apache-2.0）在整行解析，再按字体切段交给 rustybuzz。仅从第一个字判断整段方向会颠倒同一字体内的希伯来文字或数字。沿用原文的字节位置绑定字形与子组，不手写方向规则。此项仅影响原生桌面文字排版。字体缺字和不同平台的轮廓差异仍需单独处理。
 
 [内核成形](../rust/formo_core/src/model/text3d.rs)复用 i_overlay 的非零填充、原始面环检查、拓扑校验值、刚性放置和文档事务。每字字腔与分离笔画共用一个网格，保留旧版侧壁相邻法线点积大于 0.85 时柔化的规则。字体依赖仅用于原生工作台。版本及许可证见[桌面锁文件](../rust/formo_workbench/Cargo.lock)与[许可清单](../rust/formo_workbench/THIRD_PARTY.txt)。
 

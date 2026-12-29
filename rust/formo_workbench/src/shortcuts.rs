@@ -552,20 +552,14 @@ impl Workbench {
         let t = |en, zh| if chinese { zh } else { en };
         ui.set_width(chrome::dialog_width(&ctx, 774.0));
         ui.horizontal(|ui| {
-            chrome::dialog_title(ui, t("Keyboard Shortcuts", "键盘快捷键"));
+            ui.heading(t("Keyboard Shortcuts", "键盘快捷键"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(icon) = self.icons.image("window_close", 16.0) {
-                    let close_label = t("Close", "关闭");
-                    let response = ui.add(
-                        egui::Button::image(icon.alt_text(close_label)).frame_when_inactive(false),
-                    );
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, close_label)
-                    });
-                    *finished |= response.on_hover_text(close_label).clicked();
-                }
+                *finished |= self
+                    .icon_button(ui, "window_close", t("Close", "关闭"), true)
+                    .clicked();
             });
         });
+        ui.add_space(13.);
         let search = ui.add(chrome::dialog_input(
             egui::TextEdit::singleline(&mut self.shortcuts.query)
                 .hint_text(t("Search actions or keys…", "搜索命令或快捷键…")),
@@ -612,16 +606,16 @@ impl Workbench {
             .id_salt("shortcut_rows")
             .auto_shrink([false, false])
             .max_height(
-                ((ctx.content_rect().height() - 318.0) / 42.0)
+                ((chrome::dialog_body_height(&ctx) - 164.0) / SHORTCUT_ROW_HEIGHT)
                     .floor()
                     .clamp(2.0, 6.0)
-                    * 42.0,
+                    * SHORTCUT_ROW_HEIGHT,
             )
             .show(ui, |ui| {
                 if rows.is_empty() {
                     ui.label(
                         RichText::new(t("No matching actions.", "没有匹配的命令。"))
-                            .color(chrome::MUTED),
+                            .color(chrome::colors(ui).muted),
                     );
                 }
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -633,6 +627,7 @@ impl Workbench {
                     }
                 }
             });
+        ui.add_space(12.);
         let selected = self.shortcuts.selected;
         ui.add_enabled_ui(selected.is_some(), |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -683,7 +678,7 @@ impl Workbench {
             } else {
                 format!("This shortcut is assigned to {label}.")
             };
-            ui.label(RichText::new(message).color(chrome::MARKER));
+            ui.label(RichText::new(message).color(chrome::colors(ui).warning));
             ui.horizontal(|ui| {
                 if ui.button(t("Replace assignment", "替换分配")).clicked()
                     && let Some(conflict) = self.shortcuts.conflict.take()
@@ -699,9 +694,9 @@ impl Workbench {
             });
         } else if let Some((message, error)) = &self.shortcuts.message {
             let color = if *error {
-                chrome::MARKER
+                chrome::colors(ui).error
             } else {
-                chrome::MUTED
+                chrome::colors(ui).muted
             };
             ui.label(RichText::new(message).color(color));
         }
@@ -719,7 +714,7 @@ impl Workbench {
                 }
             });
         }
-        ui.separator();
+        ui.add_space(18.);
         ui.horizontal(|ui| {
             let busy = self.shortcuts.file_pending;
             if ui
@@ -761,17 +756,19 @@ impl Workbench {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 *finished |= ui
-                    .add(egui::Button::new(t("Done", "完成")).min_size(Vec2::new(80.0, 36.0)))
+                    .add(chrome::dialog_primary(t("Done", "完成")))
                     .clicked();
             });
         });
     }
 }
 
+const SHORTCUT_ROW_HEIGHT: f32 = 44.;
+
 fn shortcut_row(ui: &mut Ui, labels: [&str; 3], action: Option<Action>, selected: bool) -> bool {
     let header = action.is_none();
     let (rect, response) = ui.allocate_exact_size(
-        Vec2::new(ui.available_width(), if header { 28.0 } else { 42.0 }),
+        Vec2::new(ui.available_width(), if header { 32.0 } else { SHORTCUT_ROW_HEIGHT }),
         if header {
             egui::Sense::hover()
         } else {
@@ -787,21 +784,20 @@ fn shortcut_row(ui: &mut Ui, labels: [&str; 3], action: Option<Action>, selected
         )
     });
     let painter = ui.painter();
-    if selected {
-        chrome::accent(painter, rect);
-    } else if !header && (response.hovered() || response.has_focus()) {
-        painter.rect_filled(rect, 0, ui.visuals().widgets.hovered.weak_bg_fill);
+    if header {
+        painter.hline(
+            rect.x_range(),
+            rect.bottom(),
+            egui::Stroke::new(1.0_f32, chrome::colors(ui).line),
+        );
+    } else {
+        painter.add(chrome::list_row_background(&response, selected));
     }
-    painter.hline(
-        rect.x_range(),
-        rect.bottom(),
-        egui::Stroke::new(1.0_f32, chrome::LINE),
-    );
     let columns = [0.0, 0.46, 0.75, 1.0].map(|fraction| rect.left() + fraction * rect.width());
     let (color, size) = if header {
-        (chrome::MUTED, 14.0)
+        (chrome::colors(ui).muted, 14.0)
     } else {
-        (chrome::INK, 16.0)
+        (chrome::colors(ui).ink, 16.0)
     };
     for (index, label) in labels.into_iter().enumerate() {
         let cell = egui::Rect::from_x_y_ranges(columns[index]..=columns[index + 1], rect.y_range());

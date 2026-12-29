@@ -188,7 +188,6 @@ impl Viewport {
         if let Some(capture) = &mut self.capture {
             capture.gpu = None;
             capture.overlay = None;
-            capture.underlay = None;
         }
     }
 
@@ -250,6 +249,7 @@ impl Viewport {
             photo,
             None,
             None,
+            source.geometry.facing_preview(frame, None),
             Vec::new(),
         );
         if photo.is_none_or(|photo| photo.show_model) {
@@ -268,13 +268,16 @@ pub(crate) struct CaptureTarget {
     #[cfg(test)]
     pub(super) selected_owner: f32,
     #[cfg(test)]
+    pub(super) dark_workspace: bool,
+    #[cfg(test)]
     pub(super) selected_part: Option<Arc<PartSelection>>,
     #[cfg(test)]
     pub(super) equal_test: Option<(wgpu::TextureFormat, f32, Option<bool>)>,
     #[cfg(test)]
     pub(super) shared_faces: Option<shared_faces::DeviceFaces>,
+    #[cfg(windows)]
+    separate_overlay_device: bool,
     overlay: Option<AnnotationOverlay>,
-    underlay: Option<AnnotationOverlay>,
 }
 
 impl CaptureTarget {
@@ -289,19 +292,65 @@ impl CaptureTarget {
             #[cfg(test)]
             selected_owner: 0.0,
             #[cfg(test)]
+            dark_workspace: false,
+            #[cfg(test)]
             selected_part: None,
             #[cfg(test)]
             equal_test: None,
             #[cfg(test)]
             shared_faces: None,
+            #[cfg(windows)]
+            separate_overlay_device: false,
             overlay: None,
-            underlay: None,
         }
     }
 
-    pub(super) fn with_equal_strokes(mut self, allow: bool) -> Self {
-        self.allow_equal_strokes = allow;
-        self
+    pub(super) fn for_window(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        info: &wgpu::AdapterInfo,
+    ) -> Self {
+        let mut target = Self::new(device, queue);
+        target.allow_equal_strokes = edges::equal_strokes_allowed(info);
+        #[cfg(windows)]
+        {
+            target.separate_overlay_device = info.backend == wgpu::Backend::Dx12
+                && info.device_type == wgpu::DeviceType::Cpu;
+        }
+        target
+    }
+
+    // On WARP, creating a second egui renderer on the window device can
+    // redirect the window's screen-size uniform to the thumbnail's buffer.
+    // Isolate the capture on first overlay use. Geometry is CPU-backed and
+    // can be uploaded again. Never submit cached resources to another device.
+    #[cfg(windows)]
+    fn isolate_overlay(&mut self) -> Result<(), String> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::DX12,
+            ..Default::default()
+        });
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            force_fallback_adapter: true,
+            ..Default::default()
+        })).map_err(|e| format!("DX12 software capture adapter: {e}"))?;
+        if adapter.get_info().device_type != wgpu::DeviceType::Cpu {
+            return Err("DX12 software capture requires a software adapter.".into());
+        }
+        let config = egui_wgpu::WgpuSetupCreateNew::default();
+        let descriptor = (config.device_descriptor)(&adapter);
+        let (device, queue) = pollster::block_on(adapter.request_device(&descriptor))
+            .map_err(|e| format!("DX12 software capture device: {e}"))?;
+        debug_assert!(self.overlay.is_none());
+        #[cfg(test)]
+        {
+            self.shared_faces = None;
+        }
+        self.gpu = None;
+        self.device = device;
+        self.queue = queue;
+        self.separate_overlay_device = false;
+        Ok(())
     }
 
     #[cfg(test)]
@@ -322,6 +371,14 @@ impl CaptureTarget {
         transparent: bool,
         receive: impl FnOnce(Result<CaptureFrame, String>) + Send + 'static,
     ) {
+        #[cfg(windows)]
+        if self.separate_overlay_device
+            && (source.photo.is_some() || source.geometry.has_annotations())
+            && let Err(error) = self.isolate_overlay()
+        {
+            receive(Err(error));
+            return;
+        }
         let [width, height] = size;
         let limit = self.device.limits().max_texture_dimension_2d.min(4096);
         if !(1..=limit).contains(&width) || !(1..=limit).contains(&height) {
@@ -352,6 +409,14 @@ impl CaptureTarget {
                 rect.height() * height as f32 / canvas.height(),
                 scale,
             );
+        #[cfg(test)]
+        let uniform = {
+            let mut view = uniform;
+            if self.dark_workspace {
+                view.apply_dark_workspace(display);
+            }
+            view
+        };
         let allow_equal_strokes = self.allow_equal_strokes;
         #[cfg(test)]
         let allow_equal_strokes = self.equal_test.is_some() || allow_equal_strokes;
@@ -368,6 +433,9 @@ impl CaptureTarget {
         gpu.prepare_model(
             &self.device, &self.queue, &source.geometry, &uniform, display,
             self.preview.as_ref(), self.shared_faces.as_mut(), self.selected_part.as_ref(),
+        );
+        gpu.surfaces.preview_images(
+            &self.device, &self.queue, &source.geometry, source.geometry.facing_preview(frame, None),
         );
         let watermarks = gpu.watermarks.prepare(
             &self.device,
@@ -424,8 +492,8 @@ impl CaptureTarget {
             wgpu::Color { r, g, b, a }
         };
         let behind = photo.filter(|photo| !photo.front || !photo.show_model);
-        let mut underlay_free = if let Some(photo) = behind {
-            self.underlay
+        let mut free = if let Some(photo) = behind {
+            self.overlay
                 .get_or_insert_with(|| AnnotationOverlay::new(&self.device))
                 .draw(
                     &self.device,
@@ -479,8 +547,8 @@ impl CaptureTarget {
         // A foreground photograph covers the model and sits below style
         // watermarks. Annotations stay legible above both.
         let front = if has_foreground && let Some(photo) = front {
-            underlay_free.extend(
-                self.underlay
+            free.extend(
+                self.overlay
                     .get_or_insert_with(|| AnnotationOverlay::new(&self.device))
                     .draw(
                         &self.device,
@@ -506,8 +574,15 @@ impl CaptureTarget {
             front
         };
         let annotations = show_model && source.geometry.has_annotations();
-        let free = if annotations || front.is_some() {
-            self.overlay
+        // One egui renderer owns the screen-size uniform for every capture
+        // pass. Submit a prior photo draw before reusing its vertex buffers
+        // for annotations. A front photo drawn with them needs only one pass.
+        if annotations && photo.is_some() && front.is_none() {
+            self.queue.submit([encoder.finish()]);
+            encoder = self.device.create_command_encoder(&Default::default());
+        }
+        if annotations || front.is_some() {
+            free.extend(self.overlay
                 .get_or_insert_with(|| AnnotationOverlay::new(&self.device))
                 .draw(
                     &self.device,
@@ -522,10 +597,8 @@ impl CaptureTarget {
                     front,
                     annotations,
                     None,
-                )
-        } else {
-            Vec::new()
-        };
+                ));
+        }
         encoder.copy_texture_to_buffer(
             color.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -539,11 +612,6 @@ impl CaptureTarget {
             extent,
         );
         let submission = self.queue.submit([encoder.finish()]);
-        if let Some(underlay) = &mut self.underlay {
-            for id in underlay_free {
-                underlay.renderer.free_texture(&id);
-            }
-        }
         if let Some(overlay) = &mut self.overlay {
             for id in free {
                 overlay.renderer.free_texture(&id);

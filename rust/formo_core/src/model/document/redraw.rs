@@ -12,6 +12,10 @@ use formo_api::{
 
 #[derive(Clone, Debug)]
 pub enum ProfileValue {
+    /// Replacement terrain grid spacing in metres. Zero restores automatic spacing.
+    ContourCell(f64),
+    /// Longest exposed survey edge in plan, in metres. Zero removes the limit.
+    SurveyRim(f64),
     /// Total travel in metres from the original pick, along its original direction.
     Move {
         id: String,
@@ -35,6 +39,8 @@ pub enum ProfileValue {
         ids: Vec<String>,
         angle: f64,
     },
+    ScaleReference { material: String, factors: [f64; 2] },
+    ScaleReferences { materials: Vec<String>, factors: [f64; 3] },
     /// Replacement factors in the original scale command's local frame.
     Scale {
         id: String,
@@ -64,8 +70,19 @@ pub enum ProfileValue {
     OpenCurve(Vec<[f64; 3]>),
 }
 
+// The original geometry and guide picks are already part of the drawing.
+pub(super) struct RotationPick {
+    dimensions: Box<[usize]>,
+    labels: Box<[usize]>,
+    // Redraw publishes the change from the preceding angle. The undo
+    // receipt instead holds the change from the original geometry.
+    correction: std::sync::Weak<Changes>,
+}
+
 #[derive(Clone)]
 pub(super) enum Drawing {
+    ScaleReferences { materials: Vec<String>, anchor: [f64; 3], factors: [f64; 3] },
+    Terrain(std::sync::Arc<formo_api::TerrainEdit>),
     Scale {
         id: String,
         anchor: [f64; 3],
@@ -208,6 +225,19 @@ pub(super) fn original(request: &Request) -> Option<Box<Drawing>> {
         _ => return None,
     };
     let drawing = match *step {
+        Step::Terrain { ref edit }
+            if request.steps.len() == 1
+                && matches!(
+                    edit,
+                    formo_api::TerrainEdit::Contours { .. }
+                        | formo_api::TerrainEdit::Points { .. }
+                        | formo_api::TerrainEdit::PointsWithRim { .. }
+                ) => Drawing::Terrain(std::sync::Arc::new(edit.clone())),
+        Step::ScaleReferenceImage { ref material, anchor, factors } if request.steps.len() == 1 =>
+            Drawing::ScaleReferences { materials: vec![material.clone()],
+                anchor: [anchor[0], anchor[1], 0.], factors: [factors[0], factors[1], 1.] },
+        Step::ScaleReferenceImages { ref materials, anchor, factors } if request.steps.len() == 1 =>
+            Drawing::ScaleReferences { materials: materials.clone(), anchor, factors },
         Step::Scale {
             target: formo_api::Target::Id { ref id },
             anchor,
@@ -738,6 +768,30 @@ impl Document {
         drawing: &mut Drawing,
         previous: std::sync::Arc<Changes>,
     ) -> Result<Reply> {
+        if let Drawing::ScaleReferences { materials, anchor, factors } = drawing {
+            let (selected, next) = match value {
+                ProfileValue::ScaleReference { material, factors: [x,y] } => (vec![material], [x,y,1.]),
+                ProfileValue::ScaleReferences { materials, factors } if materials.len() >= 2 => (materials, factors),
+                _ => return Err(conflict()),
+            };
+            if family.is_some() || !path.is_empty() || !previous.reference_images_changed
+                || *materials != selected || *factors == next
+            {
+                return Err(conflict());
+            }
+            let mut request = Request::new(Action::Apply);
+            request.unit = Unit::M;
+            request.base = Some(base.to_owned());
+            request.steps.push(if let [material] = selected.as_slice() {
+                Step::ScaleReferenceImage {
+                    material: material.clone(), anchor: [anchor[0], anchor[1]], factors: [next[0], next[1]],
+                }
+            } else {
+                Step::ScaleReferenceImages { materials: selected, anchor: *anchor, factors: next }
+            });
+            *factors = next;
+            return self.on_original(|doc| Ok(doc.dispatch_gesture(request, Some(&previous))));
+        }
         if let Drawing::Motion(selection) = &*drawing {
             if family.is_some() || selection.parent != path || !self.can_revise_motion() {
                 return Err(conflict());
@@ -814,7 +868,29 @@ impl Document {
         let mut request = Request::new(Action::Apply);
         request.base = Some(base.to_owned());
         let mut close_loop = None;
+        let mut terrain_child = None;
         let step = match drawing {
+            Drawing::Terrain(original) => {
+                use formo_api::TerrainEdit::{Contours, Points, PointsWithRim};
+                if !path.is_empty() || created(&previous).is_none() {
+                    return Err(conflict());
+                }
+                let root = &self.objects[*self.index.get(id).ok_or_else(conflict)?];
+                let group = root.container.as_ref().filter(|g| g.terrain.is_some()).ok_or_else(conflict)?;
+                let [surface] = group.children.as_slice() else {
+                    return Err(conflict());
+                };
+                terrain_child = Some(surface.object.id.clone());
+                let edit = match (original.as_ref(), value) {
+                    (Contours { sources, .. }, ProfileValue::ContourCell(cell))
+                        if cell.is_finite() && cell >= 0. => Contours { sources: sources.clone(), cell },
+                    (Points { sources, guides } | PointsWithRim { sources, guides, .. },
+                        ProfileValue::SurveyRim(max_side)) if max_side.is_finite() && max_side >= 0. =>
+                        PointsWithRim { sources: sources.clone(), guides: guides.clone(), max_side },
+                    _ => return Err(conflict()),
+                };
+                Step::Terrain { edit }
+            }
             Drawing::Scale {
                 id: original,
                 anchor,
@@ -850,7 +926,7 @@ impl Document {
                     }
                 }
             }
-            Drawing::Motion(_) => unreachable!("motion replay handled above"),
+            Drawing::ScaleReferences { .. } | Drawing::Motion(_) => unreachable!("motion replay handled above"),
             Drawing::BoundEdit {
                 handle, original, ..
             } => {
@@ -1239,6 +1315,18 @@ impl Document {
                 },
                 mode,
                 |doc, patch, results| {
+                    // The redraw already reuses the root. Keep its single surface's
+                    // identity too, before validation and publication of the patch.
+                    if let Some(child_id) = terrain_child {
+                        let [root] = patch.created.as_mut_slice() else { return Err(conflict()); };
+                        if root.object.id != id {
+                            return Err(conflict());
+                        }
+                        let group = root.container.as_mut().filter(|g| g.terrain.is_some()).ok_or_else(conflict)?;
+                        let [surface] = group.children.as_mut_slice() else { return Err(conflict()); };
+                        surface.object.id = child_id;
+                        return Ok(true);
+                    }
                     // The submitted profile is now a prism in the viewport.
                     // Check the original flat bounds and frame before publishing.
                     if let Some((root, members, height)) = profile_check {
@@ -1303,6 +1391,12 @@ impl Document {
             std::mem::swap(&mut self.history_state, &mut old.alternate_state);
             std::mem::swap(&mut self.fm_bound, &mut old.alternate_bound);
             self.undo.push_back(old);
+        } else if let (Some(mut pick), Ok(reply)) = (old.rotation_pick, &result) {
+            // A corrected angle replaces the same gesture on the original graph.
+            if let [event] = reply.events.as_slice() {
+                pick.correction = std::sync::Arc::downgrade(&event.changes);
+                self.undo.back_mut().expect("committed rotation").rotation_pick = Some(pick);
+            }
         }
         result
     }

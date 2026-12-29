@@ -31,6 +31,7 @@ pub(in crate::model) struct Family {
     pub roots: Vec<String>,
     pub poses: Vec<Pose>,
     pub has_owner_paint: bool,
+    max_depth: usize,
 }
 
 fn conflict() -> Failure {
@@ -148,6 +149,88 @@ impl Document {
         self.freeze_geometry(vec![row])
     }
 
+    /// Read-only preflight of a local group inside a shared leaf.
+    /// Success proves a mesh split only. It does not authorize an edit or
+    /// convert leaf occurrences into independently editable containers.
+    pub fn check_family_group(
+        &self,
+        base: &str,
+        path: &[String],
+        expected: usize,
+        handle: &formo_api::MeshHandle,
+        elements: &[formo_api::Element],
+    ) -> Result<()> {
+        use crate::model::{batch::Batch, data, hierarchy::MAX_DEPTH};
+        if base != self.ctx.revision() || path != handle.path || path.is_empty() {
+            return fail("conflict", "Read the selected component again.");
+        }
+        if elements.is_empty() || !(1..=8192).contains(&expected) {
+            return Err(conflict());
+        }
+        let target = handle.target()?;
+        let control = RequestControl::default();
+        let mut batch = Batch::new(self, formo_api::Unit::M, true, &control);
+        let picked = self.root_group(&path[0])?;
+        let mut nested_members = Vec::new();
+        let (object, mesh, roots, poses, painted) = if path.len() == 1
+            && !picked
+                .source_id()
+                .is_some_and(|id| self.shared.contains_key(id))
+        {
+            let members = batch.writable_family(target, expected)?;
+            let mesh = self.local_mesh(&members[0].id)?.clone();
+            let painted = members.iter().any(|m| m.material.is_some());
+            let mut roots = Vec::with_capacity(expected);
+            let mut poses = Vec::with_capacity(expected);
+            for item in members {
+                poses.push(self.root_group(&item.id)?.pose());
+                roots.push(item.id);
+            }
+            (picked.object.clone(), mesh, roots, poses, painted)
+        } else {
+            let family = self.resolve_family(&target, expected)?;
+            // A new group plus its content must fit under the deepest
+            // occurrence, even when the user picked a top-level peer.
+            if family.max_depth + 2 > MAX_DEPTH {
+                return fail("limit", "Reduce the group nesting depth.");
+            }
+            nested_members = family.link.members;
+            (
+                family.picked,
+                family.mesh,
+                family.roots,
+                family.poses,
+                family.has_owner_paint,
+            )
+        };
+        if !self.plugin_data.is_empty() || !self.dimensions.is_empty() {
+            let mut affected = roots.iter().map(String::as_str).collect();
+            data::check_relocation(self, &self.plugin_data, &affected)?;
+            if !self.dimensions.is_empty() {
+                // Each dimension endpoint identifies one mesh. Keep the
+                // affected roots and all nested peers, including families
+                // with no top-level instance. A sibling can share a parent
+                // path while binding a different mesh. visit_family has
+                // already ruled out ancestors with geometry of their own.
+                affected.extend(nested_members.iter().map(String::as_str));
+                if self
+                    .dimensions
+                    .iter()
+                    .flat_map(|d| d.anchor_leaf_ids())
+                    .any(|id| affected.contains(id))
+                {
+                    return fail(
+                        "dimension_in_use",
+                        "Keep dimensioned component geometry in place.",
+                    );
+                }
+            }
+        }
+        batch
+            .split_family_group(&object, mesh, &poses, painted, handle, elements)
+            .map(drop)
+    }
+
     pub(super) fn resolve_family(&self, target: &Target, expected: usize) -> Result<Family> {
         let (root, tail) = match target {
             Target::Id { id } => (id, &[][..]),
@@ -226,10 +309,17 @@ impl Document {
         remaining: &mut usize,
     ) -> Result<&Mesh> {
         let source = row.source_id().ok_or_else(conflict)?;
-        let stored = self.nested.get(source).ok_or_else(conflict)?;
         if checked.insert(source.to_owned()) {
             self.inspect_family(row, source, None, remaining)?;
         }
+        self.check_occurrence_pose(row, world)
+    }
+
+    // The caller must also inspect the family on the original tree. A batch
+    // of root lifts shares that check across all selected parents.
+    pub(super) fn check_occurrence_pose(&self, row: &Creation, world: Pose) -> Result<&Mesh> {
+        let source = row.source_id().ok_or_else(conflict)?;
+        let stored = self.nested.get(source).ok_or_else(conflict)?;
         if !self.editable_leaf(&row.object, &stored.mesh) {
             return fail(
                 "locked",
@@ -274,6 +364,7 @@ impl Document {
             roots: Vec::new(),
             poses: Vec::new(),
             has_owner_paint: false,
+            max_depth: 0,
         };
         let mut stack = Vec::new();
         for row in &self.objects {
@@ -362,6 +453,7 @@ impl Document {
                         .find_map(|node| node.object.material.clone());
                 }
             }
+            plan.max_depth = plan.max_depth.max(stack.len());
             plan.poses.push(world);
         }
         if !row.children().is_empty() {
@@ -401,4 +493,67 @@ impl Document {
         }
         anchor.mesh = Some(nested.mesh.clone());
     }
+}
+
+#[test]
+fn family_group_split_keeps_the_seam_and_two_sided_paint_on_the_right_faces() {
+    use crate::model::{batch::Batch, topology};
+    use formo_api::{Element, ElementKind};
+    let mut d = Document::default();
+    let request = serde_json::json!({"version":1,"unit":"mm","action":"apply","base":d.status().revision,
+    "steps":[
+        {"op":"define_material","name":"Front","rgb":[220,160,30]},
+        {"op":"define_material","name":"Back","rgb":[40,90,160]},
+        {"op":"build_mesh","as":"panel","mesh":{
+            "points":[[0,0,0],[1000,0,0],[1000,1000,0],[0,1000,0]],
+            "edges":[[0,1],[1,2],[2,3],[3,0],[0,2]],
+            "faces":[[[0,1,2]],[[0,2,3]]]},
+         "attributes":{"faces":[
+             {"face":0,"material":"Front","back_material":"Back"},
+             {"face":1,"material":"Back","back_material":"Front"}]}},
+        {"op":"make_component","target":{"ref":"panel"}},
+        {"op":"instance","target":{"ref":"panel"},"origin":[2000,0,0]}
+    ]});
+    let reply = d.execute_json(Access::OWNER, &serde_json::to_vec(&request).unwrap());
+    assert!(reply.ok, "{reply:?}");
+    let mesh = d.objects[0].mesh.as_ref().unwrap();
+    let picked = &d.objects[1].object;
+    let stamp = topology::Snapshot::new(mesh).unwrap().stamp();
+    let handle = topology::handle(&d.ctx.namespace, picked, None, stamp);
+    let control = RequestControl::default();
+    let mut batch = Batch::new(&d, formo_api::Unit::M, true, &control);
+    let poses = [d.objects[0].pose(), d.objects[1].pose()];
+    let mut elements = vec![Element {
+        kind: ElementKind::Face,
+        index: 0,
+    }];
+    // Include the diagonal, which must remain on the second triangle too.
+    elements.extend([0, 1, 4].map(|index| Element {
+        kind: ElementKind::Edge,
+        index,
+    }));
+    let (selected, other) = batch
+        .split_family_group(picked, mesh.clone(), &poses, false, &handle, &elements)
+        .unwrap();
+    for (part, front, back) in [
+        (selected, "Front", "Back"),
+        (other.unwrap(), "Back", "Front"),
+    ] {
+        let graph = topology::Snapshot::new(&part).unwrap().graph;
+        assert_eq!(
+            (graph.points.len(), graph.edges.len(), graph.faces.len()),
+            (3, 3, 1)
+        );
+        assert!(graph.edges.iter().any(|&[a, b]| {
+            let edge = [graph.points[a], graph.points[b]];
+            edge.contains(&[0., 0., 0.]) && edge.contains(&[1., 1., 0.])
+        }));
+        let attrs = part.attributes().unwrap();
+        assert_eq!(attrs.faces.len(), 1);
+        let face = &attrs.faces[0];
+        assert_eq!(face.face, 0);
+        assert_eq!(face.material.as_deref(), Some(front));
+        assert_eq!(face.back_material.as_deref(), Some(back));
+    }
+    assert_eq!(mesh.local().faces, 2);
 }

@@ -5,7 +5,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+// Every FORMO binary depends on this crate. Track the checkout when sharing
+// a target directory, even if the other checkout has older source mtimes.
+// This leaves third-party dependencies reusable and embeds no local path.
+const _: Option<&str> = option_env!("FORMO_CHECKOUT_ROOT");
+
 mod attributes;
+mod bricks;
+pub use bricks::BrickLibrary;
 pub mod discovery;
 pub use attributes::*;
 mod events;
@@ -36,6 +43,8 @@ pub const MAX_STEPS: usize = 256;
 pub const MAX_CREATED: usize = 8192;
 /// Total targets across compact edit_objects steps within a single request.
 pub const MAX_OBJECT_EDITS: usize = 8192;
+/// Maximum UTF-8 payload of a standalone layer template.
+pub const MAX_LAYER_TEMPLATE_BYTES: usize = 4 * 1024 * 1024;
 /// Explicit, separately confirmed top-level IDs. No filters or aliases.
 pub const MAX_REMOVALS: usize = 255;
 /// One wrapper and up to 255 existing members in a structural command.
@@ -609,6 +618,13 @@ pub enum TerrainEdit {
         sources: Vec<ElementSelection>,
         guides: Vec<usize>,
     },
+    /// Like Points, with an explicit plan-length limit on exposed rim edges.
+    /// Zero keeps the entire hull. Older readers reject the new command.
+    PointsWithRim {
+        sources: Vec<ElementSelection>,
+        guides: Vec<usize>,
+        max_side: f64,
+    },
     Contours {
         sources: Vec<ElementSelection>,
         cell: f64,
@@ -865,6 +881,16 @@ pub enum Step {
     MakeUnique {
         target: Target,
     },
+    /// Workbench only. Detach one shared leaf under an ordinary open group.
+    /// The path ends at the parent. The handle includes the selected child.
+    MakeUniqueMember {
+        #[schemars(length(min = 1, max = 32))]
+        path: Vec<String>,
+        id: String,
+        expected: MeshHandle,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// Extract the selected faces (including their rings) and loose edges.
     CopyElements {
         target: Target,
@@ -904,6 +930,15 @@ pub enum Step {
     GroupMembers {
         path: Vec<String>,
         name: String,
+        selections: Vec<ElementSelection>,
+    },
+    /// Workbench only. Make a leaf component from original rows of one
+    /// independent child. The path ends at its open, independent parent.
+    ComponentMembers {
+        #[schemars(length(min = 1, max = 32))]
+        path: Vec<String>,
+        name: String,
+        #[schemars(length(min = 1, max = 1))]
         selections: Vec<ElementSelection>,
     },
     /// Place the immediately preceding profile or stroke inside
@@ -1041,6 +1076,75 @@ pub enum Step {
         name: String,
         rgb: [u8; 3],
     },
+    /// Place a camera-facing picture group at its feet, with the tile size in metres.
+    PlaceFaceMeImage { name: String, image: TextureImage, origin: [f64; 3] },
+    /// Place one independent construction image on the active layer. Origin and
+    /// edge vectors use the request unit. Tile dimensions are always in metres.
+    PlaceReferenceImage {
+        name: String,
+        image: TextureImage,
+        origin: [f64; 3],
+        u: [f64; 3],
+        v: [f64; 3],
+    },
+    /// Translate a single placed reference in request units. Existing paints stay fixed.
+    MoveReferenceImage { material: String, delta: [f64; 3] },
+    /// Move distinct loose pictures together in one workbench transaction.
+    MoveReferenceImages { materials: Vec<String>, delta: [f64; 3] },
+    /// Rotate the image plane about a world axis through the pivot in request units.
+    RotateReferenceImage {
+        material: String,
+        pivot: [f64; 3],
+        axis: RotationAxis,
+        #[schemars(range(min = i32::MIN, max = i32::MAX))]
+        degrees: f64,
+    },
+    /// Rotate loose references together around the same world pivot.
+    RotateReferenceImages {
+        materials: Vec<String>,
+        pivot: [f64; 3],
+        axis: RotationAxis,
+        #[schemars(range(min = i32::MIN, max = i32::MAX))]
+        degrees: f64,
+    },
+    /// Scale at least two pictures about a fractional point of their world box.
+    ScaleReferenceImages {
+        materials: Vec<String>,
+        anchor: [f64; 3],
+        factors: [f64; 3],
+    },
+    /// Scale along the two picture axes about a fractional anchor in the plane.
+    ScaleReferenceImage {
+        material: String,
+        anchor: [f64; 2],
+        factors: [f64; 2],
+    },
+    /// Fit one placed reference to a width in request units using its pixel aspect.
+    ResizeReferenceImage { material: String, width: f64 },
+    /// Lock this picture for tracing, independently of its layer.
+    SetReferenceLock { material: String, locked: bool },
+    /// Lock several selectable pictures for tracing. Unlock each explicitly by name.
+    LockReferenceImages { materials: Vec<String> },
+    /// Replace one confirmed reference with an independent textured group.
+    ExplodeReferenceImage { material: String },
+    /// Convert every reviewed loose picture into a separate textured group.
+    ExplodeReferenceImages { materials: Vec<String> },
+    /// Remove only the reviewed loose placements. A batch cannot unlock a picture.
+    RemoveReferenceImages { materials: Vec<String> },
+    /// Keep the raster as an image in a new group or named shared definition.
+    GroupReferenceImage { material: String, component: Option<String> },
+    /// Group loose pictures in drawing order, retaining their individual layers.
+    GroupReferenceImages { materials: Vec<String>, component: Option<String> },
+    /// Return one reviewed picture placement to the loose reference stack.
+    UngroupReferenceImage { id: String },
+    /// Drop one confirmed placement only. Unlock must match the reviewed lock state.
+    RemoveReferenceImage {
+        material: String,
+        #[serde(default)]
+        unlock: bool,
+    },
+    /// Set the display opacity of one placed reference without modifying its pixels.
+    SetReferenceOpacity { material: String, percent: u8 },
     /// Workbench image and tile dimensions, independent of the request unit.
     SetMaterialTexture {
         name: String,
@@ -1061,11 +1165,22 @@ pub enum Step {
     DefineLayer {
         name: String,
     },
+    /// Edit the layer tree in a single document transaction.
+    EditLayerFolder {
+        edit: LayerFolderEdit,
+    },
     /// Rename one writable native layer and its references in place.
     /// Use as the only step of a batch. The default layer has a fixed name.
     RenameLayer {
         name: String,
         new_name: String,
+    },
+    /// Move the source layer's references to an existing writable layer
+    /// (DEFAULT_LAYER for ordinary removal). Requires a separate workbench
+    /// confirmation at the current revision, including on redo.
+    RemoveLayer {
+        name: String,
+        into: String,
     },
     /// Override the automatic layer palette with a straight RGBA8 colour.
     SetLayerColor {
@@ -1082,6 +1197,20 @@ pub enum Step {
         name: String,
         alpha: u8,
         fallback_rgb: [u8; 3],
+    },
+    /// Face opacity in every modeling view, independent of the layer color's alpha.
+    SetLayerFaceOpacity {
+        name: String,
+        #[schemars(range(min = 0.1, max = 1.))]
+        opacity: f64,
+    },
+    /// Set one paper pen in millimetres. Explicit null restores the sheet's pen.
+    SetLayerPen {
+        name: String,
+        pen: LayerPen,
+        #[serde(deserialize_with = "LayerPen::read_mm")]
+        #[schemars(schema_with = "LayerPen::schema_mm")]
+        mm: Option<f64>,
     },
     ResetLayerColor {
         name: String,
@@ -1128,6 +1257,21 @@ pub enum Step {
     SetLayerHatch {
         name: String,
         hatch: LayerHatch,
+    },
+    /// Use this piece throughout the project. Resolve its family from the
+    /// observed layer and release local overrides in that family only.
+    SetProjectBrick {
+        layer: String,
+        size: BrickSize,
+    },
+    /// Merge a legacy JSON layer template in one revision-bound workbench edit.
+    ImportLayerTemplate {
+        text: String,
+    },
+    /// Change only sheet output eligibility in a single workbench transaction.
+    SetLayerPrint {
+        layers: Vec<String>,
+        printable: bool,
     },
     /// Set at least one control explicitly. A hidden or locked active layer
     /// yields to Layer 0. Showing or unlocking never activates a layer.
@@ -1603,6 +1747,8 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         schema: Option<RecordUpdate>,
     },
+    /// Ordered folder table, including empty folders. Membership lives on each layer.
+    LayerFolders,
     /// Page through the document's layers, including the implicit default.
     Layers {
         #[serde(default)]
@@ -1643,12 +1789,29 @@ impl Step {
                 edit: TopologyEdit::PositionTexture { .. } | TopologyEdit::PaintSample { .. },
                 ..
             } | Self::DefineMaterial { .. }
+                | Self::PlaceReferenceImage { .. } | Self::PlaceFaceMeImage { .. }
+                | Self::MoveReferenceImage { .. }
+                | Self::MoveReferenceImages { .. }
+                | Self::ResizeReferenceImage { .. }
+                | Self::RotateReferenceImage { .. } | Self::RotateReferenceImages { .. }
+                | Self::ScaleReferenceImage { .. } | Self::ScaleReferenceImages { .. }
+                | Self::SetReferenceLock { .. } | Self::LockReferenceImages { .. }
+                | Self::ExplodeReferenceImage { .. } | Self::ExplodeReferenceImages { .. }
+                | Self::GroupReferenceImage { .. } | Self::GroupReferenceImages { .. }
+                | Self::UngroupReferenceImage { .. }
+                | Self::RemoveReferenceImage { .. } | Self::RemoveReferenceImages { .. }
+                | Self::SetReferenceOpacity { .. }
                 | Self::SetMaterialTexture { .. }
                 | Self::SetMaterialColor { .. }
                 | Self::RenameMaterial { .. }
                 | Self::DefineLayer { .. }
                 | Self::RenameLayer { .. }
+                | Self::RemoveLayer { .. }
+                | Self::EditLayerFolder { .. }
                 | Self::SetLayerState { .. }
+                | Self::SetLayerPrint { .. }
+                | Self::ImportLayerTemplate { .. }
+                | Self::SetProjectBrick { .. }
                 | Self::ImportPat { .. }
                 | Self::ImportLin { .. }
                 | Self::DefineLin { .. }
@@ -1662,6 +1825,8 @@ impl Step {
                 | Self::SetLayerColor { .. }
                 | Self::SetLayerRgb { .. }
                 | Self::SetLayerOpacity { .. }
+                | Self::SetLayerFaceOpacity { .. }
+                | Self::SetLayerPen { .. }
                 | Self::ResetLayerColor { .. }
                 | Self::EditDimension { .. }
                 | Self::EditLeader { .. }
@@ -1718,6 +1883,7 @@ impl Step {
                 | Self::ListChildren { .. }
                 | Self::Materials { .. }
                 | Self::Layers { .. }
+                | Self::LayerFolders
                 | Self::Inspect { .. }
                 | Self::Features { .. }
                 | Self::FeatureReports { .. }
@@ -1902,11 +2068,112 @@ impl LineType {
     }
 }
 
+/// Independent paper widths for projected lines and section cuts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerPen {
+    Normal,
+    Cut,
+}
+
+impl LayerPen {
+    // Requiring a field decoder keeps a missing command argument distinct
+    // from a deliberate reset. The batch validates typed and wire values alike.
+    fn read_mm<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<f64>, D::Error> {
+        Option::<f64>::deserialize(input)
+    }
+
+    fn schema_mm(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": ["number", "null"],
+            "minimum": 0.05,
+            "maximum": 5.0,
+            "multipleOf": 0.001
+        })
+    }
+}
+
+/// Folder names and layer names occupy different namespaces.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayerFolder {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LayerFolderEdit {
+    Create {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    /// Create a layer directly under an existing folder.
+    CreateLayer {
+        name: String,
+        parent: String,
+    },
+    /// Create a visible layer at the root or in a folder. Only scenes
+    /// already saved at this revision hide the new layer.
+    CreateLayerHiddenInScenes {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    Rename {
+        name: String,
+        new_name: String,
+    },
+    /// A missing destination moves the selected rows to the root.
+    Move {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        folders: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        layers: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    State {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visible: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locked: Option<bool>,
+    },
+    /// Requires removal permission. Promote direct children by one level.
+    Remove {
+        name: String,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Layer {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// Screen visibility and editability are independent of sheet output.
+    #[serde(default = "Layer::default_printable", skip_serializing_if = "Layer::is_true")]
+    pub printable: bool,
     pub visible: bool,
     pub locked: bool,
+    /// A layer-wide limit on face opacity. It never replaces a material or palette color.
+    #[serde(
+        default = "Layer::full_opacity",
+        skip_serializing_if = "Layer::is_opaque",
+        deserialize_with = "Layer::read_opacity"
+    )]
+    #[schemars(range(min = 0.1, max = 1.))]
+    pub opacity: f64,
+    /// Paper millimetres. Omission keeps the sheet's ordinary pens.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "Layer::read_pen")]
+    #[schemars(schema_with = "LayerPen::schema_mm")]
+    pub lineweight: Option<f64>,
+    /// Paper millimetres for section cuts only.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "Layer::read_pen")]
+    #[schemars(schema_with = "LayerPen::schema_mm")]
+    pub cut_weight: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hatch: Option<LayerHatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1920,6 +2187,47 @@ pub struct Layer {
 }
 
 impl Layer {
+    /// Match the persisted millimetre precision without silently rounding an edit.
+    pub fn valid_pen_mm(value: f64) -> bool {
+        (0.05..=5.0).contains(&value) && (value * 1000.).round() / 1000. == value
+    }
+
+    fn read_pen<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<f64>, D::Error> {
+        let value = LayerPen::read_mm(input)?;
+        if value.is_some_and(|mm| !Self::valid_pen_mm(mm)) {
+            return Err(serde::de::Error::custom("Invalid layer pen width in millimetres."));
+        }
+        Ok(value)
+    }
+
+    fn full_opacity() -> f64 {
+        1.0
+    }
+
+    fn is_opaque(value: &f64) -> bool {
+        *value == Self::full_opacity()
+    }
+
+    pub fn valid_opacity(value: f64) -> bool {
+        (0.1..=1.0).contains(&value)
+    }
+
+    fn read_opacity<'de, D: serde::Deserializer<'de>>(input: D) -> Result<f64, D::Error> {
+        let value = f64::deserialize(input)?;
+        if !Self::valid_opacity(value) {
+            return Err(serde::de::Error::custom("Layer face opacity must be between 0.1 and 1."));
+        }
+        Ok(value)
+    }
+
+    fn default_printable() -> bool {
+        true
+    }
+
+    fn is_true(value: &bool) -> bool {
+        *value
+    }
+
     pub fn writable(&self) -> bool {
         self.visible && !self.locked
     }
@@ -1927,8 +2235,13 @@ impl Layer {
     pub fn new(name: String) -> Self {
         Self {
             name,
+            folder: None,
+            printable: true,
             visible: true,
             locked: false,
+            opacity: Self::full_opacity(),
+            lineweight: None,
+            cut_weight: None,
             hatch: None,
             pat: None,
             linetype: LineType::Continuous,
@@ -2384,6 +2697,20 @@ pub enum Outcome {
         layer: Layer,
         active: bool,
     },
+    /// Layer counts exclude unchanged rows and folder or line library changes.
+    LayerTemplateImported {
+        added: usize,
+        updated: usize,
+    },
+    LayerPrint {
+        changed: usize,
+    },
+    LayerFolderEdited {
+        name: Option<String>,
+    },
+    LayerFolders {
+        items: Vec<LayerFolder>,
+    },
     Layers {
         total: usize,
         active: String,
@@ -2597,6 +2924,12 @@ pub struct ParentChange {
 }
 
 impl ParentChange {
+    fn inverse(&self) -> Self {
+        let mut reverse = self.clone();
+        std::mem::swap(&mut reverse.before, &mut reverse.after);
+        reverse
+    }
+
     pub fn moved<'a>(&'a self, updated: &'a [String]) -> &'a [String] {
         if self.path.is_empty() && self.members.is_empty() {
             updated
@@ -2604,6 +2937,20 @@ impl ParentChange {
             &self.members
         }
     }
+}
+
+// In a single top-level receipt an omitted member list means "all updated".
+// That shorthand cannot identify the children of two different parents.
+fn read_reparentings<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ParentChange>, D::Error> {
+    let rows = Vec::<ParentChange>::deserialize(deserializer)?;
+    if rows.len() == 1 || rows.iter().any(|p| p.members.is_empty()) {
+        return Err(serde::de::Error::custom(
+            "Supply explicit members for each of two or more parent changes.",
+        ));
+    }
+    Ok(rows)
 }
 
 /// Direct children affected inside an independent editing context.
@@ -2629,6 +2976,14 @@ pub struct Changes {
     /// Only the specified members change parent in a mixed edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reparented: Option<ParentChange>,
+    /// Multiple parents, in original request order in both directions of
+    /// history. Each row names its own members. Never sent with reparented.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_reparentings"
+    )]
+    pub reparentings: Vec<ParentChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub members: Option<MemberChange>,
     pub materials_added: Vec<String>,
@@ -2643,6 +2998,24 @@ pub struct Changes {
     /// Existing layer controls changed. Refresh editability for their members.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers_updated: Vec<String>,
+    /// Refresh the folder tree, even if no layer changed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub layer_folders_changed: bool,
+    /// Print flags changed without affecting interactive layer controls.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub layer_print_changed: bool,
+    /// Only face opacity changed. Members and subelement selections retain their identities.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub layer_face_opacity_changed: bool,
+    /// Only layer pen widths changed. Geometry and selection identities are unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub layer_pen_changed: bool,
+    /// Only layer definitions, folders and drafting resources were merged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub layer_template_changed: bool,
+    /// A project masonry edit updated defaults or released layer overrides.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub project_brick_changed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_layer: Option<ActiveLayerChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2660,6 +3033,8 @@ pub struct Changes {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub site_changed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reference_images_changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub labels_changed: bool,
     /// Invalidate these records. Events never carry their contents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2676,16 +3051,20 @@ pub const MAX_EVENT_REFERENCES: usize = 16_384;
 pub const MAX_EVENT_DEFINITIONS: usize = 16_384;
 
 impl Changes {
+    /// Single-parent events retain the original wire shape and member shorthand.
+    pub fn parent_changes(&self) -> impl Iterator<Item = &ParentChange> {
+        self.reparented.iter().chain(&self.reparentings)
+    }
+
     /// Net number of top-level objects introduced by this revision.
     /// A reparented ID can enter or leave the root list without being
     /// created or removed from the document.
     pub fn top_level_delta(&self) -> i64 {
         let roots = self.created.len() as i64 - self.removed.len() as i64;
-        let Some(parent) = &self.reparented else {
-            return roots;
-        };
-        let direction = i64::from(parent.before.is_some()) - i64::from(parent.after.is_some());
-        roots + direction * parent.moved(&self.updated).len() as i64
+        self.parent_changes().fold(roots, |net, parent| {
+            let direction = i64::from(parent.before.is_some()) - i64::from(parent.after.is_some());
+            net + direction * parent.moved(&self.updated).len() as i64
+        })
     }
 
     /// Count object and resource references once per transaction. Both
@@ -2694,9 +3073,12 @@ impl Changes {
         self.created.len()
             + self.updated.len()
             + self.removed.len()
-            + self.reparented.as_ref().map_or(0, |p| {
-                1 + p.members.len() + p.path.len() + p.extracted.len() + 2 * p.joined.len()
-            })
+            + self
+                .parent_changes()
+                .map(|p| {
+                    1 + p.members.len() + p.path.len() + p.extracted.len() + 2 * p.joined.len()
+                })
+                .sum::<usize>()
             + self.members.as_ref().map_or(0, |m| {
                 m.path.len() + m.created.len() + m.updated.len() + m.removed.len()
             })
@@ -2719,14 +3101,12 @@ impl Changes {
             created: self.removed.clone(),
             updated: self.updated.clone(),
             removed: self.created.clone(),
-            reparented: self.reparented.as_ref().map(|p| ParentChange {
-                path: p.path.clone(),
-                extracted: p.extracted.clone(),
-                joined: p.joined.clone(),
-                members: p.members.clone(),
-                before: p.after.clone(),
-                after: p.before.clone(),
-            }),
+            reparented: self.reparented.as_ref().map(ParentChange::inverse),
+            reparentings: self
+                .reparentings
+                .iter()
+                .map(ParentChange::inverse)
+                .collect(),
             members: self.members.as_ref().map(|m| MemberChange {
                 path: m.path.clone(),
                 created: m.removed.clone(),
@@ -2738,6 +3118,12 @@ impl Changes {
             materials_updated: self.materials_updated.clone(),
             layers_added: self.layers_removed.clone(),
             layers_updated: self.layers_updated.clone(),
+            layer_folders_changed: self.layer_folders_changed,
+            layer_print_changed: self.layer_print_changed,
+            layer_face_opacity_changed: self.layer_face_opacity_changed,
+            layer_pen_changed: self.layer_pen_changed,
+            layer_template_changed: self.layer_template_changed,
+            project_brick_changed: self.project_brick_changed,
             document_data: self.document_data.clone(),
             resource_libraries: self.resource_libraries.clone(),
             layers_removed: self.layers_added.clone(),
@@ -2747,6 +3133,7 @@ impl Changes {
             line_types_changed: self.line_types_changed,
             scenes_changed: self.scenes_changed,
             site_changed: self.site_changed,
+            reference_images_changed: self.reference_images_changed,
             labels_changed: self.labels_changed,
             north_deg: self.north_deg.as_ref().map(|c| NorthChange {
                 before: c.after,

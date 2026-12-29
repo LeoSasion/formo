@@ -305,14 +305,8 @@ impl Workbench {
     }
 
     pub(super) fn watermark_controls(&mut self, ui: &mut Ui) {
-        egui::CollapsingHeader::new(
-            RichText::new(self.t("Watermark settings", "水印设置")).strong(),
-        )
-        .id_salt("style-watermarks")
-        .show(ui, |ui| {
-            let choosing = self.appearance.watermarks.picker.is_some();
-            ui.add_enabled_ui(!choosing, |ui| self.watermark_panel(ui));
-        });
+        let choosing = self.appearance.watermarks.picker.is_some();
+        ui.add_enabled_ui(!choosing, |ui| self.watermark_panel(ui));
     }
 
     fn watermark_panel(&mut self, ui: &mut Ui) {
@@ -335,6 +329,7 @@ impl Workbench {
         let state = &mut self.appearance.watermarks;
         let selected_row = stack_row(&rows, state.selected.as_deref()).unwrap_or_default();
         let selected = rows[selected_row].cloned();
+        ui.add_space(6.0);
         let picked_row = state.draw_stack(
             ui,
             &rows,
@@ -350,7 +345,10 @@ impl Workbench {
             .horizontal_wrapped(|ui| {
                 let choose = ui.button(self.t("Add image…", "添加图像…")).clicked();
                 if ui
-                    .add_enabled(selected.is_some(), Button::new(self.t("Delete", "删除")))
+                    .add_enabled(
+                        selected.is_some(),
+                        Button::new(self.t("Delete", "删除")).frame_when_inactive(false),
+                    )
                     .clicked()
                     && let Some(mark) = &selected
                 {
@@ -362,7 +360,12 @@ impl Workbench {
                     (selected_row < last_row, "↓", self.t("Move down", "下移"), 1),
                 ] {
                     let response = ui
-                        .add_enabled(enabled, Button::new(arrow))
+                        .add_enabled(
+                            enabled,
+                            Button::new(arrow)
+                                .min_size(vec2(28.0, ROW_HEIGHT))
+                                .frame_when_inactive(false),
+                        )
                         .on_hover_text(title);
                     response.widget_info(|| {
                         WidgetInfo::labeled(WidgetType::Button, enabled && ui.is_enabled(), title)
@@ -378,6 +381,7 @@ impl Workbench {
             .inner;
 
         let edit = selected.as_ref().and_then(|mark| {
+            ui.add_space(8.0);
             self.watermark_options(
                 ui,
                 mark,
@@ -433,7 +437,8 @@ impl Workbench {
         let mut patch = Map::new();
         ui.push_id(&mark.id, |ui| {
             let response = style_field(ui, self.t("Name", "名称"), 112.0, |ui, label| {
-                ui.add(egui::TextEdit::singleline(&mut draft.name).desired_width(ui.available_width())).labelled_by(label)
+                ui.add(chrome::dialog_input(egui::TextEdit::singleline(&mut draft.name)))
+                    .labelled_by(label)
             });
             if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                 draft.name.clone_from(&mark.name);
@@ -445,6 +450,7 @@ impl Workbench {
             ui.checkbox(&mut draft.visible, self.t("Visible", "可见"));
             record(&mut patch, "visible", &draft.visible, &mark.visible);
 
+            ui.add_space(6.0);
             choice(ui, self.t("Layer", "图层"), &mut draft.layer, [
                 (WatermarkLayer::Foreground, self.t("In front of model", "模型前方")),
                 (WatermarkLayer::Background, self.t("Behind model", "模型后方")),
@@ -458,6 +464,7 @@ impl Workbench {
             ]);
             record(&mut patch, "placement", &draft.placement, &mark.placement);
 
+            ui.add_space(6.0);
             let opacity = style_field(ui, self.t("Opacity", "不透明度"), 125.0, |ui, label| {
                 ui.spacing_mut().slider_width = (ui.available_width() - 68.0).clamp(56.0, 145.0);
                 let slider = ui.add(egui::Slider::new(&mut draft.opacity, 0..=100).show_value(false)).labelled_by(label);
@@ -493,6 +500,7 @@ impl Workbench {
             });
             record(&mut patch, "anchor", &draft.anchor, &mark.anchor);
 
+            ui.add_space(6.0);
             ui.add_enabled(stretched, egui::Checkbox::new(&mut draft.keep_aspect, self.t("Keep aspect ratio", "保持宽高比")));
             record(&mut patch, "keep_aspect", &draft.keep_aspect, &mark.keep_aspect);
 
@@ -597,102 +605,87 @@ impl WatermarkEditor {
         };
         let mut picked = None;
         let reveal = std::mem::take(&mut self.reveal_selection);
-        egui::Frame::new()
-            .stroke(egui::Stroke::new(1.0_f32, chrome::LINE))
-            .inner_margin(3)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                let height = (ROW_HEIGHT + 2.0) * 3.0;
-                let mut scroll = egui::ScrollArea::vertical()
-                    .max_height(height)
-                    .auto_shrink([false, true]);
-                if reveal {
-                    scroll = scroll.vertical_scroll_offset(
-                        (ROW_HEIGHT + 2.0) * selected.saturating_sub(1) as f32,
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let height = (ROW_HEIGHT + 2.0) * 3.0;
+            let mut scroll = egui::ScrollArea::vertical()
+                .max_height(height)
+                .auto_shrink([false, true]);
+            if reveal {
+                scroll = scroll
+                    .vertical_scroll_offset((ROW_HEIGHT + 2.0) * selected.saturating_sub(1) as f32);
+            }
+            scroll.show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
+                for row in range {
+                    let mark = rows[row];
+                    let name = mark.map_or(model_label, |mark| {
+                        if mark.name.trim().is_empty() {
+                            unnamed
+                        } else {
+                            mark.name.as_str()
+                        }
+                    });
+                    let name = name.replace(['\r', '\n'], " ");
+                    let active = row == selected;
+                    let (rect, response) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), ROW_HEIGHT),
+                        egui::Sense::click(),
                     );
-                }
-                scroll.show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
-                    for row in range {
-                        let mark = rows[row];
-                        let name = mark.map_or(model_label, |mark| {
-                            if mark.name.trim().is_empty() {
-                                unnamed
-                            } else {
-                                mark.name.as_str()
-                            }
-                        });
-                        let name = name.replace(['\r', '\n'], " ");
-                        let active = row == selected;
-                        let (rect, response) = ui.allocate_exact_size(
-                            vec2(ui.available_width(), ROW_HEIGHT),
-                            egui::Sense::click(),
-                        );
-                        if active {
-                            chrome::accent(ui.painter(), rect);
-                        } else if response.hovered() || response.has_focus() {
-                            ui.painter().rect_filled(rect, 0, chrome::LINE);
-                        } else if mark.is_none() {
-                            ui.painter().rect_filled(rect, 0, chrome::CANVAS);
+                    chrome::paint_control(ui, &response, rect, active);
+                    let icon_center = egui::pos2(rect.left() + 25.0, rect.center().y);
+                    if let Some(mark) = mark {
+                        if let Some(texture) = url
+                            .and_then(|url| self.thumbnail(ui.ctx(), url, mark, None, false, false))
+                        {
+                            let size = texture.size_vec2();
+                            let fit = (36.0 / size.x).min(24.0 / size.y);
+                            egui::Image::from_texture((texture.id(), size * fit)).paint_at(
+                                ui,
+                                egui::Rect::from_center_size(icon_center, size * fit),
+                            );
                         }
-                        let icon_center = egui::pos2(rect.left() + 25.0, rect.center().y);
-                        if let Some(mark) = mark {
-                            if let Some(texture) = url.and_then(|url| {
-                                self.thumbnail(ui.ctx(), url, mark, None, false, false)
-                            }) {
-                                let size = texture.size_vec2();
-                                let fit = (36.0 / size.x).min(24.0 / size.y);
-                                egui::Image::from_texture((texture.id(), size * fit)).paint_at(
-                                    ui,
-                                    egui::Rect::from_center_size(icon_center, size * fit),
-                                );
-                            }
-                        } else {
-                            let edge = egui::Stroke::new(1.0_f32, chrome::LINE);
-                            ui.painter().hline(rect.x_range(), rect.top(), edge);
-                            ui.painter().hline(rect.x_range(), rect.bottom(), edge);
-                            if let Some(icon) = &model_icon {
-                                icon.paint_at(
-                                    ui,
-                                    egui::Rect::from_center_size(icon_center, vec2(22.0, 22.0)),
-                                );
-                            }
-                        }
-                        let color = if !ui.is_enabled() || mark.is_some_and(|mark| !mark.visible) {
-                            chrome::MUTED
-                        } else {
-                            chrome::INK
-                        };
-                        let label = RichText::new(&name);
-                        let label = if mark.is_none() {
-                            label.strong()
-                        } else {
-                            label
-                        };
-                        let galley = egui::WidgetText::from(label).into_galley(
+                    } else if let Some(icon) = &model_icon {
+                        icon.paint_at(
                             ui,
-                            Some(egui::TextWrapMode::Truncate),
-                            (rect.width() - 60.0).max(1.0),
-                            egui::TextStyle::Button,
+                            egui::Rect::from_center_size(icon_center, vec2(22.0, 22.0)),
                         );
-                        let at =
-                            egui::pos2(rect.left() + 51.0, rect.center().y - galley.size().y * 0.5);
-                        ui.painter().galley(at, galley, color);
-                        response.widget_info(|| {
-                            WidgetInfo::selected(
-                                WidgetType::SelectableLabel,
-                                ui.is_enabled(),
-                                active,
-                                &name,
-                            )
-                        });
-                        let response =
-                            response.on_hover_text(if mark.is_some() { &name } else { model_help });
-                        if response.clicked() {
-                            picked = Some(row);
-                        }
                     }
-                });
+                    let color = if !ui.is_enabled() || mark.is_some_and(|mark| !mark.visible) {
+                        chrome::colors(ui).muted
+                    } else {
+                        chrome::colors(ui).ink
+                    };
+                    let label = RichText::new(&name);
+                    let label = if mark.is_none() {
+                        label.font(chrome::medium(16.0))
+                    } else {
+                        label
+                    };
+                    let galley = egui::WidgetText::from(label).into_galley(
+                        ui,
+                        Some(egui::TextWrapMode::Truncate),
+                        (rect.width() - 60.0).max(1.0),
+                        egui::TextStyle::Button,
+                    );
+                    let at =
+                        egui::pos2(rect.left() + 51.0, rect.center().y - galley.size().y * 0.5);
+                    ui.painter().galley(at, galley, color);
+                    response.widget_info(|| {
+                        WidgetInfo::selected(
+                            WidgetType::SelectableLabel,
+                            ui.is_enabled(),
+                            active,
+                            &name,
+                        )
+                    });
+                    let response =
+                        response.on_hover_text(if mark.is_some() { &name } else { model_help });
+                    if response.clicked() {
+                        picked = Some(row);
+                    }
+                }
             });
+        });
         picked
     }
 
@@ -789,6 +782,7 @@ fn choice<T: Copy + PartialEq, const N: usize>(
     style_field(ui, title, 132.0, |ui, label| {
         chrome::combo_box(title)
             .width(ui.available_width().min(180.0))
+            .truncate()
             .selected_text(selected)
             .show_ui(ui, |ui| {
                 for (option, label) in options {
@@ -796,7 +790,8 @@ fn choice<T: Copy + PartialEq, const N: usize>(
                 }
             })
             .response
-            .labelled_by(label);
+            .labelled_by(label)
+            .on_hover_text(selected);
     });
 }
 

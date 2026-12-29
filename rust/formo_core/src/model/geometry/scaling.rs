@@ -125,6 +125,9 @@ impl Mesh {
         pivot: ScalePivot,
         budgets: (&mut usize, &mut usize),
     ) -> Result<(Point, Point)> {
+        if self.pictures().is_some() {
+            return fail("reference_image", "Ungroup this picture before resizing it.");
+        }
         if factors.iter().any(|&v| !v.is_finite() || v <= 0.)
             || matches!(pivot, ScalePivot::Anchor(a) if a.iter().any(|v| !(0.0..=1.0).contains(v)))
         {

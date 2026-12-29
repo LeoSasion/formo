@@ -212,12 +212,12 @@ impl Workbench {
         ui.heading(t("AI Assistant", "AI 助手"));
         ui.label(&self.document_name);
         ui.add_space(8.0);
-        egui::CollapsingHeader::new(t("Connection", "连接")).default_open(true).show(ui, |ui| {
+        chrome::section(ui, "assistant-connection", t("Connection", "连接"), true, |ui| {
             ui.label(t("Provider", "提供方"));
-            egui::ComboBox::from_id_salt("assistant-provider")
+            chrome::combo_box("assistant-provider")
                 .selected_text(provider_choice(&assistant.settings.provider, chinese)).show_ui(ui, |ui| {
                     for id in ["auto", "ollama", "openai", "anthropic", "gemini", "groq", "openrouter", "deepseek", "opencode"] {
-                        if ui.selectable_value(&mut assistant.settings.provider, id.into(), provider_choice(id, chinese)).changed() {
+                        if chrome::combo_option(ui, &mut assistant.settings.provider, id.into(), provider_choice(id, chinese)).changed() {
                             assistant.settings.model.clear();
                             assistant.models.clear();
                             assistant.key.clear();
@@ -228,10 +228,10 @@ impl Workbench {
             ui.add(egui::TextEdit::singleline(&mut assistant.settings.model)
                 .hint_text(t("Provider default", "提供方默认模型")).desired_width(f32::INFINITY));
             if !assistant.models.is_empty() {
-                egui::ComboBox::from_id_salt("assistant-models").selected_text(t("Available models", "可用模型"))
+                chrome::combo_box("assistant-models").selected_text(t("Available models", "可用模型"))
                     .show_ui(ui, |ui| {
                         for model in &assistant.models {
-                            ui.selectable_value(&mut assistant.settings.model, model.clone(), model);
+                            chrome::combo_option(ui, &mut assistant.settings.model, model.clone(), model);
                         }
                     });
             }

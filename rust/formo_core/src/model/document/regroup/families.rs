@@ -40,7 +40,7 @@ impl Transfer {
 
 enum Layout<'a> {
     Wrap(&'a str, &'a [usize]),
-    Lift(usize),
+    Lift(&'a [usize]),
     Remove(&'a HashSet<&'a str>),
     Replace(&'a HashSet<&'a str>, &'a str),
     Relocate(&'a [&'a Creation], Option<&'a str>),
@@ -57,9 +57,35 @@ pub(super) fn plan<'a>(
     let layout = if grouping {
         Layout::Wrap(wrapper, positions)
     } else {
-        Layout::Lift(positions[0])
+        // The remaining slots are where the lifted children will go.
+        Layout::Lift(&positions[..1])
     };
     resolve(doc, linked, layout, protected)
+}
+
+/// All indices refer to the original root list, sorted in FM order. Two
+/// selected parents may share a family or release different families.
+pub(super) fn lift_many<'a>(
+    doc: &'a Document,
+    indices: &[usize],
+    protected: &mut HashSet<&'a str>,
+) -> Result<Vec<Transfer>> {
+    let mut linked = HashSet::new();
+    let mut remaining = 65_536;
+    for &index in indices {
+        // A nested occurrence keeps its local parent but acquires a new root.
+        for row in hierarchy::walk(doc.objects[index].children()) {
+            if let Some(source) = row.source_id() {
+                if linked.insert(source.to_owned()) {
+                    doc.inspect_family(row, source, None, &mut remaining)?;
+                }
+            }
+        }
+    }
+    if linked.is_empty() {
+        return Ok(Vec::new());
+    }
+    resolve(doc, &linked, Layout::Lift(indices), protected)
 }
 
 pub(in crate::model::document) fn relocate<'a>(
@@ -264,7 +290,7 @@ fn resolve<'a>(
                         continue;
                     }
                 }
-                Layout::Lift(at) if i == at => {
+                Layout::Lift(indices) if indices.binary_search(&i).is_ok() => {
                     for member in root.children() {
                         record(member, None)?;
                         for nested in hierarchy::walk(member.children()) {

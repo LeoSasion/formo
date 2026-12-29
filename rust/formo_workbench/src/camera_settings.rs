@@ -161,7 +161,7 @@ impl Workbench {
         );
         egui::TopBottomPanel::bottom("camera_actions")
             .show_separator_line(false)
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 16)))
+            .frame(egui::Frame::new().inner_margin(super::inspector::panel_margin(ui, 16)))
             .show_inside(ui, |ui| {
                 ui.horizontal(|ui| {
                     reset = ui
@@ -182,7 +182,7 @@ impl Workbench {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(20, 14))
+                    .inner_margin(super::inspector::panel_margin(ui, 20))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 10.0;
                         ui.label(
@@ -205,7 +205,7 @@ impl Workbench {
                                 (false, t("Eye", "视点"), pose.eye()),
                                 (true, t("Target", "目标"), pose.target),
                             ] {
-                                ui.label(RichText::new(label).color(chrome::MUTED));
+                                ui.label(RichText::new(label).color(chrome::colors(ui).muted));
                                 for (axis, value) in values.into_iter().enumerate() {
                                     let field = if target {
                                         CameraLength::Target(axis)
@@ -607,14 +607,14 @@ fn length_field(
             ui.painter().hline(
                 response.rect.x_range(),
                 response.rect.bottom(),
-                egui::Stroke::new(1.5_f32, chrome::MARKER),
+                egui::Stroke::new(1.5_f32, chrome::colors(ui).marker),
             );
         }
     });
     if draft.invalid {
         let example = format.format(2.4);
         ui.colored_label(
-            chrome::MARKER,
+            chrome::colors(ui).marker,
             if chinese {
                 format!("请输入有效长度，例如 {example}。")
             } else {

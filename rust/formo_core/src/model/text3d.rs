@@ -36,6 +36,54 @@ impl Record {
                 id.len() <= 128 && name.chars().count() == 1 && stamp.len() == 32
             })
     }
+
+    // A shaped cluster can own several characters. Check the recorded owners
+    // in order, without depending on the font still being installed.
+    pub(super) fn check_glyphs(&self, children: &[Creation]) -> Result<()> {
+        let invalid = || {
+            Failure::new(
+                "text",
+                "Choose original lettering without individual edits.",
+            )
+        };
+        if children.len() != self.letters.len() {
+            return Err(invalid());
+        }
+        let front = geometry::coordinate(-self.settings.thickness)?;
+        let mut owners = self.settings.text.chars().filter(|c| !c.is_whitespace());
+        for ((_, name, _), child) in self.letters.iter().zip(children) {
+            let mesh = child.mesh.as_ref().ok_or_else(invalid)?;
+            let [lo, hi] = mesh.local().bounds;
+            if !owners.any(|c| name.starts_with(c))
+                || child.object.instance_scale.is_some()
+                || child.object.child_count != 0
+                || !mesh.is_explicit()
+                || mesh.has_hidden_elements()
+                || mesh.pictures().is_some()
+                || lo[1] != front
+                || hi[1] != 0.
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn rebind_copy(&self, children: &[Creation]) -> Result<Self> {
+        let invalid = || Failure::new("text", "Copy the original, unmodified lettering.");
+        self.check_glyphs(children)?;
+        let mut copy = self.clone();
+        for ((id, _, _), child) in copy.letters.iter_mut().zip(children) {
+            id.clone_from(&child.object.id);
+        }
+        // Never mint fresh stamps from a modified glyph. Recheck the exact
+        // original names and topology against the newly identified children.
+        if !copy.matches(children) {
+            return Err(invalid());
+        }
+        Ok(copy)
+    }
+
     pub fn matches(&self, children: &[Creation]) -> bool {
         children.len() == self.letters.len()
             && children
@@ -79,6 +127,16 @@ impl Creation {
 }
 
 impl super::Document {
+    /// Record presence only. Edited or damaged lettering is still protected.
+    pub fn has_text_record(&self, id: &str) -> bool {
+        use super::Host;
+        self.root_group(id).is_ok_and(|root| {
+            root.container
+                .as_ref()
+                .is_some_and(|group| group.text.is_some())
+        })
+    }
+
     pub fn text_settings(&self, id: &str) -> Option<&TextSettings> {
         use super::Host;
         let root = self.root_group(id).ok()?;

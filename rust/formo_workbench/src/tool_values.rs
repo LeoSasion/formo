@@ -3,8 +3,10 @@ use glam::Vec3;
 use serde_json::json;
 
 use super::{DrawnProfile, Gesture, TapeMode, Tool, Workbench};
+#[cfg(not(target_arch = "wasm32"))]
+use super::ScaleTarget;
 use crate::app::units::ValueTarget;
-use crate::{chrome::MUTED, viewport::ConstructionPoint};
+use crate::viewport::ConstructionPoint;
 
 type ValueField = (&'static str, String);
 
@@ -357,7 +359,7 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn commit_revision(
+    pub(in crate::app) fn commit_revision(
         &mut self,
         ctx: &Context,
         base: String,
@@ -367,7 +369,8 @@ impl Workbench {
         value: formo_core::model::ProfileValue,
     ) -> bool {
         // Revising a local edge must not select its entire owner.
-        let select_result = !matches!(profile, DrawnProfile::Motion { .. });
+        let select_result = !matches!(profile, DrawnProfile::Motion { .. } | DrawnProfile::Terrain { .. })
+            && !matches!(&profile, DrawnProfile::Scale(spec) if matches!(spec.target, ScaleTarget::Pictures(_)));
         self.pending_gesture = Some(Gesture::ProfileCommitted(profile, sides));
         self.native_snapshot(
             ctx,
@@ -390,7 +393,13 @@ impl Workbench {
         let (base, DrawnProfile::Scale(spec)) = self.last_drawing.as_ref()? else {
             return None;
         };
-        (self.selected == std::slice::from_ref(&spec.id)
+        let images = self.reference_selection();
+        let same = match &spec.target {
+            ScaleTarget::Pictures(names) => self.selected.is_empty() && images.iter().all(|p| self.can_edit_reference(p))
+                && images.iter().map(|p| &p.material).eq(names),
+            ScaleTarget::Object(id) => self.selected == std::slice::from_ref(id) && images.is_empty(),
+        };
+        (same
             && self.hidden_selection.is_empty()
             && self.edit_path.is_empty()
             && self.modeling.revision() == Some(base.as_str()))
@@ -498,14 +507,15 @@ impl Workbench {
             return Some((self.t("Array", "阵列"), "3x · 3/".into()));
         }
         if self.reference_image.sizing() {
+            if self.reference_image.face_me { return Some((self.t("Height", "高度"), self.units.length(1.75))); }
             return Some((self.t("Width", "宽度"), self.units.length(1.0)));
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.tracing_path() && self.path_started() {
-            return Some((self.t("Length", "长度"), self.units.length(1.0)));
+            return Some((self.t("Length", "长度"), self.trace_readout()));
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.terrain_viewport_tool().is_some() {
+        if self.terrain_viewport_tool().is_some() || self.recent_terrain_build().is_some() {
             return self.sculpt_value();
         }
         if self.north.active {
@@ -563,7 +573,7 @@ impl Workbench {
                 let distance = self.value_point.map_or(0., |p| start.distance(p.display().position.into()));
                 (self.t("Length", "长度"), self.units.length(distance))
             }
-            (Tool::Move, Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. }) => {
+            (Tool::Move, Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. } | Gesture::MoveReference { grip, .. }) => {
                 let distance = self.value_point.map_or(0., |p| {
                     self.viewport.linked_delta(grip.anchor, p).length()
                 });
@@ -696,6 +706,10 @@ impl Workbench {
             (Tool::Offset, Gesture::Offset { .. }) => {
                 (self.t("Offset", "偏移"), self.units.length(self.value_offset))
             }
+            (Tool::Offset, _) if self.last_offset.is_some() => (
+                self.t("Offset", "偏移"),
+                self.last_offset.map(|d| self.units.document.length.format(d)).unwrap_or_default(),
+            ),
             _ => return None,
         })
     }
@@ -717,6 +731,34 @@ impl Workbench {
         }
     }
 
+    // Route even the first frame through TextEdit. Suffixes, cursor keys,
+    // corrections and Enter must keep their order, without tool shortcuts.
+    pub(in crate::app) fn take_value_input(
+        &mut self,
+        input: &mut egui::InputState,
+    ) -> Option<Vec<egui::Event>> {
+        if input.key_pressed(Key::Escape) {
+            return None;
+        }
+        let start = input.events.iter().position(|event| {
+            matches!(event, egui::Event::Text(text) if text.starts_with(|ch: char| {
+                ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.')
+                    || self.is_native() && ch == '='
+                    || self.tool == Tool::Zoom && ch == ','
+                    || self.is_native() && self.tool == Tool::Move && matches!(ch, '[' | '<' | '［' | '＜')
+                    || self.array_seed.is_some() && matches!(ch, 'x' | 'X' | '*' | '/' | '×')
+            }))
+        })?;
+        self.value_label()?;
+        if self.value_invalid {
+            self.value_text.clear();
+            self.value_invalid = false;
+            self.error = None;
+        }
+        self.value_focus = true;
+        Some(input.events.split_off(start))
+    }
+
     pub(in crate::app) fn value_control(
         &mut self,
         ui: &mut Ui,
@@ -726,14 +768,20 @@ impl Workbench {
         let apply_text = self.t("Apply", "应用");
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let name = label;
-            let label =
-                ui.add(egui::Label::new(RichText::new(label).size(16.0).color(MUTED)).truncate());
+            let colors = crate::chrome::colors(ui);
+            let label = ui.add(
+                egui::Label::new(RichText::new(label).size(16.0).color(colors.muted)).truncate(),
+            );
+            let starting = std::mem::take(&mut self.value_focus);
+            if starting && !self.value_invalid {
+                ui.memory_mut(|m| m.request_focus(Self::value_field_id()));
+            }
             let response = ui
                 .add_enabled_ui(!self.busy, |ui| {
                     let hint = if self.confirmed_value.is_some() {
-                        RichText::new(placeholder).color(crate::chrome::INK)
+                        RichText::new(placeholder).color(colors.ink)
                     } else {
-                        RichText::new(placeholder)
+                        RichText::new(placeholder).color(colors.muted)
                     };
                     ui.add_sized(
                         [130.0, 34.0],
@@ -745,10 +793,22 @@ impl Workbench {
                 })
                 .inner
                 .labelled_by(label.id);
+            // A Windows IME can turn "x" or "mm" into a candidate and
+            // consume Enter. Only the measurements field needs literal keys.
+            #[cfg(windows)]
+            if self.is_native() && response.has_focus() {
+                ui.output_mut(|output| output.ime = None);
+            }
             if !placeholder.is_empty() && self.value_text.is_empty()
                 && (self.confirmed_value.is_some() || self.tool == Tool::Rectangle)
             {
                 response.clone().on_hover_text(placeholder);
+            }
+            if self.is_native() && self.tool == Tool::RotatedRectangle {
+                response.clone().on_hover_text(self.t(
+                    "Enter a length along the preview, or length;angle (1500mm;30), then width;angle (500mm;90). The width angle is in degrees from the temporary baseline when set.",
+                    "输入单个长度沿预览方向绘制，或先输入长度;角度（1500mm;30），再输入宽度;角度（500mm;90）。设置临时基线后，宽度角从基线起算，单位为度。",
+                ));
             }
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() && self.tool == Tool::Move && self.move_origin().is_some() {
@@ -765,7 +825,7 @@ impl Workbench {
                 ui.painter().rect_stroke(
                     response.rect,
                     2,
-                    (1.0_f32, crate::chrome::MARKER),
+                    (1.0_f32, ui.visuals().error_fg_color),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -788,19 +848,34 @@ impl Workbench {
                     state.store(ui.ctx(), response.id);
                 }
             };
-            if std::mem::take(&mut self.value_focus) {
-                focus(self.value_invalid, &self.value_text);
+            // Focus acquired and surrendered in a single frame does not
+            // count as lost_focus() against the previous frame.
+            let enter = ui.input(|input| input.key_pressed(Key::Enter))
+                && (response.lost_focus() || starting && !self.value_invalid && !response.has_focus());
+            if starting && self.value_invalid {
+                focus(true, &self.value_text);
+            }
+            // egui schedules arrow navigation from the raw input before
+            // keyboard() routes axis locks and before the new field gets
+            // its cursor filter. Keep those keys from also focusing Apply.
+            if response.has_focus() && (starting || ui.input(|i| {
+                i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowRight)
+            })) {
+                ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
             }
             if response.lost_focus()
                 && ui.input(|i| i.key_pressed(Key::Escape))
-                && (self.north.active || matches!(self.tool, Tool::Line | Tool::Move | Tool::Zoom) || self.value_text.trim_start().starts_with('='))
+                && (self.north.active || matches!(self.tool, Tool::Line | Tool::Move | Tool::Zoom)
+                    || self.is_native() && self.tool == Tool::RotatedRectangle
+                    || self.value_text.trim_start().starts_with('='))
             {
                 self.value_text.clear();
                 self.value_invalid = false;
                 self.error = None;
             }
-            let enter = response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-            if (apply.clicked() || enter) && !self.busy && !self.value_text.trim().is_empty() {
+            if (apply.clicked() || enter) && !self.busy && !self.value_text.trim().is_empty()
+                && ui.input(|input| self.uninterrupted_input(input))
+            {
                 let text = std::mem::take(&mut self.value_text);
                 self.error = None;
                 self.value_invalid = false;
@@ -839,10 +914,14 @@ impl Workbench {
                     self.value_text = text;
                     self.value_invalid = true;
                     focus(true, &self.value_text);
-                    self.error = Some(
-                        self.t("Check the value and try again.", "请检查输入数值后重试。")
-                            .to_owned(),
-                    );
+                    if self.error.is_none()
+                        || self.tool != Tool::RotatedRectangle && !self.drawing_surface_circle()
+                    {
+                        self.error = Some(
+                            self.t("Check the value and try again.", "请检查输入数值后重试。")
+                                .to_owned(),
+                        );
+                    }
                 }
             }
         });
@@ -905,6 +984,7 @@ impl Workbench {
         uniform: bool,
         text: &str,
     ) -> Option<[f64; 3]> {
+        let image = !self.reference_selection().is_empty();
         let comma = self.units.document.decimal_comma();
         // Keep the original explicit X,Y,Z form. A semicolon also works
         // with decimal commas and separates lengths with their own units.
@@ -915,7 +995,7 @@ impl Workbench {
             .take(4)
             .map(str::trim)
             .collect();
-        if fields.len() > 3 {
+        if fields.len() > 3 || self.current_reference().is_some() && fields.len() > 2 {
             return None;
         }
         let mut entries = fields.into_iter().map(|field| {
@@ -929,7 +1009,7 @@ impl Workbench {
                 return None;
             }
             let value = entry.number;
-            if value <= 0. || absolute && !formo_core::model::display::placement_fits(0., value) {
+            if value == 0. || value < 0. && (!image || absolute) || absolute && !formo_core::model::display::placement_fits(0., value) {
                 return None;
             }
             values.push(value);
@@ -958,7 +1038,7 @@ impl Workbench {
     #[cfg(not(target_arch = "wasm32"))]
     fn active_move_origin(&self) -> Option<[f64; 3]> {
         match &self.gesture {
-            Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } => {
+            Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveReference { grip, .. } => {
                 Some(grip.anchor.position)
             }
             Gesture::Move { anchor, .. } => Some(anchor.position.map(f64::from)),
@@ -1241,7 +1321,7 @@ impl Workbench {
         if self.tracing_path()
             || matches!(
                 self.gesture,
-                Gesture::MoveLinked { .. } | Gesture::MoveGuide { .. } | Gesture::MoveSection { .. }
+                Gesture::MoveLinked { .. } | Gesture::MoveGuide { .. } | Gesture::MoveSection { .. } | Gesture::MoveReference { .. }
             )
             || self.is_native() && matches!(self.gesture, Gesture::Move { .. })
         {
@@ -1297,8 +1377,10 @@ impl Workbench {
                 (self.tool == Tool::Arc || matches!(self.gesture, Gesture::Idle)).then_some(text)
             });
             if let Some(segments) = segments {
-                let minimum = if arc { 2 } else { 3 };
+                let inset = self.drawing_surface_circle();
+                let minimum = if inset { 12 } else if arc { 2 } else { 3 };
                 let maximum = match (self.is_native(), self.tool) {
+                    _ if inset => 256,
                     (true, Tool::Pie) => 510,
                     (true, Tool::Circle | Tool::Polygon) => 512,
                     _ => 720,
@@ -1309,6 +1391,12 @@ impl Workbench {
                     .ok()
                     .filter(|n| (minimum..=maximum).contains(n))
                 else {
+                    if inset {
+                        self.error = Some(self.t(
+                            "Use 12–256 segments for a circle on a face. Try 24s.",
+                            "面内圆需 12–256 段，试试输入 24s。",
+                        ).into());
+                    }
                     return false;
                 };
                 #[cfg(not(target_arch = "wasm32"))]
@@ -1357,15 +1445,23 @@ impl Workbench {
             let Some(f) = self.grip_input(spec.grip, spec.spans, spec.uniform, text) else {
                 return false;
             };
-            let factors = std::array::from_fn(|i| spec.original_scale[i] * f[i]);
-            let id = spec.id.clone();
-            return self
-                .revise_profile(ctx, formo_core::model::ProfileValue::Scale { id, factors });
+            use formo_core::model::ProfileValue;
+            let value = match &spec.target {
+                ScaleTarget::Pictures(names) => match names.as_slice() {
+                    [one] => ProfileValue::ScaleReference { material: one.clone(), factors: [f[0], f[1]] },
+                    _ => ProfileValue::ScaleReferences { materials: names.clone(), factors: f },
+                },
+                ScaleTarget::Object(id) => ProfileValue::Scale {
+                    id: id.clone(), factors: std::array::from_fn(|i| spec.original_scale[i] * f[i]),
+                },
+            };
+            return self.revise_profile(ctx, value);
         }
         if let (Tool::Scale, Gesture::Scale { grip, .. }) = (&self.tool, &self.gesture) {
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() {
-                let Some(extent) = self.viewport.native_scale_spans(&self.selected) else {
+                let Some(extent) = self.reference_spans()
+                    .or_else(|| self.viewport.native_scale_spans(&self.selected)) else {
                     return false;
                 };
                 let Some(factor) = self.grip_input(*grip, extent, self.scale_uniform, text) else {
@@ -1390,6 +1486,32 @@ impl Workbench {
             return true;
         }
         match (&self.tool, &self.gesture) {
+            #[cfg(not(target_arch = "wasm32"))]
+            (Tool::RotatedRectangle, Gesture::Sketch { .. })
+                if self.is_native() && text.contains([';', '；']) =>
+            {
+                // A pair mixes units. Sending both fields through the length
+                // parser would also scale the angle in a millimetre document.
+                if self.busy || self.session.is_none() {
+                    return false;
+                }
+                let Some((side, angle)) = text.split_once([';', '；']) else {
+                    return false;
+                };
+                let units = &self.units.document;
+                let Some(side) = units.parse_native("length", side) else {
+                    return false;
+                };
+                let Ok(angle) = crate::native::calculation::parse(
+                    "angle_degrees",
+                    &crate::app::units::calculation_field(text, angle.trim()),
+                    1.,
+                    units.decimal_comma(),
+                ) else {
+                    return false;
+                };
+                return self.finish_tool_value(ctx, text, &[side, angle.number]);
+            }
             #[cfg(not(target_arch = "wasm32"))]
             (Tool::Rectangle, Gesture::Idle) if self.last_drawing.is_some() => {
                 if let Some((w, h)) = measure_pair(text) {
@@ -1560,9 +1682,10 @@ impl Workbench {
             return self.submit_arc(ctx, chord, bulge, self.arc_segments);
         }
         // Only viewport construction and overlays use single precision.
+        #[cfg(not(target_arch = "wasm32"))]
         let viewport_values = || values.iter().map(|&x| x as f32).collect::<Vec<_>>();
         if self.reference_image.sizing() {
-            return self.finish_reference_image(ctx, &viewport_values());
+            return self.finish_reference_image(ctx, values);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.tracing_path() { return self.trace_length(&viewport_values()); }
@@ -1744,6 +1867,10 @@ impl Workbench {
                 }
                 if self.is_native() {
                     let rim = self.value_point.map_or(start.position, |p| p.position);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.tool == Tool::Circle && matches!(self.gesture, Gesture::Drawing(_, Some(_))) {
+                        return self.finish_surface_circle(ctx, rim, Some(entered));
+                    }
                     let op = if self.tool == Tool::Circle {
                         "circle"
                     } else {
@@ -1763,7 +1890,7 @@ impl Workbench {
                     );
                 }
             }
-            (Tool::Move, Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. }) => {
+            (Tool::Move, Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. } | Gesture::MoveReference { grip, .. }) => {
                 let delta = match values {
                     [x,y,z] => [*x,*y,*z],
                     [distance] => {
@@ -1818,7 +1945,7 @@ impl Workbench {
                 }
                 self.finish_rotation(ctx, angle_deg);
             }
-            (Tool::Offset, Gesture::Offset { id, .. }) => {
+            (Tool::Offset, Gesture::Offset { .. }) => {
                 let mut distance = entered;
                 if distance.abs() < 0.0001 {
                     return false;
@@ -1827,8 +1954,7 @@ impl Workbench {
                 {
                     distance = -distance;
                 }
-                let command = json!({ "op":"offset", "id":id, "distance":distance });
-                self.edit_gesture(ctx, command, Gesture::Idle);
+                self.commit_offset(ctx, distance);
             }
             (Tool::CenterArc | Tool::Pie | Tool::Protractor, Gesture::Sketch { start, second: Some(base) }) => {
                 if value.abs() < 0.00001 || value.abs() > std::f32::consts::PI {
@@ -1886,43 +2012,103 @@ impl Workbench {
                 self.sketch_click(ctx, end);
                 self.plane.typed_arc_end = Some(target);
             }
-            (Tool::RotatedRectangle, Gesture::Sketch { start, second: None }) => {
-                if value.abs() < 0.0001 {
+            (Tool::RotatedRectangle, Gesture::Sketch { start, second }) => {
+                if value.abs() <= 0.0001 || values.len() > 2 {
                     return false;
                 }
-                self.plane.typed_sides[0]=Some(entered);
-                self.sketch_click(ctx, at_distance(*start, self.value_point.map(|p| p.display()), value));
-            }
-            (Tool::RotatedRectangle, Gesture::Sketch { start, second: Some(base) }) => {
-                if value.abs() < 0.0001 {
-                    return false;
-                }
-                let origin = Vec3::from_array(start.position);
-                let base = Vec3::from_array(*base);
-                let axis = (base - origin).normalize_or_zero();
-                let midpoint = origin.midpoint(base);
-                let normal = Vec3::from_array(start.normal);
-                let default = normal.cross(axis).normalize_or_zero();
-                let mut direction = self.value_point.map_or(default, |contact| {
-                    let offset = Vec3::from_array(contact.display().position) - midpoint;
-                    (offset - axis * offset.dot(axis)).normalize_or(default)
+                let (start, second) = (*start, *second);
+                let origin = Vec3::from(start.position);
+                let base = second.map(Vec3::from).unwrap_or(origin);
+                let cursor = self.value_point.map(|p| p.display());
+                // The temporary zero only changes the second dial. Keep the
+                // physical tilt for the support and stored-precision checks.
+                let angle = values.get(1).map(|&degrees| {
+                    match (second, self.plane.rotated_baseline) {
+                        (Some(_), Some(zero)) => zero + degrees % 360.,
+                        _ => degrees,
+                    }
                 });
-                if text.starts_with('+') {
-                    direction = default;
-                }
-                if direction.length_squared() < 0.5 {
+                let direction = if let Some(degrees) = angle {
+                    if second.is_some() && entered < 0. {
+                        return false;
+                    }
+                    let Some(d) = self.viewport.rotated_rectangle_direction(start, second, degrees) else {
+                        return false;
+                    };
+                    d
+                } else if second.is_some() {
+                    let axis = (base - origin).normalize_or_zero();
+                    let flat = Vec3::from(start.normal).cross(axis).normalize_or_zero();
+                    // A signed scalar still follows the cursor. An explicit
+                    // '+' keeps the existing flat-width shortcut.
+                    cursor.filter(|_| !text.starts_with('+')).map_or(flat, |contact| {
+                        let offset = Vec3::from(contact.position) - origin.midpoint(base);
+                        (offset - axis * offset.dot(axis)).normalize_or(flat)
+                    }).as_dvec3()
+                } else {
+                    let Some(d) = cursor
+                        .and_then(|p| (Vec3::from(p.position) - origin).as_dvec3().try_normalize())
+                        .or_else(|| self.viewport.rotated_rectangle_direction(start, None, 0.))
+                    else {
+                        return false;
+                    };
+                    d
+                };
+                let Some(direction) = direction.try_normalize() else {
+                    return false;
+                };
+                let delta = direction * entered;
+                let end = (base.as_dvec3() + delta).as_vec3();
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.is_native()
+                    && (!formo_core::model::display::placement_fits(0., entered)
+                        || !rotated_side_fits(start, second, end, delta))
+                {
+                    self.error = Some(self.t(
+                        "The side length and direction cannot be stored within 0.05 mm. Try a nearer origin.",
+                        "边长和方向无法保证 0.05 毫米精度，请在更靠近原点的位置绘制。",
+                    ).into());
                     return false;
                 }
-                self.plane.typed_sides[1]=Some(entered);
-                self.sketch_click(ctx, ConstructionPoint {
-                    position: (midpoint + direction * value).to_array(),
-                    ..*start
-                });
+                self.plane.typed_sides[usize::from(second.is_some())] = Some(entered);
+                #[cfg(not(target_arch = "wasm32"))]
+                if second.is_some() {
+                    self.plane.rotated_tilt = angle;
+                } else {
+                    self.plane.rotated_bearing = values.get(1).map(|_| direction.to_array());
+                }
+                self.sketch_click(ctx, ConstructionPoint { position: end.to_array(), ..start });
+                // Keep a refused width selected so the next entry corrects
+                // the same base instead of starting another rectangle.
+                if self.is_native() && second.is_some() && !self.busy && self.error.is_some() {
+                    return false;
+                }
             }
             _ => return false,
         }
         true
     }
+}
+
+// Check the actual displayed displacement, including the width projected
+// perpendicular to the base, before advancing either dial or storing a side.
+#[cfg(not(target_arch = "wasm32"))]
+fn rotated_side_fits(
+    start: ConstructionPoint,
+    second: Option<[f32; 3]>,
+    end: Vec3,
+    delta: glam::DVec3,
+) -> bool {
+    let fits = |a: Vec3, b: Vec3| {
+        segment_fits(a.as_dvec3(), delta)
+            && a.distance(b) > 0.0001
+            && (b.as_dvec3() - a.as_dvec3()).distance(delta) < 0.00005
+    };
+    let Some(base) = second else {
+        return fits(start.position.into(), end);
+    };
+    let corners = crate::sketch::SketchMode::RotatedRectangle.contour(start, base.into(), end, 4);
+    matches!(corners.as_slice(), [a, b, c, d] if fits(*a, *d) && fits(*b, *c))
 }
 
 fn number(text: &str) -> Option<f64> {

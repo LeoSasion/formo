@@ -45,6 +45,162 @@ fn page(next: &str, matches: bool) -> Reply {
     r
 }
 
+fn supports_reparentings(reg: &Registry) -> bool {
+    let tool = reg.tool(Entry::Workbench, true, NAME).unwrap();
+    let args = &tool["inputSchema"]["properties"]["arguments"];
+    if let Some(version) = args.get("x-formo-event-page") {
+        assert_eq!(version, &json!(2));
+        return true;
+    }
+    false
+}
+
+fn parent_events() -> [Event; 2] {
+    let lift = |id: &str, members: &[&str]| formo_api::ParentChange {
+        path: Vec::new(),
+        extracted: Vec::new(),
+        joined: Vec::new(),
+        members: members.iter().map(|s| s.to_string()).collect(),
+        before: Some(id.into()),
+        after: None,
+    };
+    let commit = |revision: &str, changes: Changes| Event {
+        origin: EventOrigin::Menu,
+        source: formo_api::EventSource {
+            entry: formo_api::EventEntry::Workbench,
+            plugin_command: None,
+        },
+        action: Action::Apply,
+        replay_of: None,
+        revision: revision.into(),
+        changes: changes.into(),
+    };
+    let single = Changes {
+        updated: vec!["a".into()],
+        removed: vec!["old".into()],
+        reparented: Some(lift("old", &[])),
+        ..Default::default()
+    };
+    let many = Changes {
+        updated: vec!["b".into(), "c".into(), "d".into()],
+        removed: vec!["g1".into(), "g2".into()],
+        reparentings: vec![lift("g1", &["b"]), lift("g2", &["c", "d"])],
+        ..Default::default()
+    };
+    [commit("r1", single), commit("r2", many)]
+}
+
+fn parent_page(head: &str, items: Vec<Event>) -> Reply {
+    let mut reply = Reply::empty("doc", head);
+    let next = items.last().unwrap().revision.clone();
+    reply.results.push(Outcome::Changes {
+        more: next != head,
+        next,
+        items,
+    });
+    reply
+}
+
+#[test]
+#[ignore = "requires FORMO_INFO_WASM"]
+fn parent_changes_only_deliver_multiple_parents_to_an_opted_in_guest() {
+    let reg = load();
+    let mut q = query();
+    q.filter = None;
+    let mut sub = reg.subscribe(Entry::Workbench, NAME, "doc", q).unwrap();
+    let [single, many] = parent_events();
+    let first = sub
+        .poll("doc", "r2", true, |_| Ok(parent_page("r2", vec![single])))
+        .unwrap();
+    assert_eq!(first.notification.unwrap().data["net_objects"], 0);
+    assert_eq!(sub.since(), "r1");
+    let second = sub.poll("doc", "r2", true, |_| Ok(parent_page("r2", vec![many])));
+    if supports_reparentings(&reg) {
+        let data = second.unwrap().notification.unwrap().data;
+        assert_eq!(data["transactions"], 1);
+        assert_eq!(data["objects"], 5);
+        assert_eq!(data["net_objects"], 1);
+        assert_eq!(sub.since(), "r2");
+    } else {
+        assert_eq!(second.err().unwrap().code, "resync_required");
+        assert_eq!(sub.since(), "r1");
+    }
+}
+
+#[test]
+#[ignore = "requires FORMO_INFO_WASM"]
+fn parent_changes_acknowledge_the_whole_mixed_page_or_none_of_it() {
+    let reg = load();
+    let mut q = query();
+    q.filter = None;
+    q.limit = 2;
+    let mut sub = reg.subscribe(Entry::Workbench, NAME, "doc", q).unwrap();
+    let result = sub.poll("doc", "r2", true, |request| {
+        let [Step::ChangesSince {
+            since,
+            limit,
+            filter,
+        }] = request.steps.as_slice()
+        else {
+            panic!()
+        };
+        assert_eq!(since, "r0");
+        assert_eq!(*limit, 2);
+        assert!(filter.is_none());
+        Ok(parent_page("r2", parent_events().into()))
+    });
+    if supports_reparentings(&reg) {
+        let notice = result.unwrap();
+        assert_eq!(notice.matched, 2);
+        assert!(!notice.more);
+        let data = notice.notification.unwrap().data;
+        assert_eq!(data["transactions"], 2);
+        assert_eq!(data["objects"], 7);
+        assert_eq!(data["net_objects"], 1);
+        assert_eq!(sub.since(), "r2");
+    } else {
+        assert_eq!(result.err().unwrap().code, "resync_required");
+        assert_eq!(sub.since(), "r0");
+    }
+}
+
+#[test]
+#[ignore = "requires FORMO_INFO_WASM"]
+fn parent_changes_replay_multi_parent_undo_and_redo_with_signed_counts() {
+    let reg = load();
+    let [_, many] = parent_events();
+    for (action, since, head, net) in [
+        (Action::Undo, "r2", "r3", -1),
+        (Action::Redo, "r3", "r4", 1),
+    ] {
+        // A legacy guest may have refreshed its snapshot before either replay.
+        let mut q = query();
+        q.filter = None;
+        q.since = since.into();
+        let mut sub = reg.subscribe(Entry::Workbench, NAME, "doc", q).unwrap();
+        let mut event = many.clone();
+        event.action = action;
+        event.replay_of = Some(many.revision.clone());
+        event.revision = head.into();
+        if action == Action::Undo {
+            event.changes = many.changes.inverse().into();
+        }
+        let result = sub.poll("doc", head, true, |_| Ok(parent_page(head, vec![event])));
+        if supports_reparentings(&reg) {
+            let data = result.unwrap().notification.unwrap().data;
+            assert_eq!(data["transactions"], 1);
+            assert_eq!(data["objects"], 5);
+            assert_eq!(data["undos"], usize::from(action == Action::Undo));
+            assert_eq!(data["redos"], usize::from(action == Action::Redo));
+            assert_eq!(data["net_objects"], net);
+            assert_eq!(sub.since(), head);
+        } else {
+            assert_eq!(result.err().unwrap().code, "resync_required");
+            assert_eq!(sub.since(), since);
+        }
+    }
+}
+
 #[test]
 #[ignore = "requires FORMO_INFO_WASM"]
 fn only_acknowledged_windows_advance() {

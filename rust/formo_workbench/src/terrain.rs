@@ -4,15 +4,15 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align2, Color32, Context, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2,
+    self, Align2, Context, FontId, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2,
 };
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Gesture, Workbench, actions::Panel};
+use super::{DrawnProfile, Gesture, Workbench, actions::Panel};
 use crate::{
     api::{self, PickedFile, Request, Update},
-    chrome::{self, INK, LINE, MUTED, PAPER},
+    chrome,
     viewport::{ViewportResponse, ViewportTool},
 };
 
@@ -20,12 +20,15 @@ use crate::{
 #[serde(default)]
 pub(crate) struct TerrainSnapshot {
     surfaces: Vec<Surface>,
+    #[serde(skip)]
+    survey_count: Option<usize>,
     profiles: Vec<ProfileEntry>,
     datum: Option<Datum>,
 }
 
 impl TerrainSnapshot {
     pub(crate) fn load_site(&mut self, book: &formo_core::model::survey::Book) {
+        self.survey_count = Some(book.surveys.len());
         self.datum = book.datum.map(|d| Datum {
             zone: d.zone,
             northern: d.northern,
@@ -244,7 +247,10 @@ impl Terrain {
             self.selected_profile = Some(route.id.clone());
         } else if let Some(added) = new_surface.filter(|_| !replaced) {
             self.selected = Some(added.id.clone());
-            self.fit_import = !added.source.is_empty();
+            // A pasted terrain can refer to an existing survey. Only adding
+            // a new survey warrants framing the import in the native view.
+            self.fit_import = !added.source.is_empty()
+                && snapshot.survey_count.is_none_or(|n| n > self.snapshot.survey_count.unwrap_or(0));
         } else if !snapshot
             .surfaces
             .iter()
@@ -311,6 +317,46 @@ fn replacing_terrain_disconnects_pending_survey_pickers() {
 }
 
 impl Workbench {
+    // Follow an explicit pick once. A manual choice in the terrain panel
+    // must survive subsequent frames and edits with an unchanged selection.
+    pub(super) fn follow_terrain_pick(&mut self) {
+        let [id] = self.selected.as_slice() else { return };
+        if self.is_native() && self.edit_path.is_empty() && self.hidden_selection.is_empty()
+            && self.terrain.selected.as_ref() != Some(id)
+            && self.terrain.snapshot.surfaces.iter().any(|s| &s.id == id && s.visible)
+        {
+            self.choose_terrain(id.clone());
+        }
+    }
+
+    fn choose_terrain(&mut self, id: String) {
+        self.terrain.selected = Some(id);
+        self.terrain.interval_drag = None;
+        self.terrain.validate_profile(true);
+        self.terrain.invalidate_profile();
+        self.cancel_terrain_placement();
+    }
+
+    pub(super) fn terrain_group(&self, id: &str) -> bool {
+        self.terrain.snapshot.surfaces.iter().any(|surface| surface.id == id)
+    }
+
+    pub(super) fn terrain_removal_error(&self, id: &str) -> Option<&'static str> {
+        let snapshot = &self.terrain.snapshot;
+        snapshot.surfaces.iter().find(|s| s.id == id)?;
+        if snapshot.profiles.iter().any(|p| p.terrain_id == id) {
+            return Some(self.t(
+                "This terrain has a linked profile. Review the profile before removing the terrain.",
+                "这块地形仍关联纵断面，无法移除。请先在地形面板核对剖面。",
+            ));
+        }
+        None
+    }
+
+    pub(super) fn terrain_has_survey(&self, id: &str) -> bool {
+        self.terrain.snapshot.surfaces.iter().any(|s| s.id == id && s.points > 0)
+    }
+
     pub(super) fn start_terrain_profile(&mut self, _ctx: &Context) {
         self.panel = Panel::Terrain;
         if self.busy
@@ -332,7 +378,7 @@ impl Workbench {
 
     pub(super) fn cancel_terrain_placement(&mut self) -> bool {
         self.terrain.start = None;
-        let active = self.terrain.sculpt.cancel();
+        let active = self.terrain.sculpt.cancel() | self.end_terrain_build();
         std::mem::take(&mut self.terrain.placing) || active
     }
 
@@ -347,9 +393,26 @@ impl Workbench {
     }
 
     pub(super) fn terrain_hint(&self) -> Option<&'static str> {
+        if let Some((_, contours, _)) = self.recent_terrain_build() {
+            return Some(if contours {
+                self.t("Type a cell size, or 0 for automatic spacing. Esc finishes.",
+                    "输入格距，0 为自动。按 Esc 结束。")
+            } else {
+                self.t("Type the longest rim edge in plan, or 0 for no limit. Esc finishes.",
+                    "输入外缘最长边的水平长度，0 为不限。按 Esc 结束。")
+            });
+        }
         if self.panel == Panel::Terrain
             && let Some(message) = self.terrain.sculpt.hint(self.chinese)
         {
+            if matches!(self.terrain.sculpt.tool(), Some(ViewportTool::TerrainLift(_)))
+                && !self.viewport.terrain_lift_available()
+            {
+                return Some(self.t(
+                    "Orbit to see the height, or type a value.",
+                    "请环绕到能看到高度的角度，或直接输入数值。",
+                ));
+            }
             return Some(message);
         }
         (self.terrain.placing && self.panel == Panel::Terrain).then(|| {
@@ -706,7 +769,7 @@ impl Workbench {
         );
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "qa-benchmark"))]
     pub(super) fn test_profile(&self) -> Option<(&str, &[u8])> {
         let p = self.terrain.profile.as_ref()?;
         Some((&p.id, p.csv.as_deref()?))
@@ -752,18 +815,21 @@ impl Workbench {
                 && ui.button(self.t("Use selected surface", "使用选中曲面")).clicked()
             { self.edit(ui.ctx(), json!({"op":"terrain_use_selection", "id":id})); }
             let Some(surface) = surface else { return; };
-            if self.terrain.snapshot.surfaces.len() > 1 {
-                let mut selected = self.terrain.selected.clone();
-                chrome::combo_box("terrain-surfaces").selected_text(&surface.name).show_ui(ui, |ui| {
-                    for option in &self.terrain.snapshot.surfaces {
-                        chrome::combo_option(ui, &mut selected, Some(option.id.clone()), &option.name);
+            let surfaces = &self.terrain.snapshot.surfaces;
+            if surfaces.len() > 1 {
+                // Copies can share a display name. Number the menu only,
+                // keeping the saved names and the actual selection IDs intact.
+                let label = |i: usize| format!("{} · {}", i + 1, surfaces[i].name);
+                let Some(active) = surfaces.iter().position(|s| s.id == surface.id) else { return };
+                let mut selected = active;
+                chrome::combo_box("terrain-surfaces").selected_text(label(active)).show_ui(ui, |ui| {
+                    for i in 0..surfaces.len() {
+                        chrome::combo_option(ui, &mut selected, i, label(i));
                     }
                 });
-                if selected != self.terrain.selected {
-                    self.terrain.selected = selected;
-                    self.terrain.validate_profile(true);
-                    self.terrain.invalidate_profile();
-                    self.cancel_terrain_placement();
+                if selected != active {
+                    self.choose_terrain(surfaces[selected].id.clone());
+                    return;
                 }
             }
             if surface.points > 0 { ui.small(format!("{} {}", surface.points, self.t("survey points", "个测量点"))); }
@@ -772,7 +838,10 @@ impl Workbench {
             ui.add_space(8.0);
             ui.label(RichText::new(self.t("Contour Lines", "等高线")).strong());
             let mut shown = surface.show_contours;
-            if ui.checkbox(&mut shown, self.t("Show", "显示")).changed() {
+            let show = ui.checkbox(&mut shown, self.t("Show", "显示"));
+            #[cfg(any(test, feature = "qa-benchmark"))]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-terrain-show"), show.rect.center()));
+            if show.changed() {
                 self.edit(ui.ctx(), json!({"op":"terrain_settings", "terrain_id":surface.id, "show_contours":shown}));
             }
             let mut spacing=self.terrain.interval_drag.as_ref().filter(|(id,_)|id==&surface.id).map_or(surface.spacing,|(_,d)|*d);
@@ -928,7 +997,7 @@ impl Workbench {
         let local = self.t("Local elevation", "本地高程");
         egui::TopBottomPanel::bottom("terrain-profile-graph")
             .exact_height((ctx.content_rect().height() * 0.25).clamp(140.0, 215.0))
-            .frame(egui::Frame::new().fill(PAPER).inner_margin(12.0))
+            .frame(egui::Frame::new().fill(chrome::context_colors(ctx).paper).inner_margin(12.0))
             .show(ctx, |ui| {
                 let Some(profile) = self.terrain.profile.as_ref() else {
                     ui.label(self.terrain.message.as_deref().unwrap_or(loading));
@@ -942,11 +1011,23 @@ impl Workbench {
                         if self.chinese { "长度" } else { "Length" },
                         profile.length
                     ));
+                    let valid = profile.samples.iter().filter(|s| s.elevation.is_some()).count();
+                    let count = if self.chinese {
+                        format!("{valid} 个有效采样点")
+                    } else if valid == 1 {
+                        "1 valid sample".to_owned()
+                    } else {
+                        format!("{valid} valid samples")
+                    };
+                    ui.label(RichText::new(count).color(chrome::colors(ui).muted)).on_hover_text(self.t(
+                        "Dots show sampled elevations. The line can miss peaks or dips between samples.",
+                        "圆点表示采样高程。连线可能略过采样点之间的峰谷。",
+                    ));
                     if !profile.complete {
-                        ui.label(RichText::new(missing).color(MUTED));
+                        ui.label(RichText::new(missing).color(chrome::colors(ui).muted));
                     }
                     ui.label(
-                        RichText::new(if profile.survey { survey } else { local }).color(MUTED),
+                        RichText::new(if profile.survey { survey } else { local }).color(chrome::colors(ui).muted),
                     );
                 });
                 self.terrain.graph_hover = profile_plot(ui, profile, empty);
@@ -985,7 +1066,10 @@ fn profile_plot(ui: &mut Ui, profile: &Profile, empty: &str) -> Option<usize> {
         )
     };
     let painter = ui.painter();
-    let grid = Stroke::new(1.0_f32, LINE);
+    let colors = chrome::colors(ui);
+    let grid = Stroke::new(1.0_f32, colors.line);
+    let axis = Stroke::new(1.0_f32, colors.ink);
+    let fill = colors.marker.gamma_multiply(0.12);
     for i in 0..=((high - low) / step).round().min(12.0) as u8 {
         let z = low + f64::from(i) * step;
         let a = pos(0.0, z);
@@ -995,19 +1079,19 @@ fn profile_plot(ui: &mut Ui, profile: &Profile, empty: &str) -> Option<usize> {
             Align2::RIGHT_CENTER,
             format!("{z:.2} m"),
             FontId::proportional(12.0),
-            INK,
+            colors.ink,
         );
     }
     for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
         let station = profile.length * fraction;
         let a = pos(station, low);
-        painter.line_segment([a, a + Vec2::new(0.0, 5.0)], Stroke::new(1.0_f32, INK));
+        painter.line_segment([a, a + Vec2::new(0.0, 5.0)], axis);
         painter.text(
             a + Vec2::new(0.0, 7.0),
             Align2::CENTER_TOP,
             format!("{station:.1} m"),
             FontId::proportional(12.0),
-            INK,
+            colors.ink,
         );
     }
     for run in profile
@@ -1027,20 +1111,23 @@ fn profile_plot(ui: &mut Ui, profile: &Profile, empty: &str) -> Option<usize> {
                     Pos2::new(pair[1].x, chart.bottom()),
                     Pos2::new(pair[0].x, chart.bottom()),
                 ],
-                Color32::from_rgb(236, 228, 217),
+                fill,
                 Stroke::NONE,
             ));
         }
-        painter.add(Shape::line(positions, Stroke::new(1.45_f32, INK)));
+        painter.add(Shape::line(positions, Stroke::new(1.45_f32, colors.ink)));
     }
-    painter.line_segment(
-        [chart.left_top(), chart.left_bottom()],
-        Stroke::new(1.0_f32, INK),
-    );
-    painter.line_segment(
-        [chart.left_bottom(), chart.right_bottom()],
-        Stroke::new(1.0_f32, INK),
-    );
+    painter.line_segment([chart.left_top(), chart.left_bottom()], axis);
+    painter.line_segment([chart.left_bottom(), chart.right_bottom()], axis);
+    // A valid sample between two gaps has no line segment of its own.
+    // Mark every measured station, keeping dense plots legible.
+    let pitch = chart.width() / profile.samples.len().max(1) as f32;
+    let radius = (pitch * 0.28).clamp(0.85, 2.5);
+    for sample in &profile.samples {
+        if let Some(z) = sample.elevation {
+            painter.circle_filled(pos(sample.station, z), radius, colors.marker);
+        }
+    }
     let cursor = response
         .hover_pos()
         .filter(|pointer| chart.contains(*pointer))?;
@@ -1058,8 +1145,8 @@ fn profile_plot(ui: &mut Ui, profile: &Profile, empty: &str) -> Option<usize> {
     let sample = &profile.samples[index];
     let z = sample.elevation?;
     let marker = pos(sample.station, z);
-    painter.circle_filled(marker, 3.5, Color32::from_rgb(179, 63, 24));
-    response.on_hover_text(format!("{:.2} m / {z:.2} m", sample.station));
+    painter.circle_filled(marker, 4., colors.marker);
+    response.on_hover_text(format!("{:.3} m / {z:.3} m", sample.station));
     Some(index)
 }
 
@@ -1077,8 +1164,74 @@ fn elevation_axis(low: f64, high: f64) -> (f64, f64, f64) {
 }
 
 #[test]
+fn terrain_profile_marks_isolated_samples_without_bridging_gaps() {
+    let profile = Profile {
+        id: "route".into(),
+        name: "A".into(),
+        length: 3.,
+        complete: false,
+        survey: false,
+        samples: [Some(0.6), None, Some(0.3), Some(0.)]
+            .into_iter()
+            .enumerate()
+            .map(|(n, elevation)| Sample { station: n as f64, elevation, point: None })
+            .collect(),
+        csv: None,
+    };
+    let ctx = Context::default();
+    for (interface_theme, accent) in [
+        (chrome::InterfaceTheme::Light, chrome::Accent::Orange),
+        (chrome::InterfaceTheme::Dark, chrome::Accent::Blue),
+    ] {
+        chrome::apply_appearance(
+            &ctx,
+            crate::viewport::NavigationPreferences {
+                interface_theme,
+                accent,
+                ..Default::default()
+            },
+        );
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 220.))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert_eq!(profile_plot(ui, &profile, "empty"), None);
+                });
+            },
+        );
+        let marker = chrome::context_colors(&ctx).marker;
+        let dots: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Circle(c) if c.fill == marker => Some(c.center),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(dots.len(), 3);
+        assert!((dots[1].x - dots[0].x - 2. * (dots[2].x - dots[1].x)).abs() < 0.01);
+        let runs: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Path(path) if !path.closed => Some(path.points.as_slice()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(runs, [&dots[1..]]);
+        assert!(output.shapes.iter().any(|s| {
+            matches!(&s.shape, Shape::Path(path) if path.closed && path.fill == marker.gamma_multiply(0.12))
+        }));
+    }
+}
+
+#[test]
 fn removing_the_selected_profile_never_selects_its_neighbour() {
     let snapshot = |ids: &[&str]| TerrainSnapshot {
+        survey_count: Some(0),
         surfaces: vec![Surface {
             id: "hill".into(),
             name: "Hill".into(),

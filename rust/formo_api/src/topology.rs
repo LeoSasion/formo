@@ -354,6 +354,9 @@ pub enum TopologyEdit {
     /// Workbench eyedropper. One checked definition-local placement per original face.
     PaintSample {
         material: String,
+        /// A faded construction image needs a separate swatch at paint time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference_opacity: Option<u8>,
         back: bool,
         placements: Vec<(usize, [f64; 8])>,
     },
@@ -413,6 +416,14 @@ pub enum TopologyEdit {
         /// Connect only visible, loose edges on this face in the active graph.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         join_crossings: bool,
+    },
+    /// Partition a rectangular plate with a complete regular circle on a
+    /// picked face. Ordered local stations, without repeating the first one.
+    /// Its circular panel supports an exact through pull to the opposite face.
+    InsetCircle {
+        face: usize,
+        #[schemars(length(min = 12, max = 256))]
+        points: Vec<[f64; 3]>,
     },
     /// Split a planar face at two opposite local rectangle corners in request
     /// units. By default leave a clear margin on all four sides. Interactive

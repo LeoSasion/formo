@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::{Gesture, Panel, Tool, Workbench, drafting::committed_field, inspector::field_row};
 use crate::{
-    chrome::{self, INK, MUTED},
+    chrome,
     viewport::{BoxDrag, SectionBoxFrame, ViewportResponse, ViewportTool},
 };
 
@@ -34,9 +34,11 @@ impl AnnotationSnapshot {
         label: &str,
         measured: String,
         text: &str,
+        layer: Option<String>,
         editable: bool,
     ) {
         self.dimensions.push(Dimension {
+            layer,
             id: id.into(),
             label: label.into(),
             measured,
@@ -44,8 +46,9 @@ impl AnnotationSnapshot {
             editable,
         });
     }
-    pub(crate) fn push_leader(&mut self, index: usize, text: &str, editable: bool) {
+    pub(crate) fn push_leader(&mut self, index: usize, text: &str, layer: Option<String>, editable: bool) {
         self.labels.push(Label {
+            layer,
             id: format!("label:{index}"),
             text: text.into(),
             editable,
@@ -89,21 +92,28 @@ impl AnnotationSnapshot {
             let frame = s.frame && aids.show_section_planes;
             let fill_pattern = json!(s.pattern).as_str().unwrap().to_owned();
             match &s.shape {
-                Shape::Plane { plane, symbol } => data.sections.push(Section {
-                    uid,
-                    name,
-                    active,
-                    frame,
-                    fill_pattern,
-                    style: CutStyle {
-                        color: s.color,
-                        spacing: s.spacing,
-                    },
-                    symbol: symbol.clone(),
-                    point: plane.origin.map(|v| v as f32),
-                    normal: plane.normal.map(|v| v as f32),
-                    editable: true,
-                }),
+                Shape::Plane { plane, symbol } => {
+                    // A named view can override the document's layer visibility.
+                    // Hiding the frame alone never turns the cut off.
+                    let layer = s.layer_name();
+                    let shown = drawing.layers.iter().find(|l| l.name == layer && l.visible);
+                    data.sections.push(Section {
+                        uid,
+                        name,
+                        layer: layer.to_owned(),
+                        active: active && shown.is_some(),
+                        frame: frame && shown.is_some(),
+                        fill_pattern,
+                        style: CutStyle {
+                            color: s.color,
+                            spacing: s.spacing,
+                        },
+                        symbol: symbol.clone(),
+                        point: plane.origin.map(|v| v as f32),
+                        normal: plane.normal.map(|v| v as f32),
+                        editable: shown.is_some_and(|l| !l.locked),
+                    });
+                }
                 Shape::Box { lo, hi } => data.boxes.push(SectionBox {
                     precise: Some([*lo, *hi]),
                     cut_enabled: s.active,
@@ -125,12 +135,22 @@ impl AnnotationSnapshot {
         }
         data
     }
+
+    pub(crate) fn visible_plane(&self, id: u64) -> Option<(bool, bool)> {
+        // Native cuts are in strictly increasing UID order, even after filtering boxes.
+        let index = self.sections.binary_search_by_key(&id, |s| s.uid).ok()?;
+        let plane = &self.sections[index];
+        plane.frame.then_some((plane.active, plane.editable))
+    }
 }
 
 #[derive(Clone, Deserialize)]
 struct Section {
     uid: u64,
     name: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    layer: String,
     symbol: String,
     point: [f32; 3],
     normal: [f32; 3],
@@ -162,6 +182,9 @@ struct SectionBox {
 
 #[derive(Clone, Deserialize)]
 struct Dimension {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    layer: Option<String>,
     id: String,
     label: String,
     #[serde(default)]
@@ -172,6 +195,9 @@ struct Dimension {
 
 #[derive(Clone, Deserialize)]
 struct Label {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    layer: Option<String>,
     id: String,
     text: String,
     editable: bool,
@@ -424,7 +450,95 @@ enum Dialog {
         text: String,
         measured: Option<String>,
         automatic: bool,
+        preedit: Option<String>,
     },
+}
+
+// egui inserts Preedit into the text and its undo history. Keep the candidate
+// visual only. A single repaint may include multiple commits and the next
+// composition, so feed confirmed text to TextEdit in event order.
+pub(super) fn composed_text_input(
+    ui: &mut Ui,
+    id: egui::Id,
+    field: egui::TextEdit<'_>,
+    preedit: &mut Option<String>,
+    uninterrupted: bool,
+) -> (egui::Response, bool) {
+    use egui::{Event, ImeEvent};
+    let mut pending = !uninterrupted || preedit.is_some();
+    // TextEdit can acquire focus inside show() and immediately process the
+    // same frame's IME events. Use egui's hit target before filtering them.
+    // Reading the response also releases this field on a click elsewhere.
+    let pressed = ui.input(|i| i.pointer.any_pressed());
+    let taking_focus = (pressed || ui.input(|i| i.pointer.any_click()))
+        && ui.ctx().read_response(id).is_some_and(|r| {
+            r.interact_pointer_pos().is_some()
+                && (r.clicked_by(egui::PointerButton::Primary)
+                    || pressed && r.sense.senses_drag() && r.hovered())
+        });
+    if taking_focus || ui.memory(|m| m.has_focus(id)) {
+        ui.input_mut(|input| {
+            pending |= input.events.iter().any(|e| {
+                matches!(e, Event::Ime(ImeEvent::Preedit(_) | ImeEvent::Commit(_)))
+            });
+            input.events.retain_mut(|event| match event {
+                Event::Ime(ImeEvent::Preedit(mark)) => {
+                    *preedit = (!mark.is_empty()).then(|| std::mem::take(mark));
+                    false
+                }
+                Event::Ime(ImeEvent::Commit(value)) => {
+                    *preedit = None;
+                    if !uninterrupted || value.is_empty() {
+                        return false;
+                    }
+                    *event = Event::Text(std::mem::take(value));
+                    true
+                }
+                Event::Ime(ImeEvent::Disabled) => {
+                    *preedit = None;
+                    false
+                }
+                Event::Ime(ImeEvent::Enabled) => false,
+                Event::Key { key: Key::Escape, pressed: true, .. } if pending => {
+                    *preedit = None;
+                    false
+                }
+                // Enter/Escape may arrive on either side of the associated
+                // commit. Editing keys belong to the candidate only while
+                // it exists at this point in the event stream.
+                Event::Key { key: Key::Enter | Key::Escape, .. } if pending => false,
+                Event::Key { key: Key::Backspace | Key::ArrowUp | Key::ArrowDown |
+                    Key::ArrowLeft | Key::ArrowRight, .. } if preedit.is_some() => false,
+                _ => true,
+            });
+        });
+    }
+    let output = field.id(id).show(ui);
+    // Keep Escape with the editor. Otherwise egui clears focus before the
+    // workbench dispatches shortcuts and the viewport sees the key first.
+    if output.response.has_focus() {
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter {
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            escape: true,
+            ..Default::default()
+        }));
+    }
+    if !uninterrupted || !output.response.has_focus() {
+        *preedit = None;
+    } else if let (Some(mark), Some(range)) = (preedit.as_ref(), output.cursor_range) {
+        let cursor = output.galley.pos_from_cursor(range.sorted_cursors()[0]);
+        let clip = output.text_clip_rect;
+        let painter = ui.painter().with_clip_rect(clip);
+        let color = chrome::colors(ui).ink;
+        let galley = painter.layout_no_wrap(mark.clone(), egui::TextStyle::Body.resolve(ui.style()), color);
+        let mut pos = output.galley_pos + cursor.min.to_vec2();
+        pos.x = pos.x.min(clip.right() - galley.size().x).max(clip.left());
+        let rect = egui::Rect::from_min_size(pos, galley.size());
+        painter.rect_filled(rect, 0., chrome::colors(ui).active);
+        painter.galley(pos, galley, color);
+    }
+    (output.response, pending)
 }
 
 impl Annotations {
@@ -439,7 +553,7 @@ impl Annotations {
         Some((&plane.name, &plane.symbol, plane.active, plane.frame))
     }
 
-    pub(super) fn apply(&mut self, next: AnnotationSnapshot, _native: bool, _keep_row: bool) -> bool {
+    pub(super) fn apply(&mut self, next: AnnotationSnapshot, _native: bool, _keep_row: bool, _filing: bool) -> bool {
         let active = |snapshot: &AnnotationSnapshot| {
             snapshot
                 .sections
@@ -485,7 +599,9 @@ impl Annotations {
         self.grip = None;
         #[cfg(not(target_arch = "wasm32"))]
         if _native {
-            if !_keep_row || self.plane_row.is_none()
+            // Viewport picks have a UID but no outliner row. Layer-only edits
+            // keep that identity, subject to the same editability check.
+            if !_keep_row || (self.plane_row.is_none() && !_filing)
                 || !next.sections.iter().any(|s|Some(s.uid)==self.selected_plane && s.editable) {
                 self.selected_plane = None;
                 self.plane_row = None;
@@ -513,6 +629,43 @@ impl Annotations {
         }
         self.snapshot = next;
         cuts_changed
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Annotations {
+    pub(super) fn selected_rows_editable(&self) -> bool {
+        self.visit_selected_layers(|_| {})
+    }
+
+    pub(super) fn visit_selected_layers(&self, mut visit: impl FnMut(&str)) -> bool {
+        // IDs keep document indices even when layers or section cuts filter the snapshot.
+        fn matches<'a>(
+            selected: &[usize],
+            prefix: &str,
+            rows: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+            visit: &mut impl FnMut(&str),
+        ) -> bool {
+            selected.is_empty() || rows
+                .filter_map(|(id, layer)| {
+                    let index = id.strip_prefix(prefix)?.parse::<usize>().ok()?;
+                    selected.binary_search(&index).ok()?;
+                    visit(layer.unwrap_or(formo_api::DEFAULT_LAYER));
+                    Some(index)
+                })
+                .eq(selected.iter().copied())
+        }
+        matches(
+            &self.selected_dimensions,
+            "dimension:",
+            self.snapshot.dimensions.iter().filter(|d| d.editable).map(|d| (d.id.as_str(), d.layer.as_deref())),
+            &mut visit,
+        ) && matches(
+            &self.selected_labels,
+            "label:",
+            self.snapshot.labels.iter().filter(|l| l.editable).map(|l| (l.id.as_str(), l.layer.as_deref())),
+            &mut visit,
+        )
     }
 }
 
@@ -710,6 +863,7 @@ impl Workbench {
                                 text: row.text.clone(),
                                 measured: Some(row.measured.clone()),
                                 automatic: false,
+                                preedit: None,
                             });
                         }
                     } else {
@@ -790,6 +944,7 @@ impl Workbench {
                             text: row.text.clone(),
                             measured: None,
                             automatic: false,
+                            preedit: None,
                         });
                     }
                 } else {
@@ -825,17 +980,27 @@ impl Workbench {
             _ => false,
         }
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn selected_section_layer(&self) -> Option<(u64, String)> {
+        if self.is_native() && self.edit_path.is_empty() {
+            let id = self.annotations.selected_plane?;
+            let section = self.annotations.snapshot.sections.iter().find(|s| s.uid == id && s.editable)?;
+            return Some((id, section.layer.clone()));
+        }
+        None
+    }
+
+    pub(super) fn can_move_section(&self, id: u64) -> bool {
+        self.annotations.snapshot.sections.iter().any(|s| s.uid == id && s.frame && s.editable)
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn select_section_plane(&mut self, id: u64) {
-        if self.busy
-            || !self.edit_path.is_empty()
-            || !self
-                .annotations
-                .snapshot
-                .sections
-                .iter()
-                .any(|s| s.uid == id && s.editable)
-        {
+        if self.busy || !self.edit_path.is_empty() {
+            return;
+        }
+        if !self.annotations.snapshot.sections.iter().any(|s| s.uid == id && s.editable) {
             return;
         }
         self.set_tool(Tool::Select);
@@ -849,6 +1014,13 @@ impl Workbench {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn click_plane_frame(&mut self, ctx: &Context, id: u64) {
         if self.busy {
+            return;
+        }
+        if !self.can_move_section(id) {
+            self.command_notice = Some((
+                ctx.input(|i| i.time) + 4.,
+                self.t("Unlock the section layer to edit this plane.", "请先解锁剖面所在图层。").into(),
+            ));
             return;
         }
         let (Some(point), time) = ctx.input(|i| (i.pointer.interact_pos(), i.time)) else {
@@ -1135,6 +1307,9 @@ impl Workbench {
             ui.close();
         }
         self.section_fill_menu(ui, id, &section.fill_pattern, "section_fill");
+        if self.annotations.selected_plane == Some(id) {
+            self.menu_item(ui, super::Action::AssignLayer);
+        }
         ui.separator();
         let rename = chrome::menu_row(
             ui,
@@ -1192,6 +1367,14 @@ impl Workbench {
         type Target = (String, String, u64);
         let key = response.id.with("native_section_target");
         if response.secondary_clicked() {
+            // The outliner and annotation panel can open the menu on an
+            // unselected row. Bind the plane before capturing a layer target.
+            if let Some(id) = picked
+                && self.annotations.selected_plane != Some(id)
+                && self.annotations.snapshot.sections.iter().any(|s| s.uid == id && s.editable)
+            {
+                self.select_section_plane(id);
+            }
             let target = picked.and_then(|id| {
                 Some((
                     self.session.clone()?,
@@ -1538,6 +1721,29 @@ impl Workbench {
             });
         }
         #[cfg(not(target_arch = "wasm32"))]
+        if self.copying_with_annotations() {
+            if self.tool == Tool::Rotate {
+                return Some(match self.gesture {
+                    super::Gesture::Rotate { arm: Some(_), .. } => self.t(
+                        "Set the copy angle. Dimensions and labels stay in place.",
+                        "指定复制角度。尺寸和引线文字留在原位。",
+                    ),
+                    super::Gesture::Rotate { .. } => self.t(
+                        "Pick a starting direction. Dimensions and labels stay in place.",
+                        "指定基准方向。尺寸和引线文字留在原位。",
+                    ),
+                    _ => self.t(
+                        "Pick the rotation center. Dimensions and labels stay in place.",
+                        "指定旋转中心。尺寸和引线文字留在原位。",
+                    ),
+                });
+            }
+            return Some(self.t(
+                "Pick a destination or type a distance. Dimensions and labels stay in place.",
+                "选择落点或输入距离。尺寸和引线文字留在原位。",
+            ));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if !self.annotations.selected_dimensions.is_empty() && self.tool == Tool::Move {
             if self.alternate_mode {
                 return Some(self.t(
@@ -1765,6 +1971,7 @@ impl Workbench {
                     text,
                     measured: None,
                     automatic: false,
+                    preedit: None,
                 });
             }
         }
@@ -1961,6 +2168,7 @@ impl Workbench {
         };
         let mut cancel = false;
         let mut submit = false;
+        let mut editing_candidate = false;
         let response = chrome::modal(ctx, "annotation-edit", |ui| {
             ui.set_width(chrome::dialog_width(ctx, 396.0));
             let mut shortcut = false;
@@ -2056,7 +2264,7 @@ impl Workbench {
                         ));
                     } else {
                         ui.colored_label(
-                            chrome::MARKER,
+                            chrome::colors(ui).error,
                             self.t(
                                 "Use a length of at least 0.1 mm and six hex digits for the color.",
                                 "请输入至少 0.1 毫米的长度和六位十六进制颜色。",
@@ -2093,6 +2301,7 @@ impl Workbench {
                     text,
                     measured,
                     automatic,
+                    preedit,
                     ..
                 } => {
                     chrome::dialog_title(
@@ -2108,11 +2317,17 @@ impl Workbench {
                             automatic,
                             self.t("Automatically display measured value", "自动显示测量值"),
                         );
-                        ui.label(RichText::new(format!("<> = {measured}")).color(MUTED));
+                        ui.label(RichText::new(format!("<> = {measured}")).color(chrome::colors(ui).muted));
                     }
                     if !*automatic {
-                        let input =
-                            chrome::multiline_text(ui, text, self.t("Enter text…", "输入文字…"));
+                        let field = chrome::dialog_input(egui::TextEdit::multiline(text)
+                            .desired_rows(3).hint_text(self.t("Enter text…", "输入文字…")))
+                            .desired_width(ui.available_width());
+                        let id = ui.make_persistent_id("annotation-text");
+                        let (input, pending) = composed_text_input(
+                            ui, id, field, preedit, ctx.input(|i| self.uninterrupted_input(i)),
+                        );
+                        editing_candidate = pending;
                         if std::mem::take(&mut self.annotations.focus_leader_text) {
                             input.request_focus();
                         }
@@ -2122,7 +2337,7 @@ impl Workbench {
                                 "Enter for a new line · Ctrl+Enter to apply",
                                 "Enter 换行 · Ctrl+Enter 应用",
                             ))
-                            .color(MUTED),
+                            .color(chrome::colors(ui).muted),
                         );
                     }
                 }
@@ -2163,6 +2378,7 @@ impl Workbench {
                 } else {
                     label
                 };
+                let valid = valid && !editing_candidate;
                 let apply = ui.add_enabled(valid, chrome::dialog_primary(label));
                 #[cfg(all(feature = "qa-benchmark", not(target_arch = "wasm32")))]
                 if matches!(&dialog, Dialog::CutStyle { .. }) {
@@ -2388,13 +2604,7 @@ impl Workbench {
     }
 
     pub(super) fn annotations_panel(&mut self, ui: &mut Ui) {
-        ui.add_space(12.0);
-        ui.label(
-            RichText::new(self.t("Section & Annotations", "剖面与标注"))
-                .strong()
-                .size(17.0),
-        );
-        ui.add_space(8.0);
+        self.panel_heading(ui, self.t("Section & Annotations", "剖面与标注"));
         let scoped = self.is_native() && !self.edit_path.is_empty();
         if scoped {
             ui.label(self.t(
@@ -2404,12 +2614,14 @@ impl Workbench {
         }
         ui.add_enabled_ui(self.session.is_some() && !self.busy && !scoped, |ui| {
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(8.);
+                ui.spacing_mut().interact_size.y = 34.;
                 for (tool, label) in [
                     (AnnotationTool::Section, self.t("Section Plane", "剖面")),
                     (AnnotationTool::Dimension, self.t("Dimension", "尺寸")),
                     (AnnotationTool::Text, self.t("Leader Text", "文字标注")),
                 ] {
-                    if ui.button(label).clicked() {
+                    if ui.add(egui::Button::new(label).frame_when_inactive(false)).clicked() {
                         self.start_annotation(tool, ui.ctx());
                     }
                 }
@@ -2417,7 +2629,7 @@ impl Workbench {
                     self.add_section_box(ui.ctx());
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(16.0);
             if self.is_native() {
                 let mut changes = serde_json::Map::new();
                 self.section_fill_controls(ui, &mut changes);
@@ -2427,8 +2639,10 @@ impl Workbench {
             }
             for section in self.annotations.snapshot.sections.clone() {
                 let selected = self.annotations.section == Some(section.uid);
+                let enabled = !self.is_native() || section.editable;
+                let sense = if enabled { Sense::click() } else { Sense::hover() };
                 let (rect, response) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 29.0), Sense::click());
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 29.0), sense);
                 if selected {
                     chrome::accent(ui.painter(), rect);
                 }
@@ -2442,18 +2656,24 @@ impl Workbench {
                     egui::Align2::LEFT_CENTER,
                     text,
                     egui::FontId::proportional(14.0),
-                    INK,
+                    if enabled { chrome::colors(ui).ink } else { chrome::colors(ui).muted },
                 );
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::WidgetType::SelectableLabel,
-                        true,
+                        enabled,
                         selected,
                         text,
                     )
                 });
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.is_native() && self.edit_path.is_empty() {
+                    if !enabled {
+                        response.on_hover_text(format!(
+                            "{} · {}", section.layer, self.t("Layer hidden or locked", "图层已隐藏或锁定"),
+                        ));
+                        continue;
+                    }
                     self.section_menu(&response, Some(section.uid));
                     if response.clicked() {
                         self.select_section_plane(section.uid);
@@ -2574,7 +2794,7 @@ impl Workbench {
                 {
                     // A preview coordinate must never be committed by a
                     // property field losing focus.
-                    ui.label(RichText::new(self.units.length(g.drag.value)).color(chrome::MARKER));
+                    ui.label(RichText::new(self.units.length(g.drag.value)).color(chrome::colors(ui).marker));
                 } else if let Some(value) = committed_field(ui, (id, face), self.units.length(section.geometry.value(face)), "", "") {
                     self.box_value(ui.ctx(),id,face,value);
                 }
@@ -2671,10 +2891,37 @@ impl Workbench {
     fn section_properties(&mut self, ui: &mut Ui, section: &Section) {
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() {
+            let target = ui.make_persistent_id((
+                "section-layer", &self.session, self.modeling.revision(), section.uid,
+            ));
+            ui.push_id(target, |ui| {
+                field_row(ui, self.t("Layer", "图层"), |ui| {
+                    let action = super::Action::AssignLayer;
+                    let button = ui.add_enabled(
+                        section.editable,
+                        egui::Button::new(&section.layer).truncate(),
+                    ).on_hover_text(action.label(self));
+                    #[cfg(feature = "qa-benchmark")]
+                    if button.enabled() && ui.is_rect_visible(button.rect) {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::new("qa-section-layer"), button.rect.center())
+                        });
+                    }
+                    if button.clicked() {
+                        self.select_section_plane(section.uid);
+                        if self.annotations.selected_plane == Some(section.uid) {
+                            self.run(ui.ctx(), action);
+                        }
+                    }
+                });
+            });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && section.editable {
             field_row(ui, self.t("Offset", "沿法线偏移"), |ui| {
                 if let Some(text) = committed_field(
                     ui,
-                    (section.uid, "normal-offset"),
+                    ("normal-offset", &self.session, self.modeling.revision(), section.uid),
                     String::new(),
                     &self.units.length(0.),
                     "",
@@ -2974,7 +3221,7 @@ impl Workbench {
                     let width = (ui.available_width() - 128.).max(24.);
                     ui.add_sized(
                         [width, 22.],
-                        egui::Label::new(RichText::new(summary).color(INK)).truncate(),
+                        egui::Label::new(RichText::new(summary).color(chrome::colors(ui).ink)).truncate(),
                     );
                     if ui
                         .add_enabled(editable, egui::Button::new(self.t("Edit", "编辑")))
@@ -2986,6 +3233,7 @@ impl Workbench {
                             Some(Dialog::Text {
                                 update: json!({"op":format!("{kind}_edit"),"id":id}),
                                 automatic: measured.is_some() && text.is_empty(),
+                                preedit: None,
                                 text: text.clone(),
                                 measured: measured.cloned(),
                             }),
@@ -2994,7 +3242,7 @@ impl Workbench {
                     if ui
                         .add_enabled(
                             editable,
-                            egui::Button::new(RichText::new(self.t("Delete", "删除")).color(MUTED)),
+                            egui::Button::new(RichText::new(self.t("Delete", "删除")).color(chrome::colors(ui).muted)),
                         )
                         .clicked()
                     {

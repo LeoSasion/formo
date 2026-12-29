@@ -6,6 +6,9 @@
 use super::Document;
 #[path = "parts.rs"]
 mod parts;
+#[path = "rotated_border.rs"]
+mod rotated_border;
+pub use rotated_border::BorderContact;
 pub use parts::{Part, PartList, CutLine};
 #[path = "arc_hint.rs"]
 mod arc_hint;
@@ -101,6 +104,140 @@ pub fn rotated_rectangle(
         size: [w, h],
         plane: Some(plane),
     })
+}
+
+/// Face a three-click rectangle toward the drawing plane. Keep the picked
+/// first corner and the original winding when the panel stands upright.
+pub fn rotated_rectangle_facing(
+    corners: [[f64; 3]; 4],
+    typed: [Option<f64>; 2],
+    normal: [f64; 3],
+) -> Result<formo_api::Step> {
+    use sculta_core::math::Vec3;
+    let n = geometry::direction(normal)
+        .ok_or_else(|| Failure::new("plane", "Choose a valid drawing plane."))?;
+    if !corners.iter().flatten().all(|v| v.is_finite()) {
+        return crate::model::fail("precision", "Choose four finite rectangle corners.");
+    }
+    let original = rotated_rectangle(corners, typed)?;
+    // Newell's area vector for a quadrilateral, independent of translation.
+    let [a, b, c, d] = corners.map(Vec3::from_array);
+    let (ac, bd) = (c - a, d - b);
+    let area = ac.cross(bd);
+    let facing = area.dot(n);
+    let mut tolerance = 1e-12_f64;
+    if facing.abs() < area.cross(n).len()
+        && corners.iter().flatten().all(|&x| x == f64::from(x as f32))
+    {
+        // At a translated origin, rounding each displayed endpoint can tilt
+        // an upright width. Project the half-ulp errors onto the signed area
+        // before deciding its sign. Neither length nor vertex checks use it.
+        let error = |p: Vec3, q: Vec3, gradient: Vec3| {
+            let (p, q, g) = (p.to_array(), q.to_array(), gradient.to_array());
+            (0..3)
+                .map(|i| (p[i].abs() + q[i].abs()) * g[i].abs())
+                .sum::<f64>()
+        };
+        let rounding = error(a, c, bd.cross(n)) + error(b, d, n.cross(ac));
+        tolerance = tolerance.max(f64::from(f32::EPSILON) * (0.5 * rounding + 4. * area.len()));
+    }
+    if facing < -tolerance {
+        let [a, b, c, d] = corners;
+        rotated_rectangle([a, d, c, b], [typed[1], typed[0]])
+    } else {
+        Ok(original)
+    }
+}
+
+/// Recover a coplanar three-click outline at the picked world anchor.
+/// A clearly off-surface outline remains a standalone profile.
+/// An uncertain fit must not silently turn a face edit into a new object.
+pub fn rotated_rectangle_inset(
+    mut corners: [[f64; 3]; 4],
+    typed: [Option<f64>; 2],
+    drawing: [f64; 3],
+    anchor: [f64; 3],
+    support: [f64; 3],
+) -> Result<Option<[[f64; 3]; 4]>> {
+    use sculta_core::math::Vec3;
+    let invalid = || Failure::new("plane", "Choose a valid drawing plane.");
+    let precision = || Failure::new("precision", "Cannot keep the rectangle on the picked face.");
+    let formo_api::Step::Rectangle {
+        size,
+        plane: Some(mut plane),
+        ..
+    } = rotated_rectangle_facing(corners, typed, drawing)?
+    else {
+        return Err(invalid());
+    };
+    Mesh::rectangle(size[0], size[1])?;
+    let origin = Vec3::from_array(anchor);
+    if !anchor.iter().all(|v| v.is_finite())
+        || (Vec3::from_array(corners[0]) - origin).len() >= DISPLAY_TOLERANCE_M
+    {
+        return Err(precision());
+    }
+    let drawing = geometry::direction(drawing).ok_or_else(invalid)?;
+    let mut n = geometry::direction(support).ok_or_else(invalid)?;
+    // Accept the dial's actual f32 representation, not any nearby locked axis.
+    let display =
+        geometry::direction(n.to_array().map(|v| f64::from(v as f32))).ok_or_else(invalid)?;
+    let parallel = |axis: Vec3| drawing.cross(axis).len() < 1e-12;
+    let displayed = corners.iter().flatten().all(|&v| v == f64::from(v as f32));
+    let mut uncertain = false;
+    for p in corners {
+        let delta = Vec3::from_array(p) - origin;
+        let height = delta.dot(n).abs();
+        // Account for rounding of the world endpoint and the dial displacement
+        // separately. Neither can grant more than the file precision limit.
+        let projection = p
+            .into_iter()
+            .zip(n.to_array())
+            .map(|(a, b)| (a * b).abs())
+            .sum::<f64>();
+        let noise = if displayed {
+            f64::from(f32::EPSILON) * (projection + 4. * delta.len())
+        } else {
+            32. * f64::EPSILON * (projection + delta.len())
+        };
+        if height > DISPLAY_TOLERANCE_M + noise {
+            return Ok(None);
+        }
+        uncertain |= height >= DISPLAY_TOLERANCE_M || height > noise;
+    }
+    // A locked dial can rotate the width back onto the original sheet.
+    // It authorizes neither a partition nor a second, coincident face.
+    if !parallel(n) && !parallel(display) {
+        return crate::model::fail(
+            "coincident_plane",
+            "The locked plane would leave a duplicate face.",
+        );
+    }
+    if uncertain {
+        return Err(precision());
+    }
+    if n.dot(drawing) < 0. {
+        n = n * -1.;
+    }
+    // The facing step keeps A and C fixed, swapping B and D together with
+    // the two typed lengths. Retain its first axis on the exact support.
+    let [a, b, _, d] = corners.map(Vec3::from_array);
+    if (b - a).cross(d - a).dot(Vec3::from_array(plane.normal)) < 0. {
+        corners.swap(1, 3);
+    }
+    plane.normal = n.to_array();
+    let exact = sketch_rectangle_on_plane(anchor, corners[2], plane, Some(size), false)?;
+    for (point, preview) in exact.into_iter().zip(corners) {
+        let preview = Vec3::from_array(preview);
+        let stored = Vec3::from_array(geometry::point(point)?);
+        if (Vec3::from_array(point) - preview).len() >= DISPLAY_TOLERANCE_M
+            || (stored - preview).len() >= DISPLAY_TOLERANCE_M
+            || (stored - origin).dot(n).abs() >= DISPLAY_TOLERANCE_M
+        {
+            return Err(precision());
+        }
+    }
+    Ok(Some(exact))
 }
 
 /// Ordered, signed work-plane corners for both a standalone profile and an
@@ -267,6 +404,7 @@ pub struct Triangle {
 }
 
 pub struct Definition<'a> {
+    pub pictures: Option<&'a [super::super::textures::Reference]>,
     pub id: &'a str,
     wire: Arc<WireMesh>,
     pub triangles: Arc<[Triangle]>,
@@ -456,6 +594,35 @@ impl PickSource {
             return None;
         }
         Some(maps)
+    }
+
+    /// Align a view to one original face, independent of which side was picked.
+    /// The target is the mean of the outer corners, not a triangulated area
+    /// centroid. A void or a display clip must not move the camera target.
+    pub fn face_view(&self, face: usize) -> Option<([f64; 3], [f64; 3])> {
+        use sculta_core::math::Vec3;
+        let outer = self.wire.faces.get(face)?;
+        if outer.len() < 3 {
+            return None;
+        }
+        let points = &self.wire.points;
+        let (origin, normal, _) = crate::model::explicit::plane(points, outer).ok()?;
+        let offset = outer.iter().fold(Vec3::ZERO, |sum, &i| {
+            sum + (Vec3::from_array(points[i]) - origin)
+        });
+        let local = origin + offset / outer.len() as f64;
+        let center = self.placement.transform_point(local.to_array());
+        if !center.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        Some((center, self.world_front(normal.to_array())?))
+    }
+
+    // The inverse transpose includes instance scale and preserves the
+    // definition's front side when the renderer swaps mirrored triangles.
+    fn world_front(&self, normal: [f64; 3]) -> Option<[f64; 3]> {
+        let frame = self.placement.frame.inverse_axes().transposed();
+        Some(geometry::direction(frame.apply(normal))?.to_array())
     }
 
     /// The definition plane and original rings used by the native texture pins.
@@ -676,10 +843,39 @@ impl PickSource {
 
     /// Include internal seams when extracting the union of the selected faces.
     pub fn face_edges(&self, faces: &[usize], include_seams: bool) -> Option<Vec<usize>> {
+        self.edges_by_face_use(faces.iter().copied(), |_, n| include_seams || n == 1)
+    }
+
+    /// Original seams whose entire incident face set is selected. A hidden
+    /// neighbor still counts. Callers check each seam's own visibility.
+    pub fn internal_face_edges(&self, faces: &[usize]) -> Option<Vec<usize>> {
+        let wire = &self.wire;
+        let mut selected = std::collections::HashSet::new();
+        for &face in faces {
+            if face >= wire.faces.len() || self.face_attributes(face).is_some_and(|f| f.hidden) {
+                return None;
+            }
+            selected.insert(face);
+        }
+        if selected.len() < 2 {
+            return Some(Vec::new());
+        }
+        // As in edges::local, only explicit graphs can have more than two
+        // incident faces. The other multi-face primitives are closed shells.
+        self.edges_by_face_use(selected, |edge, n| {
+            n >= 2 && n == wire.explicit.as_ref().map_or(2, |g| g.incidence[edge])
+        })
+    }
+
+    fn edges_by_face_use(
+        &self,
+        faces: impl IntoIterator<Item = usize>,
+        include: impl Fn(usize, usize) -> bool,
+    ) -> Option<Vec<usize>> {
         use crate::model::explicit::{boundary, pair};
         let wire = &self.wire;
         let mut uses = std::collections::HashMap::new();
-        for &f in faces {
+        for f in faces {
             for ring in std::iter::once(wire.faces.get(f)?).chain(wire.holes_at(f)) {
                 for e in boundary(ring) {
                     *uses.entry(pair(e)).or_insert(0usize) += 1;
@@ -692,7 +888,7 @@ impl PickSource {
                 .enumerate()
                 .filter_map(|(i, &e)| {
                     uses.get(&pair(e))
-                        .is_some_and(|&n| include_seams || n == 1)
+                        .is_some_and(|&n| include(i, n))
                         .then_some(i)
                 })
                 .collect(),
@@ -1114,9 +1310,45 @@ impl PickSource {
         let normal = geometry::direction((b - a).cross(c - a).to_array())?;
         Some([
             self.placement.transform_point(a.to_array()),
-            geometry::direction(self.placement.frame.inverse_axes().transposed().apply(normal.to_array()))?.to_array(),
+            self.world_front(normal.to_array())?,
         ])
     }
+}
+
+/// C on an existing plate uses the same radius and first spoke as a free
+/// circle. Keep the original f64 stations through the contact checks.
+pub fn circle_edit(
+    placement: &Placement,
+    face: usize,
+    center: [f64; 3],
+    normal: [f64; 3],
+    rim: [f64; 3],
+    typed: Option<f64>,
+    sides: u32,
+) -> Result<formo_api::TopologyEdit> {
+    let formo_api::Step::RadialProfile { plane: Some(plane), radius, .. } =
+        radial_profile(center, normal, rim, typed, sides, true)?
+    else {
+        return Err(Failure::new("plane", "Pick a circle on the original face."));
+    };
+    let radial = geometry::Radial { height: 0., radius, sides, smooth: true };
+    if !(12..=256).contains(&sides) || !radius.is_finite() || radius <= 0.0001 {
+        return Err(Failure::new("segments", "Use a positive radius and 12 to 256 segments."));
+    }
+    let frame = geometry::Orientation::on_plane(plane)?;
+    let mut points = Vec::with_capacity(sides as usize);
+    for i in 0..sides {
+        let [x, y] = radial.vertex(i);
+        let d = frame.apply([x, y, 0.]);
+        let world = std::array::from_fn(|j| center[j] + d[j]);
+        let local = placement.local_point(world);
+        let shown = placement.transform_point(local.map(|v| f64::from(v as f32)));
+        if !(0..3).all(|j| (f64::from(shown[j] as f32) - world[j]).abs() < DISPLAY_TOLERANCE_M) {
+            return Err(Failure::new("precision", "The circle would move at file precision."));
+        }
+        points.push(local);
+    }
+    Ok(formo_api::TopologyEdit::InsetCircle { face, points })
 }
 
 /// Convert a rim pick into the work plane's X direction. Typed radii
@@ -1212,6 +1444,16 @@ impl Definition<'_> {
         &self.wire.edges
     }
 
+    /// A loose stroke has no incident face, even on a mesh that also has
+    /// closed regions. Reuse the topology built with the drawing.
+    pub fn loose_edge(&self, edge: usize) -> bool {
+        self.wire.edges.get(edge).is_some()
+            && (self.wire.faces.is_empty()
+                || self.wire.explicit.as_ref().is_some_and(|graph| {
+                    graph.incidence.get(edge) == Some(&0)
+                }))
+    }
+
     pub fn soft(&self, edge: usize) -> bool {
         self.wire.flags(edge) & 1 != 0
     }
@@ -1255,6 +1497,9 @@ impl Definition<'_> {
     /// still checks grants and the current layer state in the transaction.
     pub fn editable_layers(&self, allowed: impl Fn(&str) -> bool) -> bool {
         use crate::model::attributes::{assigned_layers, uses_default_layer};
+        if let Some(images) = self.pictures {
+            return images.iter().all(|image| allowed(&image.layer));
+        }
         let Some(table) = self.attributes else {
             return allowed(DEFAULT_LAYER);
         };
@@ -1302,6 +1547,9 @@ pub struct Item<'a> {
     pub material: Option<&'a str>,
     pub visible: bool,
     pub editable: bool,
+    /// True for a special or noneditable container and all its descendants.
+    /// Other branches of the same root do not inherit this restriction.
+    pub protected_container: bool,
     /// A group may have both local geometry and children.
     pub component: bool,
     pub definition: Option<usize>,
@@ -1455,11 +1703,14 @@ pub struct Drawing<'a> {
     pub definitions: Vec<Definition<'a>>,
     pub items: Vec<Item<'a>>,
     pub layers: &'a [Layer],
+    pub layer_folders: &'a [formo_api::LayerFolder],
     pub hatch_patterns: &'a crate::model::pat::Library,
+    pub bricks: &'a formo_api::BrickLibrary,
     pub line_types: &'a crate::model::lin::Styles,
     pub active_layer: &'a str,
     pub north_deg: f64,
     pub textures: &'a crate::model::textures::Library,
+    pub reference_images: &'a [crate::model::textures::Reference],
     pub site: &'a crate::model::survey::Book,
     pub guides: &'a [formo_api::ConstructionGuide],
     pub materials: Vec<Swatch<'a>>,
@@ -1542,6 +1793,13 @@ impl Drawing<'_> {
                     || !mesh.editable_layers(|k| layers.get(k) == Some(&true))
                 {
                     return false;
+                }
+                for image in mesh.pictures.unwrap_or_default() {
+                    scale.scale_grips = false;
+                    for p in image.plane_points() {
+                        let q = scale.frame.local_point(item.world.transform_point(p));
+                        geometry::extend_scale_bounds(&mut scale.limits, q);
+                    }
                 }
                 for &p in mesh.points() {
                     let q = scale.frame.local_point(item.world.transform_point(p));
@@ -1644,6 +1902,7 @@ impl DrawingCache {
         };
         let local_height = mesh.is_solid().then_some(wire.bounds[1][2]);
         Ok(Definition {
+            pictures: mesh.pictures(),
             id,
             wire,
             triangles,
@@ -1687,6 +1946,8 @@ impl<'a> Tree<'a> {
             && !layer.locked
             && ancestor.is_none_or(|p| p.editable);
         let owner = self.file.owner(node.source_id().unwrap_or(&object.id));
+        let editable = editable && self.owners.get(owner).and_then(|(_, mesh)| mesh.pictures())
+            .is_none_or(|images| images.iter().all(|p| self.layers.get(p.layer.as_str()).is_some_and(|l| l.writable())));
         let (definition, bounds) = if let Some(&(index, mesh)) = self.owners.get(owner) {
             let placement = world.placed(mesh.extent())?;
             (Some(index), Some(placement.bounds))
@@ -1709,6 +1970,11 @@ impl<'a> Tree<'a> {
                 .as_ref()
                 .and_then(|c| c.terrain)
                 .or_else(|| ancestor.and_then(|a| a.terrain)),
+            protected_container: ancestor.is_some_and(|p| p.protected_container)
+                || node.container.as_ref().is_some_and(|c| {
+                    !object.editable || node.mesh.is_some() || c.source.is_some()
+                        || c.terrain.is_some() || c.text.is_some()
+                }),
             component: node.source_id().is_some(),
             definition,
             bounds,
@@ -1833,6 +2099,14 @@ impl Document {
         Ok(read(&drawing, &self.sections))
     }
 
+    /// Only a live workbench layer edit can restore its original plane.
+    pub fn section_layer_pick(&self, event: &formo_api::Event, path: &[String]) -> Option<u64> {
+        if !path.is_empty() {
+            return None;
+        }
+        self.live_history_entry(event)?.patch.section_layer_pick
+    }
+
     /// Render a transient section movement against this revision in metres.
     /// Keep the original view as the source for interaction and snapping.
     pub fn with_section_drawing<T>(
@@ -1849,7 +2123,8 @@ impl Document {
             return Err(invalid());
         }
         let window = self.window.as_deref().ok_or_else(invalid)?;
-        let (_, sections) = crate::model::cuts::edit(&self.sections, edit, 1.)?;
+        let (target, sections) = crate::model::cuts::edit(&self.sections, edit, 1.)?;
+        crate::model::cuts::validate_layer_change(&self.sections, &sections, &self.layers, target)?;
         let drawing = self.checked_view(window, &self.layers, &sections, None)?;
         Ok(read(&drawing, &sections))
     }
@@ -1892,15 +2167,15 @@ impl Document {
         crate::model::dimensions::check_labels(&self.dimensions)?;
         let mut cache = window.cache.lock().map_err(|_| invalid())?;
         let mut drawing = self.drawing_for(&mut cache, layers, view)?;
-        if drawing.aids.show_section_cuts {
-            drawing.cuts = SectionVolume::new(sections, drawing.aids.show_section_fill);
-        }
         let shown: std::collections::HashSet<_> = drawing
             .layers
             .iter()
             .filter(|l| l.visible)
             .map(|l| l.name.as_str())
             .collect();
+        if drawing.aids.show_section_cuts {
+            drawing.cuts = SectionVolume::new(sections, drawing.aids.show_section_fill, &shown);
+        }
         let mut remaining = window.limits;
         let capacity = || {
             Failure::new(
@@ -1920,12 +2195,24 @@ impl Document {
         let mut path: Vec<Placement> = Vec::new();
         let mut pat_work = crate::model::pat::InkBudget { work: 2_000_000 };
         let mut hatches = HashMap::new();
+        let mut cut_pens = HashMap::new();
         if drawing.cuts.uses_layers() {
+            // A cut weight is independent of the layer's hatch. The model
+            // uses relative widths, with the normal cut pen at 0.50 mm.
+            for l in layers {
+                if let Some(mm) = l.cut_weight {
+                    cut_pens.insert(l.name.as_str(), (mm / 0.5).clamp(0.4, 2.4) as f32);
+                }
+            }
             hatches.extend(
                 layers
                     .iter()
                     .enumerate()
-                    .filter_map(|(index,l)| Some((l.name.as_str(), (index,l.hatch?)))),
+                    .filter_map(|(index, l)| {
+                        // The model and the scale preview both use the same
+                        // project sizes. Never write this into the layer row.
+                        Some((l.name.as_str(), (index, self.bricks.resolve(l.hatch?))))
+                    }),
             );
         }
         for (at, item) in drawing.items.iter().enumerate().filter(|(_, i)| i.visible) {
@@ -1944,6 +2231,11 @@ impl Document {
                 continue;
             };
             let mesh = &drawing.definitions[index];
+            // Count every raster quad and its four snap borders per placement.
+            // The empty model mesh contributes no triangles of its own.
+            let pictures = mesh.pictures.unwrap_or_default();
+            remaining.triangles = remaining.triangles.checked_sub(2 * pictures.len()).ok_or_else(capacity)?;
+            remaining.edges = remaining.edges.checked_sub(4 * pictures.len()).ok_or_else(capacity)?;
             remaining.triangles = remaining
                 .triangles
                 .checked_sub(mesh.triangles.len())
@@ -1956,7 +2248,7 @@ impl Document {
                 &item.world,
                 path[item.depth].origin,
                 item.bounds.ok_or_else(invalid)?,
-                mesh.points().iter().copied(),
+                mesh.points().iter().copied().chain(pictures.iter().flat_map(|image| image.plane_points())),
             ) {
                 return Err(Failure::new(
                     "display_precision",
@@ -1970,6 +2262,7 @@ impl Document {
                 &mut remaining,
                 item.display_layer,
                 &hatches,
+                &cut_pens,
             )? {
                 if !self.patterns.is_empty() {
                     view.draw_patterns(layers, &self.patterns, &mut pat_work, &mut remaining)?;
@@ -2024,7 +2317,7 @@ impl Document {
             tree.visit(root, None)?;
         }
         Ok(Drawing {
-            aids: view.map_or(self.scenes.aids, |v| v.aids),
+            aids: view.map_or(self.scenes.aids, |v| v.recalled_aids(self.scenes.aids)),
             cuts: SectionVolume::default(),
             clipped: HashMap::new(),
             history: self.history_state(),
@@ -2037,10 +2330,13 @@ impl Document {
             definitions,
             items: tree.items,
             layers,
+            layer_folders: self.layer_folders(),
             hatch_patterns: &self.patterns,
+            bricks: &self.bricks,
             line_types: &self.lines,
             north_deg: self.ctx.north_deg.unwrap_or_default(),
             textures: self.textures(),
+            reference_images: self.reference_images(),
             site: self.survey_book(),
             guides: &self.guides,
             active_layer: self.ctx.active_layer.as_deref().unwrap_or(DEFAULT_LAYER),

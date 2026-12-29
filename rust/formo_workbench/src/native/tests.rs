@@ -17,12 +17,69 @@ fn job(snapshot: &Snapshot, mut request: Request) -> Job {
     }
 }
 
+#[test]
+fn layer_template_rechecks_closed_and_stale_exports_and_imports_before_writing() {
+    let host = Projects::default();
+    let old = host.run(Job::New).unwrap();
+    let base = old.revision.as_deref().unwrap();
+    let import = |chinese| Job::ImportLayerTemplate {
+        session: old.session.clone(),
+        base: base.to_owned(),
+        text: serde_json::json!({"ingetrazo_layers":1,"layers":[{"name":"Art"}]}).to_string(),
+        chinese,
+    };
+    let original = host.export_layer_template(&old.session, base).unwrap();
+    let changed = host.run(import(true)).unwrap();
+    assert_eq!(changed.layer_template_import, Some((1, 0)));
+    let after = save(&host, &changed).unwrap();
+    assert!(host.export_layer_template(&old.session, base).is_err());
+    for session in [old.session.as_str(), "closed-session"] {
+        assert!(host.with_current_layer_template(session, base, || panic!("stale export")).is_err());
+    }
+    assert!(host.run(import(true)).err().unwrap().starts_with("图层模板未导入"));
+    assert!(host.run(import(false)).err().unwrap().starts_with("Layer template not imported"));
+    assert_eq!(save(&host, &changed).unwrap(), after);
+    let current = changed.revision.as_deref().unwrap();
+    let mut published = false;
+    host.with_current_layer_template(&old.session, current, || {
+        published = true;
+        Ok(())
+    }).unwrap();
+    assert!(published);
+    let updated = host.export_layer_template(&old.session, current).unwrap();
+    assert_ne!(original, updated);
+    assert_eq!(save(&host, &changed).unwrap(), after);
+}
+
 fn save(projects: &Projects, snapshot: &Snapshot) -> Result<Vec<u8>, String> {
     projects.save(
         &snapshot.session,
         snapshot.revision.as_deref().unwrap(),
         None,
     )
+}
+
+#[test]
+fn model_insert_preview_decodes_one_unmarked_image_without_writing() {
+    let host = Projects::default();
+    let target = host.run(Job::New).unwrap();
+    let before = save(&host, &target).unwrap();
+    let file = crate::api::PickedFile {
+        name: "qt-insert-picture.igz".into(),
+        bytes: include_bytes!("../../../formo_core/tests/fixtures/qt-insert-picture.igz").to_vec(),
+        path: None,
+    };
+    let preview = host.file_insert_preview(
+        &target.session, target.revision.as_deref().unwrap(), file, false,
+    ).unwrap();
+    assert!(preview.mesh.is_empty() && preview.live.is_none());
+    assert_eq!(preview.figures.len(), 1);
+    let figure = &preview.figures[0];
+    assert_eq!(figure.base, [0.; 3]);
+    assert_eq!(figure.size, [1.; 2]);
+    assert_eq!(figure.tile.pixels, [128; 2]);
+    assert_eq!(figure.tile.rgba.len(), 128 * 128 * 4);
+    assert_eq!(save(&host, &target).unwrap(), before);
 }
 
 fn revise_pull(
@@ -41,6 +98,40 @@ fn revise_pull(
 
 fn id(snapshot: &Snapshot) -> String {
     snapshot.objects.as_ref().unwrap()[0].id.clone()
+}
+
+#[test]
+fn native_scale_figure_defaults_never_change_open_files_or_history() {
+    let projects = Projects::default();
+    let blank = projects.run(Job::New).unwrap();
+    let original = save(&projects,&blank).unwrap();
+    let mut figure = projects.figure();
+    assert!(!figure.enabled);
+    figure.enabled = true;
+    projects.set_figure(figure.clone());
+    projects.set_new_document_units(Some(serde_json::from_value(serde_json::json!({
+        "length":"mm","precision":1
+    })).unwrap()));
+    let new = projects.run(Job::New).unwrap();
+    assert_eq!(new.history_state,0);
+    assert!(!new.can_undo && !new.can_redo);
+    assert_eq!(new.units.length.format(1.),"1000.0 mm");
+    let saved = save(&projects,&new).unwrap();
+    let model:serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    let group = &model["scene"]["groups"][0];
+    assert_eq!(group["name"],"Engineer");
+    assert_eq!(group["picture"]["face_me"], true);
+    assert_eq!(group["picture"]["v"][2],1.70);
+    assert!((group["xform"][12].as_f64().unwrap()+0.65).abs()<1e-6);
+    assert!((group["xform"][13].as_f64().unwrap()+0.60).abs()<1e-6);
+    assert_eq!(save(&projects,&blank).unwrap(),original);
+    let existing = projects.run(Job::Open{name:"Blank.fm".into(),bytes:original.clone()}).unwrap();
+    assert_eq!(save(&projects,&existing).unwrap(),original);
+    figure.enabled = false;
+    projects.set_figure(figure);
+    let restored = projects.run(Job::Open{name:"Template.fm".into(),bytes:saved.clone()}).unwrap();
+    assert_eq!(save(&projects,&restored).unwrap(),saved);
+    assert!(projects.run(Job::New).unwrap().objects.unwrap().is_empty());
 }
 
 #[test]
@@ -285,6 +376,121 @@ fn ui_command(
     host.run(job(snapshot, request))
 }
 
+fn layer_transfer(snapshot: &Snapshot, name: &str, into: &str, redo: bool) -> Job {
+    Job::ConfirmedLayerRemoval {
+        session: snapshot.session.clone(),
+        document: snapshot.document_id.clone().unwrap(),
+        base: snapshot.revision.clone().unwrap(),
+        name: name.into(),
+        into: into.into(),
+        redo,
+        chinese: false,
+    }
+}
+
+#[test]
+fn layer_merge_review_rejects_unbound_writes_and_rechecks_the_redo_pair() {
+    use serde_json::json;
+    let host = Projects::default();
+    let blank = host.run(Job::New).unwrap();
+    let src = ui_command(&host, &blank, json!({"op":"layer_add","name":"Roof"})).unwrap();
+    let pair = ui_command(&host, &src, json!({"op":"layer_add","name":"Grid"})).unwrap();
+    let prior = save(&host, &pair).unwrap();
+    let payload = json!({"op":"remove_layer","name":"Roof","into":"Grid"});
+    assert!(command(&payload, &[]).is_err());
+    let mut direct = Request::new(Action::Apply);
+    direct.base = pair.revision.clone();
+    direct.steps.push(serde_json::from_value(payload).unwrap());
+    let guest = |req: Request| {
+        for command in [None, Some("example.layers")] {
+            let result = host.execute(&pair.session, req.clone(), command, &RequestControl::default(),
+                || Ok((Access { remove: true, ..Access::OWNER }, ())));
+            assert!(result.is_err());
+        }
+    };
+    guest(direct.clone());
+    assert!(host.run(job(&pair, direct)).is_err());
+    assert!(host.run(layer_transfer(&src, "Roof", "Grid", false)).is_err());
+    let mut wrong = layer_transfer(&pair, "Roof", "Grid", false);
+    if let Job::ConfirmedLayerRemoval { document, .. } = &mut wrong {
+        *document = host.run(Job::New).unwrap().session;
+    }
+    assert!(host.run(wrong).is_err());
+    assert!(host.run(layer_transfer(&pair, "Roof", "Grid", true)).is_err());
+    assert_eq!(save(&host, &pair).unwrap(), prior);
+    let after = host.run(layer_transfer(&pair, "Roof", "Grid", false)).unwrap();
+    assert_eq!(after.layers.len(), pair.layers.len() - 1);
+    assert!(after.pending_layer_removal.is_none());
+    let merged = save(&host, &after).unwrap();
+    let undo = host.run(job(&after, Request::new(Action::Undo))).unwrap();
+    assert_eq!(save(&host, &undo).unwrap(), prior);
+    assert_eq!(undo.pending_layer_removal, Some(("Roof".into(), "Grid".into())));
+    let mut redo = Request::new(Action::Redo);
+    redo.base = undo.revision.clone();
+    guest(redo.clone());
+    assert!(host.run(job(&undo, redo)).is_err());
+    assert!(host.run(layer_transfer(&undo, "Roof", formo_api::DEFAULT_LAYER, true)).is_err());
+    assert!(host.run(layer_transfer(&undo, "Grid", "Roof", true)).is_err());
+    assert!(host.run(layer_transfer(&pair, "Roof", "Grid", true)).is_err());
+    assert_eq!(save(&host, &undo).unwrap(), prior);
+    let again = host.run(layer_transfer(&undo, "Roof", "Grid", true)).unwrap();
+    assert_eq!(save(&host, &again).unwrap(), merged);
+    assert!(again.pending_layer_removal.is_none());
+    assert!(!again.can_redo);
+}
+
+#[test]
+fn layer_merge_review_expires_when_entering_a_group_without_a_revision_change() {
+    use serde_json::json;
+    let host = Projects::default();
+    let blank = host.run(Job::New).unwrap();
+    let layer = ui_command(&host, &blank, json!({"op":"layer_add","name":"Roof"})).unwrap();
+    let sheet = ui_command(&host, &layer, json!({
+        "op":"rectangle","start":[0,0,0],"end":[2,3,0],"normal":[0,0,1]
+    })).unwrap();
+    let group = ui_command(&host, &sheet, json!({
+        "op":"make_group","ids":[id(&sheet)],"name":"Assembly"
+    })).unwrap();
+    let request = layer_transfer(&group, "Roof", formo_api::DEFAULT_LAYER, false);
+    let prior = save(&host, &group).unwrap();
+    let scoped = host.run(Job::ChangeScope {
+        session: group.session.clone(),
+        base: group.revision.clone().unwrap(),
+        from: vec![],
+        to: vec![id(&group)],
+    }).unwrap();
+    assert_eq!(scoped.revision, group.revision);
+    assert!(host.run(request).is_err());
+    assert_eq!(save(&host, &scoped).unwrap(), prior);
+}
+
+#[test]
+fn layer_folder_delete_needs_review_and_is_bound_to_the_observed_document() {
+    use serde_json::json;
+    let host = Projects::default();
+    let blank = host.run(Job::New).unwrap();
+    let folder = ui_command(&host, &blank, json!({
+        "op":"edit_layer_folder","edit":{"kind":"create","name":"Structure"}
+    })).unwrap();
+    let layer = ui_command(&host, &folder, json!({
+        "op":"layer_add","name":"Structure","folder":"Structure"
+    })).unwrap();
+    assert_eq!(layer.layers.last().unwrap().folder.as_deref(), Some("Structure"));
+    let original = save(&host, &layer).unwrap();
+    let raw = json!({"op":"edit_layer_folder","edit":{"kind":"remove","name":"Structure"}});
+    assert!(command(&raw, &[]).is_err());
+    let mut request = Request::new(Action::Apply);
+    request.steps.push(serde_json::from_value(raw).unwrap());
+    assert!(host.run(job(&layer, request)).is_err());
+    let stale = Job::ConfirmedLayerFolder {
+        session: folder.session.clone(),
+        base: folder.revision.unwrap(),
+        name: "Structure".to_owned(),
+    };
+    assert!(host.run(stale).is_err());
+    assert_eq!(save(&host, &layer).unwrap(), original);
+}
+
 #[test]
 fn rectangles_extrude_in_both_directions_on_each_principal_plane() {
     use serde_json::json;
@@ -425,6 +631,117 @@ fn pull_a_box_by_its_visible_faces_then_reopen_and_continue() {
         deeper.objects.as_ref().unwrap()[0].bounds,
         Some([[0., 0.25, -0.1], [5., 3., 2.5]])
     );
+}
+
+#[test]
+fn native_layer_face_opacity_does_not_rewrite_palette_and_rechecks_stale_or_locked_batches() {
+    use serde_json::json;
+    let host = Projects::default();
+    let blank = host.run(Job::New).unwrap();
+    let added = ui_command(&host, &blank, json!({"op":"layer_add","name":"Survey"})).unwrap();
+    let original = save(&host, &added).unwrap();
+    let face = |opacity: f64| json!({"op":"layer_face_opacity","layer":"Survey","opacity":opacity});
+    for opacity in [0., 0.099, 1.01] {
+        assert!(ui_command(&host, &added, face(opacity)).is_err());
+    }
+    assert_eq!(save(&host, &added).unwrap(), original);
+    let changed = ui_command(&host, &added, face(0.75)).unwrap();
+    assert!(changed.preserves_parts && changed.layer_controls_only);
+    assert_eq!(changed.layers[1].opacity, 0.75);
+    assert!(!changed.layers[1].custom_color);
+    assert_eq!(changed.layers[1].rgba, added.layers[1].rgba);
+    assert!(ui_command(&host, &added, face(0.25)).is_err());
+    let same = ui_command(&host, &changed, face(0.75)).unwrap();
+    assert!(same.preserves_parts && same.layer_controls_only);
+    let color = ui_command(
+        &host,
+        &same,
+        json!({"op":"layer_opacity","layer":"Survey","alpha":64,"fallback_rgb":[42,53,67]}),
+    )
+    .unwrap();
+    assert_eq!(color.layers[1].opacity, 0.75);
+    assert_eq!(color.layers[1].rgba, Some([42, 53, 67, 64]));
+    let reset = ui_command(
+        &host,
+        &color,
+        json!({"op":"layer_color","layer":"Survey","rgba":null}),
+    )
+    .unwrap();
+    assert_eq!(reset.layers[1].opacity, 0.75);
+    assert!(!reset.layers[1].custom_color);
+    let locked = ui_command(
+        &host,
+        &reset,
+        json!({"op":"layer_lock","layer":"Survey","locked":true}),
+    )
+    .unwrap();
+    let protected = save(&host, &locked).unwrap();
+    let mut batch = Request::new(Action::Apply);
+    for layer in ["Layer 0", "Survey"] {
+        batch.steps.push(formo_api::Step::SetLayerFaceOpacity {
+            name: layer.into(),
+            opacity: 0.25,
+        });
+    }
+    assert!(host.run(job(&locked, batch)).is_err());
+    assert_eq!(save(&host, &locked).unwrap(), protected);
+}
+
+#[test]
+fn native_layer_pen_requires_explicit_reset_and_refuses_stale_or_mixed_locked_writes() {
+    use serde_json::json;
+    let host = Projects::default();
+    let blank = host.run(Job::New).unwrap();
+    let added = ui_command(&host, &blank, json!({"op":"layer_add","name":"Survey"})).unwrap();
+    let pen = |width: f64| json!({"op":"layer_pen","layer":"Survey","pen":"normal","mm":width});
+    let edited = ui_command(&host, &added, pen(0.375)).unwrap();
+    assert!(edited.preserves_parts && edited.layer_controls_only);
+    assert_eq!(edited.layers[1].drafting.lineweight, Some(0.375));
+    let saved = save(&host, &edited).unwrap();
+    for invalid in [
+        json!({"op":"layer_pen","layer":"Survey","pen":"normal"}),
+        json!({"op":"layer_pen","layer":"Survey","pen":"bad","mm":null}),
+        pen(0.049),
+        pen(5.001),
+        pen(0.3751),
+    ] {
+        assert!(ui_command(&host, &edited, invalid).is_err());
+    }
+    assert!(ui_command(&host, &added, pen(0.25)).is_err());
+    assert_eq!(save(&host, &edited).unwrap(), saved);
+    let same = ui_command(&host, &edited, pen(0.375)).unwrap();
+    assert!(same.preserves_parts && same.layer_controls_only);
+    let cut = ui_command(
+        &host,
+        &same,
+        json!({"op":"layer_pen","layer":"Survey","pen":"cut","mm":0.05}),
+    )
+    .unwrap();
+    let reset = ui_command(
+        &host,
+        &cut,
+        json!({"op":"layer_pen","layer":"Survey","pen":"normal","mm":null}),
+    )
+    .unwrap();
+    assert_eq!(reset.layers[1].drafting.lineweight, None);
+    assert_eq!(reset.layers[1].drafting.cut_weight, Some(0.05));
+    let locked = ui_command(
+        &host,
+        &reset,
+        json!({"op":"layer_lock","layer":"Survey","locked":true}),
+    )
+    .unwrap();
+    let before = save(&host, &locked).unwrap();
+    let mut batch = Request::new(Action::Apply);
+    for layer in ["Layer 0", "Survey"] {
+        batch.steps.push(Step::SetLayerPen {
+            name: layer.into(),
+            pen: formo_api::LayerPen::Cut,
+            mm: Some(0.5),
+        });
+    }
+    assert!(host.run(job(&locked, batch)).is_err());
+    assert_eq!(save(&host, &locked).unwrap(), before);
 }
 
 #[test]
@@ -1312,6 +1629,424 @@ fn regroup_selects_the_new_root_then_the_lifted_walls_and_restores_history_selec
             .count(),
         4
     );
+}
+
+fn member_component_pick(host: &Projects) -> (Snapshot, Request) {
+    use serde_json::json;
+    let blank = host.run(Job::New).unwrap();
+    let mesh = serde_json::from_value(json!({
+        "version":1, "action":"apply", "unit":"m",
+        "steps":[{"op":"build_mesh","mesh":{
+            "points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0]],
+            "edges":[[1,4]], "faces":[[[0,1,4,3]],[[1,2,5,4]]]
+        }}]
+    })).unwrap();
+    let panel = host.run(job(&blank, mesh)).unwrap();
+    let group = ui_command(host, &panel, json!({
+        "op":"make_group", "name":"Wall", "ids":[id(&panel)]
+    })).unwrap();
+    let opened = host.run(Job::ChangeScope {
+        session: group.session.clone(),
+        base: group.revision.clone().unwrap(),
+        from: vec![],
+        to: vec![id(&group)],
+    }).unwrap();
+    let mut pick = command(&json!({
+        "op":"component_make", "name":"Brick",
+        "parts":{(id(&opened)):[{"kind":"face","index":0}]}
+    }), opened.objects.as_deref().unwrap()).unwrap();
+    pick.base = opened.revision.clone();
+    (opened, pick)
+}
+
+fn bind_member_component(host: &Projects, s: &Snapshot, mut pick: Request) -> Request {
+    let mut lock = host.lock().unwrap();
+    let project = lock.get_mut(&s.session).unwrap();
+    assert!(project.bind_scoped(&mut pick, false).unwrap());
+    let [Step::ComponentMembers { path, name, selections }] = pick.steps.as_slice() else {
+        panic!("missing scoped component step")
+    };
+    assert_eq!(path, &s.edit_ids);
+    assert_eq!(name, "Brick");
+    let [part] = selections.as_slice() else { panic!("expected one direct mesh") };
+    assert_eq!(part.id, id(s));
+    assert_eq!(part.expected.as_ref().unwrap().path, [path[0].clone(), id(s)]);
+    assert_eq!(part.elements, [formo_api::Element { kind: formo_api::ElementKind::Face, index: 0 }]);
+    pick
+}
+
+#[test]
+fn member_component_entry_recipe_plugin_and_root_command_reject_bound_and_mixed_steps() {
+    let host = Projects::default();
+    let (opened, pick) = member_component_pick(&host);
+    let bound = bind_member_component(&host, &opened, pick);
+    assert_bound_member_rejected_at_root(&host, &opened, bound);
+}
+
+fn assert_bound_member_rejected_at_root(host: &Projects, opened: &Snapshot, bound: Request) {
+    // Exit without changing the revision. Even a real current handle does
+    // not entitle a document recipe or plugin to perform an editor gesture.
+    let root = host.run(Job::ChangeScope {
+        session: opened.session.clone(),
+        base: opened.revision.clone().unwrap(),
+        from: opened.edit_ids.clone(),
+        to: vec![],
+    }).unwrap();
+    assert_eq!(root.revision, bound.base);
+    let before = save(host, &root).unwrap();
+    let mut mixed = bound.clone();
+    mixed.steps.insert(0, Step::Rename {
+        target: Target::Id { id: id(&root) },
+        name: "Must not commit".into(),
+    });
+    for request in [bound, mixed] {
+        for command in [None, Some("example.component")] {
+            let mut authorized = false;
+            let result = host.execute(&root.session, request.clone(), command,
+                &RequestControl::default(), || {
+                    authorized = true;
+                    Ok((Access::OWNER, ()))
+                });
+            assert!(!authorized, "{command:?}");
+            assert_eq!(result.err().unwrap().code, "permission");
+        }
+        assert!(host.run(job(&root, request)).is_err());
+        let fresh = host.run(Job::Refresh(root.session.clone())).unwrap();
+        assert_eq!(fresh.revision, root.revision);
+        assert_eq!(fresh.history_state, root.history_state);
+        assert_eq!((fresh.can_undo, fresh.can_redo), (root.can_undo, root.can_redo));
+        assert_eq!(fresh.edit_ids, root.edit_ids);
+        assert_eq!(fresh.selection, root.selection);
+        assert_eq!(save(host, &fresh).unwrap(), before);
+    }
+}
+
+#[test]
+fn member_component_entry_scope_binds_once_and_rejection_preserves_the_undo_pick() {
+    let host = Projects::default();
+    let (opened, mut pick) = member_component_pick(&host);
+    let before = save(&host, &opened).unwrap();
+    let scoped = |s: &Snapshot, mut request: Request| {
+        request.base = s.revision.clone();
+        host.run(Job::ScopedCommand {
+            session: s.session.clone(),
+            path: s.edit_ids.clone(),
+            request,
+        })
+    };
+    let made = scoped(&opened, pick.clone()).unwrap();
+    let child = made.outliner_groups.as_ref().unwrap().iter().find(|g| {
+        g.component && g.name == "Brick" && g.parent.as_ref() == opened.edit_ids.last()
+    }).unwrap();
+    assert_ne!(child.id, id(&opened));
+    assert_eq!(made.selection, [child.id.clone()]);
+    let after = save(&host, &made).unwrap();
+    let undo = scoped(&made, Request::new(Action::Undo)).unwrap();
+    assert_eq!(undo.history_state, opened.history_state);
+    assert!(undo.can_redo);
+    assert_eq!(save(&host, &undo).unwrap(), before);
+    let original = &undo.history_selection.as_ref().unwrap().geometry;
+    assert!(original.whole.is_empty());
+    assert_eq!(original.parts.len(), 1);
+    assert_eq!(original.parts[&id(&opened)], [formo_api::Element {
+        kind: formo_api::ElementKind::Face, index: 0,
+    }]);
+
+    pick.base = undo.revision.clone();
+    let bound = bind_member_component(&host, &undo, pick.clone());
+    assert!(scoped(&undo, bound.clone()).is_err());
+    let [Step::ComponentElements { selections, .. }] = pick.steps.as_mut_slice() else {
+        panic!("unexpected editor payload")
+    };
+    let [Step::ComponentMembers { selections: issued, .. }] = bound.steps.as_slice() else {
+        unreachable!()
+    };
+    selections[0].expected = issued[0].expected.clone();
+    assert!(scoped(&undo, pick).is_err());
+    assert!(host.run(Job::ConfirmedArray {
+        session: undo.session.clone(),
+        path: undo.edit_ids.clone(),
+        first: made.revision.clone().unwrap(),
+        count: 1,
+        request: bound,
+    }).is_err());
+    let fresh = host.run(Job::Refresh(undo.session.clone())).unwrap();
+    assert_eq!(fresh.edit_ids, opened.edit_ids);
+    assert_eq!(fresh.revision, undo.revision);
+    assert_eq!(fresh.history_state, undo.history_state);
+    assert!(fresh.can_undo && fresh.can_redo);
+    assert_eq!(save(&host, &fresh).unwrap(), before);
+
+    // Refresh does not own the user's pick. Resolve the live Undo event
+    // again and check the original face rows against the same open parent.
+    {
+        let mut lock = host.lock().unwrap();
+        let doc = &mut lock.get_mut(&undo.session).unwrap().document;
+        let mut query = Request::new(Action::Query);
+        query.steps.push(Step::ChangesSince {
+            since: made.revision.clone().unwrap(), filter: None, limit: 2,
+        });
+        let reply = doc.execute(Access::READ, query);
+        let [formo_api::Outcome::Changes { items, more: false, .. }] = reply.results.as_slice() else {
+            panic!("missing undo journal")
+        };
+        let [event] = items.as_slice() else { panic!("expected only one undo") };
+        assert_eq!(event.action, Action::Undo);
+        let (current, ..) = doc.regroup_rows_with_annotations(event, &fresh.edit_ids).unwrap();
+        assert_eq!(current.parts, original.parts);
+        assert_eq!(current.whole, original.whole);
+    }
+    let redo = scoped(&fresh, Request::new(Action::Redo)).unwrap();
+    assert_eq!(redo.history_state, made.history_state);
+    assert_eq!(redo.history_selection.as_ref().unwrap().geometry.whole, made.selection);
+    assert_eq!(save(&host, &redo).unwrap(), after);
+}
+
+fn member_unique_pair(host: &Projects) -> (Snapshot, Request) {
+    use serde_json::json;
+    let blank = host.run(Job::New).unwrap();
+    let panel = ui_command(host, &blank, json!({
+        "op":"rectangle", "start":[0,0,0], "end":[2,1,0], "normal":[0,0,1]
+    })).unwrap();
+    let owner = id(&panel);
+    let component = ui_command(host, &panel, json!({
+        "op":"component_make", "ids":[owner], "name":"Panel"
+    })).unwrap();
+    let pair = ui_command(host, &component, json!({
+        "op":"move", "ids":[owner], "copy":true, "delta":[3,0,0]
+    })).unwrap();
+    let peer = &pair.selection[0];
+    let group = ui_command(host, &pair, json!({
+        "op":"make_group", "ids":[owner,peer], "name":"Wall"
+    })).unwrap();
+    let opened = host.run(Job::ChangeScope {
+        session: group.session.clone(),
+        base: group.revision.clone().unwrap(),
+        from: vec![],
+        to: vec![id(&group)],
+    }).unwrap();
+    assert_eq!(id(&opened), owner);
+    let mut pick = command(&json!({
+        "op":"component_unique", "ids":[peer]
+    }), opened.objects.as_deref().unwrap()).unwrap();
+    pick.base = opened.revision.clone();
+    (opened, pick)
+}
+
+#[test]
+fn member_unique_entry_only_scope_can_issue_the_bound_step() {
+    let host = Projects::default();
+    let (opened, pick) = member_unique_pair(&host);
+    let mut bound = pick.clone();
+    let before = save(&host, &opened).unwrap();
+    {
+        let mut lock = host.lock().unwrap();
+        let project = lock.get_mut(&opened.session).unwrap();
+        assert!(project.bind_scoped(&mut bound, false).unwrap());
+    }
+    let [Step::MakeUniqueMember { path, id, expected, name: None }] = bound.steps.as_slice() else {
+        panic!("expected one bound detach without a rename")
+    };
+    assert_eq!(path, &opened.edit_ids);
+    assert_eq!(id, &opened.objects.as_ref().unwrap()[1].id);
+    assert_eq!(expected.path, [path[0].clone(), id.clone()]);
+    assert!(host.run(Job::ScopedCommand {
+        session: opened.session.clone(),
+        path: path.clone(),
+        request: bound.clone(),
+    }).is_err());
+    assert_eq!(save(&host, &opened).unwrap(), before);
+    assert_bound_member_rejected_at_root(&host, &opened, bound);
+    // The helper returned to the root without advancing the revision.
+    // The old ordinary menu request no longer has the right parent.
+    assert!(host.run(Job::ScopedCommand {
+        session: opened.session.clone(),
+        path: opened.edit_ids.clone(),
+        request: pick,
+    }).is_err());
+    assert_eq!(save(&host, &opened).unwrap(), before);
+}
+
+#[test]
+fn member_unique_entry_rejects_other_targets_and_stale_menu_without_losing_redo() {
+    use formo_api::{EditTargets, ObjectEdit};
+    let host = Projects::default();
+    let (opened, pick) = member_unique_pair(&host);
+    let before = save(&host, &opened).unwrap();
+    let scoped = |request| host.run(Job::ScopedCommand {
+        session: opened.session.clone(),
+        path: opened.edit_ids.clone(),
+        request,
+    });
+    let owner = Target::Id { id: id(&opened) };
+    let peer = &opened.objects.as_ref().unwrap()[1].id;
+    let target = Target::Id { id: peer.clone() };
+    let rename = |targets, names| Step::EditObjects {
+        targets: EditTargets::Items(targets),
+        edit: ObjectEdit::Rename { names },
+    };
+    let names = vec!["Panel #2".to_owned()];
+    for extra in [
+        Step::MakeUnique { target: owner.clone() },
+        Step::Rename { target: owner.clone(), name: "Wrong row".into() },
+        rename(vec![owner.clone()], names.clone()),
+        rename(vec![target.clone(), owner], vec!["Panel #2".into(), "Wrong row".into()]),
+        rename(vec![target.clone()], vec!["Panel #2".into(), "Extra".into()]),
+    ] {
+        let mut mixed = pick.clone();
+        mixed.steps.push(extra);
+        assert!(scoped(mixed).is_err());
+    }
+    let unchanged = host.run(Job::Refresh(opened.session.clone())).unwrap();
+    assert_eq!(unchanged.revision, opened.revision);
+    assert_eq!(unchanged.history_state, opened.history_state);
+    assert_eq!(save(&host, &unchanged).unwrap(), before);
+    let mut menu = pick;
+    menu.steps.push(rename(vec![target], names));
+    let detached = scoped(menu.clone()).unwrap();
+    assert_eq!(detached.selection, [peer.clone()]);
+    assert_eq!(detached.objects.as_ref().unwrap()[1].name, "Panel #2");
+    let after = save(&host, &detached).unwrap();
+    let mut undo = Request::new(Action::Undo);
+    undo.base = detached.revision.clone();
+    let restored = scoped(undo).unwrap();
+    assert_eq!(restored.history_state, opened.history_state);
+    assert_eq!(restored.history_selection.as_ref().unwrap().geometry.whole, [peer.clone()]);
+    assert_eq!(save(&host, &restored).unwrap(), before);
+    // Same pair, parent and names, but a menu opened before Undo is stale.
+    assert_ne!(restored.revision, menu.base);
+    assert!(scoped(menu).is_err());
+    let fresh = host.run(Job::Refresh(opened.session.clone())).unwrap();
+    assert_eq!(fresh.edit_ids, opened.edit_ids);
+    assert_eq!(fresh.revision, restored.revision);
+    assert_eq!(fresh.history_state, restored.history_state);
+    assert!(fresh.can_redo);
+    let mut redo = Request::new(Action::Redo);
+    redo.base = fresh.revision;
+    let repeated = scoped(redo).unwrap();
+    assert_eq!(repeated.history_state, detached.history_state);
+    assert_eq!(repeated.history_selection.as_ref().unwrap().geometry.whole, [peer.clone()]);
+    assert_eq!(save(&host, &repeated).unwrap(), after);
+}
+
+#[test]
+fn member_unique_mixed_job_cannot_switch_scope_reuse_a_bound_step_or_consume_redo() {
+    let host = Projects::default();
+    let (opened, pick) = member_unique_pair(&host);
+    let peer = opened.objects.as_ref().unwrap()[1].id.clone();
+    let before = save(&host, &opened).unwrap();
+    let mut bound = pick.clone();
+    {
+        let mut lock = host.lock().unwrap();
+        let project = lock.get_mut(&opened.session).unwrap();
+        assert!(project.bind_scoped(&mut bound, false).unwrap());
+    }
+    let scoped = |request| host.run(Job::ScopedCommand {
+        session: opened.session.clone(),
+        path: opened.edit_ids.clone(),
+        request,
+    });
+    let mixed = |path, request| host.run(Job::EditWithRetainedRows {
+        session: opened.session.clone(),
+        request,
+        rows: RetainedRows::UniqueMember {
+            path,
+            geometry: formo_core::model::CopiedSelection {
+                whole: vec![peer.clone(), id(&opened)],
+                ..Default::default()
+            },
+        },
+    });
+    // All selected components must be named targets. A partial request or
+    // a pre-bound step cannot enter the selection-aware route.
+    assert!(mixed(opened.edit_ids.clone(), pick.clone()).is_err());
+    assert!(mixed(opened.edit_ids.clone(), bound).is_err());
+    assert!(mixed(vec![], pick.clone()).is_err());
+    assert!(mixed(vec![peer.clone()], pick.clone()).is_err());
+    assert_eq!(save(&host, &opened).unwrap(), before);
+    let detached = scoped(pick.clone()).unwrap();
+    let after = save(&host, &detached).unwrap();
+    let mut undo = Request::new(Action::Undo);
+    undo.base = detached.revision;
+    let restored = scoped(undo).unwrap();
+    assert_ne!(restored.revision, pick.base);
+    assert!(mixed(opened.edit_ids.clone(), pick).is_err());
+    // A history request must not slip through the retained rows route.
+    let mut redo = Request::new(Action::Redo);
+    redo.base = restored.revision.clone();
+    assert!(mixed(opened.edit_ids.clone(), redo.clone()).is_err());
+    let fresh = host.run(Job::Refresh(opened.session.clone())).unwrap();
+    assert!(fresh.can_redo);
+    assert_eq!(fresh.revision, restored.revision);
+    assert_eq!(fresh.history_state, opened.history_state);
+    assert_eq!(fresh.edit_ids, opened.edit_ids);
+    assert_eq!(save(&host, &fresh).unwrap(), before);
+    let repeated = scoped(redo).unwrap();
+    assert_eq!(save(&host, &repeated).unwrap(), after);
+}
+
+#[test]
+fn member_unique_many_worker_preserves_pick_order_but_binds_only_model_order() {
+    use formo_api::{EditTargets, ObjectEdit};
+    let host = Projects::default();
+    let (opened, mut batch) = member_unique_pair(&host);
+    let original = id(&opened);
+    let peer = opened.objects.as_ref().unwrap()[1].id.clone();
+    let in_model_order = vec![original.clone(), peer.clone()];
+    let reversed = vec![peer.clone(), original.clone()];
+    let before = save(&host, &opened).unwrap();
+    let target = |id: &String| Target::Id { id: id.clone() };
+    batch.steps.insert(0, Step::MakeUnique { target: target(&original) });
+    let retained = |request, whole| host.run(Job::EditWithRetainedRows {
+        session: opened.session.clone(),
+        request,
+        rows: RetainedRows::UniqueMember {
+            path: opened.edit_ids.clone(),
+            geometry: formo_core::model::CopiedSelection { whole, ..Default::default() },
+        },
+    });
+    let scoped = |request| host.run(Job::ScopedCommand {
+        session: opened.session.clone(),
+        path: opened.edit_ids.clone(),
+        request,
+    });
+    let rename = |ids: &[String]| Step::EditObjects {
+        targets: EditTargets::Items(ids.iter().map(target).collect()),
+        edit: ObjectEdit::Rename {
+            names: (2..).zip(ids).map(|(n, _)| format!("Panel #{n}")).collect(),
+        },
+    };
+    assert!(scoped(batch.clone()).is_err());
+    let mut wrong_order = batch.clone();
+    wrong_order.steps.reverse();
+    assert!(retained(wrong_order, reversed.clone()).is_err());
+    assert!(retained(batch.clone(), vec![original.clone()]).is_err());
+    for invalid in [&reversed[..], &[peer.clone(), peer.clone()], &opened.edit_ids[..]] {
+        let mut wrong = batch.clone();
+        wrong.steps.push(rename(invalid));
+        assert!(retained(wrong, reversed.clone()).is_err());
+    }
+    let unchanged = host.run(Job::Refresh(opened.session.clone())).unwrap();
+    assert_eq!(unchanged.revision, opened.revision);
+    assert_eq!(save(&host, &unchanged).unwrap(), before);
+    batch.steps.push(rename(&in_model_order[..1]));
+    let detached = retained(batch.clone(), reversed.clone()).unwrap();
+    assert_eq!(detached.selection, in_model_order);
+    assert_eq!(detached.history_selection.as_ref().unwrap().geometry.whole, reversed);
+    assert_eq!(detached.objects.as_ref().unwrap()[0].name, "Panel #2");
+    let after = save(&host, &detached).unwrap();
+    assert_ne!(before, after);
+    let mut undo = Request::new(Action::Undo);
+    undo.base = detached.revision;
+    let restored = scoped(undo).unwrap();
+    assert_eq!(restored.history_selection.as_ref().unwrap().geometry.whole, reversed);
+    assert_eq!(save(&host, &restored).unwrap(), before);
+    assert!(retained(batch, reversed.clone()).is_err());
+    let mut redo = Request::new(Action::Redo);
+    redo.base = restored.revision;
+    let again = scoped(redo).unwrap();
+    assert_eq!(again.history_selection.as_ref().unwrap().geometry.whole, reversed);
+    assert_eq!(save(&host, &again).unwrap(), after);
 }
 
 #[test]

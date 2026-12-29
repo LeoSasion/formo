@@ -4,8 +4,7 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Align2, Color32, Context, FontId, Key, Layout, Rect, RichText, TextureHandle, Ui,
-    Vec2,
+    self, Align, Align2, Color32, Context, Key, Layout, Rect, RichText, TextureHandle, Ui, Vec2,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,7 +12,7 @@ use serde_json::{Value, json};
 use super::Workbench;
 use crate::{
     api::{self, Material, Request},
-    chrome::{self, INK, LINE, MUTED},
+    chrome,
     viewport::decode_surface_png,
 };
 
@@ -65,16 +64,23 @@ impl From<&Material> for MaterialFields {
 use formo_core::model::textures::Tile;
 
 #[cfg(not(target_arch = "wasm32"))]
-const MAX_TILE_BYTES: u32 = 16 * 1024 * 1024;
+pub(super) const MAX_TILE_BYTES: u32 = 16 * 1024 * 1024;
 
 #[cfg(not(target_arch = "wasm32"))]
-fn load_tile(bytes: &[u8]) -> Result<std::sync::Arc<Tile>, String> {
+pub(super) fn load_tile(bytes: &[u8]) -> Result<std::sync::Arc<Tile>, String> {
+    load_image_tile(bytes, false)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn load_image_tile(bytes: &[u8], face_me: bool) -> Result<std::sync::Arc<Tile>, String> {
     if bytes.len() > MAX_TILE_BYTES as usize {
-        return Err("Use a PNG or JPEG up to 16 MiB.".into());
+        return Err("Choose an image up to 16 MiB.".into());
     }
     let format = image::guess_format(bytes).map_err(|e| e.to_string())?;
-    if !matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg) {
-        return Err("Choose PNG or JPEG.".into());
+    if !matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg)
+        && !(face_me && format == image::ImageFormat::WebP)
+    {
+        return Err(if face_me { "Choose PNG, JPEG or WebP." } else { "Choose PNG or JPEG." }.into());
     }
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
     let mut limits = image::Limits::default();
@@ -104,6 +110,7 @@ struct MaterialDialog {
     query: String,
     choice: Option<MaterialChoice>,
     fields: Option<MaterialFields>,
+    focus_name: bool,
     uploading: bool,
     error: Option<String>,
 }
@@ -496,8 +503,8 @@ impl Workbench {
         });
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(super) fn test_material_image(&mut self, ctx: &Context, name: &str, metres: [f64; 2]) {
+    #[cfg(all(any(test, feature = "qa-benchmark"), not(target_arch = "wasm32")))]
+    pub(super) fn test_stripe_png() -> Vec<u8> {
         let mut bytes = Vec::new();
         let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
         encoder.set_color(png::ColorType::Rgba);
@@ -507,6 +514,12 @@ impl Workbench {
             .unwrap()
             .write_image_data(&[255, 0, 0, 255, 0, 0, 255, 255])
             .unwrap();
+        bytes
+    }
+
+    #[cfg(all(any(test, feature = "qa-benchmark"), not(target_arch = "wasm32")))]
+    pub(super) fn test_material_image(&mut self, ctx: &Context, name: &str, metres: [f64; 2]) {
+        let bytes = Self::test_stripe_png();
         self.open_materials(ctx);
         let d = self.material_library.dialog.as_mut().unwrap();
         d.new_solid();
@@ -586,58 +599,59 @@ impl Workbench {
         let mut close = false;
         let mut apply = false;
         let shown = chrome::modal(ctx, "material-library", |ui| {
-            let width = chrome::dialog_width(ctx, 868.0);
-            ui.set_width(width);
+            ui.set_width(chrome::dialog_width(ctx, 712.0));
+            // Let stacked fields and texture controls use the available height on
+            // the first frame, independent of the area size of the previous draft.
+            ui.set_max_height(ctx.content_rect().height());
             ui.horizontal(|ui| {
-                ui.heading(self.t("Material Library", "材质库"));
+                chrome::dialog_title(ui, self.t("Material Library", "材质库"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     close |= self
                         .icon_button(ui, "window_close", self.t("Close", "关闭"), true)
                         .clicked();
                 });
             });
-            ui.add_space(10.0);
-            ui.separator();
-            let stacked = width < 690.0;
+            ui.add_space(14.0);
+            let error_space = if dialog.error.is_some() {
+                64.0 + ui.spacing().item_spacing.y
+            } else {
+                0.0
+            };
             egui::ScrollArea::vertical()
-                .max_height((ctx.content_rect().height() - 167.0).max(125.0))
+                .max_height((chrome::dialog_body_height(ctx) - error_space).max(80.0))
+                .min_scrolled_height(80.0)
+                .animated(false)
                 .show(ui, |ui| {
-                    if stacked {
-                        ui.horizontal(|ui| self.material_tabs(ui, &mut dialog, true));
-                        self.material_grid(ui, &mut dialog, width - 16.0, 207.0);
-                        ui.separator();
-                        self.material_details(ui, &mut dialog);
+                    ui.spacing_mut().item_spacing.y = 16.0;
+                    if ui.available_width() < 640.0 {
+                        self.material_grid(ui, &mut dialog, 160.0);
+                        ui.add_space(14.0);
+                        ui.vertical(|ui| self.material_details(ui, &mut dialog));
                     } else {
                         ui.horizontal_top(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(111.0, 340.0),
-                                Layout::top_down(Align::Min),
-                                |ui| {
-                                    self.material_tabs(ui, &mut dialog, false);
-                                },
-                            );
-                            material_divider(ui, 340.0);
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(width - 400.0, 340.0),
-                                Layout::top_down(Align::Min),
-                                |ui| {
-                                    self.material_grid(ui, &mut dialog, width - 400.0, 287.0);
-                                },
-                            );
-                            material_divider(ui, 340.0);
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(245.0, 340.0),
-                                Layout::top_down(Align::Min),
-                                |ui| {
-                                    self.material_details(ui, &mut dialog);
-                                },
-                            );
+                            let gap = 40.0;
+                            let width = ui.available_width() - gap;
+                            let details = (width * 0.49).max(304.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(width - details);
+                                self.material_grid(ui, &mut dialog, 264.0);
+                            });
+                            ui.add_space(gap - ui.spacing().item_spacing.x);
+                            ui.vertical(|ui| {
+                                ui.set_width(details);
+                                self.material_details(ui, &mut dialog);
+                            });
                         });
                     }
                 });
             if let Some(error) = &dialog.error {
-                ui.label(RichText::new(error).color(chrome::MARKER));
+                egui::ScrollArea::vertical()
+                    .id_salt("material-error")
+                    .max_height(64.0)
+                    .min_scrolled_height(0.0)
+                    .show(ui, |ui| {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    });
             }
             let changed = dialog
                 .choice
@@ -817,26 +831,31 @@ impl Workbench {
         self.submit_material(ctx, dialog);
     }
 
-    fn material_tabs(&self, ui: &mut Ui, dialog: &mut MaterialDialog, inline: bool) {
-        ui.spacing_mut().item_spacing.y = 3.0;
-        ui.add_space(8.0);
+    fn material_tabs(&self, ui: &mut Ui, dialog: &mut MaterialDialog) {
+        if self.is_native() {
+            ui.label(RichText::new(self.t("In Model", "本文件")).font(chrome::medium(19.0)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let new =
+                    egui::Button::new(self.t("New Color", "新建纯色")).frame_when_inactive(false);
+                if ui.add_enabled(!dialog.uploading, new).clicked() {
+                    dialog.new_solid();
+                    dialog.focus_name = true;
+                }
+            });
+            return;
+        }
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let width = (ui.available_width() * 0.5).min(114.0);
         for (library, label) in [
             (false, self.t("In Model", "本文件")),
             (true, self.t("Library", "材质库")),
         ] {
-            if self.is_native() && library {
-                if ui.add_enabled(!dialog.uploading, egui::Button::new(self.t("New Color", "新建纯色"))).clicked() {
-                    dialog.new_solid();
-                }
-                break;
-            }
             let selected = dialog.library == library;
             let response = ui.add_enabled(
                 !dialog.uploading,
-                egui::Button::new("").frame(false).min_size(Vec2::new(
-                    if inline { 114.0 } else { ui.available_width() },
-                    40.0,
-                )),
+                egui::Button::new("")
+                    .frame(false)
+                    .min_size(Vec2::new(width, 36.0)),
             );
             response.widget_info(|| {
                 egui::WidgetInfo::selected(
@@ -846,21 +865,17 @@ impl Workbench {
                     label,
                 )
             });
-            if inline {
-                ui.painter().add(chrome::horizontal_control_background(
-                    &response,
-                    response.rect,
-                    selected,
-                ));
-            } else {
-                chrome::paint_control(ui, &response, response.rect, selected);
-            }
+            ui.painter().add(chrome::horizontal_control_background(
+                &response,
+                response.rect,
+                selected,
+            ));
             ui.painter().text(
-                response.rect.left_center() + Vec2::new(13.0, 0.0),
-                Align2::LEFT_CENTER,
+                response.rect.center(),
+                Align2::CENTER_CENTER,
                 label,
-                FontId::proportional(17.0),
-                INK,
+                chrome::medium(16.0),
+                chrome::colors(ui).ink,
             );
             if response.clicked() && !selected {
                 dialog.library = library;
@@ -870,14 +885,17 @@ impl Workbench {
         }
     }
 
-    fn material_grid(&mut self, ui: &mut Ui, dialog: &mut MaterialDialog, width: f32, height: f32) {
-        ui.add_space(8.0);
-        ui.add(
-            egui::TextEdit::singleline(&mut dialog.query)
-                .hint_text(self.t("Search materials…", "搜索材质…"))
-                .desired_width(width - 4.0),
+    fn material_grid(&mut self, ui: &mut Ui, dialog: &mut MaterialDialog, height: f32) {
+        let width = ui.available_width();
+        ui.horizontal(|ui| self.material_tabs(ui, dialog));
+        let empty_model = !dialog.library && self.materials.is_empty();
+        ui.add_enabled(
+            !empty_model,
+            chrome::dialog_input(
+                egui::TextEdit::singleline(&mut dialog.query)
+                    .hint_text(self.t("Search materials…", "搜索材质…")),
+            ),
         );
-        ui.add_space(9.0);
         let query = dialog.query.trim().to_lowercase();
         let choices = if dialog.library {
             match &self.material_library.catalog {
@@ -898,7 +916,7 @@ impl Workbench {
                     return;
                 }
                 Err(error) => {
-                    ui.label(error);
+                    ui.colored_label(ui.visuals().error_fg_color, error);
                     return;
                 }
             }
@@ -912,32 +930,46 @@ impl Workbench {
                 })
                 .collect()
         };
+        let gap = ui.spacing().item_spacing.x;
+        let columns = ((width + gap) / 102.0).floor().clamp(1.0, 6.0) as usize;
+        let cell = ((width - 16.0 + gap) / columns as f32 - gap).clamp(1.0, 102.0);
+        let row_height = cell + 25.0;
+        let reserve = if !dialog.library && self.materials.len() <= columns {
+            row_height
+        } else {
+            height
+        };
         if choices.is_empty() {
-            ui.label(
-                RichText::new(self.t("No matching materials.", "没有匹配的材质。")).color(MUTED),
+            let hint = if empty_model {
+                self.t("No materials in this model.", "本文件暂无材质。")
+            } else {
+                self.t("No matching materials.", "没有匹配的材质。")
+            };
+            ui.allocate_ui_with_layout(
+                Vec2::new(width, reserve),
+                Layout::centered_and_justified(egui::Direction::TopDown),
+                |ui| ui.colored_label(chrome::colors(ui).muted, hint),
             );
             return;
         }
-        let columns = ((width + 10.0) / 103.0).floor().clamp(2.0, 6.0) as usize;
-        let cell = ((width - 16.0) / columns as f32 - 8.0).clamp(65.0, 102.0);
         egui::ScrollArea::vertical()
             .id_salt(("material-grid", dialog.library))
-            .max_height(height)
+            .max_height(reserve)
+            .auto_shrink([false, false])
             .show_rows(
                 ui,
-                cell + 29.0,
+                row_height,
                 choices.len().div_ceil(columns),
                 |ui, rows| {
                     for row in rows {
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
                             for choice in choices.iter().skip(row * columns).take(columns) {
                                 let active = dialog.choice.as_ref().is_some_and(|picked| {
                                     picked.library == choice.library
                                         && picked.base.name == choice.base.name
                                 });
                                 let (rect, response) = ui.allocate_exact_size(
-                                    Vec2::new(cell, cell + 25.0),
+                                    Vec2::new(cell, row_height),
                                     egui::Sense::click(),
                                 );
                                 response.widget_info(|| {
@@ -956,24 +988,23 @@ impl Workbench {
                                 let swatch = Rect::from_min_size(rect.min, Vec2::splat(cell));
                                 draw_texture_swatch(ui, swatch, choice.base.color, image.as_ref());
                                 let band = rect.with_min_y(swatch.bottom() + 1.0);
-                                let caption = ui.painter().layout_no_wrap(
-                                    choice.base.name.clone(),
-                                    FontId::proportional(15.0),
-                                    INK,
-                                );
-                                let label = Rect::from_center_size(
-                                    band.center(),
-                                    Vec2::new(
-                                        (caption.size().x + 14.0).min(band.width()),
-                                        band.height(),
-                                    ),
+                                let caption = egui::WidgetText::from(
+                                    RichText::new(&choice.base.name).size(15.0),
+                                )
+                                .into_galley(
+                                    ui,
+                                    Some(egui::TextWrapMode::Truncate),
+                                    band.width() - 6.0,
+                                    egui::TextStyle::Body,
                                 );
                                 ui.painter().add(chrome::horizontal_control_background(
-                                    &response, label, active,
+                                    &response, band, active,
                                 ));
-                                ui.painter()
-                                    .with_clip_rect(label.shrink2(Vec2::new(3.0, 0.0)))
-                                    .galley(label.center() - caption.size() * 0.5, caption, INK);
+                                ui.painter().galley(
+                                    band.center() - caption.size() * 0.5,
+                                    caption,
+                                    chrome::colors(ui).ink,
+                                );
                                 if response.on_hover_text(&choice.base.name).clicked()
                                     && !dialog.uploading
                                 {
@@ -987,142 +1018,160 @@ impl Workbench {
     }
 
     fn material_details(&mut self, ui: &mut Ui, dialog: &mut MaterialDialog) {
+        // Reserve the shared-material notice and texture controls when switching
+        // to a new draft, so the dialog stays put under the pointer.
+        ui.set_min_height(if self.materials.iter().any(|m| m.texture.is_some()) {
+            416.0
+        } else {
+            272.0
+        });
         let Some(fields) = &mut dialog.fields else {
             ui.add_space(10.0);
             ui.label(
                 RichText::new(self.t("Select a material to edit.", "选择要编辑的材质。"))
-                    .color(MUTED),
+                    .color(chrome::colors(ui).muted),
             );
             return;
         };
-        ui.add_space(8.0);
+        let title = if dialog.choice.is_none() {
+            self.t("New material", "新建材质")
+        } else {
+            self.t("Properties", "属性")
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).font(chrome::medium(19.0)));
+        });
         let label = if fields.name.is_empty() {
             self.t("Material", "材质").to_owned()
         } else {
             fields.name.clone()
         };
-        ui.add(egui::Label::new(RichText::new(&label).size(20.0).strong()).truncate());
-        ui.add_space(13.0);
         let mut replace = false;
-        egui::Grid::new("material-details")
-            .min_col_width(78.0)
-            .spacing([10.0, 12.0])
-            .show(ui, |ui| {
-                ui.label(self.t("Name", "名称"));
-                ui.add(
-                    chrome::dialog_input(egui::TextEdit::singleline(&mut fields.name))
-                    .desired_width(140.0),
-                );
-                ui.end_row();
-                ui.label(self.t("Color", "颜色"));
-                let title = if self.chinese {
-                    format!("{label}的颜色")
-                } else {
-                    format!("{label} colour")
-                };
-                chrome::color_edit(
-                    ui,
-                    &mut fields.color,
-                    (!self.is_native()).then_some(&mut fields.opacity),
-                    &title,
-                    self.chinese,
-                );
-                ui.end_row();
-                if !self.is_native(){
-                ui.label(self.t("Opacity", "不透明度"));
+        material_field(ui, self.t("Name", "名称"), |ui| {
+            let name = ui.add(chrome::dialog_input(
+                egui::TextEdit::singleline(&mut fields.name)
+                    .hint_text(self.t("Material name", "输入材质名称")),
+            ));
+            if std::mem::take(&mut dialog.focus_name) {
+                name.request_focus();
+                if !ui.clip_rect().contains_rect(name.rect) {
+                    name.scroll_to_me(Some(Align::Min));
+                }
+            }
+            name.on_hover_text(&label);
+        });
+        material_field(ui, self.t("Color", "颜色"), |ui| {
+            let title = if self.chinese {
+                format!("{label}的颜色")
+            } else {
+                format!("{label} colour")
+            };
+            chrome::color_edit(
+                ui,
+                &mut fields.color,
+                (!self.is_native()).then_some(&mut fields.opacity),
+                &title,
+                self.chinese,
+            );
+        });
+        if !self.is_native() {
+            material_field(ui, self.t("Opacity", "不透明度"), |ui| {
                 ui.add(
                     egui::DragValue::new(&mut fields.opacity)
                         .range(0..=100)
                         .suffix("%"),
                 );
-                ui.end_row();
-                }
-                ui.label(self.t("Texture", "贴图"));
-                ui.horizontal(|ui| {
-                    if let Some(texture) = &fields.texture {
-                        let image = dialog
-                            .preview
-                            .clone()
-                            .or_else(|| self.material_image(ui.ctx(), texture));
-                        #[cfg(not(target_arch = "wasm32"))]
-                        if self.is_native()
-                            && dialog.tile.is_none()
-                            && let (Some(projects), Some(session)) = (&self.native, &self.session)
-                            && let Some(tile) = projects.material_image(session, texture)
-                        {
-                            dialog.metres = tile.metres;
-                            dialog.tile = Some(tile);
-                        }
-                        let (rect, _) =
-                            ui.allocate_exact_size(Vec2::splat(47.0), egui::Sense::hover());
-                        let [r, g, b] = fields.color;
-                        let alpha = ((u16::from(fields.opacity) * 255 + 50) / 100) as u8;
-                        draw_texture_swatch(ui, rect, [r, g, b, alpha], image.as_ref());
-                    }
-                    replace = ui
-                        .add_enabled(
-                            !dialog.uploading,
-                            egui::Button::new(self.t("Choose…", "更换…")),
-                        )
-                        .clicked();
-                });
-                ui.end_row();
-                if fields.texture.is_some() {
-                    if self.is_native() {
-                        for (i, label) in [
-                            self.t("Tile width", "铺贴宽度"),
-                            self.t("Tile height", "铺贴高度"),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            ui.label(label);
-                            ui.add(
-                                egui::DragValue::new(&mut dialog.metres[i])
-                                    .range(0.0001..=1e5)
-                                    .speed(0.01)
-                                    .suffix(" m"),
-                            );
-                            ui.end_row();
-                        }
-                    }
-                    ui.label("");
-                    if ui
-                        .add_enabled(
-                            !dialog.uploading,
-                            egui::Button::new(self.t("Remove Texture", "移除贴图")).frame(false),
-                        )
-                        .clicked()
+            });
+        }
+        material_field(ui, self.t("Texture", "贴图"), |ui| {
+            ui.horizontal(|ui| {
+                if let Some(texture) = &fields.texture {
+                    let image = dialog
+                        .preview
+                        .clone()
+                        .or_else(|| self.material_image(ui.ctx(), texture));
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.is_native()
+                        && dialog.tile.is_none()
+                        && let (Some(projects), Some(session)) = (&self.native, &self.session)
+                        && let Some(tile) = projects.material_image(session, texture)
                     {
-                        if self.is_native()
-                            && dialog.choice.as_ref().is_some_and(|c| {
-                                c.base.texture.is_some() && c.base.texture == fields.texture
-                            })
+                        dialog.metres = tile.metres;
+                        dialog.tile = Some(tile);
+                    }
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(47.0), egui::Sense::hover());
+                    let [r, g, b] = fields.color;
+                    let alpha = ((u16::from(fields.opacity) * 255 + 50) / 100) as u8;
+                    draw_texture_swatch(ui, rect, [r, g, b, alpha], image.as_ref());
+                }
+                let action = if fields.texture.is_some() {
+                    self.t("Replace…", "更换…")
+                } else {
+                    self.t("Choose…", "选择…")
+                };
+                replace = ui
+                    .add_enabled(
+                        !dialog.uploading,
+                        egui::Button::new(action).min_size(Vec2::new(ui.available_width(), 36.0)),
+                    )
+                    .clicked();
+            });
+        });
+        if fields.texture.is_some() {
+            if self.is_native() {
+                for (i, label) in [
+                    self.t("Tile width", "铺贴宽度"),
+                    self.t("Tile height", "铺贴高度"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    material_field(ui, label, |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut dialog.metres[i])
+                                .range(0.0001..=1e5)
+                                .speed(0.01)
+                                .suffix(" m"),
+                        );
+                    });
+                }
+            }
+            material_field(ui, "", |ui| {
+                if ui
+                    .add_enabled(
+                        !dialog.uploading,
+                        egui::Button::new(self.t("Remove Texture", "移除贴图")).frame(false),
+                    )
+                    .clicked()
+                {
+                    if self.is_native()
+                        && dialog.choice.as_ref().is_some_and(|c| {
+                            c.base.texture.is_some() && c.base.texture == fields.texture
+                        })
+                    {
+                        dialog.confirm_remove = true;
+                    } else {
+                        fields.texture = dialog
+                            .choice
+                            .as_ref()
+                            .filter(|_| self.is_native())
+                            .and_then(|c| c.base.texture.clone());
+                        dialog.preview = None;
+                        #[cfg(not(target_arch = "wasm32"))]
                         {
-                            dialog.confirm_remove = true;
-                        } else {
-                            fields.texture = dialog
-                                .choice
-                                .as_ref()
-                                .filter(|_| self.is_native())
-                                .and_then(|c| c.base.texture.clone());
-                            dialog.preview = None;
-                            #[cfg(not(target_arch = "wasm32"))]
-                            {
-                                dialog.tile = None;
-                            }
+                            dialog.tile = None;
                         }
                     }
-                    ui.end_row();
                 }
             });
+        }
         if self.is_native() && dialog.choice.is_some() {
             ui.label(
                 RichText::new(self.t(
                     "Changes update all uses of this material.",
                     "修改会更新整个工程中使用此材质的对象。",
                 ))
-                .color(MUTED),
+                .color(chrome::colors(ui).muted),
             );
         }
         if replace {
@@ -1159,7 +1208,7 @@ pub(super) fn paint_side(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn tile_handle(ctx: &Context, tile: &Tile) -> TextureHandle {
+pub(super) fn tile_handle(ctx: &Context, tile: &Tile) -> TextureHandle {
     ctx.load_texture(
         format!("material-{}", tile.id),
         egui::ColorImage::from_rgba_unmultiplied(tile.pixels.map(|v| v as usize), &tile.rgba),
@@ -1167,9 +1216,25 @@ fn tile_handle(ctx: &Context, tile: &Tile) -> TextureHandle {
     )
 }
 
-fn material_divider(ui: &mut Ui, height: f32) {
-    let (_, rect) = ui.allocate_space(Vec2::new(1.0, height));
-    ui.painter().rect_filled(rect, 0, LINE);
+fn material_field(ui: &mut Ui, label: &str, edit: impl FnOnce(&mut Ui)) {
+    if ui.available_width() < 272.0 {
+        if !label.is_empty() {
+            ui.label(label);
+        }
+        ui.vertical_centered_justified(edit);
+        return;
+    }
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(
+            Vec2::new(92.0, 36.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.set_min_width(92.0);
+                ui.label(label);
+            },
+        );
+        ui.vertical_centered_justified(edit);
+    });
 }
 
 pub(super) fn draw_texture_swatch(
@@ -1180,7 +1245,7 @@ pub(super) fn draw_texture_swatch(
 ) {
     let painter = ui.painter();
     let [r, g, b, a] = rgba;
-    let border = egui::Stroke::new(1.0_f32, LINE);
+    let border = egui::Stroke::new(1.0_f32, chrome::colors(ui).line);
     if a < 255 || image.is_some() {
         let cell = (rect.width().min(rect.height()) / 7.0).max(4.0);
         let cols = (rect.width() / cell).ceil() as i32;
@@ -1264,6 +1329,148 @@ mod tests {
         dialog
     }
 
+    fn visible_material_label(frame: &egui::FullOutput, bounds: Rect, label: &str) -> Rect {
+        frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    let rect = Rect::from_min_size(text.pos, text.galley.size());
+                    let visible = s.clip_rect.intersect(bounds).expand(1.0);
+                    assert!(
+                        visible.contains_rect(rect),
+                        "{label} {rect:?} outside {visible:?}"
+                    );
+                    Some(rect)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing material control {label} in {bounds:?}"))
+    }
+
+    #[test]
+    fn material_library_new_color_in_wide_and_stacked_layouts_keeps_model_untouched() {
+        for (width, height, chinese, count, texture) in [
+            (1080.0, 900.0, false, 1, false),
+            (520.0, 900.0, true, 1, false),
+            (1080.0, 900.0, true, 32, false),
+            (520.0, 900.0, false, 0, false),
+            (1080.0, 900.0, true, 0, false),
+            (1080.0, 900.0, false, 1, true),
+            (420.0, 960.0, true, 1, true),
+            (420.0, 500.0, false, 1, false),
+        ] {
+            let ctx = Context::default();
+            let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+            let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+            app.native = Some(Projects::default());
+            app.chinese = chinese;
+            let material = Material {
+                name: "Architectural concrete · 清水混凝土".into(),
+                color: [21, 52, 133, 255],
+                texture: texture.then(|| "tile".to_owned()),
+            };
+            let mut draft = MaterialDialog::default();
+            if count == 0 {
+                draft.new_solid();
+            } else {
+                app.materials.push(material.clone());
+                for i in 1..count {
+                    app.materials.push(Material {
+                        name: format!("Concrete {i}"),
+                        ..material.clone()
+                    });
+                }
+                draft.select(Some(MaterialChoice {
+                    library: None,
+                    base: material.clone(),
+                }));
+            }
+            app.material_library.dialog = Some(draft);
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, height));
+            let mut draw = |events| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| app.material_dialog(ctx),
+                )
+            };
+            for _ in 0..3 {
+                draw(vec![]);
+            }
+            let bounds = || {
+                let rect = ctx.memory(|m| m.area_rect(egui::Id::new("material-library")).unwrap());
+                assert!(screen.contains_rect(rect), "{rect:?} outside {screen:?}");
+                assert!(
+                    rect.width() <= width - 28.0 && rect.width() <= 780.0,
+                    "{rect:?}"
+                );
+                if width >= 900.0 && !texture && count <= 1 {
+                    let ratio = rect.width() / rect.height();
+                    assert!((1.56..=1.80).contains(&ratio), "{rect:?}, aspect {ratio}");
+                }
+                rect
+            };
+            let before = draw(vec![]);
+            let rect = bounds();
+            let label = if chinese { "新建纯色" } else { "New Color" };
+            let pos = visible_material_label(&before, rect, label).center();
+            if texture {
+                for control in if chinese {
+                    ["更换…", "铺贴宽度", "铺贴高度", "移除贴图"]
+                } else {
+                    ["Replace…", "Tile width", "Tile height", "Remove Texture"]
+                } {
+                    visible_material_label(&before, rect, control);
+                }
+            }
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            draw(vec![egui::Event::PointerMoved(pos), button(true)]);
+            draw(vec![button(false)]);
+            draw(vec![]);
+            let after = draw(vec![]);
+            let rect = bounds();
+            if height >= 900.0 {
+                let new_pos = visible_material_label(&after, rect, label).center();
+                assert!(new_pos.distance(pos) < 2.0);
+            }
+            let name = if chinese {
+                "浅色石材"
+            } else {
+                "Pale stone"
+            };
+            let output = draw(vec![egui::Event::Text(name.into())]);
+            let rect = bounds();
+            visible_material_label(&output, rect, name);
+            for (english, zh) in [
+                ("New material", "新建材质"),
+                ("Name", "名称"),
+                ("Color", "颜色"),
+                ("Choose…", "选择…"),
+                ("Cancel", "取消"),
+                ("Save Material", "保存材质"),
+            ] {
+                visible_material_label(&output, rect, if chinese { zh } else { english });
+            }
+            let dialog = app.material_library.dialog.as_ref().unwrap();
+            assert!(dialog.choice.is_none());
+            assert_eq!(dialog.fields.as_ref().unwrap().name, name);
+            assert_eq!(app.materials.len(), count);
+            if count > 0 {
+                assert_eq!(app.materials[0].name, material.name);
+                assert_eq!(app.materials[0].color, material.color);
+            }
+        }
+    }
+
     #[test]
     fn native_texture_read_rejects_oversized_files_before_decode() {
         let file = tempfile::NamedTempFile::new().unwrap();
@@ -1277,6 +1484,21 @@ mod tests {
             tx.send(result.is_err()).unwrap();
         });
         assert!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+    }
+
+    #[test]
+    fn native_image_webp_is_limited_to_face_me_and_keeps_alpha() {
+        use image::ImageEncoder;
+        let mut bytes = Vec::new();
+        let pixels = [180, 10, 40, 128, 0, 0, 0, 255];
+        image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
+            .write_image(&pixels, 2, 1, image::ExtendedColorType::Rgba8).unwrap();
+        assert!(load_tile(&bytes).is_err());
+        assert!(load_image_tile(&bytes[..12], true).is_err());
+        let tile = load_image_tile(&bytes, true).unwrap();
+        assert_eq!(tile.pixels, [2, 1]);
+        assert_eq!(&tile.rgba[..], &pixels);
+        assert!(tile.alpha);
     }
 
     #[test]

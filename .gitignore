@@ -14,6 +14,8 @@ ENV/
 build/
 dist/
 *.egg-info/
+# Machine-local Cargo output path for this checkout
+/.cargo/config.toml
 # PyInstaller (formo.spec is versioned deliberately)
 !formo.spec
 

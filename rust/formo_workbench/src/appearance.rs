@@ -2,15 +2,13 @@
 
 use std::sync::mpsc;
 
-use eframe::egui::{
-    self, Align2, Color32, Context, FontId, Pos2, Rect, RichText, Shape, Stroke, Ui, Vec2,
-};
+use eframe::egui::{self, Color32, Context, Pos2, Rect, RichText, Shape, Stroke, Ui, Vec2};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
     api::{self, Request},
-    chrome::{self, INK, MUTED},
+    chrome,
 };
 
 use super::Workbench;
@@ -26,6 +24,7 @@ mod native;
 mod mix;
 #[path = "appearance/watermarks.rs"]
 mod watermarks;
+use editor::style_field;
 use library::{LibraryPrompt, StylePage, preset_card};
 
 pub(crate) use formo_api::{EndpointType, FaceMode, ProfileCap, SceneStyle as Style};
@@ -59,6 +58,8 @@ pub(crate) struct AppearanceRender {
     pub(crate) edge_color: [f32; 3],
     pub(crate) front_color: [f32; 3],
     pub(crate) back_color: [f32; 3],
+    #[serde(default)]
+    pub(crate) back_color_auto: bool,
     pub(crate) background: [f32; 3],
     pub(crate) ground_grid: bool,
     pub(crate) axes: bool,
@@ -152,6 +153,7 @@ impl PaneAppearance {
             edge_color: style.edge_color,
             front_color: style.front_color,
             back_color: style.back_color,
+            back_color_auto: style.back_color_auto,
             background: fog.background,
             ground_grid: style.ground_grid,
             axes: style.axes,
@@ -423,26 +425,25 @@ impl Workbench {
     pub(super) fn appearance_panel(&mut self, ui: &mut Ui) {
         let has_document = self.session.is_some();
         ui.add_enabled_ui(has_document && !self.busy, |ui| {
-            egui::CollapsingHeader::new(RichText::new(self.t("Style", "样式")).strong())
-                .default_open(true)
-                .show(ui, |ui| self.styles(ui));
-            ui.separator();
-            egui::CollapsingHeader::new(RichText::new(self.t("Shadows", "阴影")).strong())
-                .default_open(true)
-                .show(ui, |ui| self.shadow_controls(ui));
-            ui.separator();
-            egui::CollapsingHeader::new(RichText::new(self.t("Fog", "雾")).strong())
-                .show(ui, |ui| self.fog_controls(ui));
-            ui.separator();
-            egui::CollapsingHeader::new(
-                RichText::new(self.t("Edges and Guides", "边线与辅助线")).strong(),
-            )
-            .show(ui, |ui| self.edge_controls(ui));
-            ui.separator();
-            egui::CollapsingHeader::new(
-                RichText::new(self.t("Modelling aids", "建模辅助显示")).strong(),
-            )
-            .show(ui, |ui| self.modeling_aids_panel(ui));
+            ui.spacing_mut().item_spacing = Vec2::splat(10.0);
+            chrome::section(ui, "display-style", self.t("Style", "样式"), true, |ui| {
+                self.styles(ui)
+            });
+            let shadows = self.t("Shadows", "阴影");
+            chrome::section(ui, "display-shadows", shadows, true, |ui| {
+                self.shadow_controls(ui)
+            });
+            chrome::section(ui, "display-fog", self.t("Fog", "雾"), false, |ui| {
+                self.fog_controls(ui)
+            });
+            let edges = self.t("Edges and Guides", "边线与辅助线");
+            chrome::section(ui, "display-edges", edges, false, |ui| {
+                self.edge_controls(ui)
+            });
+            let aids = self.t("Modelling aids", "建模辅助显示");
+            chrome::section(ui, "display-aids", aids, false, |ui| {
+                self.modeling_aids_panel(ui)
+            });
         });
     }
 
@@ -488,7 +489,7 @@ impl Workbench {
         let chinese = self.chinese;
         let t = |en, zh| if chinese { zh } else { en };
         let mut changes = serde_json::Map::new();
-        ui.label(RichText::new(t("Viewport colours", "视口颜色")).size(17.0));
+        ui.colored_label(chrome::colors(ui).muted, t("Viewport colours", "视口颜色"));
         for (key, mut value, en, zh) in [
             ("selected", aids.selected, "Selection", "选中"),
             ("locked", aids.locked, "Locked objects", "锁定对象"),
@@ -498,28 +499,34 @@ impl Workbench {
             ("section_cut", aids.section_cut, "Section cut", "剖切线"),
         ] {
             if key == "section_active" {
-                ui.separator();
-                ui.label(RichText::new(t("Section rendering", "剖面渲染")).size(17.0));
+                ui.add_space(6.0);
+                ui.colored_label(chrome::colors(ui).muted, t("Section rendering", "剖面渲染"));
             }
-            super::inspector::field_row(ui, t(en, zh), |ui| {
+            style_field(ui, t(en, zh), 112.0, |ui, _| {
                 if color_picker(ui, &mut value, t(en, zh), chinese) {
                     changes.insert(key.into(), json!(value));
                 }
-                let [r, g, b] = value.map(|channel| (channel * 255.0).round() as u8);
-                ui.label(RichText::new(format!("#{r:02X}{g:02X}{b:02X}")).color(MUTED));
             });
         }
         if self.is_native() {
             self.section_fill_controls(ui, &mut changes);
         }
         let mut width = aids.section_cut_width;
-        super::inspector::field_row(ui, t("Cut width", "剖切线宽"), |ui| {
-            if ui.add(egui::DragValue::new(&mut width).range(1.0..=20.0).speed(0.5).suffix(" px")).changed() {
+        style_field(ui, t("Cut width", "剖切线宽"), 80.0, |ui, _| {
+            if ui
+                .add(
+                    egui::DragValue::new(&mut width)
+                        .range(1.0..=20.0)
+                        .speed(0.5)
+                        .suffix(" px"),
+                )
+                .changed()
+            {
                 changes.insert("section_cut_width".into(), json!(width));
             }
         });
-        ui.separator();
-        ui.label(RichText::new(t("Visibility", "可见性")).size(17.0));
+        ui.add_space(6.0);
+        ui.colored_label(chrome::colors(ui).muted, t("Visibility", "可见性"));
         for row in [
             [("show_guides", aids.show_guides, "Guides", "辅助线"),
              ("show_axes", aids.show_axes, "Model axes", "模型轴线")],
@@ -555,9 +562,9 @@ impl Workbench {
     fn styles(&mut self, ui: &mut Ui) {
         let style = self.appearance.document.style;
         let mut selected = None;
-        ui.add_space(5.0);
         ui.horizontal(|ui| {
-            let width = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0;
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let width = ui.available_width() / 3.0;
             for (mode, label) in [
                 (FaceMode::Textures, self.t("Shaded", "着色")),
                 (FaceMode::Wireframe, self.t("Wireframe", "线框")),
@@ -571,29 +578,36 @@ impl Workbench {
                 }
             }
         });
-        ui.add_space(7.0);
+        ui.add_space(6.0);
         if let Some(mode) = selected {
             self.set_appearance(ui, "style", json!({"face_mode": mode, "xray": false}));
         }
-        if ui.button(self.t("Style Library…", "样式库…")).clicked() {
+        if ui
+            .add(egui::Button::new(self.t("Style Library…", "样式库…")).frame_when_inactive(false))
+            .clicked()
+        {
             self.open_styles(ui.ctx());
         }
-        ui.add_space(5.0);
+        ui.add_space(6.0);
     }
 
     fn shadow_controls(&mut self, ui: &mut Ui) {
         let shadow = self.appearance.document.shadow.settings;
         let mut enabled = shadow.enabled;
-        if ui
-            .checkbox(&mut enabled, self.t("Show shadows", "显示阴影"))
-            .changed()
-        {
+        if environment_toggle(
+            ui,
+            &mut enabled,
+            self.t("Show shadows", "显示阴影"),
+            format!("{:02}:{:02}", shadow.hour, shadow.minute),
+        ) {
             self.set_appearance(ui, "shadow", json!({"enabled":enabled}));
         }
-        ui.add_enabled_ui(enabled, |ui| {
+        if !enabled {
+            return;
+        }
+        ui.scope(|ui| {
             let (mut month, mut day) = (shadow.month, shadow.day);
-            ui.horizontal(|ui| {
-                ui.label(self.t("Date", "日期"));
+            style_field(ui, self.t("Date", "日期"), 148.0, |ui, _| {
                 date_combo(ui, "shadow-month", &mut month, 12, self.t("", " 月"));
                 if month != shadow.month {
                     day = day.min(month_days(month));
@@ -607,8 +621,7 @@ impl Workbench {
 
             let current = u16::from(shadow.hour) * 60 + u16::from(shadow.minute);
             let mut value = self.appearance.time_drag.unwrap_or(current);
-            ui.horizontal(|ui| {
-                ui.label(self.t("Time", "时间"));
+            style_field(ui, self.t("Time", "时间"), 122.0, |ui, _| {
                 let (mut hour, mut minute) = (value / 60, value % 60);
                 let before = (hour, minute);
                 ui.add(
@@ -626,6 +639,7 @@ impl Workbench {
                     value = hour * 60 + minute;
                 }
             });
+            ui.spacing_mut().slider_width = ui.available_width();
             let time = ui.add(egui::Slider::new(&mut value, 0..=1439).show_value(false));
             if time.dragged() {
                 self.appearance.time_drag = Some(value);
@@ -643,8 +657,7 @@ impl Workbench {
             }
 
             let mut darkness = ((1.0 - shadow.darkness) * 100.0).round() as u16;
-            ui.horizontal(|ui| {
-                ui.label(self.t("Darkness", "深浅"));
+            style_field(ui, self.t("Darkness", "深浅"), 80.0, |ui, _| {
                 let field = ui.add(
                     egui::DragValue::new(&mut darkness)
                         .range(0..=100)
@@ -659,9 +672,9 @@ impl Workbench {
                 }
             });
             let mut zone = shadow.utc_offset;
-            ui.horizontal(|ui| {
-                ui.label(self.t("Time zone", "时区"));
+            style_field(ui, self.t("Time zone", "时区"), 132.0, |ui, _| {
                 chrome::combo_box("shadow-zone")
+                    .width(ui.available_width().min(164.0))
                     .selected_text(zone.map_or_else(
                         || self.t("Automatic", "自动").into(),
                         |off| format!("UTC{off:+03}:00"),
@@ -684,25 +697,26 @@ impl Workbench {
             if shadow.enabled && self.appearance.document.shadow.vector.is_none() {
                 ui.label(
                     RichText::new(self.t("The sun is below the horizon.", "太阳位于地平线以下。"))
-                        .color(MUTED),
+                        .color(chrome::colors(ui).muted),
                 );
             }
         });
-        ui.add_space(5.0);
+        ui.add_space(6.0);
     }
 
     fn fog_controls(&mut self, ui: &mut Ui) {
         let original = self.appearance.document.fog;
         let mut fog = self.appearance.fog_draft.unwrap_or(original);
-        if ui
-            .checkbox(&mut fog.enabled, self.t("Show fog", "显示雾"))
-            .changed()
-        {
+        if environment_toggle(
+            ui,
+            &mut fog.enabled,
+            self.t("Show fog", "显示雾"),
+            format!("{} {:.2} m", self.t("Distance", "距离"), fog.distance),
+        ) {
             self.set_appearance(ui, "fog", json!({"enabled": fog.enabled}));
         }
-        ui.add_enabled_ui(fog.enabled, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(self.t("Distance", "距离"));
+        if fog.enabled {
+            style_field(ui, self.t("Distance", "距离"), 112.0, |ui, _| {
                 ui.add(
                     egui::DragValue::new(&mut fog.distance)
                         .range(0.0..=40000.0)
@@ -710,8 +724,7 @@ impl Workbench {
                         .suffix(" m"),
                 );
             });
-            ui.horizontal(|ui| {
-                ui.label(self.t("Thickness", "厚度"));
+            style_field(ui, self.t("Thickness", "厚度"), 112.0, |ui, _| {
                 ui.add(
                     egui::DragValue::new(&mut fog.thickness)
                         .range(0.01..=40000.0)
@@ -724,8 +737,7 @@ impl Workbench {
                 self.t("Use background color", "使用背景颜色"),
             );
             ui.add_enabled_ui(!fog.use_background, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(self.t("Fog color", "雾颜色"));
+                style_field(ui, self.t("Fog color", "雾颜色"), 112.0, |ui, _| {
                     color_picker(
                         ui,
                         &mut fog.color,
@@ -735,12 +747,15 @@ impl Workbench {
                 });
             });
             if ui
-                .add_enabled(fog != original, egui::Button::new(self.t("Apply", "应用")))
+                .add_enabled(
+                    fog != original,
+                    chrome::dialog_primary(self.t("Apply", "应用")),
+                )
                 .clicked()
             {
                 self.set_appearance(ui, "fog", json!(fog));
             }
-        });
+        }
         self.appearance.fog_draft = (fog != self.appearance.document.fog).then_some(fog);
     }
 
@@ -755,8 +770,7 @@ impl Workbench {
                 self.set_appearance(ui, "style", json!({(key):value}));
             }
         }
-        ui.horizontal(|ui| {
-            ui.label(self.t("Background", "背景"));
+        style_field(ui, self.t("Background", "背景"), 112.0, |ui, _| {
             let mut color = style.background;
             if color_picker(
                 ui,
@@ -778,6 +792,58 @@ impl Workbench {
     }
 }
 
+fn environment_toggle(ui: &mut Ui, enabled: &mut bool, label: &str, summary: String) -> bool {
+    ui.horizontal(|ui| {
+        let toggle = ui.checkbox(enabled, label);
+        if !*enabled {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let text = RichText::new(&summary)
+                    .size(14.0)
+                    .color(chrome::colors(ui).muted);
+                ui.add(egui::Label::new(text).truncate())
+                    .on_hover_text(summary);
+            });
+        }
+        toggle.changed()
+    })
+    .inner
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn environment_switches_keep_their_summary_and_restore_the_fields() {
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+    app.chinese = false;
+    app.appearance.document.shadow.settings.hour = 9;
+    app.appearance.document.shadow.settings.minute = 35;
+    app.appearance.document.fog.distance = 7.5;
+    for enabled in [false, true, false] {
+        app.appearance.document.shadow.settings.enabled = enabled;
+        app.appearance.document.fog.enabled = enabled;
+        let frame = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.set_width(365.0);
+                app.shadow_controls(ui);
+                app.fog_controls(ui);
+            });
+        });
+        let shown = |label: &str| {
+            frame.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == label)
+            })
+        };
+        assert!(shown("Show shadows") && shown("Show fog"));
+        for label in ["09:35", "Distance 7.50 m"] {
+            assert_eq!(shown(label), !enabled, "{label}");
+        }
+        for label in ["Date", "Time zone", "Darkness", "Thickness", "Apply"] {
+            assert_eq!(shown(label), enabled, "{label}");
+        }
+    }
+}
+
 fn style_card(
     ui: &mut Ui,
     label: &str,
@@ -787,7 +853,6 @@ fn style_card(
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 83.0), egui::Sense::click());
     let label_rect = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 25.0), rect.max);
-    style_selection(ui, label_rect, &response, selected, label);
     let center = Pos2::new(rect.center().x, rect.top() + 22.0);
     let point = |x, y| center + Vec2::new(x, y);
     let top = point(0.0, -16.0);
@@ -810,22 +875,26 @@ fn style_card(
             Color32::from_rgb(191, 176, 157),
         ],
     };
+    // Only the transparent sample draws its edges directly on the panel.
+    let ink = chrome::colors(ui).ink;
+    let outline = if mode == FaceMode::Wireframe {
+        ink
+    } else {
+        chrome::INK
+    };
     for (face, fill) in [
         (vec![top, right, joint, left], colors[0]),
         (vec![left, joint, bottom, low_left], colors[1]),
         (vec![joint, right, low_right, bottom], colors[2]),
     ] {
-        ui.painter()
-            .add(Shape::convex_polygon(face, fill, Stroke::new(1.0_f32, INK)));
+        ui.painter().add(Shape::convex_polygon(
+            face,
+            fill,
+            Stroke::new(1.0_f32, outline),
+        ));
     }
-    ui.painter().text(
-        label_rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(14.0),
-        INK,
-    );
-    response
+    style_selection(ui, label_rect, &response, selected, label);
+    response.on_hover_text(label)
 }
 
 fn style_selection(ui: &Ui, rect: Rect, response: &egui::Response, selected: bool, label: &str) {
@@ -837,7 +906,17 @@ fn style_selection(ui: &Ui, rect: Rect, response: &egui::Response, selected: boo
             label,
         )
     });
-    ui.painter().add(chrome::horizontal_control_background(response, rect, selected));
+    ui.painter().add(chrome::horizontal_control_background(
+        response, rect, selected,
+    ));
+    let text = egui::WidgetText::from(RichText::new(label).size(14.0)).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        (rect.width() - 6.0).max(1.0),
+        egui::TextStyle::Body,
+    );
+    let at = rect.center() - text.size() * 0.5;
+    ui.painter().galley(at, text, chrome::colors(ui).ink);
 }
 
 fn date_combo(ui: &mut Ui, id: &str, value: &mut u8, max: u8, suffix: &str) {

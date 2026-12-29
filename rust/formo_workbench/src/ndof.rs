@@ -396,7 +396,7 @@ impl Workbench {
                         intent = Intent::Page(Page::Categories);
                     }
                     ui.label(
-                        RichText::new(self.t("/   3D Mouse", "/   3D 鼠标")).color(chrome::MUTED),
+                        RichText::new(self.t("/   3D Mouse", "/   3D 鼠标")).color(chrome::colors(ui).muted),
                     );
                 } else {
                     ui.heading(self.t("Preferences", "偏好设置"));
@@ -426,7 +426,7 @@ impl Workbench {
                         let (line, _) = ui
                             .allocate_exact_size(Vec2::new(1.0, body_height), egui::Sense::hover());
                         ui.painter()
-                            .vline(line.center().x, line.y_range(), (1.0, chrome::LINE));
+                            .vline(line.center().x, line.y_range(), (1.0, chrome::colors(ui).line));
                     }
                     ui.allocate_ui_with_layout(
                         Vec2::new(ui.available_width(), body_height),
@@ -466,7 +466,7 @@ impl Workbench {
                                         Page::Live => {
                                             ui.label(
                                                 RichText::new("Windows Raw Input")
-                                                    .color(chrome::MUTED)
+                                                    .color(chrome::colors(ui).muted)
                                                     .size(14.0),
                                             );
                                         }
@@ -480,7 +480,7 @@ impl Workbench {
                                         "Could not complete the settings request.",
                                         "无法完成设置操作。",
                                     ))
-                                    .color(chrome::MARKER),
+                                    .color(chrome::colors(ui).error),
                                 );
                                 ui.label(RichText::new(error).size(14.0));
                             }
@@ -661,7 +661,7 @@ impl Workbench {
             device_icon(ui);
             ui.vertical(|ui| {
                 ui.label(RichText::new(title).size(19.0).strong());
-                ui.label(RichText::new(caption).size(15.0).color(chrome::MUTED));
+                ui.label(RichText::new(caption).size(15.0).color(chrome::colors(ui).muted));
             });
         });
         ui.add_space(10.0);
@@ -707,7 +707,7 @@ impl Workbench {
                 .vertical(|ui| {
                     let label = ui.label(title);
                     if let Some(hint) = hint {
-                        ui.label(RichText::new(hint).size(14.0).color(chrome::MUTED));
+                        ui.label(RichText::new(hint).size(14.0).color(chrome::colors(ui).muted));
                     }
                     label
                 })
@@ -750,7 +750,7 @@ impl Workbench {
             });
         ui.label(
             RichText::new(self.t("Preset", "预设"))
-                .color(chrome::MUTED)
+                .color(chrome::colors(ui).muted)
                 .size(14.0),
         );
     }
@@ -776,7 +776,7 @@ impl Workbench {
                     ] {
                         ui.add_sized(
                             [width, 22.0],
-                            egui::Label::new(RichText::new(label).color(chrome::MUTED).size(14.0)),
+                            egui::Label::new(RichText::new(label).color(chrome::colors(ui).muted).size(14.0)),
                         );
                     }
                 });
@@ -829,7 +829,7 @@ impl Workbench {
                                 ui.label(
                                     RichText::new(self.t("Speed", "速度"))
                                         .size(14.0)
-                                        .color(chrome::MUTED),
+                                        .color(chrome::colors(ui).muted),
                                 );
                             });
                         });
@@ -874,7 +874,7 @@ impl Workbench {
                         "Choose a different name (1–80 characters).",
                         "请选择其他名称（1–80 个字符）。",
                     ))
-                    .color(chrome::MARKER),
+                    .color(chrome::colors(ui).error),
                 );
             } else if draft.named.contains_key(name) {
                 ui.label(
@@ -882,7 +882,7 @@ impl Workbench {
                         "This name is in use. Replacing it updates its axis mapping and speeds.",
                         "已有同名配置。替换会更新它的轴映射和速度。",
                     ))
-                    .color(chrome::MUTED)
+                    .color(chrome::colors(ui).muted)
                     .size(14.0),
                 );
             }
@@ -936,7 +936,7 @@ impl Workbench {
             ),
             _ => self.ndof_status(status).0,
         };
-        ui.label(RichText::new(instruction).color(chrome::MUTED).size(15.0));
+        ui.label(RichText::new(instruction).color(chrome::colors(ui).muted).size(15.0));
         let reading = raw.map(normalized);
         let widths = [0.22, 0.15, 0.27, 0.36].map(|part| (ui.available_width() - 40.0) * part);
         let headings = [
@@ -949,7 +949,7 @@ impl Workbench {
             for (width, head) in widths.into_iter().zip(headings) {
                 ui.add_sized(
                     [width, 24.0],
-                    egui::Label::new(RichText::new(head).color(chrome::MUTED).size(14.0)),
+                    egui::Label::new(RichText::new(head).color(chrome::colors(ui).muted).size(14.0)),
                 );
             }
         });
@@ -987,16 +987,16 @@ impl Workbench {
                 );
                 let center = line.center();
                 let painter = ui.painter();
-                painter.hline(line.x_range(), center.y, (1.0, chrome::LINE));
+                painter.hline(line.x_range(), center.y, (1.0, chrome::colors(ui).line));
                 painter.vline(
                     center.x,
                     center.y - 4.0..=center.y + 4.0,
-                    (1.0, chrome::MUTED),
+                    (1.0, chrome::colors(ui).muted),
                 );
                 if let Some(value) = value {
                     painter.line_segment(
                         [center, center + Vec2::X * (line.width() * value * 0.5)],
-                        (2.5, chrome::INK),
+                        (2.5, chrome::colors(ui).ink),
                     );
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1017,11 +1017,11 @@ impl Workbench {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(self.t("Normalized range", "归一化范围"))
-                    .color(chrome::MUTED)
+                    .color(chrome::colors(ui).muted)
                     .size(14.0),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new("−1.00…+1.00").color(chrome::MUTED).size(14.0));
+                ui.label(RichText::new("−1.00…+1.00").color(chrome::colors(ui).muted).size(14.0));
             });
         });
     }
@@ -1071,7 +1071,7 @@ fn speed(ui: &mut Ui, value: &mut f32, label: &egui::Response) -> bool {
 fn device_icon(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(62.0, 58.0), egui::Sense::hover());
     let painter = ui.painter();
-    let stroke = egui::Stroke::new(2.0_f32, chrome::INK);
+    let stroke = egui::Stroke::new(2.0_f32, chrome::colors(ui).ink);
     let center = rect.center();
     for (dy, w, h) in [(14.0, 28.0, 9.0), (8.0, 22.0, 11.0), (-9.0, 18.0, 8.0)] {
         painter.add(egui::epaint::EllipseShape::stroke(

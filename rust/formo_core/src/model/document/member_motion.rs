@@ -21,6 +21,18 @@ fn invalid() -> Failure {
     )
 }
 
+fn direct_child(target: &Target, route: &[String]) -> Result<String> {
+    let (root, parent) = route.split_first().ok_or_else(invalid)?;
+    match target {
+        Target::Member { root_id, path }
+            if root_id == root && path.len() == parent.len() + 1 && path.starts_with(parent) =>
+        {
+            path.last().cloned().ok_or_else(invalid)
+        }
+        _ => Err(invalid()),
+    }
+}
+
 impl Document {
     pub(super) fn plan_member_edit(
         &mut self,
@@ -47,20 +59,7 @@ impl Document {
             return Err(invalid());
         }
         let route: Vec<_> = std::iter::once(root_id).chain(parent).cloned().collect();
-        let sibling = |target: &Target| -> Result<String> {
-            match target {
-                Target::Member {
-                    root_id: root,
-                    path,
-                } if root == root_id
-                    && path.len() == parent.len() + 1
-                    && path.starts_with(parent) =>
-                {
-                    path.last().cloned().ok_or_else(invalid)
-                }
-                _ => Err(invalid()),
-            }
-        };
+        let sibling = |target: &Target| direct_child(target, &route);
         let ids = items.iter().map(sibling).collect::<Result<Vec<_>>>()?;
         let mut seen: HashSet<_> = ids.iter().cloned().collect();
         if seen.len() != ids.len() {
@@ -178,6 +177,92 @@ impl Document {
                 plan.poses = poses;
                 results.push(result);
                 Ok(true)
+            },
+        )
+    }
+
+    // Only the selection-layer builder may combine attributes on loose mesh
+    // rows with layer changes on sibling placements. Keep general property
+    // commands separate from geometry and never run the motion/join planner.
+    pub(super) fn execute_member_layer_request(
+        &mut self,
+        request: Request,
+        path: &[String],
+        layer: &str,
+    ) -> Reply {
+        self.plan_member_layer(request, path, layer)
+            .unwrap_or_else(|error| self.ctx.reply().failed(error))
+    }
+
+    fn plan_member_layer(
+        &mut self,
+        mut request: Request,
+        path: &[String],
+        layer: &str,
+    ) -> Result<Reply> {
+        if path.is_empty() || request.action != Action::Apply || request.steps.len() > formo_api::MAX_STEPS {
+            return Err(invalid());
+        }
+        let mut ids = Vec::new();
+        if matches!(request.steps.last(), Some(Step::EditObjects { .. })) {
+            let Some(Step::EditObjects {
+                targets: EditTargets::Items(items),
+                edit: ObjectEdit::AssignLayer { layer: target },
+            }) = request.steps.pop() else {
+                return Err(invalid());
+            };
+            if target != layer || items.is_empty() || items.len() + request.steps.len() > formo_api::MAX_STEPS {
+                return Err(invalid());
+            }
+            for item in items {
+                ids.push(direct_child(&item, path)?);
+            }
+        }
+        let mut seen: HashSet<_> = ids.iter().cloned().collect();
+        if seen.len() != ids.len() {
+            return Err(invalid());
+        }
+        for (i, step) in request.steps.iter().enumerate() {
+            match step {
+                Step::DefineLayer { name } if i == 0 && name == layer => continue,
+                Step::EditTopology {
+                    target, expected: Some(_), scope: None, edit: TopologyEdit::SetAttributes { .. },
+                } if seen.insert(direct_child(target, path)?) => {}
+                _ => return Err(invalid()),
+            }
+        }
+        if seen.is_empty() {
+            return Err(invalid());
+        }
+        crate::model::dispatch_with(
+            self,
+            Access::OWNER,
+            request,
+            EventOrigin::Model,
+            &RequestControl::default(),
+            &EventSource {
+                entry: EventEntry::Workbench,
+                plugin_command: None,
+            },
+            GestureMode::ChildProperty(path, Some(layer)),
+            |doc, patch, results| {
+                if !ids.is_empty() {
+                    let edit = ObjectEdit::AssignLayer { layer: layer.to_owned() };
+                    patch.member_property = Some(Box::new(doc.plan_member_property(path, &ids, &edit)?));
+                    results.push(Outcome::Edited {
+                        count: ids.len(),
+                        first_id: ids[0].clone(),
+                        last_id: ids[ids.len() - 1].clone(),
+                    });
+                }
+                if !patch.member_paths.is_empty() {
+                    patch.group_change = Some(formo_api::MemberChange {
+                        path: path.to_vec(),
+                        updated: patch.member_paths.keys().chain(&ids).cloned().collect(),
+                        ..Default::default()
+                    });
+                }
+                Ok(false)
             },
         )
     }
@@ -336,7 +421,7 @@ impl Document {
                     after,
                     route.len(),
                     &budget,
-                    &mut linked,
+                    super::regroup::BranchFamilies::CheckNow(&mut linked),
                     |o, mesh| {
                         if !self.editable_leaf(o, mesh) {
                             return fail("locked", "Keep protected descendants in place.");

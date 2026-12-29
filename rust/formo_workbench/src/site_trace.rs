@@ -1,7 +1,7 @@
 //! Local XY path drawing. Keep uncommitted nodes and node drags out of the model.
 use super::*;
 use crate::app::Tool;
-use crate::viewport::{CubeFace, HomeCamera, View, ViewportCursor, ViewportResponse};
+use crate::viewport::{CubeFace, HomeCamera, View, ViewportResponse};
 use glam::Vec3;
 
 #[derive(Default)]
@@ -64,6 +64,18 @@ impl Workbench {
     pub(in crate::app) fn path_started(&self) -> bool {
         !self.site.trace.nodes.is_empty()
     }
+    pub(in crate::app) fn interrupt_trace(&mut self) {
+        self.site.trace.cancel_grab();
+        self.site.trace.hover = None;
+    }
+
+    pub(in crate::app) fn trace_readout(&self) -> String {
+        let trace = &self.site.trace;
+        trace.nodes.last().zip(trace.hover)
+            .map(|(start, end)| self.units.length(start.distance(end)))
+            .unwrap_or_default()
+    }
+
     pub(in crate::app) fn trace_length(&mut self, values: &[f32]) -> bool {
         self.site.trace.extend(values)
     }
@@ -127,6 +139,7 @@ impl Workbench {
     pub(in crate::app) fn trace_keyboard(&mut self, ctx: &Context) -> bool {
         let key = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
         if key(egui::Key::Escape) {
+            self.viewport.cancel_model_press();
             if self.site.trace.grab.take().is_none() && !self.path_started() {
                 self.set_tool(Tool::Select);
             } else {
@@ -183,27 +196,13 @@ impl Workbench {
         let Some(view) = response.context.as_ref() else {
             return;
         };
-        let primary = egui::PointerButton::Primary;
-        let drop = view.drag_stopped_by(primary);
-        let drag = view.dragged_by(primary);
-        if !matches!(response.cursor, Some(ViewportCursor::Tool))
-            && !drag
-            && !drop
-            && !response.clicked
-        {
-            return;
-        }
-        let pointer = ui.input(|i| i.pointer.latest_pos());
-        let Some(pixel) = pointer else {
-            trace.cancel_grab();
-            return;
-        };
-        let Some(mut point) = self.viewport.path_ground(pixel) else {
-            if drop {
-                trace.grab = None;
+        let Some(pointer) = &response.path_pointer else {
+            if ui.input(|i| i.pointer.primary_released()) {
+                trace.cancel_grab();
             }
             return;
         };
+        let pixel = pointer.pixel;
         let pick = |pixel: Pos2| {
             let mut nearest = None;
             let mut radius = 9.0;
@@ -221,31 +220,42 @@ impl Workbench {
             nearest
         };
         let p = ui.painter();
+        let colors = chrome::colors(ui);
         if trace.nodes.is_empty() && trace.grab.is_none() {
-            let source = if view.drag_started_by(primary) {
-                ui.input(|i| i.pointer.press_origin()).unwrap_or(pixel)
-            } else {
-                pixel
-            };
+            let source = pointer.drag_from.unwrap_or(pixel);
             if let Some((i, j)) = pick(source) {
                 if let Some(at) = self.viewport.path_pixel(overlays.paths[i].points[j].into()) {
-                    p.circle_stroke(at, 6.5, Stroke::new(2.0_f32, MARKER));
+                    p.circle_stroke(at, 6.5, Stroke::new(2.0_f32, colors.marker));
                 }
-                if response.clicked || view.drag_started_by(primary) {
+                if response.clicked || pointer.drag_from.is_some() {
                     trace.grab = Some((i, j));
-                    trace.hover = Some(point);
-                    return;
+                    trace.hover = Some(overlays.paths[i].points[j].into());
+                    if pointer.drag_from.is_none() {
+                        return;
+                    }
                 }
             }
         }
         if let Some((path, node)) = trace.grab {
+            // The kernel moves XY only. Project onto the node's original
+            // elevation so the preview and the committed point stay together.
+            let z = overlays.paths[path].points[node][2];
+            let Some(point) = self.viewport.path_point(pixel, z) else {
+                if pointer.dropped || response.clicked {
+                    trace.cancel_grab();
+                }
+                return;
+            };
             trace.hover = Some(point);
-            if response.clicked || drop {
+            if response.clicked || pointer.dropped {
                 trace.grab = None;
                 self.edit(ui.ctx(), json!({"op":"site_path_move", "id":self.site.snapshot.path_ids.get(path), "path":path, "node":node, "xy":[point.x,point.y]}));
             }
             return;
         }
+        let Some(mut point) = self.viewport.path_point(pixel, 0.) else {
+            return;
+        };
         let close = trace.nodes.len() >= 3
             && self
                 .viewport
@@ -255,7 +265,7 @@ impl Workbench {
             point = trace.nodes[0];
         }
         trace.hover = Some(point);
-        let finish = view.double_clicked()
+        let finish = response.clicked && view.double_clicked_by(egui::PointerButton::Primary)
             && trace.nodes.len() >= 2
             && trace
                 .nodes
@@ -297,11 +307,11 @@ impl Workbench {
             }
             if let Some(at) = self.viewport.path_pixel(point) {
                 if let Some(last) = self.viewport.path_pixel(a) {
-                    p.line_segment([last, at], Stroke::new(1.75_f32, MARKER));
+                    p.line_segment([last, at], Stroke::new(1.75_f32, colors.marker));
                     anchor = last.lerp(at, 0.5);
                 }
                 if close {
-                    p.circle_stroke(at, 7.0, Stroke::new(2.0_f32, MARKER));
+                    p.circle_stroke(at, 7.0, Stroke::new(2.0_f32, colors.marker));
                     label.push(self.t("Close", "闭合").to_owned());
                 }
             }
@@ -310,7 +320,7 @@ impl Workbench {
         }
         if !label.is_empty() {
             let galley =
-                p.layout_no_wrap(label.join("  ·  "), FontId::proportional(14.0), chrome::INK);
+                p.layout_no_wrap(label.join("  ·  "), FontId::proportional(14.0), colors.ink);
             let size = galley.size() + Vec2::new(12.0, 6.0);
             let available = p.clip_rect().shrink2(size * 0.5 + Vec2::splat(4.0));
             if available.is_positive() {
@@ -319,8 +329,8 @@ impl Workbench {
                     at = available.clamp(pixel + Vec2::new(0.0, 40.0));
                 }
                 let area = Rect::from_center_size(at, size);
-                p.rect_filled(area, 2, PAPER);
-                p.galley(area.min + Vec2::new(6.0, 3.0), galley, chrome::INK);
+                p.rect_filled(area, 2, colors.panel);
+                p.galley(area.min + Vec2::new(6.0, 3.0), galley, colors.ink);
             }
         }
     }
@@ -341,8 +351,12 @@ impl Workbench {
             }
         }
         if !points.is_empty() {
-            self.viewport
-                .draw_site_marks(ui.painter(), [(points.as_slice(), closed, "", None)]);
+            self.viewport.draw_site_marks(
+                ui.painter(),
+                [(points.as_slice(), closed, "", None)],
+                None,
+                Some(chrome::colors(ui).marker),
+            );
         }
     }
 }

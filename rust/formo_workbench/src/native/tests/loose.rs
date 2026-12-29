@@ -21,6 +21,135 @@ fn graph(host: &Projects, s: &Snapshot) -> formo_api::MeshTopology {
 }
 
 #[test]
+fn loose_reviewed_whole_instance_history_preserves_the_measured_peer_and_cut_link() {
+    // This Qt FM1 file has coincident first and second instances. Only the
+    // second is measured. Geometry or position alone cannot identify either.
+    let mut file: Value =
+        serde_json::from_slice(include_bytes!("../../../../../examples/model/measured.fm"))
+            .unwrap();
+    let scene = &mut file["scene"];
+    scene["materials"] = json!([
+        {"name":"Clay","color":[1.,0.,0.]}, {"name":"Ink","color":[0.,0.,1.]}
+    ]);
+    let face = &mut scene["protos"][0]["faces"][0];
+    face["mat"] = json!("Clay");
+    face["color"] = json!([1., 0., 0.]);
+    face["back"] = json!({"mat":"Ink","color":[0.,0.,1.]});
+    scene["groups"][1]["material"] = json!({"mat":"Ink","color":[0.,0.,1.]});
+    let uid = |i: usize| scene["groups"][i]["uid"].as_str().unwrap().to_owned();
+    let [owner, measured, other] = [uid(0), uid(1), uid(2)];
+
+    for cut in [false, true] {
+        let host = Projects::default();
+        let open = |bytes| {
+            host.run(Job::Open {
+                name: "measured.fm".into(),
+                bytes,
+            })
+            .unwrap()
+        };
+        let start = open(serde_json::to_vec(&file).unwrap());
+        let before = save(&host, &start).unwrap();
+        let check_family = |snapshot: &Snapshot, prototype: &str, count: usize| {
+            let mut projects = host.lock().unwrap();
+            let doc = &mut projects.get_mut(&snapshot.session).unwrap().document;
+            assert_eq!(doc.dimension_bindings(0), Some([true; 2]));
+            for end in doc.dimension_targets(0).unwrap() {
+                assert_eq!(end.unwrap().0, measured.as_str());
+            }
+            let mut query = Request::new(Action::Query);
+            query.steps = serde_json::from_value(json!([{"op":"list"}])).unwrap();
+            let reply = doc.execute(Access::READ, query);
+            assert!(reply.ok, "{reply:?}");
+            let result = json!(reply);
+            let items = result["results"][0]["items"].as_array().unwrap();
+            assert_eq!(items.len(), count);
+            assert!(items.iter().all(|row| row["prototype_id"] == prototype));
+        };
+        check_family(&start, &owner, 3);
+        // Whole Cut and Delete use the same reviewed removal. Cut stages
+        // the definition transfer before confirmation, with no guide rows.
+        let mut ids = vec![owner.clone()];
+        if cut {
+            ids.insert(0, other.clone());
+        }
+        let confirm = |ids| Job::ConfirmedRemoval {
+            session: start.session.clone(),
+            base: start.revision.clone().unwrap(),
+            ids,
+            instances: vec![],
+        };
+        assert!(host.run(confirm(vec![measured.clone()])).is_err());
+        let clip = cut.then(|| {
+            let frozen = host
+                .capture_geometry(
+                    &start.session,
+                    start.revision.as_deref().unwrap(),
+                    &[],
+                    ids.iter().map(|id| (id.clone(), vec![])).collect(),
+                    super::super::CapturePurpose::Clipboard,
+                )
+                .unwrap();
+            host.transfer_clip(&start.session, &start.session, &frozen)
+                .unwrap()
+        });
+        assert_eq!(save(&host, &start).unwrap(), before);
+        let removed = host.run(confirm(ids.clone())).unwrap();
+        assert!(removed.selection.is_empty());
+        let after = save(&host, &removed).unwrap();
+        let original: Value = serde_json::from_slice(&before).unwrap();
+        let reduced: Value = serde_json::from_slice(&after).unwrap();
+        for field in ["layers", "materials", "dimensions", "protos"] {
+            assert_eq!(reduced["scene"][field], original["scene"][field], "{field}");
+        }
+        assert_eq!(
+            reduced["scene"]["groups"][0],
+            original["scene"]["groups"][1]
+        );
+        let left = 3 - ids.len();
+        check_family(&removed, &measured, left);
+        let check_selection = |s: &Snapshot, expected: &[String]| {
+            let picked = s.history_selection.as_deref().unwrap();
+            assert_eq!(picked.geometry.whole, expected);
+            assert!(picked.geometry.parts.is_empty());
+            assert!(
+                picked.guides.is_empty()
+                    && picked.labels.is_empty()
+                    && picked.dimensions.is_empty()
+            );
+        };
+        let undo = host.run(job(&removed, Request::new(Action::Undo))).unwrap();
+        check_selection(&undo, &ids);
+        assert_eq!(save(&host, &undo).unwrap(), before);
+        check_family(&undo, &owner, 3);
+        assert!(host.run(confirm(ids.clone())).is_err());
+        let redo = host.run(job(&undo, Request::new(Action::Redo))).unwrap();
+        check_selection(&redo, &[]);
+        assert_eq!(save(&host, &redo).unwrap(), after);
+        check_family(&redo, &measured, left);
+        if let Some(clip) = clip {
+            let placed = host
+                .run(Job::PasteGeometry {
+                    session: redo.session.clone(),
+                    base: redo.revision.clone().unwrap(),
+                    path: vec![],
+                    clip,
+                    motion: ClipMotion::Translate(vec![[4., 0., 0.]]),
+                    inserted_source: None,
+                    replacement: None,
+                })
+                .unwrap();
+            check_family(&placed, &measured, 3);
+        }
+        host.close(&start.session);
+        let reopened = open(after.clone());
+        assert!(reopened.history_selection.is_none());
+        assert_eq!(save(&host, &reopened).unwrap(), after);
+        check_family(&reopened, &measured, left);
+    }
+}
+
+#[test]
 fn loose_rectangles_share_one_editable_edge_after_reopen() {
     let h = Projects::default();
     let new = h.run(Job::New).unwrap();
@@ -276,6 +405,57 @@ fn loose_join_does_not_change_explicit_recipe_semantics() {
 }
 
 #[test]
+fn mixed_many_native_request_preserves_redo_after_bad_binding_or_stale_replay() {
+    let h = Projects::default();
+    let mut s = h.run(Job::New).unwrap();
+    let mut groups = Vec::new();
+    for x in [0., 4.] {
+        s = ui_command(&h, &s, rect(x, 0., 1., 1.)).unwrap();
+        let face = s.selection[0].clone();
+        s = ui_command(&h, &s, json!({"op":"make_group","ids":[face],"name":"G"})).unwrap();
+        groups.push(s.selection[0].clone());
+    }
+    s = ui_command(&h, &s, rect(8., 0., 1., 1.)).unwrap();
+    let loose = s.selection[0].clone();
+    let before = save(&h, &s).unwrap();
+    let rows = |path: Vec<String>| RetainedRows::Ungroup {
+        path,
+        geometry: formo_core::model::CopiedSelection {
+            whole: groups.clone(),
+            parts: [(loose.clone(), vec![formo_api::Element {
+                kind: formo_api::ElementKind::Edge, index: 0,
+            }])].into(),
+        },
+        hits: vec![],
+    };
+    let send = |request, rows| h.run(Job::EditWithRetainedRows {
+        session: s.session.clone(), request, rows,
+    });
+    let mut request = command(&json!({"op":"explode","ids":groups}), s.objects.as_deref().unwrap()).unwrap();
+    request.base = s.revision.clone();
+    let mut reversed = request.clone();
+    reversed.steps.reverse();
+    assert!(send(reversed, rows(vec![])).is_err());
+    let mut incomplete = request.clone();
+    incomplete.steps.pop();
+    assert!(send(incomplete, rows(vec![])).is_err());
+    assert!(send(request.clone(), rows(vec![groups[0].clone()])).is_err());
+    assert!(send(request.clone(), RetainedRows::Rotation { dimensions: vec![], labels: vec![] }).is_err());
+    assert_eq!(save(&h, &s).unwrap(), before);
+    let flat = send(request.clone(), rows(vec![])).unwrap();
+    let after = save(&h, &flat).unwrap();
+    assert_ne!(before, after);
+    let undo = ui_command(&h, &flat, json!({"op":"undo"})).unwrap();
+    let restored = &undo.history_selection.as_ref().unwrap().geometry;
+    assert_eq!(restored.whole, groups);
+    assert_eq!(restored.parts[&loose].len(), 1);
+    assert!(send(request, rows(vec![])).is_err());
+    assert_eq!(save(&h, &undo).unwrap(), before);
+    let redo = ui_command(&h, &undo, json!({"op":"redo"})).unwrap();
+    assert_eq!(save(&h, &redo).unwrap(), after);
+}
+
+#[test]
 fn loose_explode_joins_visible_neighbors_and_undo_restores_the_group() {
     let h = Projects::default();
     let new = h.run(Job::New).unwrap();
@@ -464,10 +644,8 @@ fn subset_paint_layers_and_confirmation_survive_storage_or_rollback() {
     }
     let erase = |s: &Snapshot| Job::ConfirmedErase {
         reviewed: None,
-        labels: vec![],
-        dimensions: vec![],
         path: vec![],
-        guides: vec![],
+        extras: crate::native::ReviewedExtras::Remove(Default::default()),
         whole: vec![],
         session: s.session.clone(),
         base: s.revision.clone().unwrap(),
@@ -815,10 +993,8 @@ fn arc_subset_erase_protects_other_curve_ids_and_incomplete_or_locked_seams() {
     let graph = graph(&h, &part);
     let erase = |s: &Snapshot, count: usize| Job::ConfirmedErase {
         reviewed: None,
-        labels: vec![],
-        dimensions: vec![],
         path: vec![],
-        guides: vec![],
+        extras: crate::native::ReviewedExtras::Remove(Default::default()),
         whole: vec![],
         session: s.session.clone(),
         base: s.revision.clone().unwrap(),

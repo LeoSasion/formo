@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     api::{self, PickedFile, Request, Snapshot, Update, same_file},
-    chrome::{self, INK, LINE, MUTED},
+    chrome,
 };
 
 fn binding_end(switching: bool, closing: bool, replacing: bool, left_root: bool) -> Option<Phase> {
@@ -94,6 +94,14 @@ impl Default for Projects {
     fn default() -> Self {
         Self::with_store(ProjectStore::open())
     }
+}
+
+// The receiver belongs to this specific dialog. Closing or replacing the
+// dialog drops the receiver, including late picker or validation results.
+pub(super) struct ModelInsert {
+    session: String,
+    base: String,
+    pending: Option<mpsc::Receiver<Result<Option<crate::native::ModelPreview>, String>>>,
 }
 
 impl Projects {
@@ -714,8 +722,21 @@ impl Workbench {
             self.document_name.clear();
             self.views.clear();
             self.objects.clear();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.layer_owner_rows.take();
             self.materials.clear();
             self.layers.clear();
+            self.active_layer.clear();
+            self.layer_folders.clear();
+            self.layer_search.clear();
+            self.layer_filter = Default::default();
+            self.layer_rows = Default::default();
+            self.layer_order.invalidate();
+            self.layer_isolation = Default::default();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.layer_usage = Default::default();
+            }
             self.selected.clear();
             self.edit_path.clear();
             self.edit_instances = None;
@@ -841,6 +862,122 @@ impl Workbench {
         }
     }
 
+    pub(super) fn choose_model_insert(&mut self) {
+        let (Some(session), Some(base)) = (&self.session, self.modeling.revision()) else { return };
+        self.dialog = Some(super::actions::Dialog::InsertModel(ModelInsert {
+            session: session.clone(),
+            base: base.to_owned(),
+            pending: None,
+        }));
+    }
+
+    fn pick_insert_file(&self, ctx: &Context, state: &mut ModelInsert) {
+        let Some(host) = self.native.clone() else { return };
+        let (send, recv) = mpsc::channel();
+        state.pending = Some(recv);
+        let session = state.session.clone();
+        let base = state.base.clone();
+        let chinese = self.chinese;
+        let repaint = ctx.clone();
+        let receive = move |result: Result<Vec<PickedFile>, String>| {
+            let preview = result.and_then(|mut files| {
+                files.pop().map(|file| host.file_insert_preview(&session, &base, file, chinese)).transpose()
+            });
+            if send.send(preview).is_ok() {
+                repaint.request_repaint();
+            }
+        };
+        let limit = api::model_byte_limit(true);
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        {
+            let picked = ctx.data_mut(|d| d.remove_temp::<egui::DroppedFile>(egui::Id::new("qa-model-file")));
+            if let Some(file) = picked {
+                api::read_dropped_assets(vec![file], limit, receive);
+                return;
+            }
+            if cfg!(test) || std::env::var_os("FORMO_QA_BACKGROUND").is_some() {
+                receive(Ok(Vec::new()));
+                return;
+            }
+        }
+        api::pick_assets("FORMO model", api::DOCUMENT_EXTENSIONS, false, limit, receive);
+    }
+
+    pub(super) fn insert_model_dialog(&mut self, ui: &mut Ui, state: &mut ModelInsert) -> bool {
+        if self.busy || self.session.as_deref() != Some(&state.session)
+            || self.modeling.revision() != Some(&state.base)
+            || !self.edit_path.is_empty() || ui.input(|i| i.key_pressed(Key::Escape))
+        {
+            return true;
+        }
+        ui.set_width(chrome::dialog_width(ui.ctx(), 480.));
+        chrome::dialog_title(ui, self.t("Insert Model", "插入模型"));
+        if let Some(receiver) = &state.pending {
+            let result = receiver.try_recv();
+            ui.label(self.t("Waiting for a model…", "正在等待模型…"));
+            let mut cancel = false;
+            chrome::dialog_actions(ui, |ui| {
+                cancel = ui.add(chrome::dialog_secondary(self.t("Cancel","取消"))).clicked();
+            });
+            if cancel { return true; }
+            match result {
+                Ok(Ok(Some(preview))) => self.start_model_insert(ui.ctx(), preview),
+                Ok(Ok(None)) => state.pending = None,
+                Ok(Err(error)) => self.error = Some(error),
+                Err(mpsc::TryRecvError::Empty) => return false,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.error = Some(self.t("Could not load model.", "无法载入模型。").into());
+                }
+            }
+            ui.ctx().request_repaint();
+            return state.pending.is_some();
+        }
+        ui.label(self.t(
+            "Choose a file or an open project. Click to place its origin. The initial scale figure stays in the source.",
+            "选择文件或已打开的项目，单击放置模型原点。初始比例人物留在源项目。",
+        ));
+        ui.add_space(12.);
+        let mut chosen = None;
+        egui::ScrollArea::vertical().max_height(280.).show(ui, |ui| {
+            for project in self.projects.inactive.iter().rev() {
+                let path = project.path.as_ref().map(|p| p.display().to_string());
+                let label = self.untitled_label(&project.name, project.path.as_deref()).unwrap_or(&project.name);
+                if project_row(ui, label,
+                    if project.dirty { self.t("Unsaved", "未保存") } else { "" },
+                    false, !self.busy, path.as_deref().unwrap_or(label))
+                {
+                    chosen = Some((project.session.clone(), project.name.clone()));
+                }
+                #[cfg(feature = "qa-benchmark")]
+                {
+                    let pos = ui.min_rect().left_bottom() + egui::vec2(35., -16.);
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new(("qa-insert-model",project.name.clone())),pos));
+                }
+            }
+        });
+        let mut close = false;
+        chrome::dialog_actions(ui, |ui| {
+            let file = ui.add(chrome::dialog_primary(self.t("Choose File…", "选择文件…")));
+            #[cfg(feature = "qa-benchmark")]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-model-browse"),file.rect.center()));
+            if file.clicked() {
+                self.pick_insert_file(ui.ctx(), state);
+            }
+            close = ui.add(chrome::dialog_secondary(self.t("Cancel","取消"))).clicked();
+        });
+        if let Some((source, name)) = chosen {
+            let Some(host) = &self.native else { return true };
+            match host.model_insert_preview(
+                &state.session, &state.base, &source, api::document_stem(&name).into(), self.chinese,
+            ) {
+                Ok(preview) => self.start_model_insert(ui.ctx(), preview),
+                Err(error) => self.error = Some(error),
+            }
+            return true;
+        }
+        close
+    }
+
     pub(super) fn project_menu(&mut self, ui: &mut Ui) {
         ui.set_width(360.0);
         ui.spacing_mut().item_spacing.y = 3.0;
@@ -879,24 +1016,25 @@ impl Workbench {
         if active {
             if project_row(
                 ui,
-                &self.document_name,
+                self.document_label(),
                 "✓",
                 true,
                 !self.busy,
-                &self.document_name,
+                self.document_label(),
             ) {
                 ui.close();
             }
         }
         let mut switch = None;
         for project in self.projects.inactive.iter().rev() {
+            let label = self.untitled_label(&project.name, project.path.as_deref()).unwrap_or(&project.name);
             if project_row(
                 ui,
-                &project.name,
+                label,
                 if project.dirty { dirty_label } else { "" },
                 false,
                 !self.busy,
-                &project.name,
+                label,
             ) {
                 switch = Some(project.session.clone());
             }
@@ -1047,7 +1185,7 @@ fn project_row(
     if current {
         chrome::accent(ui.painter(), response.rect);
     } else if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(response.rect, 0, LINE);
+        ui.painter().rect_filled(response.rect, 0, chrome::colors(ui).line);
     }
     let rect = response.rect.shrink2(Vec2::new(12.0, 0.0));
     let suffix_width = if suffix.is_empty() {
@@ -1059,7 +1197,7 @@ fn project_row(
                 Align2::RIGHT_CENTER,
                 suffix,
                 FontId::proportional(15.0),
-                if current { INK } else { MUTED },
+                if current { chrome::colors(ui).ink } else { chrome::colors(ui).muted },
             )
             .width()
             + 10.0
@@ -1070,7 +1208,7 @@ fn project_row(
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(17.0),
-        if enabled { INK } else { MUTED },
+        if enabled { chrome::colors(ui).ink } else { chrome::colors(ui).muted },
     );
     response.on_hover_text(tooltip).clicked()
 }

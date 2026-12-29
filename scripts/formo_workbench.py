@@ -491,6 +491,12 @@ def workbench_preferences():
 
 NAVIGATION_KEYS = ("invert_wheel", "invert_orbit_y", "middle_drag_pans")
 SELECTION_OUTLINES = ("through_geometry", "visible_contours")
+INTERFACE_THEMES = ("light", "dark", "system")
+INTERFACE_ACCENTS = ("orange", "blue", "green", "red", "purple", "yellow", "white", "light_grey", "system")
+
+
+def valid_window_temperature(value):
+    return type(value) is int and 3500 <= value <= 8500
 
 
 def navigation_preferences(store):
@@ -498,6 +504,19 @@ def navigation_preferences(store):
               for key in NAVIGATION_KEYS}
     values["chinese"] = str(store.value("workbench/language", store.value("language", ""))).lower().startswith("zh")
     values["sidebar_labels"] = str(store.value("workbench/sidebar_labels", "0")).lower() in ("1", "true")
+    theme = store.value("workbench/interface_theme")
+    if theme in INTERFACE_THEMES:
+        values["interface_theme"] = theme
+    # Keep the Qt desktop's General/ appearance settings independent.
+    accent = store.value("workbench/accent")
+    if accent in INTERFACE_ACCENTS:
+        values["accent"] = accent
+    temperature = store.value("workbench/window_temperature_kelvin")
+    # QSettings INI stores can read back integer values as strings.
+    if isinstance(temperature, str) and len(temperature) == 4 and temperature.isdecimal():
+        temperature = int(temperature)
+    if valid_window_temperature(temperature):
+        values["window_temperature_kelvin"] = temperature
     outline = store.value("workbench/selection_outline")
     values["selection_outline"] = outline if outline in SELECTION_OUTLINES else None
     return values
@@ -4043,11 +4062,16 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     document_preferences.validate(save, group_edit)
                 if general:
                     required = {*NAVIGATION_KEYS, "chinese"}
-                    optional = {"sidebar_labels", "selection_outline"}
+                    optional = {"sidebar_labels", "selection_outline", "interface_theme",
+                                "accent", "window_temperature_kelvin"}
                     if (not isinstance(navigation, dict)
                             or not required <= navigation.keys() <= required | optional
                             or any(type(navigation[key]) is not bool for key in required)
                             or ("sidebar_labels" in navigation and type(navigation["sidebar_labels"]) is not bool)
+                            or ("interface_theme" in navigation and navigation["interface_theme"] not in INTERFACE_THEMES)
+                            or ("accent" in navigation and navigation["accent"] not in INTERFACE_ACCENTS)
+                            or ("window_temperature_kelvin" in navigation
+                                and not valid_window_temperature(navigation["window_temperature_kelvin"]))
                             or navigation.get("selection_outline") not in (None, *SELECTION_OUTLINES)):
                         raise ValueError("Choose valid navigation and appearance preferences.")
                 payload = workbench_imports.save_preferences(store, values)
@@ -4057,6 +4081,9 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                     store.setValue("workbench/language", "zh-CN" if navigation["chinese"] else "en")
                     if "sidebar_labels" in navigation:
                         store.setValue("workbench/sidebar_labels", "1" if navigation["sidebar_labels"] else "0")
+                    for key in ("interface_theme", "accent", "window_temperature_kelvin"):
+                        if key in navigation:
+                            store.setValue("workbench/" + key, navigation[key])
                     if "selection_outline" in navigation:
                         if navigation["selection_outline"] is None:
                             store.remove("workbench/selection_outline")

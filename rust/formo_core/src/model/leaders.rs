@@ -62,7 +62,7 @@ pub(super) fn validate(rows: &[Leader], invalid_layer: impl Fn(&str) -> bool) ->
 // The workbench appends dimension moves and label moves to the gesture.
 // Confirmed dimension removals come first so all geometry checks see the
 // surviving bindings. Dispatch checks the complete removal membership.
-pub(super) fn selection_batch(steps: &[formo_api::Step]) -> bool {
+pub(super) fn selection_batch(host: &impl super::Host, steps: &[formo_api::Step]) -> bool {
     use formo_api::{DimensionEdit, EditTargets, ObjectEdit, Step, Target, TopologyEdit as E};
     if steps.len() == 1 {
         return true;
@@ -124,11 +124,28 @@ pub(super) fn selection_batch(steps: &[formo_api::Step]) -> bool {
         }] => {
             d == delta && !items.is_empty() && items.iter().all(|t| matches!(t, Target::Id { .. }))
         }
-        // Mesh displacements are in local axes. Boundary slides use a signed
-        // scalar. The editor converts from the same world vector at the pick.
+        // A mixed M gesture moves loose rows first, then closed placements.
+        // Only the loose rows use local axes. Require one common world
+        // displacement and disjoint owners before the normal edit checks.
         _ => {
             let mut roots = std::collections::HashSet::new();
-            geometry.iter().all(|step| {
+            let (local, mixed) = match geometry {
+                [local @ .., Step::EditObjects {
+                    targets: EditTargets::Items(items),
+                    edit: ObjectEdit::Translate { delta: movement },
+                }] => {
+                    if movement != delta || items.is_empty()
+                        || items.len() + local.len() > formo_api::MAX_OBJECT_EDITS
+                        || !items.iter().all(|target| matches!(target,
+                            Target::Id { id } if roots.insert(id)))
+                    {
+                        return false;
+                    }
+                    (local, true)
+                }
+                _ => (geometry, false),
+            };
+            local.iter().all(|step| {
                 let Step::EditTopology {
                     target: Target::Id { id },
                     expected: Some(handle),
@@ -142,7 +159,13 @@ pub(super) fn selection_batch(steps: &[formo_api::Step]) -> bool {
                     return false;
                 }
                 match edit {
-                    E::MoveElements { .. } | E::MoveWithFolds { .. } => true,
+                    E::MoveElements { delta: motion, .. }
+                    | E::MoveWithFolds { delta: motion, .. } => {
+                        !mixed || host.object(id).is_ok_and(|row| row.is_some_and(|object| {
+                            let frame = super::geometry::Orientation::from(&object);
+                            frame.linear().inverse_axes().apply(*delta) == *motion
+                        }))
+                    }
                     E::MoveElement { .. }
                     | E::MoveConnected { .. }
                     | E::MoveOpeningEdge { .. }
@@ -159,6 +182,7 @@ pub(super) fn selection_batch(steps: &[formo_api::Step]) -> bool {
 pub(super) enum Change {
     Insert(usize, Leader),
     Replace(usize, Leader),
+    Layers(Vec<(usize, Option<String>)>),
     Remove(usize),
     Batch(Vec<Change>),
 }
@@ -168,6 +192,7 @@ impl Change {
         match self {
             // Batched edits can only remove rows or change three coordinates.
             Self::Batch(rows) => rows.len() * 256,
+            Self::Layers(edits) => edits.len() * 2048,
             _ => 32 * 1024,
         }
     }
@@ -189,6 +214,11 @@ impl Change {
                 changes.reverse();
             }
             Self::Replace(i, row) => std::mem::swap(&mut rows[*i], row),
+            Self::Layers(edits) => {
+                for (i, layer) in edits {
+                    std::mem::swap(&mut rows[*i].layer, layer);
+                }
+            }
             Self::Remove(i) => *self = Self::Insert(*i, rows.remove(*i)),
             Self::Insert(i, _) => {
                 let i = *i;

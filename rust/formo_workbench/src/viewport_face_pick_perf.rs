@@ -22,6 +22,7 @@ fn quad(faces: &mut Vec<Triangle>, x: f32, y: f32, z: f32, owner: &str, size: f3
 
 fn down(x: f32, y: f32, z: f32, limit: f32) -> Ray {
     Ray {
+        eye_position: None,
         origin: Vec3::new(x, y, z),
         direction: -Vec3::Z,
         limit,

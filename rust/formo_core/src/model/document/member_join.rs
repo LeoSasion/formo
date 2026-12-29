@@ -68,8 +68,16 @@ impl Weld {
 }
 
 #[derive(Clone, Debug)]
+struct Component {
+    source: String,
+    // Only an in-place promotion exchanges the original name during history.
+    promoted_name: Option<String>,
+}
+
+#[derive(Clone, Debug)]
 pub(in crate::model) struct MemberEdit {
     pub(in crate::model) path: Vec<String>,
+    component: Option<Box<Component>>,
     pub(super) ids: Vec<String>,
     pub(in crate::model) removed: Vec<String>,
     // Only a reviewed workbench operation may append whole child rows.
@@ -85,6 +93,7 @@ impl MemberEdit {
     pub(in crate::model) fn new(path: Vec<String>, rows: Vec<Creation>) -> Self {
         Self {
             path,
+            component: None,
             removed: Vec::new(),
             reviewed_children: 0,
             transfers: Default::default(),
@@ -97,17 +106,64 @@ impl MemberEdit {
     }
 
     pub(in crate::model) fn removal(path: Vec<String>) -> Self {
-        Self {
-            path,
-            removed: Vec::new(),
-            reviewed_children: 0,
-            transfers: Default::default(),
-            affected_definitions: Vec::new(),
-            poses: BTreeMap::new(),
-            ids: Vec::new(),
-            rows: Vec::new(),
-            weld: Weld::default(),
+        Self::new(path, Vec::new())
+    }
+
+    pub(in crate::model) fn component(
+        path: Vec<String>,
+        source: String,
+        object: &formo_api::Object,
+        mesh: Option<crate::model::Mesh>,
+    ) -> Self {
+        let promoted_name = mesh.is_none().then(|| object.name.clone());
+        let rows = mesh
+            .into_iter()
+            .map(|mesh| Creation {
+                object: object.clone(),
+                mesh: Some(mesh),
+                container: None,
+            })
+            .collect();
+        let mut plan = Self::new(path, rows);
+        plan.component = Some(Box::new(Component {
+            source,
+            promoted_name,
+        }));
+        plan
+    }
+
+    pub(in crate::model) fn component_id(&self) -> Option<&String> {
+        let component = self.component.as_ref()?;
+        Some(self.ids.first().unwrap_or(&component.source))
+    }
+
+    pub(super) fn check_component(&self, doc: &Document) -> Result<()> {
+        let Some(component) = &self.component else {
+            return Ok(());
+        };
+        let (rows, family) = doc.visibility_scope(&self.path)?;
+        let row = rows
+            .iter()
+            .find(|row| row.object.id == component.source)
+            .ok_or_else(crate::model::hierarchy::missing)?;
+        if family
+            || row.source_id().is_some()
+            || doc.nested.contains_key(&component.source)
+            || !row
+                .mesh
+                .as_ref()
+                .is_some_and(|mesh| doc.loose(&row.object, mesh))
+            || row.object.drawing_axes.is_some()
+            || row.object.scale_factors.is_some()
+            || row.object.instance_scale.is_some()
+        {
+            return fail("placement", "Select an independent editable leaf.");
         }
+        crate::model::data::check_relocation(
+            doc,
+            &doc.plugin_data,
+            &HashSet::from([self.path[0].as_str()]),
+        )
     }
 
     // Resolve reviewed whole children and complete meshes against the same revision.
@@ -182,6 +238,9 @@ impl MemberEdit {
             updated: self.poses.keys().cloned().collect(),
             ..Default::default()
         };
+        if let Some(component) = &self.component {
+            changes.updated.push(component.source.clone());
+        }
         changes.created.extend(
             self.ids
                 .iter()
@@ -209,6 +268,33 @@ impl MemberEdit {
             .as_mut()
             .expect("verified open group")
             .children;
+        if let Some(Component {
+            source,
+            promoted_name: Some(name),
+        }) = self.component.as_deref_mut()
+        {
+            // The member stays in its original slot and frame. It keeps its
+            // own mesh, including any legacy curve IDs, in both directions.
+            let row = rows
+                .iter_mut()
+                .find(|r| r.object.id == *source)
+                .expect("verified leaf");
+            std::mem::swap(&mut row.object.name, name);
+            row.object.prototype_id = forward.then(|| source.clone());
+            if forward {
+                let mesh = row.mesh.clone().expect("verified independent mesh");
+                doc.nested.insert(
+                    source.clone(),
+                    crate::model::hierarchy::Nested {
+                        mesh,
+                        visible: None,
+                    },
+                );
+            } else {
+                doc.nested.remove(source);
+            }
+            return;
+        }
         if forward {
             rows.append(&mut self.rows);
             self.weld.apply(rows, true);
@@ -290,6 +376,7 @@ impl Document {
         }
         patch.member_edit = Some(Box::new(MemberEdit {
             path,
+            component: None,
             removed: Vec::new(),
             reviewed_children: 0,
             transfers: Default::default(),
@@ -340,6 +427,7 @@ impl Document {
         let mut touched = BTreeMap::<usize, Creation>::new();
         let mut absorbed = BTreeMap::<usize, usize>::new();
         let mut copy_joins = Vec::new();
+        let mut lifted = (kind == JoinKind::Dissolve).then(|| super::array::LiftedRows::new(moved));
         let eligible = |row: &Creation| {
             row.mesh
                 .as_ref()
@@ -424,6 +512,16 @@ impl Document {
                 let Some(mut plan) = plan else {
                     continue;
                 };
+                if kind == JoinKind::Dissolve
+                    && self.scenes.views.iter().any(|view| {
+                        view.hidden(&keep.object) != view.hidden(&take.object)
+                    })
+                {
+                    return fail(
+                        "protected",
+                        "A saved scene shows only one side of this shared edge.",
+                    );
+                }
                 if let Some(rim) = &plan.equator {
                     crate::model::dimensions::bind_equator(
                         &self.dimensions,
@@ -462,7 +560,7 @@ impl Document {
                 object.translation = Some(pose.origin);
                 pose.orientation.write(&mut object);
                 let mesh = item.mesh.as_mut().unwrap();
-                let incoming = if matches!(kind, JoinKind::Copy | JoinKind::Paste) {
+                let incoming = if matches!(kind, JoinKind::Copy | JoinKind::Paste | JoinKind::Dissolve) {
                     plan.incoming.take()
                 } else {
                     None
@@ -477,7 +575,13 @@ impl Document {
                     (&mut topology_left, &mut bytes),
                 )?;
                 pose.placed(mesh.extent())?;
-                if let Some(rows) = incoming {
+                if kind == JoinKind::Dissolve {
+                    if lifted.as_mut().is_some_and(|rows| {
+                        rows.join(&item.object.id, &take.object.id, &change, incoming.as_ref()).is_none()
+                    }) {
+                        lifted = None;
+                    }
+                } else if let Some(rows) = incoming {
                     copy_joins.push(std::sync::Arc::new(CopyJoin {
                         owner: item.object.id.clone(),
                         source: take.object.id.clone(),
@@ -529,6 +633,9 @@ impl Document {
                 &self.plugin_data,
                 &HashSet::from([path[0].as_str()]),
             )?;
+        }
+        if let Some(rows) = lifted {
+            rows.remember(patch);
         }
         Ok(Weld {
             copy_joins,

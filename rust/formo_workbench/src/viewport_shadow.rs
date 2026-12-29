@@ -188,7 +188,9 @@ impl Shadows {
             let vertices: Vec<_> = draw_base
                 .faces
                 .chunks_exact(3)
-                .filter(|f| f[0].opacity > 0.5)
+                // Match the desktop's 70% caster threshold after resolving
+                // the face material, colour alpha and independent layer opacity.
+                .filter(|f| f[0].opacity >= 0.7)
                 .flatten()
                 .copied()
                 .collect();

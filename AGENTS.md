@@ -81,6 +81,13 @@
 
 - Maintain bilingual guides in Simplified Chinese at their original paths and in English under [docs/locales/en](docs/locales/en/README.md). Keep examples, prerequisites and links in sync. Identify legacy Qt behavior, current Rust features, offline verification and planned capabilities explicitly.
 
+## Shared build cache on Windows
+
+- On this machine, keep all FORMO compilation caches on D:. The checkout's local `.cargo/config.toml` sets `build.target-dir` to `D:\formo-cargo-cache\shared`. Run Cargo from the repository root or a subdirectory. When preparing another worktree for an agent, copy this ignored config once if absent, preserving any existing settings. Verify the resolved directory with `cargo metadata --no-deps --format-version 1 --manifest-path rust/Cargo.toml`. Scope any overrides to FORMO processes. If D: is unavailable or short on space, report it before building and never fall back to C:.
+- Share compatible dependencies and incremental outputs across agents, worktrees and milestones. The lead agent coordinates builds, combines duplicate requests and serializes writes to the shared target. Keep source edits parallel. Verify the source revision and build settings before reusing a binary. Stage any executable needed for ongoing tests outside the cache before another build can overwrite it.
+- Keep `[env]` with `FORMO_CHECKOUT_ROOT = { value = ".", relative = true, force = true }` in the local Cargo config in each shared-cache checkout. Run Cargo from inside the checkout being built, including when passing `--manifest-path`. This gives the local `formo_api` crate a tracked input when switching worktrees without invalidating third-party dependencies. Use a new directory for a different source snapshot if the files retain their old timestamps.
+- Use a separate project cache on D: only when isolation is required, such as a clean release verification. Record the reason and path. Check free space before large builds and monitor cache growth. Keep models, checkpoints and test evidence outside cache directories. Obtain explicit confirmation for the exact scope before deleting caches or running `cargo clean`.
+
 ## Interactive testing
 
 - Run one FORMO test client at a time across Qt, Rust desktop, and Web. Before launching, close previous FORMO test windows and tabs and stop stale test servers. Close the current client before switching clients or rendering backends. Clean up after testing unless the user asks to leave a client open.

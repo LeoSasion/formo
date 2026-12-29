@@ -14,6 +14,7 @@ pub(super) use intersections::{collinear, IntersectionBudget};
 pub use intersections::{SnapLine, StrokeSight};
 pub(super) use sections::SectionBudget;
 mod edit;
+pub(super) mod circular;
 pub(super) use edit::{bevel, fold, follow, imprint};
 pub(super) mod join;
 mod lineage;
@@ -22,7 +23,7 @@ pub(super) mod subset;
 pub(super) use linked::connected_vertices;
 mod offset;
 mod opening;
-pub(super) use opening::edit_controls;
+pub(super) use opening::{edit_controls, rectangle_rim};
 pub use opening::{Opening, Panel, Rim};
 mod pull;
 mod scaling;
@@ -100,7 +101,9 @@ pub(super) fn check_source(
             | Edit::StyleEdges { .. }
             | Edit::SetHidden { .. }
             | Edit::InsetRectangle { .. }
+            | Edit::OffsetFace { .. }
             | Edit::InsetLoop { .. }
+            | Edit::InsetCircle { .. }
             | Edit::CutFace { .. }
             | Edit::CutAcross { .. }
             | Edit::SplitFace { .. } => {
@@ -138,6 +141,9 @@ fn invalid() -> Failure {
 /// FM and workbench builders allocate vertices on first use in the edge list.
 /// Translate every original face ring to those same ordinals.
 pub(super) fn local(mesh: &Mesh) -> Result<MeshTopology> {
+    if mesh.pictures().is_some() {
+        return fail("reference_image", "Pictures have no editable topology.");
+    }
     local_wire(&mesh.wire())
 }
 

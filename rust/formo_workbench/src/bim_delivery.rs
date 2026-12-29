@@ -1,7 +1,7 @@
 //! Native project structure, review and independently validated BIM delivery.
 use std::{collections::BTreeMap, path::PathBuf, sync::mpsc, time::Duration};
 
-use eframe::egui::{self, ComboBox, Context, Key, ScrollArea, Ui};
+use eframe::egui::{self, Context, Key, ScrollArea, Ui};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -513,12 +513,12 @@ fn choice(ui: &mut Ui, id: &str, label: &str, value: &mut Value, options: Vec<(V
         .map(|(_, label)| label.clone())
         .unwrap_or_else(|| value_text(value));
     ui.label(label);
-    ComboBox::from_id_salt(id)
+    chrome::combo_box(id)
         .width(300.0)
         .selected_text(selected)
         .show_ui(ui, |ui| {
             for (key, name) in options {
-                ui.selectable_value(value, key, name);
+                chrome::combo_option(ui, value, key, name);
             }
         });
 }
@@ -728,7 +728,7 @@ fn spatial_form(
 
 fn psets(ui: &mut Ui, node: &mut Value, properties: &Properties, conditional: &[String], zh: bool) {
     for (pset, properties) in properties {
-        egui::CollapsingHeader::new(pset).show(ui, |ui| {
+        chrome::section(ui, ("bim-pset", pset), pset, false, |ui| {
             for (key, kind) in properties {
                 field(ui, key, key, &mut node["psets"][pset][key], kind, zh);
                 let exception = format!("{pset}.{key}");
@@ -795,7 +795,7 @@ fn quality_form(
         {
             ui.push_id(index, |ui| {
                 let (_, rect) = super::inspector::collection_row(ui, label, index == 2, 0.0, false);
-                super::inspector::row_text(ui, rect, label, 11.0, chrome::INK);
+                super::inspector::row_text(ui, rect, label, 11.0, chrome::colors(ui).ink);
                 let status = if complete {
                     l("Recorded", "已填写")
                 } else {
@@ -806,7 +806,7 @@ fn quality_form(
                     egui::Align2::RIGHT_CENTER,
                     status,
                     egui::FontId::proportional(14.0),
-                    chrome::MUTED,
+                    chrome::colors(ui).muted,
                 );
             });
         }
@@ -872,7 +872,7 @@ fn quality_review(
     );
     let rows = &data.quality[family];
     *selected = (*selected).min(rows.len().saturating_sub(1));
-    ComboBox::from_id_salt("checks")
+    chrome::combo_box("checks")
         .width(ui.available_width().min(320.0))
         .selected_text(
             rows.get(*selected)
@@ -881,7 +881,7 @@ fn quality_review(
         )
         .show_ui(ui, |ui| {
             for (index, row) in rows.iter().enumerate() {
-                ui.selectable_value(selected, index, check_label(row, zh));
+                chrome::combo_option(ui, selected, index, check_label(row, zh));
             }
         });
     if let Some(row) = rows.get(*selected) {
@@ -943,12 +943,13 @@ fn object_form(ui: &mut Ui, data: &mut Workflow, selected: &mut usize, zh: bool)
         return;
     }
     *selected = (*selected).min(data.objects.len() - 1);
-    ComboBox::from_id_salt("objects")
+    chrome::combo_box("objects")
         .width(400.0)
         .selected_text(&data.objects[*selected].name)
         .show_ui(ui, |ui| {
             for (index, object) in data.objects.iter().enumerate() {
-                ui.selectable_value(
+                chrome::combo_option(
+                    ui,
                     selected,
                     index,
                     format!("{} · {}", object.class_name, object.name),
@@ -1059,7 +1060,7 @@ fn object_form(ui: &mut Ui, data: &mut Workflow, selected: &mut usize, zh: bool)
         field(ui, "tag", "Tag", &mut current["tag"], "text", zh);
     }
     if schema.layer_required {
-        egui::CollapsingHeader::new(l("Material layers", "材料层")).show(ui, |ui| {
+        chrome::section(ui, "bim-layers", l("Material layers", "材料层"), false, |ui| {
             for (key, label) in [
                 ("thickness", l("Thickness (m)", "厚度 (m)")),
                 ("offset", l("Offset (m)", "偏移 (m)")),

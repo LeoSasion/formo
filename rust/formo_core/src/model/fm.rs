@@ -67,6 +67,70 @@ pub(super) const LIN_FORMAT: u8 = 28;
 pub(super) const LINE_COLOR_FORMAT: u8 = 29;
 pub(super) const LINE_TEXT_FORMAT: u8 = 30;
 pub(super) const KEPT_FORMAT: u8 = 31;
+pub(super) const REFERENCE_FORMAT: u8 = 32;
+pub(super) const FADED_REFERENCE_FORMAT: u8 = 33;
+pub(super) const RESIZED_REFERENCE_FORMAT: u8 = 34;
+const STRETCHED_REFERENCE_FORMAT: u8 = 35;
+const LOCKED_REFERENCE_FORMAT: u8 = 36;
+pub(super) const PICTURE_FORMAT: u8 = 37;
+pub(super) const MULTI_PICTURE_FORMAT: u8 = 38;
+pub(super) const FACE_ME_FORMAT: u8 = 39;
+pub(super) const INITIAL_FIGURE_FORMAT: u8 = 40;
+// A layer can silence an active plane. Preserve the full inner file format
+// so the existing picture, scene and geometry gates still apply independently.
+pub(super) const SECTION_LAYER_FORMAT: u8 = 41;
+// Legacy scene UIDs select active sections while keeping live frame visibility.
+// A legacy box may also require a different clip order than its native UID.
+pub(super) const QT_CUT_FORMAT: u8 = 42;
+// Keep the complete previous header inside this gate, including section
+// visibility (41/42) and its independent content, scene and base formats.
+pub(super) const LAYER_FOLDER_FORMAT: u8 = 43;
+// Omitting a nonprinting flag would silently change output. Keep the full
+// previous format, including the optional folder header, behind this gate.
+pub(super) const LAYER_PRINT_FORMAT: u8 = 44;
+// Shared piece sizes affect every layer without its own override. Keep
+// them even when no current layer uses the corresponding hatch.
+pub(super) const BRICK_LIBRARY_FORMAT: u8 = 45;
+// Face opacity also applies without colour by layer. It must never be
+// silently flattened into the alpha channel of the optional layer colour.
+pub(super) const LAYER_OPACITY_FORMAT: u8 = 46;
+// Paper widths are independent of palette colours, face transparency and
+// the global screen-space section stroke. Preserve the complete inner file.
+pub(super) const LAYER_PEN_FORMAT: u8 = 47;
+
+pub(super) fn qt_cut_minimum(
+    book: &super::scenes::Book,
+    sections: &[super::cuts::Section],
+) -> Option<u8> {
+    if book.has_qt_cut_refs() {
+        Some(QT_SCENE_FORMAT)
+    } else if sections.iter().any(|s| s.after_plane) {
+        Some(SECTION_FORMAT)
+    } else {
+        None
+    }
+}
+
+// The two plane vectors already carry the size. Older files require them
+// to agree with the material tile, including stretched placements.
+pub(super) fn reference_format(
+    rows: &[super::textures::Reference],
+    textures: &super::textures::Library,
+) -> Option<u8> {
+    if rows.is_empty() {
+        None
+    } else if rows.iter().any(|r| r.locked) {
+        Some(LOCKED_REFERENCE_FORMAT)
+    } else if rows.iter().any(|r| textures.get(&r.material).is_some_and(|tile| !r.matches_tile_or_pixels(tile))) {
+        Some(STRETCHED_REFERENCE_FORMAT)
+    } else if rows.iter().any(|r| textures.get(&r.material).is_some_and(|tile| !r.valid(tile.metres))) {
+        Some(RESIZED_REFERENCE_FORMAT)
+    } else if rows.iter().any(|r| r.opacity != 100) {
+        Some(FADED_REFERENCE_FORMAT)
+    } else {
+        Some(REFERENCE_FORMAT)
+    }
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
@@ -147,7 +211,99 @@ pub(super) fn needs_terrain_format(entry: &Creation) -> bool {
             })
 }
 
+#[derive(Serialize)]
+pub(super) struct LayerName<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    linetype: Option<LineKey>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lineweight: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cut_weight: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<formo_api::LayerColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hatch_color: Option<formo_api::HatchColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hatch_ground: Option<formo_api::HatchColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hatch_offset: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    brick: Option<formo_api::BrickSize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    joints: Option<formo_api::JointStyle>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    mortar: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hatch: Option<HatchKey>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hatch_angle: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hatch_scale: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hatch_on_paper: Option<bool>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    hatch_cross: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    locked: Option<bool>,
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    printable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    visible: Option<bool>,
+}
+
+fn encode_layer(l: &Layer) -> LayerName<'_> {
+    LayerName {
+        folder: l.folder.as_deref(),
+        lineweight: l.lineweight,
+        cut_weight: l.cut_weight,
+        color: l.color,
+        hatch_color: l.hatch.and_then(|h| h.ink),
+        hatch_ground: l.hatch.and_then(|h| h.ground),
+        hatch_offset: l.hatch.and_then(|h| h.offset_mm),
+        brick: l.hatch.and_then(|h| h.brick_mm),
+        joints: l.hatch.and_then(|h| h.joints),
+        mortar: l.hatch.is_some_and(|h| h.mortar),
+        linetype: match &l.lin {
+            Some(name) => Some(LineKey::Custom(format!("lin:{name}"))),
+            None if l.linetype.continuous() => None,
+            None => Some(LineKey::Builtin(l.linetype)),
+        },
+        hatch: l.hatch.map(|h| match &l.pat {
+            Some(name) => HatchKey::Imported(format!("pat:{name}")),
+            None => HatchKey::Builtin(h.pattern),
+        }),
+        hatch_angle: l.hatch.map(|h| h.angle).filter(|&x| x != 0.),
+        hatch_on_paper: l.hatch.and_then(|h| h.on_paper),
+        hatch_cross: l.hatch.is_some_and(|h| h.cross),
+        hatch_scale: l.hatch.map(|h| h.scale).filter(|&x| x != 1.),
+        locked: l.locked.then_some(true),
+        name: &l.name,
+        opacity: (l.opacity != 1.).then_some(l.opacity),
+        printable: (!l.printable).then_some(false),
+        visible: (!l.visible).then_some(false),
+    }
+}
+
+pub(super) fn encode_layers<'a>(layers: &'a [Layer], qt_opaque: &[bool]) -> Vec<LayerName<'a>> {
+    let mut rows: Vec<_> = layers.iter().map(encode_layer).collect();
+    // Qt elided the default before rounding. Only the initial proof of
+    // an old file or template reproduces a rounded, explicit 1.0.
+    for (row, &explicit) in rows.iter_mut().zip(qt_opaque) {
+        if explicit && row.opacity.is_none() {
+            row.opacity = Some(1.);
+        }
+    }
+    rows
+}
+
 pub(super) struct Presentation<'a> {
+    pub bricks: &'a formo_api::BrickLibrary,
+    pub initial_figure: Option<&'a str>,
     pub kept: &'a [Creation],
     pub text_labels: &'a [super::leaders::Leader],
     pub sections: &'a [super::cuts::Section],
@@ -155,6 +311,7 @@ pub(super) struct Presentation<'a> {
     pub line_types: &'a super::lin::Styles,
     pub named_scenes: &'a super::scenes::Book,
     pub textures: &'a super::textures::Library,
+    pub reference_images: &'a [super::textures::Reference],
     pub site: &'a super::survey::Book,
     pub guides: &'a [formo_api::ConstructionGuide],
     pub workbench: Option<&'a super::fm_input::Workbench>,
@@ -167,6 +324,7 @@ pub(super) fn snapshot<'a>(
     tree: &'a super::hierarchy::FileTree<'a>,
     materials: &'a Palette,
     layers: &'a [Layer],
+    layer_folders: &'a [formo_api::LayerFolder],
     dimensions: &'a [super::dimensions::Dimension],
     plugin_data: &'a super::data::Records,
     presentation: Presentation<'a>,
@@ -175,6 +333,20 @@ pub(super) fn snapshot<'a>(
     struct File<'a, G, M, P> {
         app_version: &'a str,
         igz_format: u8,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pen_content_format: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        opacity_content_format: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        brick_content_format: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        print_content_format: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        layer_content_format: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        content_format: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        initial_figure: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
         scene_format: Option<u8>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -189,6 +361,8 @@ pub(super) fn snapshot<'a>(
     struct Scene<'a, G, M, P> {
         #[serde(skip_serializing_if = "Option::is_none")]
         active_layer: Option<&'a str>,
+        #[serde(skip_serializing_if = "formo_api::BrickLibrary::is_empty")]
+        bricks: &'a formo_api::BrickLibrary,
         #[serde(skip_serializing_if = "Option::is_none")]
         camera: Option<&'a super::fm_input::Camera>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -212,6 +386,10 @@ pub(super) fn snapshot<'a>(
         #[serde(skip_serializing_if = "super::lin::Colors::is_empty")]
         linetype_colors: &'a super::lin::Colors,
         ifc_namespace: &'a str,
+        #[serde(skip_serializing_if = "<[formo_api::LayerFolder]>::is_empty")]
+        native_layer_folders: &'a [formo_api::LayerFolder],
+        #[serde(flatten)]
+        legacy_layer_folders: Option<&'a super::fm_input::LegacyLayerFolders>,
         #[serde(skip_serializing_if = "Option::is_none")]
         layers: Option<Vec<LayerName<'a>>>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -232,6 +410,8 @@ pub(super) fn snapshot<'a>(
         legacy_scenes: Option<&'a super::scenes::qt::Legacy>,
         #[serde(skip_serializing_if = "super::textures::Library::is_empty")]
         material_images: &'a super::textures::Library,
+        #[serde(skip_serializing_if = "<[super::textures::Reference]>::is_empty")]
+        reference_images: &'a [super::textures::Reference],
         #[serde(skip_serializing_if = "super::survey::Book::empty")]
         site: &'a super::survey::Book,
         #[serde(skip_serializing_if = "<[super::leaders::Leader]>::is_empty")]
@@ -240,40 +420,6 @@ pub(super) fn snapshot<'a>(
         units: Option<&'a super::fm_input::Units>,
         #[serde(skip_serializing_if = "Option::is_none")]
         views: Option<&'a super::fm_input::Views>,
-    }
-    #[derive(Serialize)]
-    struct LayerName<'a> {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        linetype: Option<LineKey>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        color: Option<formo_api::LayerColor>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        hatch_color: Option<formo_api::HatchColor>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        hatch_ground: Option<formo_api::HatchColor>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        hatch_offset: Option<[f64; 2]>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        brick: Option<formo_api::BrickSize>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        joints: Option<formo_api::JointStyle>,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        mortar: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        hatch: Option<HatchKey>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        hatch_angle: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        hatch_scale: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        hatch_on_paper: Option<bool>,
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        hatch_cross: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        locked: Option<bool>,
-        name: &'a str,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        visible: Option<bool>,
     }
     type SignedPlacement = (
         i8,
@@ -301,6 +447,10 @@ pub(super) fn snapshot<'a>(
     }
     #[derive(Serialize)]
     struct Group<'a> {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        picture: Option<&'a super::textures::Reference>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pictures: Option<&'a [super::textures::Reference]>,
         #[serde(skip_serializing_if = "Option::is_none")]
         axes: Option<[f64; 16]>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -430,7 +580,10 @@ pub(super) fn snapshot<'a>(
                 let [[a, b, c], [d, e, f], [g, h, i]] = rows.0;
                 Placement::Rigid([a, d, g, 0., b, e, h, 0., c, f, i, 0., x, y, z, 1.])
             };
+            let pictures = mesh.filter(|_| first).and_then(Mesh::pictures);
             Group {
+                picture: pictures.filter(|rows| rows.len() == 1).map(|rows| &rows[0]),
+                pictures: pictures.filter(|rows| rows.len() > 1),
                 terrain: entry.container.as_ref().and_then(|c| c.terrain),
                 text3d: entry.container.as_ref().and_then(|c| c.text.as_ref()),
                 scale_factors: object.scale_factors.as_deref().copied(),
@@ -517,6 +670,8 @@ pub(super) fn snapshot<'a>(
     };
     let groups = objects.iter().map(move |entry| writer.group(entry));
     let Presentation {
+        bricks,
+        initial_figure: template,
         kept,
         workbench,
         curves,
@@ -527,6 +682,7 @@ pub(super) fn snapshot<'a>(
         line_types: library,
         named_scenes,
         textures,
+        reference_images,
         site,
         text_labels,
     } = presentation;
@@ -545,8 +701,19 @@ pub(super) fn snapshot<'a>(
     let protos = numbered(tree, kept, workbench, curves)
         .map(move |(row, ids)| Proto(ids, row.mesh.as_ref(), materials));
     let mut igz_format = 1;
+    let mut max_pictures = 0;
+    let mut face_me = false;
+    let mut initial_figure = None;
     let mut scaled_instances = false;
     for entry in super::hierarchy::walk(objects).chain(kept) {
+        if let Some(rows) = entry.mesh.as_ref().and_then(Mesh::pictures) {
+            max_pictures = max_pictures.max(rows.len());
+            let upright = rows.iter().any(|row| row.face_me);
+            face_me |= upright;
+            if upright && template == Some(entry.object.id.as_str()) {
+                initial_figure = template;
+            }
+        }
         scaled_instances |= entry.object.instance_scale.is_some();
         if entry.container.as_ref().is_some_and(|c| c.text.is_some()) {
             igz_format = igz_format.max(TEXT_FORMAT);
@@ -616,10 +783,75 @@ pub(super) fn snapshot<'a>(
     } else {
         CURVE_FORMAT
     };
+    let content = if initial_figure.is_some() {
+        INITIAL_FIGURE_FORMAT
+    } else if face_me {
+        FACE_ME_FORMAT
+    } else if max_pictures > 1 {
+        MULTI_PICTURE_FORMAT
+    } else if max_pictures == 1 {
+        PICTURE_FORMAT
+    } else {
+        reference_format(reference_images, textures).unwrap_or(if kept.is_empty() {
+            scene_format
+        } else {
+            KEPT_FORMAT
+        })
+    };
+    let layered = sections.iter().any(|s| s.layer.is_some());
+    let qt_cuts = qt_cut_minimum(named_scenes, sections).is_some();
+    let inner = if qt_cuts {
+        QT_CUT_FORMAT
+    } else if layered {
+        SECTION_LAYER_FORMAT
+    } else {
+        content
+    };
+    let print_content = if layer_folders.is_empty() {
+        inner
+    } else {
+        LAYER_FOLDER_FORMAT
+    };
+    let unprinted =
+        layers.iter().any(|l| !l.printable) && !workbench.is_some_and(|w| w.legacy_print);
+    let brick_content = if unprinted {
+        LAYER_PRINT_FORMAT
+    } else {
+        print_content
+    };
+    let shared_bricks = !bricks.is_empty() && !workbench.is_some_and(|w| w.legacy_bricks);
+    let opacity_content = if shared_bricks {
+        BRICK_LIBRARY_FORMAT
+    } else {
+        brick_content
+    };
+    let qt_opaque = workbench.and_then(|w| w.legacy_opacity.as_deref());
+    let has_opacity = qt_opaque.is_none() && layers.iter().any(|l| l.opacity != 1.);
+    let pen_content = if has_opacity {
+        LAYER_OPACITY_FORMAT
+    } else {
+        opacity_content
+    };
+    let has_pens = !workbench.is_some_and(|w| w.legacy_pens)
+        && layers
+            .iter()
+            .any(|l| l.lineweight.is_some() || l.cut_weight.is_some());
     File {
         app_version: workbench.map_or(env!("CARGO_PKG_VERSION"), |m| &m.version),
-        igz_format: if kept.is_empty() { scene_format } else { KEPT_FORMAT },
-        scene_format: (!kept.is_empty()).then_some(scene_format),
+        initial_figure,
+        igz_format: if has_pens {
+            LAYER_PEN_FORMAT
+        } else {
+            pen_content
+        },
+        pen_content_format: has_pens.then_some(pen_content),
+        opacity_content_format: has_opacity.then_some(opacity_content),
+        brick_content_format: shared_bricks.then_some(brick_content),
+        print_content_format: unprinted.then_some(print_content),
+        layer_content_format: (!layer_folders.is_empty()).then_some(inner),
+        content_format: (layered || qt_cuts).then_some(content),
+        scene_format: (max_pictures > 0 || !kept.is_empty() || !reference_images.is_empty())
+            .then_some(scene_format),
         base_format: (include_colors
             || include_lin
             || line_types
@@ -631,13 +863,17 @@ pub(super) fn snapshot<'a>(
         curve_ids: curves,
         layout: plain.then_some("plain-json"),
         scene: Scene {
+            bricks,
             sections,
             hatch_patterns,
             line_types: &library.custom,
             linetype_colors: &library.colors,
             named_scenes,
+            native_layer_folders: layer_folders,
+            legacy_layer_folders: workbench.and_then(|w| w.legacy_layer_folders.as_ref()),
             legacy_scenes: workbench.and_then(|w| w.legacy_scenes.as_deref()),
             material_images: textures,
+            reference_images,
             site,
             text_labels,
             north_deg: ctx.north_deg.filter(|v| *v != 0.),
@@ -668,43 +904,19 @@ pub(super) fn snapshot<'a>(
             ifc_namespace: &ctx.namespace,
             // Omit the implicit Layer 0 for byte-identical legacy snapshots.
             layers: (layers.len() > 1
+                || qt_opaque.is_some()
                 || layers.first().is_some_and(|l| {
                     !l.writable()
+                        || l.opacity != 1.
+                        || l.lineweight.is_some()
+                        || l.cut_weight.is_some()
+                        || !l.printable
                         || !l.linetype.continuous()
                         || l.lin.is_some()
                         || l.hatch.is_some()
                         || l.color.is_some()
                 }))
-            .then(|| {
-                layers
-                    .iter()
-                    .map(|l| LayerName {
-                        color: l.color,
-                        hatch_color: l.hatch.and_then(|h| h.ink),
-                        hatch_ground: l.hatch.and_then(|h| h.ground),
-                        hatch_offset: l.hatch.and_then(|h| h.offset_mm),
-                        brick: l.hatch.and_then(|h| h.brick_mm),
-                        joints: l.hatch.and_then(|h| h.joints),
-                        mortar: l.hatch.is_some_and(|h| h.mortar),
-                        linetype: match &l.lin {
-                            Some(name) => Some(LineKey::Custom(format!("lin:{name}"))),
-                            None if l.linetype.continuous() => None,
-                            None => Some(LineKey::Builtin(l.linetype)),
-                        },
-                        hatch: l.hatch.map(|h| match &l.pat {
-                            Some(name) => HatchKey::Imported(format!("pat:{name}")),
-                            None => HatchKey::Builtin(h.pattern),
-                        }),
-                        hatch_angle: l.hatch.map(|h| h.angle).filter(|&x| x != 0.),
-                        hatch_on_paper: l.hatch.and_then(|h| h.on_paper),
-                        hatch_cross: l.hatch.is_some_and(|h| h.cross),
-                        hatch_scale: l.hatch.map(|h| h.scale).filter(|&x| x != 1.),
-                        locked: l.locked.then_some(true),
-                        name: &l.name,
-                        visible: (!l.visible).then_some(false),
-                    })
-                    .collect()
-            }),
+            .then(|| encode_layers(layers, qt_opaque.unwrap_or_default())),
             materials: (!materials.is_empty()
                 || !workbench.is_some_and(|m| m.omit_empty_materials))
             .then(|| {

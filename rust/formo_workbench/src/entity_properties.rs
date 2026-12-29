@@ -7,7 +7,7 @@ use serde_json::json;
 use super::{Workbench, drafting::committed_field, inspector::field_row};
 use crate::{
     api,
-    chrome::{self, MUTED},
+    chrome,
 };
 
 #[derive(Default, Deserialize)]
@@ -145,7 +145,7 @@ impl Workbench {
         } else {
             "圆弧"
         };
-        ui.label(RichText::new(self.t("Geometry", "几何属性")).strong());
+        ui.label(RichText::new(self.t("Geometry", "几何属性")).font(chrome::medium(16.0)));
         field_row(ui, self.t("Type", "类型"), |ui| {
             ui.label(self.t(en, zh));
         });
@@ -201,7 +201,7 @@ impl Workbench {
             ui.label(self.units.length(curve.radius));
         });
         ui.separator();
-        ui.label(RichText::new(self.t("Assignment", "归属")).strong());
+        ui.label(RichText::new(self.t("Assignment", "归属")).font(chrome::medium(16.0)));
         let mut layer = if curve.layers.len() == 1 {
             Some(curve.layers[0].as_str())
         } else {
@@ -244,7 +244,7 @@ impl Workbench {
                 "Changing the segment count rebuilds the curve in a single undo step.",
                 "修改分段数会重建该曲线，可一步撤销。",
             ))
-            .color(MUTED),
+            .color(chrome::colors(ui).muted),
         );
     }
 
@@ -270,7 +270,7 @@ impl Workbench {
                     "Place it against a face to cut an opening.",
                     "贴靠一个面即可切出开洞。",
                 ))
-                .color(MUTED),
+                .color(chrome::colors(ui).muted),
             );
         }
     }

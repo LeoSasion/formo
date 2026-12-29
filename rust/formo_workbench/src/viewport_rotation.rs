@@ -74,6 +74,7 @@ impl Viewport {
             return None;
         }
         let axes = cage.frame.frame.transposed().0.map(DVec3::from_array);
+        let colors = crate::chrome::context_colors(painter.ctx());
         let mut hot = None;
         let mut nearest = 9.;
         for i in 0..3 {
@@ -126,21 +127,18 @@ impl Viewport {
                         }
                         for d in [egui::vec2(4., 0.), egui::vec2(0., 4.)] {
                             let line = [pixel - d, pixel + d];
-                            painter.line_segment(
-                                line,
-                                egui::Stroke::new(3.5_f32, crate::chrome::PANEL),
-                            );
-                            painter.line_segment(
-                                line,
-                                egui::Stroke::new(1.8_f32, crate::chrome::MARKER),
-                            );
+                            painter.line_segment(line, Stroke::new(3.5_f32, colors.panel));
+                            painter.line_segment(line, Stroke::new(1.8_f32, colors.marker));
                         }
                     }
                 }
             }
         }
         let (pixel, grip) = hot?;
-        painter.circle_stroke(pixel, 7., egui::Stroke::new(1.5_f32, crate::chrome::MARKER));
+        if dark_workspace(painter.ctx()) {
+            painter.circle_stroke(pixel, 7., Stroke::new(3.25_f32, colors.panel));
+        }
+        painter.circle_stroke(pixel, 7., Stroke::new(1.5_f32, colors.marker));
         Some(grip)
     }
 }
@@ -260,11 +258,15 @@ impl PickKey {
         }
     }
 
+    pub(super) fn source_slot(self) -> Option<usize> {
+        Some(self.slot.checked_sub(1)? as usize)
+    }
+
     pub(super) fn source(
         self,
         scene: &Geometry,
     ) -> Option<(&formo_core::model::display::PickSource, usize)> {
-        let slot = self.slot.checked_sub(1)? as usize;
+        let slot = self.source_slot()?;
         Some((scene.pick_sources.get(slot)?, self.index as usize))
     }
 }
@@ -272,7 +274,6 @@ impl PickKey {
 #[derive(Clone, Copy, Default)]
 pub(super) struct PickRefs<'a> {
     pub(super) edge: Option<&'a Edge>,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) face: Option<&'a Triangle>,
 }
 
@@ -308,7 +309,9 @@ impl Geometry {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some([origin, normal]) = hit.source.face.and_then(|t| self.pick_plane(t)) {
             anchor.normal = normal;
-            if matches!(hit.inference, Some(Inference::Face)) {
+            // The area-weighted face center is also computed in display
+            // precision. Keep its in-plane position on the picked occurrence.
+            if matches!(hit.inference, Some(Inference::Face | Inference::FaceCenter)) {
                 let p = DVec3::from(anchor.position);
                 let n = DVec3::from(normal);
                 anchor.position = (p - n * (p - DVec3::from(origin)).dot(n)).to_array();

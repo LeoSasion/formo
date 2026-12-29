@@ -7,7 +7,7 @@ use super::{
     cuts::{Section, Shape},
     fail, hierarchy, Creation, Result,
 };
-use formo_api::{Failure, Layer, SceneCamera, SceneEdit};
+use formo_api::{Failure, Layer, ModelingAids, SceneCamera, SceneEdit};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::Arc};
 
@@ -70,6 +70,10 @@ struct Cut {
 }
 
 impl View {
+    pub(super) fn hidden_layers(&self) -> &[String] {
+        &self.hidden_layers
+    }
+
     pub(super) fn layer_visible(&self, layer: &Layer) -> bool {
         self.hidden_layers.binary_search(&layer.name).is_err()
     }
@@ -80,20 +84,42 @@ impl View {
             .map_or(o.hidden, |ids| ids.binary_search(&o.id).is_ok())
     }
 
-    pub(super) fn sections(&self, cuts: &[Section]) -> Result<Vec<Section>> {
-        if self
-            .qt_display
+    fn recalls_sections(&self) -> bool {
+        self.qt_display
             .as_ref()
-            .is_some_and(|q| !q.recalls_sections())
-        {
+            .is_none_or(|q| q.recalls_sections())
+    }
+
+    pub(super) fn recalled_aids(&self, current: ModelingAids) -> ModelingAids {
+        if self.recalls_sections() {
+            return self.aids;
+        }
+        // Older Qt scenes omitted the section switches but still saved fill in style.
+        ModelingAids {
+            show_section_planes: current.show_section_planes,
+            show_section_cuts: current.show_section_cuts,
+            ..self.aids
+        }
+    }
+
+    pub(super) fn sections(&self, cuts: &[Section]) -> Result<Vec<Section>> {
+        if !self.recalls_sections() {
             return Ok(cuts.to_vec());
         }
         let mut rows = cuts.to_vec();
-        for s in &mut rows {
-            let saved = self.cuts.iter().find(|c| c.id == s.id);
-            s.active = saved.is_some_and(|c| c.active);
-            if let Some(c) = saved {
-                s.frame = c.frame;
+        if let Some(display) = &self.qt_display {
+            // Qt recalls the two active UIDs but keeps each live frame.
+            let active = display.resolve_cuts(cuts)?;
+            for s in &mut rows {
+                s.active = active.contains(&Some(s.id));
+            }
+        } else {
+            for s in &mut rows {
+                let saved = self.cuts.iter().find(|c| c.id == s.id);
+                s.active = saved.is_some_and(|c| c.active);
+                if let Some(c) = saved {
+                    s.frame = c.frame;
+                }
             }
         }
         if rows != cuts {
@@ -230,6 +256,66 @@ fn valid_camera(c: &SceneCamera) -> bool {
 }
 
 impl Book {
+    // A component extracted from part of a mesh must follow its source in
+    // every saved view. A single component cannot represent mixed masks.
+    // The document prunes retired sources only after staging the new tree.
+    pub(super) fn component_visibility(
+        &self,
+        sources: &[&str],
+        component: &str,
+        control: &super::RequestControl,
+    ) -> Result<Option<Self>> {
+        let (first, rest) = sources.split_first().ok_or_else(missing)?;
+        let mut next = None;
+        for (i, view) in self.views.iter().enumerate() {
+            control.check()?;
+            let Some(ids) = &view.hidden_objects else { continue };
+            let hidden = |id: &str| ids.binary_search_by(|s| s.as_str().cmp(id)).is_ok();
+            let masked = hidden(first);
+            if rest.iter().any(|id| hidden(id) != masked) {
+                return fail("protected", "A saved scene shows only part of this component.");
+            }
+            if masked {
+                let Err(at) = ids.binary_search_by(|s| s.as_str().cmp(component)) else {
+                    return Err(missing());
+                };
+                let book = next.get_or_insert_with(|| self.clone());
+                let mut mask = Vec::with_capacity(ids.len() + 1);
+                mask.extend_from_slice(&ids[..at]);
+                mask.push(component.to_owned());
+                mask.extend_from_slice(&ids[at..]);
+                Arc::make_mut(&mut book.views[i]).hidden_objects = Some(mask.into());
+            }
+        }
+        Ok(next)
+    }
+
+    // A new name is absent from every validated mask. Preserve each scene's
+    // own captured controls, including Qt display and section references.
+    pub(super) fn hide_new_layer(
+        &self,
+        name: &str,
+        control: &super::RequestControl,
+    ) -> Result<Option<Self>> {
+        if self.views.is_empty() {
+            return Ok(None);
+        }
+        let mut next = self.clone();
+        for row in &mut next.views {
+            control.check()?;
+            let view = Arc::make_mut(row);
+            let Err(at) = view.hidden_layers.binary_search_by(|key| key.as_str().cmp(name)) else {
+                return Err(missing());
+            };
+            let mut hidden = Vec::with_capacity(view.hidden_layers.len() + 1);
+            hidden.extend_from_slice(&view.hidden_layers[..at]);
+            hidden.push(name.to_owned());
+            hidden.extend_from_slice(&view.hidden_layers[at..]);
+            view.hidden_layers = hidden.into();
+        }
+        Ok(Some(next))
+    }
+
     pub(super) fn rename_layer(&self, old: &str, new: &str) -> Option<Self> {
         let mut result = None;
         for (i, view) in self.views.iter().enumerate() {
@@ -242,6 +328,27 @@ impl Book {
             }
         }
         result
+    }
+
+    // A merge is not a rename: the target already has its own visibility
+    // in every saved view. Only forget the retiring name.
+    pub(super) fn without_layer(
+        &self,
+        old: &str,
+        control: &super::RequestControl,
+    ) -> Result<Option<Self>> {
+        let mut result = None;
+        for (i, view) in self.views.iter().enumerate() {
+            control.check()?;
+            if let Ok(at) = view.hidden_layers.binary_search_by(|name| name.as_str().cmp(old)) {
+                let book = result.get_or_insert_with(|| self.clone());
+                let mut hidden = Vec::with_capacity(view.hidden_layers.len() - 1);
+                hidden.extend_from_slice(&view.hidden_layers[..at]);
+                hidden.extend_from_slice(&view.hidden_layers[at + 1..]);
+                Arc::make_mut(&mut book.views[i]).hidden_layers = hidden.into();
+            }
+        }
+        Ok(result)
     }
 
     // Enabling an existing cut or frame can change just its global switch.
@@ -274,6 +381,14 @@ impl Book {
 
     pub(super) fn has_qt_display(&self) -> bool {
         self.qt_base.is_some() || self.views.iter().any(|v| v.qt_display.is_some())
+    }
+
+    pub(super) fn has_qt_cut_refs(&self) -> bool {
+        self.views.iter().any(|v| {
+            v.qt_display
+                .as_ref()
+                .is_some_and(|q| q.cut_refs().iter().any(Option::is_some))
+        })
     }
 
     pub(super) fn captures_objects(&self) -> bool {
@@ -392,6 +507,9 @@ impl Book {
             {
                 return Err(missing());
             }
+            if let Some(display) = &v.qt_display {
+                display.resolve_cuts(cuts)?;
+            }
             let mut active = [false; 2];
             let mut last = 0;
             for c in &v.cuts {
@@ -415,6 +533,10 @@ impl Book {
         for v in &mut next.views {
             if v.cuts.iter().any(|c| c.id == id) {
                 Arc::make_mut(v).cuts.retain(|c| c.id != id);
+                changed = true;
+            }
+            if let Some(display) = v.qt_display.as_ref().and_then(|q| q.without_cut(id)) {
+                Arc::make_mut(v).qt_display = Some(Arc::new(display));
                 changed = true;
             }
         }
@@ -484,7 +606,7 @@ impl Book {
                     .iter()
                     .map(|s| Cut {
                         id: s.id,
-                        active: s.active,
+                        active: s.cuts_when(|name| layers.iter().any(|l| l.name == name && l.visible)),
                         frame: s.frame,
                     })
                     .collect(),
@@ -593,8 +715,9 @@ impl Book {
                         plan.visibility.push((l.name.clone(), visible));
                     }
                 }
-                if self.aids != v.aids || self.watermarks.panes[pane] != v.watermarks {
-                    next.aids = v.aids;
+                let aids = v.recalled_aids(self.aids);
+                if self.aids != aids || self.watermarks.panes[pane] != v.watermarks {
+                    next.aids = aids;
                     next.watermarks.panes[pane] = v.watermarks.clone();
                     next.trim_images();
                     next.validate_watermarks()?;

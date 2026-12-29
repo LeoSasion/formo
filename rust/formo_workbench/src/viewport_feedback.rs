@@ -158,7 +158,15 @@ fn caption(
     typed: bool,
     obstacles: &[Rect],
 ) -> Rect {
-    let color = cue.unwrap_or(INK);
+    let colors = crate::chrome::context_colors(painter.ctx());
+    let color = match cue {
+        None => colors.ink,
+        Some(ink) if ink == MARKER => colors.marker,
+        // The original saturated ink stays on the snap glyph. Give its
+        // caption a lighter tint of the same hue on a dark panel.
+        Some(ink) if dark_workspace(painter.ctx()) => ink.lerp_to_gamma(Color32::WHITE, 0.5),
+        Some(ink) => ink,
+    };
     let font = if cue.is_some() {
         egui::FontId::proportional(13.0)
     } else {
@@ -177,11 +185,22 @@ fn caption(
     let Some(area) = place(painter.clip_rect().shrink(4.0), desired, obstacles) else {
         return Rect::NOTHING;
     };
-    painter.rect_filled(area, 2, if typed { crate::chrome::ACTIVE } else { PANEL });
+    if typed {
+        crate::chrome::accent(painter, area);
+    } else {
+        painter.rect(
+            area,
+            2,
+            colors.panel,
+            egui::Stroke::new(1.0_f32, colors.line),
+            egui::StrokeKind::Inside,
+        );
+    }
     painter.galley(area.min + Vec2::new(6.0, 3.0), text, color);
     area.expand(2.0)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn readout(
     tool: ViewportTool<'_>,
     point: Option<Vec3>,
@@ -190,6 +209,8 @@ fn readout(
     height: Option<f32>,
     offset: Option<f32>,
     scale: Option<[f32; 3]>,
+    drawing_frame: Option<[[f64; 3]; 4]>,
+    baseline: Option<f64>,
 ) -> Option<(Option<Vec3>, String)> {
     let len = |d: f32| units.format(f64::from(d));
     let dist = |a: Vec3, b: Vec3| (Some(a.midpoint(b)), len(a.distance(b)));
@@ -315,7 +336,7 @@ fn readout(
             let p = point?;
             match mode {
                 SketchMode::RotatedRectangle => {
-                    let degrees = dial::rectangle_degrees(start, second, p.to_array());
+                    let degrees = dial::rectangle_degrees(start, second, p.to_array(), drawing_frame, baseline);
                     if let Some(b) = second.map(Vec3::from) {
                         let base = (b - a).normalize_or_zero();
                         let width = p - b - base * base.dot(p - b);
@@ -402,6 +423,7 @@ pub(super) fn draw(
     offset: Option<f32>,
     scale: Option<[f32; 3]>,
     geometry: &Geometry,
+    baseline: Option<f64>,
 ) {
     if hit.is_none()
         && height.is_none()
@@ -498,7 +520,7 @@ pub(super) fn draw(
             let color = [ModelAxis::X, ModelAxis::Y, ModelAxis::Z]
                 .into_iter()
                 .find(|a| geometry.drawing_direction(*a).as_vec3().dot(dir).abs() > 0.999)
-                .map_or(crate::chrome::MUTED, ModelAxis::color);
+                .map_or_else(|| crate::chrome::context_colors(painter.ctx()).muted, ModelAxis::color);
             draw_guide_segment(
                 painter,
                 frame,
@@ -551,7 +573,7 @@ pub(super) fn draw(
     } else {
         units
     };
-    if let Some((world, text)) = readout(tool, point, units, chinese, height, offset, scale)
+    if let Some((world, text)) = readout(tool, point, units, chinese, height, offset, scale, geometry.drawing_frame, baseline)
         && let Some(at) = world.and_then(|p| frame.screen(rect, p)).or(pointer)
     {
         let input = painter
@@ -570,6 +592,135 @@ mod tests {
         position: [0.0; 3],
         normal: [0.0, 0.0, 1.0],
     };
+
+    #[test]
+    fn dark_workspace_previews_keep_axis_ink_and_light_mode_geometry() {
+        use crate::chrome::{InterfaceTheme, context_colors};
+        let ctx = egui::Context::default();
+        crate::chrome::setup(&ctx);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 600.));
+        let mut camera = Camera::default();
+        camera.look_at(CubeFace::Top);
+        let frame = camera.frame(rect, Bounds::default());
+        let geometry = Geometry::default();
+        let end = ConstructionPoint { position: [1., 0.5, 0.], ..ORIGIN };
+        let line = ViewportTool::Line {
+            start: Some(ORIGIN), outline: &[], divide: None, close: None,
+        };
+        let render = |theme: InterfaceTheme, tool, ink| {
+            theme.apply(&ctx);
+            let output = ctx.run(Default::default(), |ctx| {
+                draw_tool_preview(
+                    &ctx.debug_painter(), frame, rect, &geometry, tool, Some(end),
+                    ModelingInk::read(ctx), ink, None,
+                );
+            });
+            output.shapes.into_iter().filter_map(|shape| match shape.shape {
+                egui::Shape::Path(path) => Some(path),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+        for (tool, ink) in [
+            (line, None),
+            (ViewportTool::Rectangle(Some(ORIGIN.into())), None),
+            (line, Some(ModelAxis::X.color())),
+            (line, Some(axis::RELATIVE_INK)),
+        ] {
+            let light = render(InterfaceTheme::Light, tool, ink);
+            let dark = render(InterfaceTheme::Dark, tool, ink);
+            assert_eq!((light.len(), dark.len()), (1, 2));
+            let solid = |path: &egui::epaint::PathShape, ink| {
+                matches!(path.stroke.color, egui::epaint::ColorMode::Solid(c) if c == ink)
+            };
+            assert!(solid(&light[0], ink.unwrap_or(MARKER)));
+            assert_eq!(light[0].stroke.width, 1.5);
+            assert!(solid(&dark[1], ink.unwrap_or(context_colors(&ctx).marker)));
+            assert!(dark[0].stroke.width > dark[1].stroke.width);
+            if ink.is_none() {
+                assert!(solid(&dark[0], Color32::from_black_alpha(184)));
+            }
+            for path in &dark {
+                assert_eq!(path.points, light[0].points);
+                assert_eq!(path.closed, light[0].closed);
+            }
+        }
+    }
+
+    #[test]
+    fn modeling_accent_colors_pending_segments_without_recoloring_a_locked_line() {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 600.));
+        let mut camera = Camera::default();
+        camera.look_at(CubeFace::Top);
+        let frame = camera.frame(rect, Bounds::default());
+        let geometry = Geometry::default();
+        let corner = ConstructionPoint { position: [1., 0., 0.], ..ORIGIN };
+        let end = ConstructionPoint { position: [1., 1., 0.], ..ORIGIN };
+        let accent = Color32::from_rgb(24, 97, 173);
+        let inks = ModelingInk { dark: false, accent: Some(accent) };
+        let locked = ModelAxis::Y.color();
+        let output = ctx.run(Default::default(), |ctx| {
+            let line = ViewportTool::Line {
+                start: Some(corner), outline: &[ORIGIN, corner], divide: None, close: None,
+            };
+            draw_tool_preview(
+                &ctx.debug_painter(), frame, rect, &geometry, line, Some(end), inks, Some(locked), None,
+            );
+        });
+        let colors = output.shapes.iter().filter_map(|shape| {
+            if let egui::Shape::Path(path) = &shape.shape
+                && let egui::epaint::ColorMode::Solid(color) = path.stroke.color
+            {
+                return Some(color);
+            }
+            None
+        }).collect::<Vec<_>>();
+        assert_eq!(colors, [accent, locked]);
+    }
+
+    #[test]
+    fn dark_workspace_feedback_keeps_inference_and_typed_values_legible() {
+        use crate::chrome::{InterfaceTheme, context_colors};
+        let ctx = egui::Context::default();
+        crate::chrome::setup(&ctx);
+        let endpoint = cue(Inference::Endpoint, false).unwrap().1;
+        for theme in [InterfaceTheme::Dark, InterfaceTheme::Light] {
+            theme.apply(&ctx);
+            let output = ctx.run(Default::default(), |ctx| {
+                let painter = ctx.debug_painter();
+                caption(&painter, egui::pos2(100., 80.), "Endpoint".into(), Some(endpoint), false, &[]);
+                caption(&painter, egui::pos2(100., 180.), "2 m".into(), None, true, &[]);
+            });
+            let palette = context_colors(&ctx);
+            let mut labels = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.job.sections[0].format.color),
+                _ => None,
+            });
+            let ink = labels.next().unwrap();
+            if theme == InterfaceTheme::Dark {
+                assert!(ink.g() > ink.r() && ink.g() > ink.b() && ink.g() > endpoint.g());
+            } else {
+                assert_eq!(ink, endpoint);
+            }
+            assert_eq!(labels.next(), Some(palette.ink));
+            let mut rects = output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) => Some(r),
+                _ => None,
+            });
+            assert!(
+                rects
+                    .clone()
+                    .any(|r| r.fill == palette.panel && r.stroke.color == palette.line)
+            );
+            let typed = rects.clone().find(|r| r.fill == palette.active).unwrap();
+            assert!(rects.any(|r| {
+                r.fill == palette.marker
+                    && r.rect.min == typed.rect.min
+                    && r.rect.height() == typed.rect.height()
+                    && r.rect.width() < typed.rect.width()
+            }));
+        }
+    }
 
     #[test]
     fn short_dimensions_clear_cursor_and_stay_inside_view() {
@@ -596,7 +747,7 @@ mod tests {
         let units = LengthFormat::default();
         let cursor = Vec3::new(3.0, 4.0, 12.0);
         let measure =
-            |tool| readout(tool, Some(cursor), &units, false, Some(-1.25), None, None).unwrap();
+            |tool| readout(tool, Some(cursor), &units, false, Some(-1.25), None, None, None, None).unwrap();
         assert_eq!(measure(ViewportTool::Move(Some(ORIGIN))).1, "13.00 m");
         assert_eq!(
             measure(ViewportTool::GuideCircle(Some(ORIGIN))).1,
@@ -648,12 +799,33 @@ mod tests {
             None,
             None,
             None,
+            None,
+            None,
         )
         .unwrap()
         .1;
         assert_eq!(text, "-90.0°");
         assert!(cue(Inference::Axis(ModelAxis::Z), false).is_none());
         assert_eq!(cue(Inference::Midpoint, true).unwrap().0, "中点");
+    }
+
+    #[test]
+    fn rotated_axes_readout_uses_the_red_axis_as_zero() {
+        let frame = [Vec3::ZERO, Vec3::Y, Vec3::NEG_X, Vec3::Z]
+            .map(|p| p.as_dvec3().to_array());
+        let tool = ViewportTool::Sketch {
+            mode: SketchMode::RotatedRectangle,
+            start: Some(ORIGIN),
+            second: None,
+            segments: 12,
+        };
+        for (cursor, angle) in [(Vec3::Y, 0.), (Vec3::NEG_X, 90.)] {
+            let units = LengthFormat::default();
+            let (_, text) = readout(
+                tool, Some(cursor), &units, false, None, None, None, Some(frame), None,
+            ).unwrap();
+            assert_eq!(text, format!("1.00 m  ·  {}", units.angle(angle)));
+        }
     }
 
     #[test]
@@ -670,6 +842,8 @@ mod tests {
             Some(far.into()),
             &units,
             true,
+            None,
+            None,
             None,
             None,
             None,
@@ -691,9 +865,16 @@ mod tests {
             None,
             None,
             None,
+            None,
+            None,
         )
         .unwrap();
         assert_eq!(text, "1.00 m × 2.00 m  ·  90.0°");
+        let (_, text) = readout(
+            rotated, Some(Vec3::X + Vec3::Z * 2.0), &units, false,
+            None, None, None, None, Some(30.0),
+        ).unwrap();
+        assert_eq!(text, "1.00 m × 2.00 m  ·  60.0°");
     }
 
     #[test]

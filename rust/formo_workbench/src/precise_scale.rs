@@ -1,6 +1,6 @@
 use super::{Tool, Workbench, inspector::field_row};
 use crate::api::Object;
-use crate::chrome::{self, INK, LINE, MARKER, MUTED, PANEL};
+use crate::chrome;
 use crate::viewport::{ModelAxis, ScalePivotPick, ViewportResponse, ViewportTool};
 use eframe::egui::{self, Align, Context, FontId, RichText, Stroke, Ui, Vec2};
 use serde_json::json;
@@ -214,8 +214,8 @@ impl Workbench {
         egui::TopBottomPanel::bottom("precise_scale_footer")
             .frame(
                 egui::Frame::new()
-                    .fill(PANEL)
-                    .inner_margin(egui::Margin::symmetric(16, 10)),
+                    .fill(chrome::colors(ui).panel)
+                    .inner_margin(super::inspector::panel_margin(ui, 16)),
             )
             .show_inside(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -224,7 +224,13 @@ impl Workbench {
                     } else {
                         egui::Button::new(t("Close", "关闭"))
                     };
-                    close = ui.add(button.min_size(Vec2::new(82.0, 36.0))).clicked();
+                    close = ui
+                        .add(
+                            button
+                                .frame_when_inactive(false)
+                                .min_size(Vec2::new(82.0, 36.0)),
+                        )
+                        .clicked();
                 });
             });
         egui::ScrollArea::vertical()
@@ -232,17 +238,20 @@ impl Workbench {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::same(20))
+                    .inner_margin(super::inspector::panel_margin(ui, 20))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 7.0;
                         ui.label(
                             RichText::new(t("Precise scale", "精确缩放"))
-                                .size(22.0)
-                                .color(INK),
+                                .font(chrome::medium(19.0))
+                                .color(chrome::colors(ui).ink),
                         );
-                        ui.label(RichText::new(name).color(MUTED));
+                        ui.label(RichText::new(name).color(chrome::colors(ui).muted));
                         if self.geometry_and_guides() {
-                            ui.label(t("Guides stay in place.", "辅助对象保留在原位。"));
+                            ui.colored_label(
+                                chrome::colors(ui).muted,
+                                t("Guides stay in place.", "辅助对象保留在原位。"),
+                            );
                         }
                         ui.add_space(5.0);
                         let title = if native {
@@ -250,7 +259,7 @@ impl Workbench {
                         } else {
                             t("Axis factors", "各轴倍率")
                         };
-                        ui.label(RichText::new(title).size(17.0));
+                        ui.label(RichText::new(title).font(chrome::medium(16.0)));
                         ui.add_enabled_ui(!self.busy && state.picking.is_none(), |ui| {
                             for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
                                 field_row(ui, label, |ui| {
@@ -270,7 +279,7 @@ impl Workbench {
                                         state.factors[1] = state.factors[0].clone();
                                         state.factors[2] = state.factors[0].clone();
                                     }
-                                    ui.label("×");
+                                    ui.colored_label(chrome::colors(ui).muted, "×");
                                 });
                             }
                             ui.checkbox(&mut state.linked, t("Link all axes", "联动三个轴"));
@@ -281,12 +290,14 @@ impl Workbench {
                                     "Enter a positive number for each axis.",
                                     "各轴倍率须为正数。",
                                 ))
-                                .color(MARKER),
+                                .color(ui.visuals().error_fg_color),
                             );
                         }
                         ui.add_space(9.0);
                         ui.separator();
-                        ui.label(RichText::new(t("Scale pivot", "变换基点")).size(17.0));
+                        ui.label(
+                            RichText::new(t("Scale pivot", "变换基点")).font(chrome::medium(16.0)),
+                        );
                         let choice = match state.picking {
                             Some(ScalePivotPick::Box) => {
                                 t("Pick a bounding box grip", "拾取包围盒控制柄")
@@ -325,7 +336,9 @@ impl Workbench {
                             if ui
                                 .add_enabled(
                                     !self.busy,
-                                    egui::Button::new(t(en, zh)).min_size(Vec2::new(0.0, 35.0)),
+                                    egui::Button::new(t(en, zh))
+                                        .selected(state.picking == Some(pick))
+                                        .min_size(Vec2::new(0.0, 35.0)),
                                 )
                                 .clicked()
                             {
@@ -346,19 +359,21 @@ impl Workbench {
                         }
                         ui.add_space(9.0);
                         ui.separator();
-                        ui.label(RichText::new(t("Scale", "缩放")).size(17.0));
+                        ui.label(RichText::new(t("Scale", "缩放")).font(chrome::medium(16.0)));
                         if native {
                             submit |= ui
                                 .add_enabled(
                                     !self.busy && state.picking.is_none(),
-                                    egui::Button::new(t("Apply scale", "应用缩放")),
+                                    chrome::dialog_primary(t("Apply scale", "应用缩放"))
+                                        .min_size(Vec2::new(0.0, ui.spacing().interact_size.y)),
                                 )
                                 .clicked();
                         }
                         if ui
                             .add_enabled(
                                 !self.busy && state.picking.is_none(),
-                                egui::Button::new(t("Reset scale", "重置缩放")),
+                                egui::Button::new(t("Reset scale", "重置缩放"))
+                                    .frame_when_inactive(false),
                             )
                             .clicked()
                         {
@@ -469,13 +484,13 @@ fn pivot_row(ui: &mut Ui, label: &str, selected: bool) {
         chrome::accent(ui.painter(), area);
     } else {
         ui.painter()
-            .hline(area.x_range(), area.bottom(), Stroke::new(1.0_f32, LINE));
+            .hline(area.x_range(), area.bottom(), Stroke::new(1.0_f32, chrome::colors(ui).line));
     }
     ui.painter().text(
         area.left_center() + Vec2::new(10.0, 0.0),
         egui::Align2::LEFT_CENTER,
         label,
         FontId::proportional(15.0),
-        INK,
+        chrome::colors(ui).ink,
     );
 }

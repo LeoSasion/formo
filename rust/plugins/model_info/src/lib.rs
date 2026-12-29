@@ -28,6 +28,7 @@ pub struct Summary {
 impl Observer for Activity {
     type Output = Summary;
     const NAME: &'static str = "activity";
+    const MULTIPLE_PARENT_CHANGES: bool = true;
     const DESCRIPTION: &'static str =
         "Summarize committed edits, distinct affected objects and undo/redo on one event page.";
     const ENTRIES: &'static [Entry] = &[Entry::Workbench, Entry::Cli, Entry::Mcp];
@@ -142,3 +143,12 @@ formo_plugin_api::export_plugin!(
     views = [Monitor],
     documents = [Lifetime]
 );
+
+#[test]
+fn activity_declares_multiple_parent_support() {
+    use formo_plugin_api::observer::EventQuery;
+    assert_eq!(
+        Activity::spec().input_schema,
+        EventQuery::schema_with_reparentings()
+    );
+}

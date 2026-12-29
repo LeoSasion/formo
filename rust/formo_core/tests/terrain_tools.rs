@@ -330,6 +330,108 @@ fn survey_guides_height_preserves_source_and_isolation() {
     assert_eq!(doc.export_fm(), old);
 }
 #[test]
+fn survey_peels_only_exposed_long_plan_edges_and_rechecks_the_remaining_ground() {
+    let mut doc = Document::default();
+    let points = [[0,0,0],[1000,0,4000],[1000,1000,1000],[0,1000,0],[4000,500,0]];
+    let source = apply(&mut doc, json!(points.map(|point| json!({"op":"add_guide","point":point}))),
+        "apply",false,true);
+    assert_eq!(source["events"].as_array().unwrap().len(),1);
+    let original = doc.export_fm();
+    let limited = |max_side| json!({"kind":"points_with_rim","sources":[],"guides":[],"max_side":max_side});
+    edit(&mut doc, limited(999), false);
+    edit(&mut doc, limited(-1), false);
+    edit(&mut doc, limited(1000), true);
+    let bytes = doc.export_fm();
+    let file: Value = serde_json::from_slice(&bytes).unwrap();
+    let surface = &file["scene"]["protos"][1];
+    assert_eq!(surface["faces"].as_array().unwrap().len(),2);
+    assert_eq!(surface["edges"].as_array().unwrap().len(),5);
+    assert_eq!(file["scene"]["guides"].as_array().unwrap().len(),5);
+    assert!(Document::from_fm(&bytes).is_ok());
+    apply(&mut doc,json!([]),"undo",false,true);
+    assert_eq!(doc.export_fm(),original);
+    apply(&mut doc,json!([]),"redo",false,true);
+    assert_eq!(doc.export_fm(),bytes);
+}
+
+#[test]
+fn stored_rim_cannot_grow_beyond_the_requested_plan_length() {
+    let mut doc = Document::default();
+    let points = [[-1000, 0, 0], [100, 0, 0], [-450, 400, 0]];
+    apply(&mut doc, json!(points.map(|point| json!({"op":"add_guide","point":point}))),
+        "apply", false, true);
+    // Relative to the first guide, the stored edge is 1.10000002384 m.
+    let limited = |max_side| json!({"kind":"points_with_rim","sources":[],"guides":[],"max_side":max_side});
+    let failed = apply(&mut doc, json!([{"op":"terrain","edit":limited(1100.00001)}]),
+        "apply", false, false);
+    assert!(failed.to_string().contains("stored terrain"), "{failed}");
+    edit(&mut doc, limited(1100.00003), true);
+}
+
+#[test]
+fn terrain_corrections_keep_one_creation_both_ids_and_atomic_history() {
+    use formo_core::model::ProfileValue::{ContourCell, SurveyRim};
+    for survey in [true, false] {
+        let mut doc = Document::default();
+        let rows = apply(&mut doc, json!([
+            {"op":"linework","points":[[0,0,0],[1000,0,4000],[0,1000,0],[1000,1000,1000],[4000,500,0]],
+             "edges":[[0,1],[2,3],[3,4]]}
+        ]),"apply",false,true);
+        let sources = json!([{"id":rows["events"][0]["changes"]["created"][0],"elements":[]}]);
+        let source = doc.export_fm();
+        let input = if survey { json!({"kind":"points","sources":sources,"guides":[]}) }
+            else { json!({"kind":"contours","sources":sources,"cell":0.5}) };
+        let req = serde_json::from_value(json!({"version":1,"action":"apply","unit":"m",
+            "base":doc.status().revision,"steps":[{"op":"terrain","edit":input}]})).unwrap();
+        let result = doc.execute_gesture(req);
+        assert!(result.ok, "{result:?}");
+        let initial = doc.export_fm();
+        let base = doc.status().revision;
+        let name = result.events[0].changes.created[0].clone();
+        let revise = || if survey { SurveyRim(1.) } else { ContourCell(0.25) };
+        let invalid = || if survey { SurveyRim(0.1) } else { ContourCell(0.001) };
+        for rejected in [
+            doc.revise_profile(&base, &[name.clone()], revise()),
+            doc.revise_profile(&base, &[], if survey { ContourCell(1.) } else { SurveyRim(1.) }),
+            doc.revise_profile(&base, &[], invalid()),
+        ] {
+            assert!(!rejected.ok && rejected.events.is_empty());
+        }
+        assert_eq!(doc.export_fm(), initial);
+        let changed = doc.revise_profile(&base, &[], revise());
+        assert!(changed.ok, "{changed:?}");
+        assert_eq!(changed.events.len(), 1);
+        assert_eq!(changed.events[0].changes.updated, [name]);
+        assert!(changed.events[0].changes.created.is_empty());
+        let saved = doc.export_fm();
+        let read = |b: &[u8]| serde_json::from_slice::<Value>(b).unwrap()["scene"].clone();
+        let a = read(&initial);
+        let b = read(&saved);
+        // Regridding can change the first sampled height and thus the local origin.
+        assert_eq!(a["groups"][0], b["groups"][0]);
+        for key in ["uid", "children", "terrain"] {
+            assert_eq!(a["groups"][1][key], b["groups"][1][key]);
+        }
+        assert_eq!(a["protos"][0], b["protos"][0]);
+        assert_ne!(a["protos"][2], b["protos"][2]);
+        assert!(!doc.revise_profile(&base, &[], revise()).ok);
+        assert!(!doc.revise_profile(&doc.status().revision, &[], invalid()).ok);
+        assert_eq!(doc.export_fm(), saved);
+        let mut fresh = Document::from_fm(&saved).unwrap();
+        assert!(!fresh.revise_profile(&fresh.status().revision, &[], revise()).ok);
+        let again = doc.revise_profile(&doc.status().revision, &[],
+            if survey { SurveyRim(0.) } else { ContourCell(0.5) });
+        assert!(again.ok, "{again:?}");
+        assert_eq!(doc.export_fm(), initial);
+        apply(&mut doc, json!([]), "undo", false, true);
+        assert_eq!(doc.export_fm(), source);
+        apply(&mut doc, json!([]), "redo", false, true);
+        assert_eq!(doc.export_fm(), initial);
+        assert!(!doc.revise_profile(&doc.status().revision, &[], revise()).ok);
+    }
+}
+
+#[test]
 fn survey_contours_and_one_chain() {
     let mut doc = Document::default();
     let change = apply(

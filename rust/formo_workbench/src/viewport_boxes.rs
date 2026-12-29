@@ -3,7 +3,7 @@ use glam::Vec3;
 use serde::Deserialize;
 
 use super::{Frame, draw_path};
-use crate::chrome::{MARKER, PANEL};
+use crate::chrome;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 pub struct SectionBoxFrame {
@@ -142,8 +142,8 @@ impl SectionBoxFrame {
         })
     }
 
-    pub(super) fn paint(self, painter: &egui::Painter, frame: Frame, rect: Rect) {
-        let stroke = Stroke::new(1.2_f32, MARKER);
+    pub(super) fn paint(self, painter: &egui::Painter, frame: Frame, rect: Rect, ink: egui::Color32) {
+        let stroke = Stroke::new(1.2_f32, ink);
         for edge in self.edges() {
             draw_path(painter, frame, rect, edge, false, stroke);
         }
@@ -265,22 +265,23 @@ impl SectionBoxFrame {
             }
             preview = self.with_value(face, g.value);
         }
-        preview.paint(painter, frame, rect);
+        let palette = chrome::context_colors(painter.ctx());
+        preview.paint(painter, frame, rect, palette.marker);
         let hot = drag.map(|g| g.face).or_else(|| cursor.and_then(hovered));
         for face in (0..6).filter(|&i| Some(i) != hot).chain(hot) {
             if let Some(center) = positions(preview, face) {
                 let span = arrow(preview, face, center);
                 if span != Vec2::ZERO {
                     let stroke =
-                        Stroke::new(if hot == Some(face) { 2.0_f32 } else { 1.35_f32 }, MARKER);
+                        Stroke::new(if hot == Some(face) { 2.0_f32 } else { 1.35_f32 }, palette.marker);
                     painter.arrow(center, span, stroke);
                     painter.arrow(center, -span, stroke);
                 }
                 painter.rect(
                     Rect::from_center_size(center, Vec2::splat(10.0)),
                     0.0,
-                    if hot == Some(face) { MARKER } else { PANEL },
-                    Stroke::new(1.0_f32, MARKER),
+                    if hot == Some(face) { palette.marker } else { palette.panel },
+                    Stroke::new(1.0_f32, palette.marker),
                     egui::StrokeKind::Inside,
                 );
             }

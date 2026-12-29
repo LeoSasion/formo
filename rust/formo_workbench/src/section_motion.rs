@@ -24,6 +24,7 @@ impl Motion {
             && app.session.as_ref() == Some(&self.session)
             && app.modeling.revision() == Some(self.revision.as_str())
             && app.edit_path.is_empty()
+            && app.can_move_section(self.id)
             && app.selected.is_empty()
             && app.selected_guides.is_empty()
             && app.hidden_selection.is_empty()
@@ -86,6 +87,10 @@ impl Workbench {
             );
             return true;
         };
+        if !self.can_move_section(id) {
+            self.error = Some(self.t("Choose a plane on a visible, unlocked layer.", "请选择可见且未锁定图层上的剖面。").into());
+            return true;
+        }
         if self.alternate_mode {
             self.error = Some(
                 self.t(
@@ -139,6 +144,7 @@ impl Workbench {
                     preview_angle: None,
                     outline: None,
                     selection: None,
+                    rows: None,
                     section: Some(motion),
                 };
             }

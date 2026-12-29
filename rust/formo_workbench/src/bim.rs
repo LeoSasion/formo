@@ -6,13 +6,13 @@ use std::{
     sync::mpsc,
 };
 
-use eframe::egui::{self, Color32, Context, FontId, RichText, Ui, Vec2};
+use eframe::egui::{self, Context, FontId, RichText, Ui, Vec2};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
     api::{self, Request, Update},
-    chrome::{self, INK, LINE, MUTED},
+    chrome,
 };
 
 use super::Workbench;
@@ -318,8 +318,8 @@ impl Workbench {
         let ctx = ui.ctx().clone();
         ui.columns(2, |columns| {
             let sizes = [columns[0].available_width(), columns[1].available_width()];
-            let label = RichText::new(self.t("Tag Selection", "标记选区")).color(Color32::WHITE);
-            if columns[0].add_enabled(can_edit, egui::Button::new(label).fill(INK).min_size(Vec2::new(sizes[0], 32.0))).clicked() {
+            let label = self.t("Tag Selection", "标记选区");
+            if columns[0].add_enabled(can_edit, chrome::dialog_primary(label).min_size(Vec2::new(sizes[0], 32.0))).clicked() {
                 self.edit(&ctx, json!({"op":"bim_tag", "ids":ids,"class":self.bim.class_name,"name":self.bim.name}));
             }
             if columns[1].add_enabled(can_edit && tagged, egui::Button::new(self.t("Remove Tag", "移除标记")).min_size(Vec2::new(sizes[1], 32.0))).clicked() {
@@ -355,7 +355,7 @@ impl Workbench {
             for (width, value) in widths.iter_mut().zip(values) {
                 let text =
                     ui.painter()
-                        .layout_no_wrap(value.to_owned(), FontId::proportional(16.0), INK);
+                        .layout_no_wrap(value.to_owned(), FontId::proportional(16.0), chrome::colors(ui).ink);
                 *width = width.max(text.size().x + 16.0);
             }
         }
@@ -385,7 +385,7 @@ impl Workbench {
             ui.spinner();
         } else if !has_rows && fresh {
             ui.label(
-                RichText::new(self.t("No classified geometry", "没有已分类的几何")).color(MUTED),
+                RichText::new(self.t("No classified geometry", "没有已分类的几何")).color(chrome::colors(ui).muted),
             );
         }
         if let Some(row) = clicked {
@@ -406,13 +406,11 @@ impl Workbench {
             {
                 self.export_bim(&ctx, "csv");
             }
-            let label = RichText::new(self.t("Export IFC", "导出 IFC")).color(Color32::WHITE);
+            let label = self.t("Export IFC", "导出 IFC");
             if columns[1]
                 .add_enabled(
                     enabled,
-                    egui::Button::new(label)
-                        .fill(INK)
-                        .min_size(Vec2::new(sizes[1], 32.0)),
+                    chrome::dialog_primary(label).min_size(Vec2::new(sizes[1], 32.0)),
                 )
                 .clicked()
             {
@@ -420,7 +418,7 @@ impl Workbench {
             }
         });
         if let Some(notice) = &self.bim.notice {
-            ui.label(RichText::new(notice).color(MUTED));
+            ui.label(RichText::new(notice).color(chrome::colors(ui).muted));
         }
     }
 }
@@ -443,7 +441,7 @@ fn quantity_row(
     painter.hline(
         rect.x_range(),
         rect.bottom(),
-        egui::Stroke::new(1.0_f32, LINE),
+        egui::Stroke::new(1.0_f32, chrome::colors(ui).line),
     );
     let mut left = rect.left();
     for (index, (value, width)) in values.into_iter().zip(widths).enumerate() {
@@ -457,7 +455,7 @@ fn quantity_row(
             alignment,
             value,
             FontId::proportional(16.0),
-            INK,
+            chrome::colors(ui).ink,
         );
         left += width;
     }

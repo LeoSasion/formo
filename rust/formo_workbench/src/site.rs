@@ -13,7 +13,7 @@ use super::{Workbench, inspector::field_row};
 mod trace;
 use crate::{
     api,
-    chrome::{self, LINE, MARKER, MUTED, PAPER},
+    chrome,
 };
 
 #[derive(Default, Deserialize)]
@@ -236,6 +236,9 @@ struct Draft {
     mode: Mode,
     name: String,
     values: [String; 3],
+    // Switching display systems is not an edit. Keep the precise source
+    // until a coordinate, zone or hemisphere actually changes.
+    original_position: Option<Value>,
     zone: u8,
     northern: bool,
     converted: Option<Coordinates>,
@@ -263,6 +266,10 @@ impl Draft {
     }
 
     fn position(&self) -> Option<Value> {
+        self.original_position.clone().or_else(|| self.field_position())
+    }
+
+    fn field_position(&self) -> Option<Value> {
         let parse = |text: &str| {
             text.trim()
                 .replace(',', ".")
@@ -389,6 +396,7 @@ impl Workbench {
             mode: Mode::Local,
             name: String::new(),
             values: ["0".into(), "0".into(), "0".into()],
+            original_position: None,
             zone: origin.and_then(|origin| origin.zone).unwrap_or(18),
             northern: origin.and_then(|origin| origin.northern).unwrap_or(true),
             converted: origin.cloned(),
@@ -641,7 +649,7 @@ impl Workbench {
                         ui.spinner();
                     }
                     if let Some(error) = &draft.error {
-                        ui.label(RichText::new(error).color(MARKER));
+                        ui.label(RichText::new(error).color(chrome::colors(ui).error));
                     }
                 });
             chrome::dialog_actions(ui, |ui| {
@@ -662,6 +670,17 @@ impl Workbench {
             });
         });
         if self.is_native() && apply {
+            // Applying the displayed origin unchanged must not create an
+            // empty undo entry, including after viewing it in WGS 84.
+            if draft.purpose == Purpose::Location
+                && let Some(grid) = self.site.snapshot.datum
+                && draft.position() == Some(json!({
+                    "mode":"utm", "zone":grid.zone, "northern":grid.northern,
+                    "values":[grid.origin[0], grid.origin[1]], "altitude":grid.origin[2]
+                }))
+            {
+                return;
+            }
             let valid = if draft.purpose == Purpose::Path {
                 draft.nodes.iter().try_for_each(|p| {
                     self.site
@@ -774,7 +793,7 @@ impl Workbench {
         let (rect, pointer) =
             ui.allocate_exact_size(Vec2::new(width, width * 0.625), Sense::click_and_drag());
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 0.0, PAPER);
+        painter.rect_filled(rect, 0.0, chrome::colors(ui).paper);
         if let Some(map) = &draft.map {
             painter.image(
                 map.image.id(),
@@ -784,7 +803,7 @@ impl Workbench {
             );
             if let Some(position) = draft.latlon().map(|point| map.position(rect, point)) {
                 painter.circle_filled(position, 5.0, Color32::WHITE);
-                painter.circle_stroke(position, 5.0, Stroke::new(2.0_f32, MARKER));
+                painter.circle_stroke(position, 5.0, Stroke::new(2.0_f32, chrome::colors(ui).marker));
             }
             let pins: Vec<_> = draft
                 .node_pins
@@ -792,19 +811,19 @@ impl Workbench {
                 .map(|&point| map.position(rect, point))
                 .collect();
             for pair in pins.windows(2) {
-                painter.line_segment([pair[0], pair[1]], Stroke::new(2.0_f32, MARKER));
+                painter.line_segment([pair[0], pair[1]], Stroke::new(2.0_f32, chrome::colors(ui).marker));
             }
             if let Some([a, b]) = draft.bounds {
                 let area = Rect::from_two_pos(map.position(rect, a), map.position(rect, b));
                 painter.rect(
                     area,
                     0.0,
-                    MARKER.gamma_multiply(0.12),
-                    Stroke::new(1.0_f32, MARKER),
+                    chrome::colors(ui).marker.gamma_multiply(0.12),
+                    Stroke::new(1.0_f32, chrome::colors(ui).marker),
                     egui::StrokeKind::Inside,
                 );
             }
-            ui.label(RichText::new(&map.info.attribution).size(11.0).color(MUTED));
+            ui.label(RichText::new(&map.info.attribution).size(11.0).color(chrome::colors(ui).muted));
             if map.info.missing > 0 {
                 ui.label(self.t("Some map tiles are unavailable.", "部分底图瓦片暂不可用。"));
             }
@@ -846,13 +865,13 @@ impl Workbench {
                     "加载地图影像后可在图上取点",
                 ),
                 FontId::proportional(14.0),
-                MUTED,
+                chrome::colors(ui).muted,
             );
         }
         painter.rect_stroke(
             rect,
             0.0,
-            Stroke::new(1.0_f32, LINE),
+            Stroke::new(1.0_f32, chrome::colors(ui).line),
             egui::StrokeKind::Inside,
         );
         ui.horizontal_wrapped(|ui| {
@@ -905,7 +924,7 @@ impl Workbench {
     ) {
         ui.label(RichText::new(self.t("Location Point", "定位点")).strong());
         let previous = draft.mode;
-        let before = draft.position();
+        let before = draft.field_position();
         field_row(ui, self.t("Coordinates", "坐标系"), |ui| {
             let label = |mode| match mode {
                 Mode::Wgs => "WGS 84",
@@ -930,12 +949,15 @@ impl Workbench {
         });
         if previous != draft.mode {
             if self.is_native() {
-                draft.converted = before.clone().and_then(|v| {
+                let source = draft.original_position.take().or_else(|| before.clone());
+                draft.converted = source.clone().and_then(|v| {
                     self.site
                         .snapshot
                         .convert(v, draft.purpose == Purpose::Location)
                         .ok()
                 });
+                draft.original_position = source;
+                draft.error = None;
             }
             let converted = draft.converted.clone().unwrap_or_default();
             if self.is_native() && draft.mode != Mode::Local {
@@ -944,19 +966,23 @@ impl Workbench {
                     .map(|v| v.to_string())
                     .unwrap_or_default();
             }
+            // A later edit to just one field must not round the other axes.
+            let coordinate = |v: f64, digits: usize| {
+                if self.is_native() { v.to_string() } else { format!("{v:.digits$}") }
+            };
             match draft.mode {
                 Mode::Wgs => {
-                    draft.values[0] = converted.lat.map(|v| format!("{v:.8}")).unwrap_or_default();
-                    draft.values[1] = converted.lon.map(|v| format!("{v:.8}")).unwrap_or_default();
+                    draft.values[0] = converted.lat.map(|v| coordinate(v, 8)).unwrap_or_default();
+                    draft.values[1] = converted.lon.map(|v| coordinate(v, 8)).unwrap_or_default();
                 }
                 Mode::Utm => {
                     draft.values[0] = converted
                         .easting
-                        .map(|v| format!("{v:.3}"))
+                        .map(|v| coordinate(v, 3))
                         .unwrap_or_default();
                     draft.values[1] = converted
                         .northing
-                        .map(|v| format!("{v:.3}"))
+                        .map(|v| coordinate(v, 3))
                         .unwrap_or_default();
                     if let Some(zone) = converted.zone {
                         draft.zone = zone;
@@ -966,11 +992,15 @@ impl Workbench {
                     }
                 }
                 Mode::Local => {
-                    draft.values = converted
-                        .local
-                        .unwrap_or([0.0; 3])
-                        .map(|value| format!("{value:.3}"))
+                    draft.values = match converted.local {
+                        Some(point) => point.map(|value| coordinate(value, 3)),
+                        None if self.is_native() => Default::default(),
+                        None => ["0.000".into(), "0.000".into(), "0.000".into()],
+                    }
                 }
+            }
+            if draft.field_position().is_none() {
+                draft.original_position = None;
             }
         }
         let labels = match draft.mode {
@@ -1009,7 +1039,8 @@ impl Workbench {
                 ui.selectable_value(&mut draft.northern, false, "S");
             });
         }
-        if self.is_native() && previous == draft.mode && before != draft.position() {
+        if self.is_native() && previous == draft.mode && before != draft.field_position() {
+            draft.original_position = None;
             draft.converted = None;
             draft.error = None;
         }
@@ -1107,7 +1138,7 @@ impl Workbench {
         }
     }
 
-    pub(super) fn draw_site(&self, ui: &Ui) {
+    pub(super) fn draw_site(&self, ui: &Ui, pointer: Option<egui::Pos2>) -> bool {
         if self.site.show
             && let Some(overlays) = &self.site.overlays
         {
@@ -1131,12 +1162,13 @@ impl Workbench {
                         path.eraser_id.as_deref(),
                     ))
                 });
-            self.viewport
-                .draw_site_marks(ui.painter(), points.chain(paths));
+            let hit = self.viewport.draw_site_marks(ui.painter(), points.chain(paths), pointer, None);
             if self.tracing_path() {
                 self.draw_trace(ui, overlays);
             }
+            return hit;
         }
+        false
     }
 }
 

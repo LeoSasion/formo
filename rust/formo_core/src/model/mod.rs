@@ -6,6 +6,7 @@
 mod analysis;
 mod attributes;
 mod batch;
+use batch::layer_folders;
 #[cfg(feature = "python")]
 pub(crate) mod bridge;
 mod control;
@@ -19,6 +20,7 @@ mod fm_input;
 mod geometry;
 mod guides;
 pub mod cuts;
+mod layer_template;
 pub mod lin;
 pub mod pat;
 pub mod scenes;
@@ -42,7 +44,10 @@ mod topology;
 
 pub use control::RequestControl;
 pub use document::display;
-pub use document::{CopiedSelection, Document, GeometryClip, GroupRemovalReview, HiddenSelection, ProfileValue};
+pub use document::{
+    CopiedSelection, Document, GeometryClip, GroupRemovalReview, HiddenSelection, LayerUsage,
+    ProfileValue, StarterModel,
+};
 
 /// Resolve sketch axes with the same conventions used to create a profile.
 /// The columns of the returned frame are U, V and the front normal.
@@ -246,6 +251,15 @@ struct LayerChange {
 
 #[derive(Clone, Debug, Default, Serialize)]
 struct Patch {
+    // Only native regroup gestures. The validated element rows are bounded
+    // by the batch topology budget and leave with this undo/redo entry.
+    #[serde(skip)]
+    regroup_parts: Option<Arc<std::collections::BTreeMap<String, Vec<formo_api::Element>>>>,
+    #[serde(skip)]
+    erased_selection: Option<Box<document::ErasedSelection>>,
+    // Session-only catalog keys. No recipe, event or FM field is added.
+    #[serde(skip)]
+    previous_starters: Option<Box<std::collections::HashMap<&'static str, String>>>,
     #[serde(skip)]
     attribute_topics: attributes::Topics,
     #[serde(skip)]
@@ -268,6 +282,10 @@ struct Patch {
     joined: Option<Box<document::Removal>>,
     #[serde(skip)]
     regroup: Option<Box<document::Regroup>>,
+    // A single gesture may dissolve several independent root containers.
+    // Preserve request order in receipts, independent of the slot edit order.
+    #[serde(skip)]
+    additional_regroups: Vec<document::Regroup>,
     #[serde(skip)]
     placed_template: Option<Box<(usize, Creation)>>,
     #[serde(skip)]
@@ -325,6 +343,8 @@ struct Patch {
     #[serde(skip)]
     member_forks: std::collections::BTreeMap<String, hierarchy::MemberFork>,
     #[serde(skip)]
+    container_fork: Option<Box<hierarchy::ContainerFork>>,
+    #[serde(skip)]
     promotions: document::members::Promotions,
     // Final shared definitions, including forks created after a resize.
     // Native history swaps them after the ownership links are in place.
@@ -344,6 +364,8 @@ struct Patch {
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     colors: std::collections::BTreeMap<String, ColorChange>,
     pub layers: Vec<Layer>,
+    #[serde(skip)]
+    layer_folders: Option<Vec<formo_api::LayerFolder>>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     layer_changes: std::collections::BTreeMap<String, LayerChange>,
     #[serde(skip)]
@@ -353,8 +375,16 @@ struct Patch {
     north_deg: Option<formo_api::NorthChange>,
     #[serde(skip)]
     sections: Option<Vec<cuts::Section>>,
+    // Transient pick restoration is bound to the originating history entry.
+    #[serde(skip)]
+    section_layer_pick: Option<u64>,
     #[serde(skip)]
     patterns: Option<pat::Library>,
+    #[serde(skip)]
+    bricks: Option<formo_api::BrickLibrary>,
+    // Layer rows that inherit a new masonry size without a stored override.
+    #[serde(skip)]
+    brick_users: Vec<String>,
     #[serde(skip)]
     lines: Option<lin::Styles>,
     #[serde(skip)]
@@ -372,7 +402,9 @@ struct Patch {
     #[serde(skip)]
     hidden_in: Option<Vec<String>>,
     #[serde(skip)]
-    texture: Option<textures::Change>,
+    texture_changes: Vec<textures::Change>,
+    #[serde(skip)]
+    reference_images: Option<Vec<textures::Reference>>,
     site: Option<survey::Book>,
     removes_route: bool,
     #[serde(skip)]
@@ -386,6 +418,10 @@ struct Patch {
 }
 
 impl Patch {
+    fn regroups(&self) -> impl Iterator<Item = &document::Regroup> {
+        self.regroup.as_deref().into_iter().chain(&self.additional_regroups)
+    }
+
     /// Metadata in the plugin store has no effect on built-in drawing
     /// buffers. Include layers because revealing a subtree changes capacity.
     fn affects_drawing(&self) -> bool {
@@ -409,8 +445,10 @@ impl Patch {
             || !self.scene_visibility.roots.is_empty()
             || self.sections.is_some()
             || self.patterns.is_some()
+            || self.bricks.is_some()
             || self.lines.is_some()
-            || self.texture.is_some()
+            || !self.texture_changes.is_empty()
+            || self.reference_images.is_some()
             || self.site.is_some()
             || self.dimension_edit.is_some()
             || self.leader.is_some()
@@ -446,7 +484,7 @@ impl Patch {
                     }))
     }
 
-    pub fn changes(&self, topology: bool, nested: &std::collections::HashSet<String>) -> Changes {
+    fn changes(&self, nested: &std::collections::HashSet<String>) -> Changes {
         let mut updated: Vec<_> = self.edited.iter().map(|e| e.after.id.clone()).collect();
         if !self.forks.links.is_empty() {
             let explicit: std::collections::HashSet<_> =
@@ -458,6 +496,10 @@ impl Patch {
                     .filter(|id| !explicit.contains(id))
                     .cloned(),
             );
+        }
+        if let Some(fork) = &self.container_fork {
+            updated.push(fork.target.clone());
+            updated.extend(fork.reassigned.iter().filter(|id| **id != fork.target).cloned());
         }
         if !self.scene_visibility.roots.is_empty() {
             let explicit: std::collections::HashSet<_> =
@@ -471,11 +513,21 @@ impl Patch {
             );
         }
         if let Some(property) = &self.member_property {
-            updated.push(property.path[0].clone());
+            // A mixed layer assignment may already mark the root via a mesh edit.
+            if !updated.contains(&property.path[0]) {
+                updated.push(property.path[0].clone());
+            }
         }
         if let Some(target) = &self.piece_swap {
             updated.push(target.object.id.clone());
         }
+        // Imported locked or hidden layers can occur in both tables. Index
+        // the intersection once and keep the update list in document key order.
+        let added_layers: std::collections::HashSet<_> = if self.layer_changes.is_empty() {
+            Default::default()
+        } else {
+            self.layers.iter().map(|layer| &layer.name).collect()
+        };
         let mut changes = Changes {
             definitions: self.definition_changes(nested),
             members: self.member_edit.as_ref().map(|d| {
@@ -490,6 +542,10 @@ impl Patch {
                 path: p.path.clone(),
                 updated: p.values.keys().cloned().collect(),
                 ..Default::default()
+            })).or_else(|| self.container_fork.as_ref().map(|fork| formo_api::MemberChange {
+                path: vec![fork.target.clone()],
+                updated: self.member_paths.keys().cloned().collect(),
+                ..Default::default()
             })),
             created: self.created.iter().map(|c| c.object.id.clone()).collect(),
             removed: self
@@ -503,23 +559,31 @@ impl Patch {
             materials_updated: self
                 .colors
                 .keys()
-                .chain(self.texture.iter().map(|c| &c.name).filter(|key| {
+                .chain(self.texture_changes.iter().map(|c| &c.name).filter(|key| {
                     !self.colors.contains_key(*key)
                         && !self.materials.iter().any(|m| &m.name == *key)
                 }))
                 .cloned()
                 .collect(),
             layers_added: self.layers.iter().map(|layer| layer.name.clone()).collect(),
+            layer_folders_changed: self.layer_folders.is_some()
+                || self.layers.iter().any(|l| l.folder.is_some())
+                || self.layer_changes.values().any(|c| c.before.folder != c.after.folder),
+            layer_print_changed: self
+                .layer_changes
+                .values()
+                .any(|c| c.before.printable != c.after.printable),
             layers_updated: self
                 .layer_changes
                 .keys()
-                .filter(|key| !self.layers.iter().any(|l| &l.name == *key))
+                .filter(|key| !added_layers.contains(*key))
                 .cloned()
                 .collect(),
             sections_changed: self.sections.is_some(),
-            patterns_changed: self.patterns.is_some(),
+            patterns_changed: self.patterns.is_some() || self.bricks.is_some(),
             line_types_changed: self.lines.is_some(),
             scenes_changed: self.scenes.is_some() || self.pane_style.is_some(),
+            reference_images_changed: self.reference_images.is_some(),
             site_changed:self.site.is_some(),
             labels_changed: self.leader.is_some(),
             guides_changed: !self.guide_moves.is_empty()
@@ -553,7 +617,20 @@ impl Patch {
             changes.updated = plan.updated.clone();
             changes.reparented = Some(plan.parent_change());
         }
-        if let Some(plan) = &self.regroup {
+        if !self.additional_regroups.is_empty() {
+            // A weld may absorb a lifted member or a former neighbor. Keep
+            // every change of parent, but never advertise a retired ID as live.
+            changes.removed.extend(self.regroups().map(|p| p.root.id.clone()));
+            changes.updated.retain(|id| !changes.removed.contains(id));
+            for plan in self.regroups() {
+                changes.reparentings.push(plan.parent_change());
+                for id in &plan.members {
+                    if !changes.removed.contains(id) && !changes.updated.contains(id) {
+                        changes.updated.push(id.clone());
+                    }
+                }
+            }
+        } else if let Some(plan) = &self.regroup {
             let parent = plan.parent_change();
             if plan.path.is_empty() {
                 if plan.grouping {
@@ -581,7 +658,10 @@ impl Patch {
         if let Some(rename) = &self.resource_rename {
             rename.changes(&mut changes);
         }
-        changes.topics = self.topics(&changes, topology);
+        if !self.brick_users.is_empty() {
+            changes.layers_updated.extend_from_slice(&self.brick_users);
+            changes.layers_updated.sort_unstable();
+        }
         changes
     }
 }
@@ -594,6 +674,9 @@ trait Host {
     const CURVE_BINDINGS: bool = false;
     fn lettering(&self, _id: &str) -> Result<&Creation> {
         fail("unsupported_host", "Edit lettering in a native document.")
+    }
+    fn check_terrain_copy(&self, _root: &Creation) -> Result<()> {
+        fail("unsupported_host", "Copy terrain in a native document.")
     }
     fn scale_group(&self, _id: &str) -> Result<&Creation> {
         fail("unsupported_host", "Scale groups in a native document.")
@@ -634,6 +717,9 @@ trait Host {
     fn textures(&self) -> Option<&textures::Library> {
         None
     }
+    fn reference_images(&self) -> Option<&[textures::Reference]> {
+        None
+    }
     fn site(&self) -> Option<&survey::Book> {
         None
     }
@@ -654,6 +740,12 @@ trait Host {
     fn plan_resource_rename(&self, _kind: document::ResourceKind, _old: &str, _new: &str) -> Result<document::ResourceRename> {
         fail("unsupported_host", "Rename layers and materials in a native document.")
     }
+    fn plan_layer_merge(&self, _old: &str, _new: &str) -> Result<document::ResourceRename> {
+        fail("unsupported_host", "Merge layers in a native document.")
+    }
+    fn pictures(&self, _owner: &str) -> Option<&[textures::Reference]> {
+        None
+    }
     fn scene_roots(&self) -> Option<&[Creation]> {
         None
     }
@@ -664,6 +756,9 @@ trait Host {
         None
     }
     fn patterns(&self) -> Option<(&pat::Library, &[Layer])> {
+        None
+    }
+    fn project_bricks(&self) -> Option<&formo_api::BrickLibrary> {
         None
     }
     fn cuts(&self) -> Option<&[cuts::Section]> {
@@ -689,6 +784,9 @@ trait Host {
     fn journal(&self) -> &Journal;
     fn journal_mut(&mut self) -> &mut Journal;
     fn object(&self, id: &str) -> Result<Option<Object>>;
+    fn container_family(&self, _id: &str) -> Result<Vec<&Creation>> {
+        fail("unsupported_host", "A component tree requires a native document.")
+    }
     fn plan_relocation(
         &self,
         _path: Vec<String>,
@@ -703,7 +801,9 @@ trait Host {
         _path: Vec<String>,
         _root: Object,
         _ids: Option<Vec<String>>,
+        _parts: Vec<Creation>,
         _allow_groups: bool,
+        _multi_budget: Option<&std::cell::Cell<usize>>,
         _check: impl FnMut(&Object, &Mesh) -> Result<()>,
     ) -> Result<document::Regroup> {
         fail("unsupported_host", "Regrouping requires a native document.")
@@ -730,6 +830,9 @@ trait Host {
         )
     }
     fn redo_removes(&self) -> bool {
+        false
+    }
+    fn redo_removes_layer(&self) -> bool {
         false
     }
     // Hosts unable to inspect the next entry before replay need the grant.
@@ -795,6 +898,9 @@ trait Host {
     fn document_data(&self, key: &str) -> Result<Option<serde_json::Value>>;
     fn document_data_count(&self) -> Result<usize>;
     fn layer(&self, name: &str) -> Result<Option<Layer>>;
+    fn layer_tree(&self) -> Option<(&[formo_api::LayerFolder], &[Layer])> {
+        None
+    }
     fn layers(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Layer>)>;
     fn material(&self, name: &str) -> Result<Option<Material>>;
     fn supports_color_edit(&self, _name: &str) -> Result<bool> {
@@ -959,9 +1065,20 @@ impl ClipPlacements<'_> {
     }
 }
 
+/// Only bound, native project insertions can introduce absent resources.
+/// Shared tiles stay immutable. Ordinary copy/paste still requires a match.
+struct ModelResources {
+    base: String,
+    layers: Vec<Layer>,
+    paints: Vec<(Material, Option<Arc<textures::Tile>>)>,
+}
+
 enum GestureMode<'a> {
     Normal,
     GroupCopies,
+    // Issued only after verifying an ordered, complete pick in one group.
+    UniqueMembers,
+    UniqueContainer,
     Redraw(&'a Changes),
     RedrawWeld(&'a Arc<Changes>),
     RedrawMotion(&'a Changes),
@@ -972,12 +1089,15 @@ enum GestureMode<'a> {
     Regroup,
     ConfirmedRemoval(&'a [String]),
     ComponentLibrary,
+    DrawingLayer(&'a str),
+    ReferenceLayer(&'a str, &'a [String]),
     SplitParts,
     ConfirmedChildren(&'a [String]),
     ChildMotion(&'a [String], Option<&'a Changes>),
     ChildProperty(&'a [String], Option<&'a str>),
     Family,
     Paste {
+        resources: Option<&'a ModelResources>,
         rows: &'a [Creation],
         definitions: &'a [Option<usize>],
         family: Option<usize>,
@@ -998,6 +1118,65 @@ fn dispatch_with<H: Host>(
 ) -> Result<Reply> {
     use Action::*;
     control.check()?;
+    let importing_layers = request.steps.iter().any(|s| matches!(s, Step::ImportLayerTemplate { .. }));
+    let project_size = request.steps.iter().any(|s| matches!(s, Step::SetProjectBrick { .. }));
+    if (importing_layers || project_size)
+        && (request.steps.len() != 1
+            || source.entry != EventEntry::Workbench
+            || source.plugin_command.is_some()
+            || !matches!(mode, GestureMode::Normal)
+            || !access.resources
+            || request.base.is_none())
+    {
+        return fail("permission", if project_size {
+            "Set a project brick size in one step at the project root."
+        } else {
+            "Import a layer template in one step at the project root."
+        });
+    }
+    if request.steps.iter().any(|s| matches!(s, Step::SetLayerPrint { .. }))
+        && (request.steps.len() != 1
+            || source.entry != EventEntry::Workbench
+            || source.plugin_command.is_some()
+            || !access.resources
+            || request.base.is_none())
+    {
+        return fail("permission", "Set layer printing in one step in the current workbench document.");
+    }
+    if request.steps.iter().any(|s| matches!(s,
+        Step::PlaceReferenceImage { .. } | Step::PlaceFaceMeImage { .. } | Step::SetReferenceOpacity { .. }
+        | Step::MoveReferenceImage { .. } | Step::MoveReferenceImages { .. }
+        | Step::ResizeReferenceImage { .. }
+        | Step::RotateReferenceImage { .. } | Step::RotateReferenceImages { .. }
+        | Step::GroupReferenceImage { .. } | Step::GroupReferenceImages { .. }
+        | Step::UngroupReferenceImage { .. }
+        | Step::ScaleReferenceImage { .. } | Step::ScaleReferenceImages { .. } | Step::SetReferenceLock { .. }
+        | Step::LockReferenceImages { .. }
+        | Step::ExplodeReferenceImage { .. } | Step::RemoveReferenceImage { .. }
+        | Step::ExplodeReferenceImages { .. } | Step::RemoveReferenceImages { .. }
+    ))
+        && (request.steps.len() != 1 || source.entry != EventEntry::Workbench
+            || source.plugin_command.is_some() || !access.resources || request.base.is_none())
+    {
+        return fail("permission", "Edit reference images in one step in the current workbench document.");
+    }
+    if request.steps.iter().any(|s| matches!(s, Step::EditLayerFolder { .. }))
+        && (request.steps.len() != 1
+            || source.entry != EventEntry::Workbench
+            || source.plugin_command.is_some()
+            || !access.resources)
+    {
+        return fail("permission", "Edit layer folders in one workbench step.");
+    }
+    if matches!(
+        request.steps.as_slice(),
+        [Step::EditLayerFolder {
+            edit: formo_api::LayerFolderEdit::CreateLayerHiddenInScenes { .. },
+        }]
+    ) && (request.base.is_none() || !matches!(mode, GestureMode::Normal))
+    {
+        return fail("permission", "Create the layer against the current saved scenes.");
+    }
     let requires_write_grant = request.requires_write_grant();
     let Request {
         version,
@@ -1026,7 +1205,23 @@ fn dispatch_with<H: Host>(
             );
         }
     }
-    let writes_resources = write && steps.iter().any(Step::writes_resources);
+    let importing = matches!(mode, GestureMode::Paste { resources: Some(_), .. });
+    if importing && (source.entry != EventEntry::Workbench || source.plugin_command.is_some()
+        || !access.write || !steps.is_empty() || action != Apply)
+    {
+        return fail("permission", "Import model resources in a native workbench placement.");
+    }
+    // Drawing rows are staged alongside the optional geometry steps. As with
+    // EditDimension and EditLeader, history must retain the resource grant.
+    let drawing_layer = matches!(mode, GestureMode::DrawingLayer(_) | GestureMode::ReferenceLayer(..));
+    if drawing_layer
+        && (source.entry != EventEntry::Workbench || source.plugin_command.is_some()
+            || action != Apply || access != Access::OWNER)
+    {
+        return fail("permission", "Assign drawing layers in the native workbench.");
+    }
+    let writes_resources =
+        write && (importing || drawing_layer || steps.iter().any(Step::writes_resources));
     if !access.read
         || (requires_write_grant && !access.write)
         || (history && !access.history)
@@ -1034,6 +1229,21 @@ fn dispatch_with<H: Host>(
             && (writes_resources || history && host.history_writes_resources(action)))
     {
         return fail("permission", "The host has not granted this operation.");
+    }
+    // A history request has no steps. Check the current redo entry as well
+    // as the original command, before accepting a preview or publishing it.
+    let removing_layer = steps.iter().any(|s| matches!(s, Step::RemoveLayer { .. }));
+    if (removing_layer || action == Redo && host.redo_removes_layer())
+        && (source.entry != EventEntry::Workbench
+            || source.plugin_command.is_some()
+            || !matches!(mode, GestureMode::Normal)
+            || removing_layer && steps.len() != 1
+            || base.is_none()
+            || !access.write
+            || !access.resources
+            || !access.remove)
+    {
+        return fail("permission", "Confirm the layer and its destination in the current workbench document.");
     }
     if steps.len() != 1
         && steps.iter().any(|s| {
@@ -1101,16 +1311,43 @@ fn dispatch_with<H: Host>(
             );
         }
     }
-    if steps
+    let member_component = steps
         .iter()
-        .any(|s| matches!(s, Step::ComponentElements { .. }))
-        && (steps.len() != 1
+        .any(|s| matches!(s, Step::ComponentMembers { .. }));
+    let unique_member = steps
+        .iter()
+        .any(|s| matches!(s, Step::MakeUniqueMember { .. }));
+    let mut component_from_parts = member_component
+        || steps
+            .iter()
+            .any(|s| matches!(s, Step::ComponentElements { .. }));
+    // A normal request, even one labelled Workbench, cannot batch bound
+    // child steps. Only the selection-aware native gesture has this mode.
+    let member_batch = matches!(mode, GestureMode::UniqueMembers);
+    if member_batch
+        && (action != Apply
+            || steps.len() < 2
+            || !steps.iter().all(|s| matches!(s, Step::MakeUniqueMember { .. })))
+    {
+        return fail("permission", "Select only component instances in this group.");
+    }
+    if (component_from_parts || unique_member)
+        && ((!member_batch && steps.len() != 1)
             || source.entry != EventEntry::Workbench
+            || (member_component || unique_member)
+                && (!H::RIGID_PLACEMENTS
+                    || !matches!(mode, GestureMode::Normal | GestureMode::UniqueMembers)
+                    || base.is_none()
+                    || !access.write)
             || source.plugin_command.is_some())
     {
         return fail(
             "permission",
-            "Make one component from the current workbench selection.",
+            if unique_member {
+                "Make one component instance unique inside the current group."
+            } else {
+                "Make one component from the current workbench selection."
+            },
         );
     }
     // Detaching is only non-destructive when the exact same original
@@ -1141,7 +1378,7 @@ fn dispatch_with<H: Host>(
             }));
         // A component must own the exact copied rows before detaching them.
         // No intervening edits, alternate aliases, or unrelated sources.
-        let component = source.entry == EventEntry::Workbench
+        component_from_parts = source.entry == EventEntry::Workbench
             && source.plugin_command.is_none()
             && matches!(steps.as_slice(),[
                 Step::CopyElements{target:Owner::Id{id},expected:Some(h),elements,alias:Some(alias)},
@@ -1150,7 +1387,7 @@ fn dispatch_with<H: Host>(
                 Step::EditTopology{target:Owner::Id{id:original},expected:Some(handle),scope:None,
                     edit:EraseElements{elements:detached,keep_shared:true}}
             ] if id==original && h==handle && elements==detached && alias==renamed && alias==promoted);
-        if !valid && !component {
+        if !valid && !component_from_parts {
             return fail(
                 "invalid_request",
                 "Detach only into a matching independent group or component.",
@@ -1227,7 +1464,7 @@ fn dispatch_with<H: Host>(
         && (source.entry != EventEntry::Workbench
             || source.plugin_command.is_some()
             || steps.len() > MAX_STEPS
-            || !leaders::selection_batch(&steps))
+            || !leaders::selection_batch(host, &steps))
     {
         return fail(
             "permission",
@@ -1292,6 +1529,8 @@ fn dispatch_with<H: Host>(
                             edit: formo_api::WatermarkEdit::Remove { .. },
                             ..
                         }
+                } | Step::EditLayerFolder {
+                    edit: formo_api::LayerFolderEdit::Remove { .. }
                 } | Step::EditSection {
                     edit: formo_api::SectionEdit::Remove { .. }
                 } | Step::EditDimension {
@@ -1300,6 +1539,9 @@ fn dispatch_with<H: Host>(
                     edit: formo_api::LeaderEdit::Remove { .. }
                         | formo_api::LeaderEdit::RemoveMany { .. }
                 } | Step::SetMaterialTexture { image: None, .. }
+                    | Step::UngroupReferenceImage { .. }
+                    | Step::ExplodeReferenceImage { .. } | Step::RemoveReferenceImage { .. }
+                    | Step::ExplodeReferenceImages { .. } | Step::RemoveReferenceImages { .. }
                     | Step::Terrain {
                         edit: formo_api::TerrainEdit::RemoveProfile { .. }
                             | formo_api::TerrainEdit::RemovePath { .. }
@@ -1310,6 +1552,7 @@ fn dispatch_with<H: Host>(
                     }
                     | Step::SolidTools { .. }
                     | Step::RemoveLin { .. }
+                    | Step::RemoveLayer { .. }
                     | Step::RemoveGuides { .. }
                     | Step::RemoveObjects { .. }
                     | Step::RemoveSelectedRoots { .. }
@@ -1342,7 +1585,17 @@ fn dispatch_with<H: Host>(
             "Set the absolute scale in a standalone step.",
         );
     }
-    if steps.len() != 1
+    // Only a native gesture stages all released meshes for one joint weld.
+    // Explicit batches and plugin recipes still require standalone regrouping.
+    let multi_ungroup = matches!(mode, GestureMode::Regroup)
+        && source.entry == EventEntry::Workbench
+        && source.plugin_command.is_none()
+        && action == Apply
+        && operation_id.is_none()
+        && base.is_some()
+        && (2..=formo_api::MAX_GROUP_MEMBERS).contains(&steps.len())
+        && steps.iter().all(|s| matches!(s, Step::Ungroup { .. }));
+    if steps.len() != 1 && !multi_ungroup
         && steps
             .iter()
             .any(|s| matches!(s, Step::GroupObjects { .. } | Step::Ungroup { .. } | Step::GroupMembers{..} | Step::UngroupMember{..}))
@@ -1407,6 +1660,8 @@ fn dispatch_with<H: Host>(
                         edit: formo_api::WatermarkEdit::Remove { .. },
                         ..
                     }
+            } | Step::EditLayerFolder {
+                edit: formo_api::LayerFolderEdit::Remove { .. }
             } | Step::EditSection {
                 edit: formo_api::SectionEdit::Remove { .. }
             } | Step::EditDimension {
@@ -1415,6 +1670,9 @@ fn dispatch_with<H: Host>(
                 edit: formo_api::LeaderEdit::Remove { .. }
                     | formo_api::LeaderEdit::RemoveMany { .. }
             } | Step::SetMaterialTexture { image: None, .. }
+                | Step::UngroupReferenceImage { .. }
+                | Step::ExplodeReferenceImage { .. } | Step::RemoveReferenceImage { .. }
+                | Step::ExplodeReferenceImages { .. } | Step::RemoveReferenceImages { .. }
                 | Step::Terrain {
                     edit: formo_api::TerrainEdit::RemoveProfile { .. }
                         | formo_api::TerrainEdit::RemovePath { .. }
@@ -1426,6 +1684,7 @@ fn dispatch_with<H: Host>(
                 | Step::SolidTools { .. }
                 | Step::RemoveObjects { .. }
                 | Step::RemoveLin { .. }
+                | Step::RemoveLayer { .. }
                 | Step::RemoveGuides { .. }]
         )
     {
@@ -1487,6 +1746,11 @@ fn dispatch_with<H: Host>(
             "Undo and redo are standalone operations.",
         );
     }
+    if (steps.len() != 1 || action != Query)
+        && steps.iter().any(|s| matches!(s, Step::LayerFolders))
+    {
+        return fail("invalid_request", "Read layer folders in a standalone query.");
+    }
     if (steps.len() != 1 || write)
         && steps
             .iter()
@@ -1512,6 +1776,7 @@ fn dispatch_with<H: Host>(
     }
     if action == Apply
         && !steps.iter().any(Step::writes)
+        && !drawing_layer
         && !matches!(
             mode,
             GestureMode::ComponentLibrary | GestureMode::SplitParts
@@ -1568,10 +1833,22 @@ fn dispatch_with<H: Host>(
     } else {
         // A fully skipped import is a successful no-op. It must not clear redo
         // or publish a synthetic document revision. Other writes keep their contract.
-        // Camera motion alone is transient and must preserve redo.
-        let scene_edit = matches!(
+        // Camera motion and unchanged layer assignments or folders preserve redo.
+        let face_opacity_only = !steps.is_empty()
+            && steps.iter().all(|s| matches!(s, Step::SetLayerFaceOpacity { .. }));
+        let pens_only = !steps.is_empty()
+            && steps.iter().all(|s| matches!(s, Step::SetLayerPen { .. }));
+        let allow_unchanged = face_opacity_only || pens_only || matches!(
             steps.as_slice(),
-            [Step::EditScene { .. } | Step::UnhideObjects { .. }]
+            [Step::EditScene { .. }
+                | Step::UnhideObjects { .. }
+                | Step::EditLayerFolder { .. }
+                | Step::SetLayerPrint { .. }
+                | Step::ImportLayerTemplate { .. }
+                | Step::SetProjectBrick { .. }
+                | Step::EditSection {
+                    edit: formo_api::SectionEdit::AssignLayer { .. },
+                }]
         );
         let only_imports = action == Apply
             && !steps.is_empty()
@@ -1582,13 +1859,23 @@ fn dispatch_with<H: Host>(
                         Step::PutResources { .. } | Step::ImportResourceBundle { .. }
                     )
             });
+        let erased_selection = if removing && action == Apply && source.entry == EventEntry::Workbench {
+            document::ErasedSelection::capture(&steps)
+        } else {
+            None
+        };
         host.prepare_search(&steps);
         let mut batch = batch::Batch::new(host, unit, action != Apply, control);
+        batch.remember_component_parts =
+            component_from_parts && action == Apply && H::RIGID_PLACEMENTS;
         if let GestureMode::Redraw(previous) = mode {
             batch.redraw_id = document::redraw::created(previous).map(|(id, _)| id.to_owned());
         }
         batch.copy_groups = matches!(mode, GestureMode::GroupCopies);
         batch.regroup_containers = matches!(mode, GestureMode::Regroup);
+        batch.unique_container = matches!(mode, GestureMode::UniqueContainer);
+        // All selected wrappers share one descendant traversal limit.
+        batch.multi_ungroup_budget = multi_ungroup.then(|| std::cell::Cell::new(65_536));
         if let GestureMode::ConfirmedRemoval(members) = mode {
             batch.remove_groups = Some(members.to_vec());
         }
@@ -1602,6 +1889,7 @@ fn dispatch_with<H: Host>(
         let mut record_writes = std::collections::BTreeMap::new();
         let mut topology = false;
         if let GestureMode::Paste {
+            resources,
             rows,
             definitions,
             family,
@@ -1609,6 +1897,9 @@ fn dispatch_with<H: Host>(
             placements,
         } = mode
         {
+            if let Some(additions) = resources {
+                batch.model_resources(additions)?;
+            }
             if let Some(count) = family {
                 let ClipPlacements::Translate(deltas) = placements else {
                     return fail("scope", "Paste translated geometry in a component.");
@@ -1626,7 +1917,8 @@ fn dispatch_with<H: Host>(
             topology |= matches!(
                 &step,
                 Step::EditTopology { .. } | Step::Extrude { .. } | Step::FillProfile { .. }
-                    | Step::Terrain{edit:formo_api::TerrainEdit::Grid{..}|formo_api::TerrainEdit::ImportSurvey{..}|formo_api::TerrainEdit::Points{..}|formo_api::TerrainEdit::Contours{..}|formo_api::TerrainEdit::Drape{..}|formo_api::TerrainEdit::Stamp{..}|formo_api::TerrainEdit::Deform{..}|formo_api::TerrainEdit::EdgeHeight{..}} | Step::SolidText{..} | Step::SolidTools { .. } | Step::PlaceMember{..} | Step::CopyElements{..} | Step::GroupElements{..} | Step::ComponentElements{..} | Step::GroupMembers{..} | Step::UngroupMember{..}
+                    | Step::ComponentMembers { .. }
+                    | Step::Terrain{edit:formo_api::TerrainEdit::Grid{..}|formo_api::TerrainEdit::ImportSurvey{..}|formo_api::TerrainEdit::Points{..}|formo_api::TerrainEdit::PointsWithRim{..}|formo_api::TerrainEdit::Contours{..}|formo_api::TerrainEdit::Drape{..}|formo_api::TerrainEdit::Stamp{..}|formo_api::TerrainEdit::Deform{..}|formo_api::TerrainEdit::EdgeHeight{..}} | Step::SolidText{..} | Step::SolidTools { .. } | Step::PlaceMember{..} | Step::CopyElements{..} | Step::GroupElements{..} | Step::ComponentElements{..} | Step::GroupMembers{..} | Step::UngroupMember{..}
             );
             if let Some(owner) = step.data_owner().filter(|_| step.writes()) {
                 record_writes.insert(owner.to_owned(), index);
@@ -1648,10 +1940,17 @@ fn dispatch_with<H: Host>(
                 error
             })?;
         }
-        if let GestureMode::ChildProperty(_, Some(layer)) = mode {
+        if let GestureMode::ChildProperty(_, Some(layer))
+            | GestureMode::DrawingLayer(layer)
+            | GestureMode::ReferenceLayer(layer, _) = mode
+        {
             batch.writable_layer(layer)?;
         }
+        if let GestureMode::ReferenceLayer(layer, names) = mode {
+            batch.assign_reference_layer(names, layer)?;
+        }
         let (mut patch, nested) = batch.finish();
+        patch.erased_selection = erased_selection;
         if action == Apply {
             topology |= after_gesture(host, &mut patch, &mut results)?;
         }
@@ -1663,14 +1962,29 @@ fn dispatch_with<H: Host>(
         }
         if action == Apply {
             if only_imports && patch.plugin_data.is_empty()
-                || scene_edit
+                || drawing_layer && !patch.affects_drawing()
+                || allow_unchanged
                     && patch.scenes.is_none()
+                    && patch.layer_folders.is_none()
                     && patch.pane_style.is_none()
                     && !patch.affects_drawing()
             {
                 None
             } else {
-                let mut changes = Arc::new(patch.changes(topology, &nested));
+                let mut delta = patch.changes(&nested);
+                delta.layer_template_changed = importing_layers;
+                delta.project_brick_changed = project_size;
+                delta.layer_face_opacity_changed = face_opacity_only && !delta.layers_updated.is_empty();
+                delta.layer_pen_changed = pens_only && !delta.layers_updated.is_empty();
+                // Derive subscription topics only once the command-specific flags are set.
+                delta.topics = patch.topics(&delta, topology);
+                if multi_ungroup
+                    && (delta.reference_count() > formo_api::MAX_EVENT_REFERENCES
+                        || delta.definitions.len() > formo_api::MAX_EVENT_DEFINITIONS)
+                {
+                    return fail("limit", "Explode fewer groups to keep all event references.");
+                }
+                let mut changes = Arc::new(delta);
                 let ctx = host.context();
                 let mut receipt = Receipt::new(
                     &changes,

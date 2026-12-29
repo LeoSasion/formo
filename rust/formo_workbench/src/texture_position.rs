@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::{Tool, Workbench};
 use crate::api::{self, Object};
-use crate::chrome::{self, INK, MUTED, PANEL};
+use crate::chrome;
 use crate::viewport::ViewportResponse;
 
 pub(crate) const PIN_COLORS: [Color32; 4] = [
@@ -157,6 +157,72 @@ impl Draft {
             })
     }
 
+    fn transform_controls(&mut self, ui: &mut Ui, chinese: bool, popup: bool) {
+        let t = |en, zh| if chinese { zh } else { en };
+        let mut transform = None;
+        ui.menu_button(t("Flip…", "翻转…"), |ui| {
+            chrome::menu_style(ui.style_mut());
+            ui.set_width(136.0);
+            for (horizontal, en, zh) in
+                [(true, "Horizontal", "水平"), (false, "Vertical", "垂直")]
+            {
+                if chrome::menu_row(ui, t(en, zh), "", false, true).clicked() {
+                    let mut u = Vec3::from_array(self.work.map.u);
+                    let mut v = Vec3::from_array(self.work.map.v);
+                    if horizontal {
+                        u = -u;
+                    } else {
+                        v = -v;
+                    }
+                    transform = Some(self.work.about_red(u, v));
+                    ui.close();
+                }
+            }
+        });
+        ui.menu_button(t("Rotate…", "旋转…"), |ui| {
+            chrome::menu_style(ui.style_mut());
+            ui.set_width(136.0);
+            for degrees in [90.0_f32, 180.0, 270.0] {
+                if chrome::menu_row(ui, &format!("{degrees:.0}°"), "", false, true).clicked() {
+                    let q = glam::Quat::from_axis_angle(
+                        self.normal,
+                        degrees.to_radians(),
+                    );
+                    transform = Some(self.work.about_red(
+                        q * Vec3::from_array(self.work.map.u),
+                        q * Vec3::from_array(self.work.map.v),
+                    ));
+                    ui.close();
+                }
+            }
+        });
+        let label = t("Reset", "重置");
+        let reset = if popup {
+            chrome::menu_row(ui, label, "", false, true)
+        } else {
+            ui.button(label)
+        };
+        #[cfg(feature = "qa-benchmark")]
+        if popup {
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-uv-reset"), reset.rect.center()));
+        }
+        let next = if reset.clicked() {
+            self.entry
+        } else if let Some(map) = transform {
+            Working { map, ..self.work }
+        } else {
+            return;
+        };
+        if self.work.map != next.map || self.work.pins != next.pins {
+            self.undo.push(self.work);
+            self.work = next;
+        }
+        self.lifted = None;
+        if popup {
+            ui.close();
+        }
+    }
+
     fn drag_to(&mut self, pointer: Pointer, free: bool) {
         let Some(drag) = self.drag.as_mut() else {
             return;
@@ -248,6 +314,7 @@ pub(crate) struct TexturePreview<'a> {
     pub axes: [Vec3; 2],
     pub pins: [Vec3; 4],
     pub rotation_start: Option<Vec3>,
+    pub red_grab_offset: Option<Vec3>,
     pub lifted: Option<usize>,
     pub uvw: [[f32; 4]; 2],
 }
@@ -312,6 +379,14 @@ impl TexturePosition {
         self.context = None;
     }
 
+    pub(super) fn interrupt_drag(&mut self) {
+        if let Some(draft) = &mut self.draft
+            && let Some(drag) = draft.drag.take()
+        {
+            draft.work = drag.before;
+        }
+    }
+
     pub(super) fn can_undo(&self) -> bool {
         self.draft
             .as_ref()
@@ -342,6 +417,9 @@ impl TexturePosition {
             origin: map.at(draft.work.pins[0]),
             axes: [Vec3::from_array(map.u), Vec3::from_array(map.v)],
             pins,
+            red_grab_offset: draft.drag
+                .filter(|drag| drag.start.pin == Some(0))
+                .map(|drag| drag.before.map.at(drag.before.pins[0]) - drag.start.world),
             rotation_start: draft
                 .drag
                 .filter(|drag| drag.moved && drag.start.pin == Some(1))
@@ -566,7 +644,13 @@ impl Workbench {
             return false;
         }
         if let Some(draft) = self.texture_position.draft.as_mut()
-            && (draft.changed() || draft.lifted.is_some() || draft.drag.is_some())
+            && draft.lifted.take().is_some()
+        {
+            self.error = None;
+            return true;
+        }
+        if let Some(draft) = self.texture_position.draft.as_mut()
+            && (draft.changed() || draft.drag.is_some())
         {
             draft.work = draft.entry;
             draft.undo.clear();
@@ -641,6 +725,44 @@ impl Workbench {
         })
     }
 
+    pub(super) fn texture_position_menu(&mut self, response: &egui::Response) {
+        let chinese = self.chinese;
+        let t = |en, zh| if chinese { zh } else { en };
+        let Some(draft) = self.texture_position.draft.as_mut() else {
+            return;
+        };
+        if draft.drag.is_some() || self.busy {
+            return;
+        }
+        let mut done = false;
+        let mut undo = false;
+        chrome::context_menu(response).show(|ui| {
+            ui.set_min_width(204.);
+            let finish = chrome::menu_row(ui, t("Done", "完成"), "Enter", false, true);
+            done = finish.clicked();
+            ui.separator();
+            draft.transform_controls(ui, chinese, true);
+            ui.separator();
+            let previous = chrome::menu_row(
+                ui, t("Undo", "撤销"), "Ctrl+Z", false, !draft.undo.is_empty(),
+            );
+            undo = previous.clicked();
+            #[cfg(feature = "qa-benchmark")]
+            ui.data_mut(|d| {
+                d.insert_temp(egui::Id::new("qa-uv-done"), finish.rect.center());
+                d.insert_temp(egui::Id::new("qa-uv-undo"), previous.rect.center());
+            });
+            if done || undo {
+                ui.close();
+            }
+        });
+        if done {
+            self.finish_texture_position(&response.ctx);
+        } else if undo {
+            self.undo_texture_position();
+        }
+    }
+
     pub(super) fn texture_position_panel(&mut self, ui: &mut Ui) {
         let mut undo = false;
         let mut done = false;
@@ -649,8 +771,8 @@ impl Workbench {
         egui::TopBottomPanel::bottom("texture_position_footer")
             .frame(
                 egui::Frame::new()
-                    .fill(PANEL)
-                    .inner_margin(egui::Margin::symmetric(16, 10)),
+                    .fill(chrome::colors(ui).panel)
+                    .inner_margin(super::inspector::panel_margin(ui, 16)),
             )
             .show_inside(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -663,7 +785,7 @@ impl Workbench {
                     undo = ui
                         .add_enabled(
                             self.texture_position.can_undo(),
-                            egui::Button::new(self.t("Undo", "撤销"))
+                            chrome::dialog_secondary(self.t("Undo", "撤销"))
                                 .min_size(Vec2::new(76.0, 36.0)),
                         )
                         .clicked();
@@ -673,26 +795,31 @@ impl Workbench {
         let t = |en, zh| if chinese { zh } else { en };
         if let Some(draft) = self.texture_position.draft.as_mut() {
             let object = self.objects.iter().find(|object| object.id == draft.id);
-            let material = &draft.material;
             let rgba = self
                 .materials
                 .iter()
-                .find(|entry| Some(&entry.name) == material.as_ref())
+                .find(|entry| Some(&entry.name) == draft.material.as_ref())
                 .map(|entry| entry.color);
             egui::ScrollArea::vertical()
                 .id_salt("texture_position_body")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     egui::Frame::new()
-                        .inner_margin(egui::Margin::same(20))
+                        .inner_margin(super::inspector::panel_margin(ui, 20))
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 8.0;
-                            ui.label(RichText::new(t("Texture position", "纹理定位")).size(22.0));
+                            let colors = chrome::colors(ui);
+                            ui.label(
+                                RichText::new(t("Texture position", "纹理定位"))
+                                    .font(chrome::medium(19.0)),
+                            );
                             if let Some(object) = object {
-                                ui.label(RichText::new(&object.name).color(MUTED));
+                                ui.colored_label(colors.muted, &object.name);
                             }
-                            if let Some(name) = material {
-                                ui.label(RichText::new(t("Material", "材质")).size(17.0));
+                            if let Some(name) = &draft.material {
+                                ui.label(
+                                    RichText::new(t("Material", "材质")).font(chrome::medium(16.0)),
+                                );
                                 ui.horizontal(|ui| {
                                     if let Some([r, g, b, a]) = rgba {
                                         let (_, area) = ui.allocate_space(Vec2::splat(38.0));
@@ -702,14 +829,14 @@ impl Workbench {
                                             Color32::from_rgba_unmultiplied(r, g, b, a),
                                         );
                                     }
-                                    let text = RichText::new(name)
-                                        .color(INK)
-                                        .background_color(chrome::ACTIVE);
-                                    ui.label(text);
+                                    ui.add(egui::Label::new(name).truncate());
                                 });
                             }
                             ui.separator();
-                            ui.label(RichText::new(t("Fixed pins", "固定图钉")).size(17.0));
+                            ui.label(
+                                RichText::new(t("Fixed pins", "固定图钉"))
+                                    .font(chrome::medium(16.0)),
+                            );
                             for (index, (en, zh)) in [
                                 ("Move", "移动"),
                                 ("Scale and rotate", "缩放与旋转"),
@@ -728,7 +855,7 @@ impl Workbench {
                                             |ui| {
                                                 ui.label(
                                                     RichText::new(t("Display only", "仅显示"))
-                                                        .color(MUTED)
+                                                        .color(colors.muted)
                                                         .size(13.0),
                                                 );
                                             },
@@ -737,68 +864,30 @@ impl Workbench {
                                 });
                             }
                             ui.separator();
-                            ui.label(RichText::new(t("Transform", "变换")).size(17.0));
+                            ui.label(
+                                RichText::new(t("Transform", "变换")).font(chrome::medium(16.0)),
+                            );
                             #[cfg(not(target_arch = "wasm32"))]
                             if draft.native.as_ref().is_some_and(|b| b.custom) {
                                 restore = ui
                                     .button(t("Restore default tiling", "恢复默认铺贴"))
                                     .clicked();
                             }
-                            let mut transform = None;
-                            ui.horizontal_wrapped(|ui| {
-                                ui.menu_button(t("Flip…", "翻转…"), |ui| {
-                                    for (horizontal, en, zh) in
-                                        [(true, "Horizontal", "水平"), (false, "Vertical", "垂直")]
-                                    {
-                                        if ui.button(t(en, zh)).clicked() {
-                                            let mut u = Vec3::from_array(draft.work.map.u);
-                                            let mut v = Vec3::from_array(draft.work.map.v);
-                                            if horizontal {
-                                                u = -u;
-                                            } else {
-                                                v = -v;
-                                            }
-                                            transform = Some(draft.work.about_red(u, v));
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                                ui.menu_button(t("Rotate…", "旋转…"), |ui| {
-                                    for degrees in [90.0_f32, 180.0, 270.0] {
-                                        if ui.button(format!("{degrees:.0}°")).clicked() {
-                                            let q = glam::Quat::from_axis_angle(
-                                                draft.normal,
-                                                degrees.to_radians(),
-                                            );
-                                            transform = Some(draft.work.about_red(
-                                                q * Vec3::from_array(draft.work.map.u),
-                                                q * Vec3::from_array(draft.work.map.v),
-                                            ));
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                                if ui.button(t("Reset", "重置")).clicked() {
-                                    draft.undo.push(draft.work);
-                                    draft.work = draft.entry;
-                                    draft.lifted = None;
-                                }
-                            });
-                            if let Some(map) = transform {
-                                draft.undo.push(draft.work);
-                                draft.work.map = map;
-                            }
-                            ui.label(
-                                RichText::new(t(
+                            ui.horizontal_wrapped(|ui| draft.transform_controls(ui, chinese, false));
+                            ui.colored_label(
+                                colors.muted,
+                                t(
                                     "The green pin snaps every 15°. Hold Ctrl to rotate freely.",
                                     "绿钉以 15° 为步长吸附。按住 Ctrl 自由旋转。",
-                                ))
-                                .color(MUTED),
+                                ),
                             );
                         });
                 });
         } else {
-            ui.label(self.t("Loading texture placement…", "正在加载纹理定位…"));
+            ui.colored_label(
+                chrome::colors(ui).muted,
+                self.t("Loading texture placement…", "正在加载纹理定位…"),
+            );
         }
         if undo {
             self.undo_texture_position();

@@ -129,6 +129,9 @@ impl Tool {
 #[path = "drawing_plane.rs"]
 mod drawing_plane;
 pub(super) use drawing_plane::DrawingPlane;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "rotated_support.rs"]
+mod rotated_support;
 
 /// A face, edge or scale cage slot is local to the supplying document
 /// and revision. The command layer rechecks topology handles for subelements.
@@ -140,16 +143,39 @@ pub(super) struct LocalEdit {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(super) enum RotationTarget {
+    Parts(RotationSelection),
+    Image(Vec<super::reference_image::SelectedReference>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) struct RotationSelection {
     session: String,
     revision: String,
     part: std::sync::Arc<crate::viewport::PartSelection>,
 }
 
+/// A drawing support is temporary, and must never become a preselection
+/// for the next tool if the user cancels or interrupts the drawing.
+#[cfg(not(target_arch = "wasm32"))]
+struct DrawingSupport {
+    id: String,
+    index: usize,
+    rows: super::actions::RowTargets,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl DrawingSupport {
+    fn capture(app: &Workbench, id: String, index: usize) -> Box<Self> {
+        Box::new(Self { id, index, rows: super::actions::RowTargets::capture(app) })
+    }
+}
+
 /// A border snap can also be used as a reference for a separate rectangle.
 /// Resolve the choice from the final drawing plane and center mode.
 pub(super) struct RectangleBinding {
-    source: Option<LocalEdit>,
+    #[cfg(not(target_arch = "wasm32"))]
+    source: Option<Box<DrawingSupport>>,
     support: [f64; 3],
     inward: Option<Vec3>,
 }
@@ -161,6 +187,7 @@ impl RectangleBinding {
         a.cross(b).length_squared() < 1e-24
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn on_border(&self, start: crate::viewport::PlaneAnchor, center: bool) -> bool {
         self.inward.is_some() && !center && self.on_support(start)
     }
@@ -207,8 +234,15 @@ pub(super) struct SegmentInput {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone)]
+pub(super) enum ScaleTarget {
+    Object(String),
+    Pictures(Vec<String>),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
 pub(super) struct ScaleInput {
-    pub id: String,
+    pub target: ScaleTarget,
     pub grip: ScaleGrip,
     pub uniform: bool,
     pub spans: [f64; 3],
@@ -219,6 +253,8 @@ pub(super) struct ScaleInput {
 pub(super) enum DrawnProfile {
     #[cfg(not(target_arch = "wasm32"))]
     Scale(Box<ScaleInput>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Terrain { contours: bool, size: f64 },
     #[cfg(not(target_arch = "wasm32"))]
     Motion {
         ids: Vec<String>,
@@ -314,6 +350,11 @@ pub(super) enum Gesture {
     },
     // Pending only. A failed request never advances the repeat distance.
     ScaleCommitted,
+    OffsetCommitted(f64),
+    #[cfg(not(target_arch = "wasm32"))]
+    ReferenceUnlocked(String),
+    #[cfg(not(target_arch = "wasm32"))]
+    PictureReleased(std::collections::HashSet<String>),
     ProfileCommitted(DrawnProfile, Option<usize>),
     CopyCommitted(super::ArraySeed),
     PickLinked,
@@ -324,6 +365,11 @@ pub(super) enum Gesture {
     MoveGuide {
         source: LocalEdit,
         grip: crate::viewport::LinkedGrip,
+    },
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    MoveReference {
+        grip: crate::viewport::LinkedGrip,
+        revision: String,
     },
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     MoveSection {
@@ -342,12 +388,22 @@ pub(super) enum Gesture {
         preview_angle: Option<f64>,
         outline: Option<Vec<[Vec3; 2]>>,
         #[cfg(not(target_arch = "wasm32"))]
-        selection: Option<RotationSelection>,
+        selection: Option<RotationTarget>,
+        #[cfg(not(target_arch = "wasm32"))]
+        rows: Option<Box<super::actions::RowTargets>>,
     },
-    Scale { grip: ScaleGrip, source: Option<LocalEdit> },
+    Scale {
+        grip: ScaleGrip,
+        source: Option<LocalEdit>,
+        #[cfg(not(target_arch = "wasm32"))]
+        image: Option<Vec<super::reference_image::SelectedReference>>,
+    },
     Offset {
         id: String,
         reference: OffsetReference,
+        source: Option<LocalEdit>,
+        #[cfg(not(target_arch = "wasm32"))]
+        path: Vec<String>,
     },
     Extrude {
         id: String,
@@ -391,7 +447,7 @@ impl Gesture {
     pub(super) fn moving_freely(&self) -> bool {
         matches!(
             self,
-            Self::Move { .. } | Self::MoveLinked { .. } | Self::MoveGuide { .. } | Self::MoveSection { .. }
+            Self::Move { .. } | Self::MoveLinked { .. } | Self::MoveGuide { .. } | Self::MoveSection { .. } | Self::MoveReference { .. }
         )
     }
 
@@ -404,17 +460,21 @@ impl Gesture {
         }
     }
 
-    fn matches_selection(&self, selected: &[String]) -> bool {
+    fn matches_selection(&self, app: &Workbench) -> bool {
+        let selected = app.selected.as_slice();
         match self {
             Self::MoveGuide { .. } => selected.is_empty(),
+            // The support was picked on a visible face. An unchanged hidden
+            // outliner row belongs to the saved selection, never to the edit.
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Drawing(
                 _,
                 Some(RectangleBinding {
                     source: Some(source),
                     ..
                 }),
-            )
-            | Self::ChangeAxes { source, .. }
+            ) => source.rows.same_drawing_selection(app),
+            Self::ChangeAxes { source, .. }
             | Self::Scale {
                 source: Some(source),
                 ..
@@ -588,6 +648,7 @@ impl Workbench {
                     segments: sides,
                 }
             }
+            (Tool::Move, Gesture::MoveReference { grip, .. }) => ViewportTool::Move(Some(grip.anchor.display())),
             (Tool::Move, Gesture::PickLinked) => ViewportTool::MoveLinked(None),
             (Tool::Move, Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. }) => {
                 ViewportTool::MoveLinked(Some(grip))
@@ -657,7 +718,7 @@ impl Workbench {
         if self.walkthrough.open() {
             return;
         }
-        if self.join_segments.open {
+        if self.join_segments.open || self.part_copy_blocked {
             return;
         }
         if self.confirm.is_some() || self.tools_open || self.dialog.is_some() {
@@ -725,6 +786,8 @@ impl Workbench {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
+        if self.grab_reference(ctx, &response) { return; }
+        #[cfg(not(target_arch = "wasm32"))]
         if self.grab_section(ctx, &response) { return; }
         #[cfg(not(target_arch = "wasm32"))]
         if response.clicked && let Some(turn) = response.move_turn {
@@ -739,6 +802,7 @@ impl Workbench {
             self.gesture = Gesture::Rotate {
                 section: None,
                 ids: self.selected.clone(),
+                rows: self.rotation_rows(),
                 center: turn.center,
                 arm: Some(turn.arm),
                 preview_angle: None,
@@ -930,6 +994,21 @@ impl Workbench {
         if self.tool == Tool::Erase && !response.erase_ids.is_empty() {
             self.edit(ctx, json!({ "op": "erase", "ids": response.erase_ids, "mode": response.erase_mode }));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tool == Tool::Select && self.edit_path.is_empty() {
+            let mods = ctx.input(|i| i.modifiers);
+            if !response.box_references.is_empty() {
+                self.select_references(&response.box_references, mods);
+                return;
+            }
+            if (mods.ctrl || mods.shift) && !self.reference_selection().is_empty()
+                && (response.clicked || response.box_hits.is_some() || response.boundary_pick.is_some())
+                && response.reference_pick.is_none()
+            {
+                // Keep pictures selected on an empty modifier click or an unsupported mixed selection.
+                return;
+            }
+        }
         if let Some(hits) = response.box_hits {
             self.group_click = None;
             let mods = ctx.input(|i| i.modifiers);
@@ -947,6 +1026,25 @@ impl Workbench {
             match pick {
                 Ok(id) => self.click_plane_frame(ctx, id),
                 Err(()) => self.error = Some(self.t("Pick a single section frame.","请单击一条没有重叠的剖面框线。").into()),
+            }
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(self.tool, Tool::Select | Tool::Scale) && response.clicked && let Some((_, image)) = &response.reference_pick {
+            self.select_reference(image, ctx.input(|i| i.modifiers));
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tool == Tool::Paint && let Some((asset, image)) = response.reference_pick {
+            if self.sampling_paint(ctx) && self.materials.iter().any(|m| {
+                m.name == image.material && m.texture.as_ref() == Some(&asset)
+            }) {
+                self.paint_sample = Some((asset, image.sample()));
+                self.paint_material = Some(image.material);
+                self.paint_default = false;
+                self.paint_sample_press = false;
+                self.paint_sample_armed = false;
+                self.error = None;
             }
             return;
         }
@@ -1225,6 +1323,18 @@ impl Workbench {
             Tool::Rectangle | Tool::Circle | Tool::GuideCircle | Tool::Polygon => {
                 if let Some(point) = point {
                     #[cfg(not(target_arch = "wasm32"))]
+                    if self.is_native() && self.tool == Tool::Circle {
+                        let anchor = response.anchor.unwrap_or_else(|| point.into());
+                        if matches!(self.gesture, Gesture::Idle) {
+                            self.begin_circle(anchor, response.partition_target, response.plane_surface);
+                            return;
+                        }
+                        if !self.alternate_mode && matches!(self.gesture, Gesture::Drawing(_, Some(_))) {
+                            self.finish_surface_circle(ctx, anchor.position, None);
+                            return;
+                        }
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
                     if self.is_native() && self.tool == Tool::Rectangle {
                         use crate::viewport::PartitionTarget;
                         let mut anchor = response.anchor.unwrap_or_else(|| point.into());
@@ -1247,16 +1357,15 @@ impl Workbench {
                                 return;
                             }
                             PartitionTarget::Face { id, face, support } => {
-                                if let Some(source) = self.bind_pick(&id, face) {
-                                    self.gesture = Gesture::Drawing(anchor, Some(RectangleBinding {
-                                        source: Some(source), inward: None,
-                                        support,
-                                    }));
-                                }
+                                self.error = None;
+                                self.gesture = Gesture::Drawing(anchor, Some(RectangleBinding {
+                                    source: Some(DrawingSupport::capture(self, id, face)),
+                                    inward: None, support,
+                                }));
                                 return;
                             }
                             PartitionTarget::Border { owner, support, inward } => {
-                                let source = owner.and_then(|(id, face)| self.bind_pick(&id, face));
+                                let source = owner.map(|(id, face)| DrawingSupport::capture(self, id, face));
                                 self.error = None;
                                 self.gesture = Gesture::Drawing(anchor, Some(RectangleBinding {
                                     source, support, inward: Some(inward),
@@ -1284,6 +1393,17 @@ impl Workbench {
                     if self.tool == Tool::ChangeAxes && self.is_native() {
                         self.axes_click(ctx, response.anchor.unwrap_or_else(|| point.into()));
                     } else {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if self.tool == Tool::RotatedRectangle && self.is_native()
+                            && matches!(self.gesture, Gesture::Idle)
+                        {
+                            self.plane.rotated_start = rotated_support::RotatedStart::capture(
+                                self, response.anchor.unwrap_or_else(|| point.into()),
+                                response.plane_surface, response.partition_target,
+                            );
+                            self.plane.rotated_tilt = None;
+                            self.plane.rotated_bearing = None;
+                        }
                         #[cfg(not(target_arch = "wasm32"))]
                         if self.tool == Tool::TwoPointArc {
                             if matches!(self.gesture, Gesture::Idle) {
@@ -1337,7 +1457,7 @@ impl Workbench {
                 if let Some(point) = point {
                     self.transform_click(ctx, object, response.anchor.unwrap_or_else(|| point.into()), response.dial_degrees);
                 }
-                if response.transform_released && !self.busy {
+                if response.transform_released && !self.busy && !self.part_copy_blocked {
                     self.cancel_transform();
                 }
             }
@@ -1363,7 +1483,20 @@ impl Workbench {
                             let Some(pick) = self.bind_pick(&id, slot) else { return };
                             Some(pick)
                         } else { None };
-                        self.gesture = Gesture::Scale { grip, source };
+                        self.gesture = Gesture::Scale {
+                            grip, source,
+                            #[cfg(not(target_arch = "wasm32"))]
+                            image: None,
+                        };
+                    } else {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if !self.reference_selection().is_empty()
+                            && self.reference_selection().iter().all(|p| self.can_edit_reference(p))
+                        {
+                            self.gesture = Gesture::Scale {
+                                grip, source: None, image: Some(self.reference_selection().to_vec()),
+                            };
+                        }
                     }
                 } else if !matches!(self.gesture, Gesture::Scale { .. }) {
                     self.select(object, ctx.input(|input| input.modifiers));
@@ -1376,19 +1509,46 @@ impl Workbench {
                 }
             }
             Tool::Offset => {
-                if let Gesture::Offset { id, .. } = &self.gesture {
-                    if let Some(distance) = response.offset_distance.filter(|d| d.abs() >= 0.0001) {
-                        let command = json!({ "op":"offset", "id":id, "distance":distance });
-                        self.edit_gesture(ctx, command, Gesture::Idle);
+                if let Gesture::Offset { .. } = &self.gesture {
+                    // Unlike P, a stationary second click can measure a
+                    // nonzero gap to the nearest edge. Repeat takes priority.
+                    let distance = if self.is_native() && response.repeat_offset {
+                        self.last_offset
+                    } else {
+                        response.offset_distance.map(f64::from)
+                    };
+                    if let Some(distance) = distance.filter(|d| d.abs() >= 0.0001) {
+                        self.commit_offset(ctx, distance);
                     }
                 } else if let (Some(id), Some(reference)) = (object, response.offset_reference) {
+                    let source = if self.is_native() {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if !self.viewport.offset_target_visible(&id, reference, None) {
+                            self.error = Some(self.t(
+                                "Pick a visible, editable face with a clear convex boundary.",
+                                "请选择边界清晰、可编辑的可见凸面。",
+                            ).into());
+                            return;
+                        }
+                        self.begin_selection_change();
+                        let Some(binding) = self.bind_pick(&id, usize::from(reference.panel.unwrap_or(0))) else {
+                            return;
+                        };
+                        Some(binding)
+                    } else {
+                        self.selected = vec![id.clone()];
+                        None
+                    };
                     self.value_offset = 0.0;
-                    self.selected = vec![id.clone()];
-                    self.gesture = Gesture::Offset { id, reference };
+                    self.gesture = Gesture::Offset {
+                        id, reference, source,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        path: self.python_console.edit_ids.clone(),
+                    };
                 } else if self.is_native() {
                     self.error = Some(self.t(
-                        "Pick a single visible face to offset. Hide overlapping faces first.",
-                        "请选择一个清晰可见的独立面偏移。面重叠时请先隐藏其他对象。",
+                        "Pick an editable profile or a visible straight-sided face without holes.",
+                        "请选择可编辑的独立面，或没有孔洞的可见直边面。",
                     ).to_owned());
                 }
             }
@@ -1501,6 +1661,7 @@ impl Workbench {
                 Gesture::Move { .. }
                     | Gesture::MoveGuide { .. }
                     | Gesture::MoveSection { .. }
+                    | Gesture::MoveReference { .. }
                     | Gesture::MoveBoundary { .. }
                     | Gesture::Rotate { .. }
                     | Gesture::Scale { .. }
@@ -1534,6 +1695,10 @@ impl Workbench {
     }
 
     pub(super) fn apply_scale(&mut self, ctx: &Context, grip: ScaleGrip, factor: [f64; 3]) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.reference_selection().is_empty() || matches!(self.gesture, Gesture::Scale { image: Some(_), .. }) {
+            return self.scale_reference(ctx, grip, factor);
+        }
         let native = self.is_native();
         let preview = factor.map(|v| v as f32);
         if native {
@@ -1592,7 +1757,7 @@ impl Workbench {
         {
             let id = self.selected[0].clone();
             let profile = DrawnProfile::Scale(Box::new(ScaleInput {
-                id,
+                target: ScaleTarget::Object(id),
                 grip,
                 spans,
                 uniform: self.scale_uniform,
@@ -1602,6 +1767,36 @@ impl Workbench {
             return;
         }
         self.edit_gesture(ctx, command, Gesture::Idle);
+    }
+
+    pub(super) fn commit_offset(&mut self, ctx: &Context, distance: f64) {
+        let Gesture::Offset { id, reference, .. } = &self.gesture else { return };
+        let mut command = json!({ "op":"offset", "id":id, "distance":distance });
+        let next = if self.is_native() {
+            if reference.panel.is_some() && distance <= 0. {
+                self.error = Some(self.t(
+                    "Offset inward on this face. Only standalone profiles can expand outward.",
+                    "此面仅支持向内偏移。向外偏移需选择独立面。",
+                ).into());
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if !matches!(&self.gesture, Gesture::Offset { path, .. } if path == &self.python_console.edit_ids)
+                || !self.viewport.offset_target_visible(id, *reference, Some(distance))
+            {
+                self.cancel_transform();
+                self.error = Some(self.t(
+                    "Pick the face again. The entire offset must fit inside the same visible face.",
+                    "请重新拾取面，确保偏移轮廓完整落在同一可见面内。",
+                ).into());
+                return;
+            }
+            command["face"] = json!(reference.panel.unwrap_or(0));
+            Gesture::OffsetCommitted(distance)
+        } else {
+            Gesture::Idle
+        };
+        self.edit_gesture(ctx, command, next);
     }
 
     pub(super) fn push_pull(&mut self, ctx: &Context, id: String, height: f64) {
@@ -1637,6 +1832,73 @@ impl Workbench {
             }
         }
         selected
+    }
+
+    fn part_copy_warning(&self) -> &'static str {
+        self.t(
+            "Each vertex must belong to a selected edge or face. Press Ctrl to stop copying.",
+            "复制时，每个顶点都须属于已选边或面。按 Ctrl 切回原件。",
+        )
+    }
+
+    pub(super) fn clear_part_copy_warning(&mut self) {
+        if std::mem::take(&mut self.part_copy_blocked)
+            && self.error.as_deref() == Some(self.part_copy_warning())
+        {
+            self.error = None;
+        }
+    }
+
+    // Resolve topology on Ctrl and again at submission, never in the per-frame hint.
+    fn check_part_copy(&mut self) -> bool {
+        let valid = match self.part_selection.as_deref() {
+            Some(parts) => parts.matches(&self.selected) && self.viewport.can_copy_parts(parts),
+            None => !matches!(&self.gesture, Gesture::MoveLinked { grip, .. } if grip.kind == "vertex"),
+        };
+        if self.part_copy_blocked || !valid {
+            self.part_copy_blocked = true;
+            self.transform_preview = None;
+            self.error = Some(self.part_copy_warning().into());
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn toggle_part_copy(&mut self, linked: bool) {
+        if !self.alternate_mode && self.part_copy_blocked {
+            // The rejected toggle left the original grip and its anchor intact.
+            self.clear_part_copy_warning();
+            return;
+        }
+        if self.alternate_mode && self.array_seed.is_none() && !self.check_part_copy() {
+            return;
+        }
+        if !linked || self.part_selection.is_none() {
+            return;
+        }
+        let (source, anchor) = match &self.gesture {
+            Gesture::MoveLinked { source, grip } => (source, Some(grip.anchor)),
+            Gesture::MoveBoundary { source, grip } => (source, grip.measurement_base()),
+            _ => return,
+        };
+        if self.session.as_ref() != Some(&source.session)
+            || self.modeling.revision() != Some(source.revision.as_str())
+            || !self.hidden_selection.is_empty()
+            || !self.part_selection.as_ref().is_some_and(|p| p.id == source.id && p.matches(&self.selected))
+        {
+            self.cancel_transform();
+            self.error = Some(self.t("Model changed. Pick the target again.",
+                "模型已更改，请重新选择操作目标。").into());
+            return;
+        }
+        self.start_selected_move();
+        if let Some(anchor) = anchor {
+            match &mut self.gesture {
+                Gesture::MoveLinked { grip, .. } => grip.anchor = anchor,
+                Gesture::MoveBoundary { grip, .. } => grip.rebase(anchor),
+                _ => {}
+            }
+        }
     }
 
     pub(super) fn start_selected_move(&mut self) {
@@ -1738,8 +2000,8 @@ impl Workbench {
                 self.error = Some(hint.into());
                 return;
             }
-            if let Gesture::Drawing(_, Some(RectangleBinding { source: Some(source), .. }))
-                | Gesture::Extrude { source: Some(source), .. }
+            if let Gesture::Extrude { source: Some(source), .. }
+                | Gesture::Offset { source: Some(source), .. }
                 | Gesture::Scale { source: Some(source), .. }
                 | Gesture::MoveLinked { source, .. }
                 | Gesture::MoveGuide { source, .. }
@@ -1769,7 +2031,7 @@ impl Workbench {
             {
                 source.id == part.id && part.matches(&self.selected)
             } else {
-                self.gesture.matches_selection(&self.selected)
+                self.gesture.matches_selection(self)
             };
             if self.is_native() && !matches {
                 self.cancel_native_line();
@@ -1778,6 +2040,15 @@ impl Workbench {
                     "Selection changed. Pick the target again.",
                     "选择已更改，请重新选择操作目标。",
                 ).to_owned());
+                return;
+            }
+            // Later array edits repeat the validated seed, not the new selection.
+            if self.is_native() && command["copy"] == true
+                && matches!(self.gesture,
+                    Gesture::MoveLinked { .. } | Gesture::Move { .. } | Gesture::Rotate { .. })
+                && matches!(command["op"].as_str(), Some("move" | "rotate"))
+                && !self.check_part_copy()
+            {
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -1795,6 +2066,7 @@ impl Workbench {
                             | "move_opening_edge"
                             | "move_partition_edge"
                             | "move_guide"
+                            | "rotate_guide"
                     )
                 ) {
                 let mut command = command;
@@ -1806,24 +2078,41 @@ impl Workbench {
                     command["guide_indices"] =
                         json!(self.selected_guides.keys().copied().collect::<Vec<_>>());
                 }
-                if !self.annotations.selected_labels.is_empty()
-                    || !self.annotations.selected_dimensions.is_empty()
-                {
-                    if command["copy"] == true || command["op"] == "rotate" {
-                        self.error = Some(
-                            self.t(
-                                "Deselect dimensions and leader labels before copying or rotating.",
-                                "请先取消选择尺寸和引线文字，再复制或旋转。",
-                            )
-                            .into(),
-                        );
+                if self.has_selected_annotations() {
+                    let rotating = matches!(command["op"].as_str(), Some("rotate" | "rotate_guide"));
+                    if rotating && (!self.project_rows_editable()
+                        || !matches!(self.gesture, Gesture::Rotate { rows: Some(_), .. }))
+                    {
+                        self.error = Some(self.t(
+                            "Review the selection before rotating.",
+                            "旋转前请重新核对选区。",
+                        ).into());
                         return;
                     }
-                    if !self.annotations.selected_labels.is_empty() {
-                        command["label_indices"] = json!(self.annotations.selected_labels);
-                    }
-                    if !self.annotations.selected_dimensions.is_empty() {
-                        command["dimension_indices"] = json!(self.annotations.selected_dimensions);
+                    if command["copy"] == true {
+                        // M and Q copy the picked geometry and guides only. The original
+                        // annotations are retained separately for the first undo.
+                        let ready = match command["op"].as_str() {
+                            Some("move" | "rotate") => self.can_copy_native(),
+                            Some("move_guide" | "rotate_guide") => self.selected.is_empty()
+                                && !self.selected_guides.is_empty()
+                                && self.project_rows_editable(),
+                            _ => false,
+                        };
+                        if !ready || command.get("first_copy_revision").is_some() {
+                            self.error = Some(self.t(
+                                "Review the geometry, guides and annotations before copying.",
+                                "复制前请重新核对几何体、辅助对象和标注。",
+                            ).into());
+                            return;
+                        }
+                    } else if !rotating {
+                        if !self.annotations.selected_labels.is_empty() {
+                            command["label_indices"] = json!(self.annotations.selected_labels);
+                        }
+                        if !self.annotations.selected_dimensions.is_empty() {
+                            command["dimension_indices"] = json!(self.annotations.selected_dimensions);
+                        }
                     }
                 }
                 if let Gesture::MoveBoundary { grip, .. } = &self.gesture
@@ -1930,7 +2219,7 @@ impl Workbench {
             return;
         }
         if let Gesture::Cut { session, base, .. } = &self.gesture
-            && (!self.gesture.matches_selection(&self.selected)
+            && (!self.gesture.matches_selection(self)
                 || self.session.as_ref() != Some(session)
                 || self.modeling.revision() != Some(base.as_str()))
         {
@@ -2080,7 +2369,7 @@ impl Workbench {
     // Pending points are local to the gesture. Only closing it submits a
     // command. Typed lengths and pointer input use the same validation.
     fn stroke_point(&mut self, ctx: &Context, point: ConstructionPoint) {
-        let current = self.gesture.matches_selection(&self.selected);
+        let current = self.gesture.matches_selection(self);
         let Gesture::Inset { source, points, .. } = &mut self.gesture else {
             return;
         };
@@ -2409,6 +2698,111 @@ impl Workbench {
         self.edit_gesture(ctx, command, Gesture::ProfileCommitted(profile, None));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn begin_circle(
+        &mut self,
+        anchor: crate::viewport::PlaneAnchor,
+        target: crate::viewport::PartitionTarget,
+        surface: Option<[f64; 3]>,
+    ) {
+        use crate::viewport::PartitionTarget;
+        self.last_drawing = None;
+        self.error = None;
+        let support = surface.unwrap_or(anchor.normal);
+        let binding = match target {
+            PartitionTarget::Free => None,
+            // A prelocked perpendicular circle can cross an existing disk,
+            // including a disk used as a reference outside the edit scope.
+            _ if self.plane.locked()
+                && glam::DVec3::from(support).dot(anchor.normal.into()).abs() < 1e-12
+                && self.viewport.has_radial_center(anchor.position) =>
+            {
+                Some(RectangleBinding { source: None, support, inward: None })
+            }
+            PartitionTarget::Face { id, face, support } if self.edit_path.is_empty() => {
+                let source = DrawingSupport::capture(self, id, face);
+                Some(RectangleBinding { source: Some(source), support, inward: None })
+            }
+            // A guide can use a read-only reference. Switching back to a
+            // solid circle must not turn that reference into a free disk.
+            _ if self.alternate_mode => Some(RectangleBinding {
+                source: None, support, inward: None,
+            }),
+            _ => {
+                self.error = Some(self.t(
+                    "Choose an unobstructed face on an editable, ungrouped plate.",
+                    "请在未编组、可编辑的板件上选择无遮挡的面。",
+                ).into());
+                return;
+            }
+        };
+        self.gesture = Gesture::Drawing(anchor, binding);
+    }
+
+    // The free-disk segment setting survives tool and document switches.
+    // Restrict it only while cutting the actual picked support.
+    fn drawing_surface_circle(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.tool == Tool::Circle && !self.alternate_mode && self.is_native()
+                && matches!(&self.gesture, Gesture::Drawing(start, Some(binding))
+                    if binding.source.is_some() && binding.on_support(*start))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish_surface_circle(&mut self, ctx: &Context, rim: [f64; 3], typed: Option<f64>) -> bool {
+        let Gesture::Drawing(start, Some(ref binding)) = self.gesture else { return false };
+        let sides = self.radial_sides();
+        // Never retry a failed inset or an unlocked crossing as a free disk.
+        if binding.source.is_none() && self.plane.locked()
+            && glam::DVec3::from(binding.support).dot(start.normal.into()).abs() < 1e-12
+            && self.viewport.has_radial_center(start.position)
+        {
+            let radius = typed.unwrap_or_else(|| f64::from(
+                start.display().radius_at(Vec3::from_array(rim.map(|v| v as f32)))
+            ));
+            let command = json!({"op":"circle", "center":start.position, "normal":start.normal,
+                "rim":rim, "radius":typed, "sides":sides});
+            self.submit_radial(ctx, command, radius);
+            return true;
+        }
+        let Some(source) = binding.source.as_ref().filter(|_| self.edit_path.is_empty()) else {
+            self.error = Some(self.t(
+                "Pick the center again on an editable plate.",
+                "请重新在可编辑的板件上指定圆心。",
+            ).into());
+            return false;
+        };
+        let visible = binding.on_support(start) && self.objects.iter()
+            .find(|o| o.id == source.id && o.editable && !o.hidden && !o.locked)
+            .and_then(|o| o.placement.as_ref())
+            .is_some_and(|placement| {
+                let Ok(formo_api::TopologyEdit::InsetCircle { face, points }) =
+                    formo_core::model::display::circle_edit(
+                        placement, source.index, start.position, start.normal, rim, typed, sides as u32,
+                    ) else { return false };
+                face == source.index && self.viewport.visible_circle_inset(
+                    &source.id, face, start.position, placement, &points,
+                )
+            });
+        if !visible {
+            self.error = Some(self.t(
+                "Keep the whole circle visible inside the picked plate face. Use 12–256 segments.",
+                "圆周须完整可见且位于原板面内，请使用 12 至 256 段。",
+            ).into());
+            return false;
+        }
+        let command = json!({"op":"inset_circle", "id":source.id, "face":source.index,
+            "center":start.position, "normal":start.normal, "rim":rim, "radius":typed, "sides":sides});
+        self.edit_gesture(ctx, command, Gesture::Idle);
+        true
+    }
+
     fn shape_click(&mut self, ctx: &Context, point: ConstructionPoint) {
         let Gesture::Drawing(anchor, _) = self.gesture else {
             self.last_drawing = None;
@@ -2529,7 +2923,8 @@ impl Workbench {
 
     pub(super) fn sketch_click(&mut self, ctx: &Context, point: ConstructionPoint) {
         let Some(mode) = self.tool.sketch_mode() else { return };
-        let native=self.is_native();
+        #[cfg(not(target_arch = "wasm32"))]
+        let native = self.is_native();
         let measuring=self.alternate_mode;
         let segments = self.radial_sides();
         let Gesture::Sketch { start, second } = &mut self.gesture else {
@@ -2545,6 +2940,9 @@ impl Workbench {
                 *second = Some(point.position);
                 if mode == SketchMode::RotatedRectangle {
                     self.plane.rectangle = Default::default();
+                    self.plane.rotated_pinned = false;
+                    self.plane.cancel_rotated_alt();
+                    self.viewport.axis_lock = None;
                     self.value_point = Some(point.into());
                 }
             }
@@ -2575,13 +2973,25 @@ impl Workbench {
             let points = mode.contour(*start, Vec3::from_array(base), cursor, segments);
             if points.is_empty() {
                 self.plane.typed_sides[1] = None;
+                #[cfg(not(target_arch = "wasm32"))]
+                { self.plane.rotated_tilt = None; }
                 self.error = Some(self.t("Choose a point off the reference line.", "请选择基准线以外的点。").to_owned());
                 return;
             }
             let points: Vec<_> = points.into_iter().map(|p| p.to_array()).collect();
             match mode {
+                #[cfg(not(target_arch = "wasm32"))]
                 SketchMode::RotatedRectangle if native => {
-                    json!({"op":"rotated_rectangle","points":points,"typed":std::mem::take(&mut self.plane.typed_sides)})
+                    let typed = [self.plane.typed_sides[0], self.plane.typed_sides[1].take()];
+                    let tilt = self.plane.rotated_tilt.take();
+                    let normal = start.normal;
+                    match self.rotated_command(&points, normal, typed, tilt) {
+                        Ok(command) => command,
+                        Err(message) => {
+                            self.error = Some(message);
+                            return;
+                        }
+                    }
                 }
                 SketchMode::RotatedRectangle => json!({"op":"rotated_rectangle", "points":points}),
                 SketchMode::Axes => {
@@ -2741,6 +3151,10 @@ impl Workbench {
         }
         if let Gesture::MoveBoundary { source, grip } = &self.gesture {
             if self.alternate_mode {
+                if self.part_copy_blocked {
+                    self.error = Some(self.part_copy_warning().into());
+                    return;
+                }
                 self.cancel_transform();
                 self.error = Some(self.t("A shared boundary cannot be copied.", "共用边界不能单独复制。").into());
                 return;
@@ -2794,6 +3208,10 @@ impl Workbench {
     }
 
     pub(super) fn move_linked(&mut self, ctx: &Context, delta: [f64;3]) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Gesture::MoveReference { revision, .. } = &self.gesture {
+            return self.move_reference(ctx, &revision.clone(), delta);
+        }
         if let Gesture::MoveSection { motion, .. } = &self.gesture {
             if glam::DVec3::from(delta).length() >= 0.0001 {
                 let edit = formo_api::SectionEdit::Translate { id: motion.id, delta };
@@ -2849,6 +3267,11 @@ impl Workbench {
         self.edit_gesture(ctx, command, Gesture::PickLinked);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn rotation_rows(&self) -> Option<Box<super::actions::RowTargets>> {
+        self.has_selected_annotations().then(|| Box::new(super::actions::RowTargets::capture(self)))
+    }
+
     fn finish_rotation(&mut self, ctx: &Context, degrees: f64) {
         let Gesture::Rotate {
             ids,
@@ -2856,11 +3279,28 @@ impl Workbench {
             outline,
             #[cfg(not(target_arch = "wasm32"))]
             selection,
+            #[cfg(not(target_arch = "wasm32"))]
+            rows,
             ..
         } = &self.gesture
         else {
             return;
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        if rows.is_some() != self.has_selected_annotations()
+            || rows.as_ref().is_some_and(|r| !r.current(self, ctx, super::Action::Tool(Tool::Rotate)))
+        {
+            self.cancel_transform();
+            self.error = Some(self.t(
+                "Selection changed. Pick the rotation center again.",
+                "选区已改变，请重新选择旋转中心。",
+            ).into());
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(RotationTarget::Image(image)) = selection {
+            return self.rotate_reference(ctx, image.clone(), *center, degrees);
+        }
         if let Some(motion) = self.gesture.section_motion() {
             let edit = motion.rotation(*center, degrees);
             self.edit_gesture(ctx, json!({"op":"section_motion","edit":edit}), Gesture::Idle);
@@ -2883,7 +3323,10 @@ impl Workbench {
             return;
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let Some(bound) = selection.as_ref().filter(|s| {
+                let Some(bound) = selection.as_ref().and_then(|target| match target {
+                    RotationTarget::Parts(bound) => Some(bound),
+                    RotationTarget::Image(_) => None,
+                }).filter(|s| {
                     self.session.as_ref() == Some(&s.session)
                         && self.modeling.revision() == Some(s.revision.as_str())
                         && s.part.matches(ids)
@@ -2902,13 +3345,6 @@ impl Workbench {
                     );
                     return;
                 };
-                if copy && bound.part.parts().any(|p| !p.vertices.is_empty()) {
-                    self.error = Some(self.t(
-                        "Select edges or faces to rotate a copy. A vertex stays attached to its edges.",
-                        "旋转副本请选边或面。单独的顶点需要与相邻边保持连接。",
-                    ).to_owned());
-                    return;
-                }
                 let mut targets = bound.part.motion_targets();
                 command["parts"] = targets["parts"].take();
                 if let Some(placements) = targets.get_mut("placements") {
@@ -2940,9 +3376,33 @@ impl Workbench {
         self.array_seed = None;
         self.last_drawing = None;
         let point = pick.display();
+        // A context pick made after entering M selects the target only.
+        // Bind it exactly like a preselection, using this first left click
+        // as the base. A failed local binding must never move its owner.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && self.tool == Tool::Move && matches!(self.gesture, Gesture::Idle)
+            && (self.part_selection.as_ref().is_some_and(|p| p.partial())
+                || self.selected.is_empty() && !self.selected_guides.is_empty())
+        {
+            if self.alternate_mode && !self.check_part_copy() {
+                return;
+            }
+            if self.part_selection.as_ref().is_none_or(|p| p.matches(&self.selected)) {
+                self.start_selected_move();
+            }
+            match &mut self.gesture {
+                Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } => grip.anchor = pick,
+                Gesture::MoveBoundary { grip, .. } => grip.rebase(pick),
+                _ => {
+                    self.error = Some(self.t("Model changed. Pick the target again.",
+                        "模型已更改，请重新选择操作目标。").into());
+                }
+            }
+            return;
+        }
         match &mut self.gesture {
             Gesture::PickLinked => {}
-            Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. } => {
+            Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. } | Gesture::MoveReference { grip, .. } => {
                 let delta = self.viewport.linked_delta(grip.anchor, pick);
                 self.move_linked(ctx, delta.to_array());
             }
@@ -2988,6 +3448,8 @@ impl Workbench {
                     self.gesture = Gesture::Rotate {
                         section: None,
                         ids: vec![],
+                        #[cfg(not(target_arch = "wasm32"))]
+                        rows: self.rotation_rows(),
                         center: pick,
                         arm: None,
                         preview_angle: None,
@@ -3040,7 +3502,7 @@ impl Workbench {
                                     };
                                     lines.extend(grip.segments.into_iter().map(|(edge, _)| edge));
                                 }
-                                (Some(lines), Some(selection))
+                                (Some(lines), Some(RotationTarget::Parts(selection)))
                             } else {
                                 (None, None)
                             };
@@ -3048,6 +3510,8 @@ impl Workbench {
                             section: None,
                             #[cfg(not(target_arch = "wasm32"))]
                             selection,
+                            #[cfg(not(target_arch = "wasm32"))]
+                            rows: self.rotation_rows(),
                             ids: self.selected.clone(),
                             center: pick,
                             arm: None,
@@ -3145,7 +3609,8 @@ impl Workbench {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn paint_elements(&mut self, ctx: &Context, id: &str, index: usize, side: Option<bool>) {
-        let sample = ctx.input(|i| i.modifiers.alt);
+        let sample = self.sampling_paint(ctx);
+        self.paint_sample_press = false;
         if !sample && !self.paint_default && self.paint_material.is_none() {
             return;
         }
@@ -3249,7 +3714,8 @@ impl Workbench {
                         } else {
                             row.texture.as_ref()
                         };
-                        if row.paints(None)[usize::from(back)] == Some(name)
+                        if pattern.and_then(|p| p.reference_opacity).is_none()
+                            && row.paints(None)[usize::from(back)] == Some(name)
                             && old.and_then(|m| m.uvw) == Some(uv)
                         {
                             continue;
@@ -3265,6 +3731,7 @@ impl Workbench {
                         expected: None,
                         edit: TopologyEdit::PaintSample {
                             material: name.clone(),
+                            reference_opacity: pattern.and_then(|p| p.reference_opacity),
                             back,
                             placements,
                         },
@@ -3298,6 +3765,7 @@ impl Workbench {
                         return;
                     };
                     if sample {
+                        self.paint_sample_armed = false;
                         self.paint_material =
                             row.paints(owner.material.as_ref())[usize::from(back)].cloned();
                         self.paint_default = self.paint_material.is_none();
@@ -3356,6 +3824,7 @@ impl Workbench {
                                 ..Default::default()
                             });
                     if sample {
+                        self.paint_sample_armed = false;
                         self.paint_sample = None;
                         self.paint_material = row.material;
                         self.paint_default = self.paint_material.is_none();
@@ -3380,6 +3849,10 @@ impl Workbench {
         }
     }
 
+    pub(super) fn sampling_paint(&self, ctx: &Context) -> bool {
+        self.paint_sample_armed || self.paint_sample_press || ctx.input(|i| i.modifiers.alt)
+    }
+
     fn paint_click(&mut self, ctx: &Context, object: Option<String>) {
         let Some(id) = object else {
             return;
@@ -3387,7 +3860,9 @@ impl Workbench {
         let Some(target) = self.objects.iter().find(|object| object.id == id) else {
             return;
         };
-        if ctx.input(|input| input.modifiers.alt) {
+        if self.sampling_paint(ctx) {
+            self.paint_sample_press = false;
+            self.paint_sample_armed = false;
             #[cfg(not(target_arch = "wasm32"))]
             {
                 self.paint_sample = None;
@@ -3425,7 +3900,22 @@ impl Workbench {
     }
 
     pub(super) fn tool_hint(&self, narrow: bool) -> String {
+        if self.drawing_surface_circle() && !(12..=256).contains(&self.circle_sides) {
+            let count = self.circle_sides;
+            return if self.chinese {
+                format!("当前 {count} 段。面内圆需 12–256 段，输入 24s 调整。")
+            } else {
+                format!("{count} segments. A circle on a face needs 12–256. Type 24s to adjust.")
+            };
+        }
         if let Some(hint) = self.hidden_motion_hint() {
+            return hint.into();
+        }
+        if self.part_copy_blocked {
+            return self.part_copy_warning().into();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(hint) = self.starter_hint() {
             return hint.into();
         }
         if self.paste_pending {
@@ -3449,7 +3939,7 @@ impl Workbench {
         }
         if self.tool == Tool::Select
             && self.array_seed.is_none()
-            && let Some((_, text)) = self.multi_selection_text()
+            && let Some(text) = self.selection_hint_text()
         {
             let exit = if self.edit_path.is_empty() {
                 ""
@@ -3545,7 +4035,81 @@ impl Workbench {
             }
             .into();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.reference_selection().len() > 1 {
+            let images = self.reference_selection();
+            let hint = if images.iter().any(|p| !self.can_edit_reference(p)) {
+                self.t("A selected image is on a locked layer.", "所选图片中有图片位于锁定图层。")
+            } else if matches!(self.tool, Tool::Move | Tool::Rotate) && self.alternate_mode {
+                self.t("Turn off copy mode to transform images.", "请关闭复制模式再变换图片。")
+            } else if self.tool == Tool::Rotate {
+                match self.gesture {
+                    Gesture::Rotate { arm: Some(_), .. } => self.t("Pick the final direction or enter an angle.", "指定旋转方向或输入角度。"),
+                    Gesture::Rotate { .. } => self.t("Pick a starting direction.", "指定起始方向。"),
+                    _ => self.t("Pick a shared center or drag to set the axis.", "指定共同旋转中心，或拖动设置转轴。"),
+                }
+            } else if self.tool == Tool::Scale {
+                if matches!(self.gesture, Gesture::Scale { .. }) {
+                    self.t("Pick a destination or enter a factor or total length.", "指定目标点，或输入倍率或整体长度。")
+                } else {
+                    self.t("Drag a shared grip. Ctrl toggles center. Shift toggles uniform.", "拖动共同缩放框。Ctrl 切换中心，Shift 切换等比。")
+                }
+            } else if matches!(self.gesture, Gesture::MoveReference { .. }) {
+                self.t("Pick the destination or enter a distance. Esc cancels.", "指定目标点或输入距离，Esc 取消移动。")
+            } else if self.tool == Tool::Move {
+                self.t("Pick a base point or drag to move the selection.", "指定基点或拖动选中的图片。")
+            } else {
+                self.t("M moves, Q rotates, S scales. Esc deselects.", "M 移动，Q 旋转，S 缩放，Esc 取消选择。")
+            };
+            return format!("{} {}   {hint}", images.len(), self.t("images", "张图片"));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(image) = self.current_reference() {
+            let hint = if self.tool == Tool::Rotate && self.can_edit_reference(image) {
+                if self.alternate_mode {
+                    self.t("Image copying is unavailable. Turn off copy mode.", "暂不支持复制图片，请关闭复制模式。")
+                } else {
+                    match self.gesture {
+                        Gesture::Rotate { arm: Some(_), .. } => self.t("Pick the final direction or enter an angle.", "指定旋转方向或输入角度。"),
+                        Gesture::Rotate { .. } => self.t("Pick a starting direction.", "指定起始方向。"),
+                        _ => self.t("Pick the center or drag to set the axis.", "指定旋转中心，或拖动设置转轴。"),
+                    }
+                }
+            } else if self.tool == Tool::Scale && self.can_edit_reference(image) {
+                if matches!(self.gesture, Gesture::Scale { .. }) {
+                    self.t("Pick the destination or enter a factor or length. Negative factors mirror.",
+                        "指定目标点，或输入倍率或长度。负倍率可镜像。")
+                } else {
+                    self.t("Drag a corner for proportions or a side to stretch. Ctrl toggles center. Shift toggles uniform.",
+                        "拖角点等比缩放，拖边中点拉伸。Ctrl 切换中心，Shift 切换等比。")
+                }
+            } else if self.tool == Tool::Move && self.can_edit_reference(image) {
+                if self.alternate_mode {
+                    self.t("Image copying is unavailable. Turn off copy mode.", "暂不支持复制图片，请关闭复制模式。")
+                } else if matches!(self.gesture, Gesture::MoveReference { .. }) {
+                    self.t("Pick the destination or enter a distance. Esc cancels.", "指定目标点或输入距离，Esc 取消移动。")
+                } else {
+                    self.t("Pick a base point or drag the image.", "指定基点或拖动图片。")
+                }
+            } else if self.can_edit_reference(image) {
+                self.t("Right-click for image options. Delete reviews removal. Esc deselects.", "右键查看图片选项，Delete 核对删除，Esc 取消选择。")
+            } else {
+                self.t("Image on a locked layer.", "图片所在图层已锁定。")
+            };
+            return format!("{} · {}%   {hint}", image.material, image.opacity);
+        }
         if self.reference_image.active() {
+            if let Some(height) = self.reference_image.figure_height() {
+                return format!("{} · {} · {}",self.t("Scale figure","比例人物"),self.units.length(height as f32),
+                    self.t("Click to place. Esc cancels.","单击放置，Esc 取消。"));
+            }
+            if self.reference_image.face_me {
+                return if self.reference_image.sizing() {
+                    self.t("Pick a distance for the height or enter a height.", "点取一段距离作为高度，或直接输入高度。")
+                } else {
+                    self.t("Click the base of the camera-facing picture.", "单击指定朝向相机图片的落脚点。")
+                }.into();
+            }
             return if self.reference_image.sizing() {
                 self.t("Set the width or enter a size. Shift releases the aspect ratio.", "指定宽度或输入尺寸。按住 Shift 解除比例锁定。")
             } else {
@@ -3589,6 +4153,11 @@ impl Workbench {
         if let Some(hint) = self.annotation_hint() {
             return hint.into();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.model_insert_active() {
+            return self.t("Click to place the model origin. Esc cancels.",
+                          "单击放置模型原点。按 Esc 取消。").into();
+        }
         if self.component_placement_active() {
             return self
                 .t(
@@ -3608,9 +4177,9 @@ impl Workbench {
         {
             let (depth, through_only) = (stop.depth_m, stop.through_only);
             let tip = if through_only && self.alternate_mode {
-                self.t("Press Ctrl to turn off Keep Base. Push through at", "按 Ctrl 关闭保留底面。贴边分区须推穿，输入")
+                self.t("Press Ctrl to turn off Keep Base. Push through at", "按 Ctrl 关闭保留底面。贴边分区或圆孔须推穿，输入")
             } else if through_only {
-                self.t("Push the boundary panel to the opposite face or enter", "贴边分区须一次推到背面，或输入")
+                self.t("Push the panel or disk to the opposite face or enter", "贴边分区或圆孔须一次推到背面，或输入")
             } else if self.alternate_mode {
                 self.t("Ctrl turns off Keep Base. Push inwards, or open through at", "按 Ctrl 关闭保留底面。向内推凹，打通请输入")
             } else {
@@ -3767,6 +4336,7 @@ impl Workbench {
             (Tool::Freehand, _) => ("Drag to sketch a curve. Return to the start to close it.", "拖动绘制自由线，回到起点闭合。"),
             (Tool::Rectangle, Gesture::Drawing(..)) if self.plane.rectangle == crate::viewport::RectangleLock::Square =>
                 ("Click the opposite corner. ↓ unlocks.", "单击对角，按 ↓ 解锁。"),
+            #[cfg(not(target_arch = "wasm32"))]
             (Tool::Rectangle, Gesture::Drawing(start, Some(binding))) if binding.on_border(*start, self.alternate_mode) => {
                 if binding.source.is_some() {
                     ("Draw into the face to divide it or outwards for a separate rectangle.", "向面内画可分区，向面外画可新建独立矩形。")
@@ -3807,6 +4377,10 @@ impl Workbench {
             (Tool::Circle, Gesture::Drawing(..)) if self.alternate_mode => (
                 "Set the guide radius. Ctrl switches to a face.",
                 "指定辅助圆半径。Ctrl 切换为圆面。",
+            ),
+            (Tool::Circle, _) if self.drawing_surface_circle() => (
+                "Pick the rim inside the face or type the radius. Ctrl switches to a guide.",
+                "在面内指定圆周或输入半径。Ctrl 切换为辅助圆。",
             ),
             (Tool::Circle, Gesture::Drawing(..)) => (
                 "Click the rim. Ctrl switches to a guide.",
@@ -3853,6 +4427,12 @@ impl Workbench {
             (Tool::ChangeAxes, Gesture::Sketch { .. } | Gesture::ChangeAxes { .. }) =>
                 ("Click along the new red axis.", "单击新红轴方向上的点。"),
             (Tool::ChangeAxes, _) => ("Click the new origin.", "单击新原点。"),
+            (Tool::RotatedRectangle, Gesture::Sketch { second: Some(_), .. }) if self.is_native() =>
+                ("Click or enter width;angle (500mm;90). Shift holds the angle. Tap Alt to set or clear zero.",
+                 "单击或输入宽度;角度（500mm;90）。按住 Shift 固定夹角，轻按 Alt 设置或清除临时基线。"),
+            (Tool::RotatedRectangle, Gesture::Sketch { second: None, .. }) if self.is_native() =>
+                ("Click or enter length;angle (1500mm;30). Shift holds direction. Tap Alt to pin the plane, then use arrows.",
+                 "单击或输入长度;角度（1500mm;30）。按住 Shift 固定方向，轻按 Alt 锁面后用方向键对齐。"),
             (Tool::RotatedRectangle, Gesture::Sketch { second: Some(_), .. }) =>
                 ("Set the width. Hold Shift to keep the angle.", "确定宽度，按住 Shift 固定夹角。"),
             (Tool::RotatedRectangle, Gesture::Sketch { second: None, .. }) =>
@@ -4005,7 +4585,7 @@ impl Workbench {
                 "单击落点复制，或从新基点拖动。可输入 X,Y,Z 位移，Ctrl 切回移动。",
             ),
             (Tool::Move, Gesture::MoveLinked { .. } | Gesture::Move { .. })
-                if self.part_selection.as_ref().is_some_and(|p| p.parts().all(|row| row.vertices.is_empty())) => (
+                if self.part_selection.as_ref().is_some_and(|p| p.parts().all(|row| row.closed() || row.has_geometry())) => (
                 "Move to a point, drag from a new base or enter X,Y,Z. Ctrl copies.",
                 "单击落点移动，或从新基点拖动。可输入 X,Y,Z 位移，Ctrl 复制。",
             ),
@@ -4047,6 +4627,10 @@ impl Workbench {
                 "Drag an object, or click its start and destination.",
                 "拖动对象，或依次单击基点和目标点。",
             ),
+            (Tool::Rotate, Gesture::Idle) if self.part_selection.is_some() && self.alternate_mode => (
+                "Pick a center to rotate a copy. Ctrl switches to the original.",
+                "点选旋转中心以旋转副本。Ctrl 切回原件。",
+            ),
             (Tool::Rotate, Gesture::Idle) if self.local_selection() && !self.alternate_mode => (
                 "Pick a center and reference. Rotate an island or fold along a shared axis edge. Ctrl copies.",
                 "点中心和基准方向，旋转连通片或沿平行坐标轴的共边折起。Ctrl 复制。",
@@ -4065,6 +4649,10 @@ impl Workbench {
                     ("Click to rotate. Ctrl toggles copy.", "单击确定角度，Ctrl 切换复制。")
                 }
             }
+            (Tool::Rotate, Gesture::Rotate { .. }) if self.part_selection.is_some() && self.alternate_mode => (
+                "Pick a reference direction for the copy. Ctrl switches to the original.",
+                "指定副本的基准方向。Ctrl 切回原件。",
+            ),
             (Tool::Rotate, Gesture::Rotate { .. }) => (
                 "Drag from the reference direction to the final angle, or click the reference.",
                 "从参考方向拖动到目标角度，或先单击设定参考方向。",
@@ -4121,7 +4709,11 @@ impl Workbench {
                 "Move the pointer to set the offset, then click or enter a distance.",
                 "移动指针设定偏移量，再单击确认或输入距离。",
             ),
-            (Tool::Offset, _) => ("Click the face to offset.", "单击要偏移的独立面。"),
+            (Tool::Offset, _) if self.last_offset.is_some() => (
+                "Click a face to offset, or double-click to repeat the last distance.",
+                "单击面开始偏移，或双击面重复上次距离。",
+            ),
+            (Tool::Offset, _) => ("Click the face to offset.", "单击要偏移的面。"),
             (Tool::Extrude, Gesture::Extrude { .. }) if self.alternate_mode => (
                 "Keep the base. Click or enter a distance to apply.",
                 "保留底面。单击确认或输入距离。",
@@ -4175,9 +4767,21 @@ impl Workbench {
                 "Bevel & Fillet · Select edges to preview. Press Enter to apply.",
                 "倒角与圆角 · 选择边线预览，按 Enter 应用。",
             ),
+            (Tool::Paint, _) if self.paint_sample_armed && self.paint_edges => (
+                "Eyedropper · Click an edge to sample. Alt or Esc cancels.",
+                "吸管 · 单击边线取样，按 Alt 或 Esc 取消。",
+            ),
+            (Tool::Paint, _) if self.paint_sample_armed => (
+                "Eyedropper · Click a surface to sample. Alt or Esc cancels.",
+                "吸管 · 单击表面取样，按 Alt 或 Esc 取消。",
+            ),
             (Tool::Paint, _) if self.paint_edges => (
                 "Edges only · Click to paint or Alt-click to sample. Choose Default to reset.",
                 "仅边线 · 单击涂装，Alt 单击取样，选默认材质可还原。",
+            ),
+            (Tool::Paint, _) if self.is_native() => (
+                "Choose a material and click to paint. Tap Alt for the eyedropper or hold Alt to sample.",
+                "选取材质后单击涂刷。轻按 Alt 启用吸管，按住 Alt 可连续取样。",
             ),
             (Tool::Paint, _) if self.paint_material.is_some() || self.paint_default => (
                 "Click to paint. Hold Alt and click to sample a material.",

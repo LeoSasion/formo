@@ -78,13 +78,31 @@ def test_heal_dedupes_nested_holes_keeps_the_ring():
     m = Mesh()
     outer = [V(0, 0), V(10, 0), V(10, 10), V(0, 10)]
     big_hole = [V(2, 2), V(8, 2), V(8, 8), V(2, 8)]          # the real interior
-    nested = [V(2, 2), V(8, 2), V(8, 5), V(2, 5)]            # redundant, inside it
+    nested = [V(3, 3), V(7, 3), V(7, 5), V(3, 5)]            # strictly inside it
     m.add_face(list(outer), [list(big_hole), list(nested)])  # ring, 2 holes
     m.add_face(list(big_hole))                               # fills the interior
     removed = heal_overlapping_faces(m)
     assert removed == []                                     # ring kept
     ring = next(f for f in m.faces if f.holes)
-    assert len(ring.holes) == 1                              # nested hole dropped
+    assert ring.holes == [big_hole]
+    assert len(m.faces) == 2
+
+
+def test_heal_keeps_a_hole_that_shares_edges_with_a_larger_hole():
+    # Shared boundaries carry subdivision vertices. Only strictly nested
+    # holes can be discarded by the legacy file repair path.
+    m = Mesh()
+    outer = [V(0, 0), V(10, 0), V(10, 10), V(0, 10)]
+    big = [V(2, 2), V(8, 2), V(8, 8), V(2, 8)]
+    touching = [V(2, 2), V(8, 2), V(8, 5), V(2, 5)]
+    m.add_face(list(outer), [list(big), list(touching)])
+    m.add_face(list(big))
+    assert heal_overlapping_faces(m) == []
+    assert len(m.faces) == 2
+    ring = next(f for f in m.faces if f.holes)
+    assert len(ring.holes) == 2
+    assert touching in ring.holes
+    assert any(all(p in hole for p in big + touching) for hole in ring.holes)
 
 
 def test_heal_keeps_a_legit_ring_with_an_inner_face():

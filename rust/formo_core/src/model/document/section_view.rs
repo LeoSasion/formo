@@ -24,6 +24,8 @@ pub struct SectionMesh {
     pub faces: Vec<(usize, [Point; 3])>,
     pub caps: Vec<(SectionFill, [Point; 3])>,
     pub ink: Vec<[Point; 2]>,
+    // Aligned with the surviving ink, empty for uniform default widths.
+    ink_scales: Vec<f32>,
     /// Layer, section colour and presentation-only strokes, per cut island.
     pub pat_ink: Vec<(usize, Option<[u8; 3]>, Vec<[Point; 2]>)>,
     cap_runs: Vec<(std::ops::Range<usize>, CapStyle)>,
@@ -694,6 +696,14 @@ impl CapStyle {
 }
 
 impl SectionMesh {
+    /// Visible cut segments with their multiplier of the viewport cut width.
+    pub fn weighted_ink(&self) -> impl ExactSizeIterator<Item = ([Point; 2], f32)> + '_ {
+        debug_assert!(self.ink_scales.is_empty() || self.ink_scales.len() == self.ink.len());
+        self.ink.iter().enumerate().map(|(i, &edge)| {
+            (edge, self.ink_scales.get(i).copied().unwrap_or(1.))
+        })
+    }
+
     /// Each style run belongs to one original clipping plane, even when the
     /// active plane and box share a pattern. The display caps stay unpickable.
     pub fn styled_caps(
@@ -786,9 +796,20 @@ fn points<const N: usize>(p: &[f64]) -> [Point; N] {
 }
 
 impl SectionVolume {
-    pub(super) fn new(rows: &[Section], show_fill: bool) -> Self {
+    pub(super) fn new(
+        rows: &[Section],
+        show_fill: bool,
+        shown: &std::collections::HashSet<&str>,
+    ) -> Self {
         let mut cuts = Self::default();
-        for s in rows.iter().filter(|s| s.active) {
+        // The validated table contains at most one active plane and one
+        // active box. Cap order matters when their faces coincide.
+        let mut active = rows.iter().filter(|s| s.cuts_when(|name| shown.contains(name)));
+        let mut pair = [active.next(), active.next()];
+        if pair[0].is_some_and(|s| s.after_plane) {
+            pair.swap(0, 1);
+        }
+        for s in pair.into_iter().flatten() {
             match s.shape {
                 Shape::Plane { plane, .. } => {
                     let [x, y, z] = plane.normal;
@@ -878,6 +899,7 @@ impl SectionVolume {
         budget: &mut DrawingLimits,
         layer: &str,
         hatches: &HashMap<&str, (usize, LayerHatch)>,
+        cut_pens: &HashMap<&str, f32>,
     ) -> Result<Option<SectionMesh>> {
         let Some((&first, rest)) = self.planes.split_first() else {
             return Ok(None);
@@ -947,23 +969,7 @@ impl SectionVolume {
                 .enumerate()
                 .filter_map(|(j, p)| (j != i).then_some(p))
                 .collect();
-            let lines = clip_edge_chunk(chords.flat.as_chunks::<6>().0, 0, &others);
-            for row in lines.flat.chunks_exact(6) {
-                let edge: [Point; 2] = points(row);
-                if edge[0] == edge[1] {
-                    continue;
-                }
-                if budget.edges == 0 {
-                    return fail("display_limit", "Section exceeds the viewport edge budget.");
-                }
-                budget.edges -= 1;
-                out.ink.push(edge);
-            }
             let pattern = self.fills[i].pattern;
-            if pattern == SectionFill::None {
-                continue;
-            }
-            let by_layer = pattern == SectionFill::Layers && !hatches.is_empty();
             let source_layer = |source: usize| {
                 let face = mesh.triangles[indices[source]].face;
                 mesh.attributes
@@ -973,6 +979,33 @@ impl SectionVolume {
                     })
                     .unwrap_or(layer)
             };
+            let lines = clip_edge_chunk(chords.flat.as_chunks::<6>().0, 0, &others);
+            for (row, &chord) in lines.flat.chunks_exact(6).zip(&lines.rows) {
+                let edge: [Point; 2] = points(row);
+                if edge[0] == edge[1] {
+                    continue;
+                }
+                if budget.edges == 0 {
+                    return fail("display_limit", "Section exceeds the viewport edge budget.");
+                }
+                budget.edges -= 1;
+                out.ink.push(edge);
+                if !cut_pens.is_empty() {
+                    // The other planes can remove whole chords. Follow their
+                    // source rows through the visibility-filtered triangles.
+                    let scale = if pattern == SectionFill::Layers {
+                        let name = source_layer(chords.rows[chord]);
+                        cut_pens.get(name).copied().unwrap_or(1.)
+                    } else {
+                        1.
+                    };
+                    out.ink_scales.push(scale);
+                }
+            }
+            if pattern == SectionFill::None {
+                continue;
+            }
+            let by_layer = pattern == SectionFill::Layers && !hatches.is_empty();
             for (fill, owner) in cap(&chords, plane, by_layer.then_some(source_layer)) {
                 let style = if by_layer {
                     self.fills[i].on_layer(

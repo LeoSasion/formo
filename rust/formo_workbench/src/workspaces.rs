@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use super::{DocumentAction, Panel, Workbench};
 use crate::{
     api,
-    chrome::{self, MUTED},
+    chrome,
 };
 
 const ENDPOINT: &str = "/api/workspace-preferences";
@@ -360,7 +360,7 @@ impl Workbench {
                             ui.spinner();
                         }
                         if let Some(error) = &self.workspaces.error {
-                            ui.label(RichText::new(error).color(chrome::MARKER));
+                            ui.label(RichText::new(error).color(chrome::colors(ui).error));
                         }
                     });
                 chrome::dialog_actions(ui, |ui| {
@@ -517,6 +517,6 @@ impl Workbench {
         ui.label(RichText::new(self.t(
             "The workspace restores the inspector panel and its visibility. Sidebar labels follow your global preference.",
             "工作区恢复右栏面板和可见性。侧栏文字沿用全局偏好。",
-        )).color(MUTED));
+        )).color(chrome::colors(ui).muted));
     }
 }

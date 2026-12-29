@@ -223,6 +223,21 @@ fn run_protocol(
                         "Plugin read crossed a document revision.",
                     ));
                 }
+                // Legacy extensions may silently ignore the extra parents and
+                // plan a write from an incorrect object count. Check the whole
+                // read batch before sending any of it back to the guest.
+                if spec.input_schema["x-formo-event-page"].as_u64() != Some(2)
+                    && reply.results.iter().any(|outcome| {
+                        matches!(outcome,
+                        formo_api::Outcome::Changes { items, .. }
+                            if items.iter().any(|e| !e.changes.reparentings.is_empty()))
+                    })
+                {
+                    return Err(Failure::new(
+                        "resync_required",
+                        "Refresh the document. This extension cannot read multiple parent changes.",
+                    ));
+                }
                 base = Some(reply.revision.clone());
                 doc = Some(reply.document_id.clone());
                 response = send(Call::Resume {
@@ -500,6 +515,134 @@ mod tests {
             recipe: recipe(),
             output,
         }
+    }
+
+    #[test]
+    fn multiple_parents_require_extension_opt_in_before_resume_or_write() {
+        use formo_api::{Changes, Event, EventOrigin, Outcome, ParentChange};
+        use formo_plugin_api::{observer::EventQuery, Extension, ExtensionResult, Next};
+
+        // Ask the SDK for the declaration and send the actual typed callbacks.
+        // A hand-built schema would miss a guest that lost its opt-in.
+        struct Reader<const MULTI: bool>;
+        impl<const MULTI: bool> Extension for Reader<MULTI> {
+            type Arguments = EventQuery;
+            type State = ();
+            type Output = std::collections::BTreeMap<String, usize>;
+            const NAME: &'static str = "count";
+            const DESCRIPTION: &'static str = "Count changed parents before editing.";
+            const ENTRIES: &'static [Entry] = &[Entry::Workbench];
+            const PERMISSIONS: &'static [Capability] =
+                &[Capability::ModelRead, Capability::ModelWrite];
+            const MULTIPLE_PARENT_CHANGES: bool = MULTI;
+
+            fn start(_: Context, args: EventQuery) -> ExtensionResult<Self> {
+                Ok(Next::read(vec![args.into_step()], ()))
+            }
+
+            fn resume(_: Context, _: (), snapshot: Snapshot) -> ExtensionResult<Self> {
+                let [Outcome::Changes { items, .. }] = snapshot.results.as_slice() else {
+                    panic!("expected an event page")
+                };
+                let count = items
+                    .iter()
+                    .flat_map(|e| e.changes.parent_changes())
+                    .count();
+                Ok(Next::finish(
+                    [("parents".into(), count)].into(),
+                    vec![Step::Rectangle {
+                        plane: None,
+                        alias: None,
+                        name: None,
+                        origin: [0.; 3],
+                        size: [1.; 2],
+                    }],
+                ))
+            }
+        }
+        fn check<const MULTI: bool>(multiple: bool) {
+            let spec = Reader::<MULTI>::spec();
+            let mut call = invocation();
+            call.arguments = json!({"since":"rev0","limit":16});
+            let mut resumed = 0;
+            let mut writes = 0;
+            let result = run_protocol(
+                "a",
+                command(&spec),
+                Entry::Workbench,
+                call,
+                None,
+                |req| {
+                    let mut reply = Reply::empty("doc", "rev1");
+                    if req.action == Action::Apply {
+                        assert!(matches!(req.steps.as_slice(), [Step::Rectangle { .. }]));
+                        writes += 1;
+                        return Ok(reply);
+                    }
+                    assert_eq!(req.action, Action::Query);
+                    assert!(matches!(req.steps.as_slice(), [Step::ChangesSince { .. }]));
+                    let lift = |id: &str| ParentChange {
+                        before: Some(id.into()),
+                        after: None,
+                        path: vec![],
+                        members: vec![format!("{id}-child")],
+                        extracted: vec![],
+                        joined: vec![],
+                    };
+                    let mut changes = Changes::default();
+                    if multiple {
+                        changes.reparentings = vec![lift("A"), lift("B")];
+                    } else {
+                        changes.reparented = Some(lift("A"));
+                    }
+                    let event = Event {
+                        origin: EventOrigin::Menu,
+                        source: Default::default(),
+                        action: Action::Apply,
+                        replay_of: None,
+                        revision: "rev1".into(),
+                        changes: changes.into(),
+                    };
+                    reply.results.push(Outcome::Changes {
+                        items: vec![event],
+                        next: "rev1".into(),
+                        more: false,
+                    });
+                    Ok(reply)
+                },
+                |call| match call {
+                    Call::Start {
+                        context, arguments, ..
+                    } => Ok(Reader::<MULTI>::begin(context, arguments)),
+                    Call::Resume {
+                        context,
+                        state,
+                        snapshot,
+                        ..
+                    } => {
+                        resumed += 1;
+                        Ok(Reader::<MULTI>::advance(context, state, snapshot))
+                    }
+                    _ => panic!("unexpected callback"),
+                },
+            );
+            if !MULTI && multiple {
+                assert_eq!(result.unwrap_err().code, "resync_required");
+                assert_eq!((resumed, writes), (0, 0));
+            } else {
+                let reply = result.unwrap();
+                assert!(reply.ok);
+                assert_eq!(
+                    reply.plugin.unwrap().data["parents"],
+                    if multiple { 2 } else { 1 }
+                );
+                assert_eq!((resumed, writes), (1, 1));
+            }
+        }
+        check::<false>(false);
+        check::<false>(true);
+        check::<true>(false);
+        check::<true>(true);
     }
 
     #[test]

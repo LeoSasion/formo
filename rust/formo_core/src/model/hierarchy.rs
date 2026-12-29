@@ -427,6 +427,23 @@ pub(super) struct MemberFork {
     pub visible: Option<String>,
 }
 
+/// The shell holds no geometry. Its source lives on the container rather
+/// than in the leaf mesh table. Retain only the UIDs whose source changes.
+#[derive(Clone, Debug)]
+pub(super) struct ContainerFork {
+    pub target: String,
+    pub before: String,
+    pub reassigned: Vec<String>,
+}
+
+impl ContainerFork {
+    pub(super) fn edits(first: bool, roots: usize, leaves: usize) -> usize {
+        // Promoting the next owner changes every other link in the family.
+        let affected = if first { roots } else { 1 };
+        affected.saturating_mul(leaves.saturating_add(1))
+    }
+}
+
 pub(super) struct MemberSource {
     pub embedded: String,
     pub visible: Option<String>,
@@ -473,6 +490,17 @@ impl Handoff {
             }
         }
         owner
+    }
+
+    // A committed split can leave the original definition entirely inside
+    // groups. Only apply() has verified and recorded that remaining handle.
+    pub fn surviving_definition<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        if self.previous != id {
+            return Some(id);
+        }
+        self.next
+            .as_deref()
+            .or_else(|| self.detached.as_ref().map(|e| e.id.as_str()))
     }
 
     pub fn apply(&mut self, shared: &mut Shared, nested: &mut NestedMeshes) {

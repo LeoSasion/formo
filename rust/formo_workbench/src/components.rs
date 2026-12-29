@@ -3,21 +3,21 @@
 mod bundled;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     io::Cursor,
     sync::mpsc::{self, Receiver, Sender},
 };
 
 use eframe::egui::{
-    self, Align, Align2, Color32, Context, FontId, Layout, Rect, RichText, Stroke, Ui, Vec2,
+    self, Align, Align2, Color32, Context, FontId, Layout, Rect, RichText, Ui, Vec2,
 };
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Action, Panel, Tool, Workbench, actions::NameTarget};
+use super::{Action, Panel, Tool, Workbench, actions::{NameTarget, RowTargets}};
 use crate::{
     api,
-    chrome::{self, INK, LINE, MUTED, PAPER},
+    chrome,
     viewport::{RenderScene, ViewportResponse},
 };
 
@@ -183,12 +183,22 @@ struct Placement {
 
 #[cfg(not(target_arch = "wasm32"))]
 struct NativePlacement {
-    from_definition: bool,
-    source: String,
+    source: NativeSource,
     revision: String,
     session: String,
     offset: [f64; 3],
     mesh: Vec<[[f32; 3]; 2]>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+enum NativeSource {
+    Instance(String),
+    Definition { id: String, starter: Option<&'static str> },
+    Model {
+        figures: Vec<(crate::native::InsertFigure, egui::TextureHandle)>,
+        live: Option<(String, String)>,
+        clip: std::sync::Arc<formo_core::model::GeometryClip>,
+    },
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -208,6 +218,8 @@ struct PastePreview {
 }
 
 enum Response {
+    #[cfg(not(target_arch = "wasm32"))]
+    Starter(u64, Result<NativePlacement, String>),
     Catalog(Result<Catalog, String>),
     Thumbnail(ComponentKey, Result<egui::ColorImage, String>),
     Preview(ComponentKey, Result<RenderScene, String>),
@@ -280,8 +292,19 @@ impl PartsReport {
 }
 
 struct Replacement {
+    #[cfg(not(target_arch = "wasm32"))]
+    pick: RowTargets,
     ids: Vec<String>,
+    targets: HashSet<String>,
     keep: bool,
+}
+
+impl Replacement {
+    // The chooser offers a new definition for the entire selection.
+    // A direct card context action can intentionally unify a mixed family.
+    fn offers(&self, entry: &Component) -> bool {
+        !entry.instances.iter().any(|id| self.targets.contains(id))
+    }
 }
 
 pub(super) struct Components {
@@ -299,9 +322,13 @@ pub(super) struct Components {
     #[cfg(not(target_arch = "wasm32"))]
     order: std::collections::VecDeque<ComponentKey>,
     placement: Option<Placement>,
+    #[cfg(not(target_arch = "wasm32"))]
+    starter_request: u64,
     paste_request: u64,
     paste: Option<PastePreview>,
     replacement: Option<Replacement>,
+    #[cfg(not(target_arch = "wasm32"))]
+    card_pick: Option<(String, RowTargets)>,
     parts_id: Option<String>,
     parts_result: Option<Result<PartsReport, String>>,
     parts_loading: bool,
@@ -326,9 +353,13 @@ impl Default for Components {
             #[cfg(not(target_arch = "wasm32"))]
             order: Default::default(),
             placement: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            starter_request: 0,
             paste_request: 0,
             paste: None,
             replacement: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            card_pick: None,
             parts_id: None,
             parts_result: None,
             parts_loading: false,
@@ -363,13 +394,322 @@ impl Components {
 
 impl Workbench {
     pub(super) fn component_targets(&self) -> Vec<String> {
+        let selected = super::id_membership(self.selected.iter(), self.outliner_groups.len());
         self.outliner_groups
             .iter()
             .filter(|group| {
-                group.component && !group.billboard && self.selected.contains(&group.id)
+                group.component && !group.billboard && selected(&group.id)
             })
             .map(|group| group.id.clone())
             .collect()
+    }
+
+    // A hierarchy must be the entire pick. Count companions before filtering
+    // by component type, including guides and annotations outside the tree.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn single_root_container(&self, id: &str) -> bool {
+        self.edit_path.is_empty() && matches!(self.selected.as_slice(), [only] if only == id)
+            && self.hidden_selection.is_empty() && self.selected_guides.is_empty()
+            && !self.has_selected_annotations() && self.annotations.selected_plane.is_none()
+            && self.reference_image.selected.is_empty() && self.edit_instances.is_none()
+            && self.python_console.edit_ids.is_empty() && self.idle_context_pick()
+            && !self.preview_active() && !self.scene_transition_active()
+            && self.part_selection.as_ref().is_none_or(|p| p.closed() && p.matches(&self.selected))
+    }
+
+    // Only explicit picks of a component hierarchy use this gate. Keep a
+    // selected ordinary group opaque, even when a component lives inside it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn container_group_check(&self) -> Option<Result<(), &'static str>> {
+        if self.hidden_selection.is_empty() && self.selected.iter().all(|id|
+            self.layer_owner(id).is_some_and(|owner| owner.placement.is_some()))
+        {
+            return None;
+        }
+        let selected = super::id_membership(
+            self.selected.iter().chain(&self.hidden_selection), self.outliner_groups.len(),
+        );
+        // The native snapshot is parent-first, before outliner sorting. A
+        // component can have a mesh of its own as well as child placements.
+        let root = self.outliner_groups.windows(2).find_map(|pair| {
+            let row = &pair[0];
+            (row.component && pair[1].parent.as_ref() == Some(&row.id) && selected(&row.id))
+                .then_some(row)
+        })?;
+        Some(self.check_container_companions(root))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_container_companions(&self, root: &api::OutlinerGroup) -> Result<(), &'static str> {
+        let selection = self.t(
+            "Select one independent top-level component with children and loose edges or faces only.",
+            "请在顶层选择一个已独立的含子件组件，只搭配散边或面建组。",
+        );
+        if !self.edit_path.is_empty() || !self.python_console.edit_ids.is_empty()
+            || self.edit_instances.is_some() || !self.mixed_geometry_only()
+        {
+            return Err(selection);
+        }
+        if root.container_unique {
+            return Err(self.t(
+                "Make this shared component unique before grouping it with loose geometry.",
+                "请先将此共享组件独立化，再与散几何建组。",
+            ));
+        }
+        // A released sibling can leave shared children outside the last
+        // shell. Being able to explode it does not imply private ownership.
+        if root.container_explode && !root.container_wrap {
+            return Err(self.t(
+                "This component still shares its children. Select an independent component to group with loose geometry.",
+                "此组件的子件仍与其他实例共享定义。请选择子件也已独立的组件与散几何建组。",
+            ));
+        }
+        if self.selected.len() > formo_api::MAX_GROUP_MEMBERS {
+            return Err(self.t("Select fewer objects to group.", "选中的对象过多，请减少选择后再建组。"));
+        }
+        let protected = self.t(
+            "Check the component, loose geometry, layers and saved scenes for restrictions.",
+            "请检查组件、散几何、图层和已保存的场景是否受限。",
+        );
+        if !root.container_wrap || self.modeling.revision().is_none()
+            || self.modeling.document_id().is_none() || !self.idle_context_pick()
+            || self.scene_transition_active() || self.terrain_viewport_tool().is_some()
+            || self.solid_text_placement()
+        {
+            return Err(protected);
+        }
+        let mut pending: HashSet<_> = self.selected.iter().collect();
+        if pending.len() != self.selected.len() || !pending.remove(&root.id) {
+            return Err(selection);
+        }
+        let mut budget = 131_072usize;
+        if let Some(pick) = &self.part_selection {
+            for p in pick.parts() {
+                if !p.vertices.is_empty() {
+                    return Err(self.t(
+                        "Deselect explicit vertices before grouping with this component.",
+                        "请先取消单独选中的顶点，再与此组件建组。",
+                    ));
+                }
+                if p.whole && !p.closed() && self.viewport.copy_source(&p.id)
+                    .is_none_or(|s| !s.selection_covers_mesh(p.edges.len(), p.faces.len()))
+                {
+                    return Err(protected);
+                }
+                budget = budget.checked_sub(p.edges.len() + p.faces.len()).ok_or_else(|| {
+                    self.t(
+                        "Select at most 131,072 loose edges and faces in total.",
+                        "伴选的散边和面总数不能超过 131,072。",
+                    )
+                })?;
+            }
+        }
+        // The same occurrence check used to enter a mixed pick rejects a
+        // second closed owner, stale rows and mismatched element selections.
+        if self.mixed_group_target() != Some(root.id.as_str()) {
+            return Err(selection);
+        }
+        for row in &self.outliner_groups {
+            if !pending.remove(&row.id) {
+                continue;
+            }
+            if row.depth != 0 || row.parent.is_some() || row.component || row.picture
+                || row.billboard || row.solid_text || row.protected_text || row.release_blocked
+            {
+                return Err(protected);
+            }
+        }
+        if pending.is_empty() { Ok(()) } else { Err(selection) }
+    }
+
+    pub(super) fn unique_targets(&self) -> Result<Vec<String>, &'static str> {
+        let targets = self.component_targets();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && self.edit_path.is_empty() && !targets.is_empty() {
+            let selected = super::id_membership(targets.iter(), self.outliner_groups.len());
+            if self.outliner_groups.iter().any(|row| row.parent.as_ref().is_some_and(&selected)) {
+                // Do not detach just the leaves of an unsupported mixed pick.
+                if targets.len() != 1 || !self.single_root_container(&targets[0]) {
+                    return Err(self.t(
+                        "Select one component with children by itself to make it unique.",
+                        "请单独选择一个含子件的组件再独立化。",
+                    ));
+                }
+                if !self.outliner_groups.iter().any(|row| row.id == targets[0] && row.container_unique) {
+                    return Err(self.t(
+                        "This component with children cannot be made unique. Select an editable shared component.",
+                        "此含子件的组件无法独立化。请选择可编辑的共享组件。",
+                    ));
+                }
+            }
+        }
+        Ok(targets)
+    }
+
+    // A selected closed group does not count as selecting its nested
+    // components. Inside a group we only explain a disabled command.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn unique_hint(&self) -> Option<&'static str> {
+        if !self.is_native() || self.busy || self.session.is_none() || self.sheets_active()
+            || self.selected.is_empty() && self.hidden_selection.is_empty()
+        {
+            return None;
+        }
+        if self.edit_path.is_empty() {
+            return self.unique_targets().err();
+        }
+        let path = &self.python_console.edit_ids;
+        let selected = super::id_membership(
+            self.selected.iter().chain(&self.hidden_selection), self.outliner_groups.len(),
+        );
+        let mut count = 0;
+        let mut blocked = false;
+        let mut outside = path.len() != self.edit_path.len();
+        for row in self.outliner_groups.iter().filter(|r| r.component && selected(&r.id)) {
+            count += 1;
+            blocked |= !row.member_unique;
+            outside |= row.depth != path.len() || row.parent.as_ref() != path.last();
+        }
+        if count == 0 {
+            return None;
+        }
+        if self.edit_instances.is_some() {
+            return Some(self.t(
+                "Exit component editing and select instances in their parent group.",
+                "请先退出组件编辑，再在所属组中选择实例。",
+            ));
+        }
+        if count >= formo_api::MAX_STEPS {
+            return Some(self.t(
+                "Make up to 255 components unique at once. Select fewer instances.",
+                "每次最多独立化 255 个组件，请减少选中的实例。",
+            ));
+        }
+        if let Some(pick) = self.part_selection.as_ref().filter(|p| p.matches(&self.selected)) {
+            let [vertices, edges, faces] = pick.counts();
+            if vertices != 0 {
+                return Some(self.t(
+                    "Deselect explicit vertices before making components unique.",
+                    "请先取消单独选中的顶点，再独立化组件。",
+                ));
+            }
+            if edges + faces > 131_072 {
+                return Some(self.t(
+                    "Select at most 131,072 edges and faces in total.",
+                    "选中的边和面合计不能超过 131,072 个。",
+                ));
+            }
+        }
+        if self.selected.len() > formo_api::MAX_OBJECT_EDITS {
+            return Some(self.t(
+                "Select at most 8,192 objects in total.",
+                "选中的对象合计不能超过 8,192 个。",
+            ));
+        }
+        if !self.hidden_selection.is_empty() || !self.selected_guides.is_empty()
+            || self.has_selected_annotations() || self.annotations.selected_plane.is_some()
+            || !self.reference_image.selected.is_empty()
+        {
+            return Some(self.t(
+                "Keep only visible geometry and instances selected in the open group.",
+                "请只保留当前组内可见的几何体和实例。",
+            ));
+        }
+        if !matches!(self.gesture, super::Gesture::Idle) && self.selected.len() > 1 {
+            return Some(self.t(
+                "Finish or cancel the current operation first.",
+                "请先完成或取消当前操作。",
+            ));
+        }
+        // The snapshot stores a joint eligibility bit, not a failure reason.
+        // A singleton and an unavailable peer must not be confused.
+        Some(if blocked && !outside {
+            self.t(
+                "Select shared components without children. Check that all instances, parent groups and layers are visible and unlocked.",
+                "仅支持没有子件的共享组件。请检查全部实例、父组及相关图层是否可见且未锁定。",
+            )
+        } else {
+            self.t(
+                "Reselect editable members directly inside the same open group.",
+                "请重新选择同一打开组内可编辑的直属成员。",
+            )
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn member_unique_targets(&self) -> Option<Vec<&str>> {
+        let path = &self.python_console.edit_ids;
+        if self.edit_instances.is_some() || path.is_empty() || path.len() != self.edit_path.len()
+            || !(1..=formo_api::MAX_OBJECT_EDITS).contains(&self.selected.len())
+            || !self.hidden_selection.is_empty() || !self.selected_guides.is_empty()
+            || self.has_selected_annotations() || self.annotations.selected_plane.is_some()
+            || !self.reference_image.selected.is_empty()
+            || (self.selected.len() == 1 && self.local_selection())
+            || (self.selected.len() > 1 && !matches!(self.gesture, super::Gesture::Idle))
+        {
+            return None;
+        }
+        // A closed sibling is retained by its placement. Its own descendants
+        // are outside this edit scope and are never additional detach targets.
+        let mut pending: HashSet<_> = self.selected.iter().collect();
+        if pending.len() != self.selected.len() {
+            return None;
+        }
+        // Resolve every selected component, including ineligible ones, in
+        // model order. Reserve the final step for collision-free renames.
+        let mut targets = Vec::new();
+        for row in &self.outliner_groups {
+            if !pending.remove(&row.id) {
+                continue;
+            }
+            let owner = self.layer_owner(&row.id)?;
+            if row.depth != path.len() || row.parent.as_ref() != path.last()
+                || row.billboard || row.solid_text || row.protected_text
+                || !owner.editable || owner.hidden || owner.locked
+            {
+                return None;
+            }
+            if row.component {
+                if !row.member_unique || targets.len() >= formo_api::MAX_STEPS - 1 {
+                    return None;
+                }
+                targets.push(row.id.as_str());
+            } else if owner.placement.is_some()
+                && self.viewport.editable_source(std::slice::from_ref(&row.id)).is_none()
+            {
+                return None;
+            }
+            if pending.is_empty() {
+                break;
+            }
+        }
+        if targets.is_empty() || !pending.is_empty() {
+            return None;
+        }
+        if let Some(pick) = &self.part_selection {
+            if !pick.matches(&self.selected) {
+                return None;
+            }
+            let mut remaining = 131_072usize;
+            for p in pick.parts() {
+                if !p.vertices.is_empty() {
+                    return None;
+                }
+                if p.closed() {
+                    if p.has_geometry() || self.layer_owner(&p.id)?.placement.is_some() {
+                        return None;
+                    }
+                } else {
+                    remaining = remaining.checked_sub(p.edges.len() + p.faces.len())?;
+                    if self.layer_owner(&p.id)?.placement.is_none() || p.whole
+                        || !p.has_geometry() || !self.editable_member_rows(p)
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(targets)
     }
 
     // Model order matches the Make Unique targets. Consume names as if the
@@ -381,11 +721,15 @@ impl Workbench {
             return;
         }
         let mut taken = HashMap::<String, usize>::new();
-        let mut roots = HashMap::new();
+        let mut candidates = HashMap::new();
         for row in &self.outliner_groups {
             *taken.entry(row.name.clone()).or_default() += 1;
-            if row.depth == 0 && row.component {
-                roots.insert(row.id.as_str(), row.name.as_str());
+            // A hierarchy detach is a single step and preserves all names.
+            if row.component && !row.container_unique && row.depth == self.edit_path.len()
+                && (row.depth == 0
+                    || row.member_unique && row.parent.as_ref() == self.python_console.edit_ids.last())
+            {
+                candidates.insert(row.id.as_str(), row.name.as_str());
             }
         }
         let mut targets = Vec::new();
@@ -397,7 +741,7 @@ impl Workbench {
             else {
                 return;
             };
-            let Some(&name) = roots.get(id.as_str()) else {
+            let Some(&name) = candidates.get(id.as_str()) else {
                 return;
             };
             if taken[name] <= 1 {
@@ -449,6 +793,17 @@ impl Workbench {
     }
 
     pub(super) fn can_make_component(&self) -> bool {
+        if self.is_native() && !self.hidden_selection.is_empty() {
+            return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && self.selected.len() > 1 {
+            return self.selected.len() <= formo_api::MAX_GROUP_MEMBERS
+                && self.part_selection.is_none()
+                && self.selected.iter().all(|id| {
+                    self.viewport.editable_source(std::slice::from_ref(id)).is_some()
+                });
+        }
         (self.can_group || self.is_native() && self.selected.len() == 1)
             && !self.selected.is_empty()
             && !self.outliner_groups.iter().any(|group| {
@@ -457,7 +812,7 @@ impl Workbench {
             })
     }
 
-    pub(super) fn open_make_component(&mut self) {
+    pub(super) fn open_make_component(&mut self, _ctx: &Context) {
         let group = self.outliner_groups.iter().find(|group| {
             !self.local_selection() && self.selected.len() == 1 && self.selected[0] == group.id
         });
@@ -469,30 +824,71 @@ impl Workbench {
                 .unwrap()
         });
         #[cfg(not(target_arch = "wasm32"))]
-        if self.is_native() && self.component_from_parts() {
-            if let (Some(session), Some(revision), Some(part)) = (
-                &self.session,
-                self.modeling.revision(),
-                &self.part_selection,
-            ) {
-                self.name_dialog(
-                    NameTarget::LocalComponent {
-                        session: session.clone(),
-                        revision: revision.to_owned(),
-                        part: part.clone(),
-                    },
-                    name,
-                );
-            }
+        if !self.reference_selection().is_empty() {
+            self.name_dialog(NameTarget::PictureComponent(self.reference_selection().to_vec()), name);
             return;
         }
-        self.name_dialog(NameTarget::Component(self.selected.clone()), name);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native()
+            && (!self.edit_path.is_empty() || self.component_from_parts() || self.selected.len() > 1)
+        {
+            let part = if let Some(part) = &self.part_selection {
+                part.clone()
+            } else {
+                // Ctrl+A, window selection and the outliner can store just
+                // IDs. Resolve them once, without changing the user's pick.
+                match self.viewport.select_rows(&self.selected, false, &[], None) {
+                    Some(crate::viewport::BoundaryPick::Selected(p))
+                        if p.parts().count() == self.selected.len()
+                            && p.parts().all(|row| {
+                                // Group edits deliberately keep even a full pick
+                                // as loose rows. Never infer a whole mesh from
+                                // just the visible subset of a hidden boundary.
+                                row.has_geometry() && if self.edit_path.is_empty() {
+                                    row.whole
+                                } else {
+                                    self.viewport.copy_source(&row.id).is_some_and(|source| {
+                                        source.selection_covers_mesh(row.edges.len(), row.faces.len())
+                                    })
+                                }
+                            }) => p,
+                    _ => {
+                        self.command_notice = Some((_ctx.input(|i| i.time) + 4., self.t(
+                            "Select complete, visible meshes to make one component.",
+                            "请先确保所选网格完整可见，再制作组件。",
+                        ).into()));
+                        return;
+                    }
+                }
+            };
+            if !self.edit_path.is_empty() && !self.editable_member_rows(&part) {
+                self.command_notice = Some((_ctx.input(|i| i.time) + 4., self.t(
+                    "Select visible, unprotected edges or faces in this group.",
+                    "请在当前组内选择可见且未受保护的边或面。",
+                ).into()));
+                return;
+            }
+            self.name_dialog(
+                NameTarget::LocalComponent {
+                    rows: RowTargets::capture(self),
+                    from_owners: self.part_selection.is_none(),
+                    part,
+                },
+                name,
+            );
+            return;
+        }
+        self.name_dialog(NameTarget::Component(RowTargets::capture(self)), name);
     }
 
     pub(super) fn open_component_replacement(&mut self, ctx: &Context) {
         self.cancel_component_placement();
+        let ids = self.component_targets();
         self.components.replacement = Some(Replacement {
-            ids: self.component_targets(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pick: RowTargets::capture(self),
+            targets: ids.iter().cloned().collect(),
+            ids,
             keep: true,
         });
         self.components.source = Source::Document;
@@ -503,6 +899,10 @@ impl Workbench {
     }
 
     pub(super) fn cancel_component_replacement(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.components.card_pick = None;
+        }
         self.components.replacement.take().is_some()
     }
 
@@ -622,7 +1022,7 @@ impl Workbench {
         let Some(id) = self.parts_container() else {
             ui.label(
                 RichText::new(self.t("Select a group or component.", "请选择组或组件。"))
-                    .color(MUTED),
+                    .color(chrome::colors(ui).muted),
             );
             return;
         };
@@ -659,7 +1059,7 @@ impl Workbench {
         let report = match self.components.parts_result.as_ref().unwrap() {
             Ok(report) => report,
             Err(error) => {
-                ui.colored_label(chrome::MARKER, error);
+                ui.colored_label(ui.visuals().error_fg_color, error);
                 return;
             }
         };
@@ -669,7 +1069,7 @@ impl Workbench {
         } else {
             format!("{} · {} parts", report.name, count)
         };
-        ui.label(RichText::new(subtitle).color(MUTED));
+        ui.label(RichText::new(subtitle).color(chrome::colors(ui).muted));
         let mut pick = None;
         let mut visibility = None;
         if report.rows.is_empty() {
@@ -684,7 +1084,7 @@ impl Workbench {
                 let active = self.selected.contains(&part.id);
                 let (row, rect) =
                     super::inspector::collection_row(ui, &part.name, active, 66.0, false);
-                super::inspector::row_text(ui, row.rect, &part.name, 10.0, INK);
+                super::inspector::row_text(ui, row.rect, &part.name, 10.0, chrome::colors(ui).ink);
                 let state_label = if part.hidden {
                     self.t("Hidden", "隐藏")
                 } else {
@@ -712,7 +1112,7 @@ impl Workbench {
                     Align2::CENTER_CENTER,
                     state_label,
                     FontId::proportional(14.0),
-                    MUTED,
+                    chrome::colors(ui).muted,
                 );
                 if !self.busy && state.clicked() {
                     visibility = Some((Some(part.id.clone()), part.hidden));
@@ -749,7 +1149,8 @@ impl Workbench {
         }
         if count > 0 {
             ui.separator();
-            ui.label(RichText::new(self.t("Cut list", "下料清单")).size(17.0));
+            ui.label(RichText::new(self.t("Cut list", "下料清单")).font(chrome::medium(16.0)));
+            let colors = chrome::colors(ui);
             let mut line = |size: &str, material: &str, qty: &str, color| {
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x).max(0.);
@@ -760,10 +1161,10 @@ impl Workbench {
                     }
                 });
             };
-            line(self.t("Size / mm", "尺寸 / mm"), self.t("Material", "材质"), self.t("Qty", "数量"), MUTED);
+            line(self.t("Size / mm", "尺寸 / mm"), self.t("Material", "材质"), self.t("Qty", "数量"), colors.muted);
             for cut in &report.cut {
                 let material = if cut.material.is_empty() { self.t("Default", "默认") } else { &cut.material };
-                line(&part_size(cut.size, self.chinese), material, &cut.qty.to_string(), INK);
+                line(&part_size(cut.size, self.chinese), material, &cut.qty.to_string(), colors.ink);
             }
             let mut all_visible = report.rows.iter().all(|part| !part.hidden);
             let all = ui.add_enabled(
@@ -847,7 +1248,7 @@ impl Workbench {
             key.source == Source::Builtin && matches!(thumbnail, Thumbnail::Image(_))
         });
         #[cfg(not(target_arch = "wasm32"))]
-        if state.placement.as_ref().is_some_and(|p| p.native.is_some()) {
+        if state.placement.as_ref().is_some_and(|p| p.native.is_some() || self.native.is_some()) {
             state.placement = None;
         }
         if replaced {
@@ -870,6 +1271,20 @@ impl Workbench {
                 continue;
             }
             match response {
+                #[cfg(not(target_arch = "wasm32"))]
+                Response::Starter(request, result) => {
+                    if request == state.starter_request && state.placement.as_ref()
+                        .is_some_and(|p| p.component.source == Source::Builtin && p.native.is_none())
+                    {
+                        match result {
+                            Ok(preview) if self.session.as_ref()==Some(&preview.session)
+                                && self.modeling.revision()==Some(preview.revision.as_str()) =>
+                                state.placement.as_mut().unwrap().native = Some(preview),
+                            Ok(_) => state.placement = None,
+                            Err(e) => { state.placement = None; self.error = Some(e); }
+                        }
+                    }
+                }
                 Response::Catalog(result) => {
                     state.loading = false;
                     match result {
@@ -925,7 +1340,11 @@ impl Workbench {
         if self.is_native() {
             let state = &mut self.components;
             if state.needs_refresh {
-                state.source = Source::Document;
+                // Keep the active built-in card across edits. Switching to the
+                // first document card here can place an unrelated component.
+                if state.catalog.is_none() {
+                    state.source = Source::Document;
+                }
                 let mut catalog = Catalog::native(&self.outliner_groups);
                 if let (Some(projects), Some(session), Some(revision)) =
                     (&self.native, &self.session, self.modeling.revision())
@@ -1090,8 +1509,11 @@ impl Workbench {
             }
         };
         let preview = NativePlacement {
-            from_definition: matches!(entry.insertion, Some(Insertion::Definition)),
-            source,
+            source: if matches!(entry.insertion, Some(Insertion::Definition)) {
+                NativeSource::Definition { id: source, starter: None }
+            } else {
+                NativeSource::Instance(source)
+            },
             offset,
             mesh,
             revision: self.modeling.revision()?.to_owned(),
@@ -1110,6 +1532,38 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn start_model_insert(&mut self, ctx: &Context, model: crate::native::ModelPreview) {
+        let (Some(session), Some(base)) = (&self.session, self.modeling.revision()) else { return };
+        let crate::native::ModelPreview { live, clip, mesh, figures } = model;
+        let mut textures = HashMap::new();
+        let figures = figures.into_iter().map(|figure| {
+            let texture = textures.entry(figure.tile.id.clone())
+                .or_insert_with(|| super::materials::tile_handle(ctx, &figure.tile));
+            (figure, texture.clone())
+        }).collect();
+        let id = live.as_ref().map(|(id, _)| id.clone()).unwrap_or_default();
+        let placement = Placement {
+            component: ComponentKey { source: Source::Document, id },
+            preview: None,
+            native: Some(NativePlacement {
+                source: NativeSource::Model { live, clip, figures },
+                offset: [0.;3],
+                mesh,
+                session: session.clone(),
+                revision: base.to_owned(),
+            }),
+        };
+        self.set_tool(Tool::Select);
+        self.components.placement = Some(placement);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn model_insert_active(&self) -> bool {
+        self.components.placement.as_ref().and_then(|p| p.native.as_ref())
+            .is_some_and(|p| matches!(p.source,NativeSource::Model { .. }))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn commit_library_instance(&mut self, ctx: &Context, response: &ViewportResponse) {
         let Some(position) = insertion_point(response) else {
             return;
@@ -1125,13 +1579,20 @@ impl Workbench {
             return;
         }
         let origin = std::array::from_fn(|i| position[i] - preview.offset[i]);
-        if preview.from_definition {
+        if let NativeSource::Model { live, clip, .. } = preview.source {
+            let ids: Vec<_> = clip.source_labels().map(|(_,id)|id).collect();
+            let command = json!({"op":"paste","copy":true,"ids":ids,"delta":origin});
+            self.submit_paste(ctx,command,clip,None,live);
+            return;
+        }
+        if let NativeSource::Definition { id, starter } = preview.source {
             self.native_snapshot(
                 ctx,
                 crate::native::Job::PlaceDefinition {
                     session: preview.session,
                     base: preview.revision,
-                    id: preview.source,
+                    id,
+                    starter,
                     origin,
                 },
                 api::Update::Edited {
@@ -1143,8 +1604,9 @@ impl Workbench {
         }
         let mut request = formo_api::Request::new(formo_api::Action::Apply);
         request.base = Some(preview.revision);
+        let NativeSource::Instance(id) = preview.source else { return };
         request.steps.push(formo_api::Step::Instance {
-            target: formo_api::Target::Id { id: preview.source },
+            target: formo_api::Target::Id { id },
             alias: None,
             name: None,
             origin,
@@ -1161,36 +1623,49 @@ impl Workbench {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn can_replace_components(&self) -> bool {
-        !self.busy
-            && self.edit_path.is_empty()
-            && self.edit_instances.is_none()
-            && !self.selected.is_empty()
-            && !self.local_selection()
-            && self.hidden_selection.is_empty()
-            && self.selected_guides.is_empty()
-            && self.annotations.selected_labels.is_empty()
-            && self.annotations.selected_dimensions.is_empty()
-            && self.annotations.selected_plane.is_none()
-            && self
-                .outliner_groups
-                .iter()
-                .filter(|row| {
-                    row.depth == 0 && row.component_pin.is_some() && self.selected.contains(&row.id)
-                })
-                .count()
-                == self.selected.len()
+        if self.busy || self.selected.is_empty() || !self.hidden_selection.is_empty()
+            || !self.project_rows_editable()
+            || matches!(self.gesture, super::Gesture::MoveLinked { .. }
+                | super::Gesture::MoveBoundary { .. } | super::Gesture::MoveGuide { .. })
+            || self.part_selection.as_ref().is_some_and(|p| !p.matches(&self.selected))
+        {
+            return false;
+        }
+        // Keep the owner's original rows for history. Only complete
+        // component placements can be replacement targets.
+        let selected = super::id_membership(self.selected.iter(), self.outliner_groups.len());
+        let local: HashSet<_> = self.part_selection.iter()
+            .flat_map(|pick| pick.parts())
+            .filter(|part| !part.whole)
+            .map(|part| &part.id)
+            .collect();
+        let mut found = 0;
+        let mut targets = 0;
+        for row in self.outliner_groups.iter().filter(|row| selected(&row.id)) {
+            if row.depth != 0 || row.hidden || row.locked || row.billboard {
+                return false;
+            }
+            found += 1;
+            if row.component {
+                if row.component_pin.is_none() || local.contains(&row.id) {
+                    return false;
+                }
+                targets += 1;
+            }
+        }
+        found == self.selected.len() && targets > 0
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     fn can_replace_with(&self, entry: &Component) -> bool {
         entry.insertion.is_some()
             && self.can_replace_components()
-            && self.selected.iter().any(|id| !entry.instances.contains(id))
-            && self
-                .components
-                .replacement
-                .as_ref()
-                .is_none_or(|draft| draft.ids == self.component_targets())
+            && self.component_targets().iter().any(|id| !entry.instances.contains(id))
+            && match &self.components.replacement {
+                Some(draft) => draft.offers(entry) && draft.pick.same_members(self),
+                None => self.components.card_pick.as_ref()
+                    .is_some_and(|(id, pick)| *id == entry.id && pick.same_members(self)),
+            }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1215,10 +1690,27 @@ impl Workbench {
         let (Some(session), Some(base)) = (&self.session, self.modeling.revision()) else {
             return;
         };
+        let ids = self.component_targets();
+        let selection = if ids.len() != self.selected.len() || self.geometry_with_project_rows() {
+            let (whole, parts) = self.part_selection.as_ref().map_or_else(
+                || (self.selected.clone(), Default::default()),
+                |p| p.split_owners(),
+            );
+            let rows = self.selected_project_rows();
+            Some(Box::new(api::HistorySelection {
+                geometry: formo_core::model::CopiedSelection { whole, parts },
+                guides: rows.guides,
+                dimensions: rows.dimensions,
+                labels: rows.labels,
+            }))
+        } else {
+            None
+        };
         let job = crate::native::Job::ReplaceComponents {
             session: session.clone(),
             base: base.to_owned(),
-            ids: self.component_targets(),
+            ids,
+            selection,
             source,
             chinese: self.chinese,
         };
@@ -1259,7 +1751,11 @@ impl Workbench {
         if self.components.replacement.is_some() {
             return;
         }
-        chrome::context_menu(response).show(|ui| {
+        if response.secondary_clicked() {
+            self.components.card_pick = self.can_replace_components()
+                .then(|| (entry.id.clone(), RowTargets::capture(self)));
+        }
+        let menu = chrome::context_menu(response).show(|ui| {
             let count = entry.instances.len();
             let label = if self.chinese {
                 format!("选择实例（{count}）")
@@ -1314,6 +1810,9 @@ impl Workbench {
                 self.start_library_copy(entry);
             }
         });
+        if menu.is_none() && self.components.card_pick.as_ref().is_some_and(|(id, _)| *id == entry.id) {
+            self.components.card_pick = None;
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1347,6 +1846,54 @@ impl Workbench {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_starter(&mut self, ctx: &Context, data: &'static bundled::Entry) {
+        let (Some(host), Some(session), Some(base), Some(bytes)) = (
+            self.native.clone(), self.session.clone(), self.modeling.revision().map(str::to_owned), data.archive()
+        ) else { return };
+        if self.busy || !self.edit_path.is_empty() || self.edit_instances.is_some() { return; }
+        if let Some(owner) = host.starter_owner(&session, data.id) {
+            if let Some(mesh) = host.starter_instance_preview(&session, &base, data.id, &owner) {
+                self.set_tool(Tool::Select);
+                self.components.placement = Some(Placement {
+                    component: ComponentKey { source: Source::Builtin, id: data.id.into() },
+                    preview: None,
+                    native: Some(NativePlacement {
+                        source: NativeSource::Definition { id: owner, starter: Some(data.id) },
+                        session, revision: base, mesh, offset: [0.; 3],
+                    }),
+                });
+            } else {
+                self.error = Some(self.t("Check the original component and its layer.",
+                    "请检查原组件和所在图层的可见及锁定状态。").into());
+            }
+            return;
+        }
+        let chinese = self.chinese;
+        let name = data.name[usize::from(chinese)].to_owned();
+        self.set_tool(Tool::Select);
+        let state = &mut self.components;
+        state.starter_request = state.starter_request.wrapping_add(1);
+        let request = state.starter_request;
+        let generation = state.generation;
+        let send = state.messages.0.clone();
+        let ctx = ctx.clone();
+        state.placement = Some(Placement {
+            component: ComponentKey { source: Source::Builtin, id: data.id.into() },
+            preview: None,
+            native: None,
+        });
+        std::thread::spawn(move || {
+            let result = host.starter_preview(&session, &base, data.id, bytes, name, chinese)
+                .map(|model| NativePlacement {
+                    source: NativeSource::Model { live: None, clip: model.clip, figures: vec![] },
+                    session, revision: base, mesh: model.mesh, offset: [0.;3],
+                });
+            let _ = send.send((generation, Response::Starter(request, result)));
+            ctx.request_repaint();
+        });
+    }
+
     fn start_component_placement(&mut self, ctx: &Context, component: ComponentKey) {
         let Some(url) = self.component_url("component-preview", &component) else {
             return;
@@ -1361,6 +1908,19 @@ impl Workbench {
         self.components.request(ctx, url, |response| {
             Response::Preview(component, response.and_then(super::delivery::decode))
         });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn starter_hint(&self) -> Option<&'static str> {
+        let placement = self.components.placement.as_ref()?;
+        if !self.is_native() || placement.component.source != Source::Builtin {
+            return None;
+        }
+        Some(if placement.native.is_some() {
+            self.t("Click to place the base center. Esc cancels.", "单击放置组件底面中心。按 Esc 取消。")
+        } else {
+            self.t("Preparing component preview… Esc cancels.", "正在准备组件预览… 按 Esc 取消。")
+        })
     }
 
     pub(super) fn component_placement_active(&self) -> bool {
@@ -1381,7 +1941,7 @@ impl Workbench {
         };
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() {
-            if response.clicked {
+            if response.clicked && placement.native.is_some() {
                 self.commit_library_instance(ctx, response);
             }
             return true;
@@ -1429,6 +1989,13 @@ impl Workbench {
             .and_then(|p| p.native.as_ref())
             && let Some(point) = insertion_point(response)
         {
+            if let NativeSource::Model { figures, .. } = &preview.source {
+                for (figure, texture) in figures {
+                    let base = glam::DVec3::from(figure.base) + glam::DVec3::from(point);
+                    self.viewport.draw_figure_frame(ui.painter(), base.as_vec3(), figure.size,
+                        figure.tile.foot_fraction(), Some(texture.id()));
+                }
+            }
             self.viewport.draw_placement(
                 ui.painter(),
                 preview.mesh.iter().copied(),
@@ -1450,7 +2017,7 @@ impl Workbench {
 
     pub(super) fn component_library(&mut self, ui: &mut Ui) {
         self.refresh_component_library(ui.ctx());
-        ui.add_space(10.0);
+        ui.spacing_mut().item_spacing = Vec2::splat(10.0);
         ui.horizontal(|ui| {
             let back = self.t("Back to Structure", "返回结构");
             if self.icon_button(ui, "chevron_left", back, true).clicked() {
@@ -1462,43 +2029,32 @@ impl Workbench {
             } else {
                 self.t("Components", "组件")
             };
-            ui.label(RichText::new(title).font(FontId::new(22.0, chrome::heading_family())));
+            ui.label(RichText::new(title).font(chrome::medium(19.0)));
         });
-        ui.add_space(7.0);
+        ui.add_space(6.0);
         let placeholder = self.t("Search components…", "搜索组件…");
-        egui::Frame::new()
-            .fill(SEARCH_BACKGROUND)
-            .stroke(Stroke::new(1.0_f32, LINE))
-            .corner_radius(4)
-            .inner_margin(egui::Margin::symmetric(8, 3))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(icon) = self.icons.image("search", 15.0) {
-                        ui.add(icon);
-                    }
-                    let _search = ui.add(
-                        egui::TextEdit::singleline(&mut self.components.search)
-                            .desired_width(ui.available_width())
-                            .hint_text(placeholder)
-                            .frame(false),
-                    );
-                    #[cfg(any(test, feature = "qa-benchmark"))]
-                    ui.ctx().data_mut(|d| {
-                        d.insert_temp(egui::Id::new("qa-library-search"), _search.rect.center())
-                    });
-                });
-            });
-        ui.add_space(12.0);
+        let _search = super::inspector::search_input(
+            ui,
+            egui::TextEdit::singleline(&mut self.components.search),
+            placeholder,
+            Vec2::new(ui.available_width(), 36.0),
+            self.icons.image("search", 15.0),
+        );
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new("qa-library-search"), _search.rect.center())
+        });
         let source_label = [
             self.t("In This File", "本文件"),
             if self.is_native() {
-                self.t("Built-in Preview", "内置预览")
+                self.t("Built-in", "内置组件")
             } else {
                 self.t("Built-in", "内置")
             },
         ];
         let mut between = self.components.source;
         if self.components.replacement.is_none() {
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let width = ui.available_width() / 2.0;
@@ -1506,7 +2062,8 @@ impl Workbench {
                     .into_iter()
                     .zip(source_label)
                 {
-                    let tab = component_tab(ui, label, between == choice, width);
+                    let tab =
+                        chrome::text_tab(ui, label, between == choice, Vec2::new(width, 36.0));
                     #[cfg(any(test, feature = "qa-benchmark"))]
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(
@@ -1542,19 +2099,18 @@ impl Workbench {
             })
             .collect();
         if !categories.is_empty() {
-            ui.add_space(16.0);
+            ui.add_space(6.0);
             let all = self.t("All", "全部");
             let category = self.t("Category", "类别");
             ui.horizontal(|ui| {
-                ui.label(RichText::new(category).strong());
-                ui.add_space(14.0);
+                ui.label(RichText::new(category).color(chrome::colors(ui).muted));
+                let current = categories
+                    .get(&self.components.category)
+                    .map_or(all, String::as_str);
                 chrome::combo_box("component-category")
-                    .selected_text(
-                        categories
-                            .get(&self.components.category)
-                            .map_or(all, String::as_str),
-                    )
-                    .width(116.0)
+                    .selected_text(current)
+                    .width(ui.available_width())
+                    .truncate()
                     .show_ui(ui, |ui| {
                         chrome::combo_option(ui, &mut self.components.category, String::new(), all);
                         for (key, label) in &categories {
@@ -1565,12 +2121,12 @@ impl Workbench {
                                 label,
                             );
                         }
-                    });
+                    })
+                    .response
+                    .on_hover_text(current);
             });
-            ui.add_space(5.0);
         }
-        ui.separator();
-        ui.add_space(7.0);
+        ui.add_space(8.0);
         let query = self.components.search.trim().to_lowercase();
         let filtered = entries
             .iter()
@@ -1578,7 +2134,11 @@ impl Workbench {
                 (self.components.category.is_empty() || entry.category == self.components.category)
                     && entry.matches(&query)
                     && self.components.replacement.as_ref().is_none_or(|draft| {
-                        draft.ids.iter().any(|id| !entry.instances.contains(id))
+                        if self.is_native() {
+                            draft.offers(entry)
+                        } else {
+                            draft.ids.iter().any(|id| !entry.instances.contains(id))
+                        }
                     })
             })
             .collect::<Vec<_>>();
@@ -1586,12 +2146,34 @@ impl Workbench {
             .iter()
             .any(|entry| self.components.selected.as_ref() == Some(&entry.id))
         {
-            self.cancel_component_placement();
+            // An empty catalog is redrawn every frame. It does not own a
+            // model being placed from another project or an imported file.
+            if self.components.placement.as_ref().is_some_and(|p| {
+                p.component.source == between
+                    && self.components.selected.as_ref() == Some(&p.component.id)
+            }) {
+                self.cancel_component_placement();
+            }
             self.components.selected = filtered.first().map(|entry| entry.id.clone());
         }
 
-        let footer = if self.is_native() { 138.0 } else { 119.0 };
-        let body_height = (ui.available_height() - footer).max(75.0);
+        // Keep the actions in the same scroll area on short panels, including
+        // when an empty replacement list still needs a reachable Cancel button.
+        let footer = if filtered.is_empty() && self.components.replacement.is_none() {
+            0.0
+        } else if self.is_native() && between == Source::Builtin {
+            184.0
+        } else if ui.available_width() < 300.0 || self.components.replacement.is_some() {
+            162.0
+        } else {
+            116.0
+        };
+        let scroll_actions = ui.available_height() < footer + 112.0;
+        let body_height = if scroll_actions {
+            ui.available_height().max(0.0)
+        } else {
+            ui.available_height() - footer
+        };
         egui::ScrollArea::vertical()
             .id_salt((
                 "component-cards",
@@ -1607,7 +2189,7 @@ impl Workbench {
                     if self.components.loading {
                         ui.spinner();
                     } else if let Some(error) = &self.components.error {
-                        ui.colored_label(Color32::DARK_RED, error);
+                        ui.colored_label(ui.visuals().error_fg_color, error);
                         if ui.button(self.t("Retry", "重试")).clicked() {
                             self.components.needs_refresh = true;
                             ui.ctx().request_repaint();
@@ -1617,15 +2199,18 @@ impl Workbench {
                             && query.is_empty()
                             && categories.is_empty()
                         {
-                            self.t("No components in this file.", "此文件还没有组件。")
+                            if self.is_native() && self.components.replacement.is_some() {
+                                self.t("No other component to replace with.", "本文件中没有其他可供替换的组件。")
+                            } else {
+                                self.t("No components in this file.", "此文件还没有组件。")
+                            }
                         } else {
                             self.t("No components match.", "没有匹配的组件。")
                         };
-                        ui.label(RichText::new(message).color(MUTED));
+                        ui.label(RichText::new(message).color(chrome::colors(ui).muted));
                     }
-                    return;
                 }
-                let gap = 11.0;
+                let gap = 14.0;
                 let width = (ui.available_width() - gap) / 2.0;
                 for row in filtered.chunks(2) {
                     ui.horizontal(|ui| {
@@ -1634,15 +2219,14 @@ impl Workbench {
                             self.component_card(ui, between, entry, width);
                         }
                     });
-                    ui.add_space(8.0);
+                }
+                if scroll_actions {
+                    self.component_footer(ui, between, &filtered);
                 }
             });
-        ui.separator();
-        let selected = filtered
-            .iter()
-            .copied()
-            .find(|entry| Some(&entry.id) == self.components.selected.as_ref());
-        self.component_footer(ui, between, selected);
+        if !scroll_actions {
+            self.component_footer(ui, between, &filtered);
+        }
     }
 
     fn component_card(&mut self, ui: &mut Ui, source: Source, entry: &Component, width: f32) {
@@ -1681,13 +2265,7 @@ impl Workbench {
         if ui.is_rect_visible(response.rect) {
             let image = response.rect.with_max_y(response.rect.top() + height);
             let caption = response.rect.with_min_y(image.bottom());
-            ui.painter().rect(
-                image,
-                4,
-                SEARCH_BACKGROUND,
-                Stroke::new(1.0_f32, LINE),
-                egui::StrokeKind::Inside,
-            );
+            ui.painter().rect_filled(image, 0, chrome::colors(ui).paper);
             if let Some(Thumbnail::Image(texture)) = self.components.thumbnails.get(&key) {
                 let area = image.shrink(5.0);
                 let picture = texture.size_vec2();
@@ -1704,42 +2282,59 @@ impl Workbench {
                     self.native_thumbnail(ui.ctx(), key.clone(), id);
                 }
                 if entry.thumbnail {
-                    self.component_thumbnail(ui.ctx(), key);
+                    self.component_thumbnail(ui.ctx(), key.clone());
                 }
                 if let Some(icon) = self.icons.image("tree_cube", 32.0) {
-                    icon.tint(MUTED).paint_at(
+                    icon.tint(chrome::colors(ui).muted).paint_at(
                         ui,
                         Rect::from_center_size(image.center(), Vec2::splat(32.0)),
                     );
                 }
             }
+            chrome::paint_control(ui, &response, caption, active);
+            let mut label = caption.shrink2(Vec2::new(8.0, 0.0));
             if self.is_native() && source == Source::Document {
-                ui.painter().text(
-                    image.right_top() + egui::vec2(-6., 5.),
-                    Align2::RIGHT_TOP,
+                let count = ui.painter().text(
+                    label.right_center(),
+                    Align2::RIGHT_CENTER,
                     format!("× {}", entry.instances.len()),
                     FontId::proportional(13.0),
-                    MUTED,
+                    chrome::colors(ui).muted,
                 );
+                label.set_right((count.left() - 4.0).max(label.left()));
             }
-            if active {
-                chrome::accent(ui.painter(), caption);
-            } else if response.hovered() || response.has_focus() {
-                ui.painter().rect_filled(caption, 0, LINE);
-            }
-            ui.painter()
-                .with_clip_rect(caption.shrink2(Vec2::new(6.0, 0.0)))
-                .text(
-                    caption.center(),
-                    Align2::CENTER_CENTER,
-                    name,
-                    FontId::proportional(15.0),
-                    INK,
-                );
+            let ink = chrome::colors(ui).ink;
+            let mut job = egui::text::LayoutJob::simple(
+                name.to_owned(),
+                FontId::proportional(15.0),
+                ink,
+                label.width(),
+            );
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let text = ui.painter().layout_job(job);
+            let start = label.center() - text.size() * 0.5;
+            ui.painter().with_clip_rect(label).galley(start, text, ink);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && source == Source::Document {
             self.library_card_actions(&response, entry);
+            response.on_hover_text(name);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && source == Source::Builtin {
+            let already_placing = self.components.placement.as_ref()
+                .is_some_and(|p| p.component == key);
+            if !self.busy && (response.secondary_clicked() || (response.clicked() && !already_placing)) {
+                self.cancel_component_placement();
+                self.components.selected = Some(entry.id.clone());
+                if response.clicked()
+                    && let Some(data) = bundled::ENTRIES.iter().find(|e| e.id == entry.id)
+                {
+                    self.start_starter(ui.ctx(), data);
+                }
+            }
             response.on_hover_text(name);
             return;
         }
@@ -1750,8 +2345,15 @@ impl Workbench {
         response.on_hover_text(name);
     }
 
-    fn component_footer(&mut self, ui: &mut Ui, source: Source, selected: Option<&Component>) {
-        ui.add_space(12.0);
+    fn component_footer(&mut self, ui: &mut Ui, source: Source, entries: &[&Component]) {
+        let selected = entries
+            .iter()
+            .copied()
+            .find(|entry| Some(&entry.id) == self.components.selected.as_ref());
+        if selected.is_none() && self.components.replacement.is_none() {
+            return;
+        }
+        ui.add_space(8.0);
         if self.components.replacement.is_some() {
             let keep_label = self.t(
                 "Keep previous definitions in file",
@@ -1760,17 +2362,27 @@ impl Workbench {
             let apply_label = self.t("Replace Selected", "替换所选组件");
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() {
-                ui.label(self.t(
-                    "Keep previous definitions in this file.",
-                    "原组件定义会保留在本文件中。",
-                ));
-                ui.horizontal(|ui| {
+                let stale = !self.busy && (!self.can_replace_components()
+                    || self.components.replacement.as_ref().is_some_and(|draft| {
+                        !draft.pick.same_members(self)
+                    }));
+                let message = if stale {
+                    self.t(
+                        "Selection changed. Restore the original selection or cancel.",
+                        "选区已改变。请恢复原选区，或取消替换。",
+                    )
+                } else {
+                    self.t("Keep previous definitions in this file.", "原组件定义会保留在本文件中。")
+                };
+                ui.label(message);
+                ui.horizontal_wrapped(|ui| {
                     let apply = ui.add_enabled(
                         selected.is_some_and(|e| self.can_replace_with(e)),
                         chrome::dialog_primary(apply_label),
                     );
                     #[cfg(any(test, feature = "qa-benchmark"))]
                     ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::new("qa-library-stale"), stale);
                         d.insert_temp(egui::Id::new("qa-library-apply"), apply.rect.center())
                     });
                     if apply.clicked()
@@ -1807,14 +2419,32 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() && source == Source::Builtin {
                 if let Some(data) = bundled::ENTRIES.iter().find(|e| e.id == entry.id) {
-                    ui.label(RichText::new(entry.name(self.chinese)).strong().size(16.0));
+                    ui.label(RichText::new(entry.name(self.chinese)).font(chrome::medium(16.0)));
                     #[cfg(any(test, feature = "qa-benchmark"))]
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(egui::Id::new("qa-library-detail"), entry.id.clone())
                     });
-                    ui.label(RichText::new(data.credit).color(MUTED).size(12.0));
-                    ui.add_space(6.);
-                    ui.label(data.limit.message(self.chinese));
+                    ui.label(RichText::new(data.credit).color(chrome::colors(ui).muted).size(12.0));
+                    if data.archive().is_some() {
+                        let placing = self.component_placement_active();
+                        let label = if placing {
+                            self.t("Cancel Placement", "取消放置")
+                        } else {
+                            self.t("Insert into Model", "插入到模型")
+                        };
+                        let insert = ui.add_enabled(!self.busy && self.edit_path.is_empty()
+                            && self.edit_instances.is_none(), chrome::dialog_primary(label));
+                        #[cfg(any(test, feature = "qa-benchmark"))]
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-starter-insert"), insert.rect.center()));
+                        if insert.clicked() && !self.cancel_component_placement() {
+                            self.start_starter(ui.ctx(), data);
+                        }
+                    }
+                    ui.label(
+                        RichText::new(data.limit.message(self.chinese))
+                            .size(14.0)
+                            .color(chrome::colors(ui).muted),
+                    );
                 }
                 return;
             }
@@ -1828,42 +2458,46 @@ impl Workbench {
             };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                ui.label(RichText::new(kind).color(MUTED));
-                let name = RichText::new(entry.name(self.chinese)).strong().size(16.0);
-                ui.add(egui::Label::new(name).truncate());
+                ui.label(
+                    RichText::new(kind)
+                        .size(14.0)
+                        .color(chrome::colors(ui).muted),
+                );
+                let name = entry.name(self.chinese);
+                ui.add(egui::Label::new(RichText::new(name).font(chrome::medium(16.0))).truncate())
+                    .on_hover_text(name);
             });
-            ui.add_space(14.0);
-            ui.separator();
-            ui.add_space(8.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                #[cfg(not(target_arch = "wasm32"))]
-                if self.is_native() {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    self.library_buttons(ui, entry);
-                    return;
-                }
-                let label = if placing {
-                    self.t("Cancel Placement", "取消放置")
-                } else {
-                    self.t("Insert into Model", "插入到模型")
-                };
-                let button = egui::Button::new(RichText::new(label).color(Color32::WHITE))
-                    .fill(INK)
-                    .min_size(Vec2::new(140.0, 40.0));
-                if ui.add_enabled(!self.busy, button).clicked() {
-                    if placing {
-                        self.cancel_component_placement();
-                    } else {
-                        self.start_component_placement(
-                            ui.ctx(),
-                            ComponentKey {
-                                source,
-                                id: entry.id.clone(),
-                            },
-                        );
+            ui.allocate_ui_with_layout(
+                Vec2::new(ui.available_width(), 40.0),
+                Layout::right_to_left(Align::Center).with_main_wrap(true),
+                |ui| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.is_native() {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        self.library_buttons(ui, entry);
+                        return;
                     }
-                }
-            });
+                    let label = if placing {
+                        self.t("Cancel Placement", "取消放置")
+                    } else {
+                        self.t("Insert into Model", "插入到模型")
+                    };
+                    let button = chrome::dialog_primary(label).min_size(Vec2::new(140.0, 40.0));
+                    if ui.add_enabled(!self.busy, button).clicked() {
+                        if placing {
+                            self.cancel_component_placement();
+                        } else {
+                            self.start_component_placement(
+                                ui.ctx(),
+                                ComponentKey {
+                                    source,
+                                    id: entry.id.clone(),
+                                },
+                            );
+                        }
+                    }
+                },
+            );
         }
     }
 }
@@ -1878,35 +2512,6 @@ fn part_size(size: [f64; 3], chinese: bool) -> String {
         fields[2] = if chinese { "表面" } else { "surface" }.into();
     }
     fields.join(" × ")
-}
-
-const SEARCH_BACKGROUND: Color32 = Color32::from_rgb(250, 249, 247);
-
-fn component_tab(ui: &mut Ui, label: &str, selected: bool, width: f32) -> egui::Response {
-    let tab = ui.add(
-        egui::Button::new("")
-            .frame(false)
-            .min_size(Vec2::new(width, 34.0)),
-    );
-    tab.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
-    });
-    ui.painter().rect(
-        tab.rect,
-        3,
-        PAPER,
-        Stroke::new(1.0_f32, LINE),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().add(chrome::horizontal_control_background(&tab, tab.rect, selected));
-    ui.painter().text(
-        tab.rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        FontId::proportional(15.0),
-        INK,
-    );
-    tab
 }
 
 pub(super) fn png_thumbnail(bytes: Vec<u8>) -> Result<egui::ColorImage, String> {

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     api::{self, Event, Layer, Material, Object, SavedView, Snapshot, Update},
-    chrome::{self, CANVAS, INK, Icons, LINE, MARKER, MUTED, PANEL, PAPER},
+    chrome::{self, Icons},
     viewport::{View, Viewport},
 };
 
@@ -36,6 +36,9 @@ pub(crate) mod annotations;
 mod north;
 #[path = "reference_image.rs"]
 mod reference_image;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "scale_figure.rs"]
+pub(crate) mod scale_figure;
 #[path = "appearance.rs"]
 pub(crate) mod appearance;
 #[path = "bevel.rs"]
@@ -76,6 +79,8 @@ mod extensions;
 mod imports;
 #[path = "inspector.rs"]
 mod inspector;
+#[path = "layer_filter.rs"]
+mod layer_filter;
 #[path = "outliner_filter.rs"]
 mod outliner_filter;
 #[cfg(not(target_arch = "wasm32"))]
@@ -87,6 +92,9 @@ mod outliner_order;
 mod object_isolation;
 #[path = "layer_order.rs"]
 mod layer_order;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "layer_template.rs"]
+mod layer_template;
 #[path = "join_segments.rs"]
 pub(crate) mod join_segments;
 #[path = "materials.rs"]
@@ -283,6 +291,10 @@ pub struct Workbench {
     #[cfg(not(target_arch = "wasm32"))]
     workspaces: workspaces::Workspaces,
     objects: Vec<Object>,
+    // Built only when an owner is selected. Placement patches update rows
+    // in place, while a new object table may change every row index.
+    #[cfg(not(target_arch = "wasm32"))]
+    layer_owner_rows: std::sync::OnceLock<std::collections::HashMap<String, usize>>,
     outliner_groups: Vec<api::OutlinerGroup>,
     materials: Vec<Material>,
     material_library: materials::Materials,
@@ -307,6 +319,8 @@ pub struct Workbench {
     can_unhide_last: bool,
     can_unhide_all: bool,
     can_redo: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pending_layer_removal: Option<(String, String)>,
     can_group: bool,
     can_paste: bool,
     last_repeatable: Option<Action>,
@@ -371,10 +385,16 @@ pub struct Workbench {
     tree_order: outliner_order::TreeOrder,
     object_isolation: object_isolation::Isolation,
     layer_search: String,
+    layer_filter: layer_filter::LayerFilter,
+    #[cfg(not(target_arch = "wasm32"))]
+    layer_usage: formo_core::model::LayerUsage,
     layer_rows: inspector::LayerRows,
     layer_order: layer_order::LayerOrder,
+    #[cfg(not(target_arch = "wasm32"))]
+    layer_template: Option<layer_template::Pending>,
     layer_isolation: inspector::LayerIsolation,
     layers: Vec<Layer>,
+    layer_folders: Vec<formo_api::LayerFolder>,
     active_layer: String,
     views: Vec<SavedView>,
     scene_browser: scene_browser::SceneBrowser,
@@ -405,6 +425,8 @@ pub struct Workbench {
     paint_sample: Option<(String, formo_core::model::textures::Sample)>,
     paint_default: bool,
     paint_edges: bool,
+    paint_sample_armed: bool,
+    paint_sample_press: bool,
     tape_mode: TapeMode,
     tape_hover_requested: bool,
     control_tap: tool_cursor::ModifierTap,
@@ -414,6 +436,8 @@ pub struct Workbench {
     #[cfg(not(target_arch = "wasm32"))]
     rotating_from_move: bool,
     alternate_mode: bool,
+    // Keep an unavailable copy armed until Ctrl or Esc, never fall back to moving originals.
+    part_copy_blocked: bool,
     plane: modeling_tools::DrawingPlane,
     scale_uniform: bool,
     shift_down: bool,
@@ -431,6 +455,7 @@ pub struct Workbench {
     value_offset: f32,
     value_extrusion: f64,
     last_pull: Option<f64>,
+    last_offset: Option<f64>,
     current_view: Option<String>,
     confirm: Option<DocumentAction>,
 }
@@ -579,6 +604,8 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             workspaces: workspaces::Workspaces::default(),
             objects: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            layer_owner_rows: Default::default(),
             outliner_groups: Vec::new(),
             materials: Vec::new(),
             material_library: materials::Materials::default(),
@@ -601,6 +628,8 @@ impl Workbench {
             can_unhide_last: false,
             can_unhide_all: false,
             can_redo: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_layer_removal: None,
             can_group: true,
             can_paste: false,
             last_repeatable: None,
@@ -665,10 +694,16 @@ impl Workbench {
             tree_order: Default::default(),
             object_isolation: Default::default(),
             layer_search: String::new(),
+            layer_filter: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            layer_usage: Default::default(),
             layer_rows: Default::default(),
             layer_order: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            layer_template: None,
             layer_isolation: Default::default(),
             layers: Vec::new(),
+            layer_folders: Vec::new(),
             active_layer: String::new(),
             views: Vec::new(),
             scene_browser: scene_browser::SceneBrowser::default(),
@@ -699,6 +734,8 @@ impl Workbench {
             paint_sample: None,
             paint_default: false,
             paint_edges: false,
+            paint_sample_armed: false,
+            paint_sample_press: false,
             tape_mode: TapeMode::default(),
             tape_hover_requested: false,
             control_tap: Default::default(),
@@ -708,6 +745,7 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             rotating_from_move: false,
             alternate_mode: false,
+            part_copy_blocked: false,
             plane: Default::default(),
             scale_uniform: false,
             shift_down: false,
@@ -725,6 +763,7 @@ impl Workbench {
             value_offset: 0.0,
             value_extrusion: 0.0,
             last_pull: None,
+            last_offset: None,
             current_view: None,
             confirm: None,
         })
@@ -734,9 +773,25 @@ impl Workbench {
         if self.chinese { chinese } else { english }
     }
 
+    // Translate only a new project's placeholder. A file on disk can have
+    // exactly the same name and must keep it across language changes.
+    fn untitled_label(&self, name: &str, path: Option<&std::path::Path>) -> Option<&'static str> {
+        (path.is_none() && matches!(name, "未命名.fm" | "Untitled.fm"))
+            .then(|| self.t("Untitled.fm", "未命名.fm"))
+    }
+
+    fn document_label(&self) -> &str {
+        self.untitled_label(&self.document_name, self.document_path.as_deref())
+            .unwrap_or(&self.document_name)
+    }
+
     fn begin(&mut self) {
         self.command_notice = None;
         // A newer operation owns the busy state and any follow-up action.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.layer_template = None;
+        }
         self.interrupt_save();
         self.selected_while_busy = false;
         self.busy = true;
@@ -861,10 +916,154 @@ impl Workbench {
                 }
                 match crate::native::command(&command, &self.objects) {
                     Ok(mut request) => {
+                        use crate::native::RetainedRows;
+                        let retained = match command["op"].as_str() {
+                            Some("component_unique") if !self.edit_path.is_empty() => {
+                                use formo_api::{Step, Target};
+                                let Some(targets) = self.member_unique_targets() else { return };
+                                if request.steps.len() != targets.len()
+                                    || !request.steps.iter().zip(targets).all(|(step, expected)| {
+                                        matches!(step, Step::MakeUnique { target: Target::Id { id } }
+                                            if id.as_str() == expected)
+                                    })
+                                {
+                                    return;
+                                }
+                                // The commands follow model order. Keep the full selection
+                                // separately in pick order, including unchanged companions.
+                                (self.selected.len() > 1).then(|| {
+                                    let (whole, parts) = self.part_selection.as_ref().map_or_else(
+                                        || (self.selected.clone(), Default::default()),
+                                        |p| p.split_owners(),
+                                    );
+                                    RetainedRows::UniqueMember {
+                                        path: self.python_console.edit_ids.clone(),
+                                        geometry: formo_core::model::CopiedSelection { whole, parts },
+                                    }
+                                })
+                            }
+                            Some("component_unique") if self.geometry_with_project_rows() => {
+                                if !self.can_retain_project_rows() || !self.hidden_selection.is_empty() {
+                                    return;
+                                }
+                                let (whole, parts) = match &self.part_selection {
+                                    Some(p) if p.matches(&self.selected) => p.split_owners(),
+                                    Some(_) => return,
+                                    None => (self.selected.clone(), Default::default()),
+                                };
+                                Some(RetainedRows::Unique {
+                                    geometry: formo_core::model::CopiedSelection { whole, parts },
+                                    rows: self.selected_project_rows(),
+                                })
+                            }
+                            Some("object_lock") if command.get("ids").is_some() && self.needs_lock_rows() => {
+                                use formo_api::{EditTargets, ObjectEdit, Step, Target};
+                                let Some(ids) = self.mixed_lock_targets() else { return };
+                                let [Step::EditObjects {
+                                    targets: EditTargets::Items(targets),
+                                    edit: ObjectEdit::SetLocked { locked: true },
+                                }] = request.steps.as_slice() else { return };
+                                let Some(pick) = &self.part_selection else { return };
+                                let (whole, parts) = pick.split_owners();
+                                if parts.is_empty() || parts.len() + whole.len() != self.selected.len()
+                                    || !whole.iter().map(String::as_str).eq(ids)
+                                    || targets.len() != whole.len()
+                                    || !targets.iter().zip(&whole).all(|(t, expected)| {
+                                        matches!(t, Target::Id { id } if id == expected)
+                                    })
+                                {
+                                    return;
+                                }
+                                Some(RetainedRows::Lock {
+                                    path: self.python_console.edit_ids.clone(),
+                                    geometry: formo_core::model::CopiedSelection { whole, parts },
+                                    hits: pick.parts().map(|p| {
+                                        (p.id.clone(), (!p.closed()).then_some(p.grip.anchor))
+                                    }).collect(),
+                                })
+                            }
+                            Some("explode") if request.steps.len() > 1 || self.needs_ungroup_rows() => {
+                                // Only the wrappers become steps, in pick order. Never
+                                // accept a shorter request or drop a companion on failure.
+                                let Some(ids) = self.ungroup_targets() else { return };
+                                if request.steps.len() != ids.len()
+                                    || !request.steps.iter().zip(&ids).all(|(step, &target)| {
+                                        matches!(step, formo_api::Step::Ungroup { id } if id.as_str() == target)
+                                    })
+                                {
+                                    return;
+                                }
+                                if ids.len() == self.selected.len() {
+                                    None
+                                } else {
+                                    let Some(rows) = self.mixed_ungroup_rows(&ids) else {
+                                        self.command_notice = Some((ctx.input(|i| i.time) + 3.0, self.t(
+                                            "Could not verify all selected edges and faces. Check visibility and protection, then reselect.",
+                                            "无法核实全部伴选边面。请检查显隐和保护状态后重新选择。",
+                                        ).into()));
+                                        return;
+                                    };
+                                    Some(rows)
+                                }
+                            }
+                            Some("make_group") if command.get("parts").is_some() => {
+                                let Some(pick) = self.part_selection.as_deref() else { return };
+                                if !pick.partial() || !pick.matches(&self.selected)
+                                    || self.edit_path.len() != self.python_console.edit_ids.len()
+                                {
+                                    return;
+                                }
+                                let rows = if self.geometry_with_project_rows() {
+                                    if !self.can_retain_project_rows() {
+                                        return;
+                                    }
+                                    Some(self.selected_project_rows())
+                                } else {
+                                    None
+                                };
+                                // The command groups whole owners separately and sorts
+                                // partial rows by UID. Preserve the original pick for M.
+                                Some(RetainedRows::GroupParts {
+                                    path: self.python_console.edit_ids.clone(),
+                                    rows,
+                                    hits: pick.parts().map(|p| {
+                                        (p.id.clone(), (!p.closed()).then_some(p.grip.anchor))
+                                    }).collect(),
+                                })
+                            }
+                            Some("make_group" | "component_make" | "explode") if self.geometry_with_project_rows() => {
+                                if !self.can_retain_project_rows() {
+                                    return;
+                                }
+                                Some(RetainedRows::Regroup(self.selected_project_rows()))
+                            }
+                            Some("rotate" | "rotate_guide") if self.has_selected_annotations()
+                                && command["copy"] == false =>
+                            {
+                                Some(RetainedRows::Rotation {
+                                    dimensions: self.annotations.selected_dimensions.clone(),
+                                    labels: self.annotations.selected_labels.clone(),
+                                })
+                            }
+                            // Paste and array revisions have their own frozen sources.
+                            // Only the first placement can restore the original annotation picks.
+                            Some("move" | "move_guide" | "rotate" | "rotate_guide") if self.has_selected_annotations()
+                                && command["copy"] == true
+                                && command.get("first_copy_revision").is_none()
+                                && matches!(&self.pending_gesture,
+                                    Some(Gesture::CopyCommitted(seed)) if !seed.pasted && seed.frozen.is_none()) =>
+                            {
+                                Some(RetainedRows::Copy {
+                                    dimensions: self.annotations.selected_dimensions.clone(),
+                                    labels: self.annotations.selected_labels.clone(),
+                                })
+                            }
+                            _ => None,
+                        };
                         if command["op"] == "component_unique" {
                             self.name_unique_components(&mut request);
                         }
-                        self.submit_native(ctx, request, update);
+                        self.submit_native_edit(ctx, request, update, retained);
                     }
                     Err(error) => {
                         self.error = Some(error);
@@ -886,7 +1085,18 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn submit_native(&mut self, ctx: &Context, mut request: formo_api::Request, update: Update) {
+    fn submit_native(&mut self, ctx: &Context, request: formo_api::Request, update: Update) {
+        self.submit_native_edit(ctx, request, update, None);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn submit_native_edit(
+        &mut self,
+        ctx: &Context,
+        mut request: formo_api::Request,
+        update: Update,
+        retained: Option<crate::native::RetainedRows>,
+    ) {
         if self.busy || !self.is_native() {
             return;
         }
@@ -894,7 +1104,9 @@ impl Workbench {
             if request.base.is_none() {
                 request.base = Some(revision.to_owned());
             }
-            let job = if self.edit_path.is_empty() {
+            let job = if let Some(rows) = retained {
+                crate::native::Job::EditWithRetainedRows { session, request, rows }
+            } else if self.edit_path.is_empty() {
                 crate::native::Job::Command { session, request }
             } else {
                 crate::native::Job::ScopedCommand {
@@ -964,6 +1176,55 @@ impl Workbench {
 
     fn edit(&mut self, ctx: &Context, command: Value) {
         let op = command["op"].as_str();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && op == Some("object_layer")
+            && (self.local_layer_selection() || !self.reference_image.selected.is_empty()
+                || self.annotations.selected_plane.is_some())
+        {
+            // All layer controls share this route. A loose edge or face must
+            // never reach the whole-object command, even if its pick expired.
+            let (Some(layer), Some(session), Some(base)) = (
+                command["layer"].as_str(), &self.session, self.modeling.revision(),
+            ) else {
+                return;
+            };
+            if !self.enabled(Action::AssignLayer, ctx)
+                || command["ids"] != json!(self.selected)
+            {
+                return;
+            }
+            use crate::native::LayerSelection;
+            let selection = if let Some(id) = self.annotations.selected_plane {
+                LayerSelection::Plane(id)
+            } else if self.reference_image.selected.is_empty() {
+                let (whole, parts) = self.part_selection.as_deref().map_or_else(
+                    || (self.selected.clone(), Default::default()),
+                    |pick| pick.split_owners(),
+                );
+                LayerSelection::Entities {
+                    geometry: formo_core::model::CopiedSelection { whole, parts },
+                    rows: self.selected_project_rows(),
+                }
+            } else {
+                LayerSelection::Pictures(
+                    self.reference_selection().iter().map(|p| p.material.clone()).collect(),
+                )
+            };
+            self.native_snapshot(
+                ctx,
+                crate::native::Job::AssignSelectionLayer {
+                    session: session.clone(),
+                    base: base.to_owned(),
+                    path: self.python_console.edit_ids.clone(),
+                    selection,
+                    layer: layer.to_owned(),
+                    create: command["create"] == true,
+                    chinese: self.chinese,
+                },
+                Update::Edited { select_result: false, line: false },
+            );
+            return;
+        }
         if matches!(op, Some("group_reparent" | "undo" | "redo")) {
             self.command(ctx, command, Update::OutlinerHistory);
             return;
@@ -975,6 +1236,7 @@ impl Workbench {
                     | "rectangle"
                     | "rotated_rectangle"
                     | "inset_rectangle"
+                    | "inset_circle"
                     | "inset_loop"
                     | "move_opening_edge"
                     | "move_partition_edge"
@@ -1100,7 +1362,7 @@ impl Workbench {
             self.command(
                 ctx,
                 json!({"op":"leave_all_groups"}),
-                Update::Context { save: Some(mode) },
+                Update::Context(api::AfterScope::Save(mode)),
             );
             return;
         }
@@ -1217,6 +1479,10 @@ impl Workbench {
             .applied(Some(ack.revision), Some(ack.document_id));
         self.can_undo = ack.can_undo;
         self.can_redo = ack.can_redo;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.pending_layer_removal = None;
+        }
         self.transform_preview = None;
         self.invalidate_components(false);
         self.sheets.invalidate_preview();
@@ -1275,22 +1541,82 @@ impl Workbench {
                                 && self.modeling.revision()!=snapshot.revision.as_deref()
                                 && self.session.as_ref()==Some(&snapshot.session);
                             let input_tool=self.tool;
-                            if changed && repeat == Some(Action::MakeGroup) && self.geometry_and_guides() {
-                                self.command_notice = Some((
-                                    ctx.input(|i| i.time) + 3.0,
-                                    self.t("Geometry grouped. Guides stayed in place.", "几何体已建组，辅助对象留在原位。").into(),
-                                ));
+                            if changed && repeat == Some(Action::MakeGroup) && self.geometry_with_project_rows() {
+                                let notice = if self.has_selected_annotations() {
+                                    self.t(
+                                        "Geometry grouped. Annotations and guides stayed in place.",
+                                        "几何体已建组，标注和辅助对象留在原位。",
+                                    )
+                                } else {
+                                    self.t("Geometry grouped. Guides stayed in place.", "几何体已建组，辅助对象留在原位。")
+                                };
+                                self.command_notice = Some((ctx.input(|i| i.time) + 3.0, notice.into()));
                                 ctx.request_repaint_after(std::time::Duration::from_secs(3));
                             }
                             #[cfg(not(target_arch = "wasm32"))]
                             let counts = snapshot.instance_counts.filter(|_| !self.selected_while_busy);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let sign = if matches!(update, Update::Context(api::AfterScope::EditSign))
+                                && !self.selected_while_busy
+                                && self.session.as_ref() == Some(&snapshot.session)
+                                && self.modeling.revision() == snapshot.revision.as_deref()
+                            {
+                                self.solid_text_target()
+                            } else {
+                                None
+                            };
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let template = snapshot.layer_template_import.filter(|_| {
+                                self.session.as_ref() == Some(&snapshot.session)
+                                    && self.modeling.same_document(&snapshot.document_id)
+                            }).map(|counts| {
+                                (counts, self.drafting.brick_library_changed(&snapshot.drafting))
+                            });
+                            // A successful replacement clears both searches. Release
+                            // only those fields before handling the next viewport key.
+                            if matches!(update, Update::Demo | Update::Replaced | Update::Opened)
+                                || matches!(update, Update::Resynced)
+                                    && self.modeling.document_id() != snapshot.document_id.as_deref()
+                            {
+                                self.release_search_focus(ctx);
+                            }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let scale_figure_fallback = snapshot.scale_figure_fallback;
                             self.apply_snapshot(snapshot, update, render);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if scale_figure_fallback {
+                                let notice = self.t(
+                                    "Custom figure unavailable. Using Engineer for this document. Check the image and height in Preferences.",
+                                    "自定义人物不可用，本次新建改用工程师。请在偏好设置中检查图片和高度。",
+                                );
+                                self.command_notice = Some((ctx.input(|i| i.time) + 8., notice.into()));
+                                ctx.request_repaint_after(std::time::Duration::from_secs(8));
+                            }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some(((added, updated), bricks_changed)) = template {
+                                self.layer_template_imported(ctx, added, updated, bricks_changed);
+                            }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some(id) = sign
+                                && self.edit_path.is_empty()
+                                && self.outliner_groups.iter().any(|g| g.id == id && g.solid_text)
+                            {
+                                self.select([id.clone()], egui::Modifiers::NONE);
+                                self.open_solid_text(ctx, Some(id));
+                            }
                             #[cfg(not(target_arch = "wasm32"))]
                             if let Some((elsewhere, skipped)) = counts {
                                 self.show_instance_counts(ctx, elsewhere, skipped);
                             }
                             if changed && self.tool==input_tool && let Some((_,label,text))=submitted {
-                                self.confirmed_value=Some((label,text));
+                                // Zero means automatic grid spacing or an unrestricted rim.
+                                #[cfg(not(target_arch = "wasm32"))]
+                                let (label, text) = if matches!(self.recent_terrain_build(), Some((_, _, 0.))) {
+                                    self.sculpt_value().unwrap_or((label, text))
+                                } else {
+                                    (label, text)
+                                };
+                                self.confirmed_value = Some((label, text));
                             }
                             #[cfg(not(target_arch = "wasm32"))]
                             if let Some((_, clip)) = cut
@@ -1312,7 +1638,7 @@ impl Workbench {
                             if !self.is_native() && matches!(update, Update::Demo | Update::Replaced | Update::Opened) {
                                 self.check_video(ctx);
                             }
-                            if let Update::Context { save: Some(mode) } = update {
+                            if let Update::Context(api::AfterScope::Save(mode)) = update {
                                 self.save(ctx, mode);
                             }
                         }
@@ -1468,6 +1794,22 @@ impl Workbench {
         self.transform_preview = None;
         let native_edit = self.is_native() && self.modeling.revision() != snapshot.revision.as_deref();
         if native_edit {self.solid_text.close();}
+        #[cfg(not(target_arch = "wasm32"))]
+        if native_edit || self.session.as_ref() != Some(&snapshot.session) {
+            self.layer_usage = Default::default();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let same_selection = accept_selection && self.session.as_ref() == Some(&snapshot.session);
+        #[cfg(not(target_arch = "wasm32"))]
+        let prior_hits = if same_selection && snapshot.unique_selection {
+            self.part_selection.as_ref().filter(|p| p.partial() && p.matches(&self.selected)).cloned()
+        } else {
+            None
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let keep_picture_pick = snapshot.layer_controls_only && same_selection
+            && snapshot.edit_path.is_empty()
+            && !self.reference_selection().is_empty();
         let new_document = self
             .modeling
             .applied(snapshot.revision, snapshot.document_id);
@@ -1498,6 +1840,9 @@ impl Workbench {
             self.array_seed = None;
             self.last_drawing = None;
             self.confirmed_value = None;
+            if self.part_copy_blocked {
+                self.clear_single_use_mode();
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         let mut independent_paste = false;
@@ -1631,6 +1976,7 @@ impl Workbench {
         }
         if replaced {
             self.last_pull = None;
+            self.last_offset = None;
             // Keep the prewarmed renderer when the first document arrives.
             self.interrupt_save();
             self.reference_image = Default::default();
@@ -1652,6 +1998,10 @@ impl Workbench {
         self.can_unhide_last = snapshot.can_unhide_last;
         self.can_unhide_all = snapshot.can_unhide_all;
         self.can_redo = snapshot.can_redo;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.pending_layer_removal = snapshot.pending_layer_removal;
+        }
         self.can_group = snapshot.can_group;
         self.solid_tools.available = snapshot.solid_tools_available;
         self.can_paste = snapshot.can_paste;
@@ -1667,13 +2017,32 @@ impl Workbench {
         if snapshot.mesh.is_some() {
             self.invalidate_components(replaced);
         }
-        let cuts_changed = self
-            .annotations
-            .apply(snapshot.annotations, self.is_native(), !replaced && matches!(update, Update::Edited {select_result:false,..}));
+        let keep_row = !replaced && matches!(update, Update::Edited { select_result: false, .. });
+        // Filing a layer and replaying that edit never renumber note rows.
+        // Visibility and lock changes must still invalidate unavailable picks.
+        #[cfg(not(target_arch = "wasm32"))]
+        let filing = snapshot.preserves_parts && snapshot.layer_controls_only
+            && !new_document && !replaced && same_selection
+            && (keep_row || matches!(update, Update::OutlinerHistory));
+        #[cfg(not(target_arch = "wasm32"))]
+        let unchanged_notes = (self.is_native() && self.has_selected_annotations()
+            && (filing || (keep_row && snapshot.preserves_parts && !native_edit && !new_document)))
+            .then(|| (
+                std::mem::take(&mut self.annotations.selected_dimensions),
+                std::mem::take(&mut self.annotations.selected_labels),
+            ));
+        #[cfg(not(target_arch = "wasm32"))]
+        let keep_row = keep_row || filing;
+        #[cfg(target_arch = "wasm32")]
+        let filing = false;
+        let cuts_changed = self.annotations.apply(snapshot.annotations, self.is_native(), keep_row, filing);
         self.load_sheets(snapshot.sheets, replaced);
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if native_edit || replaced {
+            // A completed Set height gesture already dropped all references.
+            let ready_for_height = matches!(update, Update::Edited { .. })
+                && matches!(self.terrain_viewport_tool(), Some(crate::viewport::ViewportTool::TerrainHeight));
+            if replaced || native_edit && !ready_for_height {
                 self.cancel_terrain_placement();
             }
             self.terrain.apply(snapshot.terrain, replaced);
@@ -1714,6 +2083,10 @@ impl Workbench {
             update,
             replaced,
         );
+        if !replaced {
+            self.layer_rows.refresh_folders(&self.layer_folders, &snapshot.layer_folders);
+        }
+        self.layer_folders = snapshot.layer_folders;
         self.layers = snapshot.layers;
         self.layer_order.invalidate();
         self.tree_order.invalidate();
@@ -1767,6 +2140,8 @@ impl Workbench {
                 }
             } else {
                 self.objects = objects;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.layer_owner_rows.take();
             }
         }
         if let Some(edges) = snapshot.editable_edges {
@@ -1808,12 +2183,16 @@ impl Workbench {
             let keep_frame = self.is_native()
                 && matches!(
                     update,
-                    Update::Context { .. } | Update::SceneShown | Update::GroupDisplay
+                    Update::Context(_) | Update::SceneShown | Update::GroupDisplay
                 )
                 || native_edit && !replaced;
             self.viewport
                 .set_scene_update(mesh, snapshot.group_splices.as_deref(), keep_frame);
             self.sync_view_geometry(keep_frame);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if native_edit && !replaced {
+            self.refresh_reference_selection(keep_picture_pick && !new_document);
         }
         if refresh_appearance && (!self.is_native() || replaced) {
             self.load_view_appearance(snapshot.appearance, snapshot.pane_appearance, replaced);
@@ -1846,7 +2225,7 @@ impl Workbench {
             }
         }
         let changed_context = snapshot.instance_counts.is_some() || self.edit_path != snapshot.edit_path
-            || matches!(update, Update::Context { .. } | Update::OutlinerPicked);
+            || matches!(update, Update::Context(_) | Update::OutlinerPicked);
         #[cfg(not(target_arch = "wasm32"))]
         if self.python_console.edit_ids != snapshot.edit_ids {
             self.solid_inspector = Default::default();
@@ -1895,10 +2274,31 @@ impl Workbench {
         // Display, layer activation and layer rename preserve occurrence indices.
         // A changed clipping volume may remove the exact face under the cursor.
         let aids = self.viewport.modeling_aids();
-        let retain_parts = snapshot.preserves_parts
+        let preserves_parts = snapshot.preserves_parts;
+        // A build and its immediate corrections write only the new terrain group.
+        // Source wires and guide rows keep their original indices.
+        #[cfg(not(target_arch = "wasm32"))]
+        let preserves_parts = preserves_parts || (
+            native_edit && self.edit_path.is_empty()
+            && matches!(update, Update::Edited { select_result: false, .. })
+            && matches!(self.pending_gesture,
+                Some(Gesture::ProfileCommitted(DrawnProfile::Terrain { .. }, _)))
+        );
+        let retain_parts = preserves_parts
             && !replaced
             && !changed_context
             && old_aids.show_section_cuts == aids.show_section_cuts;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((dimensions, labels)) = unchanged_notes
+            && retain_parts && !cuts_changed
+        {
+            self.annotations.selected_dimensions = dimensions;
+            self.annotations.selected_labels = labels;
+            if !self.annotations.selected_rows_editable() {
+                self.annotations.selected_dimensions.clear();
+                self.annotations.selected_labels.clear();
+            }
+        }
         let moved_part = native_edit
             && !retain_parts
             && (self.local_selection() || snapshot.hid_elements)
@@ -1912,17 +2312,14 @@ impl Workbench {
                 .selection
                 .iter()
                 .any(|id| !self.selected.contains(id)));
-        if native_edit && !retain_parts
+        if (native_edit || matches!(update, Update::OutlinerHistory)) && !retain_parts
             || replaced
             || changed_context
-            || matches!(
-                update,
-                Update::Selection | Update::OutlinerHistory | Update::Resynced
-            )
+            || matches!(update, Update::Selection | Update::Resynced)
         {
             self.part_selection = None;
             self.selected_guides.clear();
-        } else if snapshot.preserves_parts && !aids.show_guides {
+        } else if preserves_parts && !aids.show_guides {
             self.selected_guides.clear();
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -2056,7 +2453,7 @@ impl Workbench {
             | Update::Replaced
             | Update::Opened
             | Update::Edited { .. }
-            | Update::Context { .. }
+            | Update::Context(_)
             | Update::GroupDisplay
             | Update::Clipboard => {}
         }
@@ -2083,6 +2480,21 @@ impl Workbench {
             });
         }
         self.finish_gesture(line_closed);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !changed_context && !replaced && accept_selection
+            && let Some(id) = snapshot.section_layer_pick
+        {
+            self.select_section_plane(id);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if native_edit && !changed_context && !replaced && accept_selection {
+            if let Some(materials) = snapshot.reference_layer_pick {
+                self.restore_reference_layer_pick(&materials);
+            } else if let Some(rows) = snapshot.history_selection {
+                let event_hits = snapshot.selection_hits.filter(|_| same_selection);
+                self.restore_history_selection(*rows, prior_hits.as_deref(), event_hits.as_deref());
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if native_edit && !changed_context && !replaced && accept_selection
             && let Some(seed) = &self.array_seed
@@ -2122,8 +2534,10 @@ impl Workbench {
             self.hidden_selection.clear();
             self.focused_object = None;
             self.search.clear();
+            self.focus_outliner = false;
             self.outliner_filter = Default::default();
             self.layer_search.clear();
+            self.layer_filter = Default::default();
             self.layer_rows = Default::default();
             self.paint_material = None;
             self.paint_default = false;
@@ -2153,6 +2567,79 @@ impl Workbench {
         self.refresh_photo_match(replaced);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn restore_history_selection(
+        &mut self,
+        rows: crate::api::HistorySelection,
+        prior_hits: Option<&crate::viewport::PartSelection>,
+        event_hits: Option<&[(String, Option<crate::viewport::PlaneAnchor>)]>,
+    ) {
+        // A welded member's owner can include untouched faces. Never retain
+        // the fallback object selection when its exact parts are unavailable.
+        self.selected.clear();
+        self.hidden_selection.clear();
+        self.focused_object = None;
+        self.part_selection = None;
+        self.selected_guides.clear();
+        self.annotations.selected_dimensions.clear();
+        self.annotations.selected_labels.clear();
+
+        // Guide indices address the document, not the visible list. Keep
+        // mixed selections atomic if a row is hidden, locked or clipped.
+        let crate::api::HistorySelection {
+            geometry: rows, mut guides, mut dimensions, mut labels,
+        } = rows;
+        for indices in [&mut guides, &mut dimensions, &mut labels] {
+            indices.sort_unstable();
+            if indices.windows(2).any(|w| w[0] == w[1]) {
+                return;
+            }
+        }
+        let picked = if guides.is_empty() {
+            Default::default()
+        } else {
+            self.viewport.select_guide_rows(|i| guides.binary_search(&i).is_ok())
+        };
+        if picked.len() != guides.len()
+            || self.dimension_names(&dimensions).is_none()
+            || self.label_names(&labels).is_none()
+        {
+            return;
+        }
+        if rows.parts.is_empty() {
+            let available = id_membership(
+                self.objects.iter()
+                    .filter(|o| o.editable && !o.hidden && !o.locked)
+                    .map(|o| &o.id),
+                rows.whole.len(),
+            );
+            if !rows.whole.iter().all(available) {
+                return;
+            }
+            self.selected = rows.whole;
+        } else {
+            // Make Unique can reuse the current pick. Group, lock and explode
+            // use hit positions bound to the original transaction.
+            // Always rebuild visibility, source indices and preview outlines.
+            let prior_hits = prior_hits.filter(|old| {
+                let (whole, parts) = old.split_owners();
+                whole == rows.whole && parts == rows.parts
+            });
+            let Some(mut parts) = self.viewport.regroup_parts(rows) else { return };
+            if let Some(previous) = prior_hits {
+                parts = parts.with_prior_hits(previous.parts()
+                    .map(|p| (p.id.as_str(), (!p.closed()).then_some(p.grip.anchor))));
+            } else if let Some(hits) = event_hits {
+                parts = parts.with_prior_hits(hits.iter().map(|(id, hit)| (id.as_str(), *hit)));
+            }
+            self.selected = parts.ids();
+            self.part_selection = Some(parts);
+        }
+        self.selected_guides = picked;
+        self.annotations.selected_dimensions = dimensions;
+        self.annotations.selected_labels = labels;
+    }
+
     fn apply_outliner_selection(&mut self, ids: Vec<String>) {
         self.selected_guides.clear();
         self.part_selection = None;
@@ -2174,11 +2661,25 @@ impl Workbench {
     fn clear_single_use_mode(&mut self) {
         if matches!(self.tool, Tool::Move | Tool::Rotate | Tool::Extrude | Tool::Line) {
             self.alternate_mode = false;
+            self.clear_part_copy_warning();
         }
     }
 
     fn finish_gesture(&mut self, line_closed: bool) {
         if let Some(gesture) = self.pending_gesture.take() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.tool == Tool::Select && !self.selected_while_busy
+                && matches!(gesture, Gesture::ReferenceUnlocked(_) | Gesture::PictureReleased(_))
+            {
+                let rows: Vec<_> = self.viewport.loose_images().filter(|row| !row.locked && match &gesture {
+                    Gesture::ReferenceUnlocked(material) => &row.material == material,
+                    Gesture::PictureReleased(previous) => !previous.contains(&row.material),
+                    _ => false,
+                }).cloned().collect();
+                if !rows.is_empty() { self.select_references(&rows, egui::Modifiers::NONE); }
+                self.gesture = Gesture::Idle;
+                return;
+            }
             self.clear_single_use_mode();
             self.plane = Default::default();
             self.viewport.axis_lock = None;
@@ -2186,7 +2687,10 @@ impl Workbench {
             self.value_point = None;
             // A revision change invalidates the local grip. Never silently
             // turn the next vertex or edge click into a placement drag.
-            self.gesture = if let Gesture::CopyCommitted(seed) = gesture {
+            self.gesture = if let Gesture::OffsetCommitted(distance) = gesture {
+                self.last_offset = Some(distance);
+                Gesture::Idle
+            } else if let Gesture::CopyCommitted(seed) = gesture {
                 self.array_seed = Some(seed);
                 Gesture::Idle
             } else if let Gesture::ProfileCommitted(profile, sides) = gesture {
@@ -2199,6 +2703,8 @@ impl Workbench {
                     DrawnProfile::Scale(_) => (Tool::Scale, None),
                     #[cfg(not(target_arch = "wasm32"))]
                     DrawnProfile::Motion { tool, .. } => (*tool, None),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    DrawnProfile::Terrain { .. } => (Tool::Select, None),
                     DrawnProfile::Segment(_) => (Tool::Line, None),
                     DrawnProfile::Circle(_) => (Tool::Circle, Some(&mut self.circle_sides)),
                     DrawnProfile::Polygon(_) => (Tool::Polygon, Some(&mut self.polygon_sides)),
@@ -2252,7 +2758,7 @@ impl Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         if !matches!(
             tool,
-            Tool::Move | Tool::Select | Tool::Orbit | Tool::Pan | Tool::Zoom | Tool::ZoomWindow
+            Tool::Move | Tool::Rotate | Tool::Select | Tool::Orbit | Tool::Pan | Tool::Zoom | Tool::ZoomWindow
         ) {
             self.annotations.selected_labels.clear();
             self.annotations.selected_dimensions.clear();
@@ -2263,7 +2769,13 @@ impl Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         self.stop_tracing();
         self.north.cancel();
+        #[cfg(not(target_arch = "wasm32"))]
+        let keep = if matches!(tool, Tool::Move | Tool::Select | Tool::Rotate | Tool::Scale) {
+            self.reference_selection().to_vec()
+        } else { Vec::new() };
         self.reference_image = Default::default();
+        #[cfg(not(target_arch = "wasm32"))]
+        { self.reference_image.selected = keep; }
         self.follow_me = None;
         #[cfg(not(target_arch = "wasm32"))]
         self.walkthrough.close();
@@ -2294,6 +2806,8 @@ impl Workbench {
             self.selected_guides.clear();
         }
         self.tool = tool;
+        self.paint_sample_armed = false;
+        self.paint_sample_press = false;
         self.plane = Default::default();
         self.bevel.reset_targets();
         if tool == Tool::Bevel {
@@ -2306,6 +2820,7 @@ impl Workbench {
         self.error = None;
         self.control_tap = Default::default();
         self.alternate_mode = self.is_native() && tool == Tool::Protractor;
+        self.part_copy_blocked = false;
         self.scale_uniform = false;
         self.shift_down = false;
         self.value_text.clear();
@@ -2317,11 +2832,7 @@ impl Workbench {
             self.start_selected_move();
         }
         if tool == Tool::Tape {
-            self.tape_mode = if self.is_native() {
-                TapeMode::Distance
-            } else {
-                TapeMode::default()
-            };
+            self.tape_mode = TapeMode::default();
         }
         if tool == Tool::Paint {
             self.inspector_open = Some(true);
@@ -2330,7 +2841,7 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn native_scope(&mut self, ctx: &Context, to: Vec<String>) {
+    fn native_scope(&mut self, ctx: &Context, to: Vec<String>, after: api::AfterScope) {
         if self.busy {
             return;
         }
@@ -2346,7 +2857,7 @@ impl Workbench {
                 from,
                 to,
             },
-            Update::Context { save: None },
+            Update::Context(after),
         );
     }
 
@@ -2381,7 +2892,481 @@ impl Workbench {
         Some((id, Some(count)))
     }
 
+    fn enter_group_target(&self) -> Option<&str> {
+        if !self.is_native() {
+            let [id] = self.selected.as_slice() else { return None; };
+            return self.objects.iter().any(|o| o.id == *id && o.kind == "group")
+                .then_some(id.as_str());
+        }
+        #[cfg(target_arch = "wasm32")]
+        { None }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !self.selected_guides.is_empty() || !self.hidden_selection.is_empty()
+                || self.has_selected_annotations() || self.annotations.selected_plane.is_some()
+                || !self.reference_image.selected.is_empty()
+            {
+                return None;
+            }
+            let id = match self.selected.as_slice() {
+                [] => return None,
+                [id] => id.as_str(),
+                _ => self.mixed_group_target()?,
+            };
+            self.can_enter_native(id).then_some(id)
+        }
+    }
+
+    // Loose rows accompany the pick but never decide the new edit scope.
+    // Count closed occurrences before testing whether the target can open:
+    // a second locked or otherwise unavailable group is still ambiguous.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mixed_group_target(&self) -> Option<&str> {
+        let path = &self.python_console.edit_ids;
+        if self.edit_instances.is_some() || path.len() != self.edit_path.len()
+            || !matches!(self.gesture, Gesture::Idle) || self.rotating_from_move
+            || self.array_seed.is_some() || self.transform_preview.is_some()
+            || self.part_copy_blocked || self.viewport.has_model_press() || self.paste_pending
+            || self.component_placement_active() || self.plugin_tool_active()
+            || self.reference_image.active() || !self.viewport.shows_model()
+        {
+            return None;
+        }
+        let pick = self.part_selection.as_deref();
+        if pick.is_some_and(|p| !p.matches(&self.selected)) {
+            return None;
+        }
+        let mut parts = pick.map(|p| p.parts());
+        let mut target = None;
+        for id in &self.selected {
+            // The native snapshot lists only direct members as objects.
+            let owner = self.layer_owner(id)?;
+            if !owner.editable || owner.locked || owner.hidden {
+                return None;
+            }
+            let part = parts.as_mut().and_then(|rows| rows.next());
+            if owner.placement.is_some() {
+                // A complete loose mesh can be represented by just its ID
+                // after Ctrl+A. Never mistake a blocked mesh for a group.
+                if let Some(p) = part {
+                    if p.closed() || !p.has_geometry() || !p.vertices.is_empty()
+                        || !self.editable_member_rows(p)
+                    {
+                        return None;
+                    }
+                } else if self.viewport.editable_source(std::slice::from_ref(id)).is_none() {
+                    return None;
+                }
+            } else if target.replace(id.as_str()).is_some()
+                || part.is_some_and(|p| !p.closed() || p.has_geometry() || !p.vertices.is_empty())
+            {
+                return None;
+            }
+        }
+        let id = target?;
+        let row = self.outliner_groups.iter().find(|row| row.id == id)?;
+        (row.depth == path.len() && row.parent.as_ref() == path.last()
+            && !row.solid_text && !row.protected_text && !row.billboard
+            && !row.hidden && !row.locked).then_some(id)
+    }
+
+    // A shortened or stale selection must not fall back to dissolving one
+    // owner and losing its companions. The single closed pick stays unchanged.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn needs_ungroup_rows(&self) -> bool {
+        self.selected.len() > 1 || self.part_selection.as_ref().is_some_and(|p| {
+            !p.matches(&self.selected) || !p.closed() || p.has_geometry() || !p.vertices.is_empty()
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mixed_geometry_only(&self) -> bool {
+        (2..=formo_api::MAX_OBJECT_EDITS).contains(&self.selected.len())
+            && self.hidden_selection.is_empty() && self.selected_guides.is_empty()
+            && !self.has_selected_annotations() && self.annotations.selected_plane.is_none()
+            && self.reference_image.selected.is_empty() && !self.preview_active()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn explicit_mixed_pick(&self) -> Option<&crate::viewport::PartSelection> {
+        if !self.mixed_geometry_only() {
+            return None;
+        }
+        let pick = self.part_selection.as_deref()?;
+        let mut remaining = 131_072usize;
+        for p in pick.parts() {
+            // A whole mesh (including an ID-only selection) is not a loose hit.
+            if p.whole && !p.closed() || !p.vertices.is_empty() {
+                return None;
+            }
+            remaining = remaining.checked_sub(p.faces.len() + p.edges.len())?;
+        }
+        Some(pick)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn needs_lock_rows(&self) -> bool {
+        self.part_selection.as_deref().is_some_and(|pick| {
+            !pick.matches(&self.selected) || pick.parts().any(|p| {
+                !p.whole || !p.vertices.is_empty() || p.closed() && p.has_geometry()
+            })
+        })
+    }
+
+    // A lock applies to the selected placements, never to accompanying
+    // loose geometry. Validate every occurrence before splitting the pick.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mixed_lock_targets(&self) -> Option<Vec<&str>> {
+        let path = &self.python_console.edit_ids;
+        let pick = self.explicit_mixed_pick()?;
+        if self.edit_instances.is_some() || path.len() != self.edit_path.len()
+            || self.modeling.revision().is_none() || self.modeling.document_id().is_none()
+            || !pick.matches(&self.selected) || !self.idle_context_pick()
+            || self.terrain_viewport_tool().is_some() || self.solid_text_placement()
+        {
+            return None;
+        }
+        let mut ids = Vec::new();
+        for p in pick.parts() {
+            let owner = self.layer_owner(&p.id)?;
+            if !owner.editable || owner.hidden || owner.locked || owner.kind != "group" {
+                return None;
+            }
+            if p.closed() {
+                if owner.placement.is_some() || p.has_geometry() || self.terrain_group(&p.id) {
+                    return None;
+                }
+                ids.push(p.id.as_str());
+            } else if owner.placement.is_none() || !p.has_geometry() || !self.editable_member_rows(p) {
+                return None;
+            }
+        }
+        if ids.is_empty() || ids.len() == self.selected.len()
+            || !path.is_empty() && ids.len() > formo_api::MAX_STEPS
+        {
+            return None;
+        }
+        // Check the entire open path and the direct rows, not descendants
+        // inside a selected container. Keep original pick order for undo.
+        let mut pending: std::collections::HashSet<_> = path.iter().chain(&self.selected).collect();
+        if pending.len() != path.len() + self.selected.len() {
+            return None;
+        }
+        let writable: std::collections::HashSet<_> = self.layers.iter()
+            .filter(|l| l.visible && !l.locked).map(|l| l.name.as_str()).collect();
+        // The kernel requires the default layer for every loose companion,
+        // even if every individual edge and face has an explicit layer.
+        if !writable.contains(formo_api::DEFAULT_LAYER) {
+            return None;
+        }
+        for row in &self.outliner_groups {
+            if !pending.remove(&row.id) {
+                continue;
+            }
+            if row.depth > path.len() || row.parent.as_ref() != path[..row.depth].last()
+                || row.depth < path.len() && (path[row.depth] != row.id || row.component)
+                || row.hidden || row.locked || row.picture || row.billboard
+                || row.solid_text || row.protected_text || !writable.contains(row.layer.as_str())
+            {
+                return None;
+            }
+            if pending.is_empty() {
+                return Some(ids);
+            }
+        }
+        None
+    }
+
+    // Count closed candidates before checking permissions so an unavailable
+    // second group never falls through to the single-group command.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn multiple_closed_owners(&self) -> bool {
+        self.selected.len() > 1 && self.selected.iter()
+            .filter_map(|id| self.layer_owner(id))
+            .filter(|o| o.kind == "group" && o.placement.is_none())
+            .nth(1).is_some()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ungroup_targets(&self) -> Option<Vec<&str>> {
+        if self.multiple_closed_owners() {
+            self.check_ungroup_many().ok()
+        } else {
+            self.mixed_ungroup_target().map(|id| vec![id])
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_ungroup_many(&self) -> Result<Vec<&str>, &'static str> {
+        use formo_api::MAX_GROUP_MEMBERS;
+        let limit = self.t(
+            "Select at most 255 groups with up to 255 direct members in total.",
+            "一次最多炸开 255 个组，直属成员总数不能超过 255。",
+        );
+        let ordinary = self.t(
+            "Select ordinary top-level groups. Subgroups and component instances stay intact. Leave components unselected.",
+            "请选择顶层普通组。子组和组件实例会保留，请勿直接选中组件。",
+        );
+        let protected = self.t(
+            "Check members, linked instances and layers for hidden or locked content. Check for protected geometry or references.",
+            "请检查组内成员、关联实例和图层是否隐藏或锁定，以及几何或引用是否受保护。",
+        );
+        if !self.edit_path.is_empty() || !self.python_console.edit_ids.is_empty()
+            || self.edit_instances.is_some()
+        {
+            return Err(self.t(
+                "Exit group or component editing before exploding several groups.",
+                "请先退出组或组件编辑，再炸开多个组。",
+            ));
+        }
+        if !self.hidden_selection.is_empty() {
+            return Err(protected);
+        }
+        let pick = self.part_selection.as_deref();
+        if !self.multiple_closed_owners() || !self.mixed_geometry_only() || self.modeling.revision().is_none()
+            || self.modeling.document_id().is_none() || !self.idle_context_pick()
+            || self.terrain_viewport_tool().is_some() || self.solid_text_placement()
+            || pick.is_some_and(|p| !p.matches(&self.selected))
+        {
+            return Err(ordinary);
+        }
+        let mut pending: std::collections::HashSet<_> = self.selected.iter().collect();
+        if pending.len() != self.selected.len() {
+            return Err(ordinary);
+        }
+        let mut targets = Vec::new();
+        let mut parts = pick.map(|p| p.parts());
+        let mut budget = 131_072usize;
+        for id in &self.selected {
+            let owner = self.layer_owner(id).ok_or(ordinary)?;
+            if !owner.editable || owner.hidden || owner.locked || owner.depth != 0 {
+                return Err(protected);
+            }
+            let part = parts.as_mut().and_then(|rows| rows.next());
+            if owner.kind != "group" {
+                return Err(ordinary);
+            }
+            if part.is_some_and(|p| !p.vertices.is_empty()) {
+                return Err(self.t(
+                    "Deselect explicit vertices before exploding groups.",
+                    "请先取消单独选中的顶点，再炸开多个组。",
+                ));
+            }
+            if owner.placement.is_none() {
+                if targets.len() == MAX_GROUP_MEMBERS {
+                    return Err(limit);
+                }
+                if self.terrain_group(id) || part.is_some_and(|p| !p.closed() || p.has_geometry()) {
+                    return Err(ordinary);
+                }
+                targets.push(id.as_str());
+                continue;
+            }
+            // A complete loose mesh is still a companion. ID-only picks
+            // resolve the actual edges and faces once, at dispatch.
+            if let Some(p) = part {
+                if p.closed() || !p.has_geometry() {
+                    return Err(ordinary);
+                }
+                budget = budget.checked_sub(p.edges.len() + p.faces.len()).ok_or_else(|| self.t(
+                    "Select at most 131,072 loose edges and faces in total.",
+                    "伴选的散边和面总数不能超过 131,072。",
+                ))?;
+                if !self.editable_member_rows(p) || p.whole && self.viewport.copy_source(id)
+                    .is_none_or(|s| !s.selection_covers_mesh(p.edges.len(), p.faces.len()))
+                {
+                    return Err(protected);
+                }
+            } else if self.viewport.editable_source(std::slice::from_ref(id)).is_none() {
+                return Err(protected);
+            }
+        }
+        if targets.len() < 2 {
+            return Err(ordinary);
+        }
+        let writable: std::collections::HashSet<_> = self.layers.iter()
+            .filter(|l| l.visible && !l.locked).map(|l| l.name.as_str()).collect();
+        let check_row = |row: &api::OutlinerGroup| {
+            if row.picture || row.billboard || row.solid_text || row.protected_text {
+                return Err(self.t(
+                    "Leave groups containing images or 3D text out of this selection.",
+                    "请取消选择含图片或三维文字的组。",
+                ));
+            }
+            if row.hidden || row.locked || !writable.contains(row.layer.as_str()) {
+                return Err(protected);
+            }
+            Ok(())
+        };
+        // Parent-first snapshot, before display sorting. Verify the full
+        // selected subtrees, but only direct members change parent.
+        let mut remaining = MAX_GROUP_MEMBERS;
+        let mut ancestors = Vec::new();
+        let mut rows = self.outliner_groups.iter().peekable();
+        while !pending.is_empty() {
+            let root = rows.next().ok_or(ordinary)?;
+            if !pending.remove(&root.id) {
+                continue;
+            }
+            check_row(root)?;
+            if root.component || root.depth != 0 || root.parent.is_some() {
+                return Err(ordinary);
+            }
+            let has_children = rows.peek().is_some_and(|row| row.depth > 0);
+            if self.layer_owner(&root.id).ok_or(ordinary)?.placement.is_some() {
+                if has_children {
+                    return Err(ordinary);
+                }
+                // A local pick was checked element by element above. An
+                // outliner/Select All ID represents every edge and face.
+                if pick.is_none() && root.release_blocked {
+                    return Err(protected);
+                }
+                continue;
+            }
+            if !has_children {
+                return Err(ordinary);
+            }
+            ancestors.clear();
+            ancestors.push(root.id.as_str());
+            while let Some(child) = rows.next_if(|row| row.depth > 0) {
+                if child.depth == 1 {
+                    remaining = remaining.checked_sub(1).ok_or(limit)?;
+                }
+                ancestors.truncate(child.depth);
+                if ancestors.len() != child.depth
+                    || child.parent.as_deref() != ancestors.last().copied()
+                {
+                    return Err(ordinary);
+                }
+                check_row(child)?;
+                let branch = rows.peek().is_some_and(|row| row.depth > child.depth);
+                if child.component && (branch || child.definition.is_none()) {
+                    return Err(ordinary);
+                }
+                if child.release_blocked || child.component && !child.nested_source {
+                    return Err(protected);
+                }
+                if branch {
+                    ancestors.push(child.id.as_str());
+                }
+            }
+            if root.release_blocked {
+                return Err(protected);
+            }
+        }
+        Ok(targets)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mixed_ungroup_target(&self) -> Option<&str> {
+        if !self.mixed_geometry_only() || self.modeling.revision().is_none()
+            || self.modeling.document_id().is_none() || !self.idle_context_pick()
+            || self.terrain_viewport_tool().is_some() || self.solid_text_placement()
+        {
+            return None;
+        }
+        if let Some(pick) = self.part_selection.as_deref() {
+            let mut remaining = 131_072usize;
+            for row in pick.parts() {
+                remaining = remaining.checked_sub(row.faces.len() + row.edges.len())?;
+                if row.whole && !row.closed()
+                    && !self.viewport.copy_source(&row.id)?
+                        .selection_covers_mesh(row.edges.len(), row.faces.len())
+                {
+                    return None;
+                }
+            }
+        }
+        let id = self.mixed_group_target()?;
+        let index = self.outliner_groups.iter().position(|g| g.id == id)?;
+        let row = &self.outliner_groups[index];
+        if row.component || self.terrain_group(id) || self.viewport.contains_picture(id) {
+            return None;
+        }
+        // The outliner snapshot is parent-first, before any UI sorting.
+        let mut children = self.outliner_groups[index + 1..].iter()
+            .take_while(|g| g.depth > row.depth).peekable();
+        children.peek()?;
+        let blocked: std::collections::HashSet<_> = self.layers.iter()
+            .filter(|l| !l.visible || l.locked).map(|l| l.name.as_str()).collect();
+        if blocked.contains(formo_api::DEFAULT_LAYER) {
+            return None;
+        }
+        // The component definition checks in release_blocked are specific
+        // to multi-group release. Keep the existing single-wrapper rules.
+        children.all(|g| !g.hidden && !g.locked && !g.picture && (g.component || !g.release_blocked)
+            && !blocked.contains(g.layer.as_str())).then_some(id)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mixed_ungroup_rows(&self, ids: &[&str]) -> Option<crate::native::RetainedRows> {
+        let targets: std::collections::HashSet<_> = ids.iter().copied().collect();
+        if targets.is_empty() || targets.len() != ids.len() {
+            return None;
+        }
+        // Ctrl+A and the outliner may retain only placement IDs. Resolve
+        // those once at dispatch. Never expand an existing local pick.
+        let pick = match &self.part_selection {
+            Some(pick) => pick.clone(),
+            None => match self.viewport.select_rows(&self.selected, false, &[], None)? {
+                crate::viewport::BoundaryPick::Selected(pick) => pick,
+                _ => return None,
+            },
+        };
+        // Select All and tree picks only carry IDs. Resolving the visible
+        // rows can sort the owners and promote a loose grip. Restore hits
+        // in the original selection order, including the closed groups.
+        let mut pending: std::collections::HashMap<_, _> = self.selected.iter()
+            .enumerate().map(|(index, id)| (id, index)).collect();
+        let mut hits: crate::api::SelectionHits = self.selected.iter()
+            .map(|id| (id.clone(), None)).collect();
+        let mut parts = std::collections::BTreeMap::new();
+        let mut remaining = 131_072usize;
+        for row in pick.parts() {
+            let index = pending.remove(&row.id)?;
+            if !row.vertices.is_empty() {
+                return None;
+            }
+            if targets.contains(row.id.as_str()) {
+                if !row.closed() || row.has_geometry() {
+                    return None;
+                }
+                continue;
+            }
+            remaining = remaining.checked_sub(row.edges.len() + row.faces.len())?;
+            if row.closed() || !row.has_geometry() {
+                return None;
+            }
+            if self.part_selection.is_none()
+                && (!self.viewport.copy_source(&row.id)?
+                    .selection_covers_mesh(row.edges.len(), row.faces.len())
+                    || !self.editable_member_rows(row))
+            {
+                return None;
+            }
+            hits[index].1 = Some(row.grip.anchor);
+            parts.insert(row.id.clone(), row.elements());
+        }
+        if !pending.is_empty() || parts.is_empty() || parts.len() + ids.len() != self.selected.len() {
+            return None;
+        }
+        Some(crate::native::RetainedRows::Ungroup {
+            path: self.python_console.edit_ids.clone(),
+            geometry: formo_core::model::CopiedSelection {
+                whole: ids.iter().map(|&id| id.to_owned()).collect(),
+                parts,
+            },
+            hits,
+        })
+    }
+
     fn can_enter_native(&self, id: &str) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.viewport.contains_picture(id)
+            && !self.outliner_groups.iter().any(|g| g.parent.as_deref() == Some(id)) {
+            return false;
+        }
         self.objects
             .iter()
             .any(|o| o.id == id && o.editable && !o.hidden && !o.locked)
@@ -2408,7 +3393,7 @@ impl Workbench {
             } else if path.pop().is_none() {
                 return;
             }
-            self.native_scope(ctx, path);
+            self.native_scope(ctx, path, api::AfterScope::None);
             return;
         }
         let command = if let Some(id) = entering {
@@ -2416,7 +3401,7 @@ impl Workbench {
         } else {
             json!({"op":"leave_group"})
         };
-        self.command(ctx, command, Update::Context { save: None });
+        self.command(ctx, command, Update::Context(api::AfterScope::None));
     }
 
     fn double_click_group(&mut self, ctx: &Context, id: Option<&str>) -> bool {
@@ -2452,6 +3437,98 @@ impl Workbench {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn layer_owner(&self, id: &str) -> Option<&api::Object> {
+        let rows = self.layer_owner_rows.get_or_init(|| {
+            self.objects.iter().enumerate().map(|(i, o)| (o.id.clone(), i)).collect()
+        });
+        self.objects.get(*rows.get(id)?).filter(|o| o.id == id)
+    }
+
+    fn layer_usage_unavailable(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        { false }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use layer_filter::LayerState::{Unused, Used};
+            // A complete tally always contains the default layer.
+            self.session.is_some() && self.is_native()
+                && matches!(self.layer_filter.state, Used | Unused)
+                && self.layer_usage.used.is_empty()
+        }
+    }
+
+    // The tally is document-wide. Changing the pick, scope, search text or
+    // list order never requires another scan of the same revision.
+    fn prepare_layer_usage(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.layer_usage_unavailable() {
+            let (Some(host), Some(session), Some(revision)) =
+                (&self.native, &self.session, self.modeling.revision())
+            else { return false };
+            let Some(usage) = host.layer_usage(session, revision) else { return false };
+            self.layer_usage = usage;
+        }
+        true
+    }
+
+    /// Layer membership of the actual selection. Hierarchy, active layer and
+    /// inherited display colors are separate properties of the layer panel.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn selection_layer_names(&self) -> std::collections::HashSet<String> {
+        let mut names = std::collections::HashSet::new();
+        let mut include = |name: &str| {
+            if !name.is_empty() && !names.contains(name) {
+                names.insert(name.to_owned());
+            }
+        };
+        for id in &self.hidden_selection {
+            if let Some(o) = self.layer_owner(id).filter(|o| o.hidden) {
+                include(&o.layer);
+            }
+        }
+        // Parts and selected IDs share the same order. Never promote a
+        // stale subelement selection to its whole owner.
+        if self.part_selection.as_ref().is_none_or(|p| p.matches(&self.selected)) {
+            let mut parts = self.part_selection.iter().flat_map(|p| p.parts());
+            for id in &self.selected {
+                let part = parts.next();
+                if let Some(p) = part.filter(|p| !p.whole) {
+                    self.viewport.visit_part_layers(p, &mut include);
+                    continue;
+                }
+                let Some(o) = self.layer_owner(id).filter(|o| o.editable && !o.hidden) else {
+                    continue;
+                };
+                include(&o.layer);
+                if !part.is_some_and(|p| p.closed()) {
+                    for name in self.viewport.loose_layer_names(id) {
+                        include(name);
+                    }
+                }
+            }
+        }
+        if self.is_native() {
+            self.annotations.visit_selected_layers(&mut include);
+            self.viewport.visit_guide_layers(&self.selected_guides, &mut include);
+            for picture in self.reference_selection() {
+                include(&picture.layer);
+            }
+            if let Some((_, layer)) = self.selected_section_layer() {
+                include(&layer);
+            }
+        }
+        names
+    }
+
+    // A sheet can cover every edge and face and still carry an explicitly
+    // selected vertex. Whole-placement assignment cannot retain that row.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn local_layer_selection(&self) -> bool {
+        self.local_selection() || !self.selected_guides.is_empty() || self.has_selected_annotations()
+            || self.part_selection.as_ref().is_some_and(|pick| pick.parts().any(|p| !p.vertices.is_empty()))
+    }
+
     fn local_selection(&self) -> bool {
         self.part_selection.as_ref().is_some_and(|p| p.partial())
             || matches!(
@@ -2463,6 +3540,13 @@ impl Workbench {
     }
 
     fn begin_selection_change(&mut self) {
+        if self.part_copy_blocked {
+            self.clear_single_use_mode();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        { self.reference_image.selected.clear(); }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.end_terrain_build();
         if matches!(self.tool, Tool::Scale | Tool::Move | Tool::Rotate) {
             self.last_drawing = None;
         }
@@ -2504,7 +3588,7 @@ impl Workbench {
     ) -> bool {
         if modifying
             && !self.hidden_selection.is_empty()
-            && parts.as_ref().is_some_and(|p| p.partial())
+            && parts.as_ref().is_some_and(|p| p.requires_element_rows())
         {
             self.error = Some(self.hidden_part_hint().into());
             return false;
@@ -2514,7 +3598,9 @@ impl Workbench {
             self.hidden_selection.clear();
         }
         self.selected = parts.as_ref().map(|p| p.ids()).unwrap_or_default();
-        self.part_selection = parts.filter(|p| p.partial() || !p.parts().any(|row| row.closed()));
+        self.part_selection = parts.filter(|p| p.requires_element_rows() || !p.parts().any(|row| row.closed()));
+        #[cfg(not(target_arch = "wasm32"))]
+        self.follow_terrain_pick();
         self.error = None;
         true
     }
@@ -2534,29 +3620,28 @@ impl Workbench {
                 self.selected.push(id);
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.follow_terrain_pick();
     }
 
     fn header(&mut self, ctx: &Context) {
+        const MARGIN: i8 = 12;
         egui::TopBottomPanel::top("caption")
             .exact_height(chrome::CAPTION_HEIGHT)
-            .frame(chrome::strip().inner_margin(egui::Margin::symmetric(12, 0)))
+            .frame(chrome::strip(ctx).inner_margin(egui::Margin::symmetric(MARGIN, 0)))
             .show(ctx, |ui| {
                 let bar = ui.max_rect();
-                let width = ctx.content_rect().width();
+                let width = chrome::layout_width(ctx);
                 let narrow = chrome::narrow_workspace(width);
                 let compact = width < chrome::COMPACT_WIDTH;
+                let labels = chrome::sidebar_labels(width, self.imports.navigation.sidebar_labels);
                 let overflow = compact;
                 let trailing_edge = bar.right() - chrome::WINDOW_CONTROLS_SPACE;
+                // Keep room for Search through Language without eliding a short
+                // English filename when all three workspace labels are visible.
+                let actions_width = if overflow { 126.0 } else { 344.0 };
                 let right = Rect::from_min_max(
-                    egui::pos2(
-                        trailing_edge
-                            - if overflow {
-                                126.0
-                            } else {
-                                370.0
-                            },
-                        bar.top(),
-                    ),
+                    egui::pos2(trailing_edge - actions_width, bar.top()),
                     egui::pos2(trailing_edge, bar.bottom()),
                 );
                 let left = Rect::from_min_max(bar.min, egui::pos2(right.left(), bar.bottom()));
@@ -2569,12 +3654,10 @@ impl Workbench {
                 );
                 leading.set_clip_rect(left);
                 leading.spacing_mut().item_spacing.x = if narrow { 9.0 } else { 6.0 };
-                if !narrow {
-                    leading.add_space(if compact { 4.0 } else { 12.0 });
-                }
+                let brand_size = if compact { 32.0 } else { 38.0 };
                 let menu_label = self.t("Main Menu", "主菜单");
                 let brand_menu = if narrow {
-                    let button = self.icons.image("foldline", 32.0).map_or_else(
+                    let button = self.icons.image("foldline", brand_size).map_or_else(
                         || egui::Button::new("☰"),
                         egui::Button::image,
                     );
@@ -2584,7 +3667,15 @@ impl Workbench {
                     });
                     response.on_hover_text(menu_label)
                 } else {
-                    if let Some(icon) = self.icons.image("foldline", if compact { 32.0 } else { 38.0 }) {
+                    // Align the mark with the tool rail when the full header fits.
+                    let inset = if compact {
+                        4.0
+                    } else {
+                        let rail = chrome::RailLayout::new(width, labels);
+                        (rail.width() - brand_size) * 0.5 - f32::from(MARGIN)
+                    };
+                    leading.add_space(inset);
+                    if let Some(icon) = self.icons.image("foldline", brand_size) {
                         leading.add(icon);
                     }
                     leading.label(RichText::new("FORMO · 方墨").font(FontId::new(
@@ -2595,26 +3686,28 @@ impl Workbench {
                 };
                 #[cfg(windows)]
                 let brand_right = brand_menu.rect.left();
+                #[cfg(feature = "qa-benchmark")]
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-main-menu"), brand_menu.rect.center()));
                 chrome::menu(&brand_menu)
                     .anchor(Rect::from_min_max(
                         brand_menu.rect.min,
                         egui::pos2(brand_menu.rect.right(), bar.bottom()),
                     ))
                     .show(|ui| self.main_menu(ui));
-                leading.add_space(0.0);
-                vertical_rule(&mut leading, 34.0);
+                vertical_rule(&mut leading, 28.0);
                 leading.add_space(3.0);
                 let status_font = FontId::proportional(if compact { 16.0 } else { 18.0 });
                 let saved = self.t("✓ Saved", "✓ 已保存");
                 let unsaved = self.t("Unsaved", "未保存");
-                let status_width = if compact && self.session.is_some() {
-                    24.0
+                let status_text = labels && !compact;
+                let status_width = if !status_text && self.session.is_some() {
+                    28.0 + leading.spacing().item_spacing.x
                 } else if self.session.is_some() {
                     let text_width = [saved, unsaved]
                         .into_iter()
                         .map(|status| {
                             leading.painter()
-                                .layout_no_wrap(status.to_owned(), status_font.clone(), INK)
+                                .layout_no_wrap(status.to_owned(), status_font.clone(), chrome::colors(ui).ink)
                                 .size().x
                         })
                         .fold(0.0, f32::max);
@@ -2644,16 +3737,16 @@ impl Workbench {
                     .iter()
                     .map(|(_, label, _, _)| {
                         leading.painter()
-                            .layout_no_wrap((*label).to_owned(), FontId::proportional(mode_font), INK)
+                            .layout_no_wrap((*label).to_owned(), FontId::proportional(mode_font), chrome::colors(ui).ink)
                             .size().x
                             + 37.0
                     })
                     .sum::<f32>()
                     + 4.0 * gap + 8.0
                     + if compact { 0.0 } else { 70.0 };
-                let icon_mode_width = 3.0 * 34.0 + 4.0 * gap + 8.0;
+                let icon_mode_width = 3.0 * Self::caption_mode_size(compact).x + 4.0 * gap + 8.0;
                 let mode_budget = (leading.available_width() - status_width - 80.0).max(0.0);
-                let show_mode_text = !narrow && mode_budget >= text_mode_width;
+                let show_mode_text = labels && mode_budget >= text_mode_width;
                 let mode_menu = mode_budget < icon_mode_width;
                 let modes_width = if show_mode_text {
                     text_mode_width
@@ -2662,16 +3755,17 @@ impl Workbench {
                 } else {
                     34.0 + 2.0 * gap + 8.0
                 };
+                let placeholder = self.untitled_label(&self.document_name, self.document_path.as_deref());
                 let title = if self.document_name.is_empty() {
                     self.t("Untitled", "未命名")
                 } else {
-                    &self.document_name
+                    placeholder.unwrap_or(&self.document_name)
                 };
                 let caption_size = if compact { 17.0 } else { 20.0 };
                 let title_padding = 16.0;
                 let full_title_width = leading
                     .painter()
-                    .layout_no_wrap(title.to_owned(), FontId::proportional(caption_size), INK)
+                    .layout_no_wrap(title.to_owned(), FontId::proportional(caption_size), chrome::colors(ui).ink)
                     .size().x
                     + 2.0 * title_padding + 5.0;
                 let title_width = (leading.available_width() - status_width - modes_width)
@@ -2698,7 +3792,7 @@ impl Workbench {
                         ]
                         .map(|offset| arrow + offset)
                         .to_vec(),
-                        INK,
+                        chrome::colors(ui).ink,
                         Stroke::NONE,
                     ));
                     #[cfg(not(target_arch = "wasm32"))]
@@ -2726,25 +3820,42 @@ impl Workbench {
                     });
                 }
                 if status_width > 0.0 {
-                    let (status, color) = if self.dirty
-                        || self.document_name == "Untitled.fm" && self.document_path.is_none()
-                    {
-                        (unsaved, MARKER)
+                    let changed = self.dirty || placeholder.is_some();
+                    let (status, color) = if changed {
+                        (unsaved, chrome::colors(ui).marker)
                     } else {
-                        (saved, INK)
+                        (saved, chrome::colors(ui).ink)
                     };
-                    leading.add_sized(
-                        [status_width - gap, 38.0],
-                        egui::Label::new(RichText::new(if !compact {
-                                status
-                            } else if color == MARKER {
-                                "●"
-                            } else {
-                                "✓"
-                            }).color(color).font(status_font)).truncate(),
-                    ).on_hover_text(status);
+                    let size = Vec2::new(status_width - gap, 38.0);
+                    let response = if status_text {
+                        leading.add_sized(
+                            size,
+                            egui::Label::new(RichText::new(status).color(color).font(status_font))
+                                .truncate(),
+                        )
+                    } else {
+                        let (rect, response) = leading.allocate_exact_size(size, egui::Sense::hover());
+                        let center = rect.center();
+                        if changed {
+                            leading.painter().circle_filled(center, 5.0, color);
+                        } else {
+                            leading.painter().add(egui::Shape::line(
+                                vec![
+                                    center + Vec2::new(-6.0, 0.0),
+                                    center + Vec2::new(-2.0, 4.0),
+                                    center + Vec2::new(6.0, -4.0),
+                                ],
+                                Stroke::new(1.8_f32, color),
+                            ));
+                        }
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, status)
+                        });
+                        response
+                    };
+                    response.on_hover_text(status);
                 }
-                vertical_rule(&mut leading, 34.0);
+                vertical_rule(&mut leading, 28.0);
                 if mode_menu {
                     let response = self.icon_button(
                         &mut leading,
@@ -2767,18 +3878,14 @@ impl Workbench {
                         leading.add_space(20.0);
                         leading.spacing_mut().item_spacing.x += 7.0;
                         leading.spacing_mut().button_padding.x += 6.0;
+                    } else if !compact {
+                        leading.add_space(6.0);
                     }
                     for (icon, label, action, selected) in modes {
                         let enabled = action.is_none_or(|action| self.enabled(action, ctx));
-                        let response =
-                            self.caption_action(&mut leading, icon, label, enabled, show_mode_text);
-                        if selected {
-                            leading.painter().hline(
-                                response.rect.left() + 3.0..=response.rect.right() - 3.0,
-                                bar.top() + 11.0,
-                                Stroke::new(2.0_f32, INK),
-                            );
-                        }
+                        let response = self.caption_action(
+                            &mut leading, icon, label, enabled, show_mode_text, Some(selected),
+                        );
                         if response.clicked() {
                             self.switch_workspace(ctx, action);
                         }
@@ -2801,6 +3908,9 @@ impl Workbench {
                         ui.set_min_width(200.0);
                         self.menu_item(ui, Action::Present);
                         self.menu_item(ui, Action::CopyPath);
+                        if sheets {
+                            self.menu_item(ui, Action::ExportModel);
+                        }
                         self.workspace_exports(ui);
                         if chrome::menu_row(ui, self.t("中文", "English"), "", false, true)
                             .clicked()
@@ -2809,20 +3919,26 @@ impl Workbench {
                             self.switch_language();
                         }
                     });
-                } else if trailing
-                    .add(egui::Button::new(self.t("中文", "English")).frame_when_inactive(false))
-                    .clicked()
-                {
-                    self.switch_language();
-                }
-                if !overflow {
-                    vertical_rule(&mut trailing, 34.0);
+                } else {
+                    let language_hint = self.t("Switch to 中文", "切换到 English");
+                    let language = if labels {
+                        trailing
+                            .add(egui::Button::new(self.t("中文", "English")).frame_when_inactive(false))
+                            .on_hover_text(language_hint)
+                    } else {
+                        self.caption_action(&mut trailing, "globe", language_hint, true, false, None)
+                    };
+                    if language.clicked() {
+                        self.switch_language();
+                    }
+                    vertical_rule(&mut trailing, 28.0);
                     let export = self.caption_action(
                         &mut trailing,
                         "file_export",
                         self.t("Export", "导出"),
                         self.session.is_some(),
-                        !compact,
+                        labels,
+                        None,
                     );
                     chrome::menu(&export).show(|ui| {
                         ui.set_min_width(204.0);
@@ -2833,7 +3949,8 @@ impl Workbench {
                         "share_model",
                         self.t("Share", "分享"),
                         self.session.is_some(),
-                        !compact,
+                        labels,
+                        None,
                     );
                     chrome::menu(&share).show(|ui| {
                         ui.set_min_width(204.0);
@@ -2842,22 +3959,16 @@ impl Workbench {
                         }
                     });
                 }
-                if self
-                    .icon_button(
-                        &mut trailing,
-                        "panel_browser",
-                        Action::TogglePanel.label(self),
-                        true,
-                    )
-                    .clicked()
-                {
-                    self.run(ctx, Action::TogglePanel);
-                }
-                if self
-                    .icon_button(&mut trailing, "search", Action::Search.label(self), true)
-                    .clicked()
-                {
-                    self.run(ctx, Action::Search);
+                for (icon, action) in [("panel_browser", Action::TogglePanel), ("search", Action::Search)] {
+                    let label = action.label(self);
+                    let response = if !overflow && !labels {
+                        self.caption_action(&mut trailing, icon, label, true, false, None)
+                    } else {
+                        self.icon_button(&mut trailing, icon, label, true)
+                    };
+                    if response.clicked() {
+                        self.run(ctx, action);
+                    }
                 }
                 #[cfg(windows)]
                 {
@@ -2909,7 +4020,7 @@ impl Workbench {
         ui.painter().vline(
             left - 7.5,
             (bar.center().y - 17.0)..=(bar.center().y + 17.0),
-            Stroke::new(1.0_f32, LINE),
+            Stroke::new(1.0_f32, chrome::colors(ui).line),
         );
         let bounds = Rect::from_min_max(egui::pos2(left, bar.top()), bar.right_bottom());
         let mut controls = ui.new_child(
@@ -2955,10 +4066,12 @@ impl Workbench {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label)
             });
             if response.hovered() || response.is_pointer_button_down_on() {
-                let fill = if close {
+                let fill = if ui.visuals().dark_mode && close {
+                    egui::Color32::from_rgb(116, 48, 48)
+                } else if close {
                     egui::Color32::from_rgb(247, 218, 218)
                 } else {
-                    egui::Color32::from_rgb(222, 221, 218)
+                    chrome::colors(ui).line
                 };
                 controls.painter().rect_filled(response.rect, 0, fill);
             }
@@ -2966,7 +4079,7 @@ impl Workbench {
                 controls.painter().rect_stroke(
                     response.rect,
                     0,
-                    Stroke::new(1.0_f32, INK),
+                    Stroke::new(1.0_f32, chrome::colors(ui).ink),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -2989,7 +4102,7 @@ impl Workbench {
     fn status(&mut self, ctx: &Context) {
         egui::TopBottomPanel::bottom("status")
             .exact_height(chrome::STATUS_HEIGHT)
-            .frame(chrome::strip().inner_margin(egui::Margin::symmetric(18, 0)))
+            .frame(chrome::strip(ctx).inner_margin(egui::Margin::symmetric(18, 0)))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     let field = self.value_label();
@@ -3014,7 +4127,7 @@ impl Workbench {
                     let tape_control = self.tool == Tool::Tape && !active;
                     let controls_width = if let Some((label, _)) = &value {
                         ui.painter()
-                            .layout_no_wrap((*label).to_owned(), FontId::proportional(16.0), MUTED)
+                            .layout_no_wrap((*label).to_owned(), FontId::proportional(16.0), chrome::colors(ui).muted)
                             .size()
                             .x
                             + 199.0
@@ -3054,7 +4167,7 @@ impl Workbench {
                             self.north_hint()
                         } else {
                             let mut hint = self
-                                .tool_hint(chrome::narrow_workspace(ctx.content_rect().width()));
+                                .tool_hint(chrome::narrow_workspace(chrome::layout_width(ctx)));
                             if self.is_native()
                                 && self.tool == Tool::Select
                                 && matches!(self.gesture, Gesture::Idle)
@@ -3089,7 +4202,7 @@ impl Workbench {
                     let (text, color) = self
                         .error
                         .as_ref()
-                        .map_or((hint.as_str(), INK), |error| (error.as_str(), MARKER));
+                        .map_or((hint.as_str(), chrome::colors(ui).ink), |error| (error.as_str(), chrome::colors(ui).error));
                     let hint_width =
                         (ui.available_width() - controls_width - ui.spacing().item_spacing.x)
                             .max(0.0);
@@ -3108,7 +4221,7 @@ impl Workbench {
                         if active {
                             self.value_control(ui, label, &placeholder);
                         } else {
-                            ui.label(RichText::new(label).size(16.).color(MUTED));
+                            ui.label(RichText::new(label).size(16.).color(chrome::colors(ui).muted));
                             ui.add_sized([185., 34.], egui::Label::new(&placeholder).truncate())
                                 .on_hover_text(placeholder);
                         }
@@ -3121,22 +4234,21 @@ impl Workbench {
     }
 
     fn rail(&mut self, ctx: &Context) {
-        let width = chrome::rail_width(self.chinese);
-        let show_labels = chrome::sidebar_labels(
-            ctx.content_rect().width(),
+        let rail = chrome::RailLayout::new(
+            chrome::layout_width(ctx),
             self.imports.navigation.sidebar_labels,
         );
         egui::SidePanel::left("rail")
-            .exact_width(width)
+            .exact_width(rail.width())
             .resizable(false)
-            .frame(chrome::strip().inner_margin(chrome::rail_margin(ctx.content_rect().width())))
+            .frame(chrome::strip(ctx).inner_margin(rail.margin))
             .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y = 3.0;
                 chrome::tool_rail(
                     ui,
                     "workbench-tools",
                     self.rail_tools.len(),
                     self.chinese,
+                    rail,
                     |ui| {
                         for slot in 0..self.rail_tools.len() {
                             let tool = self.rail_tools[slot];
@@ -3145,7 +4257,7 @@ impl Workbench {
                                 self.enabled(Action::Tool(tool), ctx),
                                 egui::Button::new("")
                                     .frame(false)
-                                    .min_size(Vec2::splat(chrome::TOOL_TILE_SIDE)),
+                                    .min_size(Vec2::splat(rail.tile)),
                             );
                             let selected = tool == self.tool && self.follow_me.is_none();
                             response.widget_info(|| {
@@ -3162,10 +4274,10 @@ impl Workbench {
                                 selected,
                                 &self.icons,
                                 tool.icon(),
-                                show_labels.then(|| (label, FontId::proportional(18.0))),
+                                rail.labels.then(|| (label, FontId::proportional(18.0))),
                             );
                             let hint = self.shortcuts.label(Action::Tool(tool), ui.ctx());
-                            if chrome::sidebar_hint(response, hint, !show_labels).clicked() {
+                            if chrome::sidebar_hint(response, hint, !rail.labels).clicked() {
                                 self.run(ctx, Action::Tool(tool));
                             }
                         }
@@ -3199,6 +4311,14 @@ impl Workbench {
         response.on_hover_text(label)
     }
 
+    fn caption_mode_size(compact: bool) -> Vec2 {
+        if compact {
+            Vec2::new(34.0, 32.0)
+        } else {
+            Vec2::new(54.0, 42.0)
+        }
+    }
+
     fn caption_action(
         &self,
         ui: &mut Ui,
@@ -3206,23 +4326,75 @@ impl Workbench {
         label: &str,
         enabled: bool,
         text: bool,
+        workspace: Option<bool>,
     ) -> egui::Response {
-        if !text {
-            return self.icon_button(ui, icon, label, enabled);
-        }
-        let label_text = RichText::new(label).size(if ui.ctx().content_rect().width() < chrome::COMPACT_WIDTH { 16.0 } else { 17.0 });
-        let button = if let Some(image) = self.icons.image(icon, 21.0) {
-            egui::Button::image_and_text(image, label_text)
+        let compact = chrome::layout_width(ui.ctx()) < chrome::COMPACT_WIDTH;
+        let response = if text {
+            let caption = RichText::new(label).size(if compact { 16.0 } else { 17.0 });
+            let button = egui::Button::opt_image_and_text(
+                self.icons.image(icon, 24.0),
+                Some(caption.into()),
+            );
+            if let Some(selected) = workspace {
+                let background = ui.painter().add(egui::Shape::Noop);
+                let response = ui.add_enabled(
+                    enabled,
+                    button
+                        .min_size(Vec2::new(0.0, Self::caption_mode_size(compact).y))
+                        .fill(egui::Color32::TRANSPARENT)
+                        .stroke(Stroke::NONE),
+                );
+                ui.painter().set(
+                    background,
+                    chrome::horizontal_control_background(&response, response.rect, selected),
+                );
+                response
+            } else {
+                ui.add_enabled(enabled, button.frame_when_inactive(false))
+            }
         } else {
-            egui::Button::new(label_text)
+            let size = if workspace.is_some() {
+                Self::caption_mode_size(compact)
+            } else {
+                Vec2::new(44.0, 42.0)
+            };
+            ui.add_enabled(enabled, |ui: &mut Ui| {
+                use egui::emath::GuiRounding;
+                // Image::paint_at snaps to physical pixels. Use the same grid
+                // for the hit target and its highlighted background.
+                let (id, allocated) = ui.allocate_space(size);
+                let rect = ui.layout().align_size_within_rect(size, allocated);
+                let rect = rect.round_to_pixels(ui.pixels_per_point());
+                let response = ui.interact(rect, id, egui::Sense::click());
+                ui.painter().add(chrome::horizontal_control_background(
+                    &response, rect, workspace == Some(true),
+                ));
+                let center = rect.center();
+                if icon == "globe" {
+                    let stroke = Stroke::new(1.5_f32, ui.visuals().text_color());
+                    ui.painter().circle_stroke(center, 9.5, stroke);
+                    ui.painter()
+                        .add(egui::Shape::ellipse_stroke(center, Vec2::new(4.0, 9.5), stroke));
+                    ui.painter().hline(center.x - 9.5..=center.x + 9.5, center.y, stroke);
+                } else if let Some(image) = self.icons.image(icon, 26.0) {
+                    image.paint_at(ui, Rect::from_center_size(center, Vec2::splat(26.0)));
+                }
+                response
+            })
         };
-        ui.add_enabled(enabled, button.frame_when_inactive(false))
+        response.widget_info(|| match workspace {
+            Some(selected) => {
+                egui::WidgetInfo::selected(egui::WidgetType::Button, enabled, selected, label)
+            }
+            None => egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label),
+        });
+        chrome::sidebar_hint(response, label, !text)
     }
 
     fn commands(&mut self, ctx: &Context) {
         egui::TopBottomPanel::top("commands")
             .exact_height(chrome::COMMAND_HEIGHT)
-            .frame(chrome::strip())
+            .frame(chrome::strip(ctx))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     let cell = self.common_commands(ui, ctx);
@@ -3269,10 +4441,14 @@ impl Workbench {
 
     fn common_commands(&mut self, ui: &mut Ui, ctx: &Context) -> f32 {
         ui.spacing_mut().item_spacing.x = 0.0;
-        let width = ctx.content_rect().width();
-        let cell: f32 = if chrome::narrow_workspace(width) { 65.0 }
-            else if width < chrome::COMPACT_WIDTH { 66.0 } else { 76.0 };
-        let cell = cell.min(((ui.available_width() - 52.0) / 8.0).max(44.0));
+        let width = chrome::layout_width(ctx);
+        let narrow = chrome::narrow_workspace(width);
+        let cell: f32 = if narrow { 65.0 }
+            else if width < chrome::COMPACT_WIDTH { 66.0 } else { 68.0 };
+        // Eight common commands, two dividers and the leading inset.
+        let gap = if narrow { 8.0 } else { 18.0 };
+        let fixed = 4.0 + 2.0 * (2.0 * gap + 1.0);
+        let cell = cell.min(((ui.available_width() - fixed) / 8.0).max(44.0));
         ui.add_space(4.0);
         for (icon, action) in [
             ("new_file", Action::New),
@@ -3282,14 +4458,14 @@ impl Workbench {
             ("redo", Action::Redo),
         ] {
             if action == Action::Undo {
-                command_divider(ui);
+                command_divider(ui, gap);
             }
             if self.command_button(ui, icon, action.label(self), self.enabled(action, ctx),
                 cell, &self.shortcuts.label(action, ctx)) {
                 self.run(ctx, action);
             }
         }
-        command_divider(ui);
+        command_divider(ui, gap);
         cell
     }
 
@@ -3299,14 +4475,15 @@ impl Workbench {
             egui::Button::new("").frame_when_inactive(false)
                 .min_size(Vec2::new(width, 46.0)),
         );
-        let center = response.rect.center();
+        // On very small windows keep the chevron clear of the artwork.
+        let center = response.rect.center() - Vec2::X * (29.0 - width / 2.0).max(0.0);
         if let Some(image) = self.icons.image(icon, 36.0) {
             image.paint_at(ui, Rect::from_center_size(center, Vec2::splat(36.0)));
         }
-        let mark = response.rect.right_bottom() - Vec2::new(9.0, 10.0);
+        let mark = response.rect.right_center() - Vec2::X * 8.5;
         ui.painter().add(egui::Shape::convex_polygon(
             vec![mark + Vec2::new(-4.0, -2.0), mark + Vec2::new(4.0, -2.0), mark + Vec2::new(0.0, 3.0)],
-            if enabled { INK } else { chrome::MUTED }, Stroke::NONE,
+            if enabled { chrome::colors(ui).ink } else { chrome::colors(ui).muted }, Stroke::NONE,
         ));
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
         response.on_hover_text(label)
@@ -3342,7 +4519,7 @@ impl Workbench {
     }
 
     fn inspector_visible(&self, ctx: &Context) -> bool {
-        self.inspector_open.unwrap_or(!chrome::narrow_workspace(ctx.content_rect().width()))
+        self.inspector_open.unwrap_or(!chrome::narrow_workspace(chrome::layout_width(ctx)))
     }
 
     fn start_workspace(&mut self, ui: &mut Ui) {
@@ -3351,27 +4528,49 @@ impl Workbench {
             ui.add_space((center.height() * 0.35 - 25.0).max(0.0));
             if self.busy {
                 ui.heading(self.t("Opening FORMO…", "正在打开 FORMO…"));
-                ui.label(self.t("Connecting to the modeling service.", "正在连接建模服务。"));
+                if !self.is_native() {
+                    ui.label(self.t("Connecting to the modeling service.", "正在连接建模服务。"));
+                }
                 ui.spinner();
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() || self.projects.started() && self.error.is_none() {
                 if let Some(error) = &self.error {
-                    ui.add(egui::Label::new(error).selectable(true).wrap());
+                    let message = RichText::new(error).color(chrome::colors(ui).error);
+                    ui.add(egui::Label::new(message).selectable(true).wrap());
                 }
-                ui.heading(self.t("Open a project", "打开项目"));
-                ui.label(self.t(
-                    "Open a FORMO project or create a model.",
-                    "打开已有的 FORMO 工程，或新建模型。",
-                ));
-                ui.horizontal_centered(|ui| {
-                    for action in [Action::Open, Action::New] {
-                        if ui.button(action.label(self)).clicked() {
-                            self.run(ui.ctx(), action);
+                ui.label(RichText::new(self.t("Open a project", "打开项目")).font(chrome::medium(24.0)));
+                ui.add_space(7.0);
+                ui.label(
+                    RichText::new(self.t(
+                        "Open a FORMO project or create a model.",
+                        "打开已有的 FORMO 工程，或新建模型。",
+                    ))
+                    .color(chrome::colors(ui).muted),
+                );
+                ui.add_space(21.0);
+                ui.spacing_mut().item_spacing.x = 16.0;
+                let size = Vec2::new(126.0, 42.0);
+                let width = 2.0 * size.x + ui.spacing().item_spacing.x;
+                ui.allocate_ui_with_layout(
+                    Vec2::new(width.min(ui.available_width()), size.y),
+                    Layout::left_to_right(Align::Center).with_main_wrap(true),
+                    |ui| {
+                        if ui
+                            .add(chrome::dialog_primary(Action::Open.label(self)).min_size(size))
+                            .clicked()
+                        {
+                            self.run(ui.ctx(), Action::Open);
                         }
-                    }
-                });
+                        if ui
+                            .add(chrome::dialog_secondary(Action::New.label(self)).min_size(size))
+                            .clicked()
+                        {
+                            self.run(ui.ctx(), Action::New);
+                        }
+                    },
+                );
                 return;
             }
             ui.heading(self.t(
@@ -3382,13 +4581,23 @@ impl Workbench {
                 "Check the service connection, then try again.",
                 "检查服务连接后重试。",
             ));
-            if ui.button(self.t("Reconnect", "重新连接")).clicked() {
+            if ui
+                .add(chrome::dialog_primary(self.t("Reconnect", "重新连接")))
+                .clicked()
+            {
                 self.connect(ui.ctx());
             }
             if let Some(error) = &self.error {
-                ui.collapsing(self.t("Error details", "错误详情"), |ui| {
-                    ui.add(egui::Label::new(error).selectable(true).wrap());
-                });
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width().min(420.), 34.),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        chrome::section(ui, "connection-error", self.t("Error details", "错误详情"), false, |ui| {
+                            let message = RichText::new(error).color(chrome::colors(ui).error);
+                            ui.add(egui::Label::new(message).selectable(true).wrap());
+                        });
+                    },
+                );
             }
         });
     }
@@ -3396,8 +4605,8 @@ impl Workbench {
     fn view_strip(&mut self, ui: &mut Ui) {
         egui::TopBottomPanel::top("views")
             .exact_height(chrome::VIEW_STRIP_HEIGHT)
-            .frame(chrome::strip().fill(PANEL).inner_margin(egui::Margin {
-                left: 6,
+            .frame(chrome::strip(ui.ctx()).fill(chrome::colors(ui).panel).inner_margin(egui::Margin {
+                left: if self.views.is_empty() { 22 } else { 6 },
                 ..egui::Margin::ZERO
             }))
             .show_inside(ui, |ui| {
@@ -3421,7 +4630,7 @@ impl Workbench {
                         let font = tab_font(index);
                         let width = ui
                             .painter()
-                            .layout_no_wrap(view.name.clone(), font, INK)
+                            .layout_no_wrap(view.name.clone(), font, chrome::colors(ui).ink)
                             .size()
                             .x;
                         (width.ceil() + 2.0 * (inset + 1.0)).clamp(66.0, 220.0)
@@ -3528,6 +4737,11 @@ impl Workbench {
         self.tape_hover_requested = false;
         let control_press = crate::CONTROL_PRESS.replace(false);
         let alt_press = crate::ALT_PRESS.replace(false);
+        // An editor, popup or interrupted frame must consume an Alt hold. Only
+        // restore the pending tap when this gesture actually gets plane input.
+        let rotated_tap = ctx.input(|i| self.plane.rotated_alt_tap(i, alt_press));
+        let pending_alt = self.plane.rotated_alt;
+        self.plane.cancel_rotated_alt();
         let mut alt_tap = std::mem::take(&mut self.alt_tap);
         self.alt_tap.consume_hold(ctx.input(|i| i.modifiers.alt));
         let drawing_line = self.is_native()
@@ -3567,13 +4781,19 @@ impl Workbench {
         if self.plugin_keyboard(ctx, editing_text) {
             return;
         }
+        let uninterrupted = ctx.input(|i| self.uninterrupted_input(i));
         #[cfg(not(target_arch = "wasm32"))]
         self.walkthrough_keyboard(
             ctx,
-            !editing_text && !self.document_modal() && !self.delivery.modal()
+            uninterrupted && !editing_text && !self.document_modal() && !self.delivery.modal()
                 && self.dialog.is_none() && self.confirm.is_none() && !self.tools_open
                 && !self.busy && !egui::Popup::is_any_open(ctx),
         );
+        if !uninterrupted {
+            self.paint_sample_press = false;
+            self.control_tap.consume_hold(ctx.input(|i| i.modifiers.ctrl));
+            return;
+        }
         if self.confirm.is_none()
             && !self.delivery.modal()
             && !self.document_modal()
@@ -3623,7 +4843,6 @@ impl Workbench {
                 && !self.busy
                 && self.confirm.is_none()
                 && locks.direction().is_some()
-                && ctx.input(|i| i.focused)
                 && ctx.memory(|m| m.has_focus(Self::value_field_id()))
             {
                 locks.begin_frame(true, true);
@@ -3644,7 +4863,31 @@ impl Workbench {
         if !popup_open && self.tracing_path() && self.trace_keyboard(ctx) {
             return;
         }
-        if !popup_open && (drawing_line || starting_line || moving) && ctx.input(|i| i.focused) {
+        if !popup_open && self.is_native() && self.tool == Tool::Paint {
+            ctx.input(|i| {
+                // A sample starts on mouse down. Releasing Alt before the
+                // button must never turn that click into a paint operation.
+                let press = i.events.iter().rev().find_map(|event| match event {
+                    egui::Event::PointerButton {
+                        button: egui::PointerButton::Primary, pressed: true, modifiers, ..
+                    } => Some(modifiers.alt),
+                    _ => None,
+                });
+                if let Some(alt) = press {
+                    self.paint_sample_press = alt;
+                } else if !i.pointer.primary_down() && !i.pointer.primary_released() {
+                    self.paint_sample_press = false;
+                }
+                // A plain press may already follow the tap in this frame.
+                // single_release rejects an actual Alt+button chord.
+                if alt_tap.single_release(alt_press, i.modifiers, &i.events, true)
+                    && (press == Some(false) || !i.pointer.any_down() && !i.pointer.any_released())
+                {
+                    self.paint_sample_armed = !self.paint_sample_armed;
+                }
+            });
+            self.alt_tap = alt_tap;
+        } else if !popup_open && (drawing_line || starting_line || moving) {
             if (drawing_line || moving)
                 && ctx.input(|i| alt_tap.single_release(alt_press, i.modifiers, &i.events, true))
             {
@@ -3685,19 +4928,11 @@ impl Workbench {
                 } else {
                     self.control_tap.press_changed(control_press, input.modifiers, &input.events)
                 };
-                let can_copy = self.is_native()
-                    && match &self.gesture {
-                        Gesture::MoveLinked { grip, .. } => self
-                            .part_selection
-                            .as_ref()
-                            .map_or(grip.kind != "vertex", |p| {
-                                p.parts().all(|p| p.closed() || p.has_geometry() && p.vertices.is_empty())
-                            }),
-                        Gesture::MoveBoundary { .. } => self.part_selection.is_some(),
-                        _ => false,
-                    };
+                let linked_toggle = self.is_native()
+                    && (matches!(self.gesture, Gesture::MoveLinked { .. })
+                        || matches!(self.gesture, Gesture::MoveBoundary { .. }) && self.part_selection.is_some());
                 if toggled && self.gesture.section_motion().is_none()
-                    && (can_copy
+                    && (linked_toggle
                         || !self.gesture.linked()
                             && !matches!(self.gesture, Gesture::MoveBoundary { .. }))
                 {
@@ -3716,18 +4951,43 @@ impl Workbench {
                         ) {
                             self.last_drawing = None;
                         }
-                        if can_copy && self.part_selection.is_some() {
-                            self.start_selected_move();
+                        if self.is_native() && matches!(self.tool, Tool::Move | Tool::Rotate) {
+                            self.toggle_part_copy(linked_toggle);
+                            if self.part_copy_blocked {
+                                // A shortcut in this same Ctrl hold must not
+                                // turn a rejected copy into a move on release.
+                                self.control_tap.consume_hold(input.modifiers.ctrl);
+                            }
                         }
                     }
                 }
             } else {
                 self.control_tap = Default::default();
             }
+            // An arrow before the first digit still locks a model axis.
+            // Arrows after that digit move the measurement cursor instead.
+            let value_input = self.take_value_input(input);
             if self.tool.has_plane() && !popup_open && input.focused
                 && !self.tools_open && self.annotation_viewport_tool().is_none()
                 && !self.paste_pending && !self.component_placement_active()
             {
+                if self.tool == Tool::RotatedRectangle && self.is_native()
+                    && let Gesture::Sketch { start, second } = self.gesture
+                {
+                    self.plane.rotated_alt = pending_alt;
+                    if rotated_tap {
+                        if let Some(base) = second {
+                            if self.plane.rotated_baseline.take().is_none() {
+                                self.plane.rotated_baseline = self.value_point.and_then(|cursor| {
+                                    crate::viewport::width_baseline(start, base, cursor.display().position)
+                                });
+                            }
+                        } else {
+                            self.plane.rotated_pinned = !self.plane.rotated_pinned;
+                            self.viewport.axis_lock = None;
+                        }
+                    }
+                }
                 self.plane_input(input);
             }
             if matches!(self.tool, Tool::Line | Tool::Move | Tool::Flip)
@@ -3784,6 +5044,12 @@ impl Workbench {
                 }
                 self.shift_down = input.modifiers.shift;
             }
+            if let Some(events) = value_input {
+                // An earlier Enter must not submit or discard this value.
+                input.events.retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Key { .. }));
+                input.events.extend(events);
+                return None;
+            }
             // Leave Escape for egui to close its popup. Consuming it here
             // leaves an invisible click target over the next viewport pick.
             if popup_open && input.key_pressed(Key::Escape) {
@@ -3799,6 +5065,17 @@ impl Workbench {
                 }
                 if self.follow_me.take().is_some() {
                     self.error = None;
+                    return None;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if !self.reference_selection().is_empty() && matches!(self.gesture, Gesture::Idle) {
+                    if self.alternate_mode && matches!(self.tool, Tool::Move | Tool::Rotate) {
+                        self.clear_single_use_mode();
+                        self.viewport.cancel_model_press();
+                        self.error = None;
+                        return None;
+                    }
+                    self.reference_image.selected.clear();
                     return None;
                 }
                 if self.reference_image.active() {
@@ -3834,7 +5111,7 @@ impl Workbench {
                     return None;
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                if self.cancel_terrain_placement() {
+                if self.cancel_terrain_step() {
                     return None;
                 }
                 if matches!(self.tool, Tool::Zoom | Tool::ZoomWindow)
@@ -3872,6 +5149,12 @@ impl Workbench {
                     if self.viewport.axis_lock.take().is_none() {
                         self.set_tool(Tool::Select);
                     }
+                    return None;
+                }
+                if self.tool == Tool::Paint && (self.paint_sample_armed || self.paint_sample_press) {
+                    self.paint_sample_armed = false;
+                    self.paint_sample_press = false;
+                    self.viewport.cancel_model_press();
                     return None;
                 }
                 // Cancel an armed copy, keep-base or cut before clearing the selection.
@@ -3936,31 +5219,6 @@ impl Workbench {
                 }
                 return None;
             }
-            if self.value_label().is_some() {
-                input.events.retain(|event| {
-                    if let egui::Event::Text(text) = event
-                        && text.starts_with(|ch: char| {
-                            ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.')
-                                || self.is_native() && ch == '='
-                                || self.tool == Tool::Zoom && ch == ','
-                                || self.is_native() && self.tool == Tool::Move
-                                    && matches!(ch, '[' | '<' | '［' | '＜')
-                                || self.array_seed.is_some() && matches!(ch, 'x'|'X'|'*'|'/'|'×')
-                        })
-                    {
-                        // A correction can arrive before the field has regained focus.
-                        if self.value_invalid {
-                            self.value_text.clear();
-                            self.value_invalid = false;
-                            self.error = None;
-                        }
-                        self.value_text.push_str(text);
-                        self.value_focus = true;
-                        return false;
-                    }
-                    true
-                });
-            }
             let action = self.shortcuts.consume(input, os, |action| {
                 action != Action::Search && action.visible(self)
             })?;
@@ -3979,9 +5237,12 @@ impl Workbench {
                         ).into());
                         return None;
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Action::AlignFace => return None,
                     Action::RepeatLast | Action::Cut | Action::Copy | Action::Paste
                     | Action::PasteInPlace | Action::Delete | Action::Hide | Action::Show
                     | Action::Lock | Action::Unlock | Action::MakeComponent | Action::MakeUnique
+                    | Action::EnterGroup
                     | Action::SplitComponent | Action::FlipAlong(_) | Action::ReverseFaces
                     | Action::OrientFaces | Action::SoftenEdges | Action::HardenEdges
                     | Action::FillLoops | Action::Solid(_) => return None,
@@ -3990,6 +5251,11 @@ impl Workbench {
             }
             Some(action)
         });
+        // Enter belongs to the measurement being opened this frame.
+        // A tool-level Enter would apply its previous settings instead.
+        if self.value_focus && action.is_none() {
+            return;
+        }
         if self.join_segments.open
             && !popup_open
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, Key::Enter))
@@ -4012,14 +5278,27 @@ impl Workbench {
             return;
         }
         if let Some(action) = action {
-            let restart_guide = self.is_native()
-                && action == Action::Tool(Tool::Tape)
-                && self.tool == Tool::Tape
-                && self.tape_mode == TapeMode::Lines;
+            #[cfg(not(target_arch = "wasm32"))]
+            if action == Action::Delete
+                && self.is_native()
+                && self.tool == Tool::Select
+                && self.selected.is_empty()
+                && !self.enabled(action, ctx)
+                && !self.paste_pending
+                && !popup_open
+                && !self.sheets_active()
+                && ctx.input(|i| i.focused && !i.pointer.any_down() && i.pointer.hover_pos().is_some())
+            {
+                // Keyboard dispatch precedes layout. Only this frame's active
+                // model pane can supply a hit, never a pick from a prior frame.
+                let frame = ctx.cumulative_frame_nr();
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("formo-hover-delete"), frame));
+                return;
+            }
+            let start_guide = self.is_native() && action == Action::Tool(Tool::Tape);
             self.run(ctx, action);
-            if restart_guide && self.tool == Tool::Tape {
-                self.tape_mode = TapeMode::Lines;
-                self.tape_hover_requested = true;
+            if start_guide && self.tool == Tool::Tape {
+                self.tape_hover_requested = self.tape_mode == TapeMode::Lines;
             }
         }
     }
@@ -4044,6 +5323,262 @@ impl Workbench {
             || self.about_modal()
             || self.vector_export.is_some()
             || self.import_modal()
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn header_follows_sidebar_labels_and_keeps_workspace_icons_by_the_file() {
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, String::new()).unwrap();
+    app.session = Some("header-test".into());
+    app.document_name = "Cabin.fm".into();
+    app.chinese = false;
+    let mut last_position = [None; 2];
+    for (width, labels) in [
+        (1680.0, false), (1680.0, true), (2200.0, false), (2200.0, true), (700.0, true),
+    ] {
+        app.imports.navigation.sidebar_labels = labels;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, 960.0))),
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| app.header(ctx));
+        let has_text = |label: &str| {
+            output.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label)
+            })
+        };
+        let icon_rect = |name: &str| {
+            let image = app.icons.image(name, 26.0).unwrap();
+            let egui::ImageSource::Texture(texture) = image.source(&ctx) else {
+                panic!("missing caption texture for {name}");
+            };
+            let item = output.shapes.iter().find(|s| s.shape.texture_id() == texture.id)
+                .unwrap_or_else(|| panic!("missing caption icon for {name} at {width}"));
+            let rect = item.shape.visual_bounding_rect();
+            assert!(item.clip_rect.contains_rect(rect), "{name} clipped at {width}");
+            rect
+        };
+        assert!(has_text("Cabin.fm"));
+        for text in ["Model", "Present", "Sheets", "Share", "Export", "中文", "✓ Saved"] {
+            assert_eq!(has_text(text), labels && width != 700.0, "{text} at {width}");
+        }
+        let model = icon_rect("model");
+        let palette = chrome::context_colors(&ctx);
+        assert!(output.shapes.iter().any(|s| {
+            let egui::Shape::Vec(parts) = &s.shape else { return false };
+            let [egui::Shape::Rect(fill), egui::Shape::Rect(mark), ..] = parts.as_slice() else {
+                return false;
+            };
+            fill.fill == palette.active && fill.rect.contains_rect(model)
+                && mark.fill == palette.marker
+                && mark.rect == Rect::from_min_size(fill.rect.min, Vec2::new(fill.rect.width(), 3.0))
+        }), "missing workspace fill or top marker at {width}, labels {labels}");
+        assert!(model.right() < icon_rect("present").left());
+        assert!(icon_rect("present").right() < icon_rect("sheet_pages").left());
+        if width == 700.0 {
+            assert!(icon_rect("sheet_pages").right() < icon_rect("search").left());
+            icon_rect("panel_options");
+        } else {
+            // A translated status can be wide. Check the gap to the end of
+            // the file block and verify that widening the window leaves it fixed.
+            let anchor = if labels { "✓ Saved" } else { "Cabin.fm" };
+            let end = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == anchor => {
+                    Some(s.shape.visual_bounding_rect().right())
+                }
+                _ => None,
+            }).unwrap();
+            let gap = model.left() - end;
+            assert!((0.0..=96.0).contains(&gap), "gap after {anchor} at {width}: {gap}");
+            if let Some(previous) = last_position[labels as usize].replace(model.left()) {
+                assert!((previous - model.left()).abs() <= 1.0);
+            }
+            assert!(icon_rect("share_model").right() < icon_rect("file_export").left());
+            let globe = output.shapes.iter().any(|s| matches!(s.shape, egui::Shape::Ellipse(_)));
+            assert_eq!(globe, !labels);
+            if !labels {
+                assert_eq!(model.size(), Vec2::splat(26.0));
+                let backgrounds: Vec<_> = output.shapes.iter()
+                    .map(|s| s.shape.visual_bounding_rect())
+                    .filter(|r| r.contains(model.center()))
+                    .collect();
+                assert!(backgrounds.iter().any(|rect|
+                    rect.size() == Vec2::new(54.0, 42.0) && rect.center() == model.center()
+                ), "icon {model:?}, backgrounds {backgrounds:?}");
+            }
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn header_localizes_a_new_project_without_renaming_a_saved_file() {
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+    app.session = Some("header-test".into());
+    app.imports.navigation.sidebar_labels = true;
+    for name in ["未命名.fm", "Untitled.fm"] {
+        app.document_name = name.into();
+        for saved in [false, true] {
+            app.document_path = saved.then(|| PathBuf::from(name));
+            for chinese in [true, false] {
+                app.chinese = chinese;
+                let expected = if saved { name } else { app.t("Untitled.fm", "未命名.fm") };
+                assert_eq!(app.document_label(), expected);
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1463., 823.))),
+                    ..Default::default()
+                };
+                let output = ctx.run(input, |ctx| app.header(ctx));
+                let shown = |text: &str| output.shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == text && !t.galley.elided)
+                });
+                assert!(shown(expected), "missing or clipped {expected}, saved={saved}, Chinese={chinese}");
+                assert_eq!(shown(app.t("✓ Saved", "✓ 已保存")), saved);
+                assert_eq!(shown(app.t("Unsaved", "未保存")), !saved);
+                assert_eq!(app.document_name, name);
+                assert!(!app.dirty);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn header_keeps_workspace_actions_clear_of_long_titles_and_search() {
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, String::new()).unwrap();
+    app.session = Some("header-test".into());
+    app.document_name = format!("{}.fm", "住宅改造方案 Apartment renovation ".repeat(4));
+    for (width, height, scale) in [
+        (819., 600., 1.), (820., 600., 1.), (1449., 900., 1.), (1450., 900., 1.),
+        (1280., 720., 0.875), (1920., 1080., 1.125),
+    ] {
+        if ctx.zoom_factor() != scale {
+            // egui resizes the previous frame on the first pass at a new scale.
+            ctx.set_zoom_factor(scale);
+            let _ = ctx.run(Default::default(), |_| {});
+        }
+        for (chinese, labels) in [(false, true), (true, true), (false, false), (true, false)] {
+            app.chinese = chinese;
+            app.imports.navigation.sidebar_labels = labels;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO, Vec2::new(width, height) / scale,
+                )),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| app.header(ctx));
+            let title = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == app.document_name => Some(t),
+                _ => None,
+            }).expect("missing project name");
+            assert!(title.galley.elided);
+            let mut end = title.pos.x + title.galley.size().x;
+            for icon in ["model", "present", "sheet_pages", "search", "panel_browser"] {
+                let image = app.icons.image(icon, 26.).unwrap();
+                let egui::ImageSource::Texture(texture) = image.source(&ctx) else { panic!() };
+                let item = output.shapes.iter().find(|s| s.shape.texture_id() == texture.id)
+                    .unwrap_or_else(|| panic!("missing {icon} at {width}, labels {labels}"));
+                let rect = item.shape.visual_bounding_rect();
+                assert!(rect.left() > end && item.clip_rect.contains_rect(rect),
+                    "{icon} overlaps or clips at {width}, labels {labels}, Chinese {chinese}");
+                end = rect.right();
+            }
+            if width / scale >= chrome::COMPACT_WIDTH {
+                for label in if chinese {
+                    ["模型", "演示", "图纸", "导出", "分享"]
+                } else {
+                    ["Model", "Present", "Sheets", "Export", "Share"]
+                } {
+                    let visible = output.shapes.iter().any(|s| {
+                        matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label
+                            && !t.galley.elided && t.galley.rows.len() == 1
+                            && s.clip_rect.contains_rect(Rect::from_min_size(t.pos, t.galley.size())))
+                    });
+                    assert_eq!(visible, labels, "{label} at {width}");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn toolbar_geometry_in_the_native_workbench_tracks_labels_and_window_size() {
+    use eframe::App;
+    let ctx = Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+    let mut frame = eframe::Frame::_new_kittest();
+    for (width, height, labels, tile, icon) in [
+        (1920., 1080., false, 90., 45.),
+        (1920., 1080., true, 108., 45.),
+        (1680., 960., false, 80., 40.),
+        (1280., 720., false, 70., 35.),
+        (1280., 720., true, 84., 35.),
+        (760., 640., true, 70., 35.),
+    ] {
+        app.imports.navigation.sidebar_labels = labels;
+        app.imports.navigation.interface_theme = if labels || width == 1680. {
+            chrome::InterfaceTheme::Light
+        } else {
+            chrome::InterfaceTheme::Dark
+        };
+        app.imports.navigation.accent = chrome::Accent::Blue;
+        app.imports.navigation.window_temperature_kelvin = 4500;
+        chrome::apply_appearance(&ctx, app.imports.navigation);
+        let mut output = egui::FullOutput::default();
+        for _ in 0..4 {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO, Vec2::new(width, height) / ctx.zoom_factor(),
+                )),
+                ..Default::default()
+            };
+            output = ctx.run(raw, |ctx| app.update(ctx, &mut frame));
+        }
+        // The central panel and view strip are the real edges of the canvas.
+        // This catches a growing inspector, an extra toolbar row or a new inset.
+        let scale = ctx.zoom_factor();
+        let left = if labels && width >= 820. { 132. } else { 108. };
+        let right = if width < 820. { 0. } else if width == 1280. { 366. } else { 402. };
+        let bounds = Rect::from_min_max(
+            egui::pos2(left, 126.),
+            egui::pos2(width / scale - right, height / scale - 48.),
+        );
+        let palette = chrome::context_colors(&ctx);
+        for (fill, expected) in [
+            (palette.canvas, bounds),
+            (palette.panel, Rect::from_min_size(bounds.min, Vec2::new(bounds.width(), 47.))),
+        ] {
+            assert!(output.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Rect(r) if r.fill == fill
+                    && (r.rect.min - expected.min).abs().max_elem() <= 1.0
+                    && (r.rect.max - expected.max).abs().max_elem() <= 1.0)
+            }), "workbench at {width} × {height}, labels {labels}, expected {expected:?}");
+        }
+        let image = app.icons.rail_image("select").unwrap();
+        let egui::ImageSource::Texture(texture) = image.source(&ctx) else {
+            panic!("missing select texture");
+        };
+        let icon_rect = output.shapes.iter()
+            .find(|s| s.shape.texture_id() == texture.id)
+            .unwrap_or_else(|| panic!("selection tool at {width}"))
+            .shape.visual_bounding_rect();
+        // The SVG has a 20-unit drawing inside a 24-unit box.
+        assert!((icon_rect.width() * scale * 20. / 24. - icon).abs() < 0.9);
+        assert!(output.shapes.iter().any(|s| {
+            let bounds = s.shape.visual_bounding_rect();
+            bounds.contains_rect(icon_rect)
+                && (bounds.size() * scale - Vec2::splat(tile)).abs().max_elem() < 0.1
+        }), "missing {tile} square behind {icon_rect:?} at {width}");
+        assert_eq!(ctx.zoom_factor(), icon / 40.);
     }
 }
 
@@ -4140,15 +5675,16 @@ fn scene_strip_reserves_both_controls_and_keeps_the_last_scene_visible() {
 }
 
 impl eframe::App for Workbench {
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        PAPER.to_normalized_gamma_f32()
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        visuals.panel_fill.to_normalized_gamma_f32()
     }
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        chrome::fit_workspace(ctx);
         // Observe cancellation before any shortcut or dialog consumes Escape.
         #[cfg(not(target_arch = "wasm32"))]
         self.check_pending_tool(ctx);
-        let narrow = chrome::narrow_workspace(ctx.content_rect().width());
+        let narrow = chrome::narrow_workspace(chrome::layout_width(ctx));
         if self.narrow_layout != narrow {
             // Reopening a compact inspector should not change the regular workspace.
             std::mem::swap(&mut self.inspector_open, &mut self.other_inspector_open);
@@ -4186,7 +5722,10 @@ impl eframe::App for Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_walkthrough();
         self.poll_imports(ctx);
+        self.icons.sync_theme(ctx);
         self.poll_drafting(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_layer_template(ctx);
         self.poll_entity_properties(ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_solid_inspector(ctx);
@@ -4260,7 +5799,7 @@ impl eframe::App for Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             self.terrain_dock(ctx);
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(CANVAS))
+                .frame(egui::Frame::new().fill(chrome::context_colors(ctx).canvas))
                 .show(ctx, |ui| {
                     self.view_strip(ui);
                     if self.session.is_none() {
@@ -4351,7 +5890,7 @@ impl eframe::App for Workbench {
                 ui.label(format!(
                     "{} {}",
                     self.t("Save changes to", "保存更改至"),
-                    self.document_name
+                    self.document_label()
                 ));
                 chrome::dialog_actions(ui, |ui| {
                     if ui
@@ -4519,12 +6058,11 @@ mod web_save_tests {
 
 fn vertical_rule(ui: &mut Ui, height: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, height), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 0, LINE);
+    ui.painter().rect_filled(rect, 0, chrome::colors(ui).line);
 }
 
-fn command_divider(ui: &mut Ui) {
-    let gap = if chrome::narrow_workspace(ui.ctx().content_rect().width()) { 8.0 } else { 11.0 };
+fn command_divider(ui: &mut Ui, gap: f32) {
     ui.add_space(gap);
-    vertical_rule(ui, 36.0);
+    vertical_rule(ui, 28.0);
     ui.add_space(gap);
 }

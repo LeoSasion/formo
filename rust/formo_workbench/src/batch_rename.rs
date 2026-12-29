@@ -239,8 +239,8 @@ impl Workbench {
         preview_row(
             ui,
             width,
-            RichText::new(self.t("Current name", "当前名称")).color(chrome::MUTED),
-            RichText::new(self.t("New name", "新名称")).color(chrome::MUTED),
+            RichText::new(self.t("Current name", "当前名称")).color(chrome::colors(ui).muted),
+            RichText::new(self.t("New name", "新名称")).color(chrome::colors(ui).muted),
         );
         ui.separator();
         let names = draft.names();
@@ -272,7 +272,7 @@ impl Workbench {
             .any(|((_, name), new)| name != new);
         if invalid && changed {
             ui.colored_label(
-                chrome::MARKER,
+                chrome::colors(ui).error,
                 if self.chinese {
                     format!("每个新名称须包含 1 至 {limit} 个可打印字符。")
                 } else {
@@ -285,7 +285,7 @@ impl Workbench {
                     "Names follow the order in the outliner. The preview updates as you type.",
                     "按结构树顺序改名。输入时会即时更新预览。",
                 ))
-                .color(chrome::MUTED)
+                .color(chrome::colors(ui).muted)
                 .size(14.0),
             );
         }
@@ -324,7 +324,7 @@ fn name_input(text: &mut String) -> egui::TextEdit<'_> {
 fn rename_field(ui: &mut Ui, width: f32, label: &str, field: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(Vec2::new(width, 0.0), Layout::top_down(Align::Min), |ui| {
         ui.set_width(width);
-        ui.label(RichText::new(label).color(chrome::MUTED).size(14.0));
+        ui.label(RichText::new(label).color(chrome::colors(ui).muted).size(14.0));
         field(ui);
     });
 }

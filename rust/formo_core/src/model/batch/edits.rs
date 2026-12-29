@@ -61,6 +61,14 @@ impl<H: Host> Batch<'_, H> {
     }
 
     fn stage_edit(&mut self, before: Object, edit: &ObjectEdit, index: usize) -> Result<&Object> {
+        if matches!(edit, ObjectEdit::Translate { .. } | ObjectEdit::Mirror { .. }
+            | ObjectEdit::RotateZ { .. } | ObjectEdit::Rotate { .. })
+        {
+            let owner = before.prototype_id.as_deref().unwrap_or(&before.id);
+            if let Some(images) = self.host.pictures(owner) {
+                for image in images { self.writable_layer(&image.layer)?; }
+            }
+        }
         let mut after = before.clone();
         let scale = self.scale;
         match edit {
@@ -402,6 +410,18 @@ impl<H: Host> Batch<'_, H> {
 
     pub(super) fn ungroup(&mut self, id: String) -> Result<Outcome> {
         let root = self.writable(formo_api::Target::Id { id })?;
+        if self.multi_ungroup_budget.is_some() {
+            let mut count = root.child_count;
+            for plan in self.patch.regroups() {
+                if plan.root.id == root.id {
+                    return fail("duplicate_target", "Select each group only once.");
+                }
+                count += plan.members.len();
+            }
+            if count > formo_api::MAX_GROUP_MEMBERS {
+                return fail("limit", "Dissolve at most 255 members together.");
+            }
+        }
         self.regroup(Vec::new(), root, None, Vec::new())
     }
 
@@ -412,26 +432,35 @@ impl<H: Host> Batch<'_, H> {
         ids: Option<Vec<String>>,
         parts: Vec<crate::model::Creation>,
     ) -> Result<Outcome> {
-        let mut plan =
-            self.host
-                .plan_regroup(path, root, ids, self.regroup_containers, |item, mesh| {
-                    self.control.check()?;
-                    if !self.allowed(&item.into()) {
-                        return fail(
-                            "locked",
-                            "Keep hidden, locked or protected members in place.",
-                        );
-                    }
-                    self.check_mesh_labels(mesh)
-                })?;
-        plan.extracted = parts;
+        let plan = self.host.plan_regroup(
+            path,
+            root,
+            ids,
+            parts,
+            self.regroup_containers,
+            self.multi_ungroup_budget.as_ref(),
+            |item, mesh| {
+                self.control.check()?;
+                if !self.allowed(&item.into()) {
+                    return fail(
+                        "locked",
+                        "Keep hidden, locked or protected members in place.",
+                    );
+                }
+                self.check_mesh_labels(mesh)
+            },
+        )?;
         let result = Outcome::Reparented {
             parent: plan.parent_change(),
             ids: plan.members.clone(),
         };
         self.patch.attribute_topics.layers |= plan.root.layer.is_some();
         self.patch.attribute_topics.materials |= plan.root.material.is_some();
-        self.patch.regroup = Some(Box::new(plan));
+        if self.multi_ungroup_budget.is_some() && self.patch.regroup.is_some() {
+            self.patch.additional_regroups.push(plan);
+        } else {
+            self.patch.regroup = Some(Box::new(plan));
+        }
         Ok(result)
     }
 

@@ -14,7 +14,7 @@ use super::{
     appearance::{AppearanceSnapshot, FaceMode, PaneAppearance},
 };
 use crate::{
-    chrome::{self, LINE, MARKER, MUTED, PANEL},
+    chrome,
     viewport::{
         CaptureSource, CubeFace, HomeCamera, SelectionOutline, View, Viewport, ViewportCursor,
         ViewportResponse, ViewportTool,
@@ -782,7 +782,7 @@ impl Workbench {
                             if layout == choice {
                                 chrome::accent(ui.painter(), rect);
                             } else if response.hovered() {
-                                ui.painter().rect_filled(rect, 0.0, LINE);
+                                ui.painter().rect_filled(rect, 0.0, chrome::colors(ui).line);
                             }
                             layout_icon(ui, Pos2::new(rect.left() + 22.0, rect.center().y), choice);
                             ui.painter().text(
@@ -790,7 +790,7 @@ impl Workbench {
                                 egui::Align2::LEFT_CENTER,
                                 title,
                                 egui::FontId::proportional(14.0),
-                                chrome::INK,
+                                chrome::colors(ui).ink,
                             );
                             if response.clicked() {
                                 if layout != choice {
@@ -870,9 +870,9 @@ impl Workbench {
                     rect,
                     0.,
                     if moving || response.hovered() {
-                        MUTED
+                        chrome::colors(ui).muted
                     } else {
-                        LINE
+                        chrome::colors(ui).line
                     },
                 );
             }
@@ -930,6 +930,30 @@ impl Workbench {
         }
     }
 
+    pub(super) fn uninterrupted_input(&self, input: &egui::InputState) -> bool {
+        // A cursor may leave and return between repaints. Only an
+        // interruption between press and release breaks capture. A
+        // leave before a new press must not swallow the first click.
+        let mut held = self.view_grid.pointer.map(|p| p.button)
+            .or_else(|| self.view_grid.dragging.map(|_| egui::PointerButton::Primary));
+        let interrupted = input.events.iter().any(|event| match event {
+            egui::Event::WindowFocused(false) => true,
+            egui::Event::PointerGone => held.is_some(),
+            egui::Event::PointerButton { button, pressed, .. } => {
+                if *pressed && matches!(button, egui::PointerButton::Primary
+                    | egui::PointerButton::Secondary | egui::PointerButton::Middle)
+                {
+                    held.get_or_insert(*button);
+                } else if !*pressed && held == Some(*button) {
+                    held = None;
+                }
+                false
+            }
+            _ => false,
+        });
+        input.focused && !interrupted && (held.is_none() || input.pointer.hover_pos().is_some())
+    }
+
     pub(super) fn model_panes(
         &mut self,
         ui: &mut Ui,
@@ -937,12 +961,6 @@ impl Workbench {
         render: Option<&RenderState>,
     ) -> Option<ViewportCursor> {
         let rect = ui.available_rect_before_wrap();
-        let (panes, bars) = arrange(
-            self.view_grid.layout,
-            self.view_grid.lines,
-            self.view_grid.expanded,
-            rect,
-        );
         let (start, down, focused, hover) = ui.input(|input| {
             let start = input.events.iter().find_map(|event| match event {
                 egui::Event::PointerButton {
@@ -966,15 +984,16 @@ impl Workbench {
                 self.view_grid
                     .pointer
                     .is_some_and(|press| input.pointer.button_down(press.button)),
-                // Focus may have returned by the time the frame is painted.
-                // Never attach the old gesture to a release across that gap.
-                input.focused && !input.events.iter().any(|event| {
-                    matches!(event, egui::Event::WindowFocused(false))
-                }),
+                self.uninterrupted_input(input),
                 input.pointer.hover_pos(),
             )
         });
-        if !focused || (self.view_grid.pointer.is_some() && hover.is_none()) {
+        if !focused {
+            // Restore split positions before auto-fitting cameras for this frame.
+            self.cancel_divider_drag();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.interrupt_trace();
+            self.texture_position.interrupt_drag();
             self.view_grid.pointer = None;
             self.cancel_native_line();
             if !self.busy {
@@ -982,6 +1001,12 @@ impl Workbench {
             }
             self.viewport.cancel_model_press();
         }
+        let (panes, bars) = arrange(
+            self.view_grid.layout,
+            self.view_grid.lines,
+            self.view_grid.expanded,
+            rect,
+        );
         let blocked = self.document_modal()
             || self.delivery.modal()
             || self.confirm.is_some()
@@ -1017,7 +1042,6 @@ impl Workbench {
         {
             self.view_grid.notice_press = None;
         }
-        self.check_box_grip(focused && !blocked && hover.is_some());
         let on_pane = |position: Pos2| {
             panes
                 .iter()
@@ -1057,6 +1081,12 @@ impl Workbench {
                 activated,
             });
         }
+        // A captured release still has its own endpoint when the cursor
+        // leaves after mouse-up. An earlier interruption revoked capture.
+        let finishing_grip = self.view_grid.pointer.is_some_and(|press| {
+            press.button == egui::PointerButton::Primary && ui.input(|i| i.pointer.primary_released())
+        });
+        self.check_box_grip(focused && !blocked && (hover.is_some() || finishing_grip));
         let active = self.viewport.slot();
         #[cfg(windows)]
         self.navigate_ndof(
@@ -1089,6 +1119,7 @@ impl Workbench {
         let lock = self.viewport.axis_lock;
         let mut input: Option<(usize, ViewportResponse)> = None;
         let mut cursor = None;
+        let mut image_preview = None;
         // Resolve the pointer's transform once. Every pane paints that matrix in the same frame.
         let slots = pointing
             .into_iter()
@@ -1120,6 +1151,9 @@ impl Workbench {
                 && !notice_input
                 && self.view_grid.dragging.is_none()
                 && pointing == Some(slot);
+            // All live panes share the same geometry and image indices.
+            // Forward this frame's world corners, before per-camera facing.
+            self.viewport.image_preview = image_preview.clone();
             let response = self.render_model_pane(
                 &mut view_ui,
                 interactive,
@@ -1129,11 +1163,24 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             self.draw_solid_inspector(&view_ui, slot == active);
             #[cfg(not(target_arch = "wasm32"))]
-            self.draw_site(&view_ui);
+            let response = {
+                let mut response = response;
+                let pointer = if response.hover_delete.is_some() || response.hover_delete_group.is_some() {
+                    ui.input(|i| i.pointer.hover_pos())
+                } else {
+                    None
+                };
+                if self.draw_site(&view_ui, pointer) {
+                    response.hover_delete = None;
+                    response.hover_delete_group = None;
+                }
+                response
+            };
             if response.cursor.is_some() {
                 cursor = response.cursor;
             }
             if interactive {
+                image_preview = self.viewport.image_preview.clone();
                 self.line_locks = self.viewport.line_locks;
                 input = Some((slot, response));
             }
@@ -1174,6 +1221,13 @@ impl Workbench {
                 // the editing context. A subsequent outside click still exits.
                 if activated && self.tool == Tool::Select && response.outside_group {
                     response.clicked = false;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if !activated && !blocked && !popup_open && !self.tracing_path()
+                    && (response.hover_delete.is_some() || response.hover_delete_group.is_some())
+                {
+                    self.request_hover_removal(ui.ctx(), response.hover_delete, response.hover_delete_group);
+                    return cursor;
                 }
                 if let Some(context) = response.context.take() {
                     self.viewport_menu(
@@ -1239,7 +1293,7 @@ impl Workbench {
             tool
         } else if !self.busy && self.tool == Tool::Flip {
             ViewportTool::Flip(self.viewport.axis_lock)
-        } else if !interactive {
+        } else if !interactive || self.part_copy_blocked {
             ViewportTool::Select
         } else if self.busy {
             match self.tool {
@@ -1294,6 +1348,7 @@ impl Workbench {
         };
         self.viewport.plane_hint = self.plane.hint(&self.viewport);
         self.viewport.rectangle_lock = self.plane.rectangle;
+        self.viewport.rotated_baseline = self.plane.rotated_baseline;
         #[cfg(not(target_arch = "wasm32"))]
         self.viewport.arc_start.clone_from(&self.plane.arc_start);
         let copy = self.alternate_mode
@@ -1311,6 +1366,31 @@ impl Workbench {
         let selectable = self.is_native() && self.edit_path.is_empty() && !self.busy;
         #[cfg(not(target_arch = "wasm32"))]
         let picking_move_base = matches!(tool, ViewportTool::Move(None));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let active_image = matches!(self.gesture, super::Gesture::Idle | super::Gesture::MoveReference { .. }
+                | super::Gesture::Scale { image: Some(_), .. }
+                | super::Gesture::Rotate { selection: Some(super::modeling_tools::RotationTarget::Image(_)), .. });
+            self.viewport.reference_motion = (selectable && active_image
+                && matches!(tool, ViewportTool::Move(_) | ViewportTool::Rotate { .. } | ViewportTool::Scale { .. })
+                && (!matches!(tool, ViewportTool::Scale { .. }) || self.reference_selection().iter().all(|p| self.can_edit_reference(p)))
+                && selection.is_empty() && self.part_selection.is_none() && self.edit_instances.is_none()
+                && self.selected_guides.is_empty() && self.hidden_selection.is_empty()
+                && self.annotations.selected_plane.is_none()
+                && self.annotations.selected_labels.is_empty() && self.annotations.selected_dimensions.is_empty())
+                .then(|| crate::viewport::ReferenceMotion {
+                    materials: self.reference_selection().iter().map(|p| p.material.clone()).collect(),
+                    start: match &self.gesture {
+                        super::Gesture::MoveReference { grip, .. } => Some(grip.anchor),
+                        _ => None,
+                    },
+                    target: self.value_point,
+                    turn: match &self.gesture {
+                        super::Gesture::Rotate { center, preview_angle: Some(angle), .. } => Some((*center, *angle)),
+                        _ => None,
+                    },
+                });
+        }
         let response = self.viewport.show_parts(
             ui,
             selection,
@@ -1332,6 +1412,20 @@ impl Workbench {
                 selectable,
             },
         );
+        // Each live pane shows the selection even while the pointer is in
+        // the inspector. Use its own camera and clip before tool overlays.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.viewport.shows_model()
+            && response
+                .context
+                .as_ref()
+                .is_some_and(|canvas| ui.is_rect_visible(canvas.rect))
+        {
+            for selected in self.reference_selection() {
+                self.viewport
+                    .draw_selected_reference(ui.painter(), &selected.material);
+            }
+        }
         if response.lens_changed {
             self.cancel_lens_input();
             self.mark_document_changed();
@@ -1348,7 +1442,7 @@ impl Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let pointer = (interactive && self.is_native() && !self.busy
-                && picking_move_base
+                && picking_move_base && self.reference_selection().is_empty() && response.reference_pick.is_none()
                 && self.tool == Tool::Move && matches!(self.gesture, super::Gesture::Idle)
                 && self.edit_instances.is_none() && self.part_selection.is_none()
                 && self.selected_guides.is_empty() && self.hidden_selection.is_empty()
@@ -1384,7 +1478,7 @@ impl Workbench {
                 self.trace_pointer(ui, &response);
             }
             self.paint_north(ui, &response);
-            self.paint_reference_image(ui, &response);
+            self.paint_reference_placement(ui, &response);
             self.paint_component_preview(ui, &response);
             self.paint_solid_text_placement(ui, &response);
         }
@@ -1405,7 +1499,7 @@ impl Workbench {
             .layout_no_wrap(
                 name.to_owned(),
                 egui::FontId::proportional(15.),
-                chrome::INK,
+                chrome::colors(ui).ink,
             )
             .size()
             .x;
@@ -1433,13 +1527,13 @@ impl Workbench {
             enabled && self.enabled(Action::ToggleSectionBox, ui.ctx()),
             egui::Button::new(RichText::new(format!("×  {name}")).size(15.))
                 .min_size(rect.size())
-                .fill(PANEL)
+                .fill(chrome::colors(ui).panel)
                 .truncate(),
         );
         chip.painter().vline(
             stop.rect.left() + 1.,
             stop.rect.y_range(),
-            Stroke::new(2_f32, MARKER),
+            Stroke::new(2_f32, chrome::colors(ui).marker),
         );
         #[cfg(feature = "qa-benchmark")]
         ui.ctx()
@@ -1464,16 +1558,6 @@ impl Workbench {
             self.view_grid.hidden[slot].as_ref().unwrap()
         };
         let camera = pane.standard_view();
-        let action = camera.map_or(
-            if pane.two_point() {
-                Action::TwoPoint
-            } else if pane.perspective() {
-                Action::Perspective
-            } else {
-                Action::Parallel
-            },
-            Action::Standard,
-        );
         let label = camera.map_or_else(
             || {
                 if pane.two_point() {
@@ -1514,36 +1598,27 @@ impl Workbench {
             egui::Button::new(RichText::new(format!("{label}  ⌄")).size(16.0))
                 .min_size(Vec2::new(68.0, 34.0))
                 .wrap_mode(egui::TextWrapMode::Extend)
-                .fill(if active { chrome::ACTIVE } else { PANEL }),
+                .fill(if active { chrome::colors(ui).active } else { chrome::colors(ui).panel }),
         );
         if active {
             chip.painter().vline(
                 response.rect.left(),
                 response.rect.y_range(),
-                Stroke::new(2.0_f32, MARKER),
+                Stroke::new(2.0_f32, chrome::colors(ui).marker),
             );
         }
         if response.clicked() {
             self.activate_pane(slot);
         }
-        egui::Popup::menu(&response).show(|menu| {
-            for option in [Action::Perspective, Action::TwoPoint, Action::Parallel]
-                .into_iter()
-                .chain(CubeFace::ALL.into_iter().map(Action::Standard))
-            {
-                if menu
-                    .add_enabled(
-                        self.enabled(option, menu.ctx()),
-                        egui::Button::new(option.label(self)).selected(option == action),
-                    )
-                    .clicked()
-                {
-                    self.run(menu.ctx(), option);
-                    menu.close();
-                }
+        chrome::menu(&response).width(self.command_menu_width()).show(|menu| {
+            for option in [Action::Perspective, Action::TwoPoint, Action::Parallel] {
+                self.menu_item(menu, option);
             }
             menu.separator();
+            self.standard_views(menu);
+            menu.separator();
             menu.menu_button(self.t("Face style", "面样式"), |menu| {
+                menu.set_width(228.);
                 for (style, en, zh) in [
                     (FaceMode::Textures, "Shaded with textures", "纹理着色"),
                     (FaceMode::Shaded, "Shaded", "着色"),
@@ -1551,10 +1626,7 @@ impl Workbench {
                     (FaceMode::Monochrome, "Monochrome", "单色"),
                     (FaceMode::Wireframe, "Wireframe", "线框"),
                 ] {
-                    if menu
-                        .selectable_label(self.viewport.face_mode() == style, self.t(en, zh))
-                        .clicked()
-                    {
+                    if chrome::menu_row(menu, self.t(en, zh), "", self.viewport.face_mode() == style, true).clicked() {
                         self.edit(
                             menu.ctx(),
                             json!({"op":"appearance_set", "style":{"face_mode":style}}),
@@ -1564,16 +1636,7 @@ impl Workbench {
                 }
             });
             for option in [Action::LockView, Action::ExpandView] {
-                let button = egui::Button::new(option.label(self))
-                    .selected(option == Action::LockView && self.viewport.locked);
-                if menu
-                    .add_enabled(self.enabled(option, menu.ctx()), button)
-                    .on_hover_text(self.shortcuts.label(option, menu.ctx()))
-                    .clicked()
-                {
-                    self.run(menu.ctx(), option);
-                    menu.close();
-                }
+                self.menu_item(menu, option);
             }
         });
     }
@@ -1589,7 +1652,7 @@ fn axis_id(axis: Axis) -> usize {
 
 fn layout_icon(ui: &Ui, center: Pos2, layout: ViewLayout) {
     let rect = Rect::from_center_size(center, Vec2::new(23.0, 16.0));
-    let stroke = Stroke::new(1.1_f32, chrome::INK);
+    let stroke = Stroke::new(1.1_f32, chrome::colors(ui).ink);
     ui.painter()
         .rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
     let columns = layout.columns();

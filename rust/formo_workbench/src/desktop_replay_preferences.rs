@@ -11,6 +11,11 @@ pub(super) fn click(ctx: &Context, raw: &mut RawInput, step: u16, id: &str) -> R
     let pos = ctx
         .data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(id)))
         .ok_or(id)?;
+    click_at(raw, step, pos);
+    Ok(())
+}
+
+fn click_at(raw: &mut RawInput, step: u16, pos: egui::Pos2) {
     raw.events.push(Event::PointerMoved(pos));
     if step % 3 != 0 {
         raw.events.push(Event::PointerButton {
@@ -20,20 +25,55 @@ pub(super) fn click(ctx: &Context, raw: &mut RawInput, step: u16, id: &str) -> R
             modifiers: Modifiers::NONE,
         });
     }
-    Ok(())
+}
+
+fn clear_replacement_controls(ctx: &Context) {
+    ctx.data_mut(|d| {
+        d.remove::<bool>(egui::Id::new("qa-library-stale"));
+        d.remove::<egui::Pos2>(egui::Id::new("qa-library-apply"));
+    });
+}
+
+fn check_replacement_draft(ctx: &Context, stale: bool) -> Result<(), String> {
+    check(
+        ctx.data(|d| d.get_temp::<bool>(egui::Id::new("qa-library-stale"))) == Some(stale)
+            && ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-library-apply"))).is_some(),
+        "replacement draft must reflect the current selection",
+    )
+}
+
+fn click_model_source(
+    ctx: &Context,
+    raw: &mut RawInput,
+    step: u16,
+    source: &str,
+) -> Result<(), String> {
+    let key = egui::Id::new(("qa-insert-model", source.to_owned()));
+    let pos = ctx.data(|d| d.get_temp::<egui::Pos2>(key)).ok_or("source model choice")?;
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-model-source"), pos));
+    click(ctx, raw, step, "qa-model-source")
 }
 
 fn scroll_to_hatch(ctx: &Context, raw: &mut RawInput, pattern: &str) -> Result<(), String> {
+    scroll_to_option(ctx, raw, "hatch", pattern)
+}
+
+fn scroll_to_option(ctx: &Context, raw: &mut RawInput, menu: &str, pattern: &str) -> Result<(), String> {
     // Scroll the actual row into view, even if a previous
     // project left the list at a different offset.
     let center = ctx
-        .data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-hatch-menu")))
-        .ok_or("hatch popup")?;
+        .data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(format!("qa-{menu}-menu"))))
+        .ok_or("missing popup")?;
     let row = ctx
-        .data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(format!("qa-hatch-row-{pattern}"))))
-        .ok_or("hatch row")?;
+        .data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(format!("qa-{menu}-row-{pattern}"))))
+        .ok_or("missing option")?;
     let steps = ((center.y - row.y) / 7.).round() as i32;
     eprintln!("scroll {pattern} from {row:?} toward {center:?} in {steps} steps");
+    wheel_steps(raw, steps);
+    Ok(())
+}
+
+fn wheel_steps(raw: &mut RawInput, steps: i32) {
     for _ in 0..steps.unsigned_abs().min(384) {
         raw.events.push(Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
@@ -41,6 +81,13 @@ fn scroll_to_hatch(ctx: &Context, raw: &mut RawInput, pattern: &str) -> Result<(
             modifiers: Modifiers::NONE,
         });
     }
+}
+
+// Inspector scroll survives a project switch. Leave the header accessible to
+// the next suite, using the same pointer and wheel path as a user.
+fn scroll_layers_to_top(ctx: &Context, raw: &mut RawInput) -> Result<(), String> {
+    click(ctx, raw, 0, "qa-hatch-type")?;
+    wheel_steps(raw, (ctx.content_rect().height() / 7.).ceil() as i32);
     Ok(())
 }
 
@@ -1108,6 +1155,291 @@ impl Replay {
         Ok(())
     }
 
+    pub(super) fn qt_sections_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let source = self.path.with_file_name("qt-sections-source.fm");
+        let copy = self.path.with_file_name("qt-sections.fm");
+        let saved = egui::Id::new("qt-sections");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |path: &std::path::Path| fs::read(path).map_err(|e| e.to_string());
+        let capture = |label: &str| -> Result<(), String> {
+            // Panel spans [0,4] x [0,3]. Sample its far edge on either side
+            // of y=1, away from the axes and cut. Project at capture time.
+            let mut centers = Vec::new();
+            for base in [0.2, 1.6] {
+                for i in 0..9 {
+                    let p = self
+                        .app
+                        .viewport
+                        .replay_position([4., base + i as f32 * 0.075, 0.])
+                        .ok_or("Panel edge outside the Plan viewport")?
+                        * ctx.pixels_per_point();
+                    centers.push((p.x as usize, p.y as usize));
+                }
+            }
+            ctx.data_mut(|d| d.insert_temp(saved.with(label), centers));
+            let path = copy.with_file_name(format!("qt-sections-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+            Ok(())
+        };
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let label = match path.file_name().and_then(|s| s.to_str()) {
+                Some("qt-sections-plan.png") => "plan",
+                Some("qt-sections-reverse.png") => "reverse",
+                _ => continue,
+            };
+            let centers = ctx
+                .data(|d| d.get_temp::<Vec<(usize, usize)>>(saved.with(label)))
+                .ok_or("missing projected Panel edge")?;
+            // Local contrast avoids relying on the face colour, background or
+            // exact antialiasing. The visible portion swaps after reversal.
+            let mut contrast = [0u32; 2];
+            for (i, (x, y)) in centers.into_iter().enumerate() {
+                check(
+                    x >= 3 && y >= 3 && x + 3 < image.size[0] && y + 3 < image.size[1],
+                    "Panel sample outside the screenshot",
+                )?;
+                let mut lo = u16::MAX;
+                let mut hi = 0;
+                for u in x - 3..=x + 3 {
+                    for v in y - 3..=y + 3 {
+                        let c = image[(u, v)];
+                        let sum = u16::from(c.r()) + u16::from(c.g()) + u16::from(c.b());
+                        lo = lo.min(sum);
+                        hi = hi.max(sum);
+                    }
+                }
+                contrast[i / 9] += u32::from(hi - lo);
+            }
+            let visible = usize::from(label == "plan");
+            eprintln!("qt-sections {label} Panel edge contrast {contrast:?}");
+            check(
+                contrast[visible] > contrast[1 - visible] + 9 * 3 * 12,
+                "Panel edge must switch sides of North after reversing the cut",
+            )?;
+            ctx.data_mut(|d| d.insert_temp(saved.with(("pixels", label)), true));
+        }
+        eprintln!(
+            "qt-sections {n} box={:?} error={:?}",
+            self.app.active_section_box(),
+            self.app.error
+        );
+        match n {
+            0 | 11 | 21 => {
+                if n == 0 {
+                    // Qt uses a shared UID namespace and separate, unsorted lists.
+                    // An omitted plane.active is false; an omitted box.active is true.
+                    let mut qt: serde_json::Value = serde_json::from_slice(include_bytes!(
+                        "../../formo_core/tests/fixtures/qt-scenes.fm"
+                    ))
+                    .map_err(|e| e.to_string())?;
+                    let scene = &mut qt["scene"];
+                    scene["section_planes"] = json!([
+                        {"uid":43,"name":"East","symbol":"E","point":[2,0,0],"normal":[1,0,0],"active":true,"layer":"Roof"},
+                        {"uid":19,"name":"North","symbol":"N","point":[0,1,0],"normal":[0,-1,0]}
+                    ]);
+                    scene["section_boxes"] = json!([
+                        {"uid":12,"name":"Outer","lo":[0,-1,-1],"hi":[6,6,2]},
+                        {"uid":7,"name":"Bay","lo":[0,-1,-1],"hi":[4,4,1],"active":false}
+                    ]);
+                    scene["saved_views"][0]["section"] = json!({
+                        "active":19,"box":7,"planes_shown":false,"cuts_shown":true
+                    });
+                    // Peer spans x=6..10, outside Bay. Keep Panel inside the box.
+                    let peer = scene["groups"][1]["uid"].clone();
+                    scene["saved_views"][0]["hidden_objects"] = json!([peer]);
+                    scene["saved_views"][1]["section"]["active"] = json!(43);
+                    let bytes = serde_json::to_vec(&qt).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source)
+                        .and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(saved.with("source"), bytes));
+                }
+                let path = if n == 0 { &source } else { &copy };
+                let bytes = read(path)?;
+                if n != 0 {
+                    let fm: serde_json::Value =
+                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                    check(
+                        fm["igz_format"] == 42 && fm["content_format"] == 20,
+                        "version the Qt scene references without losing the original content format",
+                    )?;
+                }
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes,
+                    },
+                );
+            }
+            1..=8 | 12..=17 | 22..=24 => {
+                check(
+                    self.app.document_path.as_ref() == Some(if n <= 8 { &source } else { &copy }),
+                    "edit only the expected isolated Qt fixture or its native copy",
+                )?;
+                let scene = self.stored_view_scene()?;
+                let sections = scene["sections"].as_array().ok_or("missing Qt sections")?;
+                let row = |id: u64| {
+                    sections
+                        .iter()
+                        .find(|s| s["id"] == id)
+                        .ok_or_else(|| format!("missing Qt section {id}"))
+                };
+                let (east, north, bay, outer) = (row(43)?, row(19)?, row(7)?, row(12)?);
+                let initial = matches!(n, 1 | 3);
+                let street = matches!(n, 7 | 23);
+                let plan = !initial && !street;
+                let reversed = matches!(n, 13 | 15..=17 | 22..=24);
+                check(
+                    self.app.views.len() == 2
+                        && self.app.objects.len() == 2
+                        && sections.len() == 4
+                        && east["name"] == "East"
+                        && east["layer"] == "Roof"
+                        && east["shape"]["symbol"] == "E"
+                        && east["shape"]["plane"]["origin"] == json!([2., 0., 0.])
+                        && north["name"] == "North"
+                        && north["shape"]["symbol"] == "N"
+                        && north["shape"]["plane"]["normal"]
+                            == json!([0., if reversed { 1. } else { -1. }, 0.])
+                        && bay["name"] == "Bay"
+                        && bay["shape"]["hi"] == json!([4., 4., 1.])
+                        && outer["name"] == "Outer"
+                        && outer["shape"]["hi"] == json!([6., 6., 2.]),
+                    "preserve the two plane identities, layer, symbols, edited orientation and both boxes",
+                )?;
+                let active_box = if initial {
+                    Some((12, "Outer"))
+                } else if plan {
+                    Some((7, "Bay"))
+                } else {
+                    None
+                };
+                check(
+                    east["active"] == !plan
+                        && north["active"] == plan
+                        && outer["active"] == initial
+                        && bay["active"] == plan
+                        && self.app.active_section_box() == active_box
+                        && self
+                            .app
+                            .layers
+                            .iter()
+                            .any(|l| l.name == "Roof" && l.visible != plan)
+                        && self.app.objects[0].name == "Panel"
+                        && !self.app.objects[0].hidden
+                        && self.app.objects[1].name == "Peer"
+                        && self.app.objects[1].hidden == plan,
+                    "recall plane and box by UID independently of layer and object masks",
+                )?;
+                let aids = self.app.viewport.modeling_aids();
+                check(
+                    east["frame"] == true
+                        && outer["frame"] == true
+                        && north["frame"] == (n < 5)
+                        && bay["frame"] == (n < 6)
+                        && aids.show_section_planes != plan
+                        && aids.show_section_cuts,
+                    "Qt scene switches must not restore individual frames",
+                )?;
+                let views = &scene["named_scenes"]["views"];
+                let saved_section = |i: usize| &views[i]["qt_display"]["section"];
+                check(
+                    saved_section(0)["active"] == 19
+                        && saved_section(0)["box"] == 7
+                        && saved_section(0)["planes_shown"] == false
+                        && saved_section(1)["active"] == 43
+                        && saved_section(1)["box"].is_null()
+                        && views[0]["qt_display"]["yaw"] == -0.1234567890123456
+                        && views[0]["folder"] == "Upper",
+                    "preserve original Qt scene references and camera precision",
+                )?;
+                match n {
+                    1 | 6 | 7 | 22 => {
+                        let id = self.app.views[usize::from(matches!(n, 6 | 22))].id.clone();
+                        self.app.show_scene(ctx, &id);
+                    }
+                    2 | 13 | 23 => key(raw, Key::Z, ctrl),
+                    3 | 14 => key(raw, Key::Y, ctrl),
+                    4 => self
+                        .app
+                        .edit(ctx, json!({"op":"section_frame","id":19,"shown":false})),
+                    5 => self
+                        .app
+                        .edit(ctx, json!({"op":"section_box_edit","id":7,"frame":false})),
+                    8 => {
+                        capture("plan")?;
+                        check(
+                            !copy.try_exists().map_err(|e| e.to_string())?,
+                            "fresh migration destination",
+                        )?;
+                        let reply = self.app.begin_save(ctx);
+                        crate::api::native_download(
+                            self.app.native.clone().unwrap(),
+                            self.app.session.clone().unwrap(),
+                            self.app.modeling.revision().unwrap().into(),
+                            self.app.capture_native_view(),
+                            Some(copy.clone()),
+                            reply,
+                        );
+                    }
+                    12 => self.app.edit(ctx, json!({"op":"section_reverse","id":19})),
+                    15 => capture("reverse")?,
+                    16 | 24 => key(raw, Key::S, ctrl),
+                    17 => check(!self.app.dirty, "save the edited native section")?,
+                    _ => unreachable!(),
+                }
+            }
+            9 | 19 | 25 => {
+                if n == 25 {
+                    check(
+                        ["plan", "reverse"].into_iter().all(|label| {
+                            ctx.data(|d| d.get_temp::<bool>(saved.with(("pixels", label))))
+                                == Some(true)
+                        }),
+                        "verify both Panel screenshots before closing the native file",
+                    )?;
+                }
+                let original = ctx
+                    .data(|d| d.get_temp::<Vec<u8>>(saved.with("source")))
+                    .ok_or("missing Qt source bytes")?;
+                check(
+                    !self.app.dirty
+                        && self.app.document_path.as_ref() == Some(&copy)
+                        && read(&source)? == original,
+                    "only save to the new native file and leave the Qt original byte-identical",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            10 | 20 | 26 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to the isolated seed document",
+            )?,
+            18 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
     pub(super) fn section_defaults_cycle(
         &mut self,
         ctx: &Context,
@@ -1310,6 +1642,205 @@ impl Replay {
             }
             39..=41 => click(ctx, raw, n - 39, "qa-cut-default")?,
             42..=44 => click(ctx, raw, n - 42, "qa-cut-apply")?,
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn section_layer_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        use crate::app::actions::{Dialog, NameTarget};
+        let file = "section-layer.fm";
+        let path = self.path.with_file_name(file);
+        let id = egui::Id::new(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let default = formo_api::DEFAULT_LAYER;
+        let layer = "Cuts";
+        let button = |i: u16| [None, Some(true), Some(false)][usize::from(i)];
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                path.with_file_name(format!("section-layer-{label}.png")),
+            )))
+        };
+        let selected = |name: &str| {
+            check(
+                self.app.annotations.selected_plane == Some(1)
+                    && self.app.selected_section_layer() == Some((1, name.to_owned()))
+                    && self.app.selected.is_empty()
+                    && self.app.part_selection.is_none()
+                    && self.app.enabled(Action::AssignLayer, ctx),
+                "only the editable section plane is selected for assignment",
+            )
+        };
+        eprintln!(
+            "section-layer {n} plane={:?} error={:?}",
+            self.app.annotations.selected_plane, self.app.error
+        );
+        match n {
+            0 | 69 => {
+                if n == 0 {
+                    section_host(&path, [1, 0, 0])?;
+                }
+                let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+                let fm: serde_json::Value =
+                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    check(
+                        fm.get("content_format").is_none()
+                            && fm["scene"]["sections"][0].get("layer").is_none(),
+                        "default section keeps the original file format",
+                    )?;
+                } else {
+                    check(
+                        fm["igz_format"] == 41 && fm["content_format"].is_u64()
+                            && fm["scene"]["sections"][0]["layer"] == layer,
+                        "save the layered section in FM41 with the original content format",
+                    )?;
+                }
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: file.into(),
+                        path: Some(path.clone()),
+                        bytes,
+                    },
+                );
+            }
+            1 | 70 => key(raw, Key::Num1, ctrl),
+            2 | 71 => self.app.run(ctx, Action::Parallel),
+            3 | 72 => self.app.run(ctx, Action::FitModel),
+            4..=6 | 8..=10 | 56..=58 | 73..=75 | 77..=79 => {
+                let start = match n {
+                    4..=6 => 4,
+                    8..=10 => 8,
+                    56..=58 => 56,
+                    73..=75 => 73,
+                    _ => 77,
+                };
+                self.pointer(raw, [1., 1., 1.], button(n - start))?;
+                if matches!(start, 8 | 77)
+                    && let Some(Event::PointerButton { button, .. }) = raw.events.last_mut()
+                {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            7 => {
+                selected(default)?;
+                let before = self.stored_view_scene()?;
+                check(
+                    self.app.layers.len() == 1 && self.app.objects.len() == 1
+                        && before["sections"][0]["active"] == true
+                        && before["sections"][0]["frame"] == true
+                        && before["sections"][0]["pattern"] == "cross",
+                    "start with one active plane and an unmodified box on the default layer",
+                )?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), before);
+                    for k in ["qa-assign-command", "qa-assign-new", "qa-section-reverse"] {
+                        d.remove::<egui::Pos2>(egui::Id::new(k));
+                    }
+                });
+            }
+            11 => capture("menu"),
+            12..=14 => click(ctx, raw, n - 12, "qa-assign-command")?,
+            16 => {
+                check(
+                    matches!(self.app.dialog, Some(Dialog::AssignLayer(_))),
+                    "open the layer chooser from the section menu",
+                )?;
+                selected(default)?;
+                capture("chooser");
+            }
+            17..=19 => click(ctx, raw, n - 17, "qa-assign-new")?,
+            21 => {
+                check(
+                    matches!(
+                        self.app.dialog,
+                        Some(Dialog::Name {
+                            target: NameTarget::NewAssignedLayer(_),
+                            ..
+                        })
+                    ),
+                    "create a layer for the selected section",
+                )?;
+                raw.events.push(Event::Text(layer.into()));
+            }
+            22 => key(raw, Key::Enter, Modifiers::NONE),
+            23 | 25 | 27 | 32 | 44 | 59 | 64 | 76 | 84 | 86 | 88 => {
+                let mut expected = ctx
+                    .data(|d| d.get_temp::<serde_json::Value>(id.with("before")))
+                    .ok_or("missing original section scene")?;
+                if n != 25 {
+                    expected["layers"] = json!([{"name":default},{"name":layer}]);
+                    expected["sections"][0]["layer"] = json!(layer);
+                }
+                match n {
+                    32 => expected["layers"][1]["visible"] = json!(false),
+                    59 => expected["layers"][1]["locked"] = json!(true),
+                    84 | 88 => expected["sections"][0]["shape"]["plane"]["normal"][0] = json!(-1.),
+                    _ => {}
+                }
+                check(
+                    self.app.dialog.is_none() && self.stored_view_scene()? == expected,
+                    "preserve the box, section identity, active flag, frame and fill through layer edits and history",
+                )?;
+                match n {
+                    23 | 27 | 76 => selected(layer)?,
+                    25 => selected(default)?,
+                    32 | 59 => {
+                        check(
+                            self.app.selected_section_layer().is_none()
+                                && self.app.annotations.selected_plane.is_none()
+                                && self.app.selected.is_empty()
+                                && self.app.part_selection.is_none(),
+                            "hidden or locked plane cannot select behind the frame or remain editable",
+                        )?;
+                        capture(if n == 32 { "hidden" } else { "locked" });
+                    }
+                    44 => capture("restored"),
+                    88 => capture("reversed"),
+                    _ => {}
+                }
+            }
+            24 | 85 => key(raw, Key::Z, ctrl),
+            26 | 87 => key(raw, Key::Y, ctrl),
+            28 => self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Layers)),
+            29..=31 | 41..=43 => click(ctx, raw, (n - 29) % 12, "qa-layer-eye-Cuts")?,
+            // From above, the uncut box is pickable on both sides. A restored
+            // section leaves just one side pickable, independently of its sign.
+            33..=35 | 37..=39 | 45..=47 | 49..=51 => {
+                let step = (n - 33) % 12;
+                let x = if step < 4 { 0.5 } else { 1.5 };
+                self.pointer(raw, [x, 1., 2.], button(step % 4))?;
+            }
+            36 | 40 | 48 | 52 => {
+                let hit = self.app.part_selection.is_some() || !self.app.selected.is_empty();
+                check(self.app.annotations.selected_plane.is_none(), "probe away from frame")?;
+                if n <= 40 {
+                    check(hit, "hiding the layer suspends clipping on both sides")?;
+                } else if n == 48 {
+                    ctx.data_mut(|d| d.insert_temp(id.with("left"), hit));
+                } else {
+                    check(
+                        ctx.data(|d| d.get_temp::<bool>(id.with("left"))) == Some(!hit),
+                        "showing the layer restores clipping on exactly one side",
+                    )?;
+                }
+                key(raw, Key::T, ctrl);
+            }
+            53..=55 | 61..=63 => click(ctx, raw, (n - 53) % 8, "qa-layer-lock-Cuts")?,
+            65 | 89 => key(raw, Key::S, ctrl),
+            67 | 91 => {
+                check(!self.app.dirty, "save section changes before close")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            80 => capture("reopened"),
+            81..=83 => click(ctx, raw, n - 81, "qa-section-reverse")?,
+            15 | 20 | 60 | 66 | 68 | 90 => {}
             _ => unreachable!(),
         }
         Ok(())
@@ -1615,6 +2146,10 @@ impl Replay {
                     if let Event::PointerMoved(pos) | Event::PointerButton { pos, .. } = event {
                         pos.x -= 22.;
                     }
+                }
+                if n == 53 {
+                    // The release must still land at 0.4 before the cursor leaves.
+                    raw.events.push(Event::PointerGone);
                 }
             }
             _ => unreachable!(),
@@ -2084,10 +2619,11 @@ impl Replay {
         ctx: &Context,
         raw: &mut RawInput,
         n: u16,
+        suite: &str,
     ) -> Result<(), String> {
         use crate::app::Gesture;
         match n {
-            0..=6 => self.mixed_preview_cycle(ctx, raw, n, "focus-return.fm")?,
+            0..=6 => self.mixed_preview_cycle(ctx, raw, n, &format!("{suite}.fm"))?,
             7 => key(raw, Key::M, Modifiers::NONE),
             8 | 12 => self.pointer(raw, [0., 0., 0.], Some(true))?,
             9 | 13 => self.pointer(raw, [0., 1., 0.], None)?,
@@ -2095,7 +2631,11 @@ impl Replay {
                 check(matches!(self.app.gesture, Gesture::MoveLinked { .. }), "drag the face")?;
                 let revision = self.app.modeling.revision().ok_or("missing revision")?.to_owned();
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new("before-focus-loss"), revision));
-                raw.events.extend([Event::WindowFocused(false), Event::WindowFocused(true)]);
+                if suite == "pointer-return" {
+                    raw.events.push(Event::PointerGone);
+                } else {
+                    raw.events.extend([Event::WindowFocused(false), Event::WindowFocused(true)]);
+                }
                 self.pointer(raw, [0., 1., 0.], Some(false))?;
             }
             11 => {
@@ -2103,7 +2643,7 @@ impl Replay {
                 check(
                     self.app.modeling.revision() == revision.as_deref()
                         && !self.app.dirty && matches!(self.app.gesture, Gesture::Idle),
-                    "focus loss must cancel the drag before release",
+                    "interrupted capture must cancel the drag before release",
                 )?;
                 key(raw, Key::M, Modifiers::NONE);
             }
@@ -2556,6 +3096,58 @@ impl Replay {
         Ok(())
     }
 
+    pub(super) fn welded_history_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let name = "weld-history";
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let pick = || -> Result<_, String> {
+            let p = self.app.part_selection.as_ref().ok_or("missing welded selection")?;
+            check(p.partial() && p.matches(&self.app.selected) && p.others.is_empty(),
+                "expected one local owner after history")?;
+            Ok(json!([p.id, p.edges, p.faces]))
+        };
+        let remember = |index: u16| -> Result<(), String> {
+            let state = json!([pick()?, self.stored_view_scene()?]);
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new((name, index)), state));
+            Ok(())
+        };
+        let verify = |index: u16| -> Result<(), String> {
+            let old = ctx.data(|d| d.get_temp::<serde_json::Value>(egui::Id::new((name, index))))
+                .ok_or("missing array history snapshot")?;
+            check(old == json!([pick()?, self.stored_view_scene()?]),
+                "history must restore exact welded rows and scene together")
+        };
+        match n {
+            16 => key(raw, Key::Z, ctrl),
+            17 => {
+                verify(12)?;
+                key(raw, Key::Z, ctrl);
+            }
+            18 => {
+                verify(7)?;
+                key(raw, Key::Y, ctrl);
+            }
+            19 => {
+                verify(12)?;
+                key(raw, Key::Y, ctrl);
+            }
+            _ => {
+                if matches!(n, 7 | 12 | 15) {
+                    remember(n)?;
+                }
+                if n == 20 {
+                    verify(15)?;
+                }
+                self.welded_selection_cycle(ctx, raw, name, if n < 16 { n } else { n - 4 })?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn welded_selection_cycle(
         &mut self,
         ctx: &Context,
@@ -2564,7 +3156,7 @@ impl Replay {
         n: u16,
     ) -> Result<(), String> {
         let file = &format!("{name}.fm");
-        let bridge = !matches!(name, "weld-selection" | "weld-family" | "move-base" | "move-coordinates");
+        let bridge = !matches!(name, "weld-selection" | "weld-history" | "weld-family" | "move-base" | "move-coordinates");
         let reverse = name == "weld-reverse";
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let plain = Modifiers::NONE;
@@ -2670,9 +3262,9 @@ impl Replay {
         ctx: &Context,
         raw: &mut RawInput,
         n: u16,
+        file: &str,
     ) -> Result<(), String> {
         use crate::app::actions::Dialog;
-        let file = "mixed-review.fm";
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let depth = self.app.edit_path.len();
         let rows = self.app.outliner_groups.len();
@@ -2800,7 +3392,15 @@ impl Replay {
                 self.app.run(ctx, Action::FitModel);
             }
             4 | 15 => key(raw, Key::A, ctrl),
-            5 | 13 => key(raw, Key::G, ctrl),
+            5 | 13 => {
+                if n == 13 {
+                    check(
+                        self.app.part_selection.as_ref().is_some_and(|p| p.counts() == [0, 4, 1]),
+                        "double-click must select the panel and all four edges before grouping",
+                    )?;
+                }
+                key(raw, Key::G, ctrl);
+            }
             6 | 14 => self.app.run(ctx, Action::EnterGroup),
             7..=12 => self.pointer(
                 raw,
@@ -2895,8 +3495,8 @@ impl Replay {
         ctx: &Context,
         raw: &mut RawInput,
         n: u16,
+        file: &str,
     ) -> Result<(), String> {
-        let file = "guide-group.fm";
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let plain = Modifiers::NONE;
         eprintln!(
@@ -2979,6 +3579,2358 @@ impl Replay {
         Ok(())
     }
 
+    fn check_guide_copies(
+        &self,
+        scene: &serde_json::Value,
+        count: usize,
+        weld: bool,
+    ) -> Result<(), String> {
+        let guides = scene["guides"].as_array().ok_or("missing guide rows")?;
+        let owners = scene["groups"].as_array().ok_or("missing panels")?;
+        let selected = &self.app.selected_guides;
+        check(
+            guides.len() == 2 + count
+                && selected.keys().copied().eq(2..2 + count)
+                && owners.len() == if weld { 1 } else { count + 1 }
+                && self.app.selected.len() == if weld { 1 } else { count },
+            "select only copied panels and guide rows",
+        )?;
+        for i in 0..count {
+            let y = if weld {
+                (i + 1) as f64
+            } else {
+                [6., 2., 4.][i]
+            };
+            let point = [0.25, 0.25 + y, 0.];
+            check(
+                guides[i + 2]["point"] == json!(point)
+                    && guides[i + 2]["origin"] == json!([0.125, 0.25 + y, 0.])
+                    && selected[&(i + 2)].1.position == point,
+                "copied guide and its live grip follow the intended panel",
+            )?;
+            if weld {
+                // Welding may reorder faces. Each expected panel must occur
+                // exactly once among the selected new faces, at its guide.
+                let faces = scene["protos"][0]["faces"].as_array().ok_or("no faces")?;
+                let corners = [[0., y, 0.], [1., y, 0.], [1., y + 1., 0.], [0., y + 1., 0.]];
+                let matches = faces.iter().skip(2).filter(|face| {
+                    face["vertices"].as_array().is_some_and(|ring| {
+                        ring.len() == 4 && corners.iter().all(|v| ring.contains(&json!(v)))
+                    })
+                }).count();
+                if matches != 1 {
+                    return Err(format!("expected one welded panel at y={y}, found {matches} in {faces:?}"));
+                }
+            } else {
+                let row = &owners[i + 1];
+                let mesh =
+                    &scene["protos"][row["proto"].as_u64().ok_or("copy lacks prototype")? as usize];
+                check(
+                    self.app.selected.iter().any(|id| row["uid"] == *id)
+                        && row["xform"][12] == 0.
+                        && row["xform"][13] == y
+                        && row["xform"][14] == 0.
+                        && mesh["edges"].as_array().is_some_and(|e| e.len() == 4)
+                        && mesh["faces"] == json!([scene["protos"][0]["faces"][0]]),
+                    "only the copied face with its own four edges at the guide offset",
+                )?;
+            }
+        }
+        if weld {
+            let mesh = &scene["protos"][0];
+            check(
+                mesh["edges"]
+                    .as_array()
+                    .is_some_and(|e| e.len() == 8 + 3 * count)
+                    && mesh["faces"]
+                        .as_array()
+                        .is_some_and(|f| f.len() == 2 + count)
+                    && self.app.part_selection.as_ref().is_some_and(|p| {
+                        p.partial()
+                            && p.matches(&self.app.selected)
+                            && owners[0]["uid"] == p.id
+                            && p.counts() == [0, 3 * count, count]
+                            && (8..8 + 3 * count).all(|i| p.edges.contains(&i))
+                            && (2..2 + count).all(|i| p.faces.contains(&i))
+                    }),
+                "only the new welded rows, excluding all original rims and faces",
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn whole_removal_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        use crate::app::actions::Dialog;
+        let file = format!("{suite}.fm");
+        let cut = suite == "instance-cut-history";
+        let hover = suite == "hover-delete-group";
+        let target = if cut { 2_usize } else { 1 };
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let id = egui::Id::new(suite);
+        let recall = |step: u16| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
+                .ok_or("missing whole removal snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        let original = || -> Result<(), String> {
+            let before = recall(7)?;
+            check(
+                self.stored_view_scene()? == before
+                    && self.app.edit_path.is_empty()
+                    && self.app.selected.len() == 1
+                    && self.app.selected_guides.is_empty()
+                    && !self.app.local_selection()
+                    && before["groups"][target]["uid"] == self.app.selected[0]
+                    && self.app.outliner_groups.iter().any(|g| {
+                        g.depth == 0 && g.id == self.app.selected[0] && g.component == cut
+                    }),
+                "restore only the exact original group or instance, without entering a child",
+            )
+        };
+        let before_review = || -> Result<(), String> {
+            // The second removal after M still uses a normal click.
+            if !hover || n >= 34 {
+                return original();
+            }
+            let revision = ctx.data(|d| d.get_temp::<String>(id.with("revision")));
+            check(
+                self.stored_view_scene()? == recall(7)?
+                    && self.app.modeling.revision() == revision.as_deref()
+                    && self.app.edit_path.is_empty()
+                    && self.app.selected.is_empty()
+                    && self.app.part_selection.is_none()
+                    && self.app.selected_guides.is_empty(),
+                "hover or cancel without selecting the group or changing its contents",
+            )
+        };
+        eprintln!(
+            "{suite} {n} objects={} selected={:?} local={}",
+            self.app.objects.len(),
+            self.app.selected,
+            self.app.local_selection()
+        );
+        match n {
+            // Both fixtures put the intended root under (4.5,0.5). A group
+            // contains two shared members, while the cut targets a root peer.
+            0..=3 if cut => self.group_feedback_cycle(ctx, raw, n, &file)?,
+            0..=3 => self.child_values_cycle(ctx, raw, n, &file)?,
+            4..=6 if hover => {
+                if n == 4 {
+                    let rev = self
+                        .app
+                        .modeling
+                        .revision()
+                        .ok_or("missing group revision")?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("revision"), rev.to_owned()));
+                }
+                self.pointer(raw, [4.5, 0.5, 0.], None)?;
+            }
+            4..=6 | 34..=36 => self.pointer(
+                raw,
+                [4.5, 0.5, 0.],
+                [None, Some(true), Some(false)][usize::from(if n < 7 { n - 4 } else { n - 34 })],
+            )?,
+            7 | 12 | 37 => {
+                if n == 7 {
+                    let before = self.stored_view_scene()?;
+                    let roots = before["groups"]
+                        .as_array()
+                        .ok_or("missing original roots")?;
+                    check(
+                        roots.len() == target + 1
+                            && if cut {
+                                roots[2]["component"] == true
+                                    && roots[2]["proto"] == roots[1]["proto"]
+                            } else {
+                                roots[1]["children"].as_array().is_some_and(|c| {
+                                    c.len() == 2
+                                        && c.iter().all(|r| {
+                                            r["component"] == true
+                                                && r["proto"] == roots[0]["proto"]
+                                        })
+                                })
+                            },
+                        "shared definition before the removal review",
+                    )?;
+                    ctx.data_mut(|d| d.insert_temp(id.with(n), before));
+                }
+                before_review()?;
+                check(
+                    self.app.dialog.is_none(),
+                    "the previous review must be closed",
+                )?;
+                ctx.data_mut(|d| d.remove::<egui::Pos2>(egui::Id::new("qa-review-deletion")));
+                if cut {
+                    key(raw, Key::X, ctrl);
+                } else {
+                    key(raw, Key::Delete, plain);
+                }
+            }
+            8..=10 | 13..=17 | 38..=42 => {
+                original()?;
+                check(
+                    matches!(self.app.dialog, Some(Dialog::Remove(_))),
+                    "review one whole root before each removal",
+                )?;
+                match n {
+                    10 => key(raw, Key::Escape, plain),
+                    14 => capture("review"),
+                    15..=17 | 40..=42 => click(
+                        ctx,
+                        raw,
+                        n - if n < 18 { 15 } else { 40 },
+                        "qa-review-deletion",
+                    )?,
+                    _ => {}
+                }
+            }
+            11 => {
+                before_review()?;
+                check(
+                    self.app.dialog.is_none() && self.app.current_clip().is_none(),
+                    "cancel without publishing a cut",
+                )?;
+                if hover {
+                    self.pointer(raw, [4.5, 0.5, 0.], None)?;
+                }
+            }
+            18 | 43 | 47 => {
+                let scene = self.stored_view_scene()?;
+                let before = recall(7)?;
+                check(
+                    self.app.dialog.is_none()
+                        && self.app.edit_path.is_empty()
+                        && self.app.selected.is_empty()
+                        && self.app.part_selection.is_none()
+                        && self.app.selected_guides.is_empty()
+                        && self.app.can_paste_in_place() == cut
+                        && scene["groups"].as_array().is_some_and(|g| {
+                            g.len() == target
+                                && g.iter()
+                                    .enumerate()
+                                    .all(|(i, item)| *item == before["groups"][i])
+                        })
+                        && (0..target).all(|i| scene["protos"][i] == before["protos"][i]),
+                    "remove only the reviewed root and clear selection, retaining the shared source",
+                )?;
+                if n == 18 {
+                    ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                } else {
+                    check(
+                        scene == recall(18)?,
+                        "repeat and redo the same whole removal",
+                    )?;
+                }
+            }
+            19 | 28 | 31 | 44 => key(raw, Key::Z, ctrl),
+            20 | 45 => {
+                original()?;
+                if n == 20 {
+                    capture("undo");
+                }
+            }
+            21 => key(raw, Key::M, plain),
+            22..=24 => self.pointer(
+                raw,
+                [4., 0., 0.],
+                [None, Some(true), Some(false)][usize::from(n - 22)],
+            )?,
+            25 => raw.events.push(Event::Text("0,250mm,0".into())),
+            26 => key(raw, Key::Enter, plain),
+            27 | 30 => {
+                let mut expected = recall(7)?;
+                expected["groups"][target]["xform"][13] = json!(0.25);
+                check(
+                    self.stored_view_scene()? == expected,
+                    "M moves only the restored root by 250 mm, keeping every peer, member and prototype unchanged",
+                )?;
+                if n == 27 {
+                    capture("move");
+                }
+            }
+            29 | 32 => {
+                check(
+                    self.stored_view_scene()? == recall(7)?,
+                    "undo the whole move separately",
+                )?;
+                if n == 29 {
+                    key(raw, Key::Y, ctrl);
+                } else {
+                    key(raw, Key::Space, plain);
+                }
+            }
+            46 => key(raw, Key::Y, ctrl),
+            48 if cut => key(raw, Key::V, ctrl | Modifiers::ALT),
+            49 if cut => {
+                let scene = self.stored_view_scene()?;
+                let before = recall(7)?;
+                let restored = &scene["groups"][2];
+                check(
+                    scene["groups"].as_array().is_some_and(|g| g.len() == 3)
+                        && scene["groups"][0] == before["groups"][0]
+                        && scene["groups"][1] == before["groups"][1]
+                        && scene["protos"] == before["protos"]
+                        && restored["component"] == true
+                        && restored["proto"] == scene["groups"][1]["proto"]
+                        && restored["xform"] == before["groups"][2]["xform"],
+                    "paste the instance at its old position without detaching or moving its source",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+            }
+            50 if cut => key(raw, Key::Z, ctrl),
+            51 if cut => {
+                check(
+                    self.stored_view_scene()? == recall(18)?,
+                    "undo only the in-place paste",
+                )?;
+                key(raw, Key::Y, ctrl);
+            }
+            52 | 58 => {
+                check(
+                    self.stored_view_scene()? == recall(if cut { 49 } else { 18 })?,
+                    "preserve the exact surviving scene across save and reopen",
+                )?;
+                if n == 52 {
+                    capture("result");
+                } else {
+                    check(
+                        self.app.selected.is_empty()
+                            && self.app.part_selection.is_none()
+                            && self.app.current_clip().is_none(),
+                        "no stale selection or clipboard after reopening",
+                    )?;
+                }
+            }
+            53 => key(raw, Key::S, ctrl),
+            55 | 59 => {
+                check(!self.app.dirty, "save isolated removal project")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            57 => self.child_values_cycle(ctx, raw, 46, &file)?,
+            33 | 48..=51 | 54 | 56 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn annotation_clipboard_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        match n {
+            // Seed a wire clip only for clipboard scenarios. The mixed
+            // selection itself uses the same pointer events as grouping.
+            0..=21 => self.annotation_selection_cycle(ctx, raw, n, suite),
+            22..=25 => self.guide_clipboard_cycle(ctx, raw, n - 18, suite),
+            26..=37 => self.annotation_selection_cycle(ctx, raw, n - 4, suite),
+            _ => self.guide_clipboard_cycle(ctx, raw, n - 24, suite),
+        }
+    }
+
+    fn annotation_selection_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        let file = format!("{suite}.fm");
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let button = |i: u16| [None, Some(true), Some(false)][usize::from(i)];
+        // Dimension the bottom edge of the right panel, then draw a leader on
+        // that panel. The left panel is the only selected geometry.
+        match n {
+            0..=3 => self.mixed_preview_cycle(ctx, raw, n, &file)?,
+            4 => key(raw, Key::D, plain),
+            5..=7 => self.pointer(raw, [1.5, 0., 0.], button(n - 5))?,
+            8..=10 => self.pointer(raw, [1.5, 0.5, 0.], button(n - 8))?,
+            11 => key(raw, Key::X, plain),
+            12..=14 => self.pointer(raw, [2., 1., 0.], button(n - 12))?,
+            15..=17 => self.pointer(raw, [1.5, 0.75, 0.], button(n - 15))?,
+            18 => key(raw, Key::A, ctrl),
+            19 => raw.events.push(Event::Text("Facade".into())),
+            20 => key(raw, Key::Enter, ctrl),
+            21 => key(raw, Key::Space, plain),
+            22..=24 if suite.starts_with("annotation-rotate-") => {
+                self.pointer(raw, [1.75, 0.25, 0.], button(n - 22))?;
+            }
+            22..=27 if n < 25 || !suite.starts_with("annotation-rotate-") => {
+                self.mixed_preview_cycle(ctx, raw, n - 18, &file)?;
+            }
+            25..=33 => {
+                let point = if n < 28 {
+                    [1.25, 0.25, 0.]
+                } else if n < 31 {
+                    [1.5, 0.5, 0.]
+                } else {
+                    [1.75, 0.875, 0.]
+                };
+                self.pointer(raw, point, button((n - 25) % 3))?;
+                raw.modifiers = ctrl;
+                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    *modifiers = ctrl;
+                }
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn check_annotation_selection(&self, scene: &serde_json::Value) -> Result<(), String> {
+        let dim = &scene["dimensions"][0];
+        check(
+            self.app.annotations.selected_dimensions == [0]
+                && self.app.annotations.selected_labels == [0]
+                && scene["dimensions"].as_array().is_some_and(|v| v.len() == 1)
+                && ["a", "b"].into_iter().all(|k| {
+                    dim["anchors"][k]["edge"].is_number()
+                        && dim["anchors"][k]["path"] == json!([scene["groups"][0]["uid"]])
+                })
+                && scene["text_labels"]
+                    .as_array()
+                    .is_some_and(|v| v.len() == 1)
+                && scene["text_labels"][0]["text"] == "Facade",
+            "keep the selected anchored dimension and leader",
+        )
+    }
+
+    pub(super) fn guide_clipboard_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        use crate::app::actions::Dialog;
+        let cut = suite.ends_with("-cut");
+        let annotated = suite.starts_with("annotation-");
+        let annotations_clear = self.app.annotations.selected_dimensions.is_empty()
+            && self.app.annotations.selected_labels.is_empty();
+        let preserved = |scene: &serde_json::Value, before: &serde_json::Value| {
+            ["guides", "dimensions", "text_labels"]
+                .into_iter()
+                .all(|key| scene[key] == before[key])
+        };
+        // The live copy goes straight to placement. A cut first needs two
+        // reviews (cancel, confirm) and an undo/redo of the removal.
+        let n = if !cut && n >= 20 { n + 11 } else { n };
+        let file = format!("{suite}.fm");
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::COMMAND | Modifiers::CTRL;
+        let id = egui::Id::new(suite);
+        let recall = |step: u16| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
+                .ok_or("missing clipboard snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        let original = || -> Result<(), String> {
+            let before = recall(14)?;
+            if annotated {
+                self.check_annotation_selection(&before)?;
+            }
+            check(
+                self.stored_view_scene()? == before
+                    && (annotated || annotations_clear)
+                    && self.app.selected_guides.len() == 1
+                    && self
+                        .app
+                        .selected_guides
+                        .get(&0)
+                        .is_some_and(|(_, g)| g.position == [0.25, 0.25, 0.])
+                    && self.app.part_selection.as_ref().is_some_and(|p| {
+                        p.partial()
+                            && p.matches(&self.app.selected)
+                            && p.others.is_empty()
+                            && before["groups"][0]["uid"] == p.id
+                            && p.counts() == [0, 0, 1]
+                            && p.faces == [0]
+                    }),
+                "keep the selected face, its guide and the original scene",
+            )
+        };
+        let clip = |wire: bool| {
+            check(
+                self.app.current_clip().is_some_and(|c| {
+                    c.frozen.is_some()
+                        && if wire {
+                            c.mesh.len() == 1 && c.reference[0] < -1.
+                        } else {
+                            c.mesh.len() == 4 && c.reference == [0.; 3]
+                        }
+                }),
+                "keep the old wire clip until the face actually replaces it",
+            )
+        };
+        eprintln!(
+            "{suite} {n} rows={:?} guides={:?} dimensions={:?} labels={:?} clip={:?}",
+            self.app.part_selection.as_ref().map(|p| p.counts()),
+            self.app.selected_guides.keys(),
+            self.app.annotations.selected_dimensions,
+            self.app.annotations.selected_labels,
+            self.app.current_clip().map(|c| c.mesh.len())
+        );
+        if (15..=if cut { 24 } else { 19 }).contains(&n) {
+            let revision = ctx
+                .data(|d| d.get_temp::<String>(id.with("revision")))
+                .ok_or("missing original revision")?;
+            check(
+                self.app.modeling.revision() == Some(revision.as_str()),
+                "copy, preview and cancelled cut leave history unchanged",
+            )?;
+        }
+        match n {
+            0..=3 => self.mixed_preview_cycle(ctx, raw, n, &file)?,
+            4..=6 => self.pointer(
+                raw,
+                [-1.6, 0.5, 0.],
+                [None, Some(true), Some(false)][usize::from(n - 4)],
+            )?,
+            // Raw key events go only to the native workbench. Seed its
+            // private geometry clip with the disconnected wire.
+            7 => key(raw, Key::C, ctrl),
+            8..=13 => self.mixed_preview_cycle(ctx, raw, n - 4, &file)?,
+            14 => {
+                let scene = self.stored_view_scene()?;
+                if annotated {
+                    check(
+                        self.app.enabled(Action::Copy, ctx) && self.app.enabled(Action::Cut, ctx),
+                        "enable copy and cut on the mixed selection",
+                    )?;
+                }
+                let revision = self
+                    .app
+                    .modeling
+                    .revision()
+                    .ok_or("missing source revision")?
+                    .to_owned();
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("revision"), revision);
+                    d.insert_temp(id.with(n), scene);
+                });
+                original()?;
+                clip(true)?;
+                key(raw, if cut { Key::X } else { Key::C }, ctrl);
+            }
+            15 | 16 | 17 | 20..=24 if cut => {
+                original()?;
+                clip(true)?;
+                check(
+                    matches!(self.app.dialog, Some(Dialog::Remove(_))),
+                    "review cutting geometry only",
+                )?;
+                match n {
+                    17 => key(raw, Key::Escape, plain),
+                    21 => {
+                        if annotated {
+                            let labels = ctx
+                                .data_mut(|d| {
+                                    d.remove::<egui::Id>(egui::Id::new("read-container-review"));
+                                    d.get_temp::<Vec<String>>(id.with("review"))
+                                })
+                                .ok_or("missing painted cut review")?;
+                            let shows =
+                                |en: &str, zh: &str| labels.iter().any(|s| s == en || s == zh);
+                            check(
+                                shows(
+                                    "One guide stays in place. It will not be copied or deleted.",
+                                    "1 个辅助对象将留在原位，不会被复制或删除。",
+                                ) && shows(
+                                    "Dimensions kept: 1, labels kept: 1. They will not be copied or deleted.",
+                                    "保留 1 个尺寸、1 个引线文字，不复制也不删除。",
+                                ) && shows("Cut and delete", "确认剪切并删除"),
+                                &format!(
+                                    "show the retained guide and annotations before cutting: {labels:?}"
+                                ),
+                            )?;
+                        }
+                        capture("review");
+                    }
+                    22..=24 => click(ctx, raw, n - 22, "qa-review-deletion")?,
+                    _ => {}
+                }
+            }
+            18..=19 if cut => {
+                original()?;
+                clip(true)?;
+                check(self.app.dialog.is_none(), "cancel the first cut")?;
+                if n == 19 {
+                    ctx.data_mut(|d| {
+                        d.remove::<egui::Pos2>(egui::Id::new("qa-review-deletion"));
+                        if annotated {
+                            d.insert_temp(
+                                egui::Id::new("read-container-review"),
+                                id.with("review"),
+                            );
+                        }
+                    });
+                    key(raw, Key::X, ctrl);
+                }
+            }
+            15 | 16 => {
+                original()?;
+                clip(false)?;
+                if n == 15 {
+                    if annotated {
+                        check(
+                            self.app.command_notice.as_ref().is_some_and(|(until, s)| {
+                                *until > ctx.input(|i| i.time)
+                                    && (s == "Copied geometry only. Annotations and guides stayed in place."
+                                        || s == "仅复制几何体，标注和辅助对象保留在原位。")
+                            }),
+                            "explain the geometry-only copy",
+                        )?;
+                    }
+                    capture("copy");
+                } else {
+                    key(raw, Key::V, ctrl);
+                }
+            }
+            17..=19 => {
+                check(
+                    self.app.paste_pending && self.stored_view_scene()? == recall(14)?,
+                    "do not change the document during paste preview",
+                )?;
+                self.pointer(
+                    raw,
+                    [0., 1., 0.],
+                    [None, Some(true), Some(false)][usize::from(n - 17)],
+                )?;
+            }
+            25 | 29 => {
+                clip(false)?;
+                let scene = self.stored_view_scene()?;
+                let before = recall(14)?;
+                let old = &before["protos"][0];
+                let left = &scene["protos"][0];
+                check(
+                    self.app.dialog.is_none()
+                        && self.app.selected.is_empty()
+                        && self.app.part_selection.is_none()
+                        && self.app.selected_guides.is_empty()
+                        && self.app.can_paste_in_place()
+                        && annotations_clear
+                        && preserved(&scene, &before)
+                        && scene["groups"].as_array().is_some_and(|g| g.len() == 1)
+                        && scene["groups"][0]["uid"] == before["groups"][0]["uid"]
+                        && left["edges"] == old["edges"]
+                        && left["faces"] == json!([old["faces"][1]]),
+                    "cut only the left face, leave every edge and guide in place and clear selection",
+                )?;
+                if n == 25 {
+                    ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                } else {
+                    check(scene == recall(25)?, "redo the same reviewed cut")?;
+                }
+            }
+            26 | 32 => key(raw, Key::Z, ctrl),
+            27 => {
+                original()?;
+                clip(false)?;
+                capture("undo");
+            }
+            28 | 34 => key(raw, Key::Y, ctrl),
+            30 => key(raw, Key::V, ctrl | Modifiers::ALT),
+            31 => {
+                let scene = self.stored_view_scene()?;
+                let before = recall(14)?;
+                let old = &before["protos"][0];
+                let sheet = &scene["protos"][0];
+                let faces = sheet["faces"].as_array().ok_or("missing pasted faces")?;
+                let edges = sheet["edges"].as_array().ok_or("missing pasted edges")?;
+                check(
+                    !self.app.paste_pending
+                        && scene["groups"].as_array().is_some_and(|g| g.len() == 1)
+                        && preserved(&scene, &before)
+                        && annotations_clear
+                        && self.app.selected_guides.is_empty()
+                        && edges.len() == if cut { 8 } else { 11 }
+                        && (0..8).all(|i| edges.contains(&old["edges"][i]))
+                        && faces.len() == if cut { 2 } else { 3 }
+                        && faces.contains(&old["faces"][0])
+                        && faces.contains(&old["faces"][1]),
+                    "paste a single face without carrying guides, losing the wire or duplicating a seam",
+                )?;
+                if !cut {
+                    check(
+                        self.app.part_selection.as_ref().is_some_and(|p| {
+                            p.matches(&self.app.selected) && p.counts() == [0, 3, 1]
+                        }),
+                        "select just the pasted panel and its three new edges",
+                    )?;
+                    let mut translated = old["faces"][0].clone();
+                    for point in translated["vertices"]
+                        .as_array_mut()
+                        .ok_or("missing source rim")?
+                    {
+                        point[1] = json!(point[1].as_f64().ok_or("missing y")? + 1.);
+                    }
+                    check(
+                        faces.contains(&translated),
+                        "paste above the original panel, sharing its top edge",
+                    )?;
+                }
+                ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+            }
+            33 => check(
+                self.stored_view_scene()? == recall(if cut { 25 } else { 14 })?,
+                "undo the paste alone",
+            )?,
+            35 => check(
+                self.stored_view_scene()? == recall(31)?
+                    && annotations_clear
+                    && self.app.selected_guides.is_empty()
+                    && self.app.part_selection.as_ref().is_some_and(|p| {
+                        p.matches(&self.app.selected)
+                            && p.counts() == [0, if cut { 0 } else { 3 }, 1]
+                    }),
+                "redo the exact paste with only the new geometry selected",
+            )?,
+            36 => self.app.run(ctx, Action::FitModel),
+            37 => {
+                let scene = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                capture("paste");
+            }
+            38 => key(raw, Key::S, ctrl),
+            40 | 44 => {
+                check(!self.app.dirty, "save isolated mixed clipboard example")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            42 => self.child_values_cycle(ctx, raw, 46, &file)?,
+            43 => check(
+                self.stored_view_scene()? == recall(37)?
+                    && self.app.current_clip().is_none()
+                    && self.app.selected.is_empty()
+                    && self.app.part_selection.is_none()
+                    && self.app.selected_guides.is_empty()
+                    && annotations_clear,
+                "reopen unchanged pasted geometry, with no transient clip or selection",
+            )?,
+            39 | 41 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn guide_container_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        use crate::app::actions::{Dialog, NameTarget};
+        let annotated = suite.starts_with("annotation-");
+        let component = suite.ends_with("-component-history");
+        // The original Ctrl+G case groups a welded three-panel array.
+        // Both annotated variants instead lift just the original left panel.
+        let single = annotated || component;
+        let n = if annotated {
+            if n < 34 {
+                self.annotation_selection_cycle(ctx, raw, n, suite)?;
+                if n == 33 {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                        self.path.with_file_name(format!("{suite}-selection.png")),
+                    )));
+                }
+                return Ok(());
+            }
+            n - 34 + if component { 10 } else { 19 }
+        } else {
+            n
+        };
+        let annotations_clear = self.app.annotations.selected_dimensions.is_empty()
+            && self.app.annotations.selected_labels.is_empty();
+        let file = format!("{suite}.fm");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let plain = Modifiers::NONE;
+        let id = egui::Id::new(suite);
+        let recall = |label: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing mixed container snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        let original = || -> Result<(), String> {
+            let before = recall("before")?;
+            check(
+                self.stored_view_scene()? == before,
+                "restore geometry, guides and annotations together",
+            )?;
+            if annotated {
+                self.check_annotation_selection(&before)?;
+            }
+            if single {
+                check(
+                    self.app.part_selection.as_ref().is_some_and(|p| {
+                        p.partial()
+                            && p.matches(&self.app.selected)
+                            && p.others.is_empty()
+                            && before["groups"][0]["uid"] == p.id
+                            && p.counts() == [0, 0, 1]
+                            && p.faces == [0]
+                    }) && self.app.selected_guides.len() == 1
+                        && self
+                            .app
+                            .selected_guides
+                            .get(&0)
+                            .is_some_and(|(_, g)| g.position == [0.25, 0.25, 0.]),
+                    "restore only the first face and the original guide point",
+                )
+            } else {
+                self.check_guide_copies(&before, 3, true)
+            }
+        };
+        eprintln!(
+            "{suite} {n} owners={} rows={:?} guides={:?} dimensions={:?} labels={:?}",
+            self.app.selected.len(),
+            self.app.part_selection.as_ref().map(|p| p.counts()),
+            self.app.selected_guides.keys(),
+            self.app.annotations.selected_dimensions,
+            self.app.annotations.selected_labels
+        );
+        if !single && n < 18 {
+            return self.guide_group_cycle(ctx, raw, n, &file);
+        }
+        match n {
+            18 if !component => self.app.run(ctx, Action::FitModel),
+            0..=9 => self.mixed_preview_cycle(ctx, raw, n, &file)?,
+            10 | 19 if n == 10 || !component => {
+                let before = self.stored_view_scene()?;
+                let revision = self
+                    .app
+                    .modeling
+                    .revision()
+                    .ok_or("missing original revision")?
+                    .to_owned();
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), before);
+                    d.insert_temp(id.with("revision"), revision);
+                });
+                original()?;
+                if annotated {
+                    let action = if component {
+                        Action::MakeComponent
+                    } else {
+                        Action::MakeGroup
+                    };
+                    check(
+                        self.app.enabled(action, ctx),
+                        "enable the geometry-only action",
+                    )?;
+                    if component {
+                        ctx.data_mut(|d| {
+                            d.insert_temp(egui::Id::new("read-container-review"), id.with("name"))
+                        });
+                    }
+                }
+                key(raw, Key::G, if component { plain } else { ctrl });
+            }
+            11..=13 | 16..=19 => {
+                original()?;
+                check(
+                    matches!(
+                        self.app.dialog,
+                        Some(Dialog::Name {
+                            target: NameTarget::LocalComponent { .. },
+                            ..
+                        })
+                    ),
+                    "review the local component without changing the mixed selection",
+                )?;
+                match n {
+                    12 if annotated => {
+                        let labels = ctx
+                            .data_mut(|d| {
+                                d.remove::<egui::Id>(egui::Id::new("read-container-review"));
+                                d.get_temp::<Vec<String>>(id.with("name"))
+                            })
+                            .ok_or("missing painted component dialog")?;
+                        check(
+                            labels.iter().any(|s| {
+                                s == "Annotations and guides stay outside the component."
+                                    || s == "标注和辅助对象保留在原位，不放入组件。"
+                            }),
+                            &format!("review the annotation exclusion before naming: {labels:?}"),
+                        )?;
+                        capture("name");
+                    }
+                    13 => key(raw, Key::Escape, plain),
+                    17 => raw.events.push(Event::Text("Panel A".into())),
+                    19 => key(raw, Key::Enter, plain),
+                    _ => {}
+                }
+            }
+            14 | 15 => {
+                let revision = ctx
+                    .data(|d| d.get_temp::<String>(id.with("revision")))
+                    .ok_or("missing original revision")?;
+                check(
+                    self.app.dialog.is_none()
+                        && self.app.modeling.revision() == Some(revision.as_str()),
+                    "cancel the first component name without changing history",
+                )?;
+                original()?;
+                if n == 15 {
+                    key(raw, Key::G, plain);
+                }
+            }
+            20 | 24 => {
+                let scene = self.stored_view_scene()?;
+                let before = recall("before")?;
+                let shell = &scene["groups"][1];
+                check(
+                    self.app.dialog.is_none()
+                        && self.app.selected.len() == 1
+                        && !self.app.local_selection()
+                        && self.app.selected_guides.is_empty()
+                        && annotations_clear
+                        && shell["uid"] == self.app.selected[0]
+                        && shell["component"] == component
+                        && (!component || shell["name"] == "Panel A")
+                        && self.app.outliner_groups.iter().any(|g| {
+                            g.depth == 0 && g.id == self.app.selected[0] && g.component == component
+                        }),
+                    "select only the new root, without any guide rows",
+                )?;
+                if n == 20 {
+                    if annotated && !component {
+                        check(
+                            self.app.command_notice.as_ref().is_some_and(|(until, s)| {
+                                *until > ctx.input(|i| i.time)
+                                    && (s == "Geometry grouped. Annotations and guides stayed in place."
+                                        || s == "几何体已建组，标注和辅助对象留在原位。")
+                            }),
+                            "explain that only geometry was grouped",
+                        )?;
+                        capture("grouped");
+                    }
+                    let old = &before["protos"][0];
+                    let loose = &scene["protos"][0];
+                    let child = if component {
+                        shell
+                    } else {
+                        check(
+                            shell["children"].as_array().is_some_and(|c| c.len() == 1),
+                            "one group member",
+                        )?;
+                        &shell["children"][0]
+                    };
+                    let inside = &scene["protos"][child["proto"]
+                        .as_u64()
+                        .ok_or("missing container geometry")?
+                        as usize];
+                    let faces = old["faces"].as_array().ok_or("missing original faces")?;
+                    check(
+                        faces.len() == if single { 2 } else { 5 },
+                        "expected the full divided sheet",
+                    )?;
+                    let lifted = if single { &faces[..1] } else { &faces[2..] };
+                    let untouched = if single { &faces[1..] } else { &faces[..2] };
+                    check(
+                        scene["groups"].as_array().is_some_and(|g| g.len() == 2)
+                            && scene["groups"][0]["uid"] == before["groups"][0]["uid"]
+                            && scene["guides"] == before["guides"]
+                            && scene["dimensions"] == before["dimensions"]
+                            && scene["text_labels"] == before["text_labels"]
+                            && loose["edges"].as_array().is_some_and(|e| {
+                                e.len() == 8 && (0..8).all(|i| e.contains(&old["edges"][i]))
+                            })
+                            && loose["faces"] == json!(untouched)
+                            && inside["edges"]
+                                .as_array()
+                                .is_some_and(|e| e.len() == if single { 4 } else { 10 })
+                            && inside["faces"].as_array().is_some_and(|f| {
+                                f.len() == lifted.len()
+                                    && lifted.iter().all(|face| f.contains(face))
+                            }),
+                        "keep all project guides, original edges, wire and neighboring face outside the container",
+                    )?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("after"), scene));
+                } else {
+                    check(
+                        scene == recall("after")?,
+                        "redo the exact group or component",
+                    )?;
+                    capture("redo");
+                }
+            }
+            21 => key(raw, Key::Z, ctrl),
+            22 => {
+                original()?;
+                capture("undo");
+            }
+            23 => key(raw, Key::Y, ctrl),
+            25 => key(raw, Key::S, ctrl),
+            27 | 31 => {
+                check(!self.app.dirty, "saved mixed container")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            29 => self.child_values_cycle(ctx, raw, 46, &file)?,
+            30 => check(
+                self.stored_view_scene()? == recall("after")?
+                    && self.app.selected.is_empty()
+                    && self.app.part_selection.is_none()
+                    && self.app.selected_guides.is_empty()
+                    && annotations_clear,
+                "reopen the same shell, guides and annotations without a stale selection",
+            )?,
+            26 | 28 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn check_original_guide_face(
+        &self,
+        before: &serde_json::Value,
+        guide_x: f64,
+    ) -> Result<(), String> {
+        check(
+            &self.stored_view_scene()? == before
+                && self.app.selected_guides.len() == 1
+                && self
+                    .app
+                    .selected_guides
+                    .get(&0)
+                    .is_some_and(|(_, g)| g.position == [guide_x, 0.25, 0.])
+                && self.app.part_selection.as_ref().is_some_and(|p| {
+                    p.partial()
+                        && p.matches(&self.app.selected)
+                        && p.others.is_empty()
+                        && before["groups"][0]["uid"] == p.id
+                        && p.counts() == [0, 0, 1]
+                        && p.faces == [0]
+                }),
+            "restore only the original face and first guide, without neighboring geometry",
+        )
+    }
+
+    fn check_rotated_copies(&self, scene: &serde_json::Value, count: usize) -> Result<(), String> {
+        let groups = scene["groups"].as_array().ok_or("missing rotated panels")?;
+        let guides = scene["guides"].as_array().ok_or("missing rotated guides")?;
+        check(
+            groups.len() == 1 + count
+                && self.app.selected.len() == count
+                && guides.len() == 2 + count
+                && self.app.selected_guides.keys().copied().eq(2..2 + count),
+            "only the rotated panels and matching guide copies are selected",
+        )?;
+        for (i, (lo, point, origin)) in [
+            ([-1., 1.], [-0.25, 1.25], [-0.25, 1.125]),
+            ([-2., -1.], [-1.25, -0.25], [-1.125, -0.25]),
+            ([0., -2.], [0.25, -1.25], [0.25, -1.125]),
+        ]
+        .into_iter()
+        .enumerate()
+        .take(count)
+        {
+            let row = &groups[i + 1];
+            let mesh =
+                &scene["protos"][row["proto"].as_u64().ok_or("missing copied panel")? as usize];
+            let near = |a: f64, b: f64| (a - b).abs() < 1e-5;
+            let guide = &guides[i + 2];
+            check(
+                self.app.selected.iter().any(|id| row["uid"] == *id)
+                    && self.app.objects.iter().any(|o| {
+                        row["uid"] == o.id
+                            && o.bounds.is_some_and(|[a, b]| {
+                                (0..2).all(|k| {
+                                    near(a[k].into(), lo[k]) && near(b[k].into(), lo[k] + 1.)
+                                }) && a[2] == 0.
+                                    && b[2] == 0.
+                            })
+                    })
+                    && mesh["edges"].as_array().is_some_and(|v| v.len() == 4)
+                    && mesh["faces"].as_array().is_some_and(|v| v.len() == 1)
+                    && (0..2).all(|k| {
+                        guide["point"][k]
+                            .as_f64()
+                            .is_some_and(|x| near(x, point[k]))
+                            && guide["origin"][k]
+                                .as_f64()
+                                .is_some_and(|x| near(x, origin[k]))
+                            && near(self.app.selected_guides[&(i + 2)].1.position[k], point[k])
+                    }),
+                &format!(
+                    "quarter turn {}: expected a panel at {lo:?} and its guide at {point:?}",
+                    i + 1
+                ),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn check_exploded_panels(
+        &self,
+        scene: &serde_json::Value,
+        grouped: &serde_json::Value,
+        separate: bool,
+        selected: bool,
+    ) -> Result<(), String> {
+        let roots = scene["groups"].as_array().ok_or("missing exploded roots")?;
+        let stationary = &grouped["groups"][0];
+        let child = &grouped["groups"][1]["children"][0];
+        let panel =
+            &grouped["protos"][child["proto"].as_u64().ok_or("missing child proto")? as usize];
+        let mesh = &scene["protos"][0];
+        let old = &grouped["protos"][0];
+        check(
+            roots.len() == if separate { 2 } else { 1 }
+                && roots[0]["uid"] == stationary["uid"]
+                && roots[0]["xform"] == stationary["xform"]
+                && roots[0]["proto"] == 0
+                && scene["guides"] == grouped["guides"]
+                && scene["text_labels"] == grouped["text_labels"]
+                && scene["dimensions"] == grouped["dimensions"],
+            "keep the measured owner, both bound endpoints, guide points and leader in place",
+        )?;
+        if separate {
+            return check(
+                roots[0] == *stationary
+                    && mesh == old
+                    && roots[1]["uid"] == child["uid"]
+                    && roots[1]["proto"] == 1
+                    && scene["protos"][1] == *panel
+                    && self.app.objects.iter().any(|o| {
+                        child["uid"] == o.id && o.bounds == Some([[-1.25, 0., 0.], [-0.25, 1., 0.]])
+                    })
+                    && (!selected
+                        || (self.app.selected.len() == 1
+                            && child["uid"] == self.app.selected[0]
+                            && self.app.part_selection.is_none())),
+                "release only the moved panel, retaining its identity and placement",
+            );
+        }
+
+        let edges = mesh["edges"].as_array().ok_or("missing welded edges")?;
+        let faces = mesh["faces"].as_array().ok_or("missing welded faces")?;
+        let rim = panel["edges"].as_array().ok_or("missing released rim")?;
+        // The loose host already contains all four sides. Reuse those edges
+        // once, including the seam, and recover just the lifted face.
+        let left = |f: &serde_json::Value| {
+            f["vertices"].as_array().is_some_and(|v| {
+                v.len() == 4
+                    && [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]]
+                        .iter()
+                        .all(|p| v.contains(&json!(p)))
+            })
+        };
+        check(
+            edges.len() == 8
+                && (0..8).all(|i| edges.contains(&old["edges"][i]))
+                && faces.len() == 2
+                && faces.contains(&old["faces"][0])
+                && faces.iter().any(left),
+            "weld to the measured owner with a single seam, both panels and the detached wire",
+        )?;
+        if selected {
+            check(
+                self.app.part_selection.as_ref().is_some_and(|p| {
+                    p.partial()
+                        && p.matches(&self.app.selected)
+                        && p.others.is_empty()
+                        && stationary["uid"] == p.id
+                        && p.counts() == [0, 4, 1]
+                        && faces.get(p.faces[0]).is_some_and(left)
+                        && rim.len() == 4
+                        && rim
+                            .iter()
+                            .all(|side| p.edges.iter().any(|&i| edges.get(i) == Some(side)))
+                }),
+                "select only the restored left face and its four existing edges",
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn annotation_explode_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        // Build the same one-panel shell as the grouping test, then Ctrl-add
+        // the guide, linked dimension and leader to that closed shell.
+        if n <= 35 {
+            return self.guide_container_cycle(ctx, raw, n, suite);
+        }
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let separate = suite == "annotation-explode-separated";
+        let plain = Modifiers::NONE;
+        let id = egui::Id::new(suite);
+        let recall = |name: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(name)))
+                .ok_or("missing mixed explode snapshot")
+        };
+        // Only the detached case needs a move before adding the external rows.
+        if separate && n < 47 {
+            match n {
+                36 => key(raw, Key::T, ctrl),
+                37..=39 | 41..=43 => self.pointer(
+                    raw,
+                    [0.5, 0.5, 0.],
+                    [None, Some(true), Some(false)][usize::from((n - 37) % 4)],
+                )?,
+                40 => {
+                    check(
+                        self.app.selected.len() == 1
+                            && self.app.selected_guides.is_empty()
+                            && self.app.annotations.selected_dimensions.is_empty()
+                            && self.app.annotations.selected_labels.is_empty()
+                            && recall("after")?["groups"][1]["uid"] == self.app.selected[0],
+                        "reselect only the group",
+                    )?;
+                    key(raw, Key::M, plain);
+                }
+                44 => raw.events.push(Event::Text("-1250mm,0,0".into())),
+                45 => key(raw, Key::Enter, plain),
+                46 => key(raw, Key::Space, plain),
+                _ => unreachable!(),
+            }
+            return Ok(());
+        }
+        if separate && n == 47 {
+            let moved = self.stored_view_scene()?;
+            let old = recall("after")?;
+            check(
+                moved["groups"][0] == old["groups"][0]
+                    && moved["groups"][1]["uid"] == old["groups"][1]["uid"]
+                    && moved["groups"][1] != old["groups"][1]
+                    && moved["protos"] == old["protos"]
+                    && moved["dimensions"] == old["dimensions"]
+                    && moved["text_labels"] == old["text_labels"]
+                    && moved["guides"] == old["guides"]
+                    && self.app.objects.iter().any(|o| {
+                        moved["groups"][1]["uid"] == o.id
+                            && o.bounds == Some([[-1.25, 0., 0.], [-0.25, 1., 0.]])
+                    }),
+                &format!(
+                    "move only the closed group away from its neighbor: {:?}",
+                    self.app
+                        .objects
+                        .iter()
+                        .map(|o| o.bounds)
+                        .collect::<Vec<_>>()
+                ),
+            )?;
+            ctx.data_mut(|d| d.insert_temp(id.with("separate"), moved));
+        }
+        let n = if separate { n - 11 } else { n };
+        let grouped_key = if separate { "separate" } else { "after" };
+        if n <= 38 {
+            // The closed group wins at the first point. Pick the second
+            // guide on the loose face so undo must recover this new pick.
+            let button = [None, Some(true), Some(false)][usize::from(n - 36)];
+            self.pointer(raw, [1.5, 0.25, 0.], button)?;
+            raw.modifiers = ctrl;
+            if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                *modifiers = ctrl;
+            }
+            return Ok(());
+        }
+        if n <= 44 {
+            return self.annotation_selection_cycle(ctx, raw, n - 11, suite);
+        }
+        let path = self.path.clone();
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        let clear = self.app.selected_guides.is_empty()
+            && self.app.annotations.selected_dimensions.is_empty()
+            && self.app.annotations.selected_labels.is_empty();
+        eprintln!(
+            "{suite} {n} owners={} rows={:?} guides={:?} dimensions={:?} labels={:?}",
+            self.app.selected.len(),
+            self.app.part_selection.as_ref().map(|p| p.counts()),
+            self.app.selected_guides.keys(),
+            self.app.annotations.selected_dimensions,
+            self.app.annotations.selected_labels,
+        );
+        match n {
+            45 | 49 => {
+                let grouped = recall(grouped_key)?;
+                self.check_annotation_selection(&grouped)?;
+                check(
+                    self.stored_view_scene()? == grouped
+                        && self.app.edit_path.is_empty()
+                        && self.app.selected.len() == 1
+                        && !self.app.local_selection()
+                        && grouped["groups"][1]["uid"] == self.app.selected[0]
+                        && self.app.selected_guides.keys().copied().eq([1])
+                        && self.app.enabled(Action::Explode, ctx),
+                    "select the closed group, guide, dimension and leader together",
+                )?;
+                capture(if n == 45 { "mixed" } else { "undo" });
+            }
+            46 => key(raw, Key::G, ctrl | Modifiers::SHIFT),
+            47 | 51 | 57 => {
+                let scene = self.stored_view_scene()?;
+                let grouped = recall(grouped_key)?;
+                check(
+                    clear && self.app.edit_path.is_empty(),
+                    "leave all external annotation and guide rows unselected",
+                )?;
+                self.check_exploded_panels(&scene, &grouped, separate, n != 57)?;
+                if n != 57 {
+                    capture(if n == 47 { "exploded" } else { "redo" });
+                } else {
+                    check(
+                        self.app.selected.is_empty() && self.app.part_selection.is_none(),
+                        "reopen without transient group or annotation selection",
+                    )?;
+                }
+                if n == 47 {
+                    ctx.data_mut(|d| d.insert_temp(id.with("exploded"), scene));
+                } else {
+                    check(
+                        scene == recall("exploded")?,
+                        "restore the exact exploded scene",
+                    )?;
+                }
+            }
+            48 => key(raw, Key::Z, ctrl),
+            50 => key(raw, Key::Y, ctrl),
+            52 => key(raw, Key::S, ctrl),
+            54 => {
+                check(
+                    !self.app.dirty,
+                    "save the exploded panel and original annotations",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            56 => self.child_values_cycle(ctx, raw, 46, &format!("{suite}.fm"))?,
+            58..=69 => {
+                return self.annotation_reopened_cycle(ctx, raw, n - 58, suite, id.with("exploded"));
+            }
+            53 | 55 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn check_unique_vertex_motion(&self, before: &serde_json::Value) -> Result<(), String> {
+        let scene = self.stored_view_scene()?;
+        let mut expected = before["protos"].clone();
+        // The seam belongs to both faces. Its upper vertex is incident to
+        // the seam and both top edges. The anchored bottom vertex stays put.
+        let shift = |point: &mut serde_json::Value| {
+            if *point == json!([1., 1., 0.]) {
+                point[0] = json!(1.125);
+                true
+            } else {
+                false
+            }
+        };
+        let mut ends = 0;
+        for e in expected[0]["edges"]
+            .as_array_mut()
+            .ok_or("missing saved edges")?
+        {
+            for k in ["a", "b"] {
+                ends += usize::from(shift(&mut e[k]));
+            }
+        }
+        let mut corners = 0;
+        for f in expected[0]["faces"]
+            .as_array_mut()
+            .ok_or("missing saved faces")?
+        {
+            for v in f["vertices"]
+                .as_array_mut()
+                .ok_or("missing saved vertices")?
+            {
+                corners += usize::from(shift(v));
+            }
+        }
+        check(
+            ends == 3 && corners == 2 && scene["protos"] == expected,
+            "move just the seam's upper vertex on all three incident edges and both panels",
+        )?;
+        let mut instance = before["groups"][2].clone();
+        instance["xform"][12] = json!(
+            instance["xform"][12]
+                .as_f64()
+                .ok_or("missing instance pose")?
+                + 0.125
+        );
+        check(
+            scene["groups"].as_array().is_some_and(|g| g.len() == 3)
+                && ["uid", "proto", "xform"]
+                    .into_iter()
+                    .all(|k| scene["groups"][0][k] == before["groups"][0][k])
+                && scene["groups"][1] == before["groups"][1]
+                && scene["groups"][2] == instance,
+            "translate only the detached component, preserving its former sibling",
+        )?;
+        let mut guides = before["guides"].clone();
+        guides[0]["point"][0] = json!(0.375);
+        guides[0]["origin"][0] = json!(0.25);
+        let mut labels = before["text_labels"].clone();
+        let offset = labels[0]["offset"][0]
+            .as_f64()
+            .ok_or("missing leader offset")?;
+        labels[0]["offset"][0] = json!((offset as f32) + 0.125);
+        // A translation parallel to this measured line leaves its two
+        // bindings and its perpendicular annotation offset unchanged.
+        check(
+            scene["guides"] == guides
+                && scene["text_labels"] == labels
+                && scene["dimensions"] == before["dimensions"],
+            "translate the guide and leader text without moving the anchor, other guide or dimension",
+        )
+    }
+
+    pub(super) fn annotation_unique_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        let id = egui::Id::new(suite);
+        let vertex = suite == "annotation-unique-vertex";
+        // The top of the seam is clear of both the dimension and the leader.
+        let hit = if vertex { [1., 1., 0.] } else { [0.5, 0.5, 0.] };
+        if vertex && (22..=24).contains(&n) {
+            return self.pointer(
+                raw,
+                hit,
+                [None, Some(true), Some(false)][usize::from(n - 22)],
+            );
+        }
+        if vertex && (25..=52).contains(&n) {
+            let p = self
+                .app
+                .part_selection
+                .as_ref()
+                .ok_or("missing seam vertex")?;
+            let row = p
+                .parts()
+                .find(|r| !r.closed())
+                .ok_or("missing loose vertex owner")?;
+            let [(index, position)] = row.vertices.as_slice() else {
+                return Err(format!(
+                    "expected one vertex at step {n}, got {:?}",
+                    row.vertices
+                ));
+            };
+            // Resolve the actual vertex in this occurrence at the first pick.
+            // Neither an FM edge index nor the fixture's point number is a vertex ID.
+            let picked = (row.id.clone(), *index, position.to_array());
+            eprintln!(
+                "{suite} {n} vertex={picked:?} owners={:?} guides={:?} dimensions={:?} labels={:?}",
+                self.app.selected,
+                self.app.selected_guides.keys(),
+                self.app.annotations.selected_dimensions,
+                self.app.annotations.selected_labels
+            );
+            if n == 25 {
+                ctx.data_mut(|d| d.insert_temp(id.with("picked"), picked.clone()));
+            }
+            check(
+                p.matches(&self.app.selected)
+                    && p.counts() == [1, 0, 0]
+                    && row.partial()
+                    && position.to_array() == hit
+                    && self.app.objects.first().is_some_and(|o| o.id == row.id)
+                    && ctx.data(|d| d.get_temp::<(String, usize, [f32; 3])>(id.with("picked")))
+                        == Some(picked),
+                "keep the exact picked seam vertex through the menu, detach, undo and redo",
+            )?;
+        }
+        if n <= 33 {
+            return self.annotation_selection_cycle(ctx, raw, n, suite);
+        }
+        let ctrl = Modifiers::COMMAND | Modifiers::CTRL;
+        let recall = |label: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing annotated component snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        let mixed = |scene: &serde_json::Value| -> Result<(), String> {
+            self.check_annotation_selection(scene)?;
+            check(
+                self.app.edit_path.is_empty()
+                    && self.app.selected.len() == 2
+                    && self.app.selected_guides.keys().copied().eq([0])
+                    && self.app.part_selection.as_ref().is_some_and(|p| {
+                        p.matches(&self.app.selected)
+                            && p.counts() == if vertex { [1, 0, 0] } else { [0, 0, 1] }
+                            && p.parts().any(|r| {
+                                !r.closed()
+                                    && scene["groups"][0]["uid"] == r.id
+                                    && if vertex {
+                                        r.vertices.len() == 1
+                                    } else {
+                                        r.faces == [0]
+                                    }
+                            })
+                            && p.parts()
+                                .any(|r| r.closed() && scene["groups"][2]["uid"] == r.id)
+                    }),
+                "keep only the original loose row, right instance, first guide, dimension and leader selected",
+            )
+        };
+        eprintln!(
+            "{suite} {n} selected={} parts={:?} guides={:?} dimensions={:?} labels={:?}",
+            self.app.selected.len(),
+            self.app.part_selection.as_ref().map(|p| p.counts()),
+            self.app.selected_guides.keys(),
+            self.app.annotations.selected_dimensions,
+            self.app.annotations.selected_labels
+        );
+        if vertex && (50..=55).contains(&n) {
+            match n {
+                50 => key(raw, Key::M, Modifiers::NONE),
+                51 => raw.events.push(Event::Text("125mm,0,0".into())),
+                52 => key(raw, Key::Enter, Modifiers::NONE),
+                53 => {
+                    self.check_unique_vertex_motion(&recall("after")?)?;
+                    capture("moved");
+                }
+                54 => key(raw, Key::Z, ctrl),
+                55 => check(
+                    self.stored_view_scene()? == recall("after")?,
+                    "one undo restores the exact detached model before saving",
+                )?,
+                _ => unreachable!(),
+            }
+            return Ok(());
+        }
+        let n = if vertex && n >= 56 { n - 6 } else { n };
+        match n {
+            34..=36 | 38..=40 => {
+                let add = n <= 36;
+                let i = if add { n - 34 } else { n - 38 };
+                let point = if add {
+                    let [a, b] = self
+                        .app
+                        .objects
+                        .get(2)
+                        .and_then(|o| o.bounds)
+                        .ok_or("missing right instance")?;
+                    [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, 0.]
+                } else {
+                    hit
+                };
+                self.pointer(raw, point, [None, Some(true), Some(false)][usize::from(i)])?;
+                if add {
+                    raw.modifiers = ctrl;
+                    if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                        *modifiers = ctrl;
+                    }
+                } else if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            37 => {
+                let scene = self.stored_view_scene()?;
+                let rows = &self.app.outliner_groups;
+                mixed(&scene)?;
+                check(
+                    rows.len() == 3
+                        && rows[1].definition.is_some()
+                        && rows[1].definition == rows[2].definition
+                        && scene["groups"][1]["proto"] == 1
+                        && scene["groups"][2]["proto"] == 1,
+                    "start with two linked instances",
+                )?;
+                if vertex {
+                    capture("mixed");
+                }
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), scene);
+                    d.remove::<egui::Pos2>(egui::Id::new("qa-context-unique"));
+                });
+            }
+            41 => {
+                let before = recall("before")?;
+                mixed(&before)?;
+                check(
+                    self.stored_view_scene()? == before
+                        && self.app.enabled(Action::MakeUnique, ctx),
+                    "right-click preserves the mixed selection and offers Make Unique",
+                )?;
+                capture("menu");
+            }
+            42..=44 => click(ctx, raw, n - 42, "qa-context-unique")?,
+            45 | 47 | 49 | 55 => {
+                let before = recall("before")?;
+                let scene = self.stored_view_scene()?;
+                let rows = &self.app.outliner_groups;
+                check(
+                    rows.len() == 3
+                        && rows[1].definition.is_some()
+                        && rows[2].definition.is_some()
+                        && (rows[1].definition == rows[2].definition) == (n == 47),
+                    "only undo should restore a shared definition",
+                )?;
+                if n == 55 {
+                    check(
+                        self.app.selected.is_empty()
+                            && self.app.part_selection.is_none()
+                            && self.app.selected_guides.is_empty()
+                            && self.app.annotations.selected_dimensions.is_empty()
+                            && self.app.annotations.selected_labels.is_empty(),
+                        "reopen without any stale selection",
+                    )?;
+                } else {
+                    mixed(&scene)?;
+                }
+                if n == 45 {
+                    check(
+                        ["dimensions", "text_labels", "guides"]
+                            .into_iter()
+                            .all(|k| scene[k] == before[k])
+                            && scene["groups"].as_array().is_some_and(|g| g.len() == 3)
+                            && scene["protos"].as_array().is_some_and(|p| p.len() == 3)
+                            && (0..2).all(|i| {
+                                scene["groups"][i] == before["groups"][i]
+                                    && scene["protos"][i] == before["protos"][i]
+                            })
+                            && ["component", "xform", "uid"]
+                                .into_iter()
+                                .all(|k| scene["groups"][2][k] == before["groups"][2][k])
+                            && scene["groups"][2]["proto"] == 2
+                            && scene["protos"][2] == before["protos"][1],
+                        "detach only the selected definition without touching the sheet, sibling or annotations",
+                    )?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("after"), scene));
+                } else {
+                    check(
+                        scene == if n == 47 { before } else { recall("after")? },
+                        "restore the exact component and annotation snapshot",
+                    )?;
+                }
+                if n != 55 {
+                    capture(match n {
+                        45 => "selected",
+                        47 => "undo",
+                        _ => "redo",
+                    });
+                }
+            }
+            46 => key(raw, Key::Z, ctrl),
+            48 => key(raw, Key::Y, ctrl),
+            50 => key(raw, Key::S, ctrl),
+            52 => {
+                check(
+                    !self.app.dirty,
+                    "save the detached instance and annotations",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            54 => self.child_values_cycle(ctx, raw, 46, &format!("{suite}.fm"))?,
+            56..=67 => {
+                return self.annotation_reopened_cycle(ctx, raw, n - 56, suite, id.with("after"));
+            }
+            51 | 53 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn annotation_reopened_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+        snapshot: egui::Id,
+    ) -> Result<(), String> {
+        let saved_scene = || {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(snapshot))
+                .ok_or("missing annotated scene before reopening")
+        };
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let clear = self.app.selected_guides.is_empty()
+            && self.app.annotations.selected_dimensions.is_empty()
+            && self.app.annotations.selected_labels.is_empty();
+        match n {
+            0..=2 => self.pointer(
+                raw,
+                [1., 0.25, 0.],
+                [None, Some(true), Some(false)][usize::from(n)],
+            )?,
+            3 => {
+                let saved = saved_scene()?;
+                check(
+                    clear
+                        && self.app.part_selection.as_ref().is_some_and(|p| {
+                            p.partial()
+                                && p.matches(&self.app.selected)
+                                && p.others.is_empty()
+                                && p.counts() == [0, 1, 0]
+                                && saved["groups"][0]["uid"] == p.id
+                                && saved["protos"][0]["edges"][p.edges[0]]
+                                    == json!({"a":[1.,0.,0.], "b":[1.,1.,0.]})
+                        }),
+                    "pick the measured panel's left edge after reopening",
+                )?;
+                key(raw, Key::M, plain);
+            }
+            4 => raw.events.push(Event::Text("125mm,0,0".into())),
+            5 => key(raw, Key::Enter, plain),
+            6 => {
+                let scene = self.stored_view_scene()?;
+                let old = saved_scene()?;
+                let mut expected = old["protos"][0].clone();
+                // All and only points on x=1 belong to the moved edge.
+                // In the welded case both loops must track its two ends.
+                for e in expected["edges"]
+                    .as_array_mut()
+                    .ok_or("missing saved edges")?
+                {
+                    for k in ["a", "b"] {
+                        if e[k][0] == 1. {
+                            e[k][0] = json!(1.125);
+                        }
+                    }
+                }
+                for face in expected["faces"]
+                    .as_array_mut()
+                    .ok_or("missing saved faces")?
+                {
+                    for v in face["vertices"]
+                        .as_array_mut()
+                        .ok_or("missing saved ring")?
+                    {
+                        if v[0] == 1. {
+                            v[0] = json!(1.125);
+                        }
+                    }
+                }
+                let dim = &scene["dimensions"][0];
+                let original = &old["dimensions"][0];
+                check(
+                    scene["groups"][0]["uid"] == old["groups"][0]["uid"]
+                        && scene["groups"][0]["xform"] == old["groups"][0]["xform"]
+                        && scene["groups"][0]["proto"] == 0
+                        && scene["protos"][0] == expected
+                        && ["groups", "protos"].into_iter().all(|k| {
+                            scene[k]
+                                .as_array()
+                                .zip(old[k].as_array())
+                                .is_some_and(|(a, b)| a[1..] == b[1..])
+                        }),
+                    "move both ends of the single seam and every incident ring, leaving all other geometry fixed",
+                )?;
+                check(
+                    scene["guides"] == old["guides"]
+                        && scene["text_labels"] == old["text_labels"]
+                        && scene["dimensions"].as_array().is_some_and(|d| d.len() == 1)
+                        && dim["a"] == json!([1.125, 0., 0.])
+                        && dim["b"] == json!([2., 0., 0.])
+                        && dim["offset"] == original["offset"]
+                        && dim["layer"] == original["layer"]
+                        && dim["anchors"]["a"]["local"] == dim["a"]
+                        && dim["anchors"]["b"] == original["anchors"]["b"]
+                        && ["path", "proto", "edge", "end"]
+                            .into_iter()
+                            .all(|k| dim["anchors"]["a"][k] == original["anchors"]["a"][k]),
+                    "only the endpoint bound to the moved seam may shift",
+                )?;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    self.path.with_file_name(format!("{suite}-reopened.png")),
+                )));
+            }
+            7 => key(raw, Key::Z, ctrl),
+            8 => check(
+                self.stored_view_scene()? == saved_scene()?,
+                "undo only the post-reopen edit",
+            )?,
+            9 => key(raw, Key::S, ctrl),
+            10 => {}
+            11 => {
+                check(!self.app.dirty, "save the restored annotated model")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn annotation_rotate_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        let array = suite == "annotation-rotate-array";
+        if n <= 33 {
+            return self.annotation_selection_cycle(ctx, raw, n, suite);
+        }
+        // Reuse the move-copy history through saving, closing and reopening.
+        // Continue editing the original panel instead of closing immediately.
+        if (76..=if array { 110 } else { 88 }).contains(&n) {
+            return self.annotation_move_cycle(ctx, raw, n - 30, suite);
+        }
+        let n = if !array && n >= 89 { n + 22 } else { n };
+        let id = egui::Id::new(suite);
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let button = |i: u16| [None, Some(true), Some(false)][usize::from(i)];
+        let recall = |step: u16| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
+                .ok_or("missing annotated rotation snapshot")
+        };
+        let path = self.path.clone();
+        let capture = |name: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                path.with_file_name(format!("{suite}-{name}.png")),
+            )))
+        };
+        let source = || -> Result<(), String> {
+            let original = recall(10)?;
+            self.check_original_guide_face(&original, 1.25)?;
+            self.check_annotation_selection(&original)
+        };
+        eprintln!(
+            "{suite} turn {n} copy={} dims={:?} labels={:?} guides={:?}",
+            self.app.alternate_mode,
+            self.app.annotations.selected_dimensions,
+            self.app.annotations.selected_labels,
+            self.app.selected_guides.keys()
+        );
+        match n {
+            34 | 51 | 64 => {
+                if n == 34 {
+                    let scene = self.stored_view_scene()?;
+                    let revision = self
+                        .app
+                        .modeling
+                        .revision()
+                        .ok_or("missing source revision")?
+                        .to_owned();
+                    ctx.data_mut(|d| {
+                        d.insert_temp(id.with(10_u16), scene);
+                        d.insert_temp(id.with("revision"), revision);
+                    });
+                }
+                source()?;
+                key(raw, Key::Q, plain);
+            }
+            35 | 52 | 65 => key(raw, Key::ArrowUp, plain),
+            36..=41 | 53..=58 | 66..=71 => {
+                let i = n - if n < 42 {
+                    36
+                } else if n < 59 {
+                    53
+                } else {
+                    66
+                };
+                self.pointer(raw, [if i < 3 { 0. } else { 1. }, 0., 0.], button(i % 3))?;
+            }
+            42 | 45 => self.pointer(raw, [0., 1., 0.], None)?,
+            43 | 46 => {
+                source()?;
+                check(
+                    self.app.alternate_mode == (n == 46),
+                    "Ctrl switches the same angular preview to copy",
+                )?;
+                capture(if n == 46 { "preview" } else { "turn" });
+            }
+            44 | 72 => raw.modifiers = Modifiers::CTRL,
+            47 => key(raw, Key::Escape, plain),
+            49 => {
+                source()?;
+                let revision = ctx
+                    .data(|d| d.get_temp::<String>(id.with("revision")))
+                    .ok_or("missing source revision")?;
+                check(
+                    self.app.modeling.revision() == Some(revision.as_str())
+                        && !self.app.alternate_mode
+                        && self.app.array_seed.is_none(),
+                    "cancel the copy without changing the source or creating history",
+                )?;
+            }
+            // A quarter turn of the original would put the measured edge
+            // parallel to the annotation offset. Use a half turn for the edit.
+            59 => raw.events.push(Event::Text("180°".into())),
+            60 => key(raw, Key::Enter, plain),
+            61 => {
+                let scene = self.stored_view_scene()?;
+                let original = recall(10)?;
+                let dim = &scene["dimensions"][0];
+                self.check_annotation_selection(&scene)?;
+                // The sine of a half turn can leave a tiny nonzero Y residue.
+                let endpoint = |key: &str, x: f64| {
+                    dim[key][0] == x
+                        && dim[key][1].as_f64().is_some_and(|y| y.abs() < 1e-10)
+                        && dim[key][2] == 0.
+                };
+                check(
+                    scene["groups"].as_array().is_some_and(|v| v.len() == 1)
+                        && scene["protos"][0]["edges"][0] == original["protos"][0]["edges"][0]
+                        && scene["text_labels"] == original["text_labels"]
+                        && scene["guides"][1] == original["guides"][1]
+                        && scene["guides"][0]["point"] == json!([-1.25, -0.25, 0.])
+                        && scene["guides"][0]["origin"] == json!([-1.125, -0.25, 0.])
+                        && dim["offset"] == original["dimensions"][0]["offset"]
+                        && endpoint("a", -1.)
+                        && endpoint("b", -2.),
+                    &format!(
+                        "turn the panel and guide, keep the wire and leader, follow both bound endpoints: {dim}"
+                    ),
+                )?;
+                capture("turned");
+            }
+            62 => key(raw, Key::Z, ctrl),
+            63 => source()?,
+            73..=75 if !array => self.pointer(raw, [0., 1., 0.], button(n - 73))?,
+            74 => raw.events.push(Event::Text("90°".into())),
+            75 => key(raw, Key::Enter, plain),
+            111..=113 => self.pointer(raw, [1.75, 0.25, 0.], button(n - 111))?,
+            114 => {
+                let saved = recall(26)?;
+                check(
+                    self.app.part_selection.as_ref().is_some_and(|p| {
+                        p.counts() == [0, 0, 1]
+                            && p.matches(&self.app.selected)
+                            && saved["groups"][0]["uid"] == p.id
+                    }),
+                    "pick the annotated original after reopening",
+                )?;
+                key(raw, Key::M, plain);
+            }
+            115 => raw.events.push(Event::Text("0,125mm,0".into())),
+            116 => key(raw, Key::Enter, plain),
+            117 => {
+                let scene = self.stored_view_scene()?;
+                let saved = recall(26)?;
+                let dim = &scene["dimensions"][0];
+                // Only the original face moves. Its separate wire, the other
+                // definitions, guides and all placements must remain identical.
+                let history = &scene["groups"][0]["ext"]["formo.topology.v1"];
+                let [change] = history.as_array().ok_or("missing face move history")?.as_slice() else {
+                    return Err("expected one face move after reopening".into());
+                };
+                check(
+                    change["before"].is_string()
+                        && change["after"].is_string()
+                        && change["before"] != change["after"]
+                        && change["input"] == json!([6, 5, 1])
+                        && change["output"] == change["input"]
+                        && change["relations"] == json!([]),
+                    "the move preserves all wire and panel indices",
+                )?;
+                let mut groups = saved["groups"].clone();
+                groups[0]["ext"]["formo.topology.v1"] = history.clone();
+                check(scene["groups"] == groups, "preserve every owner and placement")?;
+                let mut protos = saved["protos"].clone();
+                let shift = |point: &mut serde_json::Value| -> Result<(), String> {
+                    point[1] = json!(point[1].as_f64().ok_or("missing panel Y")? + 0.125);
+                    Ok(())
+                };
+                for edge in protos[0]["edges"].as_array_mut().ok_or("missing rim")?.iter_mut().skip(1) {
+                    shift(&mut edge["a"])?;
+                    shift(&mut edge["b"])?;
+                }
+                for point in protos[0]["faces"][0]["vertices"].as_array_mut().ok_or("missing corners")? {
+                    shift(point)?;
+                }
+                check(scene["protos"] == protos, "only move the original face and its rim")?;
+                check(
+                    dim["a"] == json!([1., 0.125, 0.])
+                        && dim["b"] == json!([2., 0.125, 0.])
+                        && dim["offset"] == saved["dimensions"][0]["offset"]
+                        && ["a","b"].into_iter().all(|end| {
+                            let anchor = &dim["anchors"][end];
+                            anchor["local"] == dim[end] && ["path","proto","edge","end"].into_iter()
+                                .all(|k| anchor[k] == saved["dimensions"][0]["anchors"][end][k])
+                        })
+                        && scene["guides"] == saved["guides"]
+                        && scene["text_labels"] == saved["text_labels"],
+                    "only the bound endpoints follow the reopened edit",
+                )?;
+                capture("reopened");
+            }
+            118 => key(raw, Key::Z, ctrl),
+            119 => check(
+                self.stored_view_scene()? == recall(26)?,
+                "restore the saved rotation after continuing the edit",
+            )?,
+            120 => key(raw, Key::S, ctrl),
+            122 => self.guide_history_cycle(ctx, raw, 33, suite)?,
+            48 | 50 | 73 | 121 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn annotation_move_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        use crate::app::{Gesture, actions::Dialog};
+        let turn = suite.starts_with("annotation-rotate-");
+        let array = suite.ends_with("-array");
+        // A single click-copy skips the continuation, replacement and their
+        // history steps. Both variants undo and redo the first copy itself.
+        let n = match n {
+            47..=50 if !array => n + 19,
+            51.. if !array => n + 22,
+            _ => n,
+        };
+        let id = egui::Id::new(suite);
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let recall = |step: u16| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
+                .ok_or("missing annotated copy snapshot")
+        };
+        let path = self.path.clone();
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        eprintln!(
+            "{suite} {n} rows={:?} guides={:?} dimensions={:?} labels={:?}",
+            self.app.part_selection.as_ref().map(|p| p.counts()),
+            self.app.selected_guides.keys(),
+            self.app.annotations.selected_dimensions,
+            self.app.annotations.selected_labels,
+        );
+        if (35..=45).contains(&n) || n == 67 {
+            let before = recall(10)?;
+            self.check_original_guide_face(&before, if turn { 1.25 } else { 0.25 })?;
+            self.check_annotation_selection(&before)?;
+            if n != 67 {
+                let revision = ctx
+                    .data(|d| d.get_temp::<String>(id.with("revision")))
+                    .ok_or("missing annotated source revision")?;
+                check(
+                    self.app.modeling.revision() == Some(revision.as_str()),
+                    "preview and Escape leave the original revision intact",
+                )?;
+            }
+        }
+        match n {
+            0..=33 => self.annotation_selection_cycle(ctx, raw, n, suite)?,
+            34 => {
+                self.check_annotation_selection(&self.stored_view_scene()?)?;
+                let revision = self
+                    .app
+                    .modeling
+                    .revision()
+                    .ok_or("missing revision")?
+                    .to_owned();
+                ctx.data_mut(|d| d.insert_temp(id.with("revision"), revision));
+                self.guide_history_cycle(ctx, raw, 10, suite)?;
+            }
+            35 | 41 => raw.modifiers = Modifiers::CTRL,
+            37 | 43..=45 if n == 37 || !array => {
+                let Gesture::MoveLinked { grip, .. } = &self.app.gesture else {
+                    return Err("expected the mixed face grip".into());
+                };
+                let mut target = grip.anchor.position.map(|v| v as f32);
+                target[0] -= 1.;
+                self.pointer(
+                    raw,
+                    target,
+                    match n {
+                        44 => Some(true),
+                        45 => Some(false),
+                        _ => None,
+                    },
+                )?;
+            }
+            38 => {
+                let hint = self.app.tool_hint(false);
+                check(
+                    self.app.alternate_mode
+                        && (hint.contains("Pick a destination or type a distance. Dimensions and labels stay in place.")
+                            || hint.contains("选择落点或输入距离。尺寸和引线文字留在原位。"))
+                        && self.app.value_label().is_some_and(|(_, text)| text == self.app.units.length(1.)),
+                    &format!("preview the 1 m copy with stationary annotations: {hint}"),
+                )?;
+                capture("preview");
+            }
+            39 => key(raw, Key::Escape, plain),
+            40 => {
+                check(
+                    !self.app.alternate_mode
+                        && matches!(self.app.gesture, Gesture::Idle)
+                        && self.app.array_seed.is_none(),
+                    "cancel only the preview and keep the four selected rows",
+                )?;
+                key(raw, Key::M, plain);
+            }
+            44 => raw.events.push(Event::Text("0,1m,0".into())),
+            45 | 48 | 51 | 56 => key(raw, Key::Enter, plain),
+            47 => raw.events.push(Event::Text("3x".into())),
+            50 | 55 => {
+                ctx.data_mut(|d| d.remove::<egui::Pos2>(egui::Id::new("qa-replace-copies")));
+                raw.events.push(Event::Text("2x".into()));
+            }
+            52..=54 | 57..=61 => {
+                check(
+                    self.stored_view_scene()? == recall(49)?
+                        && if n == 54 {
+                            self.app.dialog.is_none()
+                        } else {
+                            matches!(self.app.dialog, Some(Dialog::ReplaceArray(_)))
+                        },
+                    "keep all three copies until the replacement is explicitly confirmed",
+                )?;
+                match n {
+                    53 => key(raw, Key::Escape, plain),
+                    58 => capture("review"),
+                    59..=61 => click(ctx, raw, n - 59, "qa-replace-copies")?,
+                    _ => {}
+                }
+            }
+            46 | 49 | 62 | 64 | 65 | 69 | 71 | 72 => {
+                let (step, count) = match n {
+                    49 | 64 | 71 => (49_u16, 3),
+                    62 | 72 => (62, 2),
+                    _ => (46, 1),
+                };
+                let scene = self.stored_view_scene()?;
+                let before = recall(10)?;
+                let mesh = &scene["protos"][0];
+                let source = &before["protos"][0];
+                check(
+                    self.app.dialog.is_none()
+                        && self.app.annotations.selected_dimensions.is_empty()
+                        && self.app.annotations.selected_labels.is_empty()
+                        && scene["dimensions"] == before["dimensions"]
+                        && scene["text_labels"] == before["text_labels"]
+                        && scene["groups"][0]["uid"] == before["groups"][0]["uid"]
+                        && (0..2).all(|i| scene["guides"][i] == before["guides"][i])
+                        && (0..if turn { 1 } else { 2 })
+                            .all(|i| mesh["faces"][i] == source["faces"][i])
+                        && (0..if turn { 5 } else { 8 })
+                            .all(|i| mesh["edges"][i] == source["edges"][i]),
+                    "copy only the panel and guide, leaving the original annotations and adjacent geometry intact",
+                )?;
+                if turn {
+                    self.check_rotated_copies(&scene, count)?;
+                } else if array {
+                    self.check_guide_copies(&scene, count, true)?;
+                } else {
+                    // Same pointer target as mixed-preview. Check both guide
+                    // coordinates and the precise selected face and edges.
+                    self.mixed_preview_cycle(ctx, raw, 32, &format!("{suite}.fm"))?;
+                    check(
+                        self.app.part_selection.as_ref().is_some_and(|p| {
+                            p.matches(&self.app.selected)
+                                && p.faces == [2]
+                                && (8..11).all(|i| p.edges.contains(&i))
+                        }) && mesh["edges"].as_array().is_some_and(|e| e.len() == 11)
+                            && scene["guides"][2]["origin"][0]
+                                .as_f64()
+                                .is_some_and(|x| (x + 0.875).abs() < 1e-5),
+                        "select just the panel 1 m to the left and its copied guide",
+                    )?;
+                }
+                if n == step {
+                    ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                } else {
+                    check(scene == recall(step)?, "restore the exact annotated layout")?;
+                }
+                match n {
+                    46 => capture("first"),
+                    64 => key(raw, Key::Z, ctrl),
+                    71 => key(raw, Key::Y, ctrl),
+                    _ => {}
+                }
+            }
+            63 | 66 => key(raw, Key::Z, ctrl),
+            67 => capture("undo"),
+            68 | 70 => key(raw, Key::Y, ctrl),
+            73..=81 => {
+                self.guide_history_cycle(ctx, raw, n - 48, suite)?;
+                if n == 80 {
+                    check(
+                        self.app.annotations.selected_dimensions.is_empty()
+                            && self.app.annotations.selected_labels.is_empty(),
+                        "reopen with no stale annotation selection",
+                    )?;
+                }
+            }
+            36 | 42 | 43 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn guide_history_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        use crate::app::actions::Dialog;
+        let file = format!("{suite}.fm");
+        let weld = suite == "guide-history-weld";
+        let delete = suite == "guide-history-delete";
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let plain = Modifiers::NONE;
+        let id = egui::Id::new(suite);
+        let recall = |step: u16| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
+                .ok_or("missing guide history snapshot")
+        };
+        let capture = |suffix: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{suffix}.png")),
+            )))
+        };
+        let original = || self.check_original_guide_face(&recall(10)?, 0.25);
+        eprintln!(
+            "{suite} {n} rows={:?} guides={:?}",
+            self.app.part_selection.as_ref().map(|p| p.counts()),
+            self.app.selected_guides.keys()
+        );
+        match n {
+            0..=9 => self.mixed_preview_cycle(ctx, raw, n, &file)?,
+            10 => {
+                let scene = self.stored_view_scene()?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with(10_u16), scene);
+                    d.remove::<egui::Pos2>(egui::Id::new("qa-review-deletion"));
+                });
+                original()?;
+                key(raw, if delete { Key::Delete } else { Key::M }, plain);
+            }
+            11..=15 if delete => {
+                original()?;
+                check(
+                    matches!(self.app.dialog, Some(Dialog::Remove(_))),
+                    "review both rows before committing",
+                )?;
+                if n >= 13 {
+                    click(ctx, raw, n - 13, "qa-review-deletion")?;
+                }
+            }
+            11 => raw.modifiers = Modifiers::CTRL,
+            13 => raw
+                .events
+                .push(Event::Text(if weld { "0,1m,0" } else { "0,6m,0" }.into())),
+            14 => key(raw, Key::Enter, plain),
+            16 if !delete => raw
+                .events
+                .push(Event::Text(if weld { "3x" } else { "3/" }.into())),
+            17 if !delete => key(raw, Key::Enter, plain),
+            15 | 18 | 20 | 23 | 24 => {
+                if delete && n == 20 {
+                    return original();
+                }
+                let scene = self.stored_view_scene()?;
+                let before = recall(10)?;
+                let source = &before["protos"][0];
+                let sheet = &scene["protos"][0];
+                let first = !delete && matches!(n, 15 | 20 | 23);
+                if delete {
+                    check(
+                        self.app.dialog.is_none()
+                            && self.app.selected.is_empty()
+                            && self.app.part_selection.is_none()
+                            && self.app.selected_guides.is_empty()
+                            && scene["groups"].as_array().is_some_and(|g| g.len() == 1)
+                            && scene["groups"][0]["uid"] == before["groups"][0]["uid"]
+                            && sheet["edges"] == source["edges"]
+                            && sheet["faces"] == json!([source["faces"][1]])
+                            && scene["guides"] == json!([before["guides"][1]]),
+                        "delete only the reviewed face and guide, leaving the other guide unselected at index zero",
+                    )?;
+                } else {
+                    self.check_guide_copies(&scene, if first { 1 } else { 3 }, weld)?;
+                    check(
+                        (0..2).all(|i| {
+                            scene["guides"][i] == before["guides"][i]
+                                && sheet["faces"][i] == source["faces"][i]
+                        }) && (0..8).all(|i| sheet["edges"][i] == source["edges"][i]),
+                        "original adjacent faces, seam, wire and both guides stay fixed",
+                    )?;
+                }
+                if n == 15 || n == 18 {
+                    ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                } else {
+                    check(
+                        scene == recall(if first { 15 } else { 18 })?,
+                        "restore the exact FM scene at this history step",
+                    )?;
+                    if n == 20 {
+                        key(raw, Key::Z, ctrl);
+                    }
+                    if n == 23 && !delete {
+                        key(raw, Key::Y, ctrl);
+                    }
+                }
+            }
+            19 => key(raw, Key::Z, ctrl),
+            21 => {
+                original()?;
+                capture("undo");
+            }
+            22 => key(raw, Key::Y, ctrl),
+            25 => self.app.run(ctx, Action::FitModel),
+            26 => {
+                let final_scene = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(id.with(26_u16), final_scene));
+                capture("redo");
+            }
+            27 => key(raw, Key::S, ctrl),
+            29 | 33 => {
+                check(
+                    !self.app.dirty,
+                    "save isolated guide history before closing",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            31 => self.child_values_cycle(ctx, raw, 46, &file)?,
+            32 => check(
+                self.stored_view_scene()? == recall(26)?
+                    && self.app.selected.is_empty()
+                    && self.app.part_selection.is_none()
+                    && self.app.selected_guides.is_empty(),
+                "reopen all geometry and guide rows without transient selections",
+            )?,
+            12 | 16 | 17 | 28 | 30 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
     pub(super) fn guide_array_cycle(
         &mut self,
         ctx: &Context,
@@ -2992,16 +5944,20 @@ impl Replay {
             0..=10 => self.mixed_preview_cycle(ctx, raw, n, file)?,
             11 => raw.modifiers = Modifiers::CTRL,
             13 => raw.events.push(Event::Text("0,6m,0".into())),
-            14 | 17 => key(raw, Key::Enter, Modifiers::NONE),
-            15 | 18 => {
-                let count = if n == 15 { 1 } else { 3 };
-                check(
-                    self.app.selected.len() == count
-                        && self.app.selected_guides.keys().copied().eq(2..2 + count),
-                    "select every new panel and only the copied guide points",
-                )?;
+            14 => key(raw, Key::Enter, Modifiers::NONE),
+            15 | 18 | 23 | 25 => {
+                let count = if matches!(n, 15 | 23) { 1 } else { 3 };
+                check(self.app.objects.len() == 1 + count, "restore the divided copies")?;
+                self.check_guide_copies(&self.stored_view_scene()?, count, false)?;
             }
-            16 => raw.events.push(Event::Text("3/".into())),
+            16 => {
+                // Correct the count and submit before the first text frame
+                // is painted. Ignoring Backspace would make 23 divisions.
+                raw.events.push(Event::Text("2".into()));
+                key(raw, Key::Backspace, Modifiers::NONE);
+                raw.events.push(Event::Text("3/".into()));
+                key(raw, Key::Enter, Modifiers::NONE);
+            }
             19 => self.app.run(ctx, Action::FitModel),
             21 => {
                 if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
@@ -3012,12 +5968,7 @@ impl Replay {
                 }
             }
             22 => key(raw, Key::Z, ctrl),
-            23 => check(
-                self.app.objects.len() == 2 && self.app.selected_guides.is_empty(),
-                "undo extension keeps first copy and clears transient guide indices",
-            )?,
             24 => key(raw, Key::Y, ctrl),
-            25 => check(self.app.objects.len() == 4, "redo divided copies")?,
             26 => key(raw, Key::S, ctrl),
             27 | 34 => {
                 check(!self.app.dirty, "saved guide array")?;
@@ -3074,7 +6025,28 @@ impl Replay {
                         {"op":"add_guide","point":[0.25,0.25,0],"origin":[0.125,0.25,0]},
                         {"op":"add_guide","point":[1.5,0.25,0]}
                     ]});
-                    if matches!(filename, "weld-family.fm" | "move-coordinates.fm" | "move-turn.fm" | "family-turn.fm") {
+                    if matches!(filename, "annotation-unique-history.fm" | "annotation-unique-vertex.fm" | "mixed-replace.fm" | "selection-layer.fm" | "mixed-layer.fm") {
+                        request["steps"].as_array_mut().unwrap().extend([
+                            json!({"op":"rectangle","origin":[3,0,0],"size":[1,1],"as":"panel"}),
+                            json!({"op":"make_component","target":{"ref":"panel"}}),
+                            json!({"op":"instance","target":{"ref":"panel"},"origin":[5,0,0]})
+                        ]);
+                        if filename == "mixed-replace.fm" {
+                            request["steps"].as_array_mut().unwrap().extend([
+                                json!({"op":"rectangle","origin":[3,2,0],"size":[1.5,1],"name":"Wide","as":"wide"}),
+                                json!({"op":"make_component","target":{"ref":"wide"}})
+                            ]);
+                        }
+                    } else if matches!(filename, "annotation-rotate-copy.fm" | "annotation-rotate-array.fm") {
+                        // The loose wire keeps the pivot in frame and catches accidental owner turns.
+                        request["steps"] = json!([
+                            {"op":"build_mesh","mesh":{
+                                "points":[[1,0,0],[2,0,0],[2,1,0],[1,1,0],[-2.5,1,0],[-2.5,2,0]],
+                                "edges":[[4,5]],"faces":[[[0,1,2,3]]]}},
+                            {"op":"add_guide","point":[1.25,0.25,0],"origin":[1.125,0.25,0]},
+                            {"op":"add_guide","point":[0,0,0]}
+                        ]);
+                    } else if matches!(filename, "weld-family.fm" | "move-coordinates.fm" | "move-turn.fm" | "family-turn.fm") {
                         let width = if matches!(filename, "move-turn.fm" | "family-turn.fm") { 2 } else { 1 };
                         request["steps"] = json!([
                             {"op":"rectangle","size":[width,1],"as":"panel"},
@@ -6120,6 +9092,3806 @@ impl Replay {
         Ok(())
     }
 
+    fn qt_layer_fixture() -> Result<serde_json::Value, String> {
+        let mut qt: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../../formo_core/tests/fixtures/qt-scenes.fm"
+        ))
+        .map_err(|e| e.to_string())?;
+        let scene = &mut qt["scene"];
+        scene["layer_folders"] = json!(["Roof", "Detail", "Empty"]);
+        scene["layer_folder_parents"] = json!({"Detail":"Roof"});
+        scene["layers"][1]["folder"] = json!("Detail");
+        scene["groups"][0]["layer"] = json!("Roof");
+        Ok(qt)
+    }
+
+    pub(super) fn layer_legend_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-legend");
+        let source = self.path.with_file_name("layer-legend-source.fm");
+        let copy = self.path.with_file_name("layer-legend.fm");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |path: &std::path::Path| fs::read(path).map_err(|e| e.to_string());
+        let capture = |label: &str| {
+            let path = copy.with_file_name(format!("layer-legend-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let open = || ctx.data(|d| d.get_temp::<bool>(egui::Id::new("qa-layer-legend-open")));
+        let rows = |key: &str| {
+            ctx.data(|d| d.get_temp::<Vec<String>>(egui::Id::new(key)))
+                .ok_or_else(|| format!("missing {key} at {n}"))
+        };
+        let history = || json!([
+            self.app.modeling.revision(),
+            self.app.dirty,
+            self.app.can_undo,
+            self.app.can_redo,
+            self.app.active_layer,
+            self.app.selected,
+            self.app.layer_rows.names
+        ]);
+        let checkpoint = || {
+            let scene = self.stored_view_scene()?;
+            let panel = rows("qa-layer-filter-rows")?;
+            ctx.data_mut(|d| {
+                d.insert_temp(id.with("history"), history());
+                d.insert_temp(id.with("scene"), scene);
+                d.insert_temp(id.with("panel"), panel);
+            });
+            Ok::<(), String>(())
+        };
+        let unchanged = || {
+            check(
+                ctx.data(|d| d.get_temp::<serde_json::Value>(id.with("history"))) == Some(history())
+                    && ctx.data(|d| d.get_temp::<serde_json::Value>(id.with("scene")))
+                        == Some(self.stored_view_scene()?)
+                    && ctx.data(|d| d.get_temp::<Vec<String>>(id.with("panel")))
+                        == Some(rows("qa-layer-filter-rows")?),
+                &format!("preview must preserve drawing, selection, panel, revision and history at {n}"),
+            )
+        };
+        let extras = || (1..=15).map(|i| format!("Finish {i:02}"));
+        let preview = |roof: bool| {
+            let mut expected = vec!["Layer 0".to_owned()];
+            if roof {
+                expected.push("Roof".into());
+            }
+            expected.extend(["Zinc".to_owned(), "Arch".to_owned()]);
+            expected.extend(extras());
+            let actual = rows("qa-layer-legend-rows")?;
+            let visible = rows("qa-layer-legend-visible")?;
+            check(
+                open() == Some(true) && actual == expected
+                    && !visible.is_empty() && visible.len() < expected.len()
+                    && expected.windows(visible.len()).any(|w| w == visible.as_slice()),
+                &format!("printable visible layers in document order at {n}: {actual:?}, visible {visible:?}"),
+            )?;
+            unchanged()?;
+            Ok::<Vec<String>, String>(visible)
+        };
+        // Use the sample rectangle from the frame requesting the capture,
+        // not the row under the cursor when the asynchronous pixels arrive.
+        for event in &self.step_screenshots {
+            let Event::Screenshot { image, user_data, .. } = event else { continue; };
+            let Some(path) = user_data.data.as_ref().and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else { continue; };
+            if !path.ends_with("layer-legend-top.png") {
+                continue;
+            }
+            let (rect, scale) = ctx.data(|d| d.get_temp::<(egui::Rect, f32)>(id.with("sample")))
+                .ok_or("missing Zinc swatch projection")?;
+            check(
+                rect.min.x >= 0. && rect.min.y >= 0.
+                    && rect.max.x * scale < image.size[0] as f32
+                    && rect.max.y * scale < image.size[1] as f32,
+                "legend sample outside capture",
+            )?;
+            let pixel = |x: usize, y: usize| {
+                let p = (rect.min + egui::vec2(x as f32, y as f32)) * scale;
+                image[(p.x as usize, p.y as usize)]
+            };
+            let color = pixel(10, 12);
+            let contrast = |range: std::ops::Range<usize>| {
+                let mut min = u8::MAX;
+                let mut max = 0;
+                for x in range {
+                    for y in 5..19 {
+                        let g = pixel(x, y).g();
+                        min = min.min(g);
+                        max = max.max(g);
+                    }
+                }
+                max - min
+            };
+            check(
+                color.r().abs_diff(191) <= 4 && color.g().abs_diff(32) <= 4
+                    && color.b().abs_diff(64) <= 4
+                    && contrast(30..82) > 40 && contrast(96..126) > 40,
+                &format!("visible Zinc color, dashed line and brick fill, got {color:?}"),
+            )?;
+            ctx.data_mut(|d| d.insert_temp(id.with("pixels"), true));
+        }
+        eprintln!("layer-legend {n} open={:?} history={} error={:?}", open(), history(), self.app.error);
+        match n {
+            0 | 89 => {
+                if n == 0 {
+                    let mut qt = Self::qt_layer_fixture()?;
+                    let layers = qt["scene"]["layers"].as_array_mut().ok_or("fixture layers")?;
+                    layers[1]["printable"] = json!(false);
+                    layers.extend([
+                        json!({"name":"Zinc","locked":true,"color":[0.75,0.125,0.25],
+                            "linetype":"dashed","hatch":"brick"}),
+                        json!({"name":"Hidden","visible":false}),
+                        json!({"name":"Arch","folder":"Detail","hatch":"diagonal"}),
+                    ]);
+                    layers.extend(extras().map(|name| json!({"name":name})));
+                    let bytes = serde_json::to_vec(&qt).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source).and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("source"), bytes));
+                }
+                let path = if n == 0 { &source } else { &copy };
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                    path: Some(path.to_owned()),
+                    bytes: read(path)?,
+                });
+            }
+            1 => key(raw, Key::Num1, ctrl),
+            2 | 90 => {
+                self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+                if n == 2 {
+                    self.app.run(ctx, Action::Parallel);
+                    self.app.run(ctx, Action::FitModel);
+                }
+            }
+            3 => key(raw, Key::Space, Modifiers::NONE),
+            4..=6 | 38..=40 => self.pointer(
+                raw,
+                [if n < 7 { 2. } else { 8. }, 1.5, 0.],
+                [None, Some(true), Some(false)][usize::from(n - if n < 7 { 4 } else { 38 })],
+            )?,
+            7 => check(
+                self.app.layers.len() == 20 && !self.app.layers[1].printable
+                    && self.app.layers[2].locked && !self.app.layers[3].visible
+                    && self.app.objects.len() == 2 && self.app.selected == [self.app.objects[0].id.clone()],
+                "pick the nonprinting Roof instance before filtering",
+            )?,
+            8..=14 | 16..=22 | 30..=36 | 42..=48 | 52..=58 | 66..=72 | 74..=80 | 92..=98 => {
+                let start = match n {
+                    8..=14 => 8,
+                    16..=22 => 16,
+                    30..=36 => 30,
+                    42..=48 => 42,
+                    52..=58 => 52,
+                    66..=72 => 66,
+                    74..=80 => 74,
+                    _ => 92,
+                };
+                let button = if start == 8 { "qa-layer-filter" } else { "qa-layer-print-menu" };
+                let item = match start {
+                    8 => "qa-layer-filter-unprinted",
+                    42 | 66 => "qa-layer-all-print",
+                    _ => "qa-layer-legend",
+                };
+                match n - start {
+                    i @ 0..=2 => click(ctx, raw, i, button)?,
+                    3 => {
+                        if start == 16 { capture("menu"); }
+                    }
+                    i => click(ctx, raw, i - 4, item)?,
+                }
+            }
+            15 | 51 => {
+                check(
+                    rows("qa-layer-filter-rows")? == ["folder:Roof", "folder:Detail", "layer:Roof"]
+                        && self.app.selected == [self.app.objects[0].id.clone()]
+                        && (n == 15 || self.app.can_redo),
+                    "panel shows only nonprinting Roof while legend reads all eligible layers",
+                )?;
+                checkpoint()?;
+            }
+            23 => {
+                let visible = preview(false)?;
+                check(visible.starts_with(&["Layer 0".into(), "Zinc".into(), "Arch".into()]),
+                    "first printable layers and visible locked Zinc")?;
+                let rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("qa-layer-legend-sample-Zinc")))
+                    .ok_or("missing visible Zinc sample")?;
+                let scale = ctx.pixels_per_point();
+                ctx.data_mut(|d| d.insert_temp(id.with("sample"), (rect, scale)));
+                capture("top");
+            }
+            24 => click(ctx, raw, 0, "qa-layer-legend-scroll")?,
+            25 => {
+                for _ in 0..96 {
+                    raw.events.push(Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0., -7.),
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+            }
+            26 | 86 => {}
+            27 => {
+                let visible = preview(false)?;
+                check(visible.last().is_some_and(|s| s == "Finish 15")
+                    && !visible.iter().any(|s| s == "Zinc"), "scroll to the last legend row")?;
+                capture("bottom");
+            }
+            28 | 82 => key(raw, Key::Escape, Modifiers::NONE),
+            29 | 41 | 63 | 83 | 103 => {
+                check(open() == Some(false), "preview dismissed")?;
+                unchanged()?;
+                if n == 103 {
+                    self.app.run(ctx, Action::CloseProject);
+                }
+            }
+            37 | 59 | 99 => {
+                preview(n == 99)?;
+                if n == 99 { capture("reopen"); }
+            }
+            49 | 65 => check(self.app.layers.iter().all(|l| l.printable),
+                "all print flags restored including filtered and hidden layers")?,
+            50 | 84 => key(raw, Key::Z, ctrl),
+            60..=62 | 100..=102 => click(ctx, raw, n - if n < 63 { 60 } else { 100 }, "qa-layer-legend-close")?,
+            64 => key(raw, Key::Y, ctrl),
+            73 => {
+                check(self.app.layers.iter().all(|l| !l.printable), "all print flags cleared")?;
+                checkpoint()?;
+            }
+            81 => {
+                check(open() == Some(true) && rows("qa-layer-legend-rows")?.is_empty()
+                    && rows("qa-layer-legend-visible")?.is_empty(), "unprinted project has an empty legend")?;
+                unchanged()?;
+                capture("empty");
+            }
+            85 => {
+                check(self.app.layers.iter().all(|l| l.printable)
+                    && ctx.data(|d| d.get_temp::<bool>(id.with("pixels"))) == Some(true)
+                    && !copy.try_exists().map_err(|e| e.to_string())?, "save restored flags to a new copy")?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(), self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(), self.app.capture_native_view(),
+                    Some(copy.clone()), reply,
+                );
+            }
+            87 => {
+                check(self.app.document_path.as_ref() == Some(&copy) && !self.app.dirty
+                    && ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("source"))) == Some(read(&source)?),
+                    "clean copy and intact Qt source")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            88 | 104 => check(self.app.document_path.as_ref() == Some(&self.path)
+                && self.app.objects.is_empty(), "return to seed after legend")?,
+            91 => {
+                check(self.app.document_path.as_ref() == Some(&copy) && !self.app.dirty
+                    && self.app.layers.iter().all(|l| l.printable), "reopen all print flags")?;
+                checkpoint()?;
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_pens_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-pens");
+        let source = "layer-pens-source.fm";
+        let export = self.path.with_file_name("layer-pens-export.json");
+        let copy = self.path.with_file_name(if n < 112 {
+            "layer-pens.fm"
+        } else {
+            "layer-pens-reset.fm"
+        });
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |path: &std::path::Path| fs::read(path).map_err(|e| e.to_string());
+        let flag = |key: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(key)));
+        let history = || json!([
+            self.app.modeling.revision(),
+            self.app.can_undo,
+            self.app.can_redo,
+            self.app.dirty
+        ]);
+        let recall = |key: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(key)))
+                .ok_or("missing pen checkpoint")
+        };
+        let inherited = [None, None];
+        let first = [Some(0.325), None];
+        let both = [Some(0.35); 2];
+        let heavy = [Some(5.), None];
+        let split = [Some(5.), Some(0.05)];
+        let check_table = |data: &serde_json::Value, normal: [Option<f64>; 2], cut: [Option<f64>; 2]| {
+            let rows = data["layers"].as_array().ok_or("missing pen layers")?;
+            for (i, name) in ["Layer 0", "Grid"].into_iter().enumerate() {
+                let row = rows.iter().find(|l| l["name"] == name).ok_or("missing pen layer")?;
+                for (field, expected) in [("lineweight", normal[i]), ("cut_weight", cut[i])] {
+                    check(
+                        match expected {
+                            Some(v) => row[field].as_f64().is_some_and(|x| (x - v).abs() < 1e-9),
+                            None => row.get(field).is_none(),
+                        },
+                        &format!("pen field {field} at {n}, expected {expected:?}, got {row}"),
+                    )?;
+                }
+            }
+            Ok::<(), String>(())
+        };
+        let verify = |normal: [Option<f64>; 2], cut: [Option<f64>; 2]| {
+            let scene = self.stored_view_scene()?;
+            let before = recall("before")?;
+            check_table(&scene, normal, cut)?;
+            let aids = self.app.viewport.modeling_aids();
+            check(
+                self.app.layers.len() == 2
+                    && self.app.layers.iter().enumerate().all(|(i, l)| {
+                        l.drafting.lineweight == normal[i] && l.drafting.cut_weight == cut[i]
+                    })
+                    && self.app.active_layer == formo_api::DEFAULT_LAYER
+                    && self.app.objects.len() == 2
+                    && aids.show_section_cuts && aids.show_section_fill && !aids.show_section_planes
+                    && aids.section_cut_width == 4.5
+                    && ["groups", "protos", "sections"].into_iter().all(|k| scene[k] == before[k])
+                    && scene["layers"][1]["hatch"] == "grid"
+                    && scene["layers"][1]["hatch_scale"] == 2.,
+                &format!("preserve geometry, Grid hatch, active cut and both pen values at {n}"),
+            )
+        };
+        let shots = [
+            (11u16, "base", inherited),
+            (25, "normal", inherited),
+            (32, "heavy", heavy),
+            (46, "split", split),
+            (58, "batch", split),
+            (78, "reopen", split),
+            (101, "reset", inherited),
+            (109, "template", split),
+        ];
+        // Store the projection with the request. A screenshot can arrive
+        // after another operation, including a document switch.
+        let capture = || {
+            let (_, label, _) = shots.iter().find(|s| s.0 == n).ok_or("missing pen capture")?;
+            let scale = ctx.pixels_per_point();
+            let mut centers = [[0usize; 2]; 2];
+            for (center, x) in centers.iter_mut().zip([0.7, 2.95]) {
+                let p = self.app.viewport.replay_position([x, 2., 0.5])
+                    .ok_or("cut line outside viewport")? * scale;
+                *center = [p.x as usize, p.y as usize];
+            }
+            ctx.data_mut(|d| d.insert_temp(id.with(("centers", n)), (centers, scale)));
+            let path = copy.with_file_name(format!("layer-pens-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+            Ok::<(), String>(())
+        };
+        for event in &self.step_screenshots {
+            let Event::Screenshot { image, user_data, .. } = event else { continue; };
+            let Some(path) = user_data.data.as_ref().and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else { continue; };
+            let Some(&(step, label, cut)) = shots.iter()
+                .find(|(_, label, _)| path.ends_with(format!("layer-pens-{label}.png")))
+            else { continue; };
+            let (centers, scale) = ctx.data(|d| {
+                d.get_temp::<([[usize; 2]; 2], f32)>(id.with(("centers", step)))
+            }).ok_or("missing projected pen positions")?;
+            let span = (12. * scale).ceil() as usize;
+            let mut widths = [0f32; 2];
+            for (i, [x, y]) in centers.into_iter().enumerate() {
+                check(
+                    x >= 7 && x + 7 < image.size[0] && y >= span && y + span < image.size[1],
+                    "pen sample outside capture",
+                )?;
+                // Only cut edges use saturated red. Measure their median
+                // thickness across 15 columns away from corners and seams.
+                let mut counts = [0usize; 15];
+                for (col, count) in counts.iter_mut().enumerate() {
+                    *count = (y - span..=y + span).filter(|&row| {
+                        let c = image[(x + col - 7, row)];
+                        c.r().saturating_sub(c.g().max(c.b())) >= 100
+                    }).count();
+                }
+                counts.sort_unstable();
+                widths[i] = counts[7] as f32 / scale;
+                let expected = 4.5 * (cut[i].unwrap_or(0.5) as f32 / 0.5).clamp(0.4, 2.4);
+                check(
+                    widths[i] > 0. && (widths[i] - expected).abs() <= 1.5,
+                    &format!("{label} cut {i} expected {expected} points, got {}", widths[i]),
+                )?;
+            }
+            eprintln!("layer-pens {label} {:?} widths {widths:?}", image.size);
+            if matches!(step, 25 | 58) {
+                let prior = if step == 25 { 11u16 } else { 46 };
+                check(
+                    ctx.data(|d| d.get_temp::<[f32; 2]>(id.with(prior))) == Some(widths),
+                    "changing only paper lineweight must not change the cut strokes",
+                )?;
+            }
+            ctx.data_mut(|d| d.insert_temp(id.with(step), widths));
+        }
+        eprintln!("layer-pens {n} history={} error={:?}", history(), self.app.error);
+        match n {
+            0..=6 => self.layer_hatch_cycle(ctx, raw, n, source)?,
+            7 => self.app.edit(ctx, json!({"op":"modeling_aids","aids":{
+                "show_section_planes":false,"show_section_fill":true,"show_section_cuts":true,
+                "section_cut_width":4.5,"section_cut":[1.,0.,0.]
+            }})),
+            8..=10 | 37..=39 | 47..=49 | 79..=81 | 82..=84 => {
+                let (start, row, add) = match n {
+                    8..=10 => (8, "qa-layer-row-Layer 0", false),
+                    37..=39 => (37, "qa-layer-row-Grid", false),
+                    47..=49 => (47, "qa-layer-row-Layer 0", true),
+                    79..=81 => (79, "qa-layer-row-Layer 0", false),
+                    _ => (82, "qa-layer-row-Grid", true),
+                };
+                click(ctx, raw, n - start, row)?;
+                if add {
+                    raw.modifiers = ctrl;
+                    if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                        *modifiers = ctrl;
+                    }
+                }
+            }
+            11 => {
+                let scene = self.stored_view_scene()?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), scene);
+                    d.insert_temp(id.with("history"), history());
+                });
+                check(
+                    flag("qa-layer-pen-normal-enabled") == Some(true)
+                        && flag("qa-layer-pen-cut-enabled") == Some(true),
+                    "both pen controls are available",
+                )?;
+                verify(inherited, inherited)?;
+                capture()?;
+            }
+            12..=16 => number(ctx, raw, n - 12, "qa-layer-pen-normal", "0.125")?,
+            17 => key(raw, Key::Escape, Modifiers::NONE),
+            18 => check(
+                history() == recall("history")? && self.stored_view_scene()? == recall("before")?,
+                "cancel a drafted pen without writing model history",
+            )?,
+            19..=24 => number(ctx, raw, n - 19, "qa-layer-pen-normal", "0.325")?,
+            25 | 34 => {
+                verify(first, inherited)?;
+                if n == 25 { capture()?; }
+            }
+            26..=31 => number(ctx, raw, n - 26, "qa-layer-pen-cut", "5")?,
+            32 | 36 => {
+                verify(first, heavy)?;
+                if n == 32 { capture()?; }
+            }
+            33 | 59 | 110 => key(raw, Key::Z, ctrl),
+            35 | 61 => key(raw, Key::Y, ctrl),
+            40..=45 => number(ctx, raw, n - 40, "qa-layer-pen-cut", "0.05")?,
+            46 | 60 => {
+                verify(first, split)?;
+                if n == 46 { capture()?; }
+            }
+            50 | 85 => check(
+                self.app.layer_rows.names.len() == 2
+                    && flag("qa-layer-pen-normal-mixed") == Some(n == 50)
+                    && flag("qa-layer-pen-cut-mixed") == Some(true),
+                "batch editing must distinguish the two mixed states",
+            )?,
+            51..=57 | 63..=69 | 86..=92 | 94..=100 | 102..=108 => {
+                let (start, button, item) = match n {
+                    51..=57 => (51, "qa-layer-pen-normal-presets", "qa-layer-pen-normal-035"),
+                    63..=69 => (63, "qa-layer-more", "qa-export-layer-template"),
+                    86..=92 => (86, "qa-layer-pen-cut-presets", "qa-layer-pen-cut-default"),
+                    94..=100 => (94, "qa-layer-pen-normal-presets", "qa-layer-pen-normal-default"),
+                    _ => (102, "qa-layer-more", "qa-import-layer-template"),
+                };
+                match n - start {
+                    i @ 0..=2 => click(ctx, raw, i, button)?,
+                    3 if start == 63 => {
+                        check(!export.try_exists().map_err(|e| e.to_string())?, "new pen export")?;
+                        ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-layer-template-destination"), export.clone()));
+                    }
+                    3 if start == 102 => {
+                        let bytes = read(&export)?;
+                        ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-layer-template-file"), bytes));
+                    }
+                    3 => {}
+                    i => click(ctx, raw, i - 4, item)?,
+                }
+            }
+            58 | 62 | 78 | 109 => {
+                verify(both, split)?;
+                if n == 62 {
+                    ctx.data_mut(|d| d.insert_temp(id.with("export-history"), history()));
+                } else {
+                    capture()?;
+                }
+            }
+            70 | 112 => {
+                if n == 70 {
+                    let template: serde_json::Value = serde_json::from_slice(&read(&export)?)
+                        .map_err(|e| e.to_string())?;
+                    check_table(&template, both, split)?;
+                    check(history() == recall("export-history")?, "export must not change history")?;
+                }
+                check(!copy.try_exists().map_err(|e| e.to_string())?, "new pen model destination")?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(), self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(), self.app.capture_native_view(),
+                    Some(copy.clone()), reply,
+                );
+            }
+            71 | 113 => {}
+            72 | 114 | 118 => {
+                check(self.app.document_path.as_ref() == Some(&copy) && !self.app.dirty, "clean pen copy")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            73 | 115 | 119 => {
+                check(self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                    "return to seed after layer pens")?;
+                if n == 119 {
+                    for (step, label, _) in shots {
+                        check(ctx.data(|d| d.get_temp::<[f32; 2]>(id.with(step))).is_some(),
+                            &format!("missing pen capture {label}"))?;
+                    }
+                }
+            }
+            74 | 116 => {
+                let bytes = read(&copy)?;
+                let fm: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                check(
+                    (fm["igz_format"] == 47) == (n == 74)
+                        && fm.get("pen_content_format").is_some() == (n == 74),
+                    "only explicit pens need the FM47 wrapper",
+                )?;
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: copy.file_name().unwrap().to_string_lossy().into_owned(),
+                    path: Some(copy), bytes,
+                });
+            }
+            75..=77 => self.layer_hatch_cycle(ctx, raw, n - 73, source)?,
+            93 => verify(both, inherited)?,
+            101 | 111 | 117 => {
+                verify(inherited, inherited)?;
+                if n == 101 { capture()?; }
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_opacity_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-opacity");
+        let source = "layer-opacity-source.fm";
+        let qt = self.path.with_file_name("layer-opacity-qt.json");
+        let export = self.path.with_file_name("layer-opacity-export.json");
+        let copy = self.path.with_file_name(if n < 60 {
+            "layer-opacity.fm"
+        } else {
+            "layer-opacity-reset.fm"
+        });
+        let read = |path: &std::path::Path| fs::read(path).map_err(|e| e.to_string());
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        // Columns A..E have equal opaque paint, equal layer RGB and different
+        // (palette alpha, independent layer opacity). D is the edited column.
+        let names = ["A", "B", "C", "D", "E"];
+        let alphas = [1., 0.4, 1., 0.4, 0.8];
+        let opacities = |d: f64| [1., 1., 0.6, d, 0.6];
+        let color = |i: usize| {
+            if alphas[i] == 1. {
+                json!([0.125, 0.25, 0.75])
+            } else {
+                json!([0.125, 0.25, 0.75, alphas[i]])
+            }
+        };
+        let verify_layers = |data: &serde_json::Value, d: f64| {
+            let layers = data["layers"].as_array().ok_or("missing layer table")?;
+            for (i, name) in names.iter().enumerate() {
+                let layer = layers
+                    .iter()
+                    .find(|l| l["name"] == *name)
+                    .ok_or("missing opacity layer")?;
+                let value = opacities(d)[i];
+                check(
+                    layer["color"] == color(i)
+                        && (layer["opacity"].as_f64().unwrap_or(1.) - value).abs() < 1e-8
+                        && (value != 1. || layer.get("opacity").is_none()),
+                    &format!(
+                        "preserve layer RGB, color alpha and independent opacity at {n}: {layer}"
+                    ),
+                )?;
+            }
+            Ok::<(), String>(())
+        };
+        let history = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ])
+        };
+        let shots = [
+            (15, false, 0.6, "off"),
+            (17, true, 0.6, "on"),
+            (24, true, 0.2, "edit"),
+            (26, true, 0.6, "undo"),
+            (28, true, 0.2, "redo"),
+            (44, true, 0.2, "reopen"),
+            (46, false, 0.2, "material"),
+            (57, false, 1., "reset"),
+            (59, true, 1., "palette"),
+            (68, true, 1., "saved"),
+        ];
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let Some(&(step, by_layer, d, label)) = shots
+                .iter()
+                .find(|(_, _, _, label)| path.ends_with(format!("layer-opacity-{label}.png")))
+            else {
+                continue;
+            };
+            let centers = ctx
+                .data(|data| data.get_temp::<[[usize; 2]; 5]>(id.with(("centers", step))))
+                .ok_or("missing projected opacity sample locations")?;
+            let mut samples = [[0u8; 3]; 5];
+            for ([u, v], mid) in centers.into_iter().zip(&mut samples) {
+                check(
+                    u >= 12 && v >= 12 && u + 12 < image.size[0] && v + 12 < image.size[1],
+                    "opacity patch outside screenshot",
+                )?;
+                let mut channels = [[0u8; 576]; 3];
+                for j in 0..576 {
+                    let pixel = image[(u + j % 24 - 12, v + j / 24 - 12)];
+                    channels[0][j] = pixel.r();
+                    channels[1][j] = pixel.g();
+                    channels[2][j] = pixel.b();
+                }
+                *mid = channels.map(|mut c| {
+                    c.sort_unstable();
+                    c[288]
+                });
+            }
+            eprintln!("layer-opacity {label} {:?} medians {samples:?}", image.size);
+            let distance =
+                |a: [u8; 3], b: [u8; 3]| (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap();
+            // Compare the composited RGB of the faces, not the framebuffer
+            // alpha or a hard-coded colour space. Lower opacity wins.
+            let mut effective = opacities(d);
+            if by_layer {
+                for i in 0..5 {
+                    effective[i] = effective[i].min(alphas[i]);
+                }
+            }
+            for i in 0..5 {
+                for j in 0..i {
+                    let diff = distance(samples[i], samples[j]);
+                    check(
+                        if effective[i] == effective[j] {
+                            diff <= 3
+                        } else {
+                            diff >= 10
+                        },
+                        &format!(
+                            "unexpected {label} pixel contrast for {} and {}: {diff}",
+                            names[i], names[j]
+                        ),
+                    )?;
+                }
+            }
+            check(
+                if by_layer {
+                    samples[0][2] > samples[0][0]
+                } else {
+                    samples[0][0] > samples[0][2]
+                },
+                "switch between blue layer color and red material",
+            )?;
+            if step > 17 {
+                let reference: u16 = if matches!(step, 28 | 44) {
+                    24
+                } else if by_layer {
+                    17
+                } else {
+                    15
+                };
+                let baseline = ctx
+                    .data(|data| data.get_temp::<[[u8; 3]; 5]>(id.with(reference)))
+                    .ok_or("missing baseline screenshot")?;
+                check(
+                    (0..5).all(|i| {
+                        i == 3 && matches!(step, 24 | 46 | 57)
+                            || distance(baseline[i], samples[i]) <= 3
+                    }),
+                    "history and reopen preserve the four controls and expected D sample",
+                )?;
+                if matches!(step, 24 | 46) {
+                    check(
+                        samples[3][1] > samples[1][1].saturating_add(5)
+                            && samples[3][1] > samples[2][1].saturating_add(5),
+                        "80 percent transparency must approach the light background",
+                    )?;
+                }
+            }
+            ctx.data_mut(|data| data.insert_temp(id.with(step), samples));
+        }
+        eprintln!(
+            "layer-opacity {n} history={} error={:?}",
+            history(),
+            self.app.error
+        );
+        match n {
+            0 | 2..=4 => self.layer_hatch_cycle(ctx, raw, n, source)?,
+            1 => {
+                let mut steps =
+                    vec![json!({"op":"define_material","name":"Red","rgb":[190,35,26]})];
+                let mut rows = vec![];
+                for (i, name) in names.iter().enumerate() {
+                    steps.extend([
+                        json!({"op":"define_layer","name":name}),
+                        json!({"op":"rectangle","as":name,"origin":[1.+i as f64*1.25,1.,0.],"size":[1,1]}),
+                        json!({"op":"paint","target":{"ref":name},"material":"Red"}),
+                        json!({"op":"assign_layer","target":{"ref":name},"layer":name}),
+                    ]);
+                    let mut row = json!({"name":name,"color":color(i)});
+                    if opacities(0.6)[i] != 1. {
+                        row["opacity"] = json!(opacities(0.6)[i]);
+                    }
+                    rows.push(row);
+                }
+                let bytes = serde_json::to_vec(&json!({"ingetrazo_layers":1,"layers":rows}))
+                    .map_err(|e| e.to_string())?;
+                fs::File::create_new(&qt)
+                    .and_then(|mut f| f.write_all(&bytes))
+                    .map_err(|e| e.to_string())?;
+                ctx.data_mut(|data| data.insert_temp(id.with("qt"), bytes));
+                check(
+                    !export.try_exists().map_err(|e| e.to_string())?,
+                    "fresh layer opacity export",
+                )?;
+                self.app.replay_recipe(
+                    ctx,
+                    json!({"version":1,"action":"apply","unit":"m","steps":steps}),
+                )?;
+            }
+            5..=11 | 29..=35 | 50..=56 => {
+                let (start, menu, item) = match n {
+                    5..=11 => (5, "qa-layer-more", "qa-import-layer-template"),
+                    29..=35 => (29, "qa-layer-more", "qa-export-layer-template"),
+                    _ => (50, "qa-layer-face-presets", "qa-layer-face-0"),
+                };
+                match n - start {
+                    i @ 0..=2 => click(ctx, raw, i, menu)?,
+                    3 if start == 5 => {
+                        let bytes = read(&qt)?;
+                        ctx.data_mut(|data| {
+                            data.insert_temp(egui::Id::new("qa-layer-template-file"), bytes)
+                        });
+                    }
+                    3 if start == 29 => ctx.data_mut(|data| {
+                        data.insert_temp(
+                            egui::Id::new("qa-layer-template-destination"),
+                            export.clone(),
+                        )
+                    }),
+                    3 => {}
+                    i => click(ctx, raw, i - 4, item)?,
+                }
+            }
+            12..=14 | 47..=49 => {
+                click(ctx, raw, n - if n < 15 { 12 } else { 47 }, "qa-layer-row-D")?
+            }
+            15 | 17 | 24 | 26 | 28 | 44 | 46 | 57 | 59 | 68 => {
+                let &(_, by_layer, d, label) = shots.iter().find(|s| s.0 == n).unwrap();
+                let scene = self.stored_view_scene()?;
+                verify_layers(&scene, d)?;
+                check(
+                    self.app.viewport.modeling_aids().color_by_layer == by_layer
+                        && self.app.objects.len() == 5
+                        && self.app.selected.is_empty()
+                        && self
+                            .app
+                            .layers
+                            .iter()
+                            .find(|l| l.name == "D")
+                            .is_some_and(|l| {
+                                (l.opacity - d).abs() < 1e-8 && l.rgba == Some([32, 64, 191, 102])
+                            }),
+                    "D color alpha remains 40 percent independently of face opacity",
+                )?;
+                if n == 15 {
+                    check(
+                        ctx.data(|data| {
+                            data.get_temp::<bool>(egui::Id::new("qa-layer-face-enabled"))
+                        }) == Some(true)
+                            && self.app.layer_rows.names.len() == 1
+                            && self.app.layer_rows.names.contains("D"),
+                        "select only D for editing",
+                    )?;
+                    ctx.data_mut(|data| data.insert_temp(id.with("before"), scene));
+                } else {
+                    let before = ctx
+                        .data(|data| data.get_temp::<serde_json::Value>(id.with("before")))
+                        .ok_or("missing original model")?;
+                    check(
+                        ["groups", "protos", "materials"]
+                            .into_iter()
+                            .all(|key| scene[key] == before[key]),
+                        "do not rewrite face paint or geometry",
+                    )?;
+                }
+                if n == 28 {
+                    ctx.data_mut(|data| data.insert_temp(id.with("history"), history()));
+                }
+                // A screenshot may arrive after the project closes. Sample
+                // using the view and DPI that actually requested this image.
+                let mut centers = [[0usize; 2]; 5];
+                for (i, center) in centers.iter_mut().enumerate() {
+                    let p = self
+                        .app
+                        .viewport
+                        .replay_position([1.5 + i as f32 * 1.25, 1.5, 0.])
+                        .ok_or("opacity sample outside viewport")?
+                        * ctx.pixels_per_point();
+                    *center = [p.x as usize, p.y as usize];
+                }
+                eprintln!("layer-opacity {label} centers {centers:?}");
+                ctx.data_mut(|data| data.insert_temp(id.with(("centers", n)), centers));
+                let path = copy.with_file_name(format!("layer-opacity-{label}.png"));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+            }
+            16 | 45 | 58 => self.app.edit(
+                ctx,
+                json!({"op":"modeling_aids","aids":{"color_by_layer":n!=45}}),
+            ),
+            18..=23 => number(ctx, raw, n - 18, "qa-layer-face-transparency", "80")?,
+            25 => key(raw, Key::Z, ctrl),
+            27 => key(raw, Key::Y, ctrl),
+            36 | 60 => {
+                if n == 36 {
+                    let value: serde_json::Value =
+                        serde_json::from_slice(&read(&export)?).map_err(|e| e.to_string())?;
+                    verify_layers(&value, 0.2)?;
+                    check(
+                        ctx.data(|data| data.get_temp::<serde_json::Value>(id.with("history")))
+                            == Some(history()),
+                        "export without a transaction",
+                    )?;
+                }
+                check(
+                    !copy.try_exists().map_err(|e| e.to_string())?,
+                    "new opacity sample path",
+                )?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(copy.clone()),
+                    reply,
+                );
+            }
+            37 | 61 => {}
+            38 | 62 | 69 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&copy)
+                        && !self.app.dirty
+                        && ctx.data(|data| data.get_temp::<Vec<u8>>(id.with("qt")))
+                            == Some(read(&qt)?),
+                    "close the clean copy with the input template intact",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            39 | 63 | 70 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&self.path)
+                        && self.app.objects.is_empty(),
+                    "return to opacity seed",
+                )?;
+                if n == 70 {
+                    for (step, _, _, label) in shots {
+                        check(
+                            ctx.data(|data| data.get_temp::<[[u8; 3]; 5]>(id.with(step)))
+                                .is_some(),
+                            &format!("missing {label} screenshot"),
+                        )?;
+                    }
+                }
+            }
+            40 | 64 => {
+                let bytes = read(&copy)?;
+                let fm: serde_json::Value =
+                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                check(
+                    fm["igz_format"] == 46
+                        && fm["opacity_content_format"]
+                            .as_u64()
+                            .is_some_and(|v| (1..46).contains(&v)),
+                    "retain independent opacity wrapper",
+                )?;
+                verify_layers(&fm["scene"], if n == 40 { 0.2 } else { 1. })?;
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: copy.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(copy),
+                        bytes,
+                    },
+                );
+            }
+            41..=43 | 65..=67 => {
+                self.layer_hatch_cycle(ctx, raw, n - if n < 44 { 39 } else { 63 }, source)?
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_brick_project_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-brick-project");
+        let source = "layer-brick-project-source.fm";
+        let copy = self.path.with_file_name(if n < 87 {
+            "layer-brick-project.fm"
+        } else {
+            "layer-brick-project-reset.fm"
+        });
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let flag = |key: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(key)));
+        let capture = |name: &str| {
+            let path = copy.with_file_name(format!("layer-brick-project-{name}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let recall = |key: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(key)))
+                .ok_or("missing project size checkpoint")
+        };
+        let history = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ])
+        };
+        let verify = |project: bool, own: bool| {
+            let scene = self.stored_view_scene()?;
+            let mut expected = recall("before")?;
+            if !own {
+                expected["layers"][1]
+                    .as_object_mut()
+                    .ok_or("missing header")?
+                    .remove("brick");
+            }
+            if project {
+                expected["bricks"] = json!({"brick":[290.,140.,71.,10.]});
+            }
+            check(
+                ["layers", "bricks", "sections", "groups", "protos"]
+                    .iter()
+                    .all(|key| scene[*key] == expected[*key]),
+                &format!(
+                    "project size applies to both brick bonds only, with no draft joint or mortar edits at {n}: {:?}",
+                    scene["layers"]
+                ),
+            )
+        };
+        let dims =
+            || ctx.data(|d| d.get_temp::<[f64; 5]>(egui::Id::new("brick-editor-dimensions")));
+        let chile = [290., 140., 71., 10., 10.];
+        let builtin = [215., 102.5, 65., 10., 10.];
+        let draft = || format!(
+            "step {n} modal={} popup={} automatic={:?} dimensions={:?} project={:?} double={:?} mortar={:?}",
+            self.app.drafting.modal(), egui::Popup::is_any_open(ctx),
+            flag("brick-editor-automatic"), dims(), flag("brick-project-enabled"),
+            flag("brick-double-joints"), flag("brick-mortar-checked"),
+        );
+        if matches!(n, 11 | 19 | 27 | 31 | 39 | 66 | 74) {
+            eprintln!("brick draft {}", draft());
+        }
+        eprintln!(
+            "layer-brick-project {n} history={} error={:?}",
+            history(),
+            self.app.error
+        );
+        match n {
+            0 | 2..=6 => self.layer_hatch_cycle(ctx, raw, n, source)?,
+            1 => self.app.replay_recipe(
+                ctx,
+                json!({"version":1,"action":"apply","unit":"m","steps":[
+                    {"op":"define_layer","name":"Header"},
+                    {"op":"define_layer","name":"Block"},
+                    {"op":"set_layer_hatch","name":"Layer 0","hatch":{"pattern":"brick"}},
+                    {"op":"set_layer_hatch","name":"Header","hatch":{"pattern":"brick_header","brick_mm":[240,115,50,8,12]}},
+                    {"op":"set_layer_hatch","name":"Block","hatch":{"pattern":"block","brick_mm":[390,190,190,10]}},
+                    {"op":"box","origin":[0,0,0],"size":[2,2,1]},
+                    {"op":"box","as":"right","origin":[2.25,0,0],"size":[2,2,1]},
+                    {"op":"assign_layer","target":{"ref":"right"},"layer":"Header"}
+                ]}),
+            )?,
+            7 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    scene.get("bricks").is_none()
+                        && scene["layers"][0]["hatch"] == "brick"
+                        && scene["layers"][1]["hatch"] == "brick_header"
+                        && scene["layers"][1]["brick"] == json!([240., 115., 50., 8., 12.])
+                        && scene["layers"][2]["hatch"] == "block"
+                        && scene["layers"][2]["brick"] == json!([390., 190., 190., 10.]),
+                    "two clay bonds and an unrelated concrete block override",
+                )?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), scene);
+                    d.insert_temp(id.with("history"), history());
+                });
+            }
+            8..=10 | 63..=65 => click(ctx, raw, n - if n < 11 { 8 } else { 63 }, "brick-edit")?,
+            11 | 66 => {
+                check(
+                    self.app.drafting.modal()
+                        && flag("brick-editor-automatic") == Some(true)
+                        && flag("brick-editor-project") == Some(n == 66)
+                        && dims() == Some(if n == 11 { builtin } else { chile }),
+                    "both laying patterns resolve the project piece",
+                )?;
+                if n == 66 {
+                    capture("header");
+                }
+            }
+            12..=18 | 20..=26 | 67..=73 => {
+                let (start, menu, item) = match n {
+                    12..=18 => (12, "brick-presets", "brick-preset-2"),
+                    20..=26 => (20, "brick-joints", "brick-joints-2"),
+                    _ => (67, "brick-presets", "brick-preset-0"),
+                };
+                let hit = egui::Id::new(("brick-hit", item));
+                let point = id.with(("click", start));
+                match n - start {
+                    i @ 0..=2 => click(ctx, raw, i, menu)?,
+                    // Require this popup to mark a visible row again.
+                    3 => ctx.data_mut(|d| d.remove::<(egui::Rect, bool, bool, f32)>(hit)),
+                    i => {
+                        let (rect, enabled, hovered, row_height) = ctx.data(|d| {
+                            d.get_temp::<(egui::Rect, bool, bool, f32)>(hit)
+                        }).ok_or_else(|| format!("missing {item} at step {n}"))?;
+                        // The scrollbar can change row width between frames.
+                        // Keep the pointer still from hover through release.
+                        let pos = ctx.data_mut(|d| {
+                            *d.get_temp_mut_or_insert_with(point, || rect.center())
+                        });
+                        eprintln!("brick click {n} {item} {rect:?} pos={pos:?} enabled={enabled} hovered={hovered}");
+                        check(
+                            egui::Popup::is_any_open(ctx) && enabled && rect.is_positive()
+                                && rect.contains(pos) && (i == 4 || hovered)
+                                && rect.height() == row_height,
+                            &format!("cannot hit {item} at {pos:?}: {}", draft()),
+                        )?;
+                        click_at(raw, i - 4, pos);
+                    }
+                }
+            }
+            19 | 27 => {
+                check(
+                    self.app.drafting.modal() && !egui::Popup::is_any_open(ctx)
+                        && dims() == Some(chile)
+                        && flag("brick-editor-automatic") == Some(false),
+                    &format!("select explicit Chile preset: {}", draft()),
+                )?;
+                if n == 27 {
+                    check(
+                        flag("brick-double-joints") == Some(true)
+                            && flag("brick-mortar-checked") == Some(false),
+                        &format!("double joints enable unchecked mortar: {}", draft()),
+                    )?;
+                }
+            }
+            53 | 88 => {}
+            28..=30 => click(ctx, raw, n - 28, "brick-mortar")?,
+            31 | 39 | 74 => {
+                check(
+                    self.app.drafting.modal()
+                        && flag("brick-project-enabled") == Some(true)
+                        && dims() == Some(if n == 74 { builtin } else { chile }),
+                    &format!("enable project action for selected size: {}", draft()),
+                )?;
+                if n == 31 {
+                    check(
+                        flag("brick-mortar-checked") == Some(true),
+                        &format!("toggle mortar before project review: {}", draft()),
+                    )?;
+                }
+                if n == 39 {
+                    verify(false, true)?;
+                    check(
+                        history() == recall("history")?,
+                        "cancel project operation without leaving a transaction",
+                    )?;
+                }
+            }
+            32..=34 | 40..=42 | 75..=77 => click(
+                ctx,
+                raw,
+                n - if n < 35 {
+                    32
+                } else if n < 43 {
+                    40
+                } else {
+                    75
+                },
+                "brick-project",
+            )?,
+            35 | 43 | 78 => {
+                let counts = ctx.data(|d| d.get_temp::<(usize, usize)>(egui::Id::new("brick-project-impact")));
+                check(
+                    flag("brick-project-ready") == Some(true)
+                        && flag("brick-project-reset") == Some(n == 78)
+                        && counts == Some((2, usize::from(n != 78))),
+                    &format!("review only the two clay bonds at {n}, got {counts:?}"),
+                )?;
+                verify(n == 78, n != 78)?;
+                if n != 43 {
+                    capture(if n == 35 { "review" } else { "reset-review" });
+                }
+            }
+            36..=38 => click(ctx, raw, n - 36, "brick-project-cancel")?,
+            44..=46 | 79..=81 => click(ctx, raw, n - if n < 47 { 44 } else { 79 }, "brick-project-confirm")?,
+            47 | 49 | 51 | 82 | 84 | 86 | 92 => {
+                check(!self.app.drafting.modal(), "leave both project dialogs after confirmation")?;
+                verify(matches!(n, 47 | 51 | 84), n == 49)?;
+                if n == 49 || n == 84 {
+                    check(self.app.can_redo, "one undo restores all previous sizes")?;
+                }
+                if n == 51 || n == 86 {
+                    capture(if n == 51 { "applied" } else { "reset" });
+                }
+            }
+            48 | 83 => key(raw, Key::Z, ctrl),
+            50 | 85 => key(raw, Key::Y, ctrl),
+            52 | 87 => {
+                check(!copy.try_exists().map_err(|e| e.to_string())?, "new project brick destination")?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(copy.clone()),
+                    reply,
+                );
+            }
+            54 | 89 | 93 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&copy) && !self.app.dirty,
+                    "save project size result",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            55 | 90 | 94 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after project sizes",
+            )?,
+            56 | 91 => {
+                let bytes = fs::read(&copy).map_err(|e| e.to_string())?;
+                let fm: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                check(
+                    (fm["igz_format"] == 45) == (n == 56)
+                        && fm.get("brick_content_format").is_some() == (n == 56)
+                        && fm["scene"].get("bricks").is_some() == (n == 56),
+                    "remove the project wrapper only when the last project size is reset",
+                )?;
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: copy.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(copy),
+                        bytes,
+                    },
+                );
+            }
+            57..=59 => self.layer_hatch_cycle(ctx, raw, n - 55, source)?,
+            60..=62 => click(ctx, raw, n - 60, "qa-layer-row-Header")?,
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_bricks_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        use formo_api::HatchPattern;
+        let id = egui::Id::new("layer-bricks");
+        let source = "layer-bricks-source.fm";
+        let template = self.path.with_file_name("layer-bricks-qt.json");
+        let export = self.path.with_file_name("layer-bricks-export.json");
+        let copy = self.path.with_file_name("layer-bricks.fm");
+        let reset = self.path.with_file_name("layer-bricks-reset.fm");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let sizes = json!({
+            "brick":[290.,140.,71.,8.,12.],"hollow":[330.,120.,180.,10.],
+            "perforated":[330.,180.,190.,10.],"cored":[290.,140.,90.,10.],
+            "block":[390.,190.,190.,10.],"aac":[600.,250.,200.,3.]
+        });
+        let fixed = json!([240., 115., 50., 10.]);
+        let capture = |label: &str| {
+            let path = copy.with_file_name(format!("layer-bricks-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let flag = |key: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(key)));
+        let editor = |automatic: bool| {
+            let dims =
+                ctx.data(|d| d.get_temp::<[f64; 5]>(egui::Id::new("brick-editor-dimensions")));
+            check(
+                self.app.drafting.modal()
+                    && flag("brick-editor-project") == Some(true)
+                    && flag("brick-editor-automatic") == Some(automatic)
+                    && dims
+                        == Some(if automatic {
+                            [290., 140., 71., 8., 12.]
+                        } else {
+                            [240., 115., 50., 10., 10.]
+                        }),
+                &format!("resolved editor units and joints at {n}: {dims:?}"),
+            )
+        };
+        if n == 15 {
+            check(
+                self.app.error.take().is_some_and(|e| {
+                    e.starts_with("图层模板未导入") || e.starts_with("Layer template not imported")
+                }),
+                "an omitted inheriting layer must block the project change",
+            )?;
+        }
+        let history = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ])
+        };
+        let recall = |name: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(name)))
+                .ok_or("missing brick checkpoint")
+        };
+        let verify = |loaded: bool, own: bool| {
+            let scene = self.stored_view_scene()?;
+            let mut expected = recall("before")?;
+            if loaded {
+                expected["bricks"] = sizes.clone();
+            }
+            if !own {
+                expected["layers"][1]
+                    .as_object_mut()
+                    .ok_or("Grid")?
+                    .remove("brick");
+            }
+            check(
+                [
+                    "groups",
+                    "protos",
+                    "dimensions",
+                    "sections",
+                    "layers",
+                    "bricks",
+                ]
+                .iter()
+                .all(|k| scene[*k] == expected[*k])
+                    && self.app.objects.len() == 2
+                    && !self.app.drafting.modal(),
+                &format!(
+                    "project pieces, layer overrides, active cut and dimension bindings at {n}: {:?}",
+                    scene["layers"]
+                ),
+            )
+        };
+        eprintln!(
+            "layer-bricks {n} history={} error={:?}",
+            history(),
+            self.app.error
+        );
+        // Compare the interiors of both cuts with identical camera and lighting.
+        // The inherited pattern must move, the layer-specific one must not.
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let initial = path.ends_with("layer-bricks-before.png");
+            if !initial && !path.ends_with("layer-bricks-project.png") {
+                continue;
+            }
+            for (i, x) in [1., 3.25].into_iter().enumerate() {
+                let p = self
+                    .app
+                    .viewport
+                    .replay_position([x, 1., 0.5])
+                    .ok_or("missing brick center")?
+                    * ctx.pixels_per_point();
+                let (u, v) = (p.x as usize, p.y as usize);
+                check(
+                    u >= 60 && v >= 60 && u + 60 < image.size[0] && v + 60 < image.size[1],
+                    "section outside capture",
+                )?;
+                let mut samples = Vec::new();
+                for row in v - 60..v + 60 {
+                    for col in u - 60..u + 60 {
+                        let c = image[(col, row)];
+                        samples.push(u16::from(c.r()) + u16::from(c.g()) + u16::from(c.b()));
+                    }
+                }
+                check(
+                    samples.iter().max().unwrap() - samples.iter().min().unwrap() > 36,
+                    "visible section hatch strokes",
+                )?;
+                if initial {
+                    ctx.data_mut(|d| d.insert_temp(id.with(i), samples));
+                } else {
+                    let base = ctx
+                        .data(|d| d.get_temp::<Vec<u16>>(id.with(i)))
+                        .ok_or("missing original section pixels")?;
+                    let changed = base
+                        .iter()
+                        .zip(samples)
+                        .filter(|(a, b)| a.abs_diff(*b) > 18)
+                        .count();
+                    eprintln!("layer-bricks cut {i}: {changed} changed pixels");
+                    check(
+                        if i == 0 { changed > 100 } else { changed < 25 },
+                        "only the inheriting hatch should change",
+                    )?;
+                    ctx.data_mut(|d| d.insert_temp(id.with(("pixels", i)), true));
+                }
+            }
+        }
+        match n {
+            0 | 2..=6 => self.layer_hatch_cycle(ctx, raw, n, source)?,
+            1 => self.app.replay_recipe(
+                ctx,
+                json!({"version":1,"action":"apply","unit":"m","steps":[
+                    {"op":"define_layer","name":"Grid"},
+                    {"op":"set_layer_hatch","name":"Layer 0","hatch":{"pattern":"brick"}},
+                    {"op":"set_layer_hatch","name":"Grid","hatch":{"pattern":"brick","brick_mm":fixed}},
+                    {"op":"box","as":"left","origin":[0,0,0],"size":[2,2,1]},
+                    {"op":"box","as":"right","origin":[2.25,0,0],"size":[2,2,1]},
+                    {"op":"assign_layer","target":{"ref":"right"},"layer":"Grid"},
+                    {"op":"add_dimension","target":{"ref":"left"},"binding":{"kind":"span","axis":"x"},"offset":[0,-0.25,0]}
+                ]}),
+            )?,
+            7 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    scene.get("bricks").is_none()
+                        && scene["layers"][0]["hatch"] == "brick"
+                        && scene["layers"][0].get("brick").is_none()
+                        && scene["layers"][1]["brick"] == fixed
+                        && scene["dimensions"].as_array().is_some_and(|d| d.len() == 1)
+                        && scene["sections"].as_array().is_some_and(|s| s.len() == 1),
+                    "one inherited cut and one explicit size with a bound span",
+                )?;
+                let bytes = serde_json::to_vec(&json!({"ingetrazo_layers":1,"bricks":sizes,"layers":[{"name":"Layer 0","hatch":"brick"}]}))
+                    .map_err(|e| e.to_string())?;
+                fs::File::create_new(&template)
+                    .and_then(|mut f| f.write_all(&bytes))
+                    .map_err(|e| e.to_string())?;
+                check(!export.try_exists().map_err(|e| e.to_string())?, "fresh brick export path")?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), scene);
+                    d.insert_temp(id.with("history"), history());
+                    d.insert_temp(id.with("source"), bytes);
+                });
+                capture("before");
+            }
+            8..=14 | 16..=22 | 38..=44 => {
+                let start = if n < 15 {
+                    8
+                } else if n < 23 {
+                    16
+                } else {
+                    38
+                };
+                match n - start {
+                    i @ 0..=2 => click(ctx, raw, i, "qa-layer-more")?,
+                    3 if start == 38 => ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-layer-template-destination"), export.clone())),
+                    3 => {
+                        let bytes = if start == 8 {
+                            serde_json::to_vec(&json!({"ingetrazo_layers":1,"bricks":sizes,"layers":[{"name":"Unused"}]}))
+                                .map_err(|e| e.to_string())?
+                        } else {
+                            read(&template)?
+                        };
+                        ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-layer-template-file"), bytes));
+                    }
+                    i => click(
+                        ctx,
+                        raw,
+                        i - 4,
+                        if start == 38 {
+                            "qa-export-layer-template"
+                        } else {
+                            "qa-import-layer-template"
+                        },
+                    )?,
+                }
+            }
+            15 | 25 => {
+                check(
+                    self.stored_view_scene()? == recall("before")?
+                        && if n == 15 {
+                            history() == recall("history")?
+                        } else {
+                            self.app.can_redo
+                        },
+                    "rejection and undo restore both cuts and all bindings",
+                )?;
+            }
+            23 => {
+                verify(true, true)?;
+                check(
+                    flag("qa-layer-template-bricks-changed") == Some(true),
+                    "project size table was applied",
+                )?;
+                capture("project");
+            }
+            24 | 72 => key(raw, Key::Z, ctrl),
+            26 | 74 => key(raw, Key::Y, ctrl),
+            27 => {
+                verify(true, true)?;
+                check(
+                    (0..2usize).all(|i| ctx.data(|d| d.get_temp::<bool>(id.with(("pixels", i)))) == Some(true)),
+                    "compare both rendered hatch samples",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("post-import"), history()));
+            }
+            28..=30 => click(ctx, raw, n - 28, "qa-layer-row-Layer 0")?,
+            31..=33 | 56..=58 | 76..=78 => click(
+                ctx,
+                raw,
+                n - if n < 34 {
+                    31
+                } else if n < 59 {
+                    56
+                } else {
+                    76
+                },
+                "brick-edit",
+            )?,
+            34 | 59 | 67 | 79 => {
+                editor(n != 59)?;
+                capture(match n {
+                    34 => "inherited",
+                    59 => "override",
+                    67 => "reset-preview",
+                    _ => "following",
+                });
+            }
+            35..=37 | 80..=82 => click(ctx, raw, n - if n < 38 { 35 } else { 80 }, "brick-cancel")?,
+            45 | 83 => {
+                let path = if n == 45 { &copy } else { &reset };
+                verify(true, n == 45)?;
+                if n == 45 {
+                    let qt: serde_json::Value = serde_json::from_slice(&read(&export)?).map_err(|e| e.to_string())?;
+                    check(
+                        history() == recall("post-import")?
+                            && qt["bricks"] == sizes
+                            && qt["layers"][0].get("brick").is_none()
+                            && qt["layers"][1]["name"] == "Grid"
+                            && qt["layers"][1]["brick"] == fixed,
+                        "export project library and local override independently",
+                    )?;
+                }
+                check(!path.try_exists().map_err(|e| e.to_string())?, "fresh brick FM destination")?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(path.clone()),
+                    reply,
+                );
+            }
+            46 | 84 => {}
+            47 | 85 | 89 => {
+                check(
+                    self.app.document_path.as_ref() == Some(if n == 47 { &copy } else { &reset })
+                        && !self.app.dirty
+                        && ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("source"))) == Some(read(&template)?),
+                    "clean save and intact template",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            48 | 86 | 90 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after project bricks",
+            )?,
+            49 | 87 => {
+                let path = if n == 49 { &copy } else { &reset };
+                let bytes = read(path)?;
+                let fm: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                check(
+                    fm["igz_format"] == 45
+                        && fm["brick_content_format"].as_u64().is_some_and(|v| (1..45).contains(&v))
+                        && fm["scene"]["bricks"] == sizes,
+                    "FM45 preserves the project table and underlying format",
+                )?;
+                let doc = Document::from_fm(&bytes).map_err(|e| format!("{e:?}"))?;
+                for (kind, pattern) in [
+                    ("brick", HatchPattern::Brick),
+                    ("hollow", HatchPattern::HollowBrick),
+                    ("perforated", HatchPattern::PerforatedBlock),
+                    ("cored", HatchPattern::ConcreteBrick),
+                    ("block", HatchPattern::Block),
+                    ("aac", HatchPattern::AacBlock),
+                ] {
+                    let piece = doc.brick_library().get(pattern).ok_or("missing project piece")?;
+                    check(json!(piece) == sizes[kind], "recover the matching kind after reopening")?;
+                }
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes,
+                    },
+                );
+            }
+            50..=52 => self.layer_hatch_cycle(ctx, raw, n - 48, source)?,
+            53..=55 => click(ctx, raw, n - 53, "qa-layer-row-Grid")?,
+            60..=62 => click(ctx, raw, n - 60, "brick-presets")?,
+            63 => {}
+            64..=66 => click(ctx, raw, n - 64, "brick-preset-default")?,
+            68..=70 => click(ctx, raw, n - 68, "brick-apply")?,
+            71 | 73 | 75 | 88 => {
+                verify(true, n == 73)?;
+                if n == 75 {
+                    capture("reset");
+                }
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_merge_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        use crate::app::actions::Dialog;
+        let id = egui::Id::new("layer-merge");
+        let source = self.path.with_file_name("layer-merge-source.fm");
+        let merged = self.path.with_file_name("layer-merge.fm");
+        let edited = self.path.with_file_name("layer-merge-edited.fm");
+        let default = formo_api::DEFAULT_LAYER;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let flag = |k: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(k)));
+        let capture = |label: &str| {
+            let path = merged.with_file_name(format!("layer-merge-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let recall = |label: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing merge checkpoint")
+        };
+        let history = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ])
+        };
+        let original = || {
+            ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("source")))
+                .ok_or("missing synthetic source")
+        };
+        let before = || {
+            check(
+                self.app.document_path.as_ref() == Some(&source)
+                    && original()? == read(&source)?
+                    && self.app.selected.is_empty()
+                    && self.app.active_layer == "Roof"
+                    && self.app.layers.len() == 3
+                    && self.stored_view_scene()? == recall("before")?,
+                &format!("only the unchanged synthetic Roof sample can be confirmed at {n}"),
+            )
+        };
+        let review = |merge: bool, redo: bool, target: Option<&str>| {
+            before()?;
+            check(
+                matches!(&self.app.dialog,Some(Dialog::RemoveLayer{name,into,merge:m,redo:r,..})
+                if name=="Roof" && *m==merge && *r==redo && into.as_deref()==target)
+                    && flag("qa-layer-removal-enabled") == Some(target.is_some()),
+                &format!(
+                    "check the exact layer review at {n}: target {target:?}, merge {merge}, redo {redo}"
+                ),
+            )
+        };
+        let verify = |target: &str| {
+            let scene = self.stored_view_scene()?;
+            let initial = recall("before")?;
+            let mut views = initial["named_scenes"]["views"].clone();
+            views[0]["hidden_layers"] = json!([]);
+            let first = &scene["groups"][0];
+            check(
+                self.app.dialog.is_none()
+                    && self.app.active_layer == target
+                    && self.app.objects.len() == 2
+                    && self.app.objects[0].layer == target
+                    && self.app.objects[1].layer == "Grid"
+                    && self.app.objects.iter().all(|o| !o.hidden && o.editable)
+                    && self.app.layers.len() == 2
+                    && self
+                        .app
+                        .layers
+                        .iter()
+                        .all(|l| l.name == default || l.name == "Grid")
+                    && scene["named_scenes"]["views"] == views
+                    && scene["native_layer_folders"] == initial["native_layer_folders"]
+                    && scene["protos"] == initial["protos"]
+                    && scene["groups"][1] == initial["groups"][1]
+                    && ["uid", "proto", "name", "component", "xform"]
+                        .into_iter()
+                        .all(|k| first[k] == initial["groups"][0][k])
+                    && first["layer"].as_str().unwrap_or(default) == target
+                    && scene["layers"][0] == initial["layers"][0]
+                    && scene["layers"][1] == initial["layers"][2],
+                &format!(
+                    "only transfer the reviewed placement, pencil and Roof scene references at {n}"
+                ),
+            )
+        };
+        eprintln!(
+            "layer-merge {n} history={} active={} layers={:?} error={:?}",
+            history(),
+            self.app.active_layer,
+            self.app.layers.iter().map(|l| &l.name).collect::<Vec<_>>(),
+            self.app.error
+        );
+        match n {
+            0 | 87 | 103 => {
+                if n == 0 {
+                    let mut qt = Self::qt_layer_fixture()?;
+                    let scene = &mut qt["scene"];
+                    scene["active_layer"] = json!("Roof");
+                    scene["groups"][1]["layer"] = json!("Grid");
+                    scene["layers"]
+                        .as_array_mut()
+                        .ok_or("fixture layers")?
+                        .push(json!({"name":"Grid","printable":false,"color":[0.25,0.5,0.75]}));
+                    scene["saved_views"][0]["hidden_objects"] = json!([]);
+                    scene["saved_views"][1]["hidden_layers"] = json!(["Grid"]);
+                    let bytes = serde_json::to_vec(&qt).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source)
+                        .and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("source"), bytes));
+                }
+                let path = match n {
+                    0 => &source,
+                    87 => &merged,
+                    _ => &edited,
+                };
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes: read(path)?,
+                    },
+                );
+            }
+            1 => key(raw, Key::Num1, ctrl),
+            2 | 90 => self
+                .app
+                .run(ctx, Action::ShowPanel(crate::app::Panel::Layers)),
+            3 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    !self.app.can_undo
+                        && !self.app.dirty
+                        && scene["groups"][0]["proto"].is_number()
+                        && scene["groups"][0]["proto"] == scene["groups"][1]["proto"]
+                        && scene["groups"][0]["layer"] == "Roof"
+                        && scene["groups"][1]["layer"] == "Grid"
+                        && scene["named_scenes"]["views"][0]["hidden_layers"] == json!(["Roof"])
+                        && scene["named_scenes"]["views"][1]["hidden_layers"] == json!(["Grid"]),
+                    "two separate instances, existing target and independent scene masks",
+                )?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), scene);
+                    d.insert_temp(id.with("history"), history());
+                });
+                before()?;
+            }
+            4..=6 => click(ctx, raw, n - 4, "qa-layer-options-Layer 0")?,
+            7 => {
+                check(
+                    flag("qa-layer-delete-enabled-Layer 0") == Some(false)
+                        && flag("qa-layer-merge-enabled-Layer 0") == Some(false),
+                    "Layer 0 must not be a source",
+                )?;
+                key(raw, Key::Escape, Modifiers::NONE);
+            }
+            8..=14 | 21..=27 | 35..=41 | 43..=49 | 52..=58 | 60..=66 | 91..=97 => {
+                let (start, button, item, right) = match n {
+                    8..=14 => (8, "qa-layer-row-Roof", "qa-layer-delete-Roof", true),
+                    21..=27 => (21, "qa-layer-options-Roof", "qa-layer-delete-Roof", false),
+                    35..=41 => (35, "qa-layer-options-Roof", "qa-layer-merge-Roof", false),
+                    43..=49 => (
+                        43,
+                        "qa-layer-merge-target",
+                        "qa-layer-merge-into-Grid",
+                        false,
+                    ),
+                    52..=58 => (52, "qa-layer-row-Roof", "qa-layer-merge-Roof", true),
+                    60..=66 => (
+                        60,
+                        "qa-layer-merge-target",
+                        "qa-layer-merge-into-Grid",
+                        false,
+                    ),
+                    _ => (91, "qa-layer-row-Grid", "qa-layer-print-Grid", true),
+                };
+                match n - start {
+                    i @ 0..=2 => {
+                        click(ctx, raw, i, button)?;
+                        if right
+                            && let Some(Event::PointerButton { button, .. }) = raw.events.last_mut()
+                        {
+                            *button = PointerButton::Secondary;
+                        }
+                    }
+                    3 => {
+                        if start == 8 {
+                            capture("menu");
+                        }
+                    }
+                    i => click(ctx, raw, i - 4, item)?,
+                }
+            }
+            15 => {
+                review(false, false, Some(default))?;
+                key(raw, Key::Enter, Modifiers::NONE);
+            }
+            16 | 28 => {
+                review(false, false, Some(default))?;
+                if n == 16 {
+                    capture("default");
+                }
+            }
+            17..=19 => click(ctx, raw, n - 17, "qa-layer-removal-cancel")?,
+            20 | 51 | 76 => {
+                before()?;
+                check(
+                    self.app.dialog.is_none() && history() == recall("history")?,
+                    "cancel, Escape and declined redo must not commit or consume history",
+                )?;
+            }
+            29..=31 | 68..=70 | 79..=81 => {
+                let start = if n < 32 {
+                    29
+                } else if n < 71 {
+                    68
+                } else {
+                    79
+                };
+                review(
+                    start != 29,
+                    start == 79,
+                    Some(if start == 29 { default } else { "Grid" }),
+                )?;
+                click(ctx, raw, n - start, "qa-layer-removal-confirm")?;
+            }
+            32 => verify(default)?,
+            33 | 72 => key(raw, Key::Z, ctrl),
+            34 | 73 => {
+                before()?;
+                check(
+                    !self.app.can_undo && self.app.can_redo,
+                    "one undo restores the entire reviewed transfer",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("history"), history()));
+            }
+            42 | 59 => review(true, false, None)?,
+            50 | 75 => {
+                review(true, n == 75, Some("Grid"))?;
+                key(raw, Key::Escape, Modifiers::NONE);
+            }
+            67 | 78 => {
+                review(true, n == 78, Some("Grid"))?;
+                capture(if n == 78 { "redo" } else { "target" });
+            }
+            71 | 82 => {
+                verify("Grid")?;
+                check(
+                    self.app.can_undo && !self.app.can_redo,
+                    "one committed merge",
+                )?;
+                if n == 71 {
+                    let snapshot = self.stored_view_scene()?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("merged"), snapshot));
+                } else {
+                    check(
+                        self.stored_view_scene()? == recall("merged")?,
+                        "explicitly confirmed redo restores the same drawing",
+                    )?;
+                    capture("merged");
+                }
+            }
+            74 | 77 => key(raw, Key::Y, ctrl),
+            83 | 99 => {
+                let path = if n == 83 { &merged } else { &edited };
+                check(
+                    !path.try_exists().map_err(|e| e.to_string())?,
+                    "save only to a new QA copy",
+                )?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(path.clone()),
+                    reply,
+                );
+            }
+            84 | 100 => {}
+            85 | 101 | 105 => {
+                let path = if n == 85 { &merged } else { &edited };
+                check(
+                    self.app.document_path.as_ref() == Some(path)
+                        && !self.app.dirty
+                        && read(&source)? == original()?,
+                    "clean QA copy and untouched synthetic source",
+                )?;
+                if n == 85 {
+                    let bytes = read(&merged)?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("saved"), bytes));
+                } else {
+                    check(
+                        ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("saved")))
+                            == Some(read(&merged)?),
+                        "keep the first merge copy intact",
+                    )?;
+                }
+                self.app.run(ctx, Action::CloseProject);
+            }
+            86 | 102 | 106 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after merge",
+            )?,
+            88 => {
+                verify("Grid")?;
+                let plan = self.app.views.first().ok_or("missing Plan")?.id.clone();
+                self.app.show_scene(ctx, &plan);
+            }
+            89 => verify("Grid")?,
+            98 | 104 => {
+                let scene = self.stored_view_scene()?;
+                let prior = recall("merged")?;
+                check(
+                    self.app.layers.len() == 2
+                        && self.app.layers[1].name == "Grid"
+                        && self.app.layers[1].printable
+                        && scene["groups"] == prior["groups"]
+                        && scene["protos"] == prior["protos"]
+                        && scene["named_scenes"]["views"] == prior["named_scenes"]["views"],
+                    "reopen, recall Plan and continue editing the surviving layer",
+                )?;
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_new_hidden_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        use crate::app::actions::{Dialog, NameTarget};
+        let id = egui::Id::new("layer-new-hidden");
+        let source = self.path.with_file_name("layer-new-hidden-source.fm");
+        let copy = self.path.with_file_name("layer-new-hidden.fm");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let capture = |label: &str| {
+            let path = copy.with_file_name(format!("layer-new-hidden-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let history = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ])
+        };
+        let recall = |label: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing scene checkpoint")
+        };
+        let verify = |count: usize, shown: &str| {
+            let scene = self.stored_view_scene()?;
+            let before = recall("before")?;
+            let rows = scene["named_scenes"]["views"]
+                .as_array()
+                .ok_or("missing stored views")?;
+            let mut old = before["named_scenes"]["views"].clone();
+            if count >= 3 {
+                old[0]["hidden_layers"] = json!(["Rails", "Roof"]);
+                old[1]["hidden_layers"] = json!(["Rails"]);
+            }
+            if count >= 4 {
+                old[0]["hidden_layers"] = json!(["Glass", "Rails", "Roof"]);
+                old[1]["hidden_layers"] = json!(["Glass", "Rails"]);
+            }
+            check(
+                rows.len() == if n >= 44 { 3 } else { 2 }
+                    && rows[0] == old[0]
+                    && rows[1] == old[1]
+                    && (rows.len() == 2
+                        || rows[2]["name"] == "Later" && rows[2]["hidden_layers"] == json!([])),
+                &format!(
+                    "only manual layers created with the option enabled enter old scene masks at {n}"
+                ),
+            )?;
+            let names = ["Layer 0", "Roof", "Rails", "Glass", "Imported", "After"];
+            let old_view = matches!(shown, "Plan" | "Street");
+            check(
+                self.app.layers.len() == count
+                    && names[..count].iter().all(|name| {
+                        self.app.layers.iter().any(|l| {
+                            let hidden = match *name {
+                                "Roof" => shown == "Plan",
+                                "Rails" | "Glass" => old_view,
+                                _ => false,
+                            };
+                            l.name == *name
+                                && l.visible != hidden
+                                && !l.locked
+                                && match *name {
+                                    "Glass" | "Roof" => l.folder.as_deref() == Some("Detail"),
+                                    "Rails" => l.folder.is_none(),
+                                    _ => true,
+                                }
+                        })
+                    })
+                    && self.app.active_layer == formo_api::DEFAULT_LAYER
+                    && self.app.objects.len() == 2
+                    && self.app.objects[0].hidden == (shown == "Plan")
+                    && !self.app.objects[1].hidden
+                    && scene["protos"] == before["protos"],
+                &format!(
+                    "layer visibility, folders, active pencil and shared panels in {shown} at {n}"
+                ),
+            )
+        };
+        eprintln!(
+            "layer-new-hidden {n} option={} layers={:?} error={:?}",
+            self.app.layer_order.hide_in_existing_scenes,
+            self.app
+                .layers
+                .iter()
+                .map(|l| (&l.name, l.visible))
+                .collect::<Vec<_>>(),
+            self.app.error
+        );
+        match n {
+            0 | 53 | 77 => {
+                if n == 0 {
+                    check(
+                        !self.app.layer_order.hide_in_existing_scenes,
+                        "fresh isolated preference defaults to off",
+                    )?;
+                    let bytes = serde_json::to_vec(&Self::qt_layer_fixture()?)
+                        .map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source)
+                        .and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("source"), bytes));
+                }
+                let path = if n == 0 { &source } else { &copy };
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes: read(path)?,
+                    },
+                );
+            }
+            1 => key(raw, Key::Num1, ctrl),
+            2 | 54 => self
+                .app
+                .run(ctx, Action::ShowPanel(crate::app::Panel::Layers)),
+            3 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    self.app.document_path.as_ref() == Some(&source)
+                        && !self.app.can_undo
+                        && !self.app.dirty
+                        && scene["named_scenes"]["views"][0]["name"] == "Plan"
+                        && scene["named_scenes"]["views"][0]["hidden_layers"] == json!(["Roof"])
+                        && scene["named_scenes"]["views"][1]["name"] == "Street"
+                        && scene["named_scenes"]["views"][1]["hidden_layers"] == json!([]),
+                    "open two independent Qt masks",
+                )?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), scene);
+                    d.insert_temp(id.with("history"), history());
+                });
+                verify(2, "current")?;
+            }
+            4..=10 | 23..=29 | 34..=40 | 58..=64 => {
+                let start = match n {
+                    4..=10 => 4,
+                    23..=29 => 23,
+                    34..=40 => 34,
+                    _ => 58,
+                };
+                match n - start {
+                    i @ 0..=2 => {
+                        click(
+                            ctx,
+                            raw,
+                            i,
+                            if start == 23 {
+                                "qa-folder-row-Detail"
+                            } else {
+                                "qa-layer-more"
+                            },
+                        )?;
+                        if start == 23
+                            && let Some(Event::PointerButton { button, .. }) = raw.events.last_mut()
+                        {
+                            *button = PointerButton::Secondary;
+                        }
+                    }
+                    3 => match start {
+                        34 => {
+                            let bytes=serde_json::to_vec(&json!({"ingetrazo_layers":1,"folders":[],"folder_parents":{},"layers":[{"name":"Imported"}]})).map_err(|e|e.to_string())?;
+                            ctx.data_mut(|d| {
+                                d.insert_temp(egui::Id::new("qa-layer-template-file"), bytes)
+                            });
+                        }
+                        58 => capture("checked"),
+                        _ => {}
+                    },
+                    i => click(
+                        ctx,
+                        raw,
+                        i - 4,
+                        match start {
+                            23 => "qa-folder-new-layer-Detail",
+                            34 => "qa-import-layer-template",
+                            _ => "qa-layer-new-hidden",
+                        },
+                    )?,
+                }
+            }
+            11 | 65 => {
+                let enabled = n == 11;
+                check(
+                    self.app.layer_order.hide_in_existing_scenes == enabled
+                        && history() == recall("history")?,
+                    "the menu toggles a preference without writing history",
+                )?;
+                self.app.layer_order.hide_in_existing_scenes = !enabled;
+                self.app.layer_order.load();
+                check(
+                    self.app.layer_order.hide_in_existing_scenes == enabled,
+                    "reload the isolated preference from disk",
+                )?;
+            }
+            12..=14 | 66..=68 => click(
+                ctx,
+                raw,
+                if n < 15 { n - 12 } else { n - 66 },
+                "qa-layer-new",
+            )?,
+            16 | 31 | 70 => {
+                check(
+                    matches!(
+                        self.app.dialog,
+                        Some(Dialog::Name {
+                            target: NameTarget::NewLayer,
+                            ..
+                        })
+                    ),
+                    "manual layer name dialog",
+                )?;
+                raw.events.push(Event::Text(
+                    match n {
+                        16 => "Rails",
+                        31 => "Glass",
+                        _ => "After",
+                    }
+                    .into(),
+                ));
+            }
+            17 | 32 | 43 | 71 => key(raw, Key::Enter, Modifiers::NONE),
+            18 | 22 => verify(3, "current")?,
+            19 => key(raw, Key::Z, ctrl),
+            20 => {
+                verify(2, "current")?;
+                check(
+                    !self.app.can_undo
+                        && self.app.can_redo
+                        && self.stored_view_scene()? == recall("before")?,
+                    "one undo removes the layer and both mask edits together",
+                )?;
+            }
+            21 => key(raw, Key::Y, ctrl),
+            33 => verify(4, "current")?,
+            41 => {
+                verify(5, "current")?;
+                self.app.run(ctx, Action::NewScene);
+            }
+            42 => raw.events.push(Event::Text("Later".into())),
+            45 => {
+                verify(5, "Plan")?;
+                capture("plan");
+            }
+            44 | 46 | 47 | 55 | 56 => {
+                let (current, next) = match n {
+                    44 | 55 => ("Later", "Plan"),
+                    46 => ("Plan", "Street"),
+                    47 => ("Street", "Later"),
+                    _ => ("Plan", "Later"),
+                };
+                verify(5, current)?;
+                check(
+                    self.app.layer_order.hide_in_existing_scenes,
+                    "keep the preference through save and reopen",
+                )?;
+                let target = self
+                    .app
+                    .views
+                    .iter()
+                    .find(|v| v.name == next)
+                    .ok_or("scene to recall")?
+                    .id
+                    .clone();
+                self.app.show_scene(ctx, &target);
+            }
+            48 | 57 => {
+                verify(5, "Later")?;
+                if n == 57 {
+                    ctx.data_mut(|d| d.insert_temp(id.with("history"), history()));
+                } else {
+                    capture("later");
+                }
+            }
+            49 => {
+                check(
+                    !copy.try_exists().map_err(|e| e.to_string())?,
+                    "fresh copy for scene visibility",
+                )?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(copy.clone()),
+                    reply,
+                );
+            }
+            72 | 78 => {
+                verify(6, "Later")?;
+                check(
+                    !self.app.layer_order.hide_in_existing_scenes,
+                    "default restored for later suites",
+                )?;
+            }
+            73 => key(raw, Key::S, ctrl),
+            51 | 75 | 79 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&copy)
+                        && !self.app.dirty
+                        && ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("source")))
+                            == Some(read(&source)?),
+                    "clean native copy and intact Qt source",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            52 | 76 | 80 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to replay seed",
+            )?,
+            15 | 30 | 50 | 69 | 74 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_template_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-template");
+        let input = egui::Id::new("qa-layer-template-file");
+        let output = egui::Id::new("qa-layer-template-destination");
+        let counts = egui::Id::new("qa-layer-template-counts");
+        let source = self.path.with_file_name("layer-template-source.fm");
+        let template = self.path.with_file_name("layer-template-qt.json");
+        let export = self.path.with_file_name("layer-template-export.json");
+        let copy = self.path.with_file_name(if n < 58 {
+            "layer-template.fm"
+        } else {
+            "layer-template-reused.fm"
+        });
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let create = |p: &std::path::Path, value: &serde_json::Value| -> Result<(), String> {
+            let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+            fs::File::create_new(p)
+                .and_then(|mut f| f.write_all(&bytes))
+                .map_err(|e| e.to_string())
+        };
+        let capture = |name: &str| {
+            let path = copy.with_file_name(format!("layer-template-{name}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let recall = |name: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(name)))
+                .ok_or("missing layer template checkpoint")
+        };
+        if n == 31 {
+            check(
+                self.app.error.take().is_some_and(|e| {
+                    e.starts_with("图层模板未导入") || e.starts_with("Layer template not imported")
+                }),
+                "duplicate layer rejected with a template error",
+            )?;
+        }
+        let history = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ])
+        };
+        let verify = |merged: bool| {
+            let scene = self.stored_view_scene()?;
+            let before = recall("before")?;
+            check(
+                self.app.objects.len() == 2
+                    && self.app.objects.iter().all(|o| !o.hidden && o.editable)
+                    && self.app.active_layer == formo_api::DEFAULT_LAYER
+                    && scene["groups"] == before["groups"]
+                    && scene["protos"] == before["protos"]
+                    && scene["named_scenes"]["views"].is_array()
+                    && scene["named_scenes"] == before["named_scenes"]
+                    && scene["layers"][0] == before["layers"][0]
+                    && scene["layers"][2] == before["layers"][2],
+                &format!(
+                    "template must preserve placements, definitions, scenes and unrelated layers at {n}"
+                ),
+            )?;
+            if n < 53 {
+                check(
+                    self.app.selected == [self.app.objects[0].id.clone()]
+                        && self.app.hidden_selection.is_empty(),
+                    "template must preserve the picked Roof panel",
+                )?;
+            }
+            if !merged {
+                return check(
+                    scene == before,
+                    "cancellation, refusal and undo restore the original drawing",
+                );
+            }
+            let roof = self
+                .app
+                .layers
+                .iter()
+                .find(|l| l.name == "Roof")
+                .ok_or("missing existing layer")?;
+            let added = self
+                .app
+                .layers
+                .iter()
+                .find(|l| l.name == "Footing")
+                .ok_or("missing imported layer")?;
+            check(
+                self.app.layers.len() == 4
+                    && roof.visible
+                    && !roof.locked
+                    && !roof.printable
+                    && roof.folder.as_deref() == Some("Band")
+                    && roof.custom_color
+                    && scene["layers"][1]["color"] == json!([0.25, 0.5, 0.75])
+                    && scene["layers"][1]["linetype"] == "dashed"
+                    && scene["layers"][1]["hatch"] == "brick"
+                    && !added.visible
+                    && added.locked
+                    && !added.printable
+                    && added.folder.as_deref() == Some("Band")
+                    && self.app.layer_folders.len() == 6
+                    && self
+                        .app
+                        .layer_folders
+                        .iter()
+                        .any(|f| f.name == "Band" && f.parent.as_deref() == Some("Exterior"))
+                    && self
+                        .app
+                        .layer_folders
+                        .iter()
+                        .any(|f| f.name == "Spare" && f.parent.is_none()),
+                "merge styles and nested folders while preserving the existing display, lock and sheet flags",
+            )?;
+            if n == 39 {
+                ctx.data_mut(|d| d.insert_temp(id.with("merged"), scene));
+            } else {
+                let expected = recall("merged")?;
+                check(
+                    scene["layers"] == expected["layers"]
+                        && scene["native_layer_folders"] == expected["native_layer_folders"],
+                    "history, FM and exported template must reproduce the same layers and folders",
+                )?;
+            }
+            Ok::<(), String>(())
+        };
+        eprintln!(
+            "layer-template {n} selected={:?} history={} error={:?}",
+            self.app.selected,
+            history(),
+            self.app.error
+        );
+        match n {
+            0 | 55 | 58 => {
+                if n == 0 {
+                    let mut qt = Self::qt_layer_fixture()?;
+                    qt["scene"]["layers"][1]["printable"] = json!(false);
+                    qt["scene"]["layers"]
+                        .as_array_mut()
+                        .ok_or("Qt layers")?
+                        .push(json!({"name":"Rails","visible":false,"locked":true}));
+                    create(&source, &qt)?;
+                    create(
+                        &template,
+                        &json!({
+                            "ingetrazo_layers":1,
+                            "folders":["Exterior","Band","Spare"],
+                            "folder_parents":{"Band":"Exterior"},
+                            "layers":[
+                                {"name":"Roof","folder":"Band","visible":false,"locked":true,
+                                "color":[0.25,0.5,0.75],"linetype":"dashed","hatch":"brick"},
+                                {"name":"Footing","folder":"Band","visible":false,"locked":true,"printable":false}
+                            ]
+                        }),
+                    )?;
+                    let bytes = (read(&source)?, read(&template)?);
+                    ctx.data_mut(|d| d.insert_temp(id.with("files"), bytes));
+                    check(
+                        !export.try_exists().map_err(|e| e.to_string())?,
+                        "template destination must be unused",
+                    )?;
+                }
+                let path = if n == 55 { &copy } else { &source };
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes: read(path)?,
+                    },
+                );
+            }
+            1 => key(raw, Key::Num1, ctrl),
+            2 | 59 => {
+                self.app
+                    .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 => key(raw, Key::Space, Modifiers::NONE),
+            4..=6 => self.pointer(
+                raw,
+                [2., 1.5, 0.],
+                [None, Some(true), Some(false)][usize::from(n - 4)],
+            )?,
+            7 => {
+                let original = self.stored_view_scene()?;
+                check(
+                    self.app.document_path.as_ref() == Some(&source)
+                        && original["groups"][0]["proto"].is_number()
+                        && original["groups"][0]["proto"] == original["groups"][1]["proto"]
+                        && !self.app.can_undo
+                        && !self.app.dirty,
+                    "open the isolated shared Qt drawing",
+                )?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), original);
+                    d.insert_temp(id.with("history"), history());
+                });
+                verify(false)?;
+            }
+            8..=14 | 16..=22 | 24..=30 | 32..=38 | 44..=50 | 60..=66 => {
+                let start = match n {
+                    8..=14 => 8,
+                    16..=22 => 16,
+                    24..=30 => 24,
+                    32..=38 => 32,
+                    44..=50 => 44,
+                    _ => 60,
+                };
+                let exporting = matches!(start, 16 | 44);
+                match n - start {
+                    i @ 0..=2 => click(ctx, raw, i, "qa-layer-sort")?,
+                    3 => match start {
+                        8 | 16 => check(
+                            ctx.data(|d| {
+                                d.get_temp::<Vec<u8>>(input).is_none()
+                                    && d.get_temp::<std::path::PathBuf>(output).is_none()
+                            }),
+                            "cancel with no injected files",
+                        )?,
+                        24 | 32 | 60 => {
+                            let mut bytes = read(if start == 60 { &export } else { &template })?;
+                            if start == 24 {
+                                let mut bad: serde_json::Value =
+                                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                                bad["layers"]
+                                    .as_array_mut()
+                                    .ok_or("template layers")?
+                                    .push(json!({"name":"Footing"}));
+                                bytes = serde_json::to_vec(&bad).map_err(|e| e.to_string())?;
+                            }
+                            if start == 32 {
+                                capture("menu");
+                            }
+                            ctx.data_mut(|d| d.insert_temp(input, bytes));
+                        }
+                        44 => ctx.data_mut(|d| d.insert_temp(output, export.clone())),
+                        _ => unreachable!(),
+                    },
+                    i => click(
+                        ctx,
+                        raw,
+                        i - 4,
+                        if exporting {
+                            "qa-export-layer-template"
+                        } else {
+                            "qa-import-layer-template"
+                        },
+                    )?,
+                }
+            }
+            15 | 23 | 31 => {
+                verify(false)?;
+                check(
+                    self.app.dialog.is_none()
+                        && history() == recall("history")?
+                        && !export.try_exists().map_err(|e| e.to_string())?
+                        && ctx.data(|d| d.get_temp::<Vec<u8>>(input).is_none()),
+                    "cancel and duplicate layer rejection must not write a file or commit",
+                )?;
+            }
+            39 | 43 => {
+                verify(true)?;
+                check(
+                    self.app.dirty && self.app.can_undo && !self.app.can_redo,
+                    "one committed template batch",
+                )?;
+                if n == 39 {
+                    check(
+                        ctx.data(|d| d.get_temp::<(usize, usize)>(counts)) == Some((1, 1)),
+                        "one added and one updated layer",
+                    )?;
+                    capture("merged");
+                } else {
+                    ctx.data_mut(|d| d.insert_temp(id.with("export-history"), history()));
+                }
+            }
+            40 => key(raw, Key::Z, ctrl),
+            41 => {
+                verify(false)?;
+                check(
+                    !self.app.can_undo && self.app.can_redo,
+                    "one undo restores all folders and styles",
+                )?;
+            }
+            42 => key(raw, Key::Y, ctrl),
+            51 | 67 => {
+                verify(true)?;
+                if n == 51 {
+                    let value: serde_json::Value =
+                        serde_json::from_slice(&read(&export)?).map_err(|e| e.to_string())?;
+                    let layers = value["layers"].as_array().ok_or("exported layers")?;
+                    let roof = layers
+                        .iter()
+                        .find(|l| l["name"] == "Roof")
+                        .ok_or("exported Roof")?;
+                    check(
+                        history() == recall("export-history")?
+                            && value["ingetrazo_layers"] == 1
+                            && layers.len() == 4
+                            && layers.iter().any(|l| l["name"] == "Layer 0")
+                            && roof["folder"] == "Band"
+                            && roof["color"] == json!([0.25, 0.5, 0.75])
+                            && roof["linetype"] == "dashed"
+                            && roof["hatch"] == "brick"
+                            && roof["printable"] == false
+                            && value["folder_parents"]["Band"] == "Exterior"
+                            && value["folders"].as_array().is_some_and(|f| {
+                                f.contains(&json!("Spare")) && f.contains(&json!("Empty"))
+                            }),
+                        "export all Qt layer styles and empty folders without a history entry",
+                    )?;
+                    capture("exported");
+                }
+                check(
+                    !copy.try_exists().map_err(|e| e.to_string())?,
+                    "save only to a new replay file",
+                )?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(copy.clone()),
+                    reply,
+                );
+            }
+            52 | 68 => {}
+            53 | 56 | 69 => {
+                verify(true)?;
+                check(
+                    self.app.document_path.as_ref() == Some(&copy)
+                        && !self.app.dirty
+                        && ctx.data(|d| d.get_temp::<(Vec<u8>, Vec<u8>)>(id.with("files")))
+                            == Some((read(&source)?, read(&template)?)),
+                    "clean FM copy and unmodified source files",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            54 | 57 | 70 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after templates",
+            )?,
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_print_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-print");
+        let source = self.path.with_file_name("layer-print-source.fm");
+        let copy = self.path.with_file_name("layer-print.fm");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let capture = |label: &str| {
+            let path = copy.with_file_name(format!("layer-print-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let rows = |names: &[&str]| {
+            let actual = ctx
+                .data(|d| d.get_temp::<Vec<String>>(egui::Id::new("qa-layer-filter-rows")))
+                .ok_or("missing layer list")?;
+            check(
+                actual.iter().map(String::as_str).eq(names.iter().copied()),
+                &format!("print filter {n} expected {names:?}, got {actual:?}"),
+            )
+        };
+        let verify = |off: &[&str]| {
+            let mut expected = ctx
+                .data(|d| d.get_temp::<serde_json::Value>(id.with("original")))
+                .ok_or("missing original drawing")?;
+            for layer in expected["layers"]
+                .as_array_mut()
+                .ok_or("missing layer table")?
+            {
+                let enabled = !off.contains(&layer["name"].as_str().ok_or("missing layer name")?);
+                if enabled {
+                    layer
+                        .as_object_mut()
+                        .ok_or("invalid layer")?
+                        .remove("printable");
+                } else {
+                    layer["printable"] = json!(false);
+                }
+            }
+            check(
+                self.app.layers.len() == 4
+                    && self
+                        .app
+                        .layers
+                        .iter()
+                        .all(|l| l.printable != off.contains(&l.name.as_str()))
+                    && self.app.active_layer == formo_api::DEFAULT_LAYER
+                    && self.app.objects.len() == 2
+                    && self.app.objects.iter().all(|o| !o.hidden && o.editable)
+                    && self.app.objects[0].layer == "Roof"
+                    && self.app.objects[1].layer == formo_api::DEFAULT_LAYER
+                    && self.stored_view_scene()? == expected,
+                &format!("only print metadata may change at {n}, expected unprinted {off:?}"),
+            )?;
+            if n != 103 {
+                check(
+                    self.app.selected == [self.app.objects[0].id.clone()]
+                        && self.app.hidden_selection.is_empty(),
+                    "the visible Panel instance must remain picked",
+                )?;
+            }
+            if matches!(n, 7 | 15 | 29 | 33 | 41 | 75 | 85 | 93 | 95 | 97) {
+                let flag = |key: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(key)));
+                check(
+                    flag("qa-layer-printable-Roof") == Some(!off.contains(&"Roof"))
+                        && flag("qa-folder-printable-Roof")
+                            == Some(!off.contains(&"Roof") || !off.contains(&"Rails"))
+                        && flag("qa-layer-marked-Roof") == Some(true),
+                    "distinguish the layer and folder print flags from the selection dot",
+                )?;
+            }
+            Ok::<(), String>(())
+        };
+        eprintln!(
+            "layer-print {n} selected={:?} flags={:?} error={:?}",
+            self.app.selected,
+            self.app
+                .layers
+                .iter()
+                .map(|l| (&l.name, l.printable))
+                .collect::<Vec<_>>(),
+            self.app.error
+        );
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let initial = path.ends_with("layer-print-off.png");
+            if !initial && !path.ends_with("layer-print-on.png") {
+                continue;
+            }
+            // The selected edge and the same area of its unselected peer stay
+            // painted. Compare local contrast, not a particular UI palette.
+            let mut samples = Vec::new();
+            for x in [2., 8.] {
+                let p = self
+                    .app
+                    .viewport
+                    .replay_position([x, 3., 0.])
+                    .ok_or("missing panel rim")?
+                    * ctx.pixels_per_point();
+                let (u, v) = (p.x as usize, p.y as usize);
+                check(
+                    u >= 4 && v >= 4 && u + 4 < image.size[0] && v + 4 < image.size[1],
+                    "panel rim outside screenshot",
+                )?;
+                let mut low = u16::MAX;
+                let mut high = 0;
+                for y in v - 4..=v + 4 {
+                    for x in u - 4..=u + 4 {
+                        let c = image[(x, y)];
+                        let sum = u16::from(c.r()) + u16::from(c.g()) + u16::from(c.b());
+                        low = low.min(sum);
+                        high = high.max(sum);
+                        samples.push(sum);
+                    }
+                }
+                check(high - low > 36, "both instances remain visible on screen")?;
+            }
+            if initial {
+                ctx.data_mut(|d| d.insert_temp(id.with("rim"), samples));
+            } else {
+                let before = ctx
+                    .data(|d| d.get_temp::<Vec<u16>>(id.with("rim")))
+                    .ok_or("missing unprinted screenshot")?;
+                check(
+                    before.iter().zip(samples).all(|(a, b)| a.abs_diff(b) <= 6),
+                    "changing the print flag must not repaint either panel rim",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("pixels"), true));
+            }
+        }
+        let batch = ["Roof", "Glass"];
+        let off = ["Roof", "Rails", "Glass"];
+        let filtered = [
+            "folder:Roof",
+            "folder:Detail",
+            "layer:Roof",
+            "layer:Rails",
+            "layer:Glass",
+        ];
+        match n {
+            0 | 79 | 102 => {
+                if n == 0 {
+                    let mut qt = Self::qt_layer_fixture()?;
+                    let layers = qt["scene"]["layers"]
+                        .as_array_mut()
+                        .ok_or("missing Qt layers")?;
+                    layers[1]["printable"] = json!(false);
+                    layers.extend([
+                        json!({"name":"Rails","folder":"Roof","visible":false}),
+                        json!({"name":"Glass","locked":true}),
+                    ]);
+                    let bytes = serde_json::to_vec(&qt).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source)
+                        .and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("source"), bytes));
+                }
+                let path = if n == 0 { &source } else { &copy };
+                let bytes = read(path)?;
+                if n != 0 {
+                    let fm: serde_json::Value =
+                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                    check(
+                        fm["igz_format"] == 44
+                            && fm["print_content_format"] == 43
+                            && fm["scene"]["layers"][3]["printable"] == false,
+                        "retain FM43 folders in the FM44 print wrapper",
+                    )?;
+                }
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes,
+                    },
+                );
+            }
+            1 => key(raw, Key::Num1, ctrl),
+            2 | 80 => {
+                self.app
+                    .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+                if n == 2 {
+                    self.app.run(ctx, Action::Parallel);
+                    self.app.run(ctx, Action::FitModel);
+                }
+            }
+            3 | 81 => key(raw, Key::Space, Modifiers::NONE),
+            4..=6 | 82..=84 => self.pointer(
+                raw,
+                [2., 1.5, 0.],
+                [None, Some(true), Some(false)][usize::from((n - 4) % 78)],
+            )?,
+            7 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    self.app.document_path.as_ref() == Some(&source)
+                        && scene["groups"][0]["proto"] == scene["groups"][1]["proto"]
+                        && scene["layers"][1]["folder"] == "Detail"
+                        && !self.app.layers[2].visible
+                        && self.app.layers[3].locked,
+                    "open the shared Qt panels with nested and hidden layers",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("original"), scene));
+                verify(&["Roof"])?;
+                click(ctx, raw, 0, "qa-layer-row-Roof")?;
+                capture("off");
+            }
+            8..=14 | 22..=28 | 34..=40 | 42..=48 | 50..=56 | 58..=64 | 68..=74 | 86..=92 => {
+                let (start, button, item, secondary) = match n {
+                    8..=14 => (8, "qa-layer-row-Roof", "qa-layer-print-Roof", true),
+                    22..=28 => (22, "qa-layer-row-Roof", "qa-layer-print-Roof", true),
+                    34..=40 | 86..=92 => (
+                        if n < 41 { 34 } else { 86 },
+                        "qa-folder-row-Roof",
+                        "qa-folder-print-Roof",
+                        true,
+                    ),
+                    42..=48 => (42, "qa-layer-filter", "qa-layer-filter-unprinted", false),
+                    50..=56 => (50, "qa-layer-filter", "qa-layer-filter-invert", false),
+                    58..=64 => (58, "qa-layer-print-menu", "qa-layer-all-print", false),
+                    _ => (68, "qa-layer-filter", "qa-layer-filter-reset", false),
+                };
+                match n - start {
+                    i @ 0..=2 => {
+                        click(ctx, raw, i, button)?;
+                        if secondary
+                            && let Some(Event::PointerButton { button, .. }) = raw.events.last_mut()
+                        {
+                            *button = PointerButton::Secondary;
+                        }
+                    }
+                    3 => {
+                        if start == 58 {
+                            capture("global-menu");
+                        }
+                    }
+                    i => click(ctx, raw, i - 4, item)?,
+                }
+            }
+            15 => {
+                verify(&[])?;
+                click(ctx, raw, 0, "qa-layer-row-Roof")?;
+                capture("on");
+            }
+            16..=21 => {
+                let add = n >= 19;
+                click(
+                    ctx,
+                    raw,
+                    (n - 16) % 3,
+                    if add {
+                        "qa-layer-row-Glass"
+                    } else {
+                        "qa-layer-row-Roof"
+                    },
+                )?;
+                if add {
+                    raw.modifiers = ctrl;
+                    if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                        *modifiers = ctrl;
+                    }
+                }
+            }
+            29 | 33 => {
+                check(
+                    self.app.layer_rows.names.len() == 2
+                        && batch
+                            .iter()
+                            .all(|name| self.app.layer_rows.names.contains(*name)),
+                    "print action targets both selected rows",
+                )?;
+                verify(&batch)?;
+            }
+            30 | 66 | 94 => key(raw, Key::Z, ctrl),
+            31 => verify(&[])?,
+            32 | 96 => key(raw, Key::Y, ctrl),
+            41 | 49 | 57 | 67 | 75 | 85 | 95 => {
+                verify(&off)?;
+                if n == 49 {
+                    rows(&filtered)?;
+                    capture("unprinted");
+                } else if n == 57 || n == 67 {
+                    rows(&["layer:Layer 0"])?;
+                } else if n == 75 {
+                    check(
+                        ctx.data(|d| d.get_temp::<bool>(id.with("pixels"))) == Some(true)
+                            && !copy.try_exists().map_err(|e| e.to_string())?,
+                        "verify both panel captures before Save As",
+                    )?;
+                    let reply = self.app.begin_save(ctx);
+                    crate::api::native_download(
+                        self.app.native.clone().unwrap(),
+                        self.app.session.clone().unwrap(),
+                        self.app.modeling.revision().unwrap().into(),
+                        self.app.capture_native_view(),
+                        Some(copy.clone()),
+                        reply,
+                    );
+                }
+            }
+            65 => {
+                verify(&[])?;
+                rows(&[
+                    "layer:Layer 0",
+                    "folder:Roof",
+                    "folder:Detail",
+                    "layer:Roof",
+                    "layer:Rails",
+                    "layer:Glass",
+                ])?;
+            }
+            77 | 100 | 104 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&copy)
+                        && !self.app.dirty
+                        && ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("source")))
+                            == Some(read(&source)?),
+                    "close a clean FM copy without writing the Qt source",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            78 | 101 | 105 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after print metadata checks",
+            )?,
+            93 | 97 | 103 => verify(&["Glass"])?,
+            98 => key(raw, Key::S, ctrl),
+            76 | 99 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_filter_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-filter");
+        let source = self.path.with_file_name("layer-filter-source.fm");
+        let copy = self.path.with_file_name("layer-filter.fm");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let capture = |label: &str| {
+            let path = copy.with_file_name(format!("layer-filter-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let state = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty,
+                self.app.active_layer
+            ])
+        };
+        let unchanged = || {
+            check(
+                self.app.document_path.as_ref() == Some(&copy)
+                    && !self.app.dirty
+                    && ctx.data(|d| d.get_temp::<serde_json::Value>(id.with("history")))
+                        == Some(state())
+                    && ctx.data(|d| d.get_temp::<serde_json::Value>(id.with("model")))
+                        == Some(self.stored_view_scene()?),
+                &format!("filtering must not change the model, revision, pencil or history at {n}"),
+            )
+        };
+        let rows = |expected: &[&str]| {
+            let actual = ctx
+                .data(|d| d.get_temp::<Vec<String>>(egui::Id::new("qa-layer-filter-rows")))
+                .ok_or("missing drawn layer rows")?;
+            check(
+                actual
+                    .iter()
+                    .map(String::as_str)
+                    .eq(expected.iter().copied()),
+                &format!("filter step {n} expected {expected:?}, got {actual:?}"),
+            )?;
+            unchanged()
+        };
+        let base = "layer:Layer 0";
+        let root = "folder:Roof";
+        let detail = "folder:Detail";
+        let empty = "folder:Empty";
+        let roof = "layer:Roof";
+        let rails = "layer:Rails";
+        let glass = "layer:Glass";
+        let expanded = [base, root, detail, roof, rails, empty, glass];
+        let folded = [base, root, empty, glass];
+        let menu = |raw: &mut RawInput, step: u16, name: &str| -> Result<(), String> {
+            match step {
+                0..=2 => click(ctx, raw, step, "qa-layer-filter")?,
+                3 => {
+                    if name == "used" {
+                        capture("menu");
+                    }
+                }
+                4..=6 => click(ctx, raw, step - 4, &format!("qa-layer-filter-{name}"))?,
+                _ => unreachable!(),
+            }
+            Ok(())
+        };
+        eprintln!(
+            "layer-filter {n} search={:?} selected={:?} error={:?}",
+            self.app.layer_search, self.app.selected, self.app.error
+        );
+        match n {
+            0 | 111 => {
+                if n == 0 {
+                    let mut qt = Self::qt_layer_fixture()?;
+                    qt["scene"]["layers"]
+                        .as_array_mut()
+                        .ok_or("missing Qt layers")?
+                        .extend([
+                            json!({"name":"Rails","folder":"Roof","visible":false}),
+                            json!({"name":"Glass","locked":true}),
+                        ]);
+                    let bytes = serde_json::to_vec(&qt).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source)
+                        .and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("source"), bytes));
+                }
+                let path = if n == 0 { &source } else { &copy };
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes: read(path)?,
+                    },
+                );
+            }
+            1 => key(raw, Key::Num1, ctrl),
+            2 => {
+                self.app
+                    .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&source)
+                        && !copy.try_exists().map_err(|e| e.to_string())?,
+                    "save to a fresh native file before filtering",
+                )?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(copy.clone()),
+                    reply,
+                );
+            }
+            4 | 113 => {
+                check(
+                    self.app.objects.len() == 2
+                        && self.app.layers.len() == 4
+                        && self.app.layer_search.is_empty(),
+                    "open unfiltered project with two shared placements",
+                )?;
+                let model = self.stored_view_scene()?;
+                if n == 4 {
+                    let bytes = read(&copy)?;
+                    ctx.data_mut(|d| {
+                        d.insert_temp(id.with("disk"), bytes);
+                        d.insert_temp(id.with("model"), model);
+                    });
+                }
+                let history = state();
+                ctx.data_mut(|d| d.insert_temp(id.with("history"), history));
+                rows(&expanded)?;
+                if n == 4 {
+                    click(ctx, raw, 0, "qa-folder-toggle-Roof")?;
+                }
+            }
+            5..=6 => click(ctx, raw, n - 4, "qa-folder-toggle-Roof")?,
+            7 => rows(&folded)?,
+            8..=10 => click(ctx, raw, n - 8, "qa-layer-search")?,
+            11 => raw.events.push(Event::Text("Ra?l*".into())),
+            12 => {
+                rows(&[root, rails])?;
+                capture("wildcard");
+            }
+            13..=84 => {
+                let index = usize::from((n - 13) / 8);
+                let step = (n - 13) % 8;
+                let name = [
+                    "locked",
+                    "invert",
+                    "reset",
+                    "visible",
+                    "hidden",
+                    "locked",
+                    "used",
+                    "unused",
+                    "selection",
+                ][index];
+                if step != 7 {
+                    return menu(raw, step, name);
+                }
+                // A hidden, unlocked layer matches the wildcard. Intersecting
+                // with Locked is empty, so inverting the whole query shows all layers.
+                match index {
+                    0 | 8 => rows(&[])?,
+                    1 => {
+                        rows(&[base, root, detail, roof, rails, glass])?;
+                        capture("inverted");
+                    }
+                    2 => rows(&folded)?,
+                    3 => rows(&[base, root, detail, roof, glass])?,
+                    4 => rows(&[root, rails])?,
+                    5 => rows(&[glass])?,
+                    6 => rows(&[base, root, detail, roof])?,
+                    7 => {
+                        rows(&[root, rails, glass])?;
+                        capture("unused");
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            85..=87 | 89..=91 | 93..=95 => {
+                // Pick Panel, Ctrl-add Peer, then Ctrl+Shift-remove Panel.
+                let x = if (89..=91).contains(&n) { 8. } else { 2. };
+                self.pointer(
+                    raw,
+                    [x, 1.5, 0.],
+                    [None, Some(true), Some(false)][usize::from((n - 85) % 4)],
+                )?;
+                if n >= 89 {
+                    raw.modifiers = if n < 93 {
+                        ctrl
+                    } else {
+                        ctrl | Modifiers::SHIFT
+                    };
+                    if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                        *modifiers = raw.modifiers;
+                    }
+                }
+            }
+            88 => {
+                check(
+                    self.app.selected == [self.app.objects[0].id.clone()],
+                    "pick Panel on Roof",
+                )?;
+                rows(&[root, detail, roof])?;
+            }
+            92 => {
+                check(
+                    self.app.selected.len() == 2,
+                    "add Peer without clearing Panel",
+                )?;
+                rows(&[base, root, detail, roof])?;
+                capture("selected");
+            }
+            96 => {
+                check(
+                    self.app.selected == [self.app.objects[1].id.clone()],
+                    "leave only Peer on the default layer",
+                )?;
+                rows(&[base])?;
+            }
+            97 => key(raw, Key::T, ctrl),
+            98 => rows(&[])?,
+            99..=105 => menu(raw, n - 99, "reset")?,
+            106 => {
+                rows(&folded)?;
+                check(
+                    self.app.layer_search.is_empty()
+                        && ctx.data(|d| d.get_temp::<bool>(egui::Id::new("qa-folder-open-Roof")))
+                            == Some(false),
+                    "clear the filter without changing the collapsed folder",
+                )?;
+                capture("reset");
+            }
+            109 | 122 => {
+                unchanged()?;
+                check(
+                    ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("source"))) == Some(read(&source)?)
+                        && ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("disk")))
+                            == Some(read(&copy)?),
+                    "both the Qt source and the native file remain byte-identical while filtering",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            110 | 123 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after filtering",
+            )?,
+            112 => self
+                .app
+                .run(ctx, Action::ShowPanel(crate::app::Panel::Layers)),
+            114..=120 => menu(raw, n - 114, "hidden")?,
+            121 => rows(&[root, rails])?,
+            107 | 108 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_folders_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let source = self.path.with_file_name("layer-folders-source.fm");
+        let copy = self.path.with_file_name("layer-folders.fm");
+        let id = egui::Id::new("layer-folders");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let flag = |key: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(key)));
+        let capture = |label: &str| {
+            let path = copy.with_file_name(format!("layer-folders-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let verify = |extra: Option<&str>, parent: &str, owner: &str, shown: bool, locked: bool| {
+            let folders = &self.app.layer_folders;
+            let has = |name: &str, parent: Option<&str>| {
+                folders
+                    .iter()
+                    .any(|f| f.name == name && f.parent.as_deref() == parent)
+            };
+            check(
+                folders.len() == 3 + usize::from(extra.is_some())
+                    && has("Roof", None)
+                    && has("Empty", None)
+                    && has("Detail", Some(parent))
+                    && extra.is_none_or(|name| has(name, None))
+                    && self.app.layers.len() == 2
+                    && self.app.active_layer == formo_api::DEFAULT_LAYER
+                    && self.app.layers[0].folder.is_none()
+                    && self.app.layers[0].visible
+                    && !self.app.layers[0].locked
+                    && self.app.layers[1].name == "Roof"
+                    && self.app.layers[1].folder.as_deref() == Some(owner)
+                    && self.app.layers[1].visible == shown
+                    && self.app.layers[1].locked == locked,
+                &format!("folder hierarchy and independent layer state at {n}"),
+            )?;
+            let scene = self.stored_view_scene()?;
+            let rows = scene["native_layer_folders"]
+                .as_array()
+                .ok_or("missing native folder table")?;
+            check(
+                rows.len() == folders.len()
+                    && rows.iter().zip(folders).all(|(row, f)| {
+                        row["name"] == f.name && row["parent"].as_str() == f.parent.as_deref()
+                    })
+                    && scene["layers"][1]["folder"] == owner,
+                "ordered native folders and explicit layer membership match the panel",
+            )?;
+            if n == 1 {
+                check(
+                    folders
+                        .iter()
+                        .map(|f| f.name.as_str())
+                        .eq(["Roof", "Detail", "Empty"])
+                        && self.app.objects.len() == 2
+                        && self.app.objects[0].layer == "Roof"
+                        && self.app.objects[1].layer == formo_api::DEFAULT_LAYER
+                        && scene["groups"][0]["proto"] == scene["groups"][1]["proto"]
+                        && self.app.views.len() == 2,
+                    "import ordered Qt folders, empty folder and two shared placements",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("original"), scene));
+            } else {
+                let before = ctx
+                    .data(|d| d.get_temp::<serde_json::Value>(id.with("original")))
+                    .ok_or("missing Qt geometry snapshot")?;
+                check(
+                    ["groups", "protos"].iter().all(|&k| scene[k] == before[k])
+                        && ["views", "folders"]
+                            .iter()
+                            .all(|&k| scene["named_scenes"][k] == before["named_scenes"][k]),
+                    "folder edits leave shared geometry, placements and scene folders untouched",
+                )?;
+            }
+            Ok::<(), String>(())
+        };
+        eprintln!(
+            "layer-folders {n} folders={} error={:?}",
+            self.app.layer_folders.len(),
+            self.app.error
+        );
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let kind = match path.file_name().and_then(|s| s.to_str()) {
+                Some("layer-folders-expanded.png") => "layer",
+                Some("layer-folders-collapsed.png") => "folder",
+                _ => continue,
+            };
+            let key = egui::Id::new(format!("qa-{kind}-marker-Roof"));
+            let p = ctx
+                .data(|d| d.get_temp::<egui::Pos2>(key))
+                .ok_or("missing Roof marker center")?
+                * ctx.pixels_per_point();
+            let (x, y) = (p.x as usize, p.y as usize);
+            check(
+                x < image.size[0] && y < image.size[1],
+                "Roof marker outside the frame",
+            )?;
+            let c = image[(x, y)];
+            check(
+                c.r().abs_diff(183) <= 4 && c.g().abs_diff(46) <= 4 && c.b().abs_diff(7) <= 4,
+                &format!("visible Roof {kind} marker at {x},{y}: {c:?}"),
+            )?;
+            ctx.data_mut(|d| d.insert_temp(id.with(kind), true));
+        }
+        match n {
+            0 | 78 | 85 => {
+                if n == 0 {
+                    let qt = Self::qt_layer_fixture()?;
+                    let bytes = serde_json::to_vec(&qt).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source)
+                        .and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("source"), bytes));
+                }
+                let path = if n == 0 { &source } else { &copy };
+                let bytes = read(path)?;
+                if n != 0 {
+                    let fm: serde_json::Value =
+                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                    let expected = ctx
+                        .data(|d| d.get_temp::<serde_json::Value>(id.with("saved")))
+                        .ok_or("missing native folder snapshot")?;
+                    check(
+                        fm["igz_format"] == 43
+                            && fm["layer_content_format"] == 20
+                            && fm["scene"]["native_layer_folders"]
+                                == expected["native_layer_folders"]
+                            && fm["scene"]["layers"] == expected["layers"],
+                        "save ordered folders and membership in the native FM43 wrapper",
+                    )?;
+                }
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes,
+                    },
+                );
+            }
+            1 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&source),
+                    "open isolated Qt fixture",
+                )?;
+                verify(None, "Roof", "Detail", true, false)?;
+                key(raw, Key::Num1, ctrl);
+            }
+            2 => {
+                self.app
+                    .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 => key(raw, Key::Space, Modifiers::NONE),
+            4..=6 => self.pointer(
+                raw,
+                [2., 1.5, 0.],
+                [None, Some(true), Some(false)][usize::from(n - 4)],
+            )?,
+            7 | 11 | 16 => {
+                let open = n != 11;
+                check(
+                    self.app.selected == [self.app.objects[0].id.clone()]
+                        && !self.app.dirty
+                        && flag("qa-folder-open-Roof") == Some(open)
+                        && flag("qa-folder-marked-Roof") == Some(!open)
+                        && (!open
+                            || (flag("qa-layer-marked-Roof") == Some(true)
+                                && flag("qa-folder-marked-Detail") == Some(false))),
+                    "selection marker follows the visible layer or its collapsed ancestor",
+                )?;
+                if n == 16 {
+                    key(raw, Key::T, ctrl);
+                } else {
+                    capture(if open { "expanded" } else { "collapsed" });
+                }
+            }
+            8..=10 | 13..=15 => click(ctx, raw, (n - 8) % 5, "qa-folder-toggle-Roof")?,
+            17..=19 => click(ctx, raw, n - 17, "qa-folder-new")?,
+            21 | 32 => raw
+                .events
+                .push(Event::Text(if n == 21 { "Study" } else { "Parts" }.into())),
+            22 | 33 => key(raw, Key::Enter, Modifiers::NONE),
+            23 | 36 => verify(Some("Study"), "Roof", "Detail", true, false)?,
+            24..=26 => {
+                click(ctx, raw, n - 24, "qa-folder-row-Study")?;
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            28..=30 => click(ctx, raw, n - 28, "qa-folder-rename-Study")?,
+            34 | 38 => verify(Some("Parts"), "Roof", "Detail", true, false)?,
+            35 | 59 | 67 => key(raw, Key::Z, ctrl),
+            37 | 61 | 69 => key(raw, Key::Y, ctrl),
+            39..=43 | 53..=57 => {
+                let (step, src) = if n < 44 {
+                    (n - 39, "qa-folder-row-Detail")
+                } else {
+                    (n - 53, "qa-layer-row-Roof")
+                };
+                match step {
+                    0 | 1 => click(ctx, raw, step, src)?,
+                    2 => {
+                        click(ctx, raw, 0, src)?;
+                        if let Some(Event::PointerMoved(pos)) = raw.events.last_mut() {
+                            pos.x += 15.;
+                        }
+                    }
+                    3 => click(ctx, raw, 0, "qa-folder-row-Parts")?,
+                    _ => click(ctx, raw, 2, "qa-folder-row-Parts")?,
+                }
+            }
+            44 | 48 | 52 | 60 => verify(Some("Parts"), "Parts", "Detail", n != 48, false)?,
+            45..=47 | 49..=51 => click(ctx, raw, (n - 45) % 4, "qa-folder-eye-Parts")?,
+            58 | 62 | 66 | 68 | 70 | 74 | 79 => {
+                verify(Some("Parts"), "Parts", "Parts", true, matches!(n, 66 | 70))?;
+                if n == 74 {
+                    check(
+                        ["layer", "folder"]
+                            .into_iter()
+                            .all(|k| ctx.data(|d| d.get_temp::<bool>(id.with(k))) == Some(true)),
+                        "read both expanded and collapsed marker pixels",
+                    )?;
+                    capture("moved");
+                    let scene = self.stored_view_scene()?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("saved"), scene));
+                    check(
+                        !copy.try_exists().map_err(|e| e.to_string())?,
+                        "fresh layer-folder migration destination",
+                    )?;
+                    let reply = self.app.begin_save(ctx);
+                    crate::api::native_download(
+                        self.app.native.clone().unwrap(),
+                        self.app.session.clone().unwrap(),
+                        self.app.modeling.revision().unwrap().into(),
+                        self.app.capture_native_view(),
+                        Some(copy.clone()),
+                        reply,
+                    );
+                }
+            }
+            63..=65 | 71..=73 => click(ctx, raw, (n - 63) % 8, "qa-folder-lock-Parts")?,
+            76 | 83 | 87 => {
+                let original = ctx
+                    .data(|d| d.get_temp::<Vec<u8>>(id.with("source")))
+                    .ok_or("missing source bytes")?;
+                check(
+                    self.app.document_path.as_ref() == Some(&copy)
+                        && !self.app.dirty
+                        && read(&source)? == original,
+                    "close only the saved copy and preserve every Qt source byte",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            77 | 84 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after migration",
+            )?,
+            80 => self.app.edit(
+                ctx,
+                json!({"op":"edit_layer_folder","edit":{
+                    "kind":"move","folders":[],"layers":["Roof"],"parent":"Detail"
+                }}),
+            ),
+            81 | 86 => {
+                verify(Some("Parts"), "Parts", "Detail", true, false)?;
+                if n == 81 {
+                    let scene = self.stored_view_scene()?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("saved"), scene));
+                    key(raw, Key::S, ctrl);
+                }
+            }
+            12 | 20 | 27 | 31 | 75 | 82 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_membership_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "layer-membership.fm";
+        let saved = egui::Id::new(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let default = formo_api::DEFAULT_LAYER;
+        let layers = [default, "Draft", "Frames", "Notes"];
+        if n == 1 {
+            return self.app.replay_recipe(
+                ctx,
+                json!({"version":1,"action":"apply","unit":"m","steps":[
+                    {"op":"rectangle","size":[3,0.5]},
+                    {"op":"define_layer","name":"Draft"},
+                    {"op":"define_layer","name":"Frames"},
+                    {"op":"define_layer","name":"Notes"}
+                ]}),
+            );
+        }
+        if n <= 28 {
+            // Place both embedded pictures, remember the scene and click West.
+            return self.reference_multi_cycle(ctx, raw, n, file);
+        }
+        eprintln!(
+            "layer-membership {n} pencil={} rows={:?} error={:?}",
+            self.app.active_layer, self.app.layer_rows.names, self.app.error
+        );
+        let markers = |names: &[&str]| {
+            for name in layers {
+                let key = egui::Id::new(format!("qa-layer-marked-{name}"));
+                check(
+                    ctx.data(|d| d.get_temp::<bool>(key)) == Some(names.contains(&name)),
+                    &format!("membership of {name} at {n}, expected {names:?}"),
+                )?;
+            }
+            Ok::<(), String>(())
+        };
+        let rows = |names: &[&str]| {
+            check(
+                self.app.layer_rows.names.len() == names.len()
+                    && names.iter().all(|s| self.app.layer_rows.names.contains(*s)),
+                &format!("expected independent batch targets {names:?} at {n}"),
+            )
+        };
+        let pair = || {
+            check(
+                self.app
+                    .reference_selection()
+                    .iter()
+                    .map(|p| (p.material.as_str(), p.layer.as_str()))
+                    .eq([("West", "Frames"), ("East", default)]),
+                "two viewport picks on separate layers",
+            )?;
+            markers(&[default, "Frames"])
+        };
+        let capture = |label: &str| {
+            let path = self
+                .path
+                .with_file_name(format!("layer-membership-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let label = match path.file_name().and_then(|s| s.to_str()) {
+                Some("layer-membership-pair.png") => "pair",
+                Some("layer-membership-clear.png") => "clear",
+                Some("layer-membership-reopened.png") => "reopened",
+                _ => continue,
+            };
+            // A valid selection must remain visible while the pointer is
+            // over the layer controls, including on the frame before clearing.
+            let ink = |c: egui::Color32| {
+                c.r().abs_diff(183) <= 4 && c.g().abs_diff(46) <= 4 && c.b().abs_diff(7) <= 4
+            };
+            for name in ["West", "East"] {
+                let (_, picture) = self
+                    .app
+                    .viewport
+                    .visible_reference(name)
+                    .ok_or("missing picture in the layers fixture")?;
+                let corners = picture.corners();
+                for i in 0..4 {
+                    let midpoint = std::array::from_fn(|k| {
+                        (corners[i][k] + corners[(i + 1) % 4][k]) * 0.5
+                    });
+                    let pixel = self
+                        .app
+                        .viewport
+                        .replay_position(midpoint)
+                        .ok_or("picture rim outside the viewport")?
+                        * ctx.pixels_per_point();
+                    let (x, y) = (pixel.x as usize, pixel.y as usize);
+                    check(
+                        x >= 3 && y >= 3 && x + 3 < image.size[0] && y + 3 < image.size[1],
+                        "picture rim outside the screenshot",
+                    )?;
+                    let marked = (x - 3..=x + 3)
+                        .any(|u| (y - 3..=y + 3).any(|v| ink(image[(u, v)])));
+                    check(
+                        marked == (label != "clear"),
+                        &format!("{label} outline on {name} edge {i} near {x},{y}"),
+                    )?;
+                }
+            }
+            for name in layers {
+                let key = egui::Id::new(format!("qa-layer-marker-{name}"));
+                let p = ctx
+                    .data(|d| d.get_temp::<egui::Pos2>(key))
+                    .ok_or("missing layer marker center")?
+                    * ctx.pixels_per_point();
+                let (x, y) = (p.x as usize, p.y as usize);
+                check(
+                    x < image.size[0] && y < image.size[1],
+                    "marker outside panel",
+                )?;
+                let c = image[(x, y)];
+                check(
+                    ink(c) == (label != "clear" && [default, "Frames"].contains(&name)),
+                    &format!("{label} marker on {name} at {x},{y}: {c:?}"),
+                )?;
+            }
+            ctx.data_mut(|d| d.insert_temp(saved.with(label), true));
+        }
+        match n {
+            29 | 76 => self
+                .app
+                .run(ctx, Action::ShowPanel(crate::app::Panel::Layers)),
+            30..=32 => {
+                if n == 30 {
+                    markers(&[default])?;
+                    ctx.data_mut(|d| d.remove::<egui::Pos2>(egui::Id::new("qa-assign-here")));
+                }
+                click(ctx, raw, n - 30, "qa-layer-row-Frames")?;
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            34..=36 => click(ctx, raw, n - 34, "qa-assign-here")?,
+            37 | 39 | 41 | 64 | 68 | 77 => {
+                let mut expected = ctx
+                    .data(|d| d.get_temp::<serde_json::Value>(saved.with("before")))
+                    .ok_or("missing picture snapshot")?;
+                let west = if n == 39 { default } else { "Frames" };
+                if n != 39 {
+                    expected["reference_images"][0]["layer"] = json!(west);
+                }
+                let pencil = if n >= 68 { "Draft" } else { default };
+                if n >= 68 {
+                    expected["active_layer"] = json!(pencil);
+                }
+                check(
+                    self.app.active_layer == pencil && self.stored_view_scene()? == expected,
+                    "preserve both rasters, their placements, the rectangle and independent pencil",
+                )?;
+                if n <= 41 {
+                    check(
+                        self.app
+                            .reference_selection()
+                            .iter()
+                            .map(|p| (p.material.as_str(), p.layer.as_str()))
+                            .eq([("West", west)]),
+                        "West remains selected across assignment and history",
+                    )?;
+                    markers(&[west])?;
+                } else if n == 77 {
+                    markers(&[])?;
+                    key(raw, Key::Space, Modifiers::NONE);
+                } else {
+                    rows(&["Draft", "Notes"])?;
+                    pair()?;
+                    if n == 68 {
+                        capture("pair");
+                    }
+                }
+            }
+            38 => key(raw, Key::Z, ctrl),
+            40 => key(raw, Key::Y, ctrl),
+            42..=44 => self.reference_multi_cycle(ctx, raw, n - 13, file)?,
+            45 => pair()?,
+            46..=51 | 53..=55 => {
+                let (step, row, mods) = match n {
+                    46..=48 => (n - 46, "Draft", Modifiers::NONE),
+                    49..=51 => (n - 49, "Notes", Modifiers::SHIFT),
+                    _ => (n - 53, "Frames", ctrl),
+                };
+                click(ctx, raw, step, &format!("qa-layer-row-{row}"))?;
+                raw.modifiers = mods;
+                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    *modifiers = mods;
+                }
+            }
+            52 => {
+                rows(&["Draft", "Frames", "Notes"])?;
+                pair()?;
+            }
+            56 => {
+                rows(&["Draft", "Notes"])?;
+                pair()?;
+                check(
+                    self.app.active_layer == default,
+                    "row selection cannot move the pencil",
+                )?;
+            }
+            57..=59 | 61..=63 => click(ctx, raw, (n - 57) % 4, "qa-layer-lock-Notes")?,
+            60 => {
+                rows(&["Draft", "Notes"])?;
+                pair()?;
+                check(
+                    self.app.active_layer == default
+                        && self.app.layers.len() == 4
+                        && self
+                            .app
+                            .layers
+                            .iter()
+                            .all(|l| l.locked == matches!(l.name.as_str(), "Draft" | "Notes")),
+                    "batch lock only highlighted rows, excluding both picture layers",
+                )?;
+            }
+            65..=67 => click(ctx, raw, n - 65, "qa-layer-pencil-Draft")?,
+            69 => key(raw, Key::T, ctrl),
+            70 => {
+                check(
+                    self.app.reference_selection().is_empty(),
+                    "clear viewport picks",
+                )?;
+                markers(&[])?;
+                rows(&["Draft", "Notes"])?;
+                capture("clear");
+            }
+            71 => key(raw, Key::S, ctrl),
+            73 | 88 => {
+                check(!self.app.dirty, "clean saved or reopened fixture")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            75 => self.child_values_cycle(ctx, raw, 46, file)?,
+            78..=83 => self.reference_multi_cycle(ctx, raw, n - 52, file)?,
+            84 => {
+                pair()?;
+                check(
+                    self.app.active_layer == "Draft",
+                    "reopened pencil is independent",
+                )?;
+                capture("reopened");
+            }
+            87 => check(
+                ["pair", "clear", "reopened"]
+                    .iter()
+                    .all(|label| ctx.data(|d| d.get_temp::<bool>(saved.with(label))) == Some(true)),
+                "read back each panel with active, cleared and reopened membership",
+            )?,
+            33 | 72 | 74 | 85 | 86 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
     pub(super) fn layer_rows_cycle(
         &mut self,
         ctx: &Context,
@@ -6532,7 +13304,10 @@ impl Replay {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         eprintln!("{name} {n}");
         match n {
-            0..=6 => self.layer_hatch_cycle(ctx, raw, n, file)?,
+            0..=6 => {
+                self.layer_hatch_cycle(ctx, raw, n, file)?;
+                self.reveal_hatch_fields(ctx, raw, n)?;
+            }
             7..=16 | 18..=27 => {
                 let (phase, pattern) = if n < 18 {
                     (n - 7, first)
@@ -6615,6 +13390,9 @@ impl Replay {
                 }
             }
             _ => unreachable!(),
+        }
+        if n == 40 {
+            scroll_layers_to_top(ctx, raw)?;
         }
         Ok(())
     }
@@ -6708,32 +13486,42 @@ impl Replay {
         ctx: &Context,
         raw: &mut RawInput,
         n: u16,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         const FILE: &str = "brick-mixed.fm";
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         eprintln!("brick-mixed {n}");
+        // The number of rows in the popup depends on its available height.
+        // Move into the popup, wheel to the real row and still require a
+        // visible click target before testing either bond.
+        if matches!(n, 11 | 50 | 80) {
+            let pattern = if n == 50 { "brick_dutch" } else { "brick_flemish" };
+            let row = egui::Id::new(format!("qa-hatch-{pattern}"));
+            let scroll = egui::Id::new((FILE, "scroll", n));
+            let phase = ctx.data(|d| d.get_temp::<u8>(scroll)).unwrap_or(0);
+            // egui applies the scroll offset at the end of the pass. Wait for
+            // the next layout before using a row's position or sending input.
+            if phase == 1 || (phase == 0 && ctx.data(|d| d.get_temp::<egui::Pos2>(row)).is_none()) {
+                if phase == 0 {
+                    scroll_to_hatch(ctx, raw, pattern)?;
+                }
+                ctx.data_mut(|d| d.insert_temp(scroll, phase + 1));
+                ctx.request_repaint();
+                return Ok(false);
+            }
+            ctx.data_mut(|d| d.remove::<u8>(scroll));
+        }
         match n {
-            0..=10 | 14 | 16..=21 | 23..=43 | 45..=47 | 53 => {
+            0..=9 | 14 | 16..=21 | 23..=43 | 45..=47 | 53 => {
                 self.brick_english_cycle(ctx, raw, n, FILE)?
             }
+            10 | 49 | 79 => click(ctx, raw, 0, "qa-hatch-menu")?,
             11..=13 => click(ctx, raw, n - 11, "qa-hatch-brick_flemish")?,
-            48 => click(ctx, raw, 0, "qa-hatch-brick_bond")?,
-            49 => {
-                // Scroll one row with precise touchpad deltas. The last row
-                // may be clipped even though its upper edge is on screen.
-                for _ in 0..6 {
-                    raw.events.push(Event::MouseWheel {
-                        unit: egui::MouseWheelUnit::Point,
-                        delta: egui::vec2(0., -7.),
-                        modifiers: Modifiers::NONE,
-                    });
-                }
-            }
+            48 => {}
             50..=52 => click(ctx, raw, n - 50, "qa-hatch-brick_dutch")?,
             55 => key(raw, Key::Z, ctrl),
             57 => key(raw, Key::Y, ctrl),
             59 | 84 => key(raw, Key::S, ctrl),
-            60 | 61 | 65 | 68 | 71 | 74 | 79 | 85 => {}
+            60 | 61 | 65 | 68 | 71 | 74 | 85 => {}
             62 | 86 => self.wall_brick_cycle(ctx, raw, 35, FILE)?,
             63..=64 | 66..=67 | 70 | 72..=73 => self.brick_english_cycle(ctx, raw, n + 20, FILE)?,
             76..=78 => click(ctx, raw, n - 76, "qa-hatch-type")?,
@@ -6771,7 +13559,7 @@ impl Replay {
             }
             _ => unreachable!(),
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn brick_english_cycle(
@@ -7205,7 +13993,10 @@ impl Replay {
             check(!self.app.drafting.modal(), "brick dialog closed")?;
         }
         match n {
-            0..=10 => self.layer_hatch_cycle(ctx, raw, n, "brick-size.fm")?,
+            0..=10 => {
+                self.layer_hatch_cycle(ctx, raw, n, "brick-size.fm")?;
+                self.reveal_hatch_fields(ctx, raw, n)?;
+            }
             11..=13 => click(ctx, raw, n - 11, "brick-edit")?,
             36..=38 => click(ctx, raw, n - 36, "brick-edit")?,
             61..=63 => click(ctx, raw, n - 61, "brick-edit")?,
@@ -7292,6 +14083,9 @@ impl Replay {
                 }
             }
             _ => unreachable!(),
+        }
+        if n == 96 {
+            scroll_layers_to_top(ctx, raw)?;
         }
         Ok(())
     }
@@ -7428,6 +14222,37 @@ impl Replay {
                 }
             }
             _=>unreachable!()
+        }
+        Ok(())
+    }
+
+    // Some other suites only reuse the layer setup and need the top rows.
+    pub(super) fn reveal_hatch_fields(
+        &self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        // Reveal angle and scale initially, and the offset row after reopening.
+        // Move first so the wheel reaches the inspector, not the viewport.
+        if matches!(n, 5 | 6 | 154 | 155) {
+            let picker = ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-hatch-type")))
+                .ok_or("missing hatch selector")?;
+            let target = ctx.content_rect().bottom() - if n >= 154 { 300. } else { 215. };
+            if picker.y > target {
+                raw.events.push(Event::PointerMoved(egui::pos2(picker.x, target)));
+                if matches!(n, 6 | 155) {
+                    wheel_steps(raw, ((target - picker.y) / 7.).floor() as i32);
+                }
+            }
+        }
+        // The print row can put the second swatch below the inspector clip.
+        // Wheel over the hatch picker before looking up visible swatches.
+        if n == 172 {
+            scroll_layers_to_top(ctx, raw)?;
+        } else if matches!(n, 58 | 96 | 118) {
+            click(ctx, raw, 0, "qa-hatch-type")?;
+            wheel_steps(raw, if n == 96 { 24 } else { -32 });
         }
         Ok(())
     }
@@ -7592,13 +14417,4699 @@ impl Replay {
         Ok(())
     }
 
-    pub(super) fn annotation_values_cycle(
+    fn stored_groups(&self) -> Result<serde_json::Value, String> {
+        let bytes = self.app.native.as_ref().unwrap().save(
+            self.app.session.as_deref().unwrap(),
+            self.app.modeling.revision().unwrap(),
+            None,
+        )?;
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        Ok(file["scene"]["groups"].take())
+    }
+
+    pub(super) fn site_trace_cycle(
         &mut self,
         ctx: &Context,
         raw: &mut RawInput,
         n: u16,
     ) -> Result<(), String> {
-        let file = "annotation-values.fm";
+        let file = "site-trace.fm";
+        let path = self.path.with_file_name(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let routes = || -> Result<serde_json::Value, String> {
+            let bytes = self.app.native.as_ref().unwrap().save(
+                self.app.session.as_deref().unwrap(),
+                self.app.modeling.revision().unwrap(),
+                None,
+            )?;
+            let mut fm: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            Ok(fm["scene"]["site"]["routes"].take())
+        };
+        let saved = egui::Id::new("qa-site-route");
+        let recall = || ctx.data(|d| d.get_temp::<serde_json::Value>(saved)).ok_or("missing path");
+        let a = [0.; 3];
+        let b = [2., 0., 0.];
+        let c = [2., 1., 0.];
+        let moved = [1., -1., 0.];
+        let near = |p: &serde_json::Value, expected: [f32; 3]| {
+            expected.into_iter().enumerate().all(|(i, v)|
+                p[i].as_f64().is_some_and(|x| (x - f64::from(v)).abs() < 1e-5))
+        };
+        match n {
+            0 | 35 | 59 => {
+                if n == 0 {
+                    fs::File::create_new(&path)
+                        .and_then(|mut f| f.write_all(&Document::default().export_fm()))
+                        .map_err(|e| e.to_string())?;
+                }
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: file.into(),
+                    bytes: fs::read(&path).map_err(|e| e.to_string())?,
+                    path: Some(path),
+                });
+            }
+            1 | 36 => self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top)),
+            2 | 37 => {
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 | 38 => key(raw, Key::Y, Modifiers::NONE),
+            4..=6 => {
+                check(self.app.tracing_path(), "Y activates path tracing")?;
+                self.pointer(raw, a, button(n - 4))?;
+                if n == 6 { self.pointer(raw, moved, None)?; }
+            }
+            7 => self.pointer(raw, b, None)?,
+            8 => raw.events.push(Event::Text("2m".into())),
+            9 | 13 => key(raw, Key::Enter, Modifiers::NONE),
+            10..=12 => {
+                self.pointer(raw, c, button(n - 10))?;
+                if n == 12 { raw.events.push(Event::PointerGone); }
+            }
+            14 => {
+                let paths = routes()?;
+                let points = &paths[0]["points"];
+                check(paths[0]["closed"] == false && near(&points[0], a)
+                    && near(&points[1], b) && near(&points[2], c), &format!("open path {paths}"))?;
+                ctx.data_mut(|d| d.insert_temp(saved, paths));
+            }
+            15..=16 | 21..=22 => self.pointer(raw, b, button(n - if n < 20 { 15 } else { 21 }))?,
+            17 | 23 => self.pointer(raw, moved, None)?,
+            18 => key(raw, Key::Escape, Modifiers::NONE),
+            19 | 24 => {
+                if n == 24 { raw.events.push(Event::PointerGone); }
+                self.pointer(raw, moved, Some(false))?;
+            }
+            20 | 25 => check(routes()? == recall()?, "cancel path drag without history")?,
+            26 => {
+                self.pointer(raw, b, Some(true))?;
+                self.pointer(raw, moved, Some(false))?;
+                self.pointer(raw, a, None)?;
+            }
+            27 | 30 => {
+                let paths = routes()?;
+                let mut expected = recall()?;
+                let node = &paths[0]["points"][1];
+                check(near(node, moved), &format!("drop at release {node}"))?;
+                expected[0]["points"][1] = node.clone();
+                check(paths == expected, "only the original node moved")?;
+                if n == 30 {
+                    ctx.data_mut(|d| d.insert_temp(saved, paths));
+                    key(raw, Key::S, ctrl);
+                } else {
+                    key(raw, Key::Escape, Modifiers::NONE);
+                }
+            }
+            28 => key(raw, Key::Z, ctrl),
+            29 => {
+                check(routes()? == recall()?, "undo one node drag")?;
+                key(raw, Key::Y, ctrl);
+            }
+            33 | 57 | 61 => {
+                check(!self.app.dirty, "saved trace before close")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            39 => check(routes()? == recall()?, "reopen the edited path")?,
+            40..=42 | 49..=51 => self.pointer(raw, [-1., 0., 0.], button(n - if n < 43 { 40 } else { 49 }))?,
+            43..=45 => self.pointer(raw, [-2., 0., 0.], button(n - 43))?,
+            46..=48 => self.pointer(raw, [-1., 1., 0.], button(n - 46))?,
+            52 => {
+                let paths = routes()?;
+                check(paths[0] == recall()?[0] && paths[1]["closed"] == true
+                    && paths[1]["points"].as_array().is_some_and(|p| p.len() == 3),
+                    "close the next route at its first point")?;
+                ctx.data_mut(|d| d.insert_temp(saved, paths));
+                key(raw, Key::Escape, Modifiers::NONE);
+            }
+            53 => key(raw, Key::S, ctrl),
+            60 => check(routes()? == recall()?, "preserve both routes")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn stored_view_scene(&self) -> Result<serde_json::Value, String> {
+        let bytes = self.app.native.as_ref().unwrap().save(
+            self.app.session.as_deref().unwrap(),
+            self.app.modeling.revision().unwrap(),
+            Some(&self.app.capture_native_view()),
+        )?;
+        let mut fm: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        Ok(fm["scene"].take())
+    }
+
+    pub(super) fn model_file_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16, suite: &str,
+    ) -> Result<bool, String> {
+        let (file, input, legacy) = match suite {
+            "model-legacy-paint" => ("model-legacy-paint.fm", "qt-painted.igz",
+                Some(include_bytes!("../../../examples/pestanas-prueba.igz").as_slice())),
+            "model-legacy" => ("model-legacy.fm", "pestanas-prueba.igz",
+                Some(include_bytes!("../../../examples/pestanas-prueba.igz").as_slice())),
+            "model-picture" => ("model-picture.fm", "qt-insert-picture.igz",
+                Some(include_bytes!("../../formo_core/tests/fixtures/qt-insert-picture.igz").as_slice())),
+            _ => ("model-file.fm", "arch-source.fm", None),
+        };
+        let path = self.path.with_file_name(input);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let id = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(key)))
+            .ok_or("missing model file snapshot");
+        let capture = |name| {
+            let output = self.path.with_file_name(name);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(output)));
+        };
+        match n {
+            0..=3 => self.reference_image_cycle(ctx,raw,n,file)?,
+            4 if legacy.is_some() => {
+                let mut bytes = legacy.unwrap().to_vec();
+                if suite == "model-legacy-paint" {
+                    // Keep the historical fixture immutable. Only augment a copy
+                    // in the replay's isolated folder with legacy attributes.
+                    let mut input: serde_json::Value =
+                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                    let scene = &mut input["scene"];
+                    scene["edges"][0]["soft"] = json!(true);
+                    scene["faces"][0]["color"] = json!([1., 0., 0.]);
+                    scene["faces"][0]["back"] = json!({"color":[0., 0., 1.]});
+                    scene["faces"][1]["color"] = json!([0., 1., 0.]);
+                    scene["faces"][1]["back"] = json!(true);
+                    bytes = serde_json::to_vec(&input).map_err(|e| e.to_string())?;
+                }
+                fs::File::create_new(&path).and_then(|mut f|f.write_all(&bytes)).map_err(|e|e.to_string())?;
+                ctx.data_mut(|d|d.insert_temp(id.with("original"),bytes));
+                if suite=="model-picture" {
+                    self.app.run(ctx,Action::Standard(crate::viewport::CubeFace::Front));
+                    self.app.run(ctx,Action::FitModel);
+                }
+            }
+            4 => {
+                let mut doc = Document::default();
+                let mut apply = |steps| {
+                    let request = json!({"version":1,"unit":"m","base":doc.status().revision,
+                        "action":"apply","steps":steps});
+                    let reply = doc.execute_json(formo_core::model::Access::OWNER,request.to_string().as_bytes());
+                    check(reply.ok,"prepare isolated model file")?;
+                    Ok::<_, String>(json!(reply)["events"][0]["changes"]["created"].clone())
+                };
+                let ids = apply(json!([
+                    {"op":"rectangle","origin":[-0.75,0.25,0.],"size":[0.5,0.5]},
+                    {"op":"rectangle","origin":[0.25,0.25,0.],"size":[0.5,0.5]}
+                ]))?;
+                let roots = apply(json!([{"op":"group_objects","name":"Arch","ids":ids}]))?;
+                apply(json!([{"op":"translate","target":{"id":roots[0]},"delta":[0.125,0.,0.25]}]))?;
+                let bytes = doc.export_fm();
+                fs::File::create_new(&path).and_then(|mut f|f.write_all(&bytes)).map_err(|e|e.to_string())?;
+                ctx.data_mut(|d|d.insert_temp(id.with("original"),bytes));
+            }
+            5 | 15 => {
+                if n == 5 && suite=="model-picture" {
+                    let before = self.stored_view_scene()?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("before"),before));
+                }
+                check(self.app.enabled(Action::InsertModel,ctx),"insert a model from a file")?;
+                self.app.run(ctx,Action::InsertModel);
+                ctx.data_mut(|d|d.insert_temp(egui::Id::new("qa-model-file"),
+                    egui::DroppedFile {path:Some(path.clone()),..Default::default()}));
+            }
+            7..=9 | 17..=19 => {
+                if n == 7 && legacy.is_none() { capture("file-choice.png"); }
+                click(ctx,raw,n-if n<15 {7} else {17},"qa-model-browse")?;
+            }
+            10 | 20 => {
+                if !self.app.model_insert_active() {
+                    let elapsed = ctx.data_mut(|d|d.get_temp_mut_or_insert_with(
+                        id.with(("wait",n)),std::time::Instant::now).elapsed());
+                    check(elapsed.as_secs()<15,"model file not ready")?;
+                    return Ok(false);
+                }
+                self.pointer(raw,[1.,0.,0.],None)?;
+            }
+            11 => key(raw,Key::Escape,Modifiers::NONE),
+            13 => check(!self.app.model_insert_active() && self.stored_view_scene()?==recall("before")?,
+                "cancel file insertion without changing the target")?,
+            21 => capture(match suite {
+                "model-legacy" => "legacy-preview.png",
+                "model-legacy-paint" => "legacy-paint-preview.png",
+                "model-picture" => "picture-preview.png",
+                _ => "file-preview.png",
+            }),
+            22..=24 => self.pointer(raw,[1.,0.,0.],[None,Some(true),Some(false)][usize::from(n-22)])?,
+            26 => {
+                let scene = self.stored_view_scene()?;
+                let row = &scene["groups"][1];
+                check(scene["groups"].as_array().is_some_and(|g|g.len()==2)
+                    && json!(self.app.selected)==json!([row["uid"]])
+                    && scene["views"]==recall("before")?["views"],"file selection and views")?;
+                let child=&row["children"][0];
+                match suite {
+                    "model-legacy-paint" => {
+                        let index = child["proto"].as_u64().ok_or("missing painted prototype")?;
+                        let mesh = &scene["protos"][index as usize];
+                        let original = ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("original")))
+                            .ok_or("missing painted model")?;
+                        let mut expected: serde_json::Value =
+                            serde_json::from_slice(&original).map_err(|e| e.to_string())?;
+                        let faces = &mut expected["scene"]["faces"];
+                        faces[0]["mat"] = json!("FORMO #FF0000");
+                        faces[0]["back"]["mat"] = json!("FORMO #0000FF");
+                        faces[1]["mat"] = json!("FORMO #00FF00");
+                        check(row["name"] == "qt-painted" && row["xform"][12] == 1.
+                            && mesh["edges"] == expected["scene"]["edges"]
+                            && mesh["faces"] == expected["scene"]["faces"],
+                            "all original edges, soft flag, loops and both sides of Qt paint")?;
+                        capture("legacy-paint-placed.png");
+                    }
+                    "model-legacy" => {
+                        let index=child["proto"].as_u64().ok_or("missing legacy prototype")?;
+                        let mesh=&scene["protos"][index as usize];
+                        let src:serde_json::Value=serde_json::from_slice(legacy.unwrap()).map_err(|e|e.to_string())?;
+                        check(row["name"]=="pestanas-prueba" && row["xform"][12]==1.
+                            && mesh["edges"]==src["scene"]["edges"] && mesh["faces"]==src["scene"]["faces"],
+                            "all original Qt scene edges and loops")?;
+                        capture("legacy-placed.png");
+                    }
+                    "model-picture" => {
+                        check(row["name"]=="qt-insert-picture" && row["xform"][12]==1.
+                            && row["children"].as_array().is_some_and(|c|c.len()==1)
+                            && child["name"]=="Marker" && child["picture"]["face_me"]==true
+                            && child["picture"]["material"]=="Marker (2)"
+                            && scene["material_images"][0][1]["pixels"]==json!([128,128]),
+                            "retain the manual picture and its embedded checker")?;
+                        capture("picture-placed.png");
+                    }
+                    _ => {
+                        check(row["name"]=="Arch" && row["xform"][12]==1.125 && row["xform"][14]==0.25
+                            && row["children"].as_array().is_some_and(|c|c.len()==2),
+                            "file origin and single-group hierarchy")?;
+                        capture("file-placed.png");
+                    }
+                }
+                ctx.data_mut(|d|d.insert_temp(id.with("placed"),scene));
+            }
+            27 => key(raw,Key::Z,ctrl),
+            28 => {
+                check(self.stored_view_scene()?==recall("before")?,"undo file insertion")?;
+                key(raw,Key::Y,ctrl);
+            }
+            30 => {
+                check(self.stored_view_scene()?==recall("placed")?,"redo file insertion")?;
+                key(raw,Key::S,ctrl);
+            }
+            32 | 38 => self.app.run(ctx,Action::CloseProject),
+            34 => self.child_values_cycle(ctx,raw,46,file)?,
+            35 if suite=="model-picture" => self.app.run(ctx,Action::FindObject),
+            36 => {
+                check(self.stored_view_scene()?==recall("placed")?,"file insertion after reopening")?;
+                if suite=="model-picture" {
+                    raw.events.push(Event::Text("图片".into()));
+                }
+                let original = ctx.data(|d|d.get_temp::<Vec<u8>>(id.with("original"))).ok_or("original file")?;
+                check(fs::read(path).map_err(|e|e.to_string())?==original,"source file remained intact")?;
+                if matches!(suite, "model-legacy" | "model-legacy-paint") {
+                    self.app.run(ctx,Action::Isometric);
+                    self.app.run(ctx,Action::FitModel);
+                }
+            }
+            37 if suite=="model-legacy" => capture("legacy-reopened.png"),
+            37 if suite=="model-legacy-paint" => capture("legacy-paint-reopened.png"),
+            37 if suite=="model-picture" => {
+                let saved = recall("placed")?;
+                let outer = &saved["groups"][1];
+                let parent = outer["uid"].as_str().ok_or("missing picture parent")?;
+                let child = outer["children"][0]["uid"].as_str().ok_or("missing picture")?;
+                check(self.app.search=="图片" && !self.app.dirty && self.app.selected.is_empty(),
+                    "search pictures without editing or selecting")?;
+                for query in [self.app.search.as_str(), "image"] {
+                    let rows = self.app.matching_groups(query);
+                    check(rows.hits.len()==1 && rows.hits.contains(child)
+                        && rows.parents.len()==1 && rows.parents.contains(parent),
+                        "find just the picture and retain the outer group path")?;
+                }
+                check(ctx.memory(|m| m.has_focus(egui::Id::new(("outliner-search", &self.app.session)))),
+                    "keep the live picture filter focused until project close")?;
+                capture("picture-filter.png");
+            }
+            39 if suite=="model-picture" => {
+                check(self.app.search.is_empty() && ctx.memory(|m| m.focused())
+                    .is_none_or(|id| egui::TextEdit::load_state(ctx, id).is_none()),
+                    "closing the filtered document releases its search field")?;
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    pub(super) fn model_insert_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        let file = "model-insert.fm";
+        let source = "model-origin.fm";
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let id = egui::Id::new(file);
+        let recall = |key| ctx.data(|d|d.get_temp::<serde_json::Value>(id.with(key)))
+            .ok_or("missing model insertion snapshot");
+        let capture = |name| {
+            let path = self.path.with_file_name(name);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        match n {
+            0 => {
+                let doc = Document::with_scale_figure(None,"Engineer".into(),formo_api::TextureImage {
+                    pixels: [2,1], metres: [2.,1.], rgba: "/wAA/wAA//8=".into(),
+                }, [-0.65,-0.6,0.]).map_err(|e|e.message)?;
+                fs::File::create_new(self.path.with_file_name(source))
+                    .and_then(|mut f| f.write_all(&doc.export_fm())).map_err(|e|e.to_string())?;
+                self.child_values_cycle(ctx,raw,46,source)?;
+            }
+            1 => self.app.replay_recipe(ctx,json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"define_layer","name":"Facade"},
+                {"op":"activate_layer","name":"Facade"},
+                {"op":"define_material","name":"Inset","rgb":[30,130,160]},
+                {"op":"rectangle","as":"east","origin":[0.25,0.25,0.],"size":[0.5,0.5]},
+                {"op":"paint","target":{"ref":"east"},"material":"Inset"},
+                {"op":"rectangle","origin":[-0.75,0.25,0.],"size":[0.5,0.5]}
+            ]}))?,
+            2 => key(raw,Key::S,ctrl),
+            4 => {
+                let model = self.stored_view_scene()?;
+                check(!self.app.dirty && model["groups"].as_array().is_some_and(|g|g.len()==3),
+                    "source contains figure and two panels")?;
+                ctx.data_mut(|d|d.insert_temp(id.with("source"),model));
+            }
+            5 | 7..=8 => self.reference_image_cycle(ctx,raw,n-5,file)?,
+            6 => self.reference_surface(ctx,vec![
+                json!({"op":"define_material","name":"Inset","rgb":[175,65,35]})
+            ])?,
+            9 | 17 => {
+                // Keep the empty component catalog visible while placing a project.
+                if n == 9 {
+                    self.app.run(ctx,Action::ShowPanel(crate::app::Panel::Components));
+                }
+                check(self.app.enabled(Action::InsertModel,ctx),"insert an open project")?;
+                self.app.run(ctx,Action::InsertModel);
+            }
+            11..=13 | 19..=21 => {
+                if n == 11 { capture("model-list.png"); }
+                click_model_source(ctx, raw, n - if n < 17 { 11 } else { 19 }, source)?;
+            }
+            14 | 22 => {
+                check(self.app.panel == crate::app::Panel::Components && self.app.inspector_visible(ctx)
+                    && self.app.model_insert_active(), "model placement with an empty component catalog")?;
+                self.pointer(raw,[1.,0.,0.],None)?;
+            }
+            15 => key(raw,Key::Escape,Modifiers::NONE),
+            16 => check(!self.app.model_insert_active() && self.stored_view_scene()?==recall("before")?,
+                "cancel model placement without history")?,
+            23 => capture("model-preview.png"),
+            24..=26 => self.pointer(raw,[1.,0.,0.],[None,Some(true),Some(false)][usize::from(n-24)])?,
+            28 => {
+                let scene = self.stored_view_scene()?;
+                let row = &scene["groups"][1];
+                check(scene["groups"].as_array().is_some_and(|g|g.len()==2)
+                    && row["name"]=="model-origin" && row["xform"][12]==1.
+                    && row["children"][0]["layer"]=="Facade" && row["children"][1]["layer"]=="Facade"
+                    && row["children"][0]["material"]["mat"]=="Inset (2)"
+                    && row["children"][0]["material"]["color"]==recall("source")?["groups"][1]["material"]["color"]
+                    && scene["materials"][0]==recall("before")?["materials"][0]
+                    && scene["materials"][1]["name"]=="Inset (2)"
+                    && scene["camera"]["perspective"]==false
+                    && scene["camera"]==recall("before")?["camera"]
+                    && scene["views"]==recall("before")?["views"]
+                    && scene["layers"][1]["name"]=="Facade"
+                    && scene["material_images"]==recall("before")?["material_images"]
+                    && row["children"].as_array().is_some_and(|c|c.len()==2 && c.iter().all(|r|r.get("picture").is_none()))
+                    && json!(self.app.selected)==json!([row["uid"]]), "model is one selected group without template figure")?;
+                ctx.data_mut(|d|d.insert_temp(id.with("placed"),scene));
+                // Screenshots are rendered after input dispatch. Keep the
+                // selected group visible until the next frame.
+                capture("model-placed.png");
+            }
+            29 => key(raw,Key::Z,ctrl),
+            30 => {
+                check(self.stored_view_scene()?==recall("before")?,"undo model insertion")?;
+                key(raw,Key::Y,ctrl);
+            }
+            32 => {
+                check(self.stored_view_scene()?==recall("placed")?,"redo model insertion")?;
+                key(raw,Key::S,ctrl);
+            }
+            34 | 40 => self.app.run(ctx,Action::CloseProject),
+            36 | 42 => {
+                check(self.stored_view_scene()?==recall("source")? && !self.app.dirty,"source project intact")?;
+                if n==36 { self.child_values_cycle(ctx,raw,46,file)?; }
+                else { self.app.run(ctx,Action::CloseProject); }
+            }
+            38 => check(self.stored_view_scene()?==recall("placed")?,"model insertion after FM reopen")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn scale_figure_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<bool, String> {
+        use crate::viewport::CubeFace;
+        let file = "scale-figure.fm";
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d|d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing scale figure snapshot");
+        let capture = |name| {
+            let path = self.path.with_file_name(name);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let button = |i| [None,Some(true),Some(false)][usize::from(i)];
+        let ready = |key: &'static str| {
+            let id = saved.with(("wait",n));
+            let pos = ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(("qa-figure",key))));
+            if let Some(pos) = pos {
+                ctx.data_mut(|d|d.insert_temp(egui::Id::new("qa-ready-figure"),pos));
+                return Ok(true);
+            }
+            let elapsed = ctx.data_mut(|d|d.get_temp_mut_or_insert_with(id, std::time::Instant::now).elapsed());
+            check(elapsed.as_secs()<15,"scale figures did not load")?;
+            Ok::<bool,String>(false)
+        };
+        match n {
+            0..=3 => self.reference_image_cycle(ctx,raw,n,file)?,
+            4 => {
+                check(self.app.enabled(Action::InsertFigure,ctx),"enable insert figure")?;
+                self.app.run(ctx,Action::InsertFigure);
+            }
+            6 => {
+                if !ready("hawking")? { return Ok(false); }
+                capture("scale-gallery.png");
+            }
+            8 => if !ready("ingeniero")? { return Ok(false); },
+            9..=11 => click(ctx,raw,n-9,"qa-ready-figure")?,
+            13 => {
+                check(self.app.reference_image.figure_height()==Some(1.7),"choose engineer at catalogue height")?;
+                self.app.run(ctx,Action::Standard(CubeFace::Front));
+            }
+            14 => {
+                self.pointer(raw,[1.,0.,0.],None)?;
+                for _ in 0..26 {
+                    raw.events.push(Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0., -7.),
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+            }
+            15 => self.pointer(raw,[1.,0.,0.],None)?,
+            16 => {
+                check(self.stored_view_scene()?["groups"]==recall("before")?["groups"],"hover cannot place")?;
+                capture("scale-preview.png");
+            }
+            18..=20 => self.pointer(raw,[1.,0.,0.],button(n-18))?,
+            22 => {
+                let placed = self.stored_view_scene()?;
+                let g = &placed["groups"][1];
+                check(g["name"]=="Engineer" && g["picture"]["face_me"]==true
+                    && g["picture"]["v"][2]==1.7 && json!(self.app.selected)==json!([g["uid"]]),
+                    "single-click engineer placement")?;
+                ctx.data_mut(|d|d.insert_temp(saved.with("placed"),placed));
+                key(raw,Key::Z,ctrl);
+            }
+            24 => {
+                let mut expected=recall("before")?;
+                let after= self.stored_view_scene()?;
+                for field in ["camera","views"] { expected[field]=after[field].clone(); }
+                check(after==expected,"undo figure and pixels")?;
+                key(raw,Key::Y,ctrl);
+            }
+            26 => {
+                check(self.stored_view_scene()?==recall("placed")?,"redo figure")?;
+                self.app.run(ctx,Action::FitModel);
+            }
+            28 => {
+                let model = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("saved"),model));
+                key(raw,Key::S,ctrl);
+            }
+            31 | 43 | 59 => key(raw,Key::Comma,ctrl),
+            32..=34 | 44..=46 | 60..=62 => click(ctx,raw,n-if n<40 {32} else if n<55 {44} else {60},"qa-figure-tab")?,
+            36 | 48 => if !ready("hawking")? { return Ok(false); },
+            37..=39 | 49..=51 => click(ctx,raw,n-if n<45 {37} else {49},"qa-ready-figure")?,
+            40 => key(raw,Key::Escape,Modifiers::NONE),
+            42 => check(!self.app.import_modal() && !self.app.native.as_ref().unwrap().figure().enabled,
+                "cancel preference change")?,
+            52 => capture("scale-preferences.png"),
+            53..=55 | 71..=73 => click(ctx,raw,n-if n<60 {53} else {71},"qa-save-preferences")?,
+            56 => {
+                check(!self.app.import_modal() && !self.app.dirty
+                    && self.stored_view_scene()?==recall("saved")?,"preferences leave current contents alone")?;
+                self.app.run(ctx,Action::New);
+            }
+            58 => {
+                let scene = self.stored_view_scene()?;
+                let g = &scene["groups"][0];
+                check(!self.app.dirty && !self.app.can_undo && !self.app.can_redo && self.app.objects.len()==1
+                    && g["name"]=="Stephen" && g["picture"]["v"][2]==1.35,"clean new document with chosen figure")?;
+                capture("scale-new.png");
+            }
+            64 => if !ready("ingeniero")? { return Ok(false); },
+            65..=67 => click(ctx,raw,n-65,"qa-ready-figure")?,
+            68..=70 => click(ctx,raw,n-68,"qa-figure-enabled")?,
+            75 => {
+                check(!self.app.native.as_ref().unwrap().figure().enabled && self.app.objects.len()==1,
+                    "restore blank default without editing current project")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            77 | 82 => {
+                check(self.stored_view_scene()?==recall("saved")?,"switch and reopen original figure project")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            79 => self.child_values_cycle(ctx,raw,46,file)?,
+            84 => self.app.run(ctx,Action::New),
+            86 => {
+                check(self.app.objects.is_empty() && !self.app.can_undo && !self.app.dirty,
+                    "new document blank again")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    pub(super) fn face_me_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        use crate::viewport::CubeFace;
+        let file = "face-me.fm";
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing face-me snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let pngs = ["face-me-front.png", "face-me-right.png"];
+        let at = |side: usize, offset| if side == 0 { [1.5 + offset, 0., 0.5] } else { [1.5, offset, 0.5] };
+        for event in &self.step_screenshots {
+            let Event::Screenshot { image, user_data, .. } = event else { continue };
+            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+            let Some(side) = pngs.iter().position(|name| path.ends_with(name)) else { continue };
+            for (offset, red) in [(-0.5,true),(0.5,false)] {
+                let p = self.app.viewport.replay_position(at(side,offset)).ok_or("figure probe outside viewport")?
+                    * ctx.pixels_per_point();
+                let color = image[(p.x as usize,p.y as usize)];
+                check(if red { color.r() > color.b().saturating_add(80) } else { color.b() > color.r().saturating_add(80) },
+                    &format!("figure side {side} offset {offset} color {color:?}"))?;
+            }
+            ctx.data_mut(|d| d.insert_temp(saved.with(pngs[side]), true));
+        }
+        match n {
+            0..=3 => self.reference_image_cycle(ctx,raw,n,file)?,
+            4 | 12 => {
+                check(self.app.enabled(Action::ImportFaceMe,ctx),"enable face-me file action")?;
+                self.app.test_face_me_image(&super::Workbench::test_stripe_png(),"Tree.png");
+            }
+            6..=8 | 14..=16 => self.pointer(raw,[1.5,0.,0.],button(n-if n<10 {6} else {14}))?,
+            9 => self.pointer(raw,[2.,0.,0.],None)?,
+            10 => key(raw,Key::Escape,plain),
+            11 => check(!self.app.reference_image.active() && self.stored_view_scene()? == recall("before")?,
+                "cancel face-me placement without leaving pixels")?,
+            17 => raw.events.push(Event::Text("1000mm".into())),
+            18 => key(raw,Key::Enter,plain),
+            20 => {
+                let model = self.stored_view_scene()?;
+                let group = &model["groups"][1];
+                check(group["picture"]["face_me"] == true && group["name"] == "Tree"
+                    && group["uid"].as_str().is_some_and(|id| self.app.matching_groups("image").hits.contains(id))
+                    && !self.app.enabled(Action::Explode,ctx), "new image group in outliner")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("placed"), model));
+                key(raw,Key::Z,ctrl);
+            }
+            22 => {
+                check(self.stored_view_scene()? == recall("before")?,"undo figure and texture")?;
+                key(raw,Key::Y,ctrl);
+            }
+            24 => {
+                check(self.stored_view_scene()? == recall("placed")?,"redo figure")?;
+                key(raw,Key::S,ctrl);
+            }
+            27 | 70 => {
+                check(!self.app.dirty, "save figure")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            30 => self.child_values_cycle(ctx,raw,46,file)?,
+            32 | 46 => {
+                if n == 32 {
+                    check(self.stored_view_scene()? == recall("placed")?, "reopen figure and saved view")?;
+                }
+                self.app.run(ctx,Action::SelectNone);
+                self.app.run(ctx,Action::Standard(if n==32 {CubeFace::Front} else {CubeFace::Right}));
+                self.app.run(ctx,Action::Parallel);
+                self.app.run(ctx,Action::FitModel);
+            }
+            35 | 49 => {
+                let model = self.stored_view_scene()?;
+                let mut expected = recall("placed")?;
+                for field in ["camera", "views"] { expected[field] = model[field].clone(); }
+                check(model == expected && model["camera"]["pitch"] == 0., "view change preserves all model data")?;
+                if n == 49 { ctx.data_mut(|d| d.insert_temp(saved.with("right"),model)); }
+                let path = self.path.with_file_name(pngs[usize::from(n==49)]);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+            }
+            39..=41 | 53..=55 => self.pointer(raw,at(usize::from(n>50),0.4),button(n-if n>50 {53} else {39}))?,
+            43 | 57 => {
+                let side = usize::from(n==57);
+                check(ctx.data(|d| d.get_temp::<bool>(saved.with(pngs[side]))) == Some(true),
+                    "face-me colors read back")?;
+                check(json!(self.app.selected)==json!([recall("placed")?["groups"][1]["uid"]]),"pick displayed picture")?;
+                if n==57 { key(raw,Key::M,plain); }
+            }
+            58..=60 => self.pointer(raw,at(1,0.4),button(n-58))?,
+            61 => raw.events.push(Event::Text("<0;250mm;0>".into())),
+            62 => key(raw,Key::Enter,plain),
+            64 => {
+                let mut expected = recall("right")?;
+                let y = &mut expected["groups"][1]["xform"][13];
+                *y = json!(y.as_f64().ok_or("missing origin")? + 0.25);
+                check(self.stored_view_scene()?==expected,"move figure only")?;
+                key(raw,Key::Z,ctrl);
+            }
+            66 => {
+                check(self.stored_view_scene()?==recall("right")?,"undo moved figure")?;
+                key(raw,Key::Y,ctrl);
+            }
+            68 => key(raw,Key::S,ctrl),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_layer_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        use crate::app::actions::{Dialog, NameTarget};
+        let file = "reference-layer.fm";
+        // Real placement and Ctrl-click selection, in West then East order.
+        if n <= 32 {
+            return self.reference_multi_cycle(ctx, raw, n, file);
+        }
+        let saved = egui::Id::new(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let default = formo_api::DEFAULT_LAYER;
+        let layer = "Elevations";
+        let west = [1., 0.875, 0.];
+        let east = [2.375, 0.875, 0.];
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let recall = |key: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+                .ok_or("missing reference layer snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path
+                    .with_file_name(format!("reference-layer-{label}.png")),
+            )))
+        };
+        let selected = |rows: &[(&str, &str)]| {
+            check(
+                self.app.edit_path.is_empty()
+                    && self.app.selected.is_empty()
+                    && self.app.hidden_selection.is_empty()
+                    && self.app.part_selection.is_none()
+                    && self.app.selected_guides.is_empty()
+                    && self.app.annotations.selected_dimensions.is_empty()
+                    && self.app.annotations.selected_labels.is_empty()
+                    && self
+                        .app
+                        .reference_selection()
+                        .iter()
+                        .map(|p| (p.material.as_str(), p.layer.as_str()))
+                        .eq(rows.iter().copied()),
+                "restore only the selected pictures, in pick order, on their current layers",
+            )
+        };
+        eprintln!(
+            "reference-layer {n} selected={:?} error={:?}",
+            self.app
+                .reference_selection()
+                .iter()
+                .map(|p| (&p.material, &p.layer))
+                .collect::<Vec<_>>(),
+            self.app.error
+        );
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            if !path.ends_with("reference-layer-reopened.png") {
+                continue;
+            }
+            for point in [west, east] {
+                let p = self
+                    .app
+                    .viewport
+                    .replay_position(point)
+                    .ok_or("missing reopened image position")?
+                    * ctx.pixels_per_point();
+                let (x, y) = (p.x as usize, p.y as usize);
+                check(
+                    x < image.size[0] && y < image.size[1],
+                    "reopened picture outside frame",
+                )?;
+                let c = image[(x, y)];
+                check(
+                    c.b() > c.r().saturating_add(60),
+                    &format!("expected blue stripe at {point:?}, found {c:?}"),
+                )?;
+            }
+            ctx.data_mut(|d| d.insert_temp(saved.with("pixels"), true));
+        }
+        match n {
+            33 => {
+                selected(&[("West", default), ("East", default)])?;
+                let before = recall("before")?;
+                check(
+                    self.app.enabled(Action::AssignLayer, ctx)
+                        && self.app.layers.len() == 1
+                        && self.app.objects.len() == 1
+                        && before["reference_images"]
+                            .as_array()
+                            .is_some_and(|r| r.len() == 2)
+                        && before["material_images"].as_array().is_some_and(|r| {
+                            r.len() == 2
+                                && r.iter().all(|m| {
+                                    m[1]["pixels"] == json!([2, 1])
+                                        && m[1]["rgba"] == "/wAA/wAA//8="
+                                })
+                        })
+                        && self.stored_view_scene()? == before,
+                    "start with two separate pictures, original pixels and a stationary rectangle",
+                )?;
+                ctx.data_mut(|d| {
+                    for k in ["qa-assign-command", "qa-assign-new", "qa-assign-here"] {
+                        d.remove::<egui::Pos2>(egui::Id::new(k));
+                    }
+                });
+            }
+            34..=36 | 59..=61 => {
+                if n < 40 {
+                    self.pointer(raw, west, button(n - 34))?;
+                } else {
+                    click(ctx, raw, n - 59, &format!("qa-layer-row-{default}"))?;
+                }
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            37 => {
+                selected(&[("West", default), ("East", default)])?;
+                capture("menu");
+            }
+            38..=40 => click(ctx, raw, n - 38, "qa-assign-command")?,
+            42 => {
+                check(
+                    matches!(self.app.dialog, Some(Dialog::AssignLayer(_))),
+                    "open the layer chooser for both pictures",
+                )?;
+                selected(&[("West", default), ("East", default)])?;
+                capture("chooser");
+            }
+            43..=45 => click(ctx, raw, n - 43, "qa-assign-new")?,
+            47 => {
+                check(
+                    matches!(
+                        self.app.dialog,
+                        Some(Dialog::Name {
+                            target: NameTarget::NewAssignedLayer(_),
+                            ..
+                        })
+                    ),
+                    "open the new layer name field for the selected pictures",
+                )?;
+                raw.events.push(Event::Text(layer.into()));
+            }
+            48 => key(raw, Key::Enter, Modifiers::NONE),
+            49 | 51 | 53 | 66 | 68 | 70 | 76 | 90 => {
+                let mut expected = recall("before")?;
+                let created = n != 51;
+                let reset = matches!(n, 66 | 70 | 76 | 90);
+                let target = if created { layer } else { default };
+                let first = if reset { default } else { target };
+                if created {
+                    expected["layers"] = json!([{"name":default},{"name":layer}]);
+                    expected["reference_images"][0]["layer"] = json!(first);
+                    expected["reference_images"][1]["layer"] = json!(target);
+                }
+                check(
+                    self.app.dialog.is_none()
+                        && self.app.layers.len() == if created { 2 } else { 1 }
+                        && self
+                            .app
+                            .layers
+                            .iter()
+                            .any(|l| l.name == layer && l.visible && !l.locked)
+                            == created
+                        && self.stored_view_scene()? == expected,
+                    "only the target picture layers and layer table may change, including across history and reopening",
+                )?;
+                match n {
+                    49 | 51 | 53 => selected(&[("West", first), ("East", target)])?,
+                    66 | 68 | 70 => selected(&[("West", first)])?,
+                    76 => selected(&[])?,
+                    _ => {}
+                }
+                match n {
+                    49 => capture("pair"),
+                    51 => capture("undo"),
+                    66 => capture("single"),
+                    70 => ctx.data_mut(|d| d.insert_temp(saved.with("assigned"), expected)),
+                    76 => key(raw, Key::Space, Modifiers::NONE),
+                    _ => {}
+                }
+            }
+            50 | 67 | 89 => key(raw, Key::Z, ctrl),
+            52 | 69 => key(raw, Key::Y, ctrl),
+            54 => key(raw, Key::T, ctrl),
+            55..=57 => self.pointer(raw, west, button(n - 55))?,
+            58 => {
+                selected(&[("West", layer)])?;
+                check(
+                    self.app.enabled(Action::AssignLayer, ctx),
+                    "enable assigning just West",
+                )?;
+                self.app
+                    .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+            }
+            62 => capture("row"),
+            63..=65 => click(ctx, raw, n - 63, "qa-assign-here")?,
+            71 | 91 => key(raw, Key::S, ctrl),
+            73 | 93 => {
+                check(!self.app.dirty, "save both reference layers")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            75 => self.child_values_cycle(ctx, raw, 46, file)?,
+            77 => capture("reopened"),
+            78..=80 | 82..=84 => self.pointer(raw, east, button((n - 78) % 4))?,
+            81 => {
+                selected(&[("East", layer)])?;
+                key(raw, Key::M, Modifiers::NONE);
+            }
+            85 => raw.events.push(Event::Text("<0;125mm;0>".into())),
+            86 => key(raw, Key::Enter, Modifiers::NONE),
+            88 => {
+                let mut expected = recall("assigned")?;
+                let y = &mut expected["reference_images"][1]["origin"][1];
+                *y = json!(y.as_f64().ok_or("missing East origin")? + 0.125);
+                selected(&[("East", layer)])?;
+                check(
+                    ctx.data(|d| d.get_temp::<bool>(saved.with("pixels"))) == Some(true)
+                        && self.stored_view_scene()? == expected,
+                    "move only East after reopening without changing either raster or the rectangle",
+                )?;
+                capture("moved");
+            }
+            41 | 46 | 72 | 74 | 87 | 92 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_review_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        let file = "reference-review.fm";
+        if n <= 40 { return self.reference_multi_cycle(ctx,raw,n,file); }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing reviewed picture snapshot");
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let button = |i| [None,Some(true),Some(false)][usize::from(i)];
+        let west = [1.,0.875,0.];
+        let east = [2.375,0.875,0.];
+        let review = |app: &super::Workbench| matches!(
+            &app.dialog, Some(crate::app::actions::Dialog::ReviewReference(rows, _))
+                if rows.iter().map(|r| r.material.as_str()).eq(["West","East"]));
+        match n {
+            41 => {
+                check(self.app.reference_selection().len()==2,"select both pictures before locking")?;
+                let pos = self.app.viewport.replay_position(west).ok_or("picture context position")?;
+                raw.events.push(Event::PointerMoved(pos));
+                raw.events.extend([true,false].map(|pressed| Event::PointerButton {
+                    pos,pressed,button:PointerButton::Secondary,modifiers:plain,
+                }));
+            }
+            43..=45 => click(ctx,raw,n-43,"qa-ref-multi-lock")?,
+            47 => {
+                let mut expected = recall("before")?;
+                for picture in expected["reference_images"].as_array_mut().ok_or("missing pictures")? {
+                    picture["locked"] = json!(true);
+                }
+                check(self.stored_view_scene()?==expected && self.app.reference_selection().is_empty(),
+                    "lock only the two selected pictures and drop selection")?;
+                key(raw,Key::Z,ctrl);
+            }
+            49 => check(self.stored_view_scene()?==recall("before")?,"one undo unlocks both pictures")?,
+            50 => self.pointer(raw,[0.125,0.55,0.],Some(true))?,
+            51 => self.pointer(raw,[2.75,1.25,0.],None)?,
+            52 => self.pointer(raw,[2.75,1.25,0.],Some(false))?,
+            53 | 62 => key(raw,Key::Delete,plain),
+            56 | 94 => {
+                check(review(&self.app) && self.stored_view_scene()?==recall("before")?,
+                    "review both picture names before editing")?;
+                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    let path = std::path::PathBuf::from(dir).join(if n==56 {
+                        "reference-review-remove.png"
+                    } else { "reference-review-explode.png" });
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+                }
+            }
+            57 => key(raw,Key::Enter,plain),
+            59 => {
+                check(review(&self.app),"Enter must not implicitly confirm removal")?;
+                key(raw,Key::Escape,plain);
+            }
+            61 => check(self.app.dialog.is_none() && self.app.reference_selection().len()==2
+                && self.stored_view_scene()?==recall("before")?,"cancel keeps both placements")?,
+            65..=67 => click(ctx,raw,n-65,"qa-ref-remove-confirm")?,
+            69 | 73 => {
+                let mut expected = recall("before")?;
+                expected.as_object_mut().unwrap().remove("reference_images");
+                check(self.stored_view_scene()?==expected && self.app.reference_selection().is_empty(),
+                    "remove only the two placements and keep tracing and materials")?;
+                key(raw,Key::Z,ctrl);
+            }
+            71 => {
+                check(self.stored_view_scene()?==recall("before")?,"one undo restores both placements")?;
+                key(raw,Key::Y,ctrl);
+            }
+            75 => {
+                check(self.stored_view_scene()?==recall("before")?,"undo reviewed redo")?;
+                key(raw,Key::Space,plain);
+            }
+            77 => self.pointer(raw,[0.125,0.55,0.],Some(true))?,
+            78 => self.pointer(raw,[2.75,1.25,0.],None)?,
+            79 => self.pointer(raw,[2.75,1.25,0.],Some(false))?,
+            80 => key(raw,Key::G,ctrl | Modifiers::SHIFT),
+            86 => {
+                check(review(&self.app),"review selected pictures before conversion")?;
+                key(raw,Key::Escape,plain);
+            }
+            88 => {
+                check(self.app.reference_selection().len()==2,"reselect both pictures before conversion")?;
+                let pos = self.app.viewport.replay_position(west).ok_or("picture context position")?;
+                raw.events.push(Event::PointerMoved(pos));
+                raw.events.extend([true,false].map(|pressed| Event::PointerButton {
+                    pos,pressed,button:PointerButton::Secondary,modifiers:plain,
+                }));
+            }
+            90..=92 => click(ctx,raw,n-90,"qa-ref-multi-explode")?,
+            97..=99 => click(ctx,raw,n-97,"qa-ref-explode-confirm")?,
+            101 => {
+                let model = self.stored_view_scene()?;
+                let before = recall("before")?;
+                check(model["reference_images"].is_null() && model["material_images"]==before["material_images"]
+                    && model["groups"][0]==before["groups"][0] && model["protos"][0]==before["protos"][0]
+                    && model["groups"].as_array().is_some_and(|g| g.len()==3)
+                    && self.app.selected.len()==2,"separate groups and unchanged tracing")?;
+                for (i,name) in [(1usize,"West"),(2,"East")] {
+                    let group = &model["groups"][i];
+                    let proto = group["children"][0]["proto"].as_u64().ok_or("converted picture mesh")?;
+                    let face = &model["protos"][proto as usize]["faces"][0];
+                    check(group["name"]==name && self.app.selected.iter().any(|id| group["uid"]==*id)
+                        && face["mat"]==name && face["back"]["mat"]==name
+                        && face["front_uv"].is_array() && face["front_uv"]==face["back_uv"],
+                        "select both textured groups with front and back mapping")?;
+                }
+                ctx.data_mut(|d| d.insert_temp(saved.with("converted"),model));
+                key(raw,Key::Z,ctrl);
+            }
+            103 => {
+                check(self.stored_view_scene()?==recall("before")?,"one undo restores original picture stack")?;
+                key(raw,Key::Y,ctrl);
+            }
+            105 => {
+                check(self.stored_view_scene()?==recall("converted")?,"redo both picture conversions")?;
+                key(raw,Key::S,ctrl);
+            }
+            108 | 131 => {
+                check(!self.app.dirty,"save reviewed picture project")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            111 => self.child_values_cycle(ctx,raw,46,file)?,
+            113 => {
+                check(self.stored_view_scene()?==recall("converted")?,"reopen both textured groups")?;
+                key(raw,Key::Space,plain);
+            }
+            114..=116 => self.pointer(raw,west,button(n-114))?,
+            117 => check(json!(self.app.selected)==json!([recall("converted")?["groups"][1]["uid"]]),"pick west")?,
+            118..=120 | 122..=124 => self.pointer(raw,east,button(n-if n<122 {118} else {122}))?,
+            121 => {
+                check(json!(self.app.selected)==json!([recall("converted")?["groups"][2]["uid"]]),"pick east")?;
+                key(raw,Key::M,plain);
+            }
+            125 => raw.events.push(Event::Text("<0;125mm;0>".into())),
+            126 => key(raw,Key::Enter,plain),
+            128 => {
+                let mut expected = recall("converted")?;
+                let y = expected["groups"][2]["xform"][13].as_f64().ok_or("east y")?;
+                expected["groups"][2]["xform"][13] = json!(y+0.125);
+                check(self.stored_view_scene()?==expected,"move only east after reopening")?;
+                key(raw,Key::S,ctrl);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_multi_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16, file: &'static str,
+    ) -> Result<(), String> {
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing multiple picture snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let west = [1., 0.875, 0.];
+        let east = [2.375, 0.875, 0.];
+        let shot = "reference-multi-preview.png";
+        let capture = |name: &str| {
+            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                let path = std::path::PathBuf::from(dir).join(name);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+            }
+        };
+        for event in &self.step_screenshots {
+            let Event::Screenshot { image, user_data, .. } = event else { continue };
+            let Some(path) = user_data.data.as_ref().and_then(|v| v.downcast_ref::<std::path::PathBuf>()) else { continue };
+            let Some(name) = path.file_name().and_then(|v| v.to_str()) else { continue };
+            if matches!(name, "reference-multi-scale.png" | "reference-multi-turn.png") {
+                let turned = name=="reference-multi-turn.png";
+                for x in [0.625,1.3125] {
+                    let point = if turned { [3.-x,1.125,0.] } else { [x,0.875,0.] };
+                    let p = self.app.viewport.replay_position(point).ok_or("shared preview pixel")? * ctx.pixels_per_point();
+                    let (u,v) = (p.x as usize,p.y as usize);
+                    check(u < image.size[0] && v < image.size[1],"shared preview outside frame")?;
+                    let c = image[(u,v)];
+                    check(c.b()>c.r().saturating_add(60),&format!("{name} at {point:?} expected blue, got {c:?}"))?;
+                }
+                ctx.data_mut(|d| d.insert_temp(saved.with(name),true));
+                continue;
+            }
+            if !path.ends_with(shot) { continue; }
+            for x in [west[0],east[0]] {
+                for (y,blue) in [(1.25,true),(0.75,false)] {
+                    let p = self.app.viewport.replay_position([x,y,0.]).ok_or("picture preview pixel")? * ctx.pixels_per_point();
+                    let (u,v) = (p.x as usize,p.y as usize);
+                    check(u < image.size[0] && v < image.size[1], "preview pixel outside frame")?;
+                    let c = image[(u,v)];
+                    check((c.b() > c.r().saturating_add(60)) == blue,
+                        &format!("moving both images at {x},{y}: {c:?}"))?;
+                }
+            }
+            ctx.data_mut(|d| d.insert_temp(saved.with(shot),true));
+        }
+        match n {
+            0 => self.child_values_cycle(ctx,raw,0,file)?,
+            1 => self.app.replay_recipe(ctx,json!({"version":1,"action":"apply","unit":"m",
+                "steps":[{"op":"rectangle","size":[3,0.5]}]}))?,
+            3 | 23 | 90 => {
+                self.app.run(ctx,Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx,Action::Parallel);
+                self.app.run(ctx,Action::FitModel);
+                key(raw,Key::Space,plain);
+            }
+            4 | 13 => self.app.test_reference_image(&super::Workbench::test_stripe_png(),
+                if n==4 { "West.png" } else { "East.png" }),
+            6..=8 | 15..=17 => self.pointer(raw, [if n<10 {0.25} else {1.625},0.625,0.],button(n-if n<10 {6} else {15}))?,
+            9..=11 | 18..=20 => self.pointer(raw, [if n<15 {1.25} else {2.625},1.125,0.],button(n-if n<15 {9} else {18}))?,
+            25 => {
+                let before = self.stored_view_scene()?;
+                check(before["reference_images"][0]["material"]=="West" && before["reference_images"][1]["material"]=="East",
+                    "place both pictures with pointer input")?;
+                for i in 0..2 {
+                    let width = before["reference_images"][i]["u"][0].as_f64().ok_or("placed picture width")?;
+                    check((width - 1.).abs() < 1e-6, "place a one metre picture")?;
+                }
+                ctx.data_mut(|d| d.insert_temp(saved.with("before"),before));
+            }
+            26..=28 | 44..=46 | 63..=65 => {
+                let start = if n<30 {26} else if n<50 {44} else {63};
+                self.pointer(raw,west,button(n-start))?;
+            }
+            29..=31 | 33..=35 | 37..=39 => {
+                let mods = if n<33 {ctrl} else if n<37 {ctrl | Modifiers::SHIFT} else {Modifiers::SHIFT};
+                let pos = self.app.viewport.replay_position(east).ok_or("second picture")?;
+                raw.modifiers = mods;
+                raw.events.push(Event::PointerMoved(pos));
+                if let Some(pressed) = button((n-29)%4) {
+                    raw.events.push(Event::PointerButton { pos,pressed,button:PointerButton::Primary,modifiers:mods });
+                }
+            }
+            32 | 36 | 40 => check(self.app.reference_selection().len()==if n==36 {1} else {2},
+                &format!("picture selection modifiers at {n}"))?,
+            41 | 61 => {
+                check(self.app.enabled(Action::Delete,ctx) && self.app.reference_selection().len()==2,
+                    "a pair supports explicit review")?;
+                key(raw,Key::M,plain);
+            }
+            47..=54 => {
+                self.pointer(raw,[1.,1.125,0.],None)?;
+                check(self.stored_view_scene()?==recall("before")?,"picture preview outside history")?;
+                if n==49 { capture(shot); }
+            }
+            55 => {
+                check(ctx.data(|d| d.get_temp::<bool>(saved.with(shot)))==Some(true),"both raster previews verified")?;
+                key(raw,Key::Escape,plain);
+            }
+            56 => {
+                check(self.stored_view_scene()?==recall("before")?, "cancel multi move")?;
+                key(raw,Key::Space,plain);
+            }
+            57 => key(raw,Key::Escape,plain),
+            58 => self.pointer(raw,[0.125,0.55,0.],Some(true))?,
+            59 => self.pointer(raw,[2.75,1.25,0.],None)?,
+            60 => self.pointer(raw,[2.75,1.25,0.],Some(false))?,
+            66 => raw.events.push(Event::Text("<0;125mm;0>".into())),
+            67 => key(raw,Key::Enter,plain),
+            69 => {
+                let moved = self.stored_view_scene()?;
+                let mut expected = recall("before")?;
+                for i in [0,1] {
+                    let y = expected["reference_images"][i]["origin"][1].as_f64().ok_or("reference origin")?;
+                    expected["reference_images"][i]["origin"][1] = json!(y + 0.125);
+                }
+                check(moved==expected,"move both pictures by the same typed distance")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("moved"),moved));
+                key(raw,Key::Z,ctrl);
+            }
+            71 => {
+                check(self.stored_view_scene()?==recall("before")?,"one undo restores both pictures")?;
+                key(raw,Key::Y,ctrl);
+            }
+            73 => {
+                check(self.stored_view_scene()?==recall("moved")?,"redo both pictures")?;
+                key(raw,Key::Space,plain);
+            }
+            74 => self.pointer(raw,[2.25,1.125,0.],Some(true))?,
+            75 => self.pointer(raw,[0.625,0.875,0.],None)?,
+            76 => self.pointer(raw,[0.625,0.875,0.],Some(false))?,
+            77 => {
+                check(self.app.reference_selection().len()==2,"crossing selects both partially covered pictures")?;
+                key(raw,Key::G,plain);
+            }
+            79 => raw.events.push(Event::Text("Elevations".into())),
+            80 => key(raw,Key::Enter,plain),
+            82 => {
+                let model = self.stored_view_scene()?;
+                let group = &model["groups"][1];
+                check(group["name"]=="Elevations" && group["component"]==true
+                    && group["pictures"][0]["material"]=="West" && group["pictures"][1]["material"]=="East"
+                    && model["reference_images"].is_null(),"group selected pictures into one definition")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("grouped"),model));
+                key(raw,Key::S,ctrl);
+            }
+            85 | 149 => {
+                check(!self.app.dirty,"saved multiple picture project")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            88 => self.child_values_cycle(ctx,raw,46,file)?,
+            89 => check(self.stored_view_scene()?==recall("grouped")?,"reopen picture component")?,
+            91..=93 | 96..=98 => self.pointer(raw, [if n<95 {1.} else {2.375},1.,0.],button(n-if n<95 {91} else {96}))?,
+            94 | 99 => {
+                check(json!(self.app.selected)==json!([recall("grouped")?["groups"][1]["uid"]]),
+                    "both images select the same owner")?;
+                if n==94 { key(raw,Key::Escape,plain); } else { key(raw,Key::G,ctrl | Modifiers::SHIFT); }
+            }
+            101 => {
+                let model = self.stored_view_scene()?;
+                let moved = recall("moved")?;
+                check(model["reference_images"]==moved["reference_images"] && model["groups"]==moved["groups"]
+                    && model["material_images"]==moved["material_images"] && self.app.reference_selection().len()==2,
+                    "release the two pictures and restore selection")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("released"),model));
+                key(raw,Key::S,plain);
+            }
+            103..=105 => self.pointer(raw,[2.625,1.,0.],button(n-103))?,
+            106..=111 => {
+                self.pointer(raw,[1.4375,1.,0.],None)?;
+                if n==108 { capture("reference-multi-scale.png"); }
+            }
+            112 => {
+                check(self.stored_view_scene()?==recall("released")?,"scale preview must stay outside history")?;
+                raw.events.push(Event::Text("0.75".into()));
+            }
+            113 | 116 | 135 => key(raw,Key::Enter,plain),
+            115 | 118 => {
+                // Both typed factors act on the actual pointer-placed spans, including subpixel rounding.
+                let factor = if n == 115 { 0.75 } else { 0.5 };
+                let scaled = self.stored_view_scene()?;
+                let mut expected = recall("released")?;
+                let fixed = expected["reference_images"][0]["origin"][0].as_f64().ok_or("original fixed grip")?;
+                for row in expected["reference_images"].as_array_mut().ok_or("released pictures")? {
+                    let x = row["origin"][0].as_f64().ok_or("picture x")?;
+                    row["origin"][0] = json!(fixed+(x-fixed)*factor);
+                    row["u"][0] = json!(row["u"][0].as_f64().ok_or("width")?*factor);
+                }
+                check(scaled==expected && self.app.reference_selection().len()==2,
+                    &format!("scale both pictures by {factor} from the original shared bounds"))?;
+                if n == 115 {
+                    raw.events.push(Event::Text("0.5".into()));
+                } else {
+                    ctx.data_mut(|d| d.insert_temp(saved.with("scaled"),scaled));
+                    key(raw,Key::Q,plain);
+                }
+            }
+            119 => key(raw,Key::ArrowUp,plain),
+            120..=122 => self.pointer(raw,[1.5,1.,0.],button(n-120))?,
+            123..=125 => self.pointer(raw,[2.5,1.,0.],button(n-123))?,
+            126..=133 => {
+                self.pointer(raw,[0.5,1.,0.],None)?;
+                if n==129 { capture("reference-multi-turn.png"); }
+            }
+            134 => {
+                check(self.stored_view_scene()?==recall("scaled")?,"rotation preview changed the drawing")?;
+                let crate::app::Gesture::Rotate { center, .. } = &self.app.gesture else { return Err("missing picture pivot".into()) };
+                let [x,y,z] = center.position;
+                check((x-1.5).abs()<1e-6 && (y-1.).abs()<1e-6 && z.abs()<1e-6,"shared world pivot")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("pivot"),[x,y]));
+                raw.events.push(Event::Text("+180°".into()));
+            }
+            137 => {
+                let mut expected = recall("scaled")?;
+                let pivot = ctx.data(|d| d.get_temp::<[f64;2]>(saved.with("pivot"))).ok_or("missing shared pivot")?;
+                for row in expected["reference_images"].as_array_mut().ok_or("scaled pictures")? {
+                    for (i,total) in pivot.map(|v| 2.*v).into_iter().enumerate() {
+                        row["origin"][i] = json!(total-row["origin"][i].as_f64().ok_or("origin")?);
+                        for axis in ["u","v"] {
+                            row[axis][i] = json!(-row[axis][i].as_f64().ok_or("axis")?);
+                        }
+                    }
+                }
+                check(self.stored_view_scene()?==expected,"turn both images around one picked pivot")?;
+                for name in ["reference-multi-scale.png","reference-multi-turn.png"] {
+                    check(ctx.data(|d| d.get_temp::<bool>(saved.with(name)))==Some(true),name)?;
+                }
+                key(raw,Key::Z,ctrl);
+            }
+            139 => {
+                check(self.stored_view_scene()?==recall("scaled")?,"one undo reverses the turn")?;
+                key(raw,Key::Z,ctrl);
+            }
+            141 => {
+                check(self.stored_view_scene()?==recall("released")?,"one undo reverses both scale entries")?;
+                key(raw,Key::Z,ctrl);
+            }
+            144 => {
+                check(self.stored_view_scene()?["groups"]==recall("grouped")?["groups"],"undo group release")?;
+                key(raw,Key::S,ctrl);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_group_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        use crate::viewport::CubeFace;
+        let file = "reference-group.fm";
+        if n < 60 { return self.reference_image_cycle(ctx, raw, n, file); }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing picture group snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let exposed = [2.25, 0.25, 0.];
+        let shot = "reference-group-selected.png";
+        let wire = "reference-group-wire.png";
+        for event in &self.step_screenshots {
+            let Event::Screenshot { image, user_data, .. } = event else { continue };
+            let Some(path) = user_data.data.as_ref().and_then(|v| v.downcast_ref::<std::path::PathBuf>()) else { continue };
+            let Some(shot) = [shot, wire].into_iter().find(|name| path.ends_with(name)) else { continue };
+            let p = self.app.viewport.replay_position(exposed).ok_or("group pixel")? * ctx.pixels_per_point();
+            let (x, y) = (p.x as usize, p.y as usize);
+            check(x < image.size[0] && y < image.size[1], "group pixel outside frame")?;
+            let pixel = image[(x, y)];
+            check(pixel.b() > pixel.r().saturating_add(60), "blue stripe after reopening picture component")?;
+            ctx.data_mut(|d| d.insert_temp(saved.with(shot), true));
+        }
+        match n {
+            60 => {
+                self.app.run(ctx, Action::Standard(CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+                key(raw, Key::Space, plain);
+            }
+            61..=63 | 70..=72 | 90..=92 | 99..=101 => {
+                let start = if n < 70 { 61 } else if n < 90 { 70 } else if n < 99 { 90 } else { 99 };
+                self.pointer(raw, exposed, button(n - start))?;
+            }
+            64 => key(raw, Key::G, ctrl),
+            66 | 79 => {
+                let model = self.stored_view_scene()?;
+                let before = recall("painted")?;
+                let group = &model["groups"][1];
+                check(model["reference_images"].is_null() && model["material_images"] == before["material_images"]
+                    && model["groups"][0] == before["groups"][0] && model["protos"][0] == before["protos"][0]
+                    && model["protos"][1] == json!({"edges":[], "faces":[]})
+                    && group["picture"]["material"] == "Survey" && group["component"] == (n == 79)
+                    && group["name"] == if n == 79 { "Facade" } else { "Survey" }
+                    && json!(self.app.selected) == json!([group["uid"]]), "group one picture without making faces")?;
+                if n == 79 { ctx.data_mut(|d| d.insert_temp(saved.with("grouped"), model)); }
+                key(raw, Key::Z, ctrl);
+            }
+            68 | 81 => {
+                check(self.stored_view_scene()? == recall("painted")?, "undo picture grouping")?;
+                if n == 81 { key(raw, Key::Y, ctrl); }
+            }
+            73 => key(raw, Key::G, plain),
+            75 => {
+                check(self.app.dialog.is_some(), "name the picture component")?;
+                raw.events.push(Event::Text("Facade".into()));
+            }
+            77 | 103 => key(raw, Key::Enter, plain),
+            83 => {
+                check(self.stored_view_scene()? == recall("grouped")?, "redo picture component")?;
+                key(raw, Key::S, ctrl);
+            }
+            120 => self.app.edit(ctx, json!({"op":"style_apply","collection":"builtin","name":"Wireframe"})),
+            123 => {
+                check(self.app.viewport.face_mode() == formo_api::FaceMode::Wireframe, "wireframe mode")?;
+                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    let path = std::path::PathBuf::from(dir).join(wire);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+                }
+            }
+            128 => {
+                check(ctx.data(|d| d.get_temp::<bool>(saved.with(wire))) == Some(true), "picture in wireframe")?;
+                key(raw, Key::Z, ctrl);
+            }
+            130 => key(raw, Key::S, ctrl),
+            86 | 133 => {
+                check(!self.app.dirty, "picture component saved")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            88 => self.child_values_cycle(ctx, raw, 46, file)?,
+            89 => key(raw, Key::Space, plain),
+            93 => {
+                let grouped = recall("grouped")?;
+                check(self.stored_view_scene()? == grouped && json!(self.app.selected) == json!([grouped["groups"][1]["uid"]])
+                    && self.app.current_reference().is_none() && self.app.part_selection.is_none(), "pick reopened picture instance")?;
+                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    let path = std::path::PathBuf::from(dir).join(shot);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+                }
+            }
+            98 => {
+                check(ctx.data(|d| d.get_temp::<bool>(saved.with(shot))) == Some(true), "picture component screenshot")?;
+                key(raw, Key::M, plain);
+            }
+            102 => raw.events.push(Event::Text("<0;125mm;0>".into())),
+            105 => {
+                let model = self.stored_view_scene()?;
+                let old = recall("grouped")?;
+                check(model["groups"][1]["xform"][13] == json!(0.125) && model["groups"][0] == old["groups"][0]
+                    && model["protos"] == old["protos"], "move only picture instance")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("moved"), model));
+                key(raw, Key::Space, plain);
+            }
+            106..=108 => self.pointer(raw, [2.25, 0.375, 0.], button(n - 106))?,
+            109 => key(raw, Key::G, ctrl | Modifiers::SHIFT),
+            111 | 115 => {
+                let mut expected = recall("painted")?;
+                expected["reference_images"][0]["origin"] = json!([1.5, 0.125, 0.]);
+                check(self.stored_view_scene()? == expected, "group releases one loose picture at its moved origin")?;
+                if n == 111 { check(self.app.current_reference().is_some(), "released picture selected")?; }
+                key(raw, Key::Z, ctrl);
+            }
+            113 | 117 => {
+                check(self.stored_view_scene()? == recall("moved")?, "undo release restores the component")?;
+                key(raw, if n == 113 { Key::Y } else { Key::S }, ctrl);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_remove_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        let file = "reference-remove.fm";
+        if n < 60 { return self.reference_image_cycle(ctx,raw,n,file); }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing image removal snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let exposed = [2.25,0.25,0.];
+        match n {
+            60 => {
+                self.app.run(ctx,Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx,Action::Parallel);
+                self.app.run(ctx,Action::FitModel);
+                key(raw,Key::Space,plain);
+            }
+            61..=63 | 122..=124 => self.pointer(raw,exposed,button(n-if n<70 {61} else {122}))?,
+            64 => {
+                check(self.app.current_reference().is_some() && self.app.enabled(Action::Delete,ctx),
+                    "Delete available on selected image")?;
+                key(raw,Key::Delete,plain);
+            }
+            66 => {
+                check(self.app.dialog.is_some(),"review before deleting the selected image")?;
+                key(raw,Key::Escape,plain);
+            }
+            68 => check(self.app.dialog.is_none() && self.app.current_reference().is_some()
+                && self.stored_view_scene()?==recall("painted")?,"escape keeps reference and selection")?,
+            69 | 83 | 94 => {
+                let at = if n==94 {[1.75,0.25,0.]} else {exposed};
+                let pos = self.app.viewport.replay_position(at).ok_or("image removal menu")?;
+                raw.events.push(Event::PointerMoved(pos));
+                raw.events.extend([true,false].map(|pressed| Event::PointerButton {
+                    pos,pressed,button:PointerButton::Secondary,modifiers:plain,
+                }));
+            }
+            71..=73 => click(ctx,raw,n-71,"qa-ref-remove")?,
+            76..=78 => click(ctx,raw,n-76,"qa-ref-remove-confirm")?,
+            80 => {
+                let mut expected = recall("painted")?;
+                expected.as_object_mut().unwrap().remove("reference_images");
+                check(self.stored_view_scene()?==expected && self.app.current_reference().is_none(),
+                    "only the reviewed placement changes")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("removed"),expected));
+                key(raw,Key::Z,ctrl);
+            }
+            81 => check(self.stored_view_scene()?==recall("painted")?,"undo image removal")?,
+            85..=87 => click(ctx,raw,n-85,"qa-ref-lock")?,
+            89 => {
+                let mut expected = recall("painted")?;
+                expected["reference_images"][0]["locked"] = json!(true);
+                check(self.stored_view_scene()?==expected && self.app.current_reference().is_none(),
+                    "lock image before explicit removal")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("locked"),expected));
+            }
+            96..=98 => click(ctx,raw,n-96,"qa-ref-locked-remove")?,
+            101 => {
+                check(self.app.dialog.is_some() && self.app.part_selection.is_some()
+                    && self.stored_view_scene()?==recall("locked")?,"underlying selection is separate from locked image review")?;
+                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    let path = std::path::PathBuf::from(dir).join("reference-remove-confirm.png");
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+                }
+            }
+            104..=106 => click(ctx,raw,n-104,"qa-ref-locked-remove-confirm")?,
+            108 => {
+                check(self.app.part_selection.is_some() && self.stored_view_scene()?==recall("removed")?,
+                    "remove locked placement without changing the face or promoting its selection")?;
+                key(raw,Key::Z,ctrl);
+            }
+            109 => {
+                check(self.stored_view_scene()?==recall("locked")?,"one undo restores locked placement")?;
+                key(raw,Key::Y,ctrl);
+            }
+            110 => {
+                check(self.stored_view_scene()?==recall("removed")?,"redo confirmed removal")?;
+                key(raw,Key::S,ctrl);
+            }
+            113 | 132 => {
+                check(!self.app.dirty,"saved without placement")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            116 => self.child_values_cycle(ctx,raw,46,file)?,
+            118 => {
+                check(self.stored_view_scene()?==recall("removed")?,"reopen without placement, original texture survives")?;
+                key(raw,Key::Space,plain);
+            }
+            125 => {
+                check(self.app.current_reference().is_none() && self.app.selected.is_empty(),"no stale image hit")?;
+                key(raw,Key::B,plain);
+            }
+            127..=129 => click(ctx,raw,n-127,"qa-paint-sample")?,
+            130 => {
+                check(self.app.paint_sample_armed,"sample remaining textured face")?;
+                let pos = self.app.viewport.replay_position([0.5,0.5,0.]).ok_or("painted face")?;
+                raw.events.push(Event::PointerMoved(pos));
+                raw.events.extend([true,false].map(|pressed| Event::PointerButton {
+                    pos,pressed,button:PointerButton::Primary,modifiers:plain,
+                }));
+            }
+            131 => check(self.app.paint_material.as_deref()==Some("Survey")
+                && !self.app.paint_sample_armed && self.stored_view_scene()?==recall("removed")?,
+                "original material still samples after removing image and reopening")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_explode_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        use crate::viewport::CubeFace;
+        let file = "reference-explode.fm";
+        if n < 60 { return self.reference_image_cycle(ctx,raw,n,file); }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing image conversion snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let exposed = [2.25,0.25,0.];
+        let front = "reference-explode-front.png";
+        let back = "reference-explode-back.png";
+        for event in &self.step_screenshots {
+            let Event::Screenshot { image, user_data, .. } = event else { continue };
+            let Some(path) = user_data.data.as_ref().and_then(|v| v.downcast_ref::<std::path::PathBuf>()) else { continue };
+            let Some(side) = [front, back].into_iter().find(|side| path.ends_with(side)) else { continue };
+            let p = self.app.viewport.replay_position(exposed).ok_or("group pixel position")? * ctx.pixels_per_point();
+            let (x,y) = (p.x as usize,p.y as usize);
+            check(x < image.size[0] && y < image.size[1],"group pixel outside frame")?;
+            let c = image[(x,y)];
+            check(c.b() > c.r().saturating_add(60),&format!("exposed blue stripe on {side} {c:?}"))?;
+            ctx.data_mut(|d| d.insert_temp(saved.with(side),true));
+        }
+        match n {
+            60 => {
+                self.app.run(ctx,Action::Standard(CubeFace::Top));
+                self.app.run(ctx,Action::Parallel);
+                self.app.run(ctx,Action::FitModel);
+                key(raw,Key::Space,plain);
+            }
+            62 | 72 => {
+                let pos = self.app.viewport.replay_position(exposed).ok_or("image menu")?;
+                raw.events.push(Event::PointerMoved(pos));
+                raw.events.extend([true,false].map(|pressed| Event::PointerButton {
+                    pos,pressed,button:PointerButton::Secondary,modifiers:plain,
+                }));
+            }
+            64..=66 | 74..=76 => click(ctx,raw,n-if n<70 {64} else {74},"qa-ref-explode")?,
+            69 => {
+                check(self.app.dialog.is_some(),"explicit picture replacement confirmation")?;
+                key(raw,Key::Escape,plain);
+            }
+            71 => check(self.app.dialog.is_none() && self.app.current_reference().is_some()
+                && self.stored_view_scene()? == recall("painted")?,"cancel picture replacement")?,
+            79..=81 => {
+                check(self.app.dialog.is_some(), &format!("picture confirmation at {n}"))?;
+                click(ctx,raw,n-79,"qa-ref-explode-confirm")?;
+            }
+            83 => {
+                let model = self.stored_view_scene()?;
+                let before = recall("painted")?;
+                let group = &model["groups"][1];
+                let proto = group["children"][0]["proto"].as_u64().ok_or("picture mesh definition")?;
+                let mesh = &model["protos"][proto as usize];
+                let face = &mesh["faces"][0];
+                check(model["reference_images"].is_null() && model["material_images"] == before["material_images"]
+                    && model["groups"][0] == before["groups"][0] && model["protos"][0] == before["protos"][0]
+                    && group["children"].as_array().is_some_and(|v| v.len()==1) && group["name"] == "Survey"
+                    && mesh["faces"].as_array().is_some_and(|v| v.len()==1)
+                    && face["mat"] == "Survey" && face["back"]["mat"] == "Survey"
+                    && face["front_uv"].is_array() && face["front_uv"] == face["back_uv"],
+                    "single independent group with the original image on both sides")?;
+                check(self.app.current_reference().is_none() && self.app.part_selection.is_none()
+                    && json!(self.app.selected) == json!([group["uid"]]),"select the new group")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("converted"),model));
+                key(raw,Key::Z,ctrl);
+            }
+            84 => {
+                check(self.stored_view_scene()?==recall("painted")?,"undo picture conversion")?;
+                key(raw,Key::Y,ctrl);
+            }
+            85 => {
+                check(self.stored_view_scene()?==recall("converted")?,"redo picture conversion")?;
+                key(raw,Key::S,ctrl);
+            }
+            88 | 119 => {
+                check(!self.app.dirty,"saved picture group")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            91 => self.child_values_cycle(ctx,raw,46,file)?,
+            93 => {
+                check(self.stored_view_scene()?==recall("converted")?,"reopen picture group")?;
+                key(raw,Key::Space,plain);
+            }
+            95 | 101 => {
+                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    let path = std::path::PathBuf::from(dir).join(if n==95 {front} else {back});
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+                }
+            }
+            99 => self.app.run(ctx,Action::Standard(CubeFace::Bottom)),
+            105 => {
+                check([front,back].iter().all(|s| ctx.data(|d| d.get_temp::<bool>(saved.with(s)))==Some(true)),
+                    "verify both rendered sides")?;
+                self.app.run(ctx,Action::Standard(CubeFace::Top));
+            }
+            107..=109 | 111..=113 => self.pointer(raw,exposed,button(n-if n<110 {107} else {111}))?,
+            110 => {
+                check(json!(self.app.selected)==json!([recall("converted")?["groups"][1]["uid"]]),
+                    "reselect group after reopen")?;
+                key(raw,Key::M,plain);
+            }
+            114 => raw.events.push(Event::Text("<0;125mm;0>".into())),
+            115 => key(raw,Key::Enter,plain),
+            117 => {
+                let model = self.stored_view_scene()?;
+                let original = recall("converted")?;
+                check(model["groups"][1]["xform"][13] == json!(0.125)
+                    && model["groups"][0]==original["groups"][0] && model["protos"]==original["protos"],
+                    "move picture group without changing painted geometry")?;
+                key(raw,Key::Z,ctrl);
+            }
+            118 => check(self.stored_view_scene()?["groups"]==recall("converted")?["groups"],"undo group motion")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_lock_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        let file = "reference-lock.fm";
+        if n < 60 { return self.reference_image_cycle(ctx,raw,n,file); }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing reference lock snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let exposed = [2.25,0.25,0.];
+        let covered = [1.75,0.25,0.];
+        match n {
+            60 => {
+                self.app.run(ctx,Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx,Action::Parallel);
+                self.app.run(ctx,Action::FitModel);
+                key(raw,Key::Space,plain);
+            }
+            61..=63 | 65..=67 => self.pointer(raw,exposed,button(n-if n<64 {61} else {65}))?,
+            64 => key(raw,Key::M,plain),
+            68 => raw.events.push(Event::Text("<0;0;250mm>".into())),
+            69 => key(raw,Key::Enter,plain),
+            71 => {
+                let mut expected = recall("painted")?;
+                expected["reference_images"][0]["origin"][2] = json!(0.25);
+                check(self.stored_view_scene()? == expected,"raise scan above mesh")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("raised"),expected));
+                key(raw,Key::Space,plain);
+            }
+            73 | 104 => {
+                let at = if n==73 {exposed} else {covered};
+                let pos = self.app.viewport.replay_position(at).ok_or("image menu position")?;
+                raw.events.push(Event::PointerMoved(pos));
+                raw.events.extend([true,false].map(|pressed| Event::PointerButton {
+                    pos, pressed, button:PointerButton::Secondary, modifiers:plain,
+                }));
+            }
+            75..=77 => click(ctx,raw,n-75,"qa-ref-lock")?,
+            79 => {
+                let mut expected = recall("raised")?;
+                expected["reference_images"][0]["locked"] = json!(true);
+                check(self.app.current_reference().is_none() && self.stored_view_scene()?==expected,
+                    "lock only the picture and release the selection")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("locked"),expected));
+                key(raw,Key::Z,ctrl);
+            }
+            80 => {
+                check(self.stored_view_scene()?==recall("raised")?,"undo scan lock")?;
+                key(raw,Key::Y,ctrl);
+            }
+            81 => {
+                check(self.stored_view_scene()?==recall("locked")?,"redo scan lock")?;
+                key(raw,Key::S,ctrl);
+            }
+            84 | 113 => {
+                check(!self.app.dirty,"saved locked image")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            87 => self.child_values_cycle(ctx,raw,46,file)?,
+            88 => {
+                check(self.stored_view_scene()?==recall("locked")?,"reopen locked image")?;
+                key(raw,Key::Space,plain);
+            }
+            89..=91 | 95..=97 => self.pointer(raw,covered,button(n-if n<92 {89} else {95}))?,
+            92 => {
+                check(self.app.current_reference().is_none() && self.app.part_selection.is_some(),
+                    "select the underlying face through the scan")?;
+                key(raw,Key::Escape,plain);
+            }
+            94 => key(raw,Key::R,plain),
+            98 => {
+                check(matches!(&self.app.gesture, crate::app::Gesture::Drawing(p, _) if (p.position[2]-0.25).abs()<1e-5),
+                    "locked image retains its drawing plane")?;
+                key(raw,Key::Escape,plain);
+            }
+            99 => key(raw,Key::Space,plain),
+            100..=102 => self.pointer(raw,exposed,button(n-100))?,
+            103 => check(self.app.current_reference().is_none() && self.stored_view_scene()?==recall("locked")?,
+                "no accidental image pick or edit")?,
+            106 => {
+                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                        std::path::PathBuf::from(dir).join("reference-lock-menu.png"),
+                    )));
+                }
+            }
+            107..=109 => click(ctx,raw,n-107,"qa-ref-unlock")?,
+            111 => {
+                check(self.stored_view_scene()?==recall("raised")?
+                    && self.app.current_reference().is_some_and(|row| row.material=="Survey")
+                    && self.app.selected.is_empty() && self.app.part_selection.is_none(),
+                    "unlock and reselect from the underlying face menu")?;
+                key(raw,Key::Z,ctrl);
+            }
+            112 => check(self.stored_view_scene()?==recall("locked")?,"undo unlock restores saved scan")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_scale_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        let file = "reference-scale.fm";
+        if n < 60 { return self.reference_image_cycle(ctx, raw, n, file); }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing image scale snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let capture = |name| {
+            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    std::path::PathBuf::from(dir).join(name),
+                )));
+            }
+        };
+        for event in &self.step_screenshots {
+            let Event::Screenshot { image, user_data, .. } = event else { continue };
+            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+            let Some(name @ ("reference-scale-preview.png" | "reference-scale.png")) =
+                path.file_name().and_then(|p| p.to_str()) else { continue };
+            let pixel = |x| -> Result<_, String> {
+                let p = self.app.viewport.replay_position([x,0.14,0.]).ok_or("scale probe outside viewport")? * ctx.pixels_per_point();
+                let (x,y) = (p.x as usize,p.y as usize);
+                check(x < image.size[0] && y < image.size[1], "scale probe outside frame")?;
+                Ok(image[(x,y)])
+            };
+            let sample = pixel(2.1)?;
+            let gap = pixel(2.35)?;
+            let flipped = name == "reference-scale.png";
+            let (high,low) = if flipped { (sample.r(),sample.b()) } else { (sample.b(),sample.r()) };
+            check(high > low.saturating_add(80) && gap.r().abs_diff(gap.b())<24 && gap.g()>120,
+                &format!("{name} scaled pixels {sample:?} {gap:?}"))?;
+            ctx.data_mut(|d| d.insert_temp(saved.with(name),true));
+        }
+        let right = [2.5,0.25,0.];
+        let target = [2.25,0.25,0.];
+        match n {
+            60 => {
+                self.app.run(ctx,Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx,Action::Parallel);
+                self.app.run(ctx,Action::FitModel);
+                key(raw,Key::Space,plain);
+            }
+            61..=63 => self.pointer(raw,target,button(n-61))?,
+            64 => key(raw,Key::S,plain),
+            65..=67 => self.pointer(raw,right,button(n-65))?,
+            68 => self.pointer(raw,target,None)?,
+            70 => {
+                check(self.stored_view_scene()?==recall("painted")?,"grip preview changed the model")?;
+                capture("reference-scale-preview.png");
+            }
+            73 => key(raw,Key::Escape,plain),
+            74 => check(self.app.current_reference().is_some() && self.stored_view_scene()?==recall("painted")?,
+                "cancel image grip without losing image")?,
+            75..=76 => self.pointer(raw,right,button(n-75))?,
+            77 => self.pointer(raw,target,None)?,
+            78 => self.pointer(raw,target,Some(false))?,
+            80 => {
+                let scene = self.stored_view_scene()?;
+                let mut expected = recall("painted")?;
+                let width = scene["reference_images"][0]["u"][0].as_f64().ok_or("width after drag")?;
+                expected["reference_images"][0]["u"][0] = json!(width);
+                check((width-0.75).abs()<1e-5 && scene==expected,"drag one image side only")?;
+                ctx.data_mut(|d|d.insert_temp(saved.with("scaled"),scene));
+            }
+            81 => raw.events.push(Event::Text("800mm".into())),
+            82 | 85 => key(raw,Key::Enter,plain),
+            84 => {
+                let current = self.stored_view_scene()?;
+                check(current["reference_images"][0]["u"][0]==0.8,"retype width on original span")?;
+                raw.events.push(Event::Text("0.75".into()));
+            }
+            87 => {
+                let mut expected = recall("scaled")?;
+                expected["reference_images"][0]["u"][0] = json!(0.75);
+                check(self.stored_view_scene()?==expected,"replace scale with original factor")?;
+                ctx.data_mut(|d|d.insert_temp(saved.with("scaled"),expected));
+                key(raw,Key::Z,ctrl);
+            }
+            88 => {
+                check(self.stored_view_scene()?==recall("painted")?,"one undo restores pre-drag picture")?;
+                key(raw,Key::Y,ctrl);
+            }
+            89 => check(self.stored_view_scene()?==recall("scaled")?,"redo corrected width")?,
+            91..=93 => self.pointer(raw,target,button(n-91))?,
+            94 => crate::note_control_press(true),
+            95 => raw.events.push(Event::Text("-1".into())),
+            96 => key(raw,Key::Enter,plain),
+            98 => {
+                let scene = self.stored_view_scene()?;
+                let mut expected = recall("scaled")?;
+                let row = &mut expected["reference_images"][0];
+                let w = row["u"][0].as_f64().ok_or("image width")?;
+                row["origin"][0] = json!(1.5+w);
+                row["u"][0] = json!(-w);
+                check(scene==expected && self.app.current_reference().is_some(),"mirror about image center")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("mirror"),scene));
+                capture("reference-scale.png");
+            }
+            101 => key(raw,Key::Z,ctrl),
+            102 => {
+                check(self.stored_view_scene()?==recall("scaled")?,"undo image mirror")?;
+                key(raw,Key::Y,ctrl);
+            }
+            103 => {
+                check(self.stored_view_scene()?==recall("mirror")?,"redo image mirror")?;
+                key(raw,Key::S,ctrl);
+            }
+            106 | 129 => {
+                check(!self.app.dirty, "save stretched image")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            109 | 126 => self.child_values_cycle(ctx,raw,46,file)?,
+            110 => {
+                check(self.stored_view_scene()?==recall("mirror")?, "reopen stretched image")?;
+                key(raw,Key::B,plain);
+            }
+            111..=113 => click(ctx,raw,n-111,"qa-paint-sample")?,
+            114..=116 => self.pointer(raw,[2.1,0.25,0.],button(n-114))?,
+            117..=119 => self.pointer(raw,[1.5,0.75,0.],button(n-117))?,
+            120 => {
+                let scene = self.stored_view_scene()?;
+                let original = recall("mirror")?;
+                let faces = &scene["protos"][0]["faces"];
+                let uv = faces[1]["front_uv"].as_array().ok_or("missing mirrored UV")?;
+                check(faces[0]==original["protos"][0]["faces"][0] && faces[1]["mat"]=="Survey"
+                    && scene["material_images"]==original["material_images"] && uv.len()==8
+                    && uv.iter().zip([-4./3.,0.,0.,3.,0.,2.,0.,0.]).all(|(v,x)| v.as_f64().is_some_and(|q| (q-x).abs()<1e-5)),
+                    "old paint fixed and new mirror sampled after reopen")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("both"),scene));
+                key(raw,Key::S,ctrl);
+            }
+            123 => self.app.run(ctx,Action::CloseProject),
+            128 => {
+                check(self.stored_view_scene()?==recall("both")?,"reopen mirrored paint")?;
+                for name in ["reference-scale-preview.png","reference-scale.png"] {
+                    check(ctx.data(|d| d.get_temp::<bool>(saved.with(name)))==Some(true),name)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_turn_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        use crate::viewport::CubeFace;
+        let file = "reference-turn.fm";
+        if n < 60 { return self.reference_image_cycle(ctx, raw, n, file); }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing turn snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let capture = |name| {
+            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    std::path::PathBuf::from(dir).join(name),
+                )));
+            }
+        };
+        for event in &self.step_screenshots {
+            let Event::Screenshot { image, user_data, .. } = event else { continue };
+            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+            let Some(name @ ("reference-turn-preview.png" | "reference-turn.png" | "reference-turn-front.png")) =
+                path.file_name().and_then(|p| p.to_str()) else { continue };
+            let pixel = |world| -> Result<_, String> {
+                let p = self.app.viewport.replay_position(world).ok_or("turn probe outside viewport")? * ctx.pixels_per_point();
+                let (x,y) = (p.x as usize,p.y as usize);
+                check(x < image.size[0] && y < image.size[1], "turn probe outside frame")?;
+                Ok(image[(x,y)])
+            };
+            let probe = |v| if name == "reference-turn-front.png" { [2.27,0.,v] } else { [2.27,v,0.] };
+            let blue = pixel(probe(0.75))?;
+            let red = pixel(probe(0.25))?;
+            check(blue.b() > blue.r().saturating_add(80) && red.r() > red.b().saturating_add(80),
+                &format!("{name} turn pixels {blue:?} {red:?}"))?;
+            ctx.data_mut(|d| d.insert_temp(saved.with(name),true));
+        }
+        let check_plane = |scene: &serde_json::Value, upright: bool| -> Result<(), String> {
+            let row = &scene["reference_images"][0];
+            let u = if upright { [0.,0.,1.] } else { [0.,1.,0.] };
+            for (key,expected) in [("origin",[2.5,0.,0.]),("u",u),("v",[-0.5,0.,0.])] {
+                check(row[key].as_array().is_some_and(|p| p.len()==3 && p.iter().zip(expected)
+                    .all(|(a,b)| a.as_f64().is_some_and(|x| (x-b).abs()<1e-5))),
+                    &format!("turned image {key} {row}"))?;
+            }
+            Ok(())
+        };
+        match n {
+            60 => {
+                self.app.run(ctx,Action::Standard(CubeFace::Top));
+                self.app.run(ctx,Action::Parallel);
+                self.app.run(ctx,Action::FitModel);
+                key(raw,Key::Space,plain);
+            }
+            61..=63 => self.pointer(raw,[2.25,0.25,0.],button(n-61))?,
+            64 | 105 => key(raw,Key::Q,plain),
+            65 | 79 => key(raw,Key::ArrowUp,plain),
+            66..=68 | 80..=82 => self.pointer(raw,[2.,0.5,0.],button(if n<70 {n-66} else {n-80}))?,
+            69..=71 | 83..=85 => self.pointer(raw,[2.5,0.5,0.],button(if n<72 {n-69} else {n-83}))?,
+            72 | 86..=88 => self.pointer(raw,[2.,1.,0.],button(n.saturating_sub(86)))?,
+            74 => {
+                check(self.stored_view_scene()? == recall("painted")?, "image preview left a model edit")?;
+                capture("reference-turn-preview.png");
+            }
+            77 => key(raw,Key::Escape,plain),
+            78 => check(self.app.current_reference().is_some() && self.stored_view_scene()? == recall("painted")?,
+                "cancel the turn and retain the reference")?,
+            90 => {
+                let scene = self.stored_view_scene()?;
+                check_plane(&scene,false)?;
+                let mut expected = recall("painted")?;
+                expected["reference_images"] = scene["reference_images"].clone();
+                check(scene == expected && self.app.current_reference().is_some(), "rotate only the reference")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("flat"),scene));
+                capture("reference-turn.png");
+            }
+            93 => key(raw,Key::B,plain),
+            94..=96 => click(ctx,raw,n-94,"qa-paint-sample")?,
+            97..=99 => self.pointer(raw,[2.25,0.75,0.],button(n-97))?,
+            100..=102 => self.pointer(raw,[1.5,0.75,0.],button(n-100))?,
+            103 => {
+                let scene = self.stored_view_scene()?;
+                let original = recall("painted")?;
+                let faces = &scene["protos"][0]["faces"];
+                let uv = faces[1]["front_uv"].as_array().ok_or("missing rotated UV")?;
+                check(faces[0]==original["protos"][0]["faces"][0] && faces[1]["mat"]=="Survey"
+                    && scene["material_images"]==original["material_images"] && uv.len()==8
+                    && uv.iter().zip([0.,1.,0.,0.,-2.,0.,0.,5.]).all(|(v,x)| v.as_f64().is_some_and(|q| (q-x).abs()<1e-5)),
+                    "preserve old paint and resample the rotated image")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("both"),scene));
+                key(raw,Key::Space,plain);
+            }
+            106 => key(raw,Key::ArrowRight,plain),
+            // Hit the visible side of the border, then snap to its midpoint.
+            107..=109 => self.pointer(raw,[2.25,0.002,0.],button(n-107))?,
+            110..=112 => {
+                check(self.app.current_reference().is_some() && matches!(self.app.gesture,
+                    crate::app::Gesture::Rotate { center, .. } if center.normal[0] > 0.999 && center.position[1].abs() < 1e-5),
+                    &format!("Q image pivot, tool {:?}, error {:?}",self.app.tool,self.app.error))?;
+                self.pointer(raw,[2.25,0.75,0.],button(n-110))?;
+            }
+            113 => {
+                check(matches!(self.app.gesture, crate::app::Gesture::Rotate { arm: Some(_), .. }), "edge-on initial radius")?;
+                raw.events.push(Event::Text("+90°".into()));
+            }
+            114 => key(raw,Key::Enter,plain),
+            116 => {
+                let scene = self.stored_view_scene()?;
+                check_plane(&scene,true)?;
+                let mut expected = recall("both")?;
+                expected["reference_images"] = scene["reference_images"].clone();
+                check(scene==expected, "stand image upright without moving the mesh")?;
+                ctx.data_mut(|d|d.insert_temp(saved.with("upright"),scene));
+                key(raw,Key::Z,ctrl);
+            }
+            117 => {
+                check(self.stored_view_scene()?==recall("both")?, "undo upright image")?;
+                key(raw,Key::Y,ctrl);
+            }
+            118 => {
+                check(self.stored_view_scene()?==recall("upright")?, "redo upright image")?;
+                self.app.run(ctx,Action::Standard(CubeFace::Front));
+                self.app.run(ctx,Action::FitModel);
+            }
+            // Keep the rotate tool's cursor off the blue texture sample after refitting the view.
+            119 => raw.events.push(Event::PointerGone),
+            120 => {
+                let front = self.stored_view_scene()?;
+                let mut expected = recall("upright")?;
+                for field in ["camera", "views"] {
+                    expected[field] = front[field].clone();
+                }
+                check(front == expected && front["camera"]["pitch"] == 0.0, "inspect upright image from Front")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("front"),front));
+                capture("reference-turn-front.png");
+            }
+            122 => key(raw,Key::S,ctrl),
+            124 | 130 => {
+                check(!self.app.dirty, "save upright image")?;
+                self.app.run(ctx,Action::CloseProject);
+            }
+            127 => self.child_values_cycle(ctx,raw,46,file)?,
+            129 => {
+                check(self.stored_view_scene()?==recall("front")?, "reopen upright image and front view")?;
+                for name in ["reference-turn-preview.png","reference-turn.png","reference-turn-front.png"] {
+                    check(ctx.data(|d| d.get_temp::<bool>(saved.with(name)))==Some(true), name)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_move_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        let file = "reference-move.fm";
+        if n < 60 {
+            return self.reference_image_cycle(ctx, raw, n, file);
+        }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing image move snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let exposed = [2.25, 0.25, 0.];
+        let end = [2.25, 0.75, 0.];
+        let capture = |name| {
+            if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    std::path::PathBuf::from(dir).join(name),
+                )));
+            }
+        };
+        for event in &self.step_screenshots {
+            let Event::Screenshot { image, user_data, .. } = event else { continue };
+            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+            let Some(name @ ("reference-move.png" | "reference-move-cancel.png" | "reference-move-preview.png")) =
+                path.file_name().and_then(|p| p.to_str()) else { continue };
+            let pixel = |world| -> Result<_, String> {
+                let p = self.app.viewport.replay_position(world).ok_or("missing image probe")? * ctx.pixels_per_point();
+                let (x, y) = (p.x as usize, p.y as usize);
+                check(x < image.size[0] && y < image.size[1], "image probe outside frame")?;
+                Ok(image[(x, y)])
+            };
+            let a = pixel([2.31, 0.19, 0.])?;
+            let b = pixel([2.31, 0.69, 0.])?;
+            let painted = pixel([0.25, 0.75, 0.])?;
+            let (photo, blank) = if name == "reference-move-cancel.png" { (a,b) } else { (b,a) };
+            check(photo.b() > photo.r().saturating_add(80) && blank.r().abs_diff(blank.b()) < 24
+                && painted.b() > painted.r().saturating_add(80),
+                &format!("{name} image, empty, paint {photo:?} {blank:?} {painted:?}"))?;
+            ctx.data_mut(|d| d.insert_temp(saved.with(name), true));
+        }
+        match n {
+            60 => {
+                self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+                key(raw, Key::Space, Modifiers::NONE);
+            }
+            61..=63 => self.pointer(raw, exposed, button(n-61))?,
+            64 | 80 => key(raw, Key::M, Modifiers::NONE),
+            65..=67 => self.pointer(raw, exposed, button(n-65))?,
+            68 => self.pointer(raw, end, None)?,
+            70 => {
+                check(self.stored_view_scene()? == recall("painted")?, "preview is transient")?;
+                capture("reference-move-preview.png");
+            }
+            73 | 78 => key(raw, Key::Escape, Modifiers::NONE),
+            75 => capture("reference-move-cancel.png"),
+            79 => check(self.app.current_reference().is_none() && self.stored_view_scene()? == recall("painted")?,
+                "cancel image motion and clear selection")?,
+            81..=82 => self.pointer(raw, exposed, button(n-81))?,
+            83..=84 => self.pointer(raw, end, if n == 83 { None } else { Some(false) })?,
+            86 => {
+                let moved = self.stored_view_scene()?;
+                let mut expected = recall("painted")?;
+                let origin = &moved["reference_images"][0]["origin"];
+                check(origin[1].as_f64().is_some_and(|y| (y-0.5).abs()<1e-5), &format!("image drag {origin} {:?}",self.app.error))?;
+                expected["reference_images"][0]["origin"][1] = origin[1].clone();
+                check(moved == expected, "only image origin changed")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("moved"), moved));
+                capture("reference-move.png");
+            }
+            89 => {
+                for name in ["reference-move-preview.png", "reference-move-cancel.png", "reference-move.png"] {
+                    check(ctx.data(|d| d.get_temp::<bool>(saved.with(name))) == Some(true), name)?;
+                }
+                key(raw, Key::Z, ctrl);
+            }
+            90 => {
+                check(self.stored_view_scene()? == recall("painted")?, "undo reference move")?;
+                key(raw, Key::Y, ctrl);
+            }
+            91 => {
+                check(self.stored_view_scene()? == recall("moved")?, "redo reference move")?;
+                key(raw, Key::S, ctrl);
+            }
+            94 | 100 => {
+                check(!self.app.dirty, "saved reference move")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            97 => self.child_values_cycle(ctx, raw, 46, file)?,
+            99 => check(self.stored_view_scene()? == recall("moved")?, "reopen reference move")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_property_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16, resize: bool,
+    ) -> Result<(), String> {
+        let (file, menu, property, entry, value, png, dialog) = if resize {
+            ("reference-size.fm", "qa-ref-size", "qa-ref-entity-size", "qa-ref-width", "1250mm",
+                "reference-size.png", "reference-size-dialog.png")
+        } else {
+            ("reference-opacity.fm", "qa-ref-opacity", "qa-ref-entity-opacity", "qa-ref-percent", "40",
+                "reference-opacity.png", "reference-opacity-dialog.png")
+        };
+        if n < 60 {
+            return self.reference_image_cycle(ctx, raw, n, file);
+        }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing image snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let exposed = [2.25, 0.25, 0.];
+        for event in &self.step_screenshots {
+            let Event::Screenshot { image, user_data, .. } = event else { continue };
+            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+            if !path.ends_with(png) { continue; }
+            let pixel = |world| -> Result<_, String> {
+                let p = self.app.viewport.replay_position(world).ok_or("missing image probe")?
+                    * ctx.pixels_per_point();
+                let (x, y) = (p.x as usize, p.y as usize);
+                check(x < image.size[0] && y < image.size[1], "image probe bounds")?;
+                Ok(image[(x, y)])
+            };
+            let photo = pixel(if resize { [2.42,0.56,0.] } else { exposed })?;
+            let painted = pixel([0.25, 0.75, 0.])?;
+            let face = pixel([1.75, 0.25, 0.])?;
+            let reference_ok = if resize {
+                photo.b() > photo.r().saturating_add(80)
+            } else {
+                photo.g() > painted.g().saturating_add(65) && photo.b() > photo.r().saturating_add(20)
+            };
+            check(reference_ok
+                && face.r().abs_diff(face.b()) < 24 && painted.b() > painted.r().saturating_add(80),
+                &format!("independent reference pixels {photo:?} {painted:?} {face:?}"))?;
+            ctx.data_mut(|d| d.insert_temp(saved.with("property-pixels"), true));
+        }
+        match n {
+            60 => {
+                self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+                key(raw, Key::Space, Modifiers::NONE);
+            }
+            61..=63 => self.pointer(raw, exposed, button(n-61))?,
+            64 => {
+                check(self.app.current_reference().is_some() && self.app.selected.is_empty(),
+                    "reference selection stays separate from the mesh")?;
+                let pos = self.app.viewport.replay_position(exposed).ok_or("reference menu position")?;
+                raw.events.push(Event::PointerMoved(pos));
+                raw.events.extend([true, false].map(|pressed| Event::PointerButton {
+                    pos, pressed, button: PointerButton::Secondary, modifiers: Modifiers::NONE,
+                }));
+            }
+            66..=68 => click(ctx, raw, n - 66, menu)?,
+            79..=81 => click(ctx, raw, n - 79, property)?,
+            70..=74 | 83..=87 => {
+                number(ctx, raw, n - if n < 75 {70} else {83}, entry, value)?;
+                if n == 74 && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                        std::path::PathBuf::from(dir).join(dialog),
+                    )));
+                }
+            }
+            75 | 88 => {
+                check(self.app.dialog.is_some() && self.stored_view_scene()? == recall("painted")?,
+                    "property draft makes no transaction")?;
+                key(raw, if n == 75 {Key::Escape} else {Key::Enter}, Modifiers::NONE);
+            }
+            76 => check(self.app.dialog.is_none() && !self.app.dirty, "cancel property change without changing model")?,
+            90 => {
+                let scene = self.stored_view_scene()?;
+                let original = recall("painted")?;
+                let mut expected = original.clone();
+                let row = &mut expected["reference_images"][0];
+                if resize {
+                    row["u"] = json!([1.25,0.,0.]);
+                    row["v"] = json!([0.,0.625,0.]);
+                    check(self.app.current_reference().is_some_and(|p| p.size == [1.25,0.625]),
+                        &format!("size and selection after resize {:?}",self.app.error))?;
+                } else {
+                    row["opacity"] = json!(40);
+                    check(self.app.current_reference().is_some_and(|p| p.opacity == 40), "selection after opacity")?;
+                }
+                check(scene == expected, "change only the requested image property")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("changed"), scene));
+                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                        std::path::PathBuf::from(dir).join(png),
+                    )));
+                }
+            }
+            95 => {
+                check(ctx.data(|d| d.get_temp::<bool>(saved.with("property-pixels"))) == Some(true), "missing image pixel check")?;
+                key(raw, Key::Z, ctrl);
+            }
+            96 => {
+                check(self.stored_view_scene()? == recall("painted")?, "undo property")?;
+                key(raw, Key::Y, ctrl);
+            }
+            97 => {
+                check(self.stored_view_scene()? == recall("changed")?, "redo property")?;
+                key(raw, Key::B, Modifiers::NONE);
+            }
+            99..=101 => click(ctx, raw, n-99, "qa-paint-sample")?,
+            102..=104 => self.pointer(raw, if resize { [2.42,0.56,0.] } else { exposed }, button(n-102))?,
+            105..=107 => self.pointer(raw, [1.5, 0.75, 0.], button(n-105))?,
+            109 => {
+                let scene = self.stored_view_scene()?;
+                let faces = &scene["protos"][0]["faces"];
+                let original = recall("painted")?;
+                check(faces[0] == original["protos"][0]["faces"][0], "keep original paint")?;
+                if resize {
+                    let uv = faces[1]["front_uv"].as_array().ok_or("missing resized mapping")?;
+                    check(faces[1]["mat"] == "Survey" && scene["material_images"] == original["material_images"]
+                        && uv.len() == 8 && uv.iter().zip([0.8,0.,0.,-1.2,0.,1.6,0.,0.])
+                            .all(|(v,x)| v.as_f64().is_some_and(|q| (q-x).abs()<1e-5)),
+                        "sample resized image onto the second face with its own mapping")?;
+                } else {
+                    check(faces[1]["mat"] == "Survey · 40%" && faces[1]["front_uv"].is_array()
+                        && scene["material_images"][1][1]["rgba"] == "/wAAZgAA/2Y=",
+                        "sample faded pixels onto a second face")?;
+                }
+                ctx.data_mut(|d| d.insert_temp(saved.with("both"), scene));
+                key(raw, Key::Z, ctrl);
+            }
+            110 => {
+                check(self.stored_view_scene()? == recall("changed")?, "undo second paint and any derived material together")?;
+                key(raw, Key::Y, ctrl);
+            }
+            111 => {
+                check(self.stored_view_scene()? == recall("both")?, "redo second paint")?;
+                key(raw, Key::S, ctrl);
+            }
+            114 | 120 => {
+                check(!self.app.dirty, "saved image project")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            117 => self.child_values_cycle(ctx, raw, 46, file)?,
+            119 => check(self.stored_view_scene()? == recall("both")?, "reopen independent reference and painted faces")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    // Finish setting up the target in one frame so the following camera
+    // actions cannot be superseded by a pending recipe update.
+    fn reference_surface(&mut self, ctx: &Context, mut steps: Vec<serde_json::Value>) -> Result<(), String> {
+        steps.push(json!({"op":"build_mesh","mesh":{
+            "points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0],[2.5,0,0],[2.5,1,0]],
+            "edges":[[1,4],[6,7]],"faces":[[[0,1,4,3]],[[1,2,5,4]]]
+        }}));
+        self.app.replay_recipe(ctx,json!({"version":1,"action":"apply","unit":"m","steps":steps}))
+    }
+
+    pub(super) fn reference_image_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        file: &str,
+    ) -> Result<(), String> {
+        let png = match file {
+            "reference-image.fm" => "reference-image.png",
+            "reference-move.fm" => "reference-move-before.png",
+            "reference-size.fm" => "reference-size-before.png",
+            "reference-lock.fm" => "reference-lock-before.png",
+            "reference-explode.fm" => "reference-explode-before.png",
+            "reference-group.fm" => "reference-group-before.png",
+            "reference-remove.fm" => "reference-remove-before.png",
+            "reference-scale.fm" => "reference-scale-before.png",
+            "reference-turn.fm" => "reference-turn-before.png",
+            _ => "reference-opacity-before.png",
+        };
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing reference image snapshot");
+        // Verify that the depth-tested image and the actual rendered face
+        // agree with the pick. A valid FM alone missed the old coplanar overlay.
+        if n > 46 {
+            for event in &self.step_screenshots {
+                let Event::Screenshot { image, user_data, .. } = event else { continue };
+                let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+                if !path.ends_with(png) {
+                    continue;
+                }
+                let pixel = |world| -> Result<_, String> {
+                    let point = self.app.viewport.replay_position(world).ok_or("image probe outside viewport")?;
+                    let p = point * ctx.pixels_per_point();
+                    let (x, y) = (p.x as usize, p.y as usize);
+                    check(x < image.size[0] && y < image.size[1], "image probe outside frame")?;
+                    Ok(image[(x, y)])
+                };
+                let face = pixel([1.75, 0.25, 0.])?;
+                let photo = pixel([2.25, 0.25, 0.])?;
+                let paint = pixel([0.25, 0.75, 0.])?;
+                check(face.r().abs_diff(face.b()) < 24 && face.g() > 100
+                    && photo.b() > photo.r().saturating_add(80)
+                    && paint.b() > paint.r().saturating_add(80),
+                    &format!("reference depth/phase pixels {face:?} {photo:?} {paint:?}"))?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("pixels"), true));
+            }
+        }
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        match n {
+            0 => self.child_values_cycle(ctx, raw, 0, file)?,
+            1 => self.reference_surface(ctx, Vec::new())?,
+            2 | 32 => {
+                self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 => {
+                let model = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("before"), model));
+            }
+            4 | 12 => {
+                check(self.app.enabled(Action::ImportImage, ctx), "file menu allows image import")?;
+                self.app.test_reference_image(&super::Workbench::test_stripe_png(), "Survey.png");
+            }
+            6..=8 | 14..=16 => self.pointer(raw, [1.5, 0., 0.], button(n - if n < 10 { 6 } else { 14 }))?,
+            9 => {
+                check(self.app.reference_image.sizing(), "first corner sets the plane")?;
+                self.pointer(raw, [2.5, 0.5, 0.], None)?;
+            }
+            10 => key(raw, Key::Escape, Modifiers::NONE),
+            11 => check(!self.app.reference_image.active() && self.stored_view_scene()? == recall("before")?,
+                "cancel a reference placement without editing")?,
+            17..=19 => self.pointer(raw, [2.5, 0.5, 0.], button(n - 17))?,
+            21 => {
+                let model = self.stored_view_scene()?;
+                check(model["reference_images"][0]["material"] == "Survey"
+                    && model["protos"] == recall("before")?["protos"]
+                    && model["material_images"][0][1]["rgba"] == "/wAA/wAA//8=",
+                    "reference image pixels without added geometry")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("placed"), model));
+                key(raw, Key::Z, ctrl);
+            }
+            22 => {
+                check(self.stored_view_scene()? == recall("before")?, "undo reference and pixels")?;
+                key(raw, Key::Y, ctrl);
+            }
+            23 => {
+                check(self.stored_view_scene()? == recall("placed")?, "redo reference and pixels")?;
+                key(raw, Key::S, ctrl);
+            }
+            26 | 54 | 60 => {
+                check(!self.app.dirty, "saved reference project")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            29 | 57 => self.child_values_cycle(ctx, raw, 46, file)?,
+            30 => check(self.stored_view_scene()? == recall("placed")?, "reopen before sampling")?,
+            33 => key(raw, Key::B, Modifiers::NONE),
+            35..=37 => click(ctx, raw, n - 35, "qa-paint-sample")?,
+            38..=40 => {
+                check(self.app.paint_sample_armed, &format!("{file} {n} eyedropper not armed, tool {:?}", self.app.tool))?;
+                self.pointer(raw, [2.25, 0.25, 0.], button(n - 38))?;
+            }
+            41 => {
+                check(self.app.paint_material.as_deref() == Some("Survey")
+                    && self.app.paint_sample.is_some() && !self.app.paint_sample_armed,
+                    &format!("{file} sample on exposed image, tool {:?}, material {:?}, sample {}, armed {}",
+                        self.app.tool, self.app.paint_material, self.app.paint_sample.is_some(), self.app.paint_sample_armed))?;
+                check(self.stored_view_scene()? == recall("placed")?,
+                    &format!("{file} one-shot sample changed the saved scene or view"))?;
+            }
+            42..=44 => self.pointer(raw, [0.5, 0.5, 0.], button(n - 42))?,
+            46 => {
+                let model = self.stored_view_scene()?;
+                let faces = &model["protos"][0]["faces"];
+                let uv = faces[0]["front_uv"].as_array().ok_or("missing reference mapping")?;
+                check(faces[0]["mat"] == "Survey" && uv.len() == 8
+                    && uv.iter().zip([1.,0.,0.,-1.5,0.,2.,0.,0.]).all(|(v,x)| v.as_f64().is_some_and(|q| (q-x).abs() < 1e-5))
+                    && faces[0].get("back_uv").is_none()
+                    && faces[1] == recall("placed")?["protos"][0]["faces"][1],
+                    "coplanar paint follows image phase and preserves the neighbor")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("painted"), model));
+                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    let path = std::path::PathBuf::from(dir).join(png);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+                }
+            }
+            49 => key(raw, Key::Z, ctrl),
+            50 => {
+                check(self.stored_view_scene()? == recall("placed")?, "undo paint only")?;
+                key(raw, Key::Y, ctrl);
+            }
+            51 => {
+                check(self.stored_view_scene()? == recall("painted")?, "redo paint")?;
+                key(raw, Key::S, ctrl);
+            }
+            59 => {
+                check(ctx.data(|d| d.get_temp::<bool>(saved.with("pixels"))) == Some(true),
+                    "missing reference image pixel check")?;
+                check(self.stored_view_scene()? == recall("painted")?, "reopen reference and paint")?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn texture_pins_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "texture-pins.fm";
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing texture snapshot");
+        let preview = || self.app.texture_position.preview().ok_or("missing texture preview");
+        let initial = || ctx.data(|d| d.get_temp::<[glam::Vec3; 4]>(saved.with("pins")))
+            .ok_or("missing initial pins");
+        let right_click = |raw: &mut RawInput, world| -> Result<(), String> {
+            let pos = self.app.viewport.replay_position(world).ok_or("texture menu offscreen")?;
+            raw.events.push(Event::PointerMoved(pos));
+            raw.events.extend([true, false].map(|pressed| Event::PointerButton {
+                pos, pressed, button: PointerButton::Secondary, modifiers: Modifiers::NONE,
+            }));
+            Ok(())
+        };
+        match n {
+            0 => self.child_values_cycle(ctx, raw, 0, file)?,
+            1 => self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"build_mesh","mesh":{"points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0]],
+                 "faces":[[[0,1,4,3]],[[1,2,5,4]]]}}
+            ]}))?,
+            2 => {
+                self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3..=5 => self.pointer(raw, [0.5, 0.5, 0.], [None, Some(true), Some(false)][usize::from(n - 3)])?,
+            6 => self.app.test_material_image(ctx, "Stripe", [0.4, 0.4]),
+            7 => {
+                let model = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("before"), model));
+            }
+            8 => right_click(raw, [0.55, 0.55, 0.])?,
+            10 | 15 => {
+                let name = if n == 10 { "texture-face-menu.png" } else { "texture-face-submenu.png" };
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    self.path.with_file_name(name),
+                )));
+            }
+            11..=13 => click(ctx, raw, n - 11, "qa-uv-submenu")?,
+            16..=18 => click(ctx, raw, n - 16, "qa-uv-open")?,
+            20 => {
+                let p = preview()?;
+                check(p.face == Some(0) && !p.back, "position only the picked front")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("pins"), p.pins));
+            }
+            21 | 22 => self.pointer(raw, initial()?[1].to_array(), (n == 22).then_some(true))?,
+            23..=25 => {
+                let [red, green, ..] = initial()?;
+                let target = red + glam::Quat::from_rotation_z(21.2_f32.to_radians()) * (green - red);
+                self.pointer(raw, target.to_array(), (n == 25).then_some(false))?;
+                if n < 25 {
+                    raw.modifiers = ctrl;
+                } else if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    // Release Ctrl between the mouse-up event and the next repaint.
+                    *modifiers = ctrl;
+                }
+            }
+            26 | 42 => {
+                let [red, green, ..] = initial()?;
+                let [a, b, ..] = preview()?.pins;
+                let (start, arm) = (green - red, b - a);
+                let angle = start.cross(arm).z.atan2(start.dot(arm)).to_degrees();
+                check((angle - 21.2).abs() < 0.01 && a.distance(red) < 1e-5
+                    && self.stored_view_scene()? == recall("before")?, "free turn remains a draft")?;
+            }
+            27..=29 => self.pointer(raw, initial()?[0].to_array(), [None, Some(true), Some(false)][usize::from(n - 27)])?,
+            30 => {
+                check(preview()?.lifted == Some(0), "lift red pin")?;
+                key(raw, Key::Escape, Modifiers::NONE);
+            }
+            31 | 37 | 43 => {
+                check(preview()?.lifted.is_none(), "drop lifted pin")?;
+                right_click(raw, [0.31, 0.42, 0.])?;
+            }
+            33 => {
+                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    let file = std::path::PathBuf::from(dir).join("texture-pins.png");
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+                }
+            }
+            34..=36 => click(ctx, raw, n - 34, "qa-uv-reset")?,
+            38 => check(preview()?.pins == initial()?, "reset the draft")?,
+            39..=41 => click(ctx, raw, n - 39, "qa-uv-undo")?,
+            46..=48 => click(ctx, raw, n - 46, "qa-uv-done")?,
+            50 => {
+                let model = self.stored_view_scene()?;
+                let before = recall("before")?;
+                let faces = &model["protos"][0]["faces"];
+                check(!self.app.texture_position.open()
+                    && faces[0]["front_uv"].as_array().is_some_and(|v| v.len() == 8)
+                    && faces[0].get("back_uv").is_none()
+                    && faces[1] == before["protos"][0]["faces"][1], "commit just the placed front")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("after"), model));
+                key(raw, Key::Z, ctrl);
+            }
+            51 => {
+                check(self.stored_view_scene()? == recall("before")?, "undo placement once")?;
+                key(raw, Key::Y, ctrl);
+            }
+            52 => {
+                check(self.stored_view_scene()? == recall("after")?, "redo placement")?;
+                key(raw, Key::S, ctrl);
+            }
+            55 | 60 => {
+                check(!self.app.dirty, "saved texture placement")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            58 => self.child_values_cycle(ctx, raw, 46, file)?,
+            59 => check(self.stored_view_scene()? == recall("after")?, "reopen placed texture")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn paint_sample_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "paint-sample.fm";
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing paint sample snapshot");
+        let brush = |name| self.app.paint_material.as_deref() == Some(name)
+            && !self.app.paint_sample_armed;
+        match n {
+            0 => self.child_values_cycle(ctx, raw, 0, file)?,
+            1 => self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"define_material","name":"Brick","rgb":[86,74,64]},
+                {"op":"build_mesh","mesh":{"points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0]],
+                 "faces":[[[0,1,4,3]],[[1,2,5,4]]]},
+                 "attributes":{"faces":[{"face":0,"material":"Brick","double_sided":true}]}}
+            ]}))?,
+            2 => {
+                self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 => key(raw, Key::B, Modifiers::NONE),
+            4 => {
+                let model = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("before"), model));
+            }
+            5..=7 => click(ctx, raw, n - 5, "qa-paint-sample")?,
+            8 => check(self.app.paint_sample_armed, "arm eyedropper from the palette")?,
+            9..=11 => self.pointer(raw, [0.5, 0.5, 0.], button(n - 9))?,
+            12 => {
+                check(brush("Brick") && self.stored_view_scene()? == recall("before")?,
+                    "palette samples once without editing")?;
+                raw.modifiers = Modifiers::ALT;
+            }
+            14 => {
+                check(self.app.paint_sample_armed, "tap Alt to arm")?;
+                key(raw, Key::Escape, Modifiers::NONE);
+            }
+            15 => check(brush("Brick"), "escape exits the sampler first")?,
+            16..=18 => {
+                self.pointer(raw, [1.5, 0.5, 0.], button(n - 16))?;
+                if n < 18 {
+                    raw.modifiers = Modifiers::ALT;
+                    if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                        *modifiers = Modifiers::ALT;
+                    }
+                }
+            }
+            19 => check(self.app.paint_default && !self.app.paint_sample_armed
+                && self.stored_view_scene()? == recall("before")?,
+                "early Alt release samples the default without painting")?,
+            20 => {
+                self.pointer(raw, [0.5, 0.5, 0.], None)?;
+                raw.modifiers = Modifiers::ALT;
+            }
+            // Release Alt and press the primary button in a single frame.
+            21 | 22 => self.pointer(raw, [0.5, 0.5, 0.], button(n - 20))?,
+            24 => check(brush("Brick") && self.stored_view_scene()? == recall("before")?,
+                "same-frame Alt release and click must sample without painting")?,
+            25..=27 => {
+                check(brush("Brick"), "sample once before brushing")?;
+                self.pointer(raw, [1.5, 0.5, 0.], button(n - 25))?;
+            }
+            28 => {
+                let model = self.stored_view_scene()?;
+                let faces = &model["protos"][0]["faces"];
+                check(faces[0] == recall("before")?["protos"][0]["faces"][0]
+                    && faces[1]["mat"] == "Brick", "paint only the second front")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("after"), model));
+                key(raw, Key::Z, ctrl);
+            }
+            29 => {
+                check(self.stored_view_scene()? == recall("before")?, "undo one brush stroke")?;
+                key(raw, Key::Y, ctrl);
+            }
+            30 => {
+                check(self.stored_view_scene()? == recall("after")?, "redo one brush stroke")?;
+                key(raw, Key::S, ctrl);
+            }
+            33 | 38 => {
+                check(!self.app.dirty, "saved paint sample")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            36 => self.child_values_cycle(ctx, raw, 46, file)?,
+            37 => check(self.stored_view_scene()? == recall("after")?
+                && !self.app.paint_sample_armed, "reopen painted surface without an armed sampler")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn terrain_build_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let contours = (36..72).contains(&n);
+        let mixed = n >= 72;
+        // The third run picks one edge and one guide instead of selecting everything.
+        if (76..82).contains(&n) {
+            let add = n >= 79;
+            let point = if add { [0.5, 0.5, 1.] } else { [0.5, 0., 0.] };
+            self.pointer(raw, point, [None, Some(true), Some(false)][usize::from((n - 76) % 3)])?;
+            if add {
+                raw.modifiers = Modifiers::CTRL | Modifiers::COMMAND;
+                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    *modifiers = raw.modifiers;
+                }
+            }
+            return Ok(());
+        }
+        let n = if n >= 82 { n - 78 } else { n % 36 };
+        let file = if mixed { "terrain-mixed.fm" } else if contours { "terrain-cells.fm" } else { "terrain-rim.fm" };
+        let path = self.path.with_file_name(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let scene = || self.stored_view_scene();
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing terrain build snapshot");
+        match n {
+            0 | 32 => {
+                if n == 0 {
+                    fs::File::create_new(&path)
+                        .and_then(|mut f| f.write_all(&Document::default().export_fm()))
+                        .map_err(|e| e.to_string())?;
+                }
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: file.into(),
+                    bytes: fs::read(&path).map_err(|e| e.to_string())?,
+                    path: Some(path),
+                });
+            }
+            1 if mixed => self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"linework","points":[[0,0,0],[1,0,0],[2,0,0]],"edges":[[0,1],[1,2]]},
+                {"op":"add_guide","point":[0.5,0.5,1]},
+                {"op":"add_guide","point":[1.5,1,2]}
+            ]}))?,
+            1 => self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"linework","points":[[0,0,0],[1,0,0],[0,1,1],[1,1,1],[4,0.5,1]],
+                 "edges":[[0,1],[2,3],[3,4]]}
+            ]}))?,
+            2 => self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Terrain)),
+            3 if mixed => {
+                self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 => {
+                self.app.run(ctx, Action::FitModel);
+                key(raw, Key::A, ctrl);
+            }
+            4 => {
+                let original = scene()?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("source"), original));
+            }
+            5..=7 => click(ctx, raw, n - 5, "qa-terrain-menu")?,
+            9..=11 => click(ctx, raw, n - 9,
+                if contours { "terrain_contours" } else { "terrain_points" })?,
+            12 => {
+                let first = scene()?;
+                check(first["groups"][1]["terrain"].is_object(), "build from selected wire")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("first"), first));
+            }
+            13 | 19 => raw.events.push(Event::Text(if contours { "250mm" } else { "1m" }.into())),
+            14 | 17 | 20 => key(raw, Key::Enter, Modifiers::NONE),
+            15 => {
+                let changed = scene()?;
+                let first = recall("first")?;
+                let mesh = &changed["protos"][2];
+                check(changed["groups"][1]["uid"] == first["groups"][1]["uid"]
+                    && changed["groups"][1]["children"] == first["groups"][1]["children"]
+                    && changed["protos"][0] == first["protos"][0]
+                    && (mixed || *mesh != first["protos"][2])
+                    && (contours || mesh["faces"].as_array().is_some_and(|f| f.len() == if mixed { 1 } else { 2 })),
+                    "rebuild only the terrain mesh, retaining source and identities")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("changed"), changed));
+            }
+            16 => raw.events.push(Event::Text("0".into())),
+            18 => {
+                let reset = scene()?;
+                let shown = ctx.data(|d| d.get_temp::<String>(egui::Id::new("qa-confirmed-value")));
+                let zero = if contours { self.app.t("Automatic", "自动") } else { self.app.t("No limit", "不限") };
+                check(shown.as_deref() == Some(zero), "display the meaning of zero")?;
+                check((mixed || reset != recall("changed")?) && (contours || reset == recall("first")?),
+                    "reset grid or remove the rim limit")?;
+            }
+            21 => {
+                check(scene()? == recall("changed")?, "repeat terrain correction")?;
+                if mixed {
+                    check(self.app.selected_guides.len() == 1
+                        && self.app.part_selection.as_ref().is_some_and(|p| p.edges.len() == 1),
+                        "preserve source edge and guide selection")?;
+                }
+                key(raw, Key::Escape, Modifiers::NONE);
+            }
+            22 => {
+                check(self.app.sculpt_value().is_none(), "finish terrain correction")?;
+                key(raw, Key::Z, ctrl);
+            }
+            23 => {
+                check(scene()? == recall("source")?, "one undo restores source")?;
+                key(raw, Key::Y, ctrl);
+            }
+            24 => {
+                check(scene()? == recall("changed")?, "redo revised terrain")?;
+                key(raw, Key::S, ctrl);
+            }
+            28 | 35 => {
+                check(!self.app.dirty, "save before closing terrain")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            33 => check(scene()? == recall("changed")? && self.app.sculpt_value().is_none(),
+                "reopen terrain without a pending input")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn terrain_contour_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "terrain-contour.fm";
+        let path = self.path.with_file_name(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let scene = || -> Result<serde_json::Value, String> {
+            let bytes = self.app.native.as_ref().unwrap().save(
+                self.app.session.as_deref().unwrap(),
+                self.app.modeling.revision().unwrap(),
+                Some(&self.app.capture_native_view()),
+            )?;
+            let mut fm: serde_json::Value =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            Ok(fm["scene"].take())
+        };
+        let saved = egui::Id::new("qa-terrain-contour");
+        let recall = || ctx.data(|d| d.get_temp::<serde_json::Value>(saved)).ok_or("missing contour");
+        let on_line = [2., 0.5, 4.];
+        let guide = [3.5, 3.5, 1.];
+        let ground = [0.6, 3.2, 0.];
+        let footprint = [2., 2., 3.];
+        match n {
+            0 | 82 | 101 => {
+                if n == 0 {
+                    fs::File::create_new(&path)
+                        .and_then(|mut f| f.write_all(&Document::default().export_fm()))
+                        .map_err(|e| e.to_string())?;
+                }
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: file.into(),
+                    bytes: fs::read(&path).map_err(|e| e.to_string())?,
+                    path: Some(path),
+                });
+            }
+            // Only the independent footprint, source edges and guide are fixtures.
+            1 => self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"rectangle","origin":[1.25,1.25,3],"size":[1.5,1.5]},
+                {"op":"linework","points":[[0.25,0.5,4],[3.75,0.5,4],[4.5,4.5,4]],"edges":[[0,1],[1,2]]},
+                {"op":"add_guide","point":[3.5,3.5,1]}
+            ]}))?,
+            2 | 83 => {
+                if n == 83 { check(scene()? == recall()?, "reopen stamped terrain")?; }
+                self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Terrain));
+                if n == 2 { key(raw, Key::Num1, ctrl); }
+            }
+            3 => {
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            4..=6 | 26..=28 | 46..=48 | 58..=60 | 85..=87 => {
+                let start = [4, 26, 46, 58, 85].into_iter().rfind(|&k| n >= k).unwrap();
+                click(ctx, raw, n - start, "qa-terrain-menu")?;
+            }
+            8..=10 | 89..=91 => click(ctx, raw, n - if n < 11 { 8 } else { 89 }, "qa-terrain-height")?,
+            11..=13 => {
+                self.pointer(raw, on_line, button(n - 11))?;
+                if n == 13 { self.pointer(raw, guide, None)?; }
+            }
+            14 => raw.events.push(Event::Text("3500mm".into())),
+            15 | 24 | 37 | 69 | 74 | 96 => key(raw, Key::Enter, Modifiers::NONE),
+            16..=18 | 20..=22 => self.pointer(raw, guide, button(n - if n < 19 { 16 } else { 20 }))?,
+            19 => key(raw, Key::Escape, Modifiers::NONE),
+            23 => raw.events.push(Event::Text("2m".into())),
+            25 => {
+                let model = scene()?;
+                let wires = model["protos"][1]["edges"].as_array().ok_or("missing wire")?;
+                check(wires.len() == 2 && wires.iter().all(|e| e["a"][2] == 3.5 && e["b"][2] == 3.5)
+                    && model["guides"][0]["point"][2] == 2.0, "repeat height after Esc")?;
+            }
+            30..=32 => click(ctx, raw, n - 30, "qa-terrain-grid")?,
+            33..=35 => self.pointer(raw, [0.; 3], button(n - 33))?,
+            36 => raw.events.push(Event::Text("4m × 4m".into())),
+            38 => {
+                check(self.stored_groups()?[2]["terrain"].is_object(), "create grid under source")?;
+                key(raw, Key::Space, Modifiers::NONE);
+            }
+            40..=42 => self.pointer(raw, [2., 0.5, 3.5], button(n - 40))?,
+            43 => {
+                let model = scene()?;
+                ctx.data_mut(|d| d.insert_temp(saved, model));
+            }
+            50..=52 => click(ctx, raw, n - 50, "qa-terrain-drape")?,
+            53..=55 | 70..=72 => self.pointer(raw, ground, button(n - if n < 56 { 53 } else { 70 }))?,
+            56 => {
+                let model = scene()?;
+                let original = recall()?;
+                check(model["protos"][1] == original["protos"][1]
+                    && model["protos"][3] != original["protos"][3],
+                    "drape just the selected edge, leaving the outside edge intact")?;
+                ctx.data_mut(|d| d.insert_temp(saved, model));
+            }
+            62..=64 => click(ctx, raw, n - 62, "qa-terrain-stamp")?,
+            65..=67 => self.pointer(raw, footprint, button(n - 65))?,
+            68 => raw.events.push(Event::Text("750mm".into())),
+            73 => raw.events.push(Event::Text("1.5m".into())),
+            75 => {
+                let model = scene()?;
+                check(model["protos"][3]["edges"].as_array().is_some_and(|edges|
+                    edges.iter().any(|e| e["a"][2] == 1.5)), "stamp a 1.5 m platform")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("stamp"), model));
+                key(raw, Key::Z, ctrl);
+            }
+            76 => {
+                check(scene()? == recall()?, "undo only the stamp")?;
+                key(raw, Key::Y, ctrl);
+            }
+            77 | 97 => {
+                let model = scene()?;
+                if n == 97 {
+                    let mut expected = recall()?;
+                    expected["guides"][0]["point"][2] = json!(1.25);
+                    check(model == expected, "after reopen move only the guide")?;
+                } else {
+                    check(ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with("stamp"))).as_ref()
+                        == Some(&model), "redo platform")?;
+                }
+                ctx.data_mut(|d| d.insert_temp(saved, model));
+                key(raw, Key::S, ctrl);
+            }
+            80 | 99 | 103 => {
+                check(!self.app.dirty, "save before closing terrain")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            92..=94 => self.pointer(raw, [3.5, 3.5, 2.], button(n - 92))?,
+            95 => raw.events.push(Event::Text("1250mm".into())),
+            102 => check(scene()? == recall()?, "preserve the terrain, source and guide")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn special_explode_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        phase: u16,
+        terrain: bool,
+    ) -> Result<bool, String> {
+        // Exercise the same production tools as terrain-brush and solid-text.
+        // Splice in a round trip between creation and the next edit.
+        let (file, start, tag, index) = if terrain {
+            ("terrain-explode.fm", 24, "terrain", 0usize)
+        } else {
+            ("solid-explode.fm", 29, "text3d", 1)
+        };
+        if phase < start {
+            if !terrain {
+                return self.solid_text_cycle(ctx, raw, phase, "solid-explode");
+            }
+            match phase {
+                0..=19 => return self.terrain_cycle(ctx, raw, phase, Some(file)),
+                20 => key(raw, Key::Space, Modifiers::NONE),
+                _ => self.pointer(
+                    raw,
+                    [1.2, 0.9, 0.],
+                    [None, Some(true), Some(false)][usize::from(phase - 21)],
+                )?,
+            }
+            return Ok(true);
+        }
+        let n = phase - start;
+        if n >= 12 {
+            return if terrain {
+                // Reset the top view before the real brush gesture, then lift
+                // the centre to 600 mm and save after undo/redo.
+                self.terrain_cycle(ctx, raw, if n < 14 { n - 11 } else { n + 6 }, Some(file))
+            } else {
+                // Pick the restored letter and change I to O8墙.
+                self.solid_text_cycle(ctx, raw, n + 12, "solid-explode")
+            };
+        }
+        let id = egui::Id::new(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let recall = |label: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing container snapshot")
+        };
+        let capture = |suffix: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{tag}-{suffix}.png")),
+            )))
+        };
+        eprintln!(
+            "{file} {n} selected={} enabled={}",
+            self.app.selected.len(),
+            self.app.enabled(Action::Explode, ctx)
+        );
+        match n {
+            0 => {
+                let scene = self.stored_view_scene()?;
+                let group = &scene["groups"][index];
+                check(
+                    group[tag].is_object()
+                        && group["children"].as_array().is_some_and(|c| c.len() == 1)
+                        && json!(self.app.selected) == json!([group["uid"]])
+                        && self.app.enabled(Action::Explode, ctx),
+                    "select one editable container before exploding",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("grouped"), scene));
+                key(raw, Key::G, ctrl | Modifiers::SHIFT);
+            }
+            1 => {
+                let before = recall("grouped")?;
+                let scene = self.stored_view_scene()?;
+                let child = &before["groups"][index]["children"][0];
+                let lifted = &scene["groups"][index];
+                check(
+                    scene["groups"]
+                        .as_array()
+                        .is_some_and(|g| g.len() == index + 1)
+                        && lifted["uid"] == child["uid"]
+                        && lifted.get(tag).is_none()
+                        && lifted.get("children").is_none()
+                        && (terrain || scene["groups"][0] == before["groups"][0]),
+                    "release only the original child, without parent metadata",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("loose"), scene));
+                capture("exploded");
+            }
+            2 => key(raw, Key::Z, ctrl),
+            3 | 5 | 11 => {
+                check(
+                    self.stored_view_scene()? == recall("grouped")?,
+                    "restore the complete container and its editable metadata",
+                )?;
+                if n == 3 {
+                    key(raw, Key::Y, ctrl);
+                }
+                if n == 11 {
+                    capture("restored");
+                }
+            }
+            4 => {
+                check(
+                    self.stored_view_scene()? == recall("loose")?,
+                    "repeat the one-step release",
+                )?;
+                key(raw, Key::Z, ctrl);
+            }
+            6 => key(raw, Key::S, ctrl),
+            8 => self.app.run(ctx, Action::CloseProject),
+            10 => self.child_values_cycle(ctx, raw, 46, file)?,
+            7 | 9 => {}
+            _ => unreachable!(),
+        }
+        Ok(true)
+    }
+
+    pub(super) fn terrain_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        project: Option<&str>,
+    ) -> Result<bool, String> {
+        use crate::viewport::CubeFace;
+        let file = project.unwrap_or(if n < 67 { "terrain-brush.fm" } else { "terrain-route.fm" });
+        let path = self.path.with_file_name(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let flat = egui::Id::new("qa-terrain-flat");
+        let hill = egui::Id::new("qa-terrain-hill");
+        let recall = |id| ctx.data(|d| d.get_temp::<serde_json::Value>(id)).ok_or("missing terrain snapshot");
+        match n {
+            0 | 44 | 67 | 83 => {
+                if n == 67 {
+                    let hill = fs::read(self.path.with_file_name("terrain-brush.fm")).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&path)
+                        .and_then(|mut f| f.write_all(&hill))
+                        .map_err(|e| e.to_string())?;
+                }
+                if n == 0 {
+                    fs::File::create_new(&path)
+                        .and_then(|mut f| f.write_all(&Document::default().export_fm()))
+                        .map_err(|e| e.to_string())?;
+                }
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: file.into(),
+                    bytes: fs::read(&path).map_err(|e| e.to_string())?,
+                    path: Some(path),
+                });
+            }
+            1 | 45 => {
+                if n == 45 {
+                    check(self.stored_groups()? == recall(hill)?, "reopen the raised grid")?;
+                }
+                self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Terrain));
+                self.app.run(ctx, Action::Standard(CubeFace::Top));
+            }
+            2 | 19 | 46 => {
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3..=5 | 20..=22 | 47..=49 => {
+                click(ctx, raw, n - if n < 6 { 3 } else if n < 23 { 20 } else { 47 }, "qa-terrain-menu")?;
+            }
+            7..=9 => click(ctx, raw, n - 7, "qa-terrain-grid")?,
+            24..=26 | 51..=53 => click(ctx, raw, n - if n < 27 { 24 } else { 51 }, "qa-terrain-deform")?,
+            10 => raw.events.push(Event::Text("500mm".into())),
+            11 | 28 | 61 => key(raw, Key::Enter, Modifiers::NONE),
+            12..=14 => self.pointer(raw, [0.; 3], button(n - 12))?,
+            15..=17 => {
+                self.pointer(raw, [3., 2., 0.], button(n - 15))?;
+                if n == 17 {
+                    self.pointer(raw, [2., 1., 0.], None)?;
+                }
+            }
+            18 => {
+                let groups = self.stored_groups()?;
+                check(groups[0]["terrain"].is_object(), "create a terrain group")?;
+                let b = self.app.objects[0].bounds.ok_or("no grid bounds")?;
+                check((b[1][0] - 3.).abs() < 1e-4 && (b[1][1] - 2.).abs() < 1e-4,
+                    &format!("use the released corner: {b:?}"))?;
+                ctx.data_mut(|d| d.insert_temp(flat, groups));
+            }
+            27 => raw.events.push(Event::Text("1m".into())),
+            29..=31 | 54..=56 => {
+                let (start, z) = if n < 32 { (29, 0.) } else { (54, 0.6) };
+                self.pointer(raw, [1.5, 1., z], button(n - start))?;
+                if n == 31 {
+                    self.pointer(raw, [0.5, 1., 0.], None)?;
+                }
+            }
+            32 => self.app.run(ctx, Action::Standard(CubeFace::Front)),
+            33 => self.app.run(ctx, Action::FitModel),
+            34..=36 => {
+                self.pointer(raw, [1.5, 1., 0.6], button(n - 34))?;
+                if n == 36 {
+                    raw.events.push(Event::PointerGone);
+                }
+            }
+            37 | 62 => {
+                let host = self.app.native.as_ref().unwrap();
+                let doc = host.run(crate::native::Job::Refresh(self.app.session.clone().unwrap()))?;
+                let mesh = doc.mesh.ok_or("missing terrain geometry")?;
+                let z = if n == 37 { 0.6 } else { 0.5 };
+                check(mesh.edges.iter().flat_map(|e| e.points).any(|[x,y,h]|
+                    (x-1.5).abs() < 1e-4 && (y-1.).abs() < 1e-4 && (h-z).abs() < 1e-4),
+                    "lift the released point and continue on the same hill")?;
+                let groups = self.stored_groups()?;
+                ctx.data_mut(|d| d.insert_temp(hill, groups));
+                key(raw, if n == 37 { Key::Z } else { Key::S }, ctrl);
+            }
+            38 => {
+                check(self.stored_groups()? == recall(flat)?, "undo just the brush")?;
+                key(raw, Key::Y, ctrl);
+            }
+            39 => {
+                check(self.stored_groups()? == recall(hill)?, "redo the hill")?;
+                key(raw, Key::S, ctrl);
+            }
+            42 | 65 | 81 | 86 => {
+                check(!self.app.dirty, "save before closing terrain")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            57..=59 => self.pointer(raw, [1., 1., 0.3], button(n - 57))?,
+            60 => {
+                check(!self.app.dirty && self.stored_groups()? == recall(hill)?,
+                    "a top-view click cannot resolve the rise")?;
+                raw.events.push(Event::Text("-100mm".into()));
+            }
+            68 => check(self.stored_groups()? == recall(hill)?, "reopen the second brush edit")?,
+            69 => self.app.run(ctx, Action::Standard(CubeFace::Top)),
+            70 => {
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            71 => self.app.run(ctx, Action::TerrainProfile),
+            72..=74 => self.pointer(raw, [0., 1., 0.], button(n - 72))?,
+            75..=77 => {
+                self.pointer(raw, [3., 1., 0.], button(n - 75))?;
+                if n == 77 {
+                    self.pointer(raw, [2., 1., 0.25], None)?;
+                }
+            }
+            78 | 85 => {
+                let Some((id, bytes)) = self.app.test_profile() else { return Ok(false) };
+                let csv = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+                let data = csv.lines().filter(|line| !line.starts_with('#')).skip(1).collect::<Vec<_>>();
+                // Reopening resets the brush radius to 3 m. The second
+                // stroke lowers both endpoints by 50 mm as well as the peak.
+                check(data == [
+                    "0.000,0.000,1.000,-0.050",
+                    "1.000,1.000,1.000,0.207",
+                    "2.000,2.000,1.000,0.207",
+                    "3.000,3.000,1.000,-0.050",
+                ], &format!("profile stations: {data:?}"))?;
+                let key_id = egui::Id::new("qa-terrain-route");
+                let sampled = (id.to_owned(), bytes.to_vec());
+                if n == 78 {
+                    ctx.data_mut(|d| d.insert_temp(key_id, sampled));
+                    key(raw, Key::S, ctrl);
+                } else {
+                    check(ctx.data(|d| d.get_temp(key_id)) == Some(sampled), "same profile and CSV after reopen")?;
+                }
+            }
+            84 => self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Terrain)),
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    pub(super) fn terrain_history_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        phase: u16,
+        suite: &str,
+    ) -> Result<bool, String> {
+        use crate::app::actions::Dialog;
+        let file = format!("{suite}.fm");
+        let copy = suite == "terrain-copy";
+        let cut = suite == "terrain-cut";
+        let target = usize::from(copy);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let plain = Modifiers::NONE;
+        let id = egui::Id::new(suite);
+        let recall = |step: u16| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
+                .ok_or("missing terrain history snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        let selected = |row: &serde_json::Value| {
+            check(
+                self.app.edit_path.is_empty()
+                    && self.app.selected.len() == 1
+                    && !self.app.local_selection()
+                    && self.app.selected_guides.is_empty()
+                    && row["uid"] == self.app.selected[0]
+                    && self.app.terrain_group(&self.app.selected[0]),
+                "pick the entire editable hill without entering the surface",
+            )
+        };
+        let surface = |row: &serde_json::Value| {
+            row["children"][0]["proto"]
+                .as_u64()
+                .map(|i| i as usize)
+                .ok_or("missing terrain surface")
+        };
+        let verify = |scene: &serde_json::Value, x: f64, edited: bool| -> Result<(), String> {
+            let original = recall(29)?;
+            let source = &original["groups"][0];
+            let row = &scene["groups"][target];
+            let a = surface(source)?;
+            let b = surface(row)?;
+            let mesh = &scene["protos"][b];
+            let mut pose = source["xform"].clone();
+            pose[12] = json!(x);
+            check(
+                scene["groups"]
+                    .as_array()
+                    .is_some_and(|v| v.len() == target + 1)
+                    && row["uid"] != source["uid"]
+                    && row["children"][0]["uid"] != source["children"][0]["uid"]
+                    && row["children"].as_array().is_some_and(|v| v.len() == 1)
+                    && row["uid"]
+                        .as_str()
+                        .is_some_and(|u| self.app.terrain_group(u))
+                    && row["terrain"] == source["terrain"]
+                    && row["xform"] == pose
+                    && (!copy
+                        || (a != b
+                            && scene["groups"][0] == *source
+                            && scene["protos"][a] == original["protos"][a])),
+                "isolate the new hill, preserving its pose, contour settings and any original surface",
+            )?;
+            if edited {
+                let edges = mesh["edges"].as_array().ok_or("missing grid edges")?;
+                check(
+                    edges.iter().flat_map(|e| [&e["a"], &e["b"]]).any(|point| {
+                        [1.5, 1., 0.5]
+                            .iter()
+                            .enumerate()
+                            .all(|(i, &v)| point[i].as_f64().is_some_and(|c| (c - v).abs() < 1e-4))
+                    }),
+                    "lower only the new summit to 500 mm after reopening",
+                )?;
+            } else {
+                check(
+                    *mesh == original["protos"][a],
+                    "keep every grid triangle, soft edge and raised point",
+                )?;
+            }
+            Ok(())
+        };
+        // Adjusting the 4 m copy requires a separate explicit confirmation.
+        if copy && (66..=70).contains(&phase) {
+            check(
+                matches!(self.app.dialog, Some(Dialog::ReplaceArray(_)))
+                    && self.stored_view_scene()? == recall(64)?,
+                "review the distance change before replacing the copied grid",
+            )?;
+            if phase == 67 {
+                capture("spacing");
+            }
+            if phase >= 68 {
+                click(ctx, raw, phase - 68, "qa-replace-copies")?;
+            }
+            return Ok(true);
+        }
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        // After reopening the panel points to the last copy. A viewport
+        // pick must redirect the contour checkbox to the original hill.
+        if copy && (86..=96).contains(&phase) {
+            match phase {
+                86 => key(raw, Key::Space, plain),
+                87..=89 => self.pointer(raw, [0.25, 0.125, 0.], button(phase - 87))?,
+                90 => selected(&recall(73)?["groups"][0])?,
+                91..=93 => click(ctx, raw, phase - 91, "qa-terrain-show")?,
+                94 => {
+                    let mut expected = recall(73)?["groups"].clone();
+                    expected[0]["terrain"]["show_contours"] = json!(true);
+                    check(self.stored_groups()? == expected, "toggle only the picked hill")?;
+                    capture("original");
+                }
+                95 => key(raw, Key::Z, ctrl),
+                _ => {
+                    check(self.stored_groups()? == recall(73)?["groups"], "undo the contour toggle")?;
+                    key(raw, Key::Escape, plain);
+                }
+            }
+            return Ok(true);
+        }
+        let n = match phase {
+            97.. if copy => phase - 16,
+            71.. if copy => phase - 5,
+            _ => phase,
+        };
+        eprintln!(
+            "{suite} {n} selected={:?} count={}",
+            self.app.selected,
+            self.app.objects.len()
+        );
+        match n {
+            // Create a 500 mm grid and brush a 600 mm rise; first reopen in top view.
+            0..=46 => return self.terrain_cycle(ctx, raw, n, Some(&file)),
+            47 => key(raw, Key::Space, plain),
+            48..=50 => click(ctx, raw, n - 48, "qa-terrain-show")?,
+            51 => {
+                let groups = self.stored_groups()?;
+                check(
+                    groups[0]["terrain"]["show_contours"] == false
+                        && groups[0]["terrain"]["spacing"] == 1.,
+                    "save non-default contour visibility",
+                )?;
+                key(raw, Key::S, ctrl);
+            }
+            53..=55 => self.pointer(raw, [0.25, 0.125, 0.], button(n - 53))?,
+            56..=66 if !copy => {
+                let scene = self.stored_view_scene()?;
+                selected(&scene["groups"][0])?;
+                self.review_container_removal(ctx, raw, n - 27, suite, scene)?;
+            }
+            56 => {
+                let scene = self.stored_view_scene()?;
+                selected(&scene["groups"][0])?;
+                ctx.data_mut(|d| d.insert_temp(id.with(29u16), scene));
+                key(raw, Key::M, plain);
+            }
+            57..=59 => self.pointer(raw, [0.; 3], button(n - 57))?,
+            60 => raw.modifiers = Modifiers::CTRL,
+            62 => raw.events.push(Event::Text("4m,0,0".into())),
+            63 | 65 | 92 => key(raw, Key::Enter, plain),
+            64 | 66 => {
+                let scene = self.stored_view_scene()?;
+                verify(&scene, if n == 64 { 4. } else { 5. }, false)?;
+                selected(&scene["groups"][1])?;
+                ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                if n == 64 {
+                    raw.events.push(Event::Text("5m".into()));
+                }
+            }
+            67..=71 if copy => {
+                if n != 67 {
+                    let step = match n {
+                        69 => 29,
+                        71 => 66,
+                        _ => 64,
+                    };
+                    check(
+                        self.stored_view_scene()? == recall(step)?,
+                        "undo and redo the copy and spacing as separate edits",
+                    )?;
+                }
+                if n < 71 {
+                    key(raw, if n <= 68 { Key::Z } else { Key::Y }, ctrl);
+                }
+            }
+            67 | 69 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    self.app.dialog.is_none()
+                        && self.app.selected.is_empty()
+                        && self.app.objects.is_empty()
+                        && self.app.can_paste_in_place() == cut
+                        && scene["groups"] == json!([]),
+                    "remove only the reviewed hill and publish only the confirmed cut",
+                )?;
+                if n == 67 {
+                    ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                    key(raw, Key::Z, ctrl);
+                } else {
+                    check(scene == recall(67)?, "redo removal of the same terrain")?;
+                    capture("removed");
+                    if cut {
+                        key(raw, Key::V, ctrl | Modifiers::ALT);
+                    }
+                }
+            }
+            68 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    scene == recall(29)? && !self.app.dirty,
+                    "undo just the reviewed terrain removal",
+                )?;
+                selected(&scene["groups"][0])?;
+                key(raw, Key::Y, ctrl);
+            }
+            70 if cut => {
+                let scene = self.stored_view_scene()?;
+                verify(&scene, 0., false)?;
+                selected(&scene["groups"][0])?;
+                ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                key(raw, Key::Z, ctrl);
+            }
+            71 if cut => {
+                check(
+                    self.stored_view_scene()? == recall(67)?,
+                    "undo only the in-place paste",
+                )?;
+                key(raw, Key::Y, ctrl);
+            }
+            72 if copy || cut => {
+                check(
+                    self.stored_view_scene()? == recall(if copy { 66 } else { 70 })?,
+                    "redo the independent hill",
+                )?;
+                self.app.run(ctx, Action::FitModel);
+            }
+            73 | 97 => {
+                let scene = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                if n == 97 || copy || cut {
+                    capture(if n == 97 { "lowered" } else { "placed" });
+                }
+                key(raw, Key::S, ctrl);
+            }
+            75 | 99 => return self.terrain_cycle(ctx, raw, 42, Some(&file)),
+            77 | 101 => return self.terrain_cycle(ctx, raw, 44, Some(&file)),
+            78 | 102 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    scene == recall(if n == 78 { 73 } else { 97 })?
+                        && self.app.selected.is_empty()
+                        && self.app.current_clip().is_none(),
+                    "reopen only the saved terrain geometry and display settings",
+                )?;
+                if copy || cut {
+                    verify(&scene, if copy { 5. } else { 0. }, n == 102)?;
+                }
+                if n == 102 || !copy && !cut {
+                    self.app.run(ctx, Action::CloseProject);
+                }
+            }
+            79 | 80 => return self.terrain_cycle(ctx, raw, n - 78, Some(&file)),
+            81..=87 => return self.terrain_cycle(ctx, raw, n - 34, Some(&file)),
+            88..=90 => {
+                if n == 88 {
+                    let scene = self.stored_view_scene()?;
+                    ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                }
+                self.pointer(raw, [if copy { 6.5 } else { 1.5 }, 1., 0.6], button(n - 88))?;
+            }
+            91 => raw.events.push(Event::Text("-100mm".into())),
+            93 => {
+                let scene = self.stored_view_scene()?;
+                verify(&scene, if copy { 5. } else { 0. }, true)?;
+                let before = recall(88)?;
+                check(
+                    scene["groups"][target]["uid"] == before["groups"][target]["uid"],
+                    "edit the reopened terrain in place",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                key(raw, Key::Z, ctrl);
+            }
+            94 => {
+                check(
+                    self.stored_view_scene()? == recall(88)?,
+                    "undo just the second brush edit",
+                )?;
+                key(raw, Key::Y, ctrl);
+            }
+            95 => {
+                check(
+                    self.stored_view_scene()? == recall(93)?,
+                    "redo the brush edit at the copied location",
+                )?;
+                self.app
+                    .run(ctx, Action::Standard(crate::viewport::CubeFace::Front));
+            }
+            96 => self.app.run(ctx, Action::FitModel),
+            52 | 61 | 70..=72 | 74 | 76 | 98 | 100 => {}
+            _ => unreachable!(),
+        }
+        Ok(true)
+    }
+
+    fn review_container_removal(
+        &self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+        scene: serde_json::Value,
+    ) -> Result<(), String> {
+        use crate::app::actions::Dialog;
+        let cut = suite.ends_with("-cut");
+        let terrain = suite.starts_with("terrain-");
+        let id = egui::Id::new(suite);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let recall = |step: u16| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
+                .ok_or("missing reviewed container")
+        };
+        let revision = self
+            .app
+            .modeling
+            .revision()
+            .ok_or("missing container revision")?;
+        if n == 29 {
+            ctx.data_mut(|d| {
+                d.insert_temp(id.with(n), scene.clone());
+                d.insert_temp(id.with("revision"), revision.to_owned());
+            });
+        }
+        check(
+            self.app.current_clip().is_none()
+                && !self.app.dirty
+                && scene == recall(29)?
+                && ctx
+                    .data(|d| d.get_temp::<String>(id.with("revision")))
+                    .as_deref()
+                    == Some(revision),
+            "no edit, history entry or published clip before confirmation",
+        )?;
+        match n {
+            29 | 34 => {
+                check(
+                    self.app.dialog.is_none(),
+                    "close the cancelled review before retrying",
+                )?;
+                ctx.data_mut(|d| {
+                    d.remove::<egui::Pos2>(egui::Id::new("qa-review-deletion"));
+                    d.insert_temp(egui::Id::new("read-container-review"), id.with(n + 2));
+                });
+                if cut {
+                    key(raw, Key::X, ctrl);
+                } else {
+                    key(raw, Key::Delete, Modifiers::NONE);
+                }
+            }
+            33 => check(
+                self.app.dialog.is_none(),
+                "Escape cancels the first container review",
+            )?,
+            _ => {
+                check(
+                    matches!(self.app.dialog, Some(Dialog::Remove(_))),
+                    "review one whole container",
+                )?;
+                match n {
+                    31 | 36 => {
+                        let labels = ctx
+                            .data_mut(|d| {
+                                d.remove::<egui::Id>(egui::Id::new("read-container-review"));
+                                d.get_temp::<Vec<String>>(id.with(n))
+                            })
+                            .ok_or("missing painted container review")?;
+                        let group = &scene["groups"][usize::from(!terrain)];
+                        let uid = group["uid"].as_str().ok_or("missing container uid")?;
+                        let name = group["name"].as_str().ok_or("missing container name")?;
+                        let wall = scene["groups"][0]["uid"]
+                            .as_str()
+                            .ok_or("missing owner uid")?;
+                        let prefix = format!("{name} · ");
+                        check(
+                            labels.iter().any(|s| s == uid)
+                                && labels.iter().any(|s| {
+                                    s.strip_prefix(&prefix).is_some_and(|detail| {
+                                        if terrain {
+                                            detail == "删除整组地形、曲面和等高线设置"
+                                                || detail == "Entire terrain, including the surface and contour settings"
+                                        } else {
+                                            detail == "删除整组立体字、全部字形和文字设置"
+                                                || detail == "Entire sign, including all glyphs and text settings"
+                                        }
+                                    })
+                                })
+                                && (terrain || labels.iter().all(|s| s != wall))
+                                && (!cut || labels.iter().any(|s| {
+                                    s == "请在项目顶层粘贴。跨项目粘贴前，请保持源项目打开。"
+                                        || s == "Paste at the project root. Keep this project open to paste into another."
+                                }))
+                                && labels.iter().any(|s| {
+                                    if cut {
+                                        s == "确认剪切并删除" || s == "Cut and delete"
+                                    } else {
+                                        s == "确认删除" || s == "Confirm deletion"
+                                    }
+                                }),
+                            &format!("review the exact container and intended action: {labels:?}"),
+                        )?;
+                        if n == 31 {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                                egui::UserData::new(
+                                    self.path.with_file_name(format!("{suite}-review.png")),
+                                ),
+                            ));
+                        }
+                    }
+                    32 => key(raw, Key::Escape, Modifiers::NONE),
+                    37..=39 => click(ctx, raw, n - 37, "qa-review-deletion")?,
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn solid_removal_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<bool, String> {
+        let cut = suite == "solid-cut";
+        // The first 29 steps place I on the box, save, reopen, and click the sign.
+        // After a cut, re-enter the pasted sign in the viewport to rebuild O8墙.
+        match n {
+            0..=28 => return self.solid_text_cycle(ctx, raw, n, suite),
+            49 => return self.solid_text_cycle(ctx, raw, 21, suite),
+            51 => return self.solid_text_cycle(ctx, raw, 23, suite),
+            53..=80 if cut => return self.solid_text_cycle(ctx, raw, n - 29, suite),
+            53 => return self.solid_text_cycle(ctx, raw, 21, suite),
+            _ => {}
+        }
+        let ctrl = Modifiers::COMMAND | Modifiers::CTRL;
+        let id = egui::Id::new(suite);
+        let recall = |step: u16| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
+                .ok_or("missing sign removal snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        let selected = |scene: &serde_json::Value| {
+            let sign = &scene["groups"][1];
+            check(
+                self.app.edit_path.is_empty()
+                    && self.app.selected.len() == 1
+                    && self.app.part_selection.is_none()
+                    && self.app.selected_guides.is_empty()
+                    && sign["uid"] == self.app.selected[0]
+                    && self.app.solid_text_target().as_deref() == sign["uid"].as_str()
+                    && sign["text3d"]["settings"]["text"] == "I",
+                "keep the exact editable sign selected, not its letter or supporting wall",
+            )
+        };
+        eprintln!(
+            "{suite} {n} selected={:?} paste={}",
+            self.app.selected,
+            self.app.can_paste_in_place()
+        );
+        match n {
+            29..=39 => {
+                let scene = self.stored_view_scene()?;
+                selected(&scene)?;
+                self.review_container_removal(ctx, raw, n, suite, scene)?;
+            }
+            40 | 42 => {
+                let before = recall(29)?;
+                let scene = self.stored_view_scene()?;
+                check(
+                    self.app.dialog.is_none()
+                        && self.app.selected.is_empty()
+                        && self.app.part_selection.is_none()
+                        && self.app.can_paste_in_place() == cut
+                        && scene["groups"] == json!([before["groups"][0]])
+                        && scene["protos"][0] == before["protos"][0]
+                        && !self.app.outliner_groups.iter().any(|g| g.solid_text),
+                    "remove the sign and all its glyphs, retaining the complete wall",
+                )?;
+                if n == 40 {
+                    ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                    key(raw, Key::Z, ctrl);
+                } else {
+                    check(scene == recall(40)?, "redo the whole sign removal")?;
+                    capture("removed");
+                }
+            }
+            41 => {
+                let before = recall(29)?;
+                check(
+                    self.stored_view_scene()? == before && !self.app.dirty,
+                    "restore the complete sign and its metadata",
+                )?;
+                selected(&before)?;
+                key(raw, Key::Y, ctrl);
+            }
+            43 if cut => key(raw, Key::V, ctrl | Modifiers::ALT),
+            44 if cut => {
+                let before = recall(29)?;
+                let scene = self.stored_view_scene()?;
+                let old = &before["groups"][1];
+                let sign = &scene["groups"][1];
+                let glyph = &sign["children"][0];
+                let letter = &sign["text3d"]["letters"][0];
+                selected(&scene)?;
+                check(
+                    scene["groups"].as_array().is_some_and(|g| g.len() == 2)
+                        && scene["groups"][0] == before["groups"][0]
+                        && sign["uid"] != old["uid"]
+                        && sign["xform"] == old["xform"]
+                        && sign["text3d"]["settings"] == old["text3d"]["settings"]
+                        && sign["children"].as_array().is_some_and(|g| g.len() == 1)
+                        && glyph["uid"] != old["children"][0]["uid"]
+                        && letter[0] == glyph["uid"]
+                        && letter[1] == glyph["name"]
+                        && letter[2] == old["text3d"]["letters"][0][2],
+                    "paste one editable sign at the exact original pose with its own glyph links",
+                )?;
+                ctx.data_mut(|d| {
+                    // The standard sign edit cycle compares the next rebuild against this new owner.
+                    d.insert_temp(egui::Id::new("qa-sign-original"), scene["groups"].clone());
+                    d.insert_temp(id.with(n), scene);
+                });
+                key(raw, Key::Z, ctrl);
+            }
+            45 if cut => {
+                check(
+                    self.stored_view_scene()? == recall(40)?,
+                    "undo only the pasted sign",
+                )?;
+                key(raw, Key::Y, ctrl);
+            }
+            46 if cut => {
+                let pasted = recall(44)?;
+                check(
+                    self.stored_view_scene()? == pasted,
+                    "redo the in-place paste",
+                )?;
+                selected(&pasted)?;
+                capture("pasted");
+            }
+            47 => key(raw, Key::S, ctrl),
+            52 => check(
+                self.stored_view_scene()? == recall(if cut { 44 } else { 40 })?
+                    && self.app.selected.is_empty()
+                    && self.app.current_clip().is_none(),
+                "reopen only the wall or the wall and pasted sign without stale state",
+            )?,
+            43..=46 | 48 | 50 => {}
+            _ => unreachable!(),
+        }
+        Ok(true)
+    }
+
+    pub(super) fn container_transfer_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        phase: u16,
+        suite: &str,
+    ) -> Result<bool, String> {
+        use crate::viewport::CubeFace;
+        use std::sync::Arc;
+        let terrain = suite.starts_with("terrain-");
+        let insert = suite.ends_with("-insert");
+        let index = usize::from(!insert && !terrain);
+        let source = &format!("{suite}-source.fm");
+        if terrain && phase < 56 {
+            return self.terrain_history_cycle(ctx, raw, phase, &format!("{suite}-source"));
+        }
+        // Share the source clipboard, project switch, placement, save and history checks.
+        let n = match phase {
+            106.. if terrain => phase - 33,
+            _ if terrain => phase - 27,
+            _ => phase,
+        };
+        let file = format!("{suite}.fm");
+        let id = egui::Id::new(suite);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let plain = Modifiers::NONE;
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        let recall = |step: u16| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
+                .ok_or("missing cross-project container snapshot")
+        };
+        let clip = || {
+            self.app
+                .current_clip()
+                .and_then(|c| c.frozen.clone())
+                .ok_or("missing workbench container clip")
+        };
+        let selected = |row: &serde_json::Value| {
+            check(
+                self.app.edit_path.is_empty()
+                    && self.app.selected.len() == 1
+                    && self.app.selected[0] == row["uid"]
+                    && if terrain {
+                        !self.app.local_selection() && self.app.terrain_group(&self.app.selected[0])
+                    } else {
+                        self.app.solid_text_target().as_deref() == row["uid"].as_str()
+                    },
+                "keep one directly editable container at project level",
+            )
+        };
+        // Both terrain sources come from the same raised-grid workflow as
+        // terrain-copy. After transfer, reopen the destination, exercise the
+        // contour checkbox and brush the actual new summit in the viewport.
+        if terrain && (86..=105).contains(&phase) {
+            let step = phase - 86;
+            let original = recall(50)?;
+            let hill = &original["groups"][0];
+            let uid = hill["uid"].as_str().ok_or("missing transferred terrain")?;
+            eprintln!("{suite} edit {step} selected={:?}", self.app.selected);
+            match step {
+                0 | 1 => return self.terrain_cycle(ctx, raw, step + 1, Some(&file)),
+                2..=4 => click(ctx, raw, step - 2, "qa-terrain-show")?,
+                5 => {
+                    let mut expected = original["groups"].clone();
+                    expected[0]["terrain"]["show_contours"] = json!(true);
+                    check(
+                        self.app.terrain_group(uid) && self.stored_groups()? == expected,
+                        "toggle contours on the reopened destination only",
+                    )?;
+                    capture("contours");
+                }
+                6 => key(raw, Key::Z, ctrl),
+                7 => {
+                    let before = self.stored_view_scene()?;
+                    check(
+                        before["groups"] == original["groups"]
+                            && before["protos"] == original["protos"]
+                            && !self.app.dirty,
+                        "undo the destination contour change without touching the grid",
+                    )?;
+                    ctx.data_mut(|d| d.insert_temp(id.with(64u16), before));
+                }
+                8..=14 => return self.terrain_cycle(ctx, raw, step + 39, Some(&file)),
+                15..=17 => {
+                    let x = hill["xform"][12]
+                        .as_f64()
+                        .ok_or("missing pasted grid offset")? as f32;
+                    self.pointer(raw, [x + 1.5, 1., 0.6], button(step - 15))?;
+                }
+                18 => raw.events.push(Event::Text("-100mm".into())),
+                19 => key(raw, Key::Enter, plain),
+                _ => unreachable!(),
+            }
+            return Ok(true);
+        }
+        eprintln!(
+            "{suite} {n} selected={:?} active={} paste={}",
+            self.app.selected,
+            self.app.model_insert_active(),
+            self.app.paste_pending
+        );
+        match n {
+            // Copy a sign off a wall, or author a project containing only the sign.
+            0..=28 if !insert => return self.solid_text_cycle(ctx, raw, n, suite),
+            0 | 4..=12 => return self.solid_text_cycle(ctx, raw, n, suite),
+            1 => self.app.replay_recipe(
+                ctx,
+                json!({"version":1,"action":"apply","unit":"m","steps":[
+                    {"op":"define_layer","name":"Signs"},{"op":"activate_layer","name":"Signs"}
+                ]}),
+            )?,
+            2 | 31 => self.app.run(
+                ctx,
+                Action::Standard(if terrain || insert {
+                    CubeFace::Top
+                } else {
+                    CubeFace::Right
+                }),
+            ),
+            3 | 23 | 32 | 60 => {
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            13..=15 => {
+                check(
+                    self.app.solid_text_placement(),
+                    "place I on the origin of an empty project",
+                )?;
+                self.pointer(raw, [0.; 3], button(n - 13))?;
+            }
+            16 => {
+                let groups = self.stored_groups()?;
+                check(
+                    groups.as_array().is_some_and(|g| g.len() == 1)
+                        && groups[0]["text3d"]["settings"]["text"] == "I"
+                        && groups[0]["layer"] == "Signs",
+                    "the source contains just one sign on its own layer",
+                )?;
+                key(raw, Key::S, ctrl);
+            }
+            19 | 55 | 79 | 81 | 85 => {
+                check(!self.app.dirty, "close only the saved project")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            21 => self.child_values_cycle(ctx, raw, 46, source)?,
+            22 | 59 => self.app.run(
+                ctx,
+                Action::Standard(if insert {
+                    CubeFace::Front
+                } else {
+                    CubeFace::Right
+                }),
+            ),
+            26..=28 | 61..=63 => {
+                let groups = self.stored_groups()?;
+                self.pick_upright_sign(raw, &groups[0], button(n - if n < 29 { 26 } else { 61 }))?;
+            }
+            29 => {
+                let scene = self.stored_view_scene()?;
+                selected(&scene["groups"][index])?;
+                let rev = self
+                    .app
+                    .modeling
+                    .revision()
+                    .ok_or("missing container source revision")?
+                    .to_owned();
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with(n), scene);
+                    d.insert_temp(id.with("source-rev"), rev);
+                });
+                // Seed the private clip for both paths. Inserting a model must not replace it.
+                key(raw, Key::C, ctrl);
+            }
+            30 => {
+                let frozen = clip()?;
+                ctx.data_mut(|d| d.insert_temp(id.with("clip"), frozen));
+                self.child_values_cycle(ctx, raw, 0, &file)?;
+            }
+            33 | 42 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&self.path.with_file_name(&file))
+                        && self.app.can_paste_in_place()
+                        && !self.app.dirty,
+                    "open the independent destination with the original clip available",
+                )?;
+                if n == 33 {
+                    let before = self.stored_view_scene()?;
+                    ctx.data_mut(|d| d.insert_temp(id.with(n), before));
+                }
+                if insert {
+                    check(
+                        self.app.enabled(Action::InsertModel, ctx),
+                        "insert an open project",
+                    )?;
+                    self.app.run(ctx, Action::InsertModel);
+                } else {
+                    key(
+                        raw,
+                        Key::V,
+                        if n == 33 { ctrl } else { ctrl | Modifiers::ALT },
+                    );
+                }
+            }
+            35..=37 | 44..=46 if insert => {
+                click_model_source(ctx, raw, n - if n < 38 { 35 } else { 44 }, source)?
+            }
+            38 | 47..=49 if n == 38 || insert => {
+                check(
+                    (if insert {
+                        self.app.model_insert_active()
+                    } else {
+                        self.app.paste_pending
+                    }) && self.stored_view_scene()? == recall(33)?,
+                    "preview only in the receiving project",
+                )?;
+                self.pointer(
+                    raw,
+                    [0.5, 0., 0.],
+                    if n == 38 { None } else { button(n - 47) },
+                )?;
+            }
+            39 => capture("preview"),
+            40 => key(raw, Key::Escape, plain),
+            41 => check(
+                !self.app.model_insert_active()
+                    && !self.app.paste_pending
+                    && !self.app.dirty
+                    && self.stored_view_scene()? == recall(33)?,
+                "cancel placement without changing the destination",
+            )?,
+            50 => {
+                let original = recall(29)?;
+                let source = &original["groups"][index];
+                let scene = self.stored_view_scene()?;
+                let row = &scene["groups"][0];
+                let letter = &row["text3d"]["letters"][0];
+                let child = &row["children"][0];
+                let frozen = ctx
+                    .data(|d| d.get_temp::<Arc<formo_core::model::GeometryClip>>(id.with("clip")))
+                    .ok_or("missing original clipboard")?;
+                selected(row)?;
+                check(
+                    Arc::ptr_eq(&clip()?, &frozen)
+                        && scene["groups"].as_array().is_some_and(|g| g.len() == 1)
+                        && scene["camera"] == recall(33)?["camera"]
+                        && scene["views"] == recall(33)?["views"]
+                        && row["uid"] != source["uid"]
+                        && row["layer"] == source["layer"]
+                        && row["material"] == source["material"]
+                        && row["children"].as_array().is_some_and(|v| v.len() == 1)
+                        && child["uid"] != source["children"][0]["uid"],
+                    "one unwrapped independent root with destination camera and clip intact",
+                )?;
+                if terrain {
+                    check(
+                        row["terrain"] == source["terrain"]
+                            && row["terrain"]["show_contours"] == false
+                            && row["terrain"]["spacing"] == 1.
+                            && child["xform"] == source["children"][0]["xform"],
+                        "retain terrain identity, contour display and surface placement",
+                    )?;
+                } else {
+                    check(
+                        row["text3d"]["settings"] == source["text3d"]["settings"]
+                            && row["text3d"]["letters"]
+                                .as_array()
+                                .is_some_and(|v| v.len() == 1)
+                            && child["uid"] == letter[0]
+                            && child["name"] == letter[1]
+                            && letter[2] == source["text3d"]["letters"][0][2],
+                        "retain sign settings and rebind the letter to its new owner",
+                    )?;
+                }
+                let source_mesh = source["children"][0]["proto"]
+                    .as_u64()
+                    .ok_or("missing source mesh")? as usize;
+                let target_mesh =
+                    child["proto"].as_u64().ok_or("missing transferred mesh")? as usize;
+                check(
+                    scene["protos"][target_mesh] == original["protos"][source_mesh],
+                    "transfer the complete original mesh",
+                )?;
+                let mut expected: [f64; 16] =
+                    serde_json::from_value(source["xform"].clone()).map_err(|e| e.to_string())?;
+                if insert {
+                    expected[12] += 0.5;
+                }
+                check(
+                    expected.iter().enumerate().all(|(i, &v)| {
+                        row["xform"][i]
+                            .as_f64()
+                            .is_some_and(|p| (v - p).abs() < 1e-5)
+                    }),
+                    &format!(
+                        "place at the picked offset or exact original pose: {:?}",
+                        row["xform"]
+                    ),
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+            }
+            51 | 74 => key(raw, Key::Z, ctrl),
+            52 | 75 => {
+                check(
+                    self.stored_view_scene()? == recall(if n == 52 { 33 } else { 64 })?
+                        && !self.app.dirty,
+                    "undo only the intended destination edit",
+                )?;
+                key(raw, Key::Y, ctrl);
+            }
+            53 | 76 => {
+                check(
+                    self.stored_view_scene()? == recall(if n == 53 { 50 } else { 73 })?,
+                    "redo the exact destination state",
+                )?;
+                if n == 53 {
+                    key(raw, Key::S, ctrl);
+                } else {
+                    if terrain {
+                        self.app.run(ctx, Action::Standard(CubeFace::Front));
+                    }
+                    self.app.run(ctx, Action::FitModel);
+                }
+            }
+            56 | 80 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&self.path.with_file_name(source))
+                        && self.app.modeling.revision()
+                            == ctx
+                                .data(|d| d.get_temp::<String>(id.with("source-rev")))
+                                .as_deref()
+                        && self.stored_view_scene()? == recall(29)?
+                        && !self.app.dirty,
+                    "return to the unchanged original project and revision",
+                )?;
+            }
+            57 | 83 => self.child_values_cycle(ctx, raw, 46, &file)?,
+            58 | 84 => check(
+                self.stored_view_scene()? == recall(if n == 58 { 50 } else { 77 })?
+                    && self.app.selected.is_empty(),
+                "reopen the exact transferred or edited container",
+            )?,
+            64 => {
+                let scene = self.stored_view_scene()?;
+                selected(&scene["groups"][0])?;
+                check(
+                    self.app.enabled(Action::EditSolidText, ctx),
+                    "edit the directly picked destination sign",
+                )?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with(n), scene);
+                    d.remove::<egui::Pos2>(egui::Id::new("qa-sign-text"));
+                });
+                self.app.run(ctx, Action::EditSolidText);
+            }
+            65..=72 => return self.solid_text_cycle(ctx, raw, n - 31, suite),
+            73 => {
+                let placed = recall(50)?;
+                let rebuilt = self.stored_view_scene()?;
+                let row = &rebuilt["groups"][0];
+                let before = &placed["groups"][0];
+                check(
+                    row["uid"] == before["uid"]
+                        && row["xform"] == before["xform"]
+                        && row["layer"] == before["layer"],
+                    "edit the destination without changing its owner, placement or layer",
+                )?;
+                if terrain {
+                    let before_mesh = before["children"][0]["proto"]
+                        .as_u64()
+                        .ok_or("missing original grid")?
+                        as usize;
+                    let mesh = row["children"][0]["proto"]
+                        .as_u64()
+                        .ok_or("missing edited grid")? as usize;
+                    let edges = rebuilt["protos"][mesh]["edges"]
+                        .as_array()
+                        .ok_or("missing hill edges")?;
+                    check(
+                        self.app
+                            .terrain_group(row["uid"].as_str().ok_or("missing edited terrain")?)
+                            && row["children"][0]["uid"] == before["children"][0]["uid"]
+                            && row["terrain"] == before["terrain"]
+                            && rebuilt["protos"][mesh] != placed["protos"][before_mesh]
+                            && edges.iter().flat_map(|e| [&e["a"], &e["b"]]).any(|p| {
+                                [1.5, 1., 0.5].iter().enumerate().all(|(i, &v)| {
+                                    p[i].as_f64().is_some_and(|c| (c - v).abs() < 1e-4)
+                                })
+                            }),
+                        "lower the target summit to 500 mm in the same terrain and contour settings",
+                    )?;
+                } else {
+                    check(
+                        row["text3d"]["settings"]["text"] == "O8墙"
+                            && row["children"].as_array().is_some_and(|v| v.len() == 3),
+                        "rebuild only the destination glyphs",
+                    )?;
+                }
+                ctx.data_mut(|d| d.insert_temp(id.with(n), rebuilt));
+            }
+            77 => {
+                let scene = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                capture("edited");
+                key(raw, Key::S, ctrl);
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    fn pick_upright_sign(
+        &self,
+        raw: &mut RawInput,
+        row: &serde_json::Value,
+        button: Option<bool>,
+    ) -> Result<(), String> {
+        // I is centred on the local vertical, 50 mm in front of the baseline.
+        let pose: [f32; 16] =
+            serde_json::from_value(row["xform"].clone()).map_err(|e| e.to_string())?;
+        let hit = glam::Mat4::from_cols_array(&pose).transform_point3(glam::vec3(0., -0.05, 0.125));
+        self.pointer(raw, hit.to_array(), button)
+    }
+
+    pub(super) fn solid_copy_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<bool, String> {
+        // Reuse the actual wall placement, first reopen, and letter editor.
+        // Each suite has its own FM file even when run together.
+        match n {
+            0..=28 => return self.solid_text_cycle(ctx, raw, n, suite),
+            53 | 76 | 80 => return self.solid_text_cycle(ctx, raw, 21, suite),
+            55 | 78 => return self.solid_text_cycle(ctx, raw, 23, suite),
+            56..=57 => return self.solid_text_cycle(ctx, raw, n - 32, suite),
+            62..=69 => return self.solid_text_cycle(ctx, raw, n - 28, suite),
+            _ => {}
+        }
+        let turn = suite == "solid-turn";
+        let paste = suite == "solid-clipboard";
+        let ctrl = Modifiers::COMMAND | Modifiers::CTRL;
+        let plain = Modifiers::NONE;
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let id = egui::Id::new(suite);
+        let recall = |step: u16| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
+                .ok_or("missing sign copy snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        eprintln!("{suite} {n} selected={:?}", self.app.selected);
+        match n {
+            29 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    self.app.solid_text_target().as_deref() == scene["groups"][1]["uid"].as_str()
+                        && self.app.selected.len() == 1,
+                    "select the original sign as a whole",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                // Process-local workbench shortcuts only, never the OS clipboard.
+                if paste {
+                    key(raw, Key::C, ctrl);
+                } else {
+                    key(raw, if turn { Key::Q } else { Key::M }, plain);
+                }
+            }
+            30 if paste => {
+                check(
+                    self.app.enabled(Action::Paste, ctx)
+                        && self.stored_view_scene()? == recall(29)?,
+                    "copy the letters without changing the model",
+                )?;
+                let reference = self
+                    .app
+                    .current_clip()
+                    .ok_or("missing sign clip")?
+                    .reference;
+                ctx.data_mut(|d| d.insert_temp(id.with("reference"), reference));
+                key(raw, Key::V, ctrl);
+            }
+            30 if turn => key(raw, Key::ArrowRight, plain),
+            31..=33 => {
+                let anchor = if paste {
+                    check(
+                        self.app.paste_pending && self.stored_view_scene()? == recall(29)?,
+                        "preview the sign before placing at the wall-edge midpoint",
+                    )?;
+                    [4., 3., 1.]
+                } else {
+                    [4., 1.5, 0.]
+                };
+                self.pointer(raw, anchor, button(n - 31))?;
+            }
+            34..=36 if turn => self.pointer(raw, [4., 3., 0.], button(n - 34))?,
+            37 if !paste => raw.modifiers = Modifiers::CTRL,
+            39 if !paste => raw
+                .events
+                .push(Event::Text(if turn { "90°" } else { "0,500mm,0" }.into())),
+            40 if !paste => key(raw, Key::Enter, plain),
+            41 | 44 => {
+                let scene = self.stored_view_scene()?;
+                let before = recall(29)?;
+                let groups = scene["groups"].as_array().ok_or("missing signs")?;
+                let copies = if n == 41 { 1 } else { 2 };
+                check(
+                    groups.len() == copies + 2
+                        && groups[0] == before["groups"][0]
+                        && groups[1] == before["groups"][1]
+                        && !self.app.paste_pending,
+                    "preserve the wall and original sign when placing the copies",
+                )?;
+                let source = &groups[1];
+                let mut ids = std::collections::HashSet::new();
+                let mut meshes = std::collections::HashSet::new();
+                for (i, row) in groups[1..].iter().enumerate() {
+                    let glyph = &row["children"][0];
+                    let record = &row["text3d"]["letters"][0];
+                    check(
+                        ids.insert(row["uid"].as_str().ok_or("missing sign id")?)
+                            && ids.insert(glyph["uid"].as_str().ok_or("missing letter id")?)
+                            && meshes.insert(glyph["proto"].as_u64().ok_or("missing letter mesh")?)
+                            && row["children"].as_array().is_some_and(|v| v.len() == 1)
+                            && row["text3d"]["letters"]
+                                .as_array()
+                                .is_some_and(|v| v.len() == 1)
+                            && row["text3d"]["settings"] == source["text3d"]["settings"]
+                            && record[0] == glyph["uid"]
+                            && record[1] == "I"
+                            && glyph["name"] == "I"
+                            && record[2] == source["text3d"]["letters"][0][2],
+                        "each editable sign owns one independently identified glyph and mesh",
+                    )?;
+                    if i == 0 {
+                        continue;
+                    }
+                    // Local X follows wall Y. Rotate about the bottom edge midpoint,
+                    // or translate from the clip's own minimum corner.
+                    let (c, s, y, z) = if turn {
+                        if i == 1 {
+                            (0., 1., 0.5, 0.)
+                        } else {
+                            (-1., 0., 1.5, -1.)
+                        }
+                    } else {
+                        let dy = if paste {
+                            let p = ctx
+                                .data(|d| d.get_temp::<[f64; 3]>(id.with("reference")))
+                                .ok_or("missing clip grip")?;
+                            3. - p[1]
+                        } else {
+                            0.5
+                        };
+                        (1., 0., 1.5 + dy * i as f64, 1.)
+                    };
+                    check(
+                        [
+                            (1usize, c),
+                            (2, s),
+                            (4, -1.),
+                            (9, -s),
+                            (10, c),
+                            (12, 4.),
+                            (13, y),
+                            (14, z),
+                        ]
+                        .iter()
+                        .all(|&(j, v)| {
+                            row["xform"][j]
+                                .as_f64()
+                                .is_some_and(|value| (value - v).abs() < 1e-6)
+                        }),
+                        &format!(
+                            "place each sign in the expected wall frame: {:?}",
+                            row["xform"]
+                        ),
+                    )?;
+                }
+                ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+            }
+            42 => raw.events.push(Event::Text("2x".into())),
+            43 => key(raw, Key::Enter, plain),
+            45 => key(raw, Key::Z, ctrl),
+            46..=48 => {
+                let step = if n == 47 { 29 } else { 41 };
+                check(
+                    self.stored_view_scene()? == recall(step)?,
+                    "restore the original or first copy during undo/redo",
+                )?;
+                key(raw, if n == 46 { Key::Z } else { Key::Y }, ctrl);
+            }
+            49 => {
+                check(
+                    self.stored_view_scene()? == recall(44)?,
+                    "redo the complete sign array",
+                )?;
+                self.app.run(ctx, Action::FitModel);
+            }
+            50 | 73 => capture(if n == 50 { "array" } else { "edited" }),
+            51 | 74 => key(raw, Key::S, ctrl),
+            58..=60 => {
+                let array = recall(44)?;
+                if n == 58 {
+                    let reopened = self.stored_view_scene()?;
+                    check(
+                        reopened["groups"] == array["groups"]
+                            && reopened["protos"] == array["protos"]
+                            && self.app.selected.is_empty(),
+                        "reopen all signs, ready for an independent viewport pick",
+                    )?;
+                    ctx.data_mut(|d| d.insert_temp(id.with(n), reopened));
+                }
+                self.pick_upright_sign(raw, &array["groups"][3], button(n - 58))?;
+            }
+            61 => {
+                check(
+                    self.app.solid_text_target().as_deref()
+                        == recall(44)?["groups"][3]["uid"].as_str()
+                        && self.app.enabled(Action::EditSolidText, ctx),
+                    "edit the last copy by picking the letter",
+                )?;
+                ctx.data_mut(|d| d.remove::<egui::Pos2>(egui::Id::new("qa-sign-text")));
+                self.app.run(ctx, Action::EditSolidText);
+            }
+            70 => {
+                let edited = self.stored_view_scene()?;
+                let old = recall(44)?;
+                let last = &edited["groups"][3];
+                check(
+                    edited["groups"].as_array().is_some_and(|g| g.len() == 4)
+                        && (0..3).all(|i: usize| edited["groups"][i] == old["groups"][i])
+                        && last["uid"] == old["groups"][3]["uid"]
+                        && last["xform"] == old["groups"][3]["xform"]
+                        && last["text3d"]["settings"]["text"] == "O8墙"
+                        && last["children"].as_array().is_some_and(|v| v.len() == 3),
+                    "rebuild only the last sign at its stored placement",
+                )?;
+                for sign in [1usize, 2] {
+                    let mesh = old["groups"][sign]["children"][0]["proto"]
+                        .as_u64()
+                        .ok_or("missing original glyph mesh")?
+                        as usize;
+                    check(
+                        edited["protos"][mesh] == old["protos"][mesh],
+                        "the original lettering and its first copy still use the same geometry",
+                    )?;
+                }
+                ctx.data_mut(|d| d.insert_temp(id.with(n), edited));
+                key(raw, Key::Z, ctrl);
+            }
+            71 => {
+                check(
+                    self.stored_view_scene()? == recall(58)? && !self.app.dirty,
+                    "undo the independent rebuild",
+                )?;
+                key(raw, Key::Y, ctrl);
+            }
+            72 | 79 => check(
+                self.stored_view_scene()? == recall(70)?,
+                "redo and reopen the edited sign with its peers intact",
+            )?,
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    // The editor prepares outlines asynchronously. Only proceed once the
+    // actual dialog controls are visible and the new preview can be accepted.
+    pub(super) fn solid_text_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<bool, String> {
+        let mixed = suite == "solid-mixed";
+        let file = match suite {
+            "solid-mixed" => "solid-mixed.fm",
+            "solid-explode" => "solid-explode.fm",
+            "solid-copy" => "solid-copy.fm",
+            "solid-turn" => "solid-turn.fm",
+            "solid-clipboard" => "solid-clipboard.fm",
+            "solid-transfer" => "solid-transfer-source.fm",
+            "solid-insert" => "solid-insert-source.fm",
+            "solid-cut" => "solid-cut.fm",
+            "solid-delete" => "solid-delete.fm",
+            _ => "solid-text.fm",
+        };
+        let bidi = mixed && cfg!(windows);
+        let replacement = if bidi { "A אב 12 方" } else if mixed { "A 12 方" } else { "O8墙" };
+        if mixed && (34..46).contains(&n) {
+            if bidi {
+                if ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-sign-text"))).is_none() {
+                    return Ok(false);
+                }
+                match n {
+                    34..=36 => click(ctx, raw, n - 34, "qa-sign-font")?,
+                    38 => click(ctx, raw, 0, "qa-sign-menu")?,
+                    39 => scroll_to_option(ctx, raw, "sign", "Arial")?,
+                    42..=44 => click(ctx, raw, n - 42, "qa-sign-Arial")?,
+                    _ => {}
+                }
+            }
+            return Ok(true);
+        }
+        let n = if mixed && n >= 46 { n - 12 } else { n };
+        let path = self.path.with_file_name(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let snapshot = || self.stored_groups();
+        let original = egui::Id::new("qa-sign-original");
+        let updated = egui::Id::new("qa-sign-updated");
+        let recall = |id| ctx.data(|d| d.get_temp::<serde_json::Value>(id)).ok_or("missing saved sign");
+        match n {
+            0 | 23 | 49 => {
+                if n == 0 {
+                    fs::File::create_new(&path)
+                        .and_then(|mut f| f.write_all(&Document::default().export_fm()))
+                        .map_err(|e| e.to_string())?;
+                }
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: file.into(),
+                    bytes: fs::read(&path).map_err(|e| e.to_string())?,
+                    path: Some(path),
+                });
+            }
+            1 => self.app.replay_recipe(ctx, json!({
+                "version":1,"action":"apply","unit":"m","steps":[{"op":"box","size":[4,3,2]}]
+            }))?,
+            2 | 24 => self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Right)),
+            3 | 25 => {
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            29 => {
+                check(self.app.solid_text_target().is_some() && self.app.enabled(Action::EnterGroup, ctx),
+                    "pick the reopened sign as a group")?;
+                self.app.run(ctx, Action::EnterGroup);
+            }
+            30..=32 => self.pointer(raw, [4.05, 1.5, 1.125], button(n - 30))?,
+            4 | 33 => {
+                if n == 33 {
+                    check(self.app.edit_path.len() == 1 && self.app.part_selection.is_some(),
+                        "pick the letter itself inside the sign")?;
+                }
+                let action = if n == 4 { Action::NewSolidText } else { Action::EditSolidText };
+                check(self.app.enabled(action, ctx), "enable the sign editor after a viewport pick")?;
+                ctx.data_mut(|d| d.remove::<egui::Pos2>(egui::Id::new("qa-sign-text")));
+                self.app.run(ctx, action);
+            }
+            5..=9 | 34..=38 => {
+                check(self.app.edit_path.is_empty() && self.app.solid_text_modal(), "open the 3D text editor at the root")?;
+                if ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-sign-text"))).is_none() {
+                    return Ok(false);
+                }
+                let (start, text) = if n < 10 { (5, "I") } else { (34, replacement) };
+                number(ctx, raw, n - start, "qa-sign-text", text)?;
+            }
+            10..=12 | 39..=41 => {
+                check(self.app.solid_text_modal(), "wait for the sign preview")?;
+                if ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-sign-apply"))).is_none() {
+                    return Ok(false);
+                }
+                click(ctx, raw, n - if n < 13 { 10 } else { 39 }, "qa-sign-apply")?;
+            }
+            13..=15 => {
+                check(self.app.solid_text_placement(), "preview the sign on the right wall")?;
+                self.pointer(raw, [4., 1.5, 1.], button(n - 13))?;
+                if n == 15 {
+                    raw.events.push(Event::PointerGone);
+                }
+            }
+            16 => {
+                let groups = snapshot()?;
+                check(groups[1]["text3d"]["settings"]["text"] == "I"
+                    && groups[1]["children"].as_array().is_some_and(|c| c.len() == 1),
+                    "create one letter on the wall")?;
+                let host = self.app.native.as_ref().unwrap();
+                let doc = host.run(crate::native::Job::Refresh(self.app.session.clone().unwrap()))?;
+                let mesh = doc.mesh.ok_or("missing sign geometry")?;
+                let points = mesh.edges.iter().flat_map(|edge| edge.points);
+                check(points.clone().any(|[x,y,z]| (x-4.05).abs() < 1e-5
+                    && (y-1.5).abs() < 0.2 && (z-1.).abs() < 1e-5)
+                    && points.filter(|p| p[0] > 4.).all(|p| (p[0]-4.05).abs() < 1e-5),
+                    "extrude along the released face normal")?;
+                ctx.data_mut(|d| d.insert_temp(original, groups));
+                key(raw, Key::Z, ctrl);
+            }
+            17 => {
+                check(snapshot()? == json!([recall(original)?[0]]), "undo just the sign")?;
+                key(raw, Key::Y, ctrl);
+            }
+            18 | 44 => {
+                check(snapshot()? == recall(if n == 18 { original } else { updated })?, "redo the sign")?;
+                if mixed && n == 44 {
+                    if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                            std::path::PathBuf::from(dir).join("solid-mixed.png"),
+                        )));
+                    }
+                }
+                key(raw, Key::S, ctrl);
+            }
+            21 | 47 | 51 => {
+                check(!self.app.dirty, "save before closing the sign project")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            26..=28 => {
+                if n == 26 {
+                    check(snapshot()? == recall(original)?, "reopen the first sign")?;
+                }
+                self.pointer(raw, [4.05, 1.5, 1.125], button(n - 26))?;
+            }
+            42 => {
+                let groups = snapshot()?;
+                let old = recall(original)?;
+                check(groups[0] == old[0] && groups[1]["uid"] == old[1]["uid"]
+                    && groups[1]["xform"] == old[1]["xform"]
+                    && groups[1]["text3d"]["settings"]["text"] == replacement
+                    && (!bidi || groups[1]["text3d"]["settings"]["font"] == "Arial")
+                    && groups[1]["children"].as_array().is_some_and(|c| {
+                        c.len() == replacement.split_whitespace().flat_map(str::chars).count()
+                    }),
+                    "keep the sign placement and wall when rebuilding the letters")?;
+                ctx.data_mut(|d| d.insert_temp(updated, groups));
+                key(raw, Key::Z, ctrl);
+            }
+            43 => {
+                check(snapshot()? == recall(original)? && !self.app.dirty, "undo the letter rebuild")?;
+                key(raw, Key::Y, ctrl);
+            }
+            50 => {
+                check(snapshot()? == recall(updated)?, "reopen the rebuilt letters")?;
+                if bidi {
+                    let doc: serde_json::Value = serde_json::from_slice(&fs::read(path)
+                        .map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                    let scene = &doc["scene"];
+                    let mut letters = Vec::new();
+                    for child in scene["groups"][1]["children"].as_array().ok_or("letter groups")? {
+                        let proto = child["proto"].as_u64().ok_or("letter proto")? as usize;
+                        let left = scene["protos"][proto]["edges"].as_array().ok_or("letter edges")?
+                            .iter().filter_map(|e| e["a"][0].as_f64()).reduce(f64::min).ok_or("glyph x")?;
+                        letters.push((left, child["name"].as_str().ok_or("letter name")?));
+                    }
+                    let order = |v: &[(f64, &str)]| v.iter().map(|(_, name)| *name).collect::<String>();
+                    check(order(&letters) == "Aאב12方", "preserve logical glyph owners")?;
+                    letters.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    check(order(&letters) == "A12בא方", "keep numbers LTR inside the RTL span")?;
+                    check(ctx.fonts_mut(|fonts| {
+                        [egui::FontId::proportional(14.), crate::chrome::medium(14.)]
+                            .iter().all(|id| replacement.chars().all(|c| fonts.has_glyph(id, c)))
+                    }), "show the sign name and letter rows without missing glyphs")?;
+                }
+            }
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    pub(super) fn annotation_values_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        let ime = suite == "leader-ime";
+        let file = if ime { "leader-ime.fm" } else { "annotation-values.fm" };
         let path = self.path.with_file_name(file);
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let plain = Modifiers::NONE;
@@ -7625,7 +19136,7 @@ impl Replay {
                 "move the dimension line and preserve its anchors",
             )?;
             check(
-                l["text"] == "Facade"
+                l["text"] == (if ime { "北墙\nWall A" } else { "Facade" })
                     && l["anchor"] == json!([0., 2., 0.])
                     && close(&l["offset"][0], 1.)
                     && close(&l["offset"][1], -0.5 + delta),
@@ -7634,9 +19145,30 @@ impl Replay {
             Ok(())
         };
         eprintln!(
-            "annotation-values {n} dims={:?} labels={:?}",
+            "{suite} {n} dims={:?} labels={:?}",
             self.app.annotations.selected_dimensions, self.app.annotations.selected_labels
         );
+        // Exercise an IME candidate on the same anchored dimension and
+        // label. Continue through movement, history and reopening.
+        if ime && (19..=23).contains(&n) {
+            check(self.app.annotation_modal(), "keep editing the leader until explicit apply")?;
+            match n {
+                19 => raw.events.extend([
+                    Event::Ime(egui::ImeEvent::Enabled),
+                    Event::Ime(egui::ImeEvent::Preedit("beiqiang".into())),
+                ]),
+                20 => key(raw, Key::Enter, ctrl),
+                21 => {
+                    raw.events.push(Event::Ime(egui::ImeEvent::Commit("北墙".into())));
+                    key(raw, Key::Enter, ctrl);
+                }
+                22 => key(raw, Key::Enter, plain),
+                23 => raw.events.push(Event::Text("Wall A".into())),
+                _ => unreachable!(),
+            }
+            return Ok(());
+        }
+        let n = if ime && n >= 24 { n - 4 } else { n };
         match n {
             0 | 41 => {
                 if n == 0 {
@@ -7753,7 +19285,7 @@ impl Replay {
                 )?;
                 inspect(0.25)?;
                 if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir).join("annotation-values.png");
+                    let file = std::path::PathBuf::from(dir).join(format!("{suite}.png"));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
                 }
             }
@@ -8112,6 +19644,276 @@ impl Replay {
                 check(!self.app.dirty,"saved multi-selection")?;
                 self.app.run(ctx,Action::CloseProject);
             }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    // Each first copy and its 2x extension are distinct edits. Compare the
+    // selected rows against the actual children in that revision's FM scene.
+    pub(super) fn child_copy_history_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        let mixed = suite == "child-mixed-history";
+        let turn = suite == "child-turn-history";
+        let file = format!("{suite}.fm");
+        let n = if !mixed && n >= 11 { n + 9 } else { n };
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::COMMAND | Modifiers::CTRL;
+        let parent = usize::from(!mixed);
+        let id = egui::Id::new(suite);
+        let recall = |step: u16| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(step)))
+                .ok_or("missing child copy snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        let verify = |scene: &serde_json::Value, count: usize| -> Result<(), String> {
+            let before = recall(20)?;
+            let source = &before["groups"][parent];
+            let container = &scene["groups"][parent];
+            let rows = container["children"]
+                .as_array()
+                .ok_or("missing group members")?;
+            check(
+                self.app.edit_path.len() == 1
+                    && self.app.python_console.edit_ids.len() == 1
+                    && source["uid"] == self.app.python_console.edit_ids[0]
+                    && container["uid"] == source["uid"]
+                    && container["xform"] == source["xform"]
+                    && scene["groups"]
+                        .as_array()
+                        .is_some_and(|g| g.len() == parent + 1)
+                    && rows.len() == 2 + count,
+                "remain in the original parent, without extra roots or children",
+            )?;
+            let selected =
+                |row: &serde_json::Value| self.app.selected.iter().any(|id| row["uid"] == *id);
+            if mixed {
+                let p = self
+                    .app
+                    .part_selection
+                    .as_ref()
+                    .ok_or("missing mixed subgroup selection")?;
+                let local = p
+                    .parts()
+                    .find(|p| !p.closed())
+                    .ok_or("missing loose selection")?;
+                let sheet = rows
+                    .iter()
+                    .find(|r| !r["children"].is_array())
+                    .ok_or("missing loose panel")?;
+                let mesh = &scene["protos"]
+                    [sheet["proto"].as_u64().ok_or("missing loose definition")? as usize];
+                let first = source["children"]
+                    .as_array()
+                    .and_then(|c| c.iter().find(|r| r["children"].is_array()))
+                    .ok_or("missing original subgroup")?;
+                let groups = rows
+                    .iter()
+                    .filter(|r| r["children"].is_array())
+                    .collect::<Vec<_>>();
+                check(
+                    groups.len() == count + 1
+                        && groups.contains(&first)
+                        && groups.iter().all(|r| {
+                            selected(r)
+                                == if count == 0 {
+                                    r["uid"] == first["uid"]
+                                } else {
+                                    r["uid"] != first["uid"]
+                                }
+                        })
+                        && p.matches(&self.app.selected)
+                        && p.partial()
+                        && p.parts().count() == 1 + count.max(1)
+                        && p.parts().filter(|r| r.closed()).count() == count.max(1)
+                        && sheet["uid"] == local.id
+                        && p.counts() == [0, 3 * count, count.max(1)]
+                        && (4..4 + 3 * count).all(|i| local.edges.contains(&i))
+                        && if count == 0 {
+                            local.faces == [0]
+                        } else {
+                            (1..=count).all(|i| local.faces.contains(&i))
+                        },
+                    "select only the intended subgroup rows and loose face or new welded rims",
+                )?;
+                check(
+                    mesh["edges"]
+                        .as_array()
+                        .is_some_and(|e| e.len() == 4 + 3 * count)
+                        && mesh["faces"]
+                            .as_array()
+                            .is_some_and(|f| f.len() == 1 + count)
+                        && (0..=count).all(|i| {
+                            let y = i as f64;
+                            groups.iter().filter(|g| g["xform"][13] == y).count() == 1
+                                && mesh["faces"][i]["vertices"].as_array().is_some_and(|v| {
+                                    v.len() == 4
+                                        && [
+                                            [0., y, 0.],
+                                            [1., y, 0.],
+                                            [1., y + 1., 0.],
+                                            [0., y + 1., 0.],
+                                        ]
+                                        .iter()
+                                        .all(|c| v.contains(&json!(c)))
+                                })
+                        }),
+                    "one shared seam per panel and the matching closed copy beside it",
+                )?;
+            } else {
+                check(
+                    scene["groups"][0] == before["groups"][0]
+                        && scene["protos"] == before["protos"]
+                        && rows[0] == source["children"][0]
+                        && rows[1] == source["children"][1]
+                        && self.app.editable_child_selection(count.max(1))
+                        && self.app.selected.len() == count.max(1)
+                        && rows.iter().enumerate().all(|(i, r)| {
+                            r["component"] == true
+                                && r["proto"] == scene["groups"][0]["proto"]
+                                && selected(r) == if count == 0 { i == 0 } else { i >= 2 }
+                        }),
+                    "select only the intended instances and preserve the source, peer and external definition",
+                )?;
+                for (i, row) in rows.iter().skip(2).enumerate() {
+                    let transform = &row["xform"];
+                    let (c, s, y) = if !turn {
+                        (1., 0., 2. * (i + 1) as f64)
+                    } else if i == 0 {
+                        (0., 1., 0.)
+                    } else {
+                        (-1., 0., 0.)
+                    };
+                    check(
+                        [
+                            (0usize, c),
+                            (1, s),
+                            (4, -s),
+                            (5, c),
+                            (12, 2.),
+                            (13, y),
+                            (14, 0.),
+                        ]
+                        .iter()
+                        .all(|&(j, v)| transform[j].as_f64().is_some_and(|x| (x - v).abs() < 1e-8)),
+                        "place each child at its own distance or rotation about the picked pivot",
+                    )?;
+                }
+            }
+            Ok(())
+        };
+        eprintln!(
+            "{suite} {n} scope={:?} selected={:?} rows={:?}",
+            self.app.edit_path,
+            self.app.selected,
+            self.app.part_selection.as_ref().map(|p| p.counts())
+        );
+        match n {
+            0..=19 if mixed => self.mixed_review_cycle(ctx, raw, n, &file)?,
+            0..=10 => self.child_values_cycle(ctx, raw, n, &file)?,
+            20 | 32 | 35 => {
+                let scene = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(id.with(n), scene.clone()));
+                verify(
+                    &scene,
+                    if n == 20 {
+                        0
+                    } else if n == 32 {
+                        1
+                    } else {
+                        2
+                    },
+                )?;
+                if n == 20 {
+                    key(raw, if turn { Key::Q } else { Key::M }, plain);
+                }
+            }
+            21 if turn => key(raw, Key::ArrowUp, plain),
+            22..=24 if !mixed => self.pointer(
+                raw,
+                [2., 0., 0.],
+                [None, Some(true), Some(false)][usize::from(n - 22)],
+            )?,
+            25..=27 if turn => self.pointer(
+                raw,
+                [3., 0., 0.],
+                [None, Some(true), Some(false)][usize::from(n - 25)],
+            )?,
+            28 => raw.modifiers = Modifiers::CTRL,
+            30 => raw.events.push(Event::Text(
+                if turn {
+                    "90°"
+                } else if mixed {
+                    "0,1m,0"
+                } else {
+                    "0,2m,0"
+                }
+                .into(),
+            )),
+            31 | 34 => key(raw, Key::Enter, plain),
+            33 => raw.events.push(Event::Text("2x".into())),
+            36 => key(raw, Key::Z, ctrl),
+            37 | 38 | 40 | 41 => {
+                let (step, count) = match n {
+                    38 => (20, 0),
+                    41 => (35, 2),
+                    _ => (32, 1),
+                };
+                let scene = self.stored_view_scene()?;
+                check(
+                    scene == recall(step)?,
+                    "restore the precise child copy revision",
+                )?;
+                verify(&scene, count)?;
+                match n {
+                    37 => key(raw, Key::Z, ctrl),
+                    38 => capture("source"),
+                    40 => key(raw, Key::Y, ctrl),
+                    _ => {}
+                }
+            }
+            39 => key(raw, Key::Y, ctrl),
+            42 => self.app.run(ctx, Action::FitModel),
+            43 => {
+                let scene = self.stored_view_scene()?;
+                verify(&scene, 2)?;
+                ctx.data_mut(|d| d.insert_temp(id.with(n), scene));
+                capture("array");
+            }
+            44 => key(raw, Key::S, ctrl),
+            46 | 55 => {
+                check(!self.app.dirty, "save the group before closing")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            48 => self.child_values_cycle(ctx, raw, 46, &file)?,
+            49 => check(
+                self.stored_view_scene()? == recall(43)?
+                    && self.app.edit_path.is_empty()
+                    && self.app.selected.is_empty(),
+                "reopen the exact array at model level",
+            )?,
+            50..=52 => self.pointer(
+                raw,
+                [if mixed { 0.5 } else { 4.5 }, 0.5, 0.],
+                [None, Some(true), Some(false)][usize::from(n - 50)],
+            )?,
+            53 => self.app.run(ctx, Action::EnterGroup),
+            54 => check(
+                self.app.python_console.edit_ids.len() == 1
+                    && recall(43)?["groups"][parent]["uid"] == self.app.python_console.edit_ids[0]
+                    && self.app.objects.len() == 4,
+                "re-enter the same parent, with all four members intact",
+            )?,
+            21..=27 | 29 | 45 | 47 => {}
             _ => unreachable!(),
         }
         Ok(())
@@ -8656,6 +20458,1617 @@ impl Replay {
         Ok(())
     }
 
+    pub(super) fn selection_boundary_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        phase: u16,
+    ) -> Result<(), String> {
+        // The extra loose edge is outside the window but belongs to the same
+        // mesh. A whole-owner fallback would duplicate it with the panel.
+        let (file, n, all_hidden) = match phase {
+            0..=15 => ("selection-hidden-one.fm", phase, false),
+            16..=31 => ("selection-soft-one.fm", phase - 16, false),
+            _ => ("selection-hidden.fm", phase - 32, true),
+        };
+        let n = if !all_hidden && n >= 9 { n + 9 } else { n };
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let id = egui::Id::new(file);
+        let same_scene = |label: &str| -> Result<(), String> {
+            let expected = ctx
+                .data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing selection scene")?;
+            check(
+                self.stored_view_scene()? == expected,
+                "selection history and reopen",
+            )
+        };
+        eprintln!("{file} {n}");
+        match n {
+            0 => self.child_values_cycle(ctx, raw, 0, file)?,
+            1 => {
+                let mut mesh = json!({
+                    "points":[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[2,0,0],[2,1,0]],
+                    "edges":[[0,1],[1,2],[2,3],[3,0],[4,5]],"faces":[[[0,1,2,3]]]
+                });
+                if all_hidden {
+                    mesh["hidden"] = json!([0, 1, 2, 3]);
+                } else if phase < 16 {
+                    mesh["hidden"] = json!([0]);
+                } else {
+                    mesh["soft"] = json!([0]);
+                }
+                self.app.replay_recipe(ctx, json!({
+                    "version":1,"action":"apply","unit":"m","steps":[{"op":"build_mesh","mesh":mesh}]
+                }))?;
+            }
+            2 => {
+                self.app
+                    .run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+            }
+            3 => self.app.run(ctx, Action::FitModel),
+            4 => {
+                let scene = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(id.with("before"), scene));
+                self.pointer(raw, [-0.05, -0.05, 0.], None)?;
+            }
+            5 => self.pointer(raw, [-0.05, -0.05, 0.], Some(true))?,
+            6 => self.pointer(raw, [1.05, 1.05, 0.], None)?,
+            7 => self.pointer(raw, [1.05, 1.05, 0.], Some(false))?,
+            8 => {
+                check(
+                    self.app.local_selection()
+                        && self.app.part_selection.as_ref().is_some_and(|p| {
+                            p.partial()
+                                && p.faces == [0]
+                                && if all_hidden {
+                                    p.counts() == [0, 0, 1] && p.grip.segments.is_empty()
+                                } else {
+                                    p.counts() == [0, 3, 1]
+                                        && p.edges.iter().all(|e| (1..=3).contains(e))
+                                }
+                        }),
+                    "window selects the face with only its visible edges",
+                )?;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    self.path.with_file_name(file).with_extension("png"),
+                )));
+            }
+            9 => key(raw, Key::M, Modifiers::NONE),
+            10 => raw.modifiers = ctrl,
+            12 => raw.events.push(Event::Text("0,2m,0".into())),
+            13 => key(raw, Key::Enter, Modifiers::NONE),
+            14 => {
+                let scene = self.stored_view_scene()?;
+                let edges = scene["protos"]
+                    .as_array()
+                    .ok_or("missing protos")?
+                    .iter()
+                    .flat_map(|p| p["edges"].as_array().into_iter().flatten());
+                check(
+                    edges.clone().count() == 9
+                        && edges.filter(|e| e["hidden"] == true).count() == 8,
+                    "copy the panel without duplicating the separate wire",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("after"), scene));
+                key(raw, Key::Z, ctrl);
+            }
+            15 => {
+                same_scene("before")?;
+                key(raw, Key::Y, ctrl);
+            }
+            16 => same_scene("after")?,
+            17 => key(raw, Key::Space, Modifiers::NONE),
+            18 => key(raw, Key::S, ctrl),
+            20 | 24 => self.app.run(ctx, Action::CloseProject),
+            22 => self.child_values_cycle(ctx, raw, 46, file)?,
+            23 => same_scene(if all_hidden { "after" } else { "before" })?,
+            11 | 19 | 21 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn selection_endpoint_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "selection-endpoint.fm";
+        let id = egui::Id::new(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let recall = |label: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing endpoint snapshot")
+        };
+        eprintln!(
+            "{file} {n} selected={:?}",
+            self.app.part_selection.as_ref().map(|p| p.counts())
+        );
+        match n {
+            // A divided sheet, a disconnected wire in the same mesh and
+            // two guides which must survive grouping the wire alone.
+            0..=6 => self.mixed_preview_cycle(ctx, raw, n, file)?,
+            7..=9 | 15..=17 => {
+                if n == 15 {
+                    ctx.data_mut(|d| d.remove::<egui::Pos2>(egui::Id::new("qa-context-group")));
+                }
+                self.pointer(
+                    raw,
+                    [-1.6, 1., 0.],
+                    [None, Some(true), Some(false)]
+                        [usize::from(if n < 10 { n - 7 } else { n - 15 })],
+                )?;
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            10 => {
+                check(
+                    self.app
+                        .part_selection
+                        .as_ref()
+                        .is_some_and(|p| p.counts() == [1, 0, 0]),
+                    "an unrelated endpoint picks the vertex",
+                )?;
+                key(raw, Key::Escape, Modifiers::NONE);
+            }
+            12..=14 => self.pointer(
+                raw,
+                [-1.6, 0.5, 0.],
+                [None, Some(true), Some(false)][usize::from(n - 12)],
+            )?,
+            18 => {
+                check(
+                    self.app
+                        .part_selection
+                        .as_ref()
+                        .is_some_and(|p| p.counts() == [0, 1, 0])
+                        && self.app.enabled(Action::MakeGroup, ctx),
+                    "right-click the selected wire's endpoint without replacing the selection",
+                )?;
+                let scene = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(id.with("before"), scene));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    self.path.with_file_name("selection-endpoint.png"),
+                )));
+            }
+            19..=21 => click(ctx, raw, n - 19, "qa-context-group")?,
+            22 => {
+                let scene = self.stored_view_scene()?;
+                let child = &scene["groups"][1]["children"][0];
+                let proto = child["proto"].as_u64().ok_or("missing grouped wire")? as usize;
+                let sheet = &scene["protos"][0];
+                let wire = &scene["protos"][proto];
+                check(
+                    scene["groups"].as_array().is_some_and(|g| g.len() == 2)
+                        && sheet["faces"].as_array().is_some_and(|f| f.len() == 2)
+                        && sheet["edges"].as_array().is_some_and(|e| e.len() == 7)
+                        && wire["edges"].as_array().is_some_and(|e| e.len() == 1)
+                        && wire["faces"].as_array().is_some_and(Vec::is_empty)
+                        && scene["guides"] == recall("before")?["guides"],
+                    "group only the disconnected wire",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("after"), scene));
+                key(raw, Key::Z, ctrl);
+            }
+            23 => {
+                check(
+                    self.stored_view_scene()? == recall("before")?,
+                    "undo endpoint grouping",
+                )?;
+                key(raw, Key::Y, ctrl);
+            }
+            24 | 30 => check(
+                self.stored_view_scene()? == recall("after")?,
+                "redo and reopen endpoint grouping",
+            )?,
+            25 => key(raw, Key::S, ctrl),
+            27 | 31 => self.app.run(ctx, Action::CloseProject),
+            29 => self.child_values_cycle(ctx, raw, 46, file)?,
+            11 | 26 | 28 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn local_history_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        use crate::app::actions::{Dialog, NameTarget};
+        let component = suite == "component-undo-selection";
+        let wire = suite == "delete-undo-edge";
+        let hover = matches!(suite, "hover-delete" | "hover-delete-priority");
+        let file = format!("{suite}.fm");
+        let id = egui::Id::new(suite);
+        let plain = Modifiers::NONE;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let recall = |label: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing local history snapshot")
+        };
+        let capture = |suffix: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{suffix}.png")),
+            )))
+        };
+        let pick = || -> Result<_, String> {
+            let p = self
+                .app
+                .part_selection
+                .as_ref()
+                .ok_or("missing local pick")?;
+            check(
+                p.partial()
+                    && p.others.is_empty()
+                    && p.matches(&self.app.selected)
+                    && self.app.selected_guides.is_empty()
+                    && p.counts() == if wire { [0, 1, 0] } else { [0, 0, 1] },
+                "one local element without selecting the owner, neighbor or guides",
+            )?;
+            Ok(json!([p.id, p.edges, p.faces]))
+        };
+        eprintln!(
+            "{file} {n} selected={:?} parts={:?}",
+            self.app.selected,
+            self.app.part_selection.as_ref().map(|p| p.counts())
+        );
+        if hover && (4..=13).contains(&n) {
+            let priority = suite == "hover-delete-priority";
+            let under_cursor = [if priority { 1.5 } else { 0.5 }, 0.5, 0.];
+            let unchanged = || -> Result<(), String> {
+                check(
+                    self.stored_view_scene()? == recall("before")?
+                        && self.app.modeling.revision() == recall("revision")?.as_str(),
+                    "the deletion review cannot change model data or history",
+                )
+            };
+            let left = || -> Result<(), String> {
+                let before = recall("before")?;
+                check(
+                    pick()? == json!([before["groups"][0]["uid"], [], [0]]),
+                    "review the left face alone, even when the cursor moved to its neighbor",
+                )
+            };
+            match n {
+                4..=6 if priority => self.pointer(
+                    raw,
+                    [0.5, 0.5, 0.],
+                    [None, Some(true), Some(false)][usize::from(n - 4)],
+                )?,
+                4..=6 => self.pointer(raw, under_cursor, None)?,
+                7 => {
+                    let scene = self.stored_view_scene()?;
+                    let rev = self
+                        .app
+                        .modeling
+                        .revision()
+                        .ok_or("missing sheet revision")?;
+                    ctx.data_mut(|d| {
+                        d.insert_temp(id.with("before"), scene);
+                        d.insert_temp(id.with("revision"), json!(rev));
+                    });
+                    self.pointer(raw, under_cursor, None)?;
+                }
+                8 | 12 | 13 => {
+                    unchanged()?;
+                    check(
+                        self.app.dialog.is_none(),
+                        "close the first review before retrying",
+                    )?;
+                    if priority {
+                        left()?;
+                    } else {
+                        check(
+                            self.app.selected.is_empty()
+                                && self.app.part_selection.is_none()
+                                && self.app.selected_guides.is_empty(),
+                            "hover and Escape must leave the original selection empty",
+                        )?;
+                    }
+                    if n == 12 {
+                        self.pointer(raw, under_cursor, None)?;
+                    } else {
+                        ctx.data_mut(|d| {
+                            d.remove::<egui::Pos2>(egui::Id::new("qa-review-deletion"))
+                        });
+                        key(raw, Key::Delete, plain);
+                    }
+                }
+                9..=11 => {
+                    unchanged()?;
+                    left()?;
+                    check(
+                        matches!(self.app.dialog, Some(Dialog::Remove(_))),
+                        "show a cancellable review before deleting a face",
+                    )?;
+                    if n == 10 {
+                        let local = pick()?;
+                        ctx.data_mut(|d| d.insert_temp(id.with("pick"), local));
+                        capture("review");
+                    }
+                    if n == 11 {
+                        key(raw, Key::Escape, plain);
+                    }
+                }
+                _ => unreachable!(),
+            }
+            return Ok(());
+        }
+        // The hover cases retry the same hit and rejoin the standard review,
+        // confirmation, history, and save/reopen assertions at step 8.
+        let n = if hover && n >= 14 { n - 6 } else { n };
+        let n = if !component && n >= 18 { n + 9 } else { n };
+        match n {
+            // New isolated divided sheet, with a disconnected wire and two guides.
+            0..=3 => self.mixed_preview_cycle(ctx, raw, n, &file)?,
+            4..=6 => self.pointer(
+                raw,
+                [if wire { -1.6 } else { 0.5 }, 0.5, 0.],
+                [None, Some(true), Some(false)][usize::from(n - 4)],
+            )?,
+            7 => {
+                let before = self.stored_view_scene()?;
+                let local = pick()?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), before);
+                    d.insert_temp(id.with("pick"), local);
+                    d.remove::<egui::Pos2>(egui::Id::new("qa-review-deletion"));
+                });
+                key(raw, if component { Key::G } else { Key::Delete }, plain);
+            }
+            8..=12 => {
+                check(
+                    self.stored_view_scene()? == recall("before")? && pick()? == recall("pick")?,
+                    "do not commit or retarget before confirmation",
+                )?;
+                if component {
+                    check(
+                        matches!(
+                            self.app.dialog,
+                            Some(Dialog::Name {
+                                target: NameTarget::LocalComponent { .. },
+                                ..
+                            })
+                        ),
+                        "review only a local component",
+                    )?;
+                    if n == 10 {
+                        raw.events.push(Event::Text("Panel A".into()));
+                    }
+                    if n == 12 {
+                        key(raw, Key::Enter, plain);
+                    }
+                } else {
+                    check(
+                        matches!(self.app.dialog, Some(Dialog::Remove(_))),
+                        "require the local deletion review",
+                    )?;
+                    if n >= 10 {
+                        click(ctx, raw, n - 10, "qa-review-deletion")?;
+                    }
+                }
+            }
+            13 | 17 => {
+                let scene = self.stored_view_scene()?;
+                let before = recall("before")?;
+                let mesh = &scene["protos"][0];
+                let original = &before["protos"][0];
+                let edges = mesh["edges"].as_array().ok_or("missing loose edges")?;
+                let faces = mesh["faces"].as_array().ok_or("missing loose faces")?;
+                let mut remaining = original["edges"]
+                    .as_array()
+                    .ok_or("missing original edges")?
+                    .iter()
+                    .filter(|e| !wire || e["a"][0].as_f64().is_some_and(|x| x >= 0.));
+                check(
+                    self.app.dialog.is_none()
+                        && scene["guides"] == before["guides"]
+                        && scene["groups"][0]["uid"] == before["groups"][0]["uid"]
+                        && edges.len() == if wire { 7 } else { 8 }
+                        && remaining.all(|e| edges.contains(e))
+                        && faces.len() == if wire { 2 } else { 1 }
+                        && faces.contains(&original["faces"][1])
+                        && (!wire || faces.contains(&original["faces"][0])),
+                    "keep the neighbor, all unaffected edges and both guides",
+                )?;
+                if component {
+                    check(
+                        self.app.selected.len() == 1
+                            && !self.app.local_selection()
+                            && self.app.component_targets() == self.app.selected
+                            && self.app.outliner_groups.iter().any(|r| {
+                                r.component && r.name == "Panel A" && r.id == self.app.selected[0]
+                            }),
+                        "select only the new component on creation and redo",
+                    )?;
+                } else {
+                    check(
+                        self.app.selected.is_empty()
+                            && self.app.part_selection.is_none()
+                            && scene["groups"].as_array().is_some_and(|g| g.len() == 1),
+                        "no selection after confirmed deletion or redo",
+                    )?;
+                }
+                if n == 13 {
+                    ctx.data_mut(|d| d.insert_temp(id.with("after"), scene));
+                } else {
+                    check(
+                        scene == recall("after")?,
+                        "redo the exact component or deletion",
+                    )?;
+                }
+            }
+            14 | 18 | 24 => key(raw, Key::Z, ctrl),
+            15 | 19 => {
+                check(
+                    self.stored_view_scene()? == recall("before")? && pick()? == recall("pick")?,
+                    "restore the exact hit, owner and scene on undo",
+                )?;
+                if n == 15 {
+                    capture("undo");
+                } else {
+                    key(raw, Key::M, plain);
+                }
+            }
+            16 => key(raw, Key::Y, ctrl),
+            20 => raw.events.push(Event::Text("125mm,0,0".into())),
+            21 => key(raw, Key::Enter, plain),
+            22 => {
+                let scene = self.stored_view_scene()?;
+                let before = recall("before")?;
+                let mesh = &scene["protos"][0];
+                let mut expected = before["protos"][0].clone();
+                let shift = |point: &mut serde_json::Value| {
+                    if let Some(x) = point[0].as_f64().filter(|x| *x == 0. || *x == 1.) {
+                        point[0] = json!(x + 0.125);
+                    }
+                };
+                for edge in expected["edges"].as_array_mut().ok_or("missing edges")? {
+                    shift(&mut edge["a"]);
+                    shift(&mut edge["b"]);
+                }
+                for face in expected["faces"].as_array_mut().ok_or("missing faces")? {
+                    for point in face["vertices"].as_array_mut().ok_or("missing face ring")? {
+                        shift(point);
+                    }
+                }
+                // Moving the panel writes a topology revision, even when
+                // all rows survive in order. Check it apart from placement.
+                let history = &scene["groups"][0]["ext"]["formo.topology.v1"];
+                let [update] = history.as_array().ok_or("missing move lineage")?.as_slice() else {
+                    return Err("expected one topology revision for the face move".into());
+                };
+                check(
+                    update["before"].is_string()
+                        && update["after"].is_string()
+                        && update["before"] != update["after"]
+                        && update["input"] == json!([8, 8, 2])
+                        && update["output"] == update["input"]
+                        && update["relations"] == json!([]),
+                    "the move preserves all original vertex, edge and face indices",
+                )?;
+                let mut groups = before["groups"].clone();
+                groups[0]["ext"]["formo.topology.v1"] = history.clone();
+                check(scene["groups"] == groups, "preserve owner and placement")?;
+                check(scene["guides"] == before["guides"], "preserve both guides")?;
+                check(mesh["edges"] == expected["edges"], "move only the selected rim and seam")?;
+                check(mesh["faces"] == expected["faces"], "link only the shared corners")?;
+                ctx.data_mut(|d| d.insert_temp(id.with("moved"), scene));
+            }
+            25 => {
+                check(
+                    self.stored_view_scene()? == recall("before")?,
+                    "undo only the local move",
+                )?;
+                key(raw, Key::Y, ctrl);
+            }
+            26 | 32 => check(
+                self.stored_view_scene()? == recall(if component { "moved" } else { "after" })?,
+                "redo and reopen the exact final scene",
+            )?,
+            27 => {
+                capture("result");
+                key(raw, Key::S, ctrl);
+            }
+            29 | 33 => self.app.run(ctx, Action::CloseProject),
+            31 => self.child_values_cycle(ctx, raw, 46, &file)?,
+            23 | 28 | 30 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn mixed_group_history_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        explode: bool,
+    ) -> Result<(), String> {
+        let file = if explode {
+            "group-explode-selection.fm"
+        } else {
+            "group-undo-move.fm"
+        };
+        let id = egui::Id::new(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let plain = Modifiers::NONE;
+        let recall = |name: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(name)))
+                .ok_or("missing mixed group snapshot")
+        };
+        let capture = |suffix: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path
+                    .with_file_name(file)
+                    .with_extension(format!("{suffix}.png")),
+            )))
+        };
+        let wrapper = || -> Result<(), String> {
+            let rows = &self.app.outliner_groups;
+            check(
+                self.app.selected.len() == 1
+                    && !self.app.local_selection()
+                    && self.app.enabled(Action::Explode, ctx)
+                    && rows
+                        .iter()
+                        .any(|r| r.id == self.app.selected[0] && !r.component && r.depth == 0)
+                    && rows
+                        .iter()
+                        .filter(|r| r.parent.as_ref() == self.app.selected.first())
+                        .count()
+                        == 2,
+                "select just the new container of the local geometry and the instance",
+            )
+        };
+        let mixed = |released: bool| -> Result<_, String> {
+            let p = self
+                .app
+                .part_selection
+                .as_ref()
+                .ok_or("missing local selection")?;
+            let picked = recall("before")?["groups"][2]["uid"].clone();
+            let local = p
+                .parts()
+                .find(|r| !r.closed())
+                .ok_or("missing loose owner")?;
+            let expected = if released {
+                [0, 4, 1]
+            } else if explode {
+                [0, 0, 1]
+            } else {
+                [0, 1, 0]
+            };
+            check(
+                self.app.selected.len() == 2
+                    && self.app.local_selection()
+                    && p.parts().count() == 2
+                    && p.counts() == expected
+                    && p.parts().any(|r| r.closed() && picked == r.id),
+                &format!(
+                    "expected {expected:?} and the original selected component, got {:?}",
+                    p.counts()
+                ),
+            )?;
+            Ok(json!([local.id, local.edges, local.faces]))
+        };
+        let check_result = |scene: &serde_json::Value| -> Result<(), String> {
+            let before = recall("before")?;
+            let roots = scene["groups"].as_array().ok_or("missing group result")?;
+            // A lifted straight panel keeps its own ID when welding back.
+            // Derive it from the saved group, independently of the selection.
+            let grouped = recall("grouped")?;
+            let owner = if explode {
+                &grouped["groups"]
+                    .as_array()
+                    .and_then(|rows| {
+                        rows.iter()
+                            .find_map(|r| r["children"].as_array().filter(|c| c.len() == 2))
+                    })
+                    .and_then(|children| children.iter().find(|c| c["component"] != true))
+                    .ok_or("missing grouped loose panel")?["uid"]
+            } else {
+                &before["groups"][0]["uid"]
+            };
+            let root = |i: usize| {
+                let uid = if i == 0 {
+                    owner
+                } else {
+                    &before["groups"][i]["uid"]
+                };
+                roots
+                    .iter()
+                    .find(|r| uid.is_string() && &r["uid"] == uid)
+                    .ok_or("missing expected panel or original instance")
+            };
+            let mesh = &scene["protos"][root(0)?["proto"]
+                .as_u64()
+                .ok_or("missing loose prototype")?
+                as usize];
+            let edges = mesh["edges"].as_array().ok_or("missing original edges")?;
+            let vertical = |x: f64, hidden: bool| {
+                edges
+                    .iter()
+                    .filter(|e| {
+                        (e["hidden"] == true) == hidden
+                            && e["a"][0] == x
+                            && e["b"][0] == x
+                            && ((e["a"][1] == 0. && e["b"][1] == 1.)
+                                || (e["a"][1] == 1. && e["b"][1] == 0.))
+                    })
+                    .count()
+                    == 1
+            };
+            check(
+                roots.len() == 3
+                    && root(1)?["proto"] == root(2)?["proto"]
+                    && root(1)?["xform"] == before["groups"][1]["xform"]
+                    && root(2)?["xform"][12] == if explode { 4. } else { 4.125 }
+                    && mesh["faces"].as_array().is_some_and(|f| f.len() == 2)
+                    && edges.len() == 9
+                    && vertical(1.25, true)
+                    && vertical(3.75, false)
+                    && vertical(1.5, false)
+                    && vertical(2.5, false)
+                    && vertical(if explode { 3.5 } else { 3.625 }, false),
+                "one shared seam, stationary unrelated wires and only the intended instance motion",
+            )?;
+            if explode && n == 17 {
+                let local = mixed(true)?;
+                let rim = local[1].as_array().ok_or("missing released rim")?;
+                let face = local[2][0].as_u64().ok_or("missing released face")? as usize;
+                check(
+                    local[0] == root(0)?["uid"]
+                        && mesh["faces"][face]["vertices"]
+                            .as_array()
+                            .is_some_and(|ring| {
+                                ring.len() == 4
+                                    && ring.iter().all(|point| point[0] == 1.5 || point[0] == 2.5)
+                            })
+                        && rim.iter().all(|i| {
+                            let Some(edge) = i.as_u64().and_then(|i| edges.get(i as usize)) else {
+                                return false;
+                            };
+                            edge["hidden"] != true
+                                && ["a", "b"]
+                                    .iter()
+                                    .all(|&end| edge[end][0] == 1.5 || edge[end][0] == 2.5)
+                        }),
+                    "the released rim excludes the neighboring face and both detached wires",
+                )?;
+            }
+            Ok(())
+        };
+        eprintln!(
+            "{file} {n} selected={} parts={:?}",
+            self.app.selected.len(),
+            self.app.part_selection.as_ref().map(|p| p.counts())
+        );
+        // Two neighboring faces plus a hidden and a visible wire in the
+        // same owner. Moving a whole owner would displace all four.
+        if n == 1 {
+            return self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"build_mesh","mesh":{
+                    "points":[[1.5,0,0],[2.5,0,0],[3.5,0,0],[1.5,1,0],[2.5,1,0],[3.5,1,0],
+                        [1.25,0,0],[1.25,1,0],[3.75,0,0],[3.75,1,0]],
+                    "edges":[[2,5],[6,7],[8,9],[1,4]],"hidden":[1],"faces":[[[0,1,4,3]],[[1,2,5,4]]]
+                }},
+                {"op":"rectangle","as":"panel","size":[1,1]},
+                {"op":"make_component","target":{"ref":"panel"}},
+                {"op":"instance","target":{"ref":"panel"},"origin":[4,0,0]}
+            ]}));
+        }
+        match n {
+            0 | 2 | 3 => self.child_values_cycle(ctx, raw, n, file)?,
+            4..=9 => {
+                let add = n >= 7;
+                let x = if add {
+                    4.5
+                } else if explode {
+                    2.
+                } else {
+                    3.5
+                };
+                self.pointer(
+                    raw,
+                    [x, 0.5, 0.],
+                    [None, Some(true), Some(false)][usize::from((n - 4) % 3)],
+                )?;
+                if add {
+                    raw.modifiers = ctrl;
+                    if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                        *modifiers = ctrl;
+                    }
+                }
+            }
+            10 => {
+                let before = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(id.with("before"), before));
+                let pick = mixed(false)?;
+                ctx.data_mut(|d| d.insert_temp(id.with("pick"), pick));
+                key(raw, Key::G, ctrl);
+            }
+            11 => {
+                wrapper()?;
+                let grouped = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(id.with("grouped"), grouped));
+            }
+            12 | 18 => key(raw, Key::Z, ctrl),
+            13 => {
+                check(
+                    self.stored_view_scene()? == recall("before")?
+                        && mixed(false)? == recall("pick")?,
+                    "undo restores the original subelement, not its owner",
+                )?;
+                capture("undo");
+            }
+            14 if explode => key(raw, Key::Y, ctrl),
+            15 if explode => {
+                wrapper()?;
+                check(
+                    self.stored_view_scene()? == recall("grouped")?,
+                    "redo the same group",
+                )?;
+            }
+            16 if explode => key(raw, Key::G, ctrl | Modifiers::SHIFT),
+            14 => key(raw, Key::M, plain),
+            15 => raw.events.push(Event::Text("125mm,0,0".into())),
+            16 => key(raw, Key::Enter, plain),
+            17 => {
+                let scene = self.stored_view_scene()?;
+                check_result(&scene)?;
+                ctx.data_mut(|d| d.insert_temp(id.with("result"), scene));
+                capture("result");
+            }
+            19 => {
+                check(
+                    self.stored_view_scene()?
+                        == recall(if explode { "grouped" } else { "before" })?,
+                    "undo just the follow-up edit",
+                )?;
+                key(raw, Key::Y, ctrl);
+            }
+            20 | 26 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    scene == recall("result")?,
+                    "preserve the follow-up edit through redo and reopen",
+                )?;
+                check_result(&scene)?;
+            }
+            21 => key(raw, Key::S, ctrl),
+            23 | 27 => self.app.run(ctx, Action::CloseProject),
+            25 => self.child_values_cycle(ctx, raw, 46, file)?,
+            22 | 24 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn mixed_unique_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "mixed-unique.fm";
+        let id = egui::Id::new(file);
+        let ctrl = Modifiers::COMMAND | Modifiers::CTRL;
+        let mixed = || -> Result<_, String> {
+            let part = self
+                .app
+                .part_selection
+                .as_ref()
+                .ok_or("missing mixed selection")?;
+            let rows = &self.app.objects;
+            check(
+                rows.len() == 3
+                    && self.app.selected.len() == 2
+                    && part.counts() == [0, 1, 0]
+                    && part.parts().any(|p| p.id == rows[2].id && p.closed()),
+                "keep the selected edge and the right-hand component",
+            )?;
+            let edge = part
+                .parts()
+                .find(|p| p.id == rows[0].id)
+                .ok_or("missing edge owner")?;
+            Ok(json!([edge.id, edge.edges, rows[2].id]))
+        };
+        let recall = |label: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing unique snapshot")
+        };
+        let state = || -> Result<_, String> {
+            Ok(json!([
+                self.stored_view_scene()?,
+                mixed()?,
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ]))
+        };
+        let capture = |name| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(name),
+            )))
+        };
+        eprintln!(
+            "{file} {n} selected={} local={:?}",
+            self.app.selected.len(),
+            self.app.part_selection.as_ref().map(|p| p.counts())
+        );
+        match n {
+            0..=3 => self.group_feedback_cycle(ctx, raw, n, file)?,
+            4..=9 | 12..=14 => {
+                let add = (7..=9).contains(&n);
+                let step = if n >= 12 { n - 12 } else { (n - 4) % 3 };
+                self.pointer(
+                    raw,
+                    [if add { 4.5 } else { 3. }, 0.5, 0.],
+                    [None, Some(true), Some(false)][usize::from(step)],
+                )?;
+                if add {
+                    raw.modifiers = ctrl;
+                    if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                        *modifiers = ctrl;
+                    }
+                } else if n >= 12
+                    && let Some(Event::PointerButton { button, .. }) = raw.events.last_mut()
+                {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            10 => {
+                let rows = &self.app.outliner_groups;
+                check(
+                    rows[1].definition.is_some() && rows[1].definition == rows[2].definition,
+                    "two linked components before detaching one",
+                )?;
+                let before = state()?;
+                ctx.data_mut(|d| d.insert_temp(id.with("before"), before));
+                key(raw, Key::G, Modifiers::NONE);
+            }
+            11 => {
+                check(
+                    self.app.command_notice.as_ref().is_some_and(|(until, s)| {
+                        *until > ctx.input(|i| i.time)
+                            && (s.contains("嵌套") || s.to_ascii_lowercase().contains("nested"))
+                    }) && self.app.dialog.is_none()
+                        && state()? == recall("before")?,
+                    "G explains nested components without dropping the edge or editing history",
+                )?;
+                capture("mixed-unique-notice.png");
+                ctx.data_mut(|d| d.remove::<egui::Pos2>(egui::Id::new("qa-context-unique")));
+            }
+            15 => {
+                check(
+                    state()? == recall("before")? && self.app.enabled(Action::MakeUnique, ctx),
+                    "right click preserves both owners",
+                )?;
+                capture("mixed-unique-menu.png");
+            }
+            16..=18 => click(ctx, raw, n - 16, "qa-context-unique")?,
+            19 => {
+                let rows = &self.app.outliner_groups;
+                let before = recall("before")?;
+                let after = self.stored_view_scene()?;
+                check(
+                    rows.len() == 3
+                        && rows[2].definition.is_some()
+                        && rows[1].definition != rows[2].definition
+                        && mixed()? == before[1]
+                        && after["groups"][0] == before[0]["groups"][0]
+                        && after["protos"][0] == before[0]["protos"][0]
+                        && after["groups"][1] == before[0]["groups"][1]
+                        && after["groups"][2]["xform"] == before[0]["groups"][2]["xform"],
+                    "only the selected component becomes unique, at the same pose and with the original edge selected",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("after"), after));
+                capture("mixed-unique-selected.png");
+            }
+            20 => key(raw, Key::Z, ctrl),
+            21 => {
+                check(
+                    self.stored_view_scene()? == recall("before")?[0],
+                    "undo unique once",
+                )?;
+                key(raw, Key::Y, ctrl);
+            }
+            22 | 28 => check(
+                self.stored_view_scene()? == recall("after")?,
+                "redo unique and reopen without changing the edge",
+            )?,
+            23 => key(raw, Key::S, ctrl),
+            25 | 29 => self.app.run(ctx, Action::CloseProject),
+            27 => self.child_values_cycle(ctx, raw, 46, file)?,
+            24 | 26 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn group_feedback_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        file: &str,
+    ) -> Result<(), String> {
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let id = egui::Id::new(file);
+        let state = || -> Result<serde_json::Value, String> {
+            Ok(json!([
+                self.stored_view_scene()?,
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty,
+                self.app.python_console.edit_ids,
+                self.app.edit_path,
+                self.app.selected,
+                self.app
+                    .part_selection
+                    .as_ref()
+                    .map(|p| (&p.id, &p.faces, &p.edges, p.counts()))
+            ]))
+        };
+        let recall = |label: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing grouping snapshot")
+        };
+        let face = || {
+            self.app
+                .part_selection
+                .as_ref()
+                .is_some_and(|p| p.partial() && p.counts() == [0, 0, 1])
+        };
+        let mut pick = |x, i: u16| {
+            self.pointer(
+                raw,
+                [x, 0.5, 0.],
+                [None, Some(true), Some(false)][usize::from(i)],
+            )
+        };
+        eprintln!(
+            "{file} {n} depth={} selected={} error={:?}",
+            self.app.edit_path.len(),
+            self.app.selected.len(),
+            self.app.error
+        );
+        match n {
+            0 | 2 | 3 => {
+                self.child_values_cycle(ctx, raw, n, file)?;
+                if n == 3 {
+                    check(self.app.viewport.standard_view() == Some(crate::viewport::CubeFace::Top),
+                        "Ctrl+1 reaches the grouping viewport after a document change")?;
+                }
+            }
+            1 => self.app.replay_recipe(
+                ctx,
+                json!({"version":1,"action":"apply","unit":"m","steps":[
+                    {"op":"rectangle","origin":[2,0,0],"size":[1,1]},
+                    {"op":"rectangle","as":"panel","size":[1,1]},
+                    {"op":"make_component","target":{"ref":"panel"}},
+                    {"op":"instance","target":{"ref":"panel"},"origin":[4,0,0]}
+                ]}),
+            )?,
+            4..=6 => pick(1.5, n - 4)?,
+            7 | 31 | 47 => {
+                let shared = n == 47;
+                check(
+                    self.app.edit_path.len() == usize::from(n != 7)
+                        && self.app.edit_instances == shared.then_some(2)
+                        && if shared {
+                            face()
+                        } else {
+                            self.app.selected.is_empty() && self.app.part_selection.is_none()
+                        },
+                    "expected selection in model, group or shared component",
+                )?;
+                let before = state()?;
+                ctx.data_mut(|d| d.insert_temp(id.with("before"), before));
+                key(raw, Key::G, ctrl);
+            }
+            8 | 32 | 48 => {
+                check(
+                    state()? == recall("before")? && if n == 48 {
+                        self.app.error.as_deref().is_some_and(|s| s.contains("组件") || s.contains("component"))
+                    } else {
+                        self.app.error.is_none() && self.app.command_notice.as_ref().is_some_and(|(until, s)|
+                            *until > ctx.input(|i| i.time) && (s.contains("选择") || s.contains("Select")))
+                    },
+                    "Ctrl+G explains the refusal without changing selection, scope, history or geometry",
+                )?;
+                let name = match n {
+                    8 => "group-empty.png",
+                    32 => "group-inside.png",
+                    _ => "group-component.png",
+                };
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    self.path.with_file_name(name),
+                )));
+            }
+            9 | 33 | 49 => {
+                if n == 49 {
+                    check(self.app.error.take().is_some(), "missing component grouping feedback")?;
+                } else {
+                    check(self.app.command_notice.is_some(), "missing grouping feedback")?;
+                }
+                if n != 9 {
+                    self.app.run(ctx, Action::LeaveGroup);
+                }
+            }
+            10..=12 => pick(2.5, n - 10)?,
+            13 => {
+                check(
+                    face() && self.app.enabled(Action::MakeGroup, ctx),
+                    "pick the loose face without its boundary",
+                )?;
+                key(raw, Key::G, ctrl);
+            }
+            14 => {
+                let scene = self.stored_view_scene()?;
+                let roots = scene["groups"].as_array().ok_or("missing grouped roots")?;
+                let child = roots
+                    .iter()
+                    .find_map(|r| r["children"].as_array())
+                    .ok_or("missing face group")?;
+                let prototype =
+                    child[0]["proto"].as_u64().ok_or("missing face prototype")? as usize;
+                let original = recall("before")?;
+                let outside = &scene["protos"][0];
+                check(
+                    roots.len() == 4
+                        && child.len() == 1
+                        && outside["edges"] == original[0]["protos"][0]["edges"]
+                        && outside["edges"].as_array().is_some_and(|e| e.len() == 4)
+                        && outside["faces"].as_array().is_some_and(Vec::is_empty)
+                        && scene["protos"][prototype]["faces"]
+                            .as_array()
+                            .is_some_and(|f| f.len() == 1),
+                    "only the face goes into the group and all four original edges stay outside",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("grouped"), scene));
+                key(raw, Key::Z, ctrl);
+            }
+            15 => {
+                check(
+                    self.stored_view_scene()? == recall("before")?[0],
+                    "undo the single face group",
+                )?;
+                key(raw, Key::Y, ctrl);
+            }
+            16 | 23 | 39 | 55 => check(
+                self.stored_view_scene()? == recall("grouped")?,
+                "grouped model after history or reopen",
+            )?,
+            18..=20 => pick(2.5, n - 18)?,
+            24..=26 => pick(2.5, n - 24)?,
+            // Entering the group already clears selection. A click outside exits it.
+            28..=30 => {}
+            34..=36 => pick(4.5, n - 34)?,
+            40..=42 => pick(4.5, n - 40)?,
+            44..=46 => pick(4.5, n - 44)?,
+            21 | 37 => {
+                check(
+                    self.app.selected.len() == 1 && self.app.enabled(Action::MakeGroup, ctx),
+                    "wrap one closed object",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("closed"), self.app.selected[0].clone()));
+                key(raw, Key::G, ctrl);
+            }
+            22 | 38 => {
+                let target = ctx
+                    .data(|d| d.get_temp::<String>(id.with("closed")))
+                    .ok_or("missing original object")?;
+                check(
+                    self.app.selected.len() == 1
+                        && self.app.outliner_groups.iter().any(|r| {
+                            r.id == target
+                                && r.parent.as_ref() == self.app.selected.first()
+                                && r.depth == 1
+                                && r.component == (n == 38)
+                        }),
+                    "the selected group or component remains intact under one new parent",
+                )?;
+                key(raw, Key::Z, ctrl);
+            }
+            27 | 43 => self.app.run(ctx, Action::EnterGroup),
+            50 => key(raw, Key::S, ctrl),
+            52 | 56 => self.app.run(ctx, Action::CloseProject),
+            54 => self.child_values_cycle(ctx, raw, 46, file)?,
+            17 | 51 | 53 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn selection_nested_boundary_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "selection-nested-boundary.fm";
+        let id = egui::Id::new(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let same_scene = |label: &str| -> Result<(), String> {
+            let expected = ctx
+                .data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing nested selection scene")?;
+            check(
+                self.stored_view_scene()? == expected,
+                "mixed nested selection history and reopen",
+            )
+        };
+        eprintln!(
+            "{file} {n} depth={} selected={}",
+            self.app.edit_path.len(),
+            self.app.selected.len()
+        );
+        match n {
+            0 | 2 | 3 => self.nested_review_cycle(ctx, raw, n, file)?,
+            1 => self.app.replay_recipe(
+                ctx,
+                json!({"version":1,"action":"apply","unit":"m","steps":[
+                    {"op":"rectangle","size":[1,1]},
+                    {"op":"build_mesh","mesh":{
+                        "points":[[2,0,0],[3,0,0],[3,1,0],[2,1,0]],
+                        "edges":[[0,1],[1,2],[2,3],[3,0]],"hidden":[0,1,2,3],"faces":[[[0,1,2,3]]]
+                    }}
+                ]}),
+            )?,
+            // Triple click the right-hand panel, group it, then wrap both
+            // pieces and enter the parent through the normal selection path.
+            4..=12 => self.pointer(
+                raw,
+                [2.5, 0.5, 0.],
+                [None, Some(true), Some(false)][usize::from((n - 4) % 3)],
+            )?,
+            13 | 15 => key(raw, Key::G, ctrl),
+            14 => key(raw, Key::A, ctrl),
+            16 => self.app.run(ctx, Action::EnterGroup),
+            17 => {
+                check(
+                    self.app.edit_path.len() == 1,
+                    "enter parent of hidden-rim panel",
+                )?;
+                let scene = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(id.with("before"), scene));
+                self.pointer(raw, [0.9, -0.05, 0.], None)?;
+            }
+            18 => self.pointer(raw, [0.9, -0.05, 0.], Some(true))?,
+            19 => self.pointer(raw, [3.05, 1.05, 0.], None)?,
+            20 => self.pointer(raw, [3.05, 1.05, 0.], Some(false))?,
+            21 => {
+                check(
+                    self.app.selected.len() == 2
+                        && self.app.part_selection.as_ref().is_some_and(|p| {
+                            p.counts() == [0, 1, 0] && p.parts().filter(|r| r.closed()).count() == 1
+                        }),
+                    "window selects one loose edge and the subgroup with a visible face",
+                )?;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    self.path.with_file_name(file).with_extension("png"),
+                )));
+            }
+            22 => key(raw, Key::M, Modifiers::NONE),
+            23 => raw.modifiers = ctrl,
+            25 => raw.events.push(Event::Text("0,2m,0".into())),
+            26 => key(raw, Key::Enter, Modifiers::NONE),
+            27 => {
+                let scene = self.stored_view_scene()?;
+                let roots = scene["groups"].as_array().ok_or("missing parent")?;
+                let rows = roots
+                    .first()
+                    .and_then(|r| r["children"].as_array())
+                    .ok_or("missing children")?;
+                let mut panels = 0;
+                let mut loose_edges = 0;
+                let mut loose_faces = 0;
+                for row in rows {
+                    let panel = row["children"].is_array();
+                    let leaf = if panel { &row["children"][0] } else { row };
+                    let proto = leaf["proto"].as_u64().ok_or("missing child geometry")? as usize;
+                    let mesh = &scene["protos"][proto];
+                    let edges = mesh["edges"].as_array().ok_or("missing child edges")?;
+                    let faces = mesh["faces"].as_array().map_or(0, Vec::len);
+                    if panel {
+                        check(
+                            faces == 1
+                                && edges.len() == 4
+                                && edges.iter().all(|e| e["hidden"] == true),
+                            "all four child edges remain hidden",
+                        )?;
+                        panels += 1;
+                    } else {
+                        loose_edges += edges.len();
+                        loose_faces += faces;
+                    }
+                }
+                check(
+                    self.app.edit_path.len() == 1
+                        && roots.len() == 1
+                        && panels == 2
+                        && loose_edges == 5
+                        && loose_faces == 1,
+                    "both panels, one loose rectangle and one extra edge in the open parent",
+                )?;
+                let session = self.app.session.clone().ok_or("missing session")?;
+                let view = self
+                    .app
+                    .native
+                    .as_ref()
+                    .unwrap()
+                    .run(crate::native::Job::Refresh(session))
+                    .map_err(|e| format!("{e:?}"))?;
+                let mesh = view.mesh.ok_or("missing mesh")?;
+                check(
+                    mesh.edges.len() == 5
+                        && mesh.edges.iter().any(|e| {
+                            e.points.contains(&[1., 2., 0.]) && e.points.contains(&[1., 3., 0.])
+                        }),
+                    "copy only the picked right edge to its precise destination",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("after"), scene));
+                key(raw, Key::Z, ctrl);
+            }
+            28 => {
+                same_scene("before")?;
+                key(raw, Key::Y, ctrl);
+            }
+            29 => same_scene("after")?,
+            30 => key(raw, Key::Space, Modifiers::NONE),
+            31 if !self.app.edit_path.is_empty() => self.app.run(ctx, Action::LeaveGroup),
+            32 => key(raw, Key::S, ctrl),
+            34 | 39 => self.app.run(ctx, Action::CloseProject),
+            36 => self.child_values_cycle(ctx, raw, 46, file)?,
+            37 => same_scene("after")?,
+            24 | 31 | 33 | 35 | 38 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn library_bench_family_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        file: &str,
+        nested: bool,
+    ) -> Result<(), String> {
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let id = egui::Id::new(file);
+        // Add the second bench with Ctrl before grouping. Both branches
+        // otherwise use the same placement, history and reopen gestures.
+        let n = match n {
+            4..=6 if nested => {
+                self.pointer(
+                    raw,
+                    [3.7, -0.142, 0.332],
+                    [None, Some(true), Some(false)][usize::from(n - 4)],
+                )?;
+                raw.modifiers = ctrl;
+                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    *modifiers = ctrl;
+                }
+                return Ok(());
+            }
+            7.. if nested => n - 3,
+            _ => n,
+        };
+        let ids = || {
+            self.app
+                .objects
+                .iter()
+                .map(|o| o.id.clone())
+                .collect::<Vec<_>>()
+        };
+        let verify = |changed: bool, third: bool| -> Result<(), String> {
+            let rows = &self.app.outliner_groups;
+            let count = if third { 4 } else { 3 };
+            let original = ctx
+                .data(|d| d.get_temp::<Vec<String>>(id.with("pair")))
+                .ok_or("missing original bench IDs")?;
+            let actual = ids();
+            if nested && changed {
+                let scene = self.stored_view_scene()?;
+                let groups = &scene["groups"];
+                let wrapper = &groups[1];
+                let pair = wrapper["children"]
+                    .as_array()
+                    .ok_or("missing grouped benches")?;
+                let pose =
+                    |x: f64, y: f64| json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, 0., 1]);
+                check(
+                    actual.len() == 2 + usize::from(third)
+                        && rows.len() == count + 1
+                        && actual[0] == original[0]
+                        && !rows[1].component
+                        && rows[1].depth == 0
+                        && rows[2..4]
+                            .iter()
+                            .all(|r| r.depth == 1 && r.parent.as_ref() == Some(&rows[1].id))
+                        && rows[2].definition.is_some()
+                        && rows[2..].iter().all(|r| {
+                            r.component && r.definition == rows[2].definition && r.layer == "Garden"
+                        })
+                        && wrapper["xform"] == pose(0., 0.)
+                        && pair.len() == 2
+                        && pair[0]["uid"] == original[1]
+                        && pair[0]["xform"] == pose(0., 0.)
+                        && pair[1]["uid"] == original[2]
+                        && pair[1]["xform"] == pose(4., 0.)
+                        && (!third
+                            || (rows[4].depth == 0
+                                && rows[4].parent.is_none()
+                                && groups[2]["xform"] == pose(4., 2.)
+                                && groups[2]["proto"] == pair[0]["proto"])),
+                    "one bench definition at the two original child poses and the picked root",
+                )?;
+                if n == 5 {
+                    ctx.data_mut(|d| d.insert_temp(id.with("wrapper"), wrapper.clone()));
+                } else {
+                    check(
+                        ctx.data(|d| d.get_temp::<serde_json::Value>(id.with("wrapper")))
+                            .as_ref()
+                            == Some(wrapper),
+                        "unchanged wrapper after placement, history and reopen",
+                    )?;
+                }
+                return Ok(());
+            }
+            check(
+                actual.len() == count
+                    && rows.len() == count
+                    && actual.starts_with(&original)
+                    && rows[1..]
+                        .iter()
+                        .all(|r| r.definition.is_some() && r.layer == "Garden")
+                    && (rows[1].definition != rows[2].definition) == changed
+                    && (!third || rows[3].definition == rows[2].definition),
+                &format!(
+                    "bench family in {file} at {n}: {:?}",
+                    rows.iter().map(|r| r.definition).collect::<Vec<_>>()
+                ),
+            )?;
+            for (i, x, y) in [(1, 0., 0.), (2, 4., 0.), (3, 4., 2.)]
+                .into_iter()
+                .take(count - 1)
+            {
+                let [lo, hi] = self.app.objects[i].bounds.ok_or("missing bench bounds")?;
+                check(
+                    (lo[0] + hi[0] - 2. * x).abs() < 1e-4
+                        && (lo[1] + hi[1] - 2. * y).abs() < 1e-4
+                        && lo[2].abs() < 1e-4,
+                    "unchanged bench anchors after detaching the first occurrence",
+                )?;
+            }
+            Ok(())
+        };
+        eprintln!("{file} family {n} objects={}", self.app.objects.len());
+        match n {
+            0 => {
+                ctx.data_mut(|d| d.insert_temp(id.with("pair"), ids()));
+                verify(false, false)?;
+                self.app
+                    .run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            // Center of a seat slat, clear of the floor and the frame.
+            1..=3 => self.pointer(
+                raw,
+                [-0.3, -0.142, 0.332],
+                [None, Some(true), Some(false)][usize::from(n - 1)],
+            )?,
+            4 if nested => {
+                check(
+                    self.app.selected.len() == 2
+                        && self.app.objects[1..]
+                            .iter()
+                            .all(|o| self.app.selected.contains(&o.id))
+                        && self.app.enabled(Action::MakeGroup, ctx),
+                    "select both benches before grouping",
+                )?;
+                key(raw, Key::G, ctrl);
+            }
+            4 => {
+                check(
+                    self.app.selected == [self.app.objects[1].id.clone()]
+                        && self.app.enabled(Action::MakeUnique, ctx),
+                    "pick the original bench",
+                )?;
+                self.app.run(ctx, Action::MakeUnique);
+            }
+            5 | 9 => verify(true, false)?,
+            6 => key(raw, Key::Z, ctrl),
+            7 | 19 => {
+                verify(false, false)?;
+                key(raw, Key::Y, ctrl);
+            }
+            10..=12 => click(ctx, raw, n - 10, "qa-library-card-banco")?,
+            13..=15 => {
+                check(
+                    self.app.component_placement_active() && !self.app.model_insert_active(),
+                    "reuse the live family instead of importing a third definition",
+                )?;
+                self.pointer(
+                    raw,
+                    [4., 2., 0.],
+                    [None, Some(true), Some(false)][usize::from(n - 13)],
+                )?;
+            }
+            16 => {
+                verify(true, true)?;
+                ctx.data_mut(|d| d.insert_temp(id.with("three"), ids()));
+            }
+            17 => key(raw, Key::Z, ctrl),
+            18 | 20 => {
+                verify(true, false)?;
+                key(raw, if n == 18 { Key::Z } else { Key::Y }, ctrl);
+            }
+            21 | 27 => {
+                verify(true, true)?;
+                check(
+                    ctx.data(|d| d.get_temp::<Vec<String>>(id.with("three"))) == Some(ids()),
+                    "bench occurrence IDs after redo and reopen",
+                )?;
+            }
+            22 => key(raw, Key::S, ctrl),
+            24 | 29 => self.app.run(ctx, Action::CloseProject),
+            26 => self.child_values_cycle(ctx, raw, 46, file)?,
+            28 => ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(if nested {
+                    "bench-nested-reopened.png"
+                } else {
+                    "bench-unique-reopened.png"
+                }),
+            ))),
+            8 | 23 | 25 | 30 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn library_bench_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16, suite: &str,
+    ) -> Result<bool, String> {
+        let (file, prefix) = match suite {
+            "library-bench-nested" => ("library-bench-nested.fm", "bench-nested-"),
+            "library-bench-unique" => ("library-bench-unique.fm", "bench-unique-"),
+            _ => ("library-bench.fm", "bench-"),
+        };
+        // Share the input sequence through the second placement, including
+        // the async preview and the search reset. Keep separate models on disk.
+        if suite != "library-bench" && n >= 38 {
+            self.library_bench_family_cycle(ctx, raw, n - 38, file, suite == "library-bench-nested")?;
+            return Ok(true);
+        }
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let capture = |name: &str| {
+            let path = self.path.with_file_name(name.replacen("bench-", prefix, 1));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        // Another catalog scenario can leave a search filter in the shared panel.
+        let n = match n {
+            7..=12 => {
+                match n {
+                    7..=9 => click(ctx, raw, n - 7, "qa-library-search")?,
+                    10 => key(raw, Key::A, ctrl),
+                    11 => key(raw, Key::Backspace, Modifiers::NONE),
+                    _ => {}
+                }
+                return Ok(true);
+            }
+            13.. => n - 6,
+            _ => n,
+        };
+        let check_pair = || {
+            let rows = &self.app.outliner_groups;
+            check(rows.len() == 3 && rows[1].definition.is_some()
+                && rows[1].definition == rows[2].definition
+                && rows[1].layer == "Garden" && rows[2].layer == "Garden",
+                "the two benches share a definition on the active layer")?;
+            for (i, x) in [(1, 0.), (2, 4.)] {
+                let [lo, hi] = self.app.objects[i].bounds.ok_or("missing bench bounds")?;
+                check((lo[0]+hi[0]-2.*x).abs() < 1e-4 && (lo[1]+hi[1]).abs()<1e-4
+                    && lo[2].abs()<1e-4, "bench base centre at picked endpoint")?;
+            }
+            Ok::<_,String>(())
+        };
+        eprintln!("{file} {n} objects={}", self.app.objects.len());
+        match n {
+            0 | 2 => self.child_values_cycle(ctx, raw, n, file)?,
+            1 => self.app.replay_recipe(ctx,json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"rectangle","as":"site","size":[4,2]},
+                {"op":"make_component","target":{"ref":"site"}},
+                {"op":"define_layer","name":"Garden"},
+                {"op":"activate_layer","name":"Garden"}
+            ]}))?,
+            3 => {
+                self.child_values_cycle(ctx, raw, n, file)?;
+                self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Components));
+            }
+            4..=6 => click(ctx,raw,n-4,"qa-library-tab-builtin")?,
+            7..=9 => click(ctx,raw,n-7,"qa-library-card-banco")?,
+            10 => {
+                capture("bench-card.png");
+                let shown = ctx.data(|d| d.get_temp::<String>(egui::Id::new("qa-library-detail")));
+                check(shown.as_deref() == Some("banco"), "bench detail after clearing search")?;
+            }
+            11 => check(self.app.component_placement_active(), "one click starts bench placement")?,
+            17..=19 | 26..=28 => {
+                let start = if n<26 {17} else {26};
+                click(ctx,raw,n-start,"qa-starter-insert")?;
+            }
+            14 | 20 => {
+                check(self.app.component_placement_active(),"start placing the bench")?;
+                if !self.app.model_insert_active() { return Ok(false); }
+                self.pointer(raw,[0.;3],None)?;
+            }
+            15 => key(raw,Key::Escape,Modifiers::NONE),
+            16 => check(!self.app.component_placement_active() && self.app.objects.len()==1,
+                "cancel before committing the bench")?,
+            21 => capture("bench-preview.png"),
+            22..=24 | 29..=31 => {
+                let (start,x) = if n<29 {(22,0.)} else {(29,4.)};
+                self.pointer(raw,[x,0.,0.],[None,Some(true),Some(false)][usize::from(n-start)])?;
+            }
+            25 => check(self.app.objects.len()==2 && self.app.selected.len()==1,
+                "place one selected bench")?,
+            32 => { check_pair()?; key(raw,Key::Z,ctrl); }
+            33 => { check(self.app.objects.len()==2,"undo second bench")?; key(raw,Key::Z,ctrl); }
+            34 => { check(self.app.objects.len()==1,"undo first bench")?; key(raw,Key::Y,ctrl); }
+            35 => key(raw,Key::Y,ctrl),
+            36 => {
+                check_pair()?;
+                let id = self.app.objects[1].id.clone();
+                self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                    {"op":"rotate","target":{"id":id},"axis":"z","degrees":90,"pivot":[0,0,0]}
+                ]}))?;
+            }
+            37..=39 => click(ctx, raw, n - 37, "qa-library-card-banco")?,
+            40..=42 => {
+                check(self.app.component_placement_active(), "repeat from the active card")?;
+                self.pointer(raw, [4., 2., 0.], [None, Some(true), Some(false)][usize::from(n-40)])?;
+            }
+            43 => {
+                let rows = &self.app.outliner_groups;
+                check(rows.len() == 4 && rows[3].definition == rows[1].definition
+                    && rows[3].layer == "Garden", "same definition after a rotation")?;
+                for (i, x, y) in [(1, 0., 0.), (2, 4., 0.), (3, 4., 2.)] {
+                    let [lo, hi] = self.app.objects[i].bounds.ok_or("missing bench bounds")?;
+                    check((lo[0]+hi[0]-2.*x).abs()<1e-4 && (lo[1]+hi[1]-2.*y).abs()<1e-4
+                        && lo[2].abs()<1e-4 && ((hi[1]-lo[1] > hi[0]-lo[0]) == (i==1)),
+                        "only the rotated bench changes direction")?;
+                }
+                capture("bench-rotation.png");
+            }
+            45 | 46 => key(raw, Key::Z, ctrl),
+            47 => { check_pair()?; key(raw,Key::S,ctrl); }
+            49 | 55 => self.app.run(ctx,Action::CloseProject),
+            51 => self.child_values_cycle(ctx,raw,46,file)?,
+            52 => {
+                check_pair()?;
+                self.app.run(ctx,Action::Isometric);
+                self.app.run(ctx,Action::FitModel);
+            }
+            54 => capture("bench-reopened.png"),
+            _ => {}
+        }
+        Ok(true)
+    }
+
     pub(super) fn library_starter_cycle(
         &mut self,
         ctx: &Context,
@@ -8686,8 +22099,8 @@ impl Replay {
                 check(
                     shown.as_deref() == Some(if n == 13 { "banco" } else { "suv" })
                         && self.app.objects.len() == 3
-                        && !self.app.component_placement_active(),
-                    "catalog selection is preview only",
+                        && self.app.component_placement_active() == (n == 13),
+                    "only placeable cards start placement and browsing never writes",
                 )?;
                 if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
@@ -8698,10 +22111,421 @@ impl Replay {
             14..=16 => click(ctx, raw, n - 14, "qa-library-search")?,
             17 => raw.events.push(Event::Text("suv".into())),
             18..=20 => click(ctx, raw, n - 18, "qa-library-card-suv")?,
-            22..=24 => click(ctx, raw, n - 22, "qa-library-tab-document")?,
+            // The query is shared across tabs and projects. Leave the next
+            // selected suite a usable catalog even if no bench suite runs.
+            22 | 24 => {
+                let control = if n == 22 {
+                    let card = egui::Id::new(format!("qa-library-card-{}", self.app.objects[0].id));
+                    ctx.data_mut(|d| d.remove::<egui::Pos2>(card));
+                    "qa-library-search"
+                } else {
+                    "qa-library-tab-document"
+                };
+                for step in 0..3 {
+                    click(ctx, raw, step, control)?;
+                }
+            }
+            23 => {
+                key(raw, Key::A, ctrl);
+                key(raw, Key::Backspace, Modifiers::NONE);
+            }
             25 => key(raw, Key::S, ctrl),
-            26 => {}
+            26 => {
+                let card = egui::Id::new(format!("qa-library-card-{}", self.app.objects[0].id));
+                check(
+                    ctx.data(|d| d.get_temp::<egui::Pos2>(card)).is_some(),
+                    "clearing the starter search must restore the document card",
+                )?;
+            }
             27 => self.child_values_cycle(ctx, raw, 44, file)?,
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn mixed_replace_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        // Use the same mixed face, guide, dimension, leader and instance as
+        // Make Unique, then add the detached wire in the same loose mesh.
+        if n <= 36 {
+            return self.annotation_unique_cycle(ctx, raw, n, suite);
+        }
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let id = egui::Id::new(suite);
+        let recall = |key: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(key)))
+                .ok_or("missing mixed replacement snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        let state = || -> Result<_, String> {
+            Ok(json!([
+                self.stored_view_scene()?,
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ]))
+        };
+        let mixed = |scene: &serde_json::Value, extra: bool| -> Result<(), String> {
+            self.check_annotation_selection(scene)?;
+            let guides = if extra { 2 } else { 1 };
+            let targets = self.app.component_targets();
+            check(
+                self.app.edit_path.is_empty()
+                    && self.app.selected.len() == 2
+                    && targets.len() == 1
+                    && scene["groups"][2]["uid"] == targets[0]
+                    && self.app.selected_guides.keys().copied().eq(0..guides)
+                    && self.app.part_selection.as_ref().is_some_and(|p| {
+                        p.matches(&self.app.selected)
+                            && p.counts() == [0, 1, 1]
+                            && p.parts().any(|r| {
+                                !r.closed()
+                                    && scene["groups"][0]["uid"] == r.id
+                                    && r.faces == [0]
+                                    && r.edges == [1]
+                            })
+                            && p.parts()
+                                .any(|r| r.closed() && scene["groups"][2]["uid"] == r.id)
+                    }),
+                "keep the selected face, detached wire, instance, guide rows, bound dimension and leader",
+            )
+        };
+        eprintln!(
+            "{suite} {n} selected={:?} rows={:?} guides={:?} dimensions={:?} labels={:?}",
+            self.app.selected,
+            self.app.part_selection.as_ref().map(|p| p.counts()),
+            self.app.selected_guides.keys(),
+            self.app.annotations.selected_dimensions,
+            self.app.annotations.selected_labels
+        );
+        match n {
+            37..=39 | 45..=47 | 53..=55 => {
+                let i = (n - 37) % 8;
+                let at = if n < 40 {
+                    [-1.6, 0.5, 0.]
+                } else {
+                    [1.5, 0.25, 0.]
+                };
+                if i == 2 {
+                    clear_replacement_controls(ctx);
+                }
+                self.pointer(raw, at, [None, Some(true), Some(false)][usize::from(i)])?;
+                // Adding a second guide changes no target component IDs.
+                // Shift-click the same point to restore the exact initial draft.
+                let mods = if n >= 53 { Modifiers::SHIFT } else { ctrl };
+                raw.modifiers = mods;
+                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    *modifiers = mods;
+                }
+            }
+            40 => {
+                let before = state()?;
+                mixed(&before[0], false)?;
+                let rows = &self.app.outliner_groups;
+                check(
+                    self.app.enabled(Action::ReplaceComponent, ctx)
+                        && rows.len() == 4
+                        && rows[1].definition.is_some()
+                        && rows[3].definition.is_some()
+                        && rows[1].definition == rows[2].definition
+                        && rows[2].definition != rows[3].definition,
+                    "enable replacement for one closed instance with loose rows selected",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("before"), before));
+                self.app.run(ctx, Action::ReplaceComponent);
+            }
+            41..=43 => click(
+                ctx,
+                raw,
+                n - 41,
+                &format!("qa-library-card-{}", self.app.outliner_groups[3].id),
+            )?,
+            44 | 48 | 52 | 56 => {
+                let stale = n == 48 || n == 52;
+                let before = recall("before")?;
+                check_replacement_draft(ctx, stale)?;
+                mixed(&before[0], stale)?;
+                check(
+                    state()? == before,
+                    "a changed guide selection and disabled Apply cannot edit the model or history",
+                )?;
+                if n == 48 || n == 56 {
+                    capture(if stale { "stale" } else { "ready" });
+                }
+            }
+            49..=51 | 57..=59 => click(ctx, raw, (n - 49) % 8, "qa-library-apply")?,
+            60 | 62 | 64 | 70 => {
+                let before = recall("before")?;
+                let old = &before[0];
+                let scene = self.stored_view_scene()?;
+                let rows = &self.app.outliner_groups;
+                check(
+                    rows.len() == 4
+                        && rows[1].definition.is_some()
+                        && rows[3].definition.is_some()
+                        && rows[1].definition != rows[3].definition
+                        && rows[2].definition == rows[if n == 62 { 1 } else { 3 }].definition,
+                    "only the picked occurrence switches family on replacement and history",
+                )?;
+                if n == 70 {
+                    check(
+                        self.app.selected.is_empty()
+                            && self.app.part_selection.is_none()
+                            && self.app.selected_guides.is_empty()
+                            && self.app.annotations.selected_dimensions.is_empty()
+                            && self.app.annotations.selected_labels.is_empty(),
+                        "reopen without transient selection",
+                    )?;
+                } else {
+                    mixed(&scene, false)?;
+                    capture(match n {
+                        60 => "applied",
+                        62 => "undo",
+                        _ => "redo",
+                    });
+                }
+                if n == 60 {
+                    let target = &scene["groups"][2];
+                    check(
+                        scene["groups"].as_array().is_some_and(|g| g.len() == 4)
+                            && ["dimensions", "text_labels", "guides", "protos"]
+                                .into_iter()
+                                .all(|k| scene[k] == old[k])
+                            && [0_usize, 1, 3]
+                                .into_iter()
+                                .all(|i| scene["groups"][i] == old["groups"][i])
+                            && ["uid", "xform", "component"]
+                                .into_iter()
+                                .all(|k| target[k] == old["groups"][2][k])
+                            && target["proto"] == old["groups"][3]["proto"]
+                            && target["proto"] != old["groups"][2]["proto"]
+                            && self
+                                .app
+                                .objects
+                                .get(2)
+                                .and_then(|o| o.bounds)
+                                .is_some_and(|[a, b]| b[0] - a[0] == 1.5 && b[1] - a[1] == 1.),
+                        "apply the wider definition in place without editing its sibling, source or loose geometry",
+                    )?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("after"), scene));
+                } else if n == 62 {
+                    check(
+                        &scene == old,
+                        "one undo restores the original family and loose rows",
+                    )?;
+                } else {
+                    check(
+                        scene == recall("after")?,
+                        "redo and reopen preserve the exact replacement and bindings",
+                    )?;
+                }
+            }
+            61 => key(raw, Key::Z, ctrl),
+            63 => key(raw, Key::Y, ctrl),
+            65 => key(raw, Key::S, ctrl),
+            67 => {
+                check(!self.app.dirty, "save the mixed component replacement")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            69 => self.child_values_cycle(ctx, raw, 46, &format!("{suite}.fm"))?,
+            71..=82 => {
+                return self.annotation_reopened_cycle(ctx, raw, n - 71, suite, id.with("after"));
+            }
+            66 | 68 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn library_replace_selection_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "library-replace-selection.fm";
+        // Replace A with B, leaving A only in the two children of Room.
+        // Reopen before starting a second replacement in the other direction.
+        if n < 25 {
+            return self.library_replace_cycle(ctx, raw, n, file);
+        }
+        let id = egui::Id::new(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let apply_id = egui::Id::new("qa-library-apply");
+        let clear_buttons = || clear_replacement_controls(ctx);
+        let check_draft = |stale| check_replacement_draft(ctx, stale);
+        let capture = |name| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(name),
+            )))
+        };
+        let recall = |name: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(name)))
+                .ok_or("missing replacement snapshot")
+        };
+        let state = || -> Result<_, String> {
+            Ok(json!([
+                self.stored_view_scene()?,
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ]))
+        };
+        let verify_pick = |step: u16| -> Result<(), String> {
+            check(
+                state()? == recall("before")?,
+                "stale replacement must leave geometry and history intact",
+            )?;
+            if step >= 53 {
+                return check(
+                    self.app.selected == [self.app.objects[2].id.clone()]
+                        && self.app.can_replace_components(),
+                    "a different whole component must not take over the old draft",
+                );
+            }
+            let mixed = step < 46;
+            check(
+                // A component plus an edge can start a fresh replacement.
+                // It still cannot inherit a draft opened for the component alone.
+                self.app.can_replace_components() == mixed
+                    && self.app.selected.len() == 1 + usize::from(mixed)
+                    && self.app.selected.contains(&self.app.objects[0].id) == mixed
+                    && self.app.part_selection.as_ref().is_some_and(|p| {
+                        p.counts() == if mixed { [0, 1, 0] } else { [0, 0, 1] }
+                            && p.parts().filter(|r| r.closed()).count() == usize::from(mixed)
+                    }),
+                "keep the loose face or the mixed component and edge selection",
+            )
+        };
+        eprintln!(
+            "{file} {n} selected={} local={:?}",
+            self.app.selected.len(),
+            self.app.part_selection.as_ref().map(|p| p.counts())
+        );
+        match n {
+            25 => self.app.replay_recipe(
+                ctx,
+                json!({"version":1,"action":"apply","unit":"m","steps":[
+                    {"op":"rectangle","origin":[0,2,0],"size":[1,1]}
+                ]}),
+            )?,
+            26 => self.app.run(ctx, Action::FitModel),
+            27 => {
+                let before = state()?;
+                ctx.data_mut(|d| d.insert_temp(id.with("before"), before));
+            }
+            28..=30 | 36..=38 | 43..=45 | 50..=52 => {
+                let (start, pos) = match n {
+                    28..=30 => (28, [0.5, 0.5, 0.]),
+                    36..=38 => (36, [0.5, 2., 0.]),
+                    43..=45 => (43, [0.5, 2.5, 0.]),
+                    _ => (50, [6.5, 0.5, 0.]),
+                };
+                if n == start + 2 {
+                    clear_buttons();
+                }
+                self.pointer(
+                    raw,
+                    pos,
+                    [None, Some(true), Some(false)][usize::from(n - start)],
+                )?;
+                if start == 36 {
+                    raw.modifiers = ctrl;
+                    if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                        *modifiers = ctrl;
+                    }
+                }
+            }
+            31 | 59 => {
+                if n == 59 {
+                    check(
+                        ctx.data(|d| d.get_temp::<egui::Pos2>(apply_id)).is_none(),
+                        "Esc must close the draft",
+                    )?;
+                    verify_pick(n)?;
+                } else {
+                    check(
+                        self.app.selected == [self.app.objects[0].id.clone()],
+                        "pick the first root component",
+                    )?;
+                }
+                clear_buttons();
+                self.app.run(ctx, Action::ReplaceComponent);
+            }
+            32..=34 | 60..=62 => click(
+                ctx,
+                raw,
+                n - if n < 35 { 32 } else { 60 },
+                &format!("qa-library-card-{}", self.app.outliner_groups[2].id),
+            )?,
+            35 | 63 => check_draft(false)?,
+            39..=41 | 46..=48 | 53..=55 => {
+                let i = (n - 39) % 7;
+                if i == 0 {
+                    check_draft(true)?;
+                    verify_pick(n)?;
+                    capture(match n {
+                        39 => "replace-mixed.png",
+                        46 => "replace-face.png",
+                        _ => "replace-retarget.png",
+                    });
+                }
+                click(ctx, raw, i, "qa-library-apply")?;
+            }
+            42 | 49 | 56 => {
+                check_draft(true)?;
+                verify_pick(n)?;
+            }
+            57 => key(raw, Key::Escape, Modifiers::NONE),
+            58 => clear_buttons(),
+            64..=66 => click(ctx, raw, n - 64, "qa-library-apply")?,
+            67 => {
+                let rows = &self.app.outliner_groups;
+                let before = recall("before")?;
+                let scene = self.stored_view_scene()?;
+                check(
+                    rows.len() == 6
+                        && rows[2].definition.is_some()
+                        && rows[2].definition == rows[3].definition
+                        && rows[2].definition == rows[4].definition
+                        && rows[0].definition != rows[4].definition
+                        && self.app.objects[0].bounds == Some([[0., 0., 0.], [1.5, 1., 0.]])
+                        && self.app.objects[2].bounds == Some([[6., 0., 0.], [7., 1., 0.]])
+                        && scene["groups"][1] == before[0]["groups"][1]
+                        && scene["groups"][2]["uid"] == before[0]["groups"][2]["uid"]
+                        && scene["groups"][3] == before[0]["groups"][3],
+                    "only the new target joins the nested family, at its original anchor",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("after"), scene));
+            }
+            68 => key(raw, Key::Z, ctrl),
+            69 => {
+                check(
+                    self.stored_view_scene()? == recall("before")?[0],
+                    "undo the new replacement in one step",
+                )?;
+                key(raw, Key::Y, ctrl);
+            }
+            71 | 77 => check(
+                self.stored_view_scene()? == recall("after")?,
+                "nested replacement after redo and reopen",
+            )?,
+            72 => key(raw, Key::S, ctrl),
+            74 | 79 => self.app.run(ctx, Action::CloseProject),
+            76 => self.child_values_cycle(ctx, raw, 46, file)?,
+            78 => capture("replace-retarget-reopened.png"),
+            70 | 73 | 75 => {}
             _ => unreachable!(),
         }
         Ok(())
@@ -8850,7 +22674,13 @@ impl Replay {
                 }
             }
             11 | 21 | 28 => {}
-            12..=14 => click(ctx, raw, n - 12, "qa-library-context-replace")?,
+            12..=14 => {
+                click(ctx, raw, n - 12, "qa-library-context-replace")?;
+                if n == 13 {
+                    let shot = self.path.with_file_name(format!("{file}-replace.png"));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(shot)));
+                }
+            }
             15 | 19 => verify(true)?,
             16 => key(raw, Key::Z, ctrl),
             17 => verify(false)?,
@@ -9326,6 +23156,784 @@ impl Replay {
             )));
         }
         Ok(())
+    }
+
+    pub(super) fn mixed_layer_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        // Include the guide, dimension and leader when picking the face
+        // and instance. Use the same viewport menu and undo/redo as selection-layer.
+        if n <= 36 {
+            return self.annotation_unique_cycle(ctx, raw, n, suite);
+        }
+        if n <= 57 {
+            return self.selection_layer_cycle(ctx, raw, n - 9, suite);
+        }
+        let id = egui::Id::new(suite);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let recall = |name: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(name)))
+                .ok_or("missing mixed layer snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        eprintln!(
+            "{suite} {n} owners={} parts={:?} guides={:?} dimensions={:?} labels={:?}",
+            self.app.selected.len(),
+            self.app.part_selection.as_ref().map(|p| p.counts()),
+            self.app.selected_guides.keys(),
+            self.app.annotations.selected_dimensions,
+            self.app.annotations.selected_labels
+        );
+        match n {
+            // Select just the three project rows, then move them back to
+            // the default layer from the context menu on its Layers panel row.
+            58 => key(raw, Key::T, ctrl),
+            59..=61 => self.pointer(
+                raw,
+                [0.25, 0.25, 0.],
+                [None, Some(true), Some(false)][usize::from(n - 59)],
+            )?,
+            62..=67 => self.annotation_selection_cycle(ctx, raw, n - 34, suite)?,
+            68 | 76 | 78 | 80 | 82 => {
+                let scene = self.stored_view_scene()?;
+                self.check_annotation_selection(&scene)?;
+                check(
+                    self.app.selected.is_empty()
+                        && self.app.part_selection.is_none()
+                        && self.app.selected_guides.keys().copied().eq([0])
+                        && self.app.enabled(Action::AssignLayer, ctx),
+                    "keep only the first guide, dimension and leader selected for reassignment",
+                )?;
+                if n == 76 {
+                    let mut expected = recall("assigned")?;
+                    for k in ["guides", "dimensions", "text_labels"] {
+                        // A default tag may be omitted (guides and leaders)
+                        // or explicitly written (bound dimension).
+                        let row = expected[k][0].as_object_mut().ok_or("missing tagged row")?;
+                        let tag = scene[k][0].get("layer");
+                        eprintln!("{suite} reset {k} layer={tag:?}");
+                        match tag {
+                            None => {
+                                row.remove("layer");
+                            }
+                            Some(v) if v.as_str() == Some(formo_api::DEFAULT_LAYER) => {
+                                row.insert("layer".into(), v.clone());
+                            }
+                            _ => return Err(format!("expected the default layer on {k}")),
+                        }
+                    }
+                    check(
+                        scene == expected,
+                        "retag only the selected notes and first guide without changing the geometry, lineage or bindings",
+                    )?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("notes-default"), scene));
+                    capture("notes-default");
+                } else {
+                    check(
+                        scene == recall(if n == 80 { "notes-default" } else { "assigned" })?,
+                        "restore the exact project rows and layer history in one step",
+                    )?;
+                    if n == 68 {
+                        let history = &scene["groups"][0]["ext"]["formo.topology.v1"];
+                        check(
+                            history.as_array().is_some_and(|h| h.len() == 1)
+                                && history[0]["input"] == json!([8, 8, 2])
+                                && history[0]["output"] == history[0]["input"]
+                                && history[0]["after"] != history[0]["before"]
+                                && history[0]["relations"] == json!([]),
+                            "one mixed assignment preserves the mesh topology",
+                        )?;
+                        self.app
+                            .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+                    } else if n == 82 {
+                        capture("notes-undo");
+                    }
+                }
+            }
+            69..=71 => {
+                click(
+                    ctx,
+                    raw,
+                    n - 69,
+                    &format!("qa-layer-row-{}", formo_api::DEFAULT_LAYER),
+                )?;
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            72 => capture("notes-menu"),
+            73..=75 => click(ctx, raw, n - 73, "qa-assign-here")?,
+            77 | 81 => key(raw, Key::Z, ctrl),
+            79 => key(raw, Key::Y, ctrl),
+            83 => key(raw, Key::S, ctrl),
+            85 => {
+                check(
+                    !self.app.dirty,
+                    "save the assigned geometry, instance and notes",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            87 => self.child_values_cycle(ctx, raw, 46, &format!("{suite}.fm"))?,
+            88 => check(
+                self.stored_view_scene()? == recall("assigned")?
+                    && self.app.selected.is_empty()
+                    && self.app.part_selection.is_none()
+                    && self.app.selected_guides.is_empty()
+                    && self.app.annotations.selected_dimensions.is_empty()
+                    && self.app.annotations.selected_labels.is_empty(),
+                "reopen the assigned project without transient selections",
+            )?,
+            89..=100 => {
+                return self.annotation_reopened_cycle(ctx, raw, n - 89, suite, id.with("assigned"));
+            }
+            84 | 86 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn selection_layer_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        use crate::app::actions::{Dialog, NameTarget};
+        // Reuse the measured sheet. Pick only its left face, then Ctrl-add
+        // the right-hand instance, leaving the leader, guides and dimension alone.
+        if n <= 24 {
+            return self.annotation_selection_cycle(ctx, raw, n, suite);
+        }
+        if n <= 27 {
+            return self.annotation_unique_cycle(ctx, raw, n + 9, suite);
+        }
+        let id = egui::Id::new(suite);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let default = formo_api::DEFAULT_LAYER;
+        let recall = |key: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(key)))
+                .ok_or("missing layer assignment snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        let with_rows = suite == "mixed-layer";
+        let mixed = |scene: &serde_json::Value| -> Result<(), String> {
+            let notes = if with_rows {
+                self.check_annotation_selection(scene)?;
+                self.app.selected_guides.keys().copied().eq([0])
+            } else {
+                self.app.selected_guides.is_empty()
+                    && self.app.annotations.selected_dimensions.is_empty()
+                    && self.app.annotations.selected_labels.is_empty()
+            };
+            check(
+                self.app.edit_path.is_empty()
+                    && self.app.selected.len() == 2
+                    && notes
+                    && self.app.part_selection.as_ref().is_some_and(|p| {
+                        p.partial()
+                            && p.matches(&self.app.selected)
+                            && p.counts() == [0, 0, 1]
+                            && p.parts().any(|r| {
+                                !r.closed() && scene["groups"][0]["uid"] == r.id && r.faces == [0]
+                            })
+                            && p.parts()
+                                .any(|r| r.closed() && scene["groups"][2]["uid"] == r.id)
+                    }),
+                "preserve the left face, last instance and exact annotation selection",
+            )
+        };
+        eprintln!(
+            "{suite} {} selected={:?} parts={:?} guides={:?} dimensions={:?} labels={:?} layers={:?}",
+            if with_rows { n + 9 } else { n },
+            self.app.selected,
+            self.app.part_selection.as_ref().map(|p| p.counts()),
+            self.app.selected_guides.keys(),
+            self.app.annotations.selected_dimensions,
+            self.app.annotations.selected_labels,
+            self.app
+                .objects
+                .iter()
+                .map(|o| &o.layer)
+                .collect::<Vec<_>>()
+        );
+        match n {
+            28 | 48 => {
+                let scene = self.stored_view_scene()?;
+                mixed(&scene)?;
+                check(
+                    self.app.enabled(Action::AssignLayer, ctx),
+                    "allow assigning the face and instance together",
+                )?;
+                if n == 28 {
+                    let dim = &scene["dimensions"][0];
+                    check(
+                        scene["groups"][1]["proto"] == scene["groups"][2]["proto"]
+                            && ["a", "b"].into_iter().all(|k| {
+                                dim["anchors"][k]["path"] == json!([scene["groups"][0]["uid"]])
+                            })
+                            && self.app.layers.len() == 1,
+                        "start with a measured sheet and two linked instances",
+                    )?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("before"), scene));
+                } else {
+                    check(
+                        scene == recall("assigned")?,
+                        "redo both assignments and creation in one step",
+                    )?;
+                    capture("redo");
+                }
+                ctx.data_mut(|d| {
+                    for key in [
+                        "qa-assign-command",
+                        "qa-assign-new",
+                        &format!("qa-assign-{default}"),
+                        "qa-assign-here",
+                    ] {
+                        d.remove::<egui::Pos2>(egui::Id::new(key));
+                    }
+                });
+            }
+            29..=31 | 49..=51 => {
+                self.pointer(
+                    raw,
+                    [0.5, 0.5, 0.],
+                    [None, Some(true), Some(false)][usize::from((n - 29) % 20)],
+                )?;
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            32 | 52 => {
+                mixed(&recall("before")?)?;
+                if n == 32 {
+                    capture("menu");
+                }
+            }
+            33..=35 | 53..=55 => click(ctx, raw, (n - 33) % 20, "qa-assign-command")?,
+            37 | 57 => {
+                check(
+                    matches!(self.app.dialog, Some(Dialog::AssignLayer(_))),
+                    "open the layer chooser from the viewport menu",
+                )?;
+                mixed(&recall("before")?)?;
+                if n == 37 {
+                    capture("chooser");
+                }
+            }
+            38..=40 => click(ctx, raw, n - 38, "qa-assign-new")?,
+            42 => {
+                check(
+                    matches!(
+                        self.app.dialog,
+                        Some(Dialog::Name {
+                            target: NameTarget::NewAssignedLayer(_),
+                            ..
+                        })
+                    ),
+                    "name the selection's layer",
+                )?;
+                raw.events.push(Event::Text("Panels".into()));
+                capture("name");
+            }
+            43 => key(raw, Key::Enter, Modifiers::NONE),
+            44 | 46 | 61 | 70 | 72 | 74 | 80 => {
+                let scene = self.stored_view_scene()?;
+                let before = recall("before")?;
+                let assigned = !matches!(n, 46 | 61 | 72);
+                let layer = if assigned { "Panels" } else { default };
+                let objects = &self.app.objects;
+                let rows = &self.app.outliner_groups;
+                check(
+                    self.app.dialog.is_none()
+                        && objects.len() == 3
+                        && objects[0].layer == default
+                        && objects[1].layer == default
+                        && objects[2].layer == layer
+                        && rows.len() == 3
+                        && rows[1].definition.is_some()
+                        && rows[1].definition == rows[2].definition
+                        && self
+                            .app
+                            .layers
+                            .iter()
+                            .any(|l| l.name == "Panels" && l.visible && !l.locked)
+                            == (n != 46),
+                    "keep the sheet and sibling at default, with both instances still linked",
+                )?;
+                if n == 80 {
+                    check(
+                        self.app.selected.is_empty() && self.app.part_selection.is_none(),
+                        "reopen without a transient selection",
+                    )?;
+                } else {
+                    mixed(&scene)?;
+                }
+                if n == 44 || n == 61 {
+                    let mut expected = before.clone();
+                    if assigned {
+                        expected["protos"][0]["faces"][0]["layer"] = json!(layer);
+                        expected["groups"][2]["layer"] = json!(layer);
+                        if with_rows {
+                            for key in ["guides", "dimensions", "text_labels"] {
+                                expected[key][0]["layer"] = json!(layer);
+                            }
+                        }
+                    }
+                    check(
+                        scene["protos"] == expected["protos"]
+                            && scene["groups"].as_array().is_some_and(|g| g.len() == 3)
+                            && ["uid", "name", "xform", "proto", "component", "layer"]
+                                .into_iter()
+                                .all(|k| scene["groups"][0][k] == before["groups"][0][k])
+                            && scene["groups"][1] == before["groups"][1]
+                            && scene["groups"][2] == expected["groups"][2]
+                            && ["guides", "dimensions", "text_labels", "active_layer"]
+                                .into_iter()
+                                .all(|k| scene[k] == expected[k]),
+                        "assign only selected rows and preserve all edges, adjacent face and bindings",
+                    )?;
+                    let key = if assigned { "assigned" } else { "reset" };
+                    ctx.data_mut(|d| d.insert_temp(id.with(key), scene));
+                    capture(key);
+                } else if n == 70 {
+                    // Layer tags can return to an earlier value. Each edit
+                    // still extends the stored lineage from the previous step.
+                    let mut expected = recall("assigned")?;
+                    let reset = recall("reset")?;
+                    let history = "formo.topology.v1";
+                    let mut previous = &expected;
+                    for next in [&reset, &scene] {
+                        let prefix = previous["groups"][0]["ext"][history].as_array()
+                            .ok_or("missing previous layer history")?;
+                        let chain = next["groups"][0]["ext"][history].as_array()
+                            .ok_or("missing updated layer history")?;
+                        let old = prefix.last().ok_or("missing first layer edit")?;
+                        let step = chain.last().ok_or("missing layer edit")?;
+                        check(
+                            chain.len() == prefix.len() + 1 && chain.starts_with(prefix)
+                                && step["before"] == old["after"]
+                                && step["after"] != step["before"]
+                                && step["graph"] == old["graph"]
+                                && step["input"] == old["output"]
+                                && step["output"] == step["input"]
+                                && step["relations"] == json!([]),
+                            "preserve every layer change without remapping geometry",
+                        )?;
+                        previous = next;
+                    }
+                    expected["groups"][0]["ext"][history] = scene["groups"][0]["ext"][history].clone();
+                    check(scene == expected, "reapply only the selected face and placement")?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("row-applied"), scene));
+                    capture("row-applied");
+                } else {
+                    let key = match n {
+                        46 => "before",
+                        72 => "reset",
+                        _ => "row-applied",
+                    };
+                    check(
+                        scene == recall(key)?,
+                        "restore the exact layer and geometry snapshot in history and after reopening",
+                    )?;
+                }
+            }
+            45 | 71 => key(raw, Key::Z, ctrl),
+            47 | 73 => key(raw, Key::Y, ctrl),
+            58..=60 => click(ctx, raw, n - 58, &format!("qa-assign-{default}"))?,
+            62 => self
+                .app
+                .run(ctx, Action::ShowPanel(crate::app::Panel::Layers)),
+            63..=65 => {
+                click(ctx, raw, n - 63, "qa-layer-row-Panels")?;
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            66 => capture("row"),
+            67..=69 => click(ctx, raw, n - 67, "qa-assign-here")?,
+            75 => key(raw, Key::S, ctrl),
+            77 => {
+                check(!self.app.dirty, "save the assigned face and instance")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            79 => self.child_values_cycle(ctx, raw, 46, &format!("{suite}.fm"))?,
+            81..=92 => {
+                return self.annotation_reopened_cycle(ctx, raw, n - 81, suite, id.with("row-applied"));
+            }
+            36 | 41 | 56 | 76 | 78 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn member_layer_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<bool, String> {
+        use crate::app::actions::{Dialog, NameTarget};
+        use std::time::Instant;
+        let file = "member-layer.fm";
+        let saved = egui::Id::new(file);
+        let sample = saved.with(("marker-pixels", &self.app.session));
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let default = formo_api::DEFAULT_LAYER;
+        let button = |i: u16| [None, Some(true), Some(false)][usize::from(i)];
+        let recall = |label: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(label)))
+                .ok_or("missing member-layer snapshot")
+        };
+        let capture = |label: &str| {
+            let path = self
+                .path
+                .with_file_name(format!("member-layer-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        eprintln!(
+            "member-layer {n} depth={} selected={:?} parts={:?} error={:?}",
+            self.app.edit_path.len(),
+            self.app.selected,
+            self.app.part_selection.as_ref().map(|p| p.counts()),
+            self.app.error
+        );
+        let names = [default, "Trim", "Panels"];
+        // Resolving the new selection may scroll the layer list. Wait for
+        // its actual screen coordinates to settle before taking either shot.
+        if matches!(n, 33 | 61) {
+            let mut points = [egui::Pos2::ZERO; 3];
+            let scale = ctx.pixels_per_point();
+            for (point, name) in points.iter_mut().zip(names) {
+                let key = egui::Id::new(format!("qa-layer-marker-{name}"));
+                *point = ctx.data(|d| d.get_temp::<egui::Pos2>(key))
+                    .ok_or("missing layer marker position")? * scale;
+            }
+            let now = ctx.input(|i| i.time);
+            let (elapsed, stable) = ctx.data_mut(|d| {
+                let (start, last, since) = d.get_temp_mut_or_insert_with(sample.with(n),
+                    || (Instant::now(), points, now));
+                if *last != points {
+                    *last = points;
+                    *since = now;
+                }
+                (start.elapsed(), now - *since)
+            });
+            check(elapsed.as_secs() < 10, "member layer markers did not settle")?;
+            if stable < 0.1 {
+                ctx.request_repaint();
+                return Ok(false);
+            }
+            ctx.data_mut(|d| d.insert_temp(sample, points));
+        }
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let target = match path.file_name().and_then(|s| s.to_str()) {
+                Some("member-layer-Panels.png") => "Panels",
+                Some("member-layer-Trim.png") => "Trim",
+                _ => continue,
+            };
+            check(matches!((n, target), (34, "Panels") | (62, "Trim")),
+                "unexpected member layer screenshot")?;
+            let points = ctx.data(|d| d.get_temp::<[egui::Pos2; 3]>(sample))
+                .ok_or("missing member layer screenshot coordinates")?;
+            for (name, p) in names.into_iter().zip(points) {
+                let (x, y) = (p.x as usize, p.y as usize);
+                check(
+                    x < image.size[0] && y < image.size[1],
+                    "marker outside panel",
+                )?;
+                let c = image[(x, y)];
+                let ink =
+                    c.r().abs_diff(183) <= 4 && c.g().abs_diff(46) <= 4 && c.b().abs_diff(7) <= 4;
+                check(
+                    ink == (name == target),
+                    &format!("expected marker on {target}, {name} pixel ({x},{y}) {c:?}"),
+                )?;
+            }
+            ctx.data_mut(|d| d.insert_temp(saved.with(target), true));
+        }
+        match n {
+            0 | 2 | 3 => self.child_values_cycle(ctx, raw, n, file)?,
+            1 => self.app.replay_recipe(
+                ctx,
+                json!({
+                    "version":1,"action":"apply","unit":"m","steps":[
+                        {"op":"define_layer","name":"Trim"},
+                        {"op":"define_material","name":"Blue","rgb":[26,87,200]},
+                        {"op":"define_material","name":"Red","rgb":[200,50,20]},
+                        {"op":"rectangle","as":"panel","size":[1,1]},
+                        {"op":"make_component","target":{"ref":"panel"}},
+                        {"op":"build_mesh","mesh":{
+                            "points":[[1.5,0,0],[2.5,0,0],[3.5,0,0],[1.5,1,0],[2.5,1,0],[3.5,1,0]],
+                            "edges":[[1,4],[0,1],[1,2],[2,5],[5,4],[4,3],[3,0]],
+                            "faces":[[[0,1,4,3]],[[1,2,5,4]]]
+                        },"attributes":{
+                            "edges":[{"edge":0,"material":"Red"}],
+                            "faces":[{"face":0,"material":"Blue","back_material":"Red"}]
+                        }},
+                        {"op":"instance","target":{"ref":"panel"},"origin":[4,0,0]}
+                    ]
+                }),
+            )?,
+            // Enclose the whole sheet and only the right instance. Its sibling stays outside.
+            4 | 5 => self.pointer(raw, [1.375, -0.0625, 0.], button(n - 4))?,
+            6 | 7 => self.pointer(
+                raw,
+                [5.0625, 1.0625, 0.],
+                if n == 6 { None } else { Some(false) },
+            )?,
+            8 => {
+                check(
+                    self.app.selected.len() == 2 && self.app.enabled(Action::MakeGroup, ctx),
+                    "window selects the sheet and one instance",
+                )?;
+                key(raw, Key::G, ctrl);
+            }
+            9 | 48 => self.app.run(ctx, Action::EnterGroup),
+            10 | 49 => {
+                check(
+                    self.app.edit_path.len() == 1 && self.app.objects.len() == 2,
+                    "enter an ordinary group with two immediate children",
+                )?;
+                self.app
+                    .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+            }
+            11..=13 | 18..=20 | 45..=47 => {
+                let start = if n < 14 {
+                    11
+                } else if n < 21 {
+                    18
+                } else {
+                    45
+                };
+                self.pointer(raw, [2., 0.5, 0.], button(n - start))?;
+                if start == 18
+                    && let Some(Event::PointerButton { button, .. }) = raw.events.last_mut()
+                {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            14..=16 => {
+                self.pointer(raw, [4.5, 0.5, 0.], button(n - 14))?;
+                raw.modifiers = ctrl;
+                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    *modifiers = ctrl;
+                }
+            }
+            17 | 33 | 35 | 37 | 53 | 61 | 63 | 65 => {
+                let scene = self.stored_view_scene()?;
+                let roots = scene["groups"].as_array().ok_or("missing roots")?;
+                let root = roots
+                    .iter()
+                    .position(|r| r["children"].is_array())
+                    .ok_or("missing parent")?;
+                let children = roots[root]["children"]
+                    .as_array()
+                    .ok_or("missing members")?;
+                let leaf = children
+                    .iter()
+                    .position(|r| r["component"] == false)
+                    .ok_or("missing raw member")?;
+                check(
+                    roots.len() == 2 && children.len() == 2 && roots[root]["component"] == false,
+                    "one ordinary group and the outside instance",
+                )?;
+                let peer = 1 - leaf;
+                let proto = children[leaf]["proto"]
+                    .as_u64()
+                    .ok_or("missing member mesh")? as usize;
+                let edge = n >= 53;
+                let parts = self
+                    .app
+                    .part_selection
+                    .as_ref()
+                    .ok_or("missing local pick")?;
+                check(
+                    self.app.edit_path.len() == 1
+                        && self.app.active_layer == default
+                        && self.app.enabled(Action::AssignLayer, ctx)
+                        && self.app.dialog.is_none()
+                        && self.app.selected.len() == if edge { 1 } else { 2 }
+                        && parts.matches(&self.app.selected)
+                        && parts.partial()
+                        && parts.counts() == if edge { [0, 1, 0] } else { [0, 0, 1] }
+                        && parts.parts().any(|p| {
+                            !p.closed()
+                                && children[leaf]["uid"] == p.id
+                                && if edge { p.edges == [0] } else { p.faces == [0] }
+                        })
+                        && (edge
+                            || parts
+                                .parts()
+                                .any(|p| p.closed() && children[peer]["uid"] == p.id))
+                        && children[peer]["component"] == true
+                        && roots[1 - root]["component"] == true
+                        && children[peer]["proto"] == roots[1 - root]["proto"],
+                    "preserve the exact pick and the shared definition inside and outside the parent",
+                )?;
+                let target = match n {
+                    33 | 37 => "Panels",
+                    61 | 65 => "Trim",
+                    _ => default,
+                };
+                for layer in &self.app.layers {
+                    let key = egui::Id::new(format!("qa-layer-marked-{}", layer.name));
+                    check(
+                        ctx.data(|d| d.get_temp::<bool>(key)) == Some(layer.name == target),
+                        &format!("only {target} should be marked at {n}"),
+                    )?;
+                }
+                if n == 17 {
+                    ctx.data_mut(|d| {
+                        d.insert_temp(saved.with("before"), scene);
+                        for k in ["qa-assign-command", "qa-assign-new", "qa-assign-here"] {
+                            d.remove::<egui::Pos2>(egui::Id::new(k));
+                        }
+                    });
+                } else if matches!(n, 33 | 61) {
+                    let mut expected = recall(if edge { "pair" } else { "before" })?;
+                    if edge {
+                        expected["protos"][proto]["edges"][0]["layer"] = json!(target);
+                    } else {
+                        expected["layers"]
+                            .as_array_mut()
+                            .ok_or("missing layers")?
+                            .push(json!({"name":target}));
+                        expected["protos"][proto]["faces"][0]["layer"] = json!(target);
+                        expected["groups"][root]["children"][peer]["layer"] = json!(target);
+                    }
+                    // The edited mesh may append a topology transition. Preserve every prior
+                    // entry, every other attribute and both sides of the painted sheet.
+                    let history = "formo.topology.v1";
+                    let old = &expected["groups"][root]["children"][leaf]["ext"][history];
+                    let new = &children[leaf]["ext"][history];
+                    if *old != *new {
+                        let prefix = old.as_array().map_or(&[][..], Vec::as_slice);
+                        let chain = new.as_array().ok_or("missing member history")?;
+                        let last = chain.last().ok_or("missing member transition")?;
+                        check(
+                            chain.len() == prefix.len() + 1
+                                && chain.starts_with(prefix)
+                                && last["input"] == json!([6, 7, 2])
+                                && last["output"] == last["input"]
+                                && last["relations"] == json!([])
+                                && last["before"] != last["after"],
+                            "one layer change without geometric remapping",
+                        )?;
+                        expected["groups"][root]["children"][leaf]["ext"][history] = new.clone();
+                    }
+                    check(
+                        scene == expected,
+                        "only the selected member attributes and requested layer may change",
+                    )?;
+                    ctx.data_mut(|d| {
+                        d.insert_temp(saved.with(if edge { "edge" } else { "pair" }), scene);
+                        d.remove::<bool>(saved.with(target));
+                        d.insert_temp(sample.with("sent"), Instant::now());
+                    });
+                    capture(target);
+                } else {
+                    let key = match n {
+                        35 => "before",
+                        65 => "edge",
+                        _ => "pair",
+                    };
+                    check(
+                        scene == recall(key)?,
+                        "exact member scene across history and reopening",
+                    )?;
+                }
+            }
+            21 => capture("menu"),
+            22..=24 => click(ctx, raw, n - 22, "qa-assign-command")?,
+            26 => check(
+                matches!(self.app.dialog, Some(Dialog::AssignLayer(_))),
+                "member layer chooser",
+            )?,
+            27..=29 => click(ctx, raw, n - 27, "qa-assign-new")?,
+            31 => {
+                check(
+                    matches!(
+                        self.app.dialog,
+                        Some(Dialog::Name {
+                            target: NameTarget::NewAssignedLayer(_),
+                            ..
+                        })
+                    ),
+                    "new layer for the face and instance",
+                )?;
+                raw.events.push(Event::Text("Panels".into()));
+            }
+            32 => key(raw, Key::Enter, Modifiers::NONE),
+            34 | 62 => {
+                // The readback may arrive several frames later. Keep this
+                // phase and the original document until every pixel passes.
+                let target = if n == 34 { "Panels" } else { "Trim" };
+                let sent = ctx.data(|d| d.get_temp::<Instant>(sample.with("sent")))
+                    .ok_or("missing member layer capture request")?;
+                check(sent.elapsed().as_secs() < 10, "member layer screenshot timed out")?;
+                if ctx.data(|d| d.get_temp::<bool>(saved.with(target))) != Some(true) {
+                    ctx.request_repaint();
+                    return Ok(false);
+                }
+                key(raw, Key::Z, ctrl);
+            }
+            36 | 64 => key(raw, Key::Y, ctrl),
+            38 | 66 => self.app.run(ctx, Action::LeaveGroup),
+            39 | 67 => key(raw, Key::S, ctrl),
+            41 | 69 | 73 => {
+                check(
+                    !self.app.dirty && self.app.edit_path.is_empty(),
+                    "clean member file outside the group",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            43 | 71 => self.child_values_cycle(ctx, raw, 46, file)?,
+            44 => key(raw, Key::Space, Modifiers::NONE),
+            50..=52 => self.pointer(raw, [2.5, 0.5, 0.], button(n - 50))?,
+            54..=56 => {
+                click(ctx, raw, n - 54, "qa-layer-row-Trim")?;
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            58..=60 => click(ctx, raw, n - 58, "qa-assign-here")?,
+            72 => check(
+                self.stored_view_scene()? == recall("edge")?
+                    && ["Panels", "Trim"]
+                        .iter()
+                        .all(|k| ctx.data(|d| d.get_temp::<bool>(saved.with(k))) == Some(true)),
+                "both layer markers verified and final scene preserved on disk",
+            )?,
+            25 | 30 | 40 | 42 | 57 | 68 | 70 => {}
+            _ => unreachable!(),
+        }
+        Ok(true)
     }
 
     pub(super) fn tree_layer_cycle(
@@ -10295,8 +24903,9 @@ impl Replay {
         ctx: &Context,
         raw: &mut RawInput,
         n: u16,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let file = "tree-filter.fm";
+        let probe = egui::Id::new(("qa-tree-filter-click", &self.app.session));
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let plain = Modifiers::NONE;
         let selected = |mixed: bool| {
@@ -10325,7 +24934,68 @@ impl Replay {
                 "filter respects mixed movement and hidden objects",
             )
         };
-        eprintln!("{file} {n}");
+        if (17..=21).contains(&n) {
+            // The outer inspector scrolls the search box to the top. Consume
+            // fresh row data on every pass, including while this is settling.
+            let (target, row, body, list) = ctx.data_mut(|d| {
+                let row = probe.with("row");
+                let body = probe.with("body");
+                let list = probe.with("list");
+                let sample = (
+                    d.get_temp::<String>(probe),
+                    d.get_temp::<(egui::Rect, egui::Rect)>(row),
+                    d.get_temp::<f32>(body),
+                    d.get_temp::<f32>(list),
+                );
+                d.remove::<(egui::Rect, egui::Rect)>(row);
+                d.remove::<f32>(body);
+                d.remove::<f32>(list);
+                sample
+            });
+            let search_focus = ctx.memory(|m| m.has_focus(
+                egui::Id::new(("outliner-search", &self.app.session))));
+            let pick = self.app.part_selection.as_ref().map(|p|
+                (p.counts(), p.parts().filter(|part| part.closed()).count()));
+            eprintln!("{file} {n} target={target:?} row={row:?} body_y={body:?} list_y={list:?} search_focus={search_focus} selected={:?} parts={pick:?}", self.app.selected);
+            let (Some(target), Some((rect, hit)), Some(body), Some(list)) = (target, row, body, list) else {
+                return Err(format!("{file} {n}: filtered row disappeared"));
+            };
+            check(self.app.objects.get(1).is_some_and(|o| o.id == target),
+                "filtered component changed")?;
+            let center = rect.center();
+            if n == 18 {
+                let now = ctx.input(|i| i.time);
+                let sample = (rect, hit, body, list);
+                let (elapsed, stable) = ctx.data_mut(|d| {
+                    let (start, last, since) = d.get_temp_mut_or_insert_with(probe.with("wait"),
+                        || (std::time::Instant::now(), sample, now));
+                    if *last != sample {
+                        *last = sample;
+                        *since = now;
+                    }
+                    (start.elapsed(), now - *since)
+                });
+                check(elapsed.as_secs() < 10, "filtered row did not settle within 10 seconds")?;
+                if stable < 0.1 || !hit.contains(center) {
+                    ctx.request_repaint();
+                    return Ok(false);
+                }
+                ctx.data_mut(|d| d.insert_temp(probe.with("point"), center));
+            }
+            if (18..=20).contains(&n) {
+                let pos = ctx.data(|d| d.get_temp::<egui::Pos2>(probe.with("point")))
+                    .ok_or("missing filtered row click position")?;
+                check(hit.contains(pos), "filtered row moved off the click point")?;
+                eprintln!("{file} {n} ctrl pointer={pos:?}");
+                raw.modifiers = ctrl;
+                click_at(raw, n - 18, pos);
+                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    *modifiers = ctrl;
+                }
+            }
+        } else {
+            eprintln!("{file} {n}");
+        }
         match n {
             0 | 2 => self.child_values_cycle(ctx, raw, n, file)?,
             1 => self.tree_move_cycle(ctx, raw, 1)?,
@@ -10349,6 +25019,7 @@ impl Replay {
                     self.app.outliner_filter.kind == crate::app::outliner_filter::Kind::Components,
                     "component filter",
                 )?;
+                ctx.data_mut(|d| d.insert_temp(probe, self.app.objects[1].id.clone()));
                 self.app.run(ctx, Action::FindObject);
             }
             16 => raw.events.push(Event::Text("Pa?el".into())),
@@ -10363,16 +25034,11 @@ impl Replay {
                     "filtered list",
                 )?;
             }
-            18..=20 => {
-                let id = &self.app.objects[1].id;
-                click(ctx, raw, n - 18, &format!("qa-tree-row-{id}"))?;
-                raw.modifiers = ctrl;
-                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
-                    *modifiers = ctrl;
-                }
-            }
+            18..=20 => {}
             21 => {
+                ctx.data_mut(|d| d.remove::<String>(probe));
                 selected(true)?;
+                check(self.app.selected.contains(&self.app.objects[1].id), "select the filtered component")?;
                 capture("tree-filter-result.png");
             }
             22 => key(raw, Key::M, plain),
@@ -10394,7 +25060,7 @@ impl Replay {
             }
             _ => unreachable!(),
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn tree_range_cycle(
@@ -12517,11 +27183,19 @@ impl Replay {
         }
         if group && (4..=10).contains(&n) {
             if n == 10 {
+                let rows = self.app.part_selection.as_ref().map(|p| p.counts());
+                check(
+                    rows == Some([0, 4, 1]) && self.app.selected.len() == 1,
+                    &format!("double click must select the face and four edges, got {rows:?}"),
+                )?;
                 key(raw, Key::G, ctrl);
             } else {
                 self.pointer(raw, [0.5, 3.5, 0.], button((n - 4) % 3))?;
             }
             return Ok(());
+        }
+        if group && n == 11 {
+            check(self.app.objects.len() == 3, "group the whole panel without loose edges")?;
         }
         let n = if group && n > 10 { n - 7 } else { n };
         if (multi || guide || group) && (7..=9).contains(&n) {
@@ -12886,7 +27560,7 @@ impl Replay {
                 check(self.app.objects.len()==3 && self.app.array_seed.is_some(), "first local copy")?;
                 raw.events.push(Event::Text("2000mm".into()));
             }
-            14 | 19 | 26 | 50 | 56 => key(raw, Key::Enter, plain),
+            14 | 19 | 50 | 56 => key(raw, Key::Enter, plain),
             15 | 20 | 51 => {
                 check(matches!(self.app.dialog, Some(crate::app::actions::Dialog::ReplaceArray(_))),
                     "review before changing a copy")?;
@@ -12897,7 +27571,16 @@ impl Replay {
             16 | 17 => check(self.app.dialog.is_none() && !panel(2., 2.), "cancel correction")?,
             21..=23 | 52..=54 => click(ctx, raw, n - if n < 24 { 21 } else { 52 }, "qa-replace-copies")?,
             24 => check(panel(2., 2.), "exact linear spacing")?,
-            25 => raw.events.push(Event::Text("2x".into())),
+            25 => {
+                // Fast input includes a real X key event as well as the
+                // printable character and Enter before the next repaint.
+                key(raw, Key::Num2, plain);
+                raw.events.push(Event::Text("2".into()));
+                key(raw, Key::X, plain);
+                raw.events.push(Event::Text("x".into()));
+                key(raw, Key::Enter, plain);
+            }
+            26 => check(self.app.selected.len() == 2, "submit 2x without a second Enter")?,
             27 | 31 => {
                 check(panel(2., 2.) && panel(2., 4.), "linear array with revised step")?;
                 if n == 27 {
@@ -13116,6 +27799,11 @@ impl Replay {
         let path = self.path.with_file_name("line-continue.fm");
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         eprintln!("line-continue {n}");
+        if n == 33 {
+            check(self.app.selected.is_empty(), "unselected divider after reopening")?;
+            let file = path.with_file_name("line-continue-reopened.png");
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+        }
         match n {
             0 | 29 => {
                 if n == 0 {
@@ -13633,6 +28321,12 @@ impl Replay {
         let path = self.path.with_file_name("joined-line-values.fm");
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         eprintln!("joined-line-values {n}");
+        // Keep both reference faces in view while the triangle is open,
+        // previewed, closed and reopened by the length correction.
+        if matches!(n, 11 | 14 | 17 | 20) {
+            let file = path.with_file_name(format!("joined-line-values-{n}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+        }
         match n {
             0 | 31 => {
                 if n == 0 {
@@ -14111,7 +28805,10 @@ impl Replay {
                 self.app.run(ctx, Action::Parallel);
                 self.app.run(ctx, Action::FitModel);
             }
-            5 | 34 => key(raw, Key::T, Modifiers::NONE),
+            5 | 34 | 55 | 73 => {
+                raw.events.push(Event::PointerGone);
+                key(raw, Key::T, Modifiers::NONE);
+            }
             6..=8 => self.pointer(raw, [-2., 0., 0.], button(n - 6))?,
             9..=11 => self.pointer(raw, [2., 0.16, 0.], button(n - 9))?,
             12 => {
@@ -14182,9 +28879,11 @@ impl Replay {
             }
             30 | 85 => self.app.run(ctx, Action::CloseProject),
             35 => self.pointer(raw, [1., 0.08, 0.], None)?,
-            36 | 57 => raw.modifiers = Modifiers::CTRL,
+            36 => {
+                check(self.app.tape_mode == crate::app::TapeMode::Lines, "T starts with lines")?;
+            }
             38..=39 => self.pointer(raw, [1., 0.08, 0.], button(n - 37))?,
-            55 => key(raw, Key::T, Modifiers::NONE),
+            57 => key(raw, Key::T, Modifiers::NONE),
             56 => self.pointer(raw, [-0.7, 1., 0.], None)?,
             59 => {
                 check(
@@ -14209,9 +28908,8 @@ impl Replay {
                 "protractor reads 90 degrees without writing",
             )?,
             72 => key(raw, Key::Space, Modifiers::NONE),
-            73 => key(raw, Key::T, Modifiers::NONE),
             74 => self.pointer(raw, [0., -2., 1.], None)?,
-            75 => raw.modifiers = Modifiers::CTRL,
+            75 => key(raw, Key::T, Modifiers::NONE),
             76 => raw.modifiers = Modifiers::NONE,
             77 => {
                 check(
@@ -14544,6 +29242,7 @@ impl Replay {
     ) -> Result<(), String> {
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let path = self.path.with_file_name("line-lock.fm");
+        let line_start = egui::Id::new("qa-line-lock-start");
         let button = |n: u16| [None, Some(true), Some(false)][usize::from(n)];
         eprintln!("line-lock {n} dirty={}", self.app.dirty);
         match n {
@@ -14598,10 +29297,17 @@ impl Replay {
                 self.pointer(raw, [0., -2., 0.], Some(true))?;
                 self.pointer(raw, [0., -2., 0.], Some(false))?;
             }
-            29 => check(
-                self.app.has_multiple_views() && self.app.gesture.drawing_line(),
-                "first click in reordered panes",
-            )?,
+            29 => {
+                let super::Gesture::Line { points, .. } = &self.app.gesture else {
+                    return Err("line tool lost the first click in reordered panes".into());
+                };
+                let [start] = points.as_slice() else {
+                    return Err("expected one picked line origin".into());
+                };
+                check(self.app.has_multiple_views(), "first click in reordered panes")?;
+                self.check_unsnapped_pick(ctx, [0., -2., 0.], start.position)?;
+                ctx.data_mut(|d| d.insert_temp(line_start, start.position));
+            }
             30 => self.pointer(raw, [2., -1.94, 0.], None)?,
             31 => {
                 // Press and release in the same frame so Shift is still held
@@ -14664,9 +29370,11 @@ impl Replay {
                     let y = file["scene"]["groups"][2]["xform"][13]
                         .as_f64()
                         .ok_or("missing line placement")?;
+                    let start = ctx.data_mut(|d| d.remove_temp::<[f32; 3]>(line_start))
+                        .ok_or("missing picked line origin")?;
                     check(
                         file["scene"]["views"]["layout"] == "two"
-                            && (y + 2.).abs() < 1e-6
+                            && (y - f64::from(start[1])).abs() < 1e-6
                             && edge["a"][1] == edge["b"][1]
                             && (edge["b"][0].as_f64().unwrap_or(f64::NAN) - 2.).abs() < 1e-5,
                         "held inference after reopen",

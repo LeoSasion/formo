@@ -19,6 +19,17 @@ struct Promotion {
     next: Option<Embedded>,
 }
 
+impl Promotions {
+    // A fork keeps the old placement ID for its new private geometry.
+    // The previous family can only continue at an unedited peer.
+    pub(super) fn surviving_definition<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        match self.moved.get(id) {
+            Some(change) => change.next.as_ref().map(|e| e.id.as_str()),
+            None => Some(id),
+        }
+    }
+}
+
 impl Document {
     pub(super) fn prepare_members(&self, patch: &mut Patch) {
         let forks = &patch.member_forks;
@@ -65,6 +76,16 @@ impl Document {
     }
 
     pub(super) fn publish_members(&mut self, patch: &Patch, forward: bool) {
+        if let Some(fork) = &patch.container_fork {
+            // When the original owner splits, the next root in FM order
+            // keeps the shared definition. Otherwise only the target changes.
+            let source = if forward { &fork.reassigned[0] } else { &fork.before };
+            for id in &fork.reassigned {
+                let root = &mut self.objects[self.index[id]];
+                let shell = root.container.as_mut().expect("validated component shell");
+                shell.source = Some(source.clone());
+            }
+        }
         if patch.member_forks.is_empty() {
             return;
         }

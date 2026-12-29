@@ -45,7 +45,10 @@ impl Focus {
             if row.component
                 && level + 1 == path.len()
                 && row.object.child_count == 0
-                && row.definition.is_some()
+                && row
+                    .definition
+                    .and_then(|key| drawing.definitions.get(key))
+                    .is_some_and(|definition| definition.pictures.is_none())
             {
                 let mut count = 0;
                 let mut parents = vec![true];
@@ -247,6 +250,94 @@ impl Project {
         Ok(())
     }
 
+    // Only the retained-selection job can detach several siblings. The
+    // document rechecks that these are all and only the selected components
+    // in model order, independently of the user's original pick order.
+    pub(super) fn bind_unique_members(
+        &mut self,
+        request: &mut Request,
+        geometry: &formo_core::model::CopiedSelection,
+    ) -> Result<Vec<String>, String> {
+        use formo_api::{EditTargets, ObjectEdit, Outcome, PreviewTargets};
+        let invalid = "请重新选择当前组内的共享组件和一起选中的边、面或组。";
+        if self.scope.ids.is_empty() || self.scope.family.is_some()
+            || request.action != Action::Apply || request.operation_id.is_some()
+            || request.base.as_deref() != Some(self.document.status().revision.as_str())
+            || geometry.whole.len() + geometry.parts.len() > formo_api::MAX_OBJECT_EDITS
+        {
+            return Err(invalid.into());
+        }
+
+        // The allocator appends at most one Rename containing an ordered
+        // subset. Never let extra, repeated or reordered names bind by index.
+        let (steps, renamed, names): (&[Step], &[Target], &[String]) = match request.steps.as_slice() {
+            [steps @ .., Step::EditObjects {
+                targets: EditTargets::Items(items),
+                edit: ObjectEdit::Rename { names },
+            }] if !items.is_empty() && items.len() == names.len() => (steps, items, names),
+            steps => (steps, &[], &[]),
+        };
+        if !(1..formo_api::MAX_STEPS).contains(&steps.len()) {
+            return Err(invalid.into());
+        }
+        let mut whole: std::collections::HashSet<_> = geometry.whole.iter().collect();
+        let mut rename = renamed.iter().zip(names).peekable();
+        let mut ids = Vec::with_capacity(steps.len());
+        let mut labels = Vec::with_capacity(steps.len());
+        for step in steps {
+            let Step::MakeUnique { target } = step else { return Err(invalid.into()) };
+            let Target::Id { id } = target else { return Err(invalid.into()) };
+            if !whole.remove(id) || geometry.parts.contains_key(id) {
+                return Err(invalid.into());
+            }
+            ids.push(id.clone());
+            labels.push(rename.next_if(|(other, _)| *other == target).map(|(_, name)| name));
+        }
+        if rename.next().is_some() || whole.len() + ids.len() != geometry.whole.len() {
+            return Err(invalid.into());
+        }
+        if ids.len() == 1 {
+            self.bind_scoped(request, false)?;
+            return Ok(ids);
+        }
+
+        // Share definition reads within the API's per-query placement limit.
+        // Resolve every handle before publishing any step to the write route.
+        let mut bound = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(formo_api::MAX_ANALYSES) {
+            let targets = chunk.iter().map(|id| self.scope.target(id)).collect::<Result<_, _>>()?;
+            let mut query = Request::new(Action::Query);
+            query.base.clone_from(&request.base);
+            query.steps.push(Step::ReadMeshes {
+                targets: PreviewTargets::Items(targets),
+                with_attributes: false,
+            });
+            let reply = self.document.execute(super::Access::READ, query);
+            if let Some(error) = reply.error {
+                return Err(super::failure(error));
+            }
+            let [Outcome::Meshes { instances, .. }] = reply.results.as_slice() else {
+                return Err(invalid.into());
+            };
+            if instances.len() != chunk.len() {
+                return Err(invalid.into());
+            }
+            for (id, row) in chunk.iter().zip(instances) {
+                if row.handle.path.split_last() != Some((id, self.scope.ids.as_slice())) {
+                    return Err(invalid.into());
+                }
+                bound.push(Step::MakeUniqueMember {
+                    path: self.scope.ids.clone(),
+                    id: id.clone(),
+                    expected: row.handle.clone(),
+                    name: labels[bound.len()].cloned(),
+                });
+            }
+        }
+        request.steps = bound;
+        Ok(ids)
+    }
+
     // Bind the actual occurrence, including all ancestors, before asking
     // for its handle. A selection in an open group must never fall through
     // to an object command on a root, even if IDs happen to coincide.
@@ -293,6 +384,54 @@ impl Project {
                     request.steps.push(Step::PlaceMember {
                         path: self.scope.ids.clone(),
                     });
+                    return Ok(true);
+                }
+                [Step::MakeUnique { target: Target::Id { id } }, tail @ ..] => {
+                    // The name allocator can append a single rename of this
+                    // same occurrence. Never fold unrelated edits into it.
+                    let name = match tail {
+                        [] => None,
+                        [Step::EditObjects {
+                            targets: formo_api::EditTargets::Items(targets),
+                            edit: formo_api::ObjectEdit::Rename { names },
+                        }] if names.len() == 1
+                            && matches!(targets.as_slice(), [Target::Id { id: other }]
+                                if other.as_str() == id.as_str())
+                            => names.pop(),
+                        _ => return Err("请只选择当前组内的一个共享组件实例。".into()),
+                    };
+                    let target = self.scope.target(id)?;
+                    let expected = commands::observed_handle(self, request.base.as_deref(), &target)?;
+                    request.steps = vec![Step::MakeUniqueMember {
+                        path: self.scope.ids.clone(),
+                        id: std::mem::take(id),
+                        expected,
+                        name,
+                    }];
+                    return Ok(true);
+                }
+                [Step::ComponentElements { name, selections }] => {
+                    let [part] = selections.as_mut_slice() else {
+                        return Err("请只选择当前组内一个散网格的边或面。".into());
+                    };
+                    if part.expected.is_some()
+                        || !part.elements.iter().any(|e| matches!(
+                            e.kind, formo_api::ElementKind::Edge | formo_api::ElementKind::Face
+                        ))
+                    {
+                        return Err("请重新选择组内的边或面。".into());
+                    }
+                    let target = self.scope.target(&part.id)?;
+                    part.expected = Some(commands::observed_handle(
+                        self,
+                        request.base.as_deref(),
+                        &target,
+                    )?);
+                    request.steps = vec![Step::ComponentMembers {
+                        path: self.scope.ids.clone(),
+                        name: std::mem::take(name),
+                        selections: std::mem::take(selections),
+                    }];
                     return Ok(true);
                 }
                 [

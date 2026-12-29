@@ -91,6 +91,8 @@ struct Preferences {
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum PreferencePage {
+    #[cfg(not(target_arch = "wasm32"))]
+    Figure,
     #[default]
     General,
     GroupEdit,
@@ -177,6 +179,8 @@ enum Event {
 }
 
 pub(super) struct Imports {
+    #[cfg(not(target_arch = "wasm32"))]
+    figure: super::scale_figure::Editor,
     events: (Sender<Event>, Receiver<Event>),
     preferences: Option<Preferences>,
     pub(super) navigation: crate::viewport::NavigationPreferences,
@@ -195,6 +199,8 @@ pub(super) struct Imports {
 impl Default for Imports {
     fn default() -> Self {
         Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            figure: Default::default(),
             events: mpsc::channel(),
             preferences: None,
             navigation: Default::default(),
@@ -447,8 +453,20 @@ impl Workbench {
     }
 
     pub(super) fn open_import_preferences(&mut self, ctx: &Context) {
+        chrome::system_swatch(ctx, true);
+        if self.imports.navigation.accent == chrome::Accent::System {
+            chrome::apply_appearance(ctx, self.imports.navigation);
+        }
         if self.is_native() {
-            self.imports.page = PreferencePage::GroupEdit;
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(host) = &self.native {
+                self.imports.figure = super::scale_figure::Editor::new(host.figure());
+            }
+            self.imports.page = if self.edit_path.is_empty() {
+                PreferencePage::General
+            } else {
+                PreferencePage::GroupEdit
+            };
             self.imports.preferences = Some(Preferences {
                 navigation: self.imports.navigation,
                 save: self.imports.save,
@@ -481,6 +499,7 @@ impl Workbench {
         navigation: crate::viewport::NavigationPreferences,
     ) {
         self.imports.navigation = navigation;
+        chrome::apply_appearance(ctx, navigation);
         ctx.data_mut(|state| {
             state.insert_temp(egui::Id::new("navigation-preferences"), navigation)
         });
@@ -601,15 +620,17 @@ impl Workbench {
                     egui::Order::Foreground,
                     egui::Id::new("file-drop"),
                 ));
+                let c = chrome::context_colors(ctx);
+                let [r, g, b, _] = c.panel.to_array();
                 paint.rect_filled(
                     area,
                     2.0,
-                    egui::Color32::from_rgba_unmultiplied(246, 245, 242, 244),
+                    egui::Color32::from_rgba_unmultiplied(r, g, b, 244),
                 );
                 paint.rect_stroke(
                     area,
                     2.0,
-                    egui::Stroke::new(1.0_f32, if invalid { chrome::MARKER } else { chrome::INK }),
+                    egui::Stroke::new(1.0_f32, if invalid { c.error } else { c.marker }),
                     egui::StrokeKind::Inside,
                 );
                 paint.text(
@@ -617,7 +638,7 @@ impl Workbench {
                     egui::Align2::CENTER_CENTER,
                     label,
                     egui::FontId::new(22.0, chrome::heading_family()),
-                    chrome::INK,
+                    if invalid { c.error } else { c.ink },
                 );
                 if !names.is_empty() {
                     paint.with_clip_rect(area.shrink(10.0)).text(
@@ -625,7 +646,7 @@ impl Workbench {
                         egui::Align2::CENTER_CENTER,
                         names.join(", "),
                         egui::FontId::proportional(16.0),
-                        chrome::MUTED,
+                        c.muted,
                     );
                 }
             }
@@ -910,8 +931,7 @@ impl Workbench {
                     .clicked();
             });
         });
-        ui.add_space(5.);
-        ui.separator();
+        ui.add_space(14.);
         close
     }
 
@@ -923,9 +943,13 @@ impl Workbench {
         let mut save = false;
         let mut navigate = None;
         let mut page = self.imports.page;
-        let modal = chrome::modal_inset(ctx, "import_preferences", 25, |ui| {
-            let width = (ctx.content_rect().width() - 112.0).clamp(1.0, 700.0);
-            let height = (ctx.content_rect().height() - 215.0).clamp(80.0, 299.0);
+        let appearance = |p: crate::viewport::NavigationPreferences| {
+            (p.interface_theme, p.window_temperature_kelvin, p.accent)
+        };
+        let before = appearance(draft.navigation);
+        let modal = chrome::modal(ctx, "import_preferences", |ui| {
+            let width = chrome::dialog_width(ctx, 780.0);
+            let height = chrome::dialog_body_height(ctx).min(512.0);
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.horizontal(|ui| {
@@ -945,6 +969,8 @@ impl Workbench {
             let (_, mut body) = ui.allocate_space(Vec2::new(width, height));
             let columns = width >= 570.0;
             let label = |page| match page {
+                #[cfg(not(target_arch = "wasm32"))]
+                PreferencePage::Figure => self.t("Scale figure","比例人物"),
                 PreferencePage::General => self.t("General", "常规"),
                 PreferencePage::GroupEdit => self.t("Group editing", "组编辑"),
                 PreferencePage::Save => self.t("Save and history", "保存与历史"),
@@ -952,7 +978,7 @@ impl Workbench {
             };
             let category = label(page);
             let tabs = |ui: &mut Ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().item_spacing.y = 5.0;
                 ui.spacing_mut().interact_size.y = 41.0;
                 // No shortcut column here. Keep all of “Save and history” in 164 px.
                 ui.spacing_mut().icon_spacing = 0.0;
@@ -960,12 +986,20 @@ impl Workbench {
                     PreferencePage::General,
                     PreferencePage::GroupEdit,
                     PreferencePage::Save,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    PreferencePage::Figure,
                     PreferencePage::Import,
                 ] {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if !self.is_native() && tab == PreferencePage::Figure { continue; }
                     if self.is_native() && tab == PreferencePage::Import {
                         continue;
                     }
                     let response = chrome::menu_row(ui, label(tab), "", tab == page, true);
+                    #[cfg(all(feature = "qa-benchmark", not(target_arch = "wasm32")))]
+                    if tab == PreferencePage::Figure {
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-figure-tab"),response.rect.center()));
+                    }
                     #[cfg(feature = "qa-benchmark")]
                     if tab == PreferencePage::Save {
                         ui.ctx().data_mut(|d| {
@@ -996,16 +1030,13 @@ impl Workbench {
             };
             let mut categories = body;
             if columns {
-                let (list, gap, padding) = if width >= 680.0 {
-                    (176.0, 17.0, 29.0)
+                let (list, gap) = if width >= 680.0 {
+                    (176.0, 46.0)
                 } else {
-                    (164.0, 10.0, 23.0)
+                    (164.0, 33.0)
                 };
                 categories.set_width(list);
-                let rule = categories.right() + gap;
-                ui.painter()
-                    .vline(rule, body.y_range(), (1.0, chrome::LINE));
-                body.min.x = rule + padding;
+                body.min.x = categories.right() + gap;
                 let mut column = ui.new_child(egui::UiBuilder::new().max_rect(categories));
                 egui::ScrollArea::vertical()
                     .id_salt("preference-categories")
@@ -1021,7 +1052,7 @@ impl Workbench {
                     .show_ui(&mut picker, tabs);
             }
             let mut panel = ui.new_child(egui::UiBuilder::new().max_rect(body));
-            panel.spacing_mut().item_spacing.y = 9.0;
+            panel.spacing_mut().item_spacing.y = 12.0;
             egui::ScrollArea::vertical()
                 .id_salt(("preference-panel", page as u8))
                 .auto_shrink([false, false])
@@ -1029,6 +1060,8 @@ impl Workbench {
                 .show(&mut panel, |ui| {
                     ui.set_min_width(ui.available_width());
                     match page {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        PreferencePage::Figure => self.imports.figure.show(ui, self.chinese),
                         PreferencePage::General => {
                             self.general_preferences_panel(ui, &mut draft.navigation)
                         }
@@ -1066,19 +1099,13 @@ impl Workbench {
                                     "You can adjust these options for each file.",
                                     "导入时可以按文件调整这些选项。",
                                 ))
-                                .color(chrome::MUTED),
+                                .color(chrome::colors(ui).muted),
                             );
                         }
                     }
                 });
-            ui.add_space(24.0);
-            ui.painter().hline(
-                ui.max_rect().x_range(),
-                ui.next_widget_position().y,
-                (1.0, chrome::LINE),
-            );
-            ui.add_space(6.0);
-            chrome::dialog_actions(ui, |ui| {
+            ui.add_space(10.);
+            chrome::dialog_footer(ui, |ui| {
                 let button = ui.add_enabled(
                     !self.busy,
                     chrome::dialog_primary(self.t("Save", "保存")).min_size(Vec2::new(100.0, 40.0)),
@@ -1098,6 +1125,9 @@ impl Workbench {
             });
         });
         self.imports.page = page;
+        if appearance(draft.navigation) != before {
+            chrome::apply_appearance(ctx, draft.navigation);
+        }
         if save {
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() {
@@ -1107,6 +1137,8 @@ impl Workbench {
                         self.t("Could not save preferences.", "无法保存偏好设置。")
                     ));
                     self.imports.preferences = Some(draft);
+                } else {
+                    self.imports.figure = Default::default();
                 }
                 return;
             }
@@ -1119,6 +1151,15 @@ impl Workbench {
             self.run(ctx, action);
         } else if self.busy || (!close && !modal.should_close()) {
             self.imports.preferences = Some(draft);
+        }
+        if self.imports.preferences.is_none()
+            && appearance(draft.navigation) != appearance(self.imports.navigation)
+        {
+            chrome::apply_appearance(ctx, self.imports.navigation);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.imports.preferences.is_none() {
+            self.imports.figure = Default::default();
         }
     }
 
@@ -1152,7 +1193,7 @@ impl Workbench {
                 self.import_file_list(ui, files.iter().map(|file| file.name.as_str()));
                 if !ready {
                     ui.colored_label(
-                        chrome::MARKER,
+                        chrome::colors(ui).warning,
                         self.t(
                             "Select one model file and its related assets.",
                             "请选择一个模型文件及关联素材。",
@@ -1232,7 +1273,7 @@ impl Workbench {
                             ),
                         }
                         };
-                        ui.label(RichText::new(hint).color(chrome::MUTED));
+                        ui.label(RichText::new(hint).color(chrome::colors(ui).muted));
                         if matches!(format, Format::Dxf) {
                             ui.checkbox(
                                 &mut draft.make_faces,
@@ -1393,5 +1434,58 @@ mod tests {
         assert!(app.busy);
         assert!(app.imports.failure.is_none());
         assert!(app.imports.file_names.is_empty());
+    }
+
+    #[test]
+    fn file_hover_uses_the_current_panel_and_distinguishes_invalid_files_without_opening() {
+        use crate::viewport::NavigationPreferences;
+        use egui::{HoveredFile, Pos2, RawInput, Rect, Shape};
+
+        let ctx = Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280., 720.));
+        let area = screen.shrink2(Vec2::new(30., 91.));
+        let session = app.session.clone();
+        for theme in [chrome::InterfaceTheme::Dark, chrome::InterfaceTheme::Light] {
+            chrome::apply_appearance(
+                &ctx,
+                NavigationPreferences {
+                    interface_theme: theme,
+                    accent: chrome::Accent::Blue,
+                    window_temperature_kelvin: 4500,
+                    ..Default::default()
+                },
+            );
+            for (file, invalid) in [("Plan.fm", false), ("Plan.txt", true)] {
+                let raw = RawInput {
+                    screen_rect: Some(screen),
+                    hovered_files: vec![HoveredFile {
+                        path: Some(file.into()),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                };
+                let frame = ctx.run(raw, |ctx| app.accept_file_drop(ctx));
+                let c = chrome::context_colors(&ctx);
+                let [r, g, b, _] = c.panel.to_array();
+                let veil = egui::Color32::from_rgba_unmultiplied(r, g, b, 244);
+                let edge = if invalid { c.error } else { c.marker };
+                let title = if invalid { c.error } else { c.ink };
+                let shapes = &frame.shapes;
+                assert!(shapes.iter().any(
+                    |s| matches!(&s.shape, Shape::Rect(v) if v.rect == area && v.fill == veil)
+                ));
+                assert!(shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(v) if v.rect == area && v.stroke.color == edge)));
+                assert!(
+                    shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, Shape::Text(t) if t.fallback_color == title))
+                );
+                assert!(shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == file && t.fallback_color == c.muted)));
+                assert!(!app.busy && app.imports.failure.is_none() && app.imports.staged.is_none());
+                assert_eq!(app.session, session);
+            }
+        }
     }
 }

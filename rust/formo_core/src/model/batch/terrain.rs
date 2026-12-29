@@ -19,6 +19,10 @@ impl<H: Host> Batch<'_, H> {
                 .cloned()
                 .ok_or_else(|| Failure::new("unsupported", "Use a native document for site data."))
         };
+        let max_side = match &edit {
+            PointsWithRim { max_side, .. } => *max_side * scale,
+            _ => 0.,
+        };
         let profile_removal = matches!(edit, RemoveProfile { .. });
         let surface = match edit {
             ImportSurvey {
@@ -256,7 +260,7 @@ impl<H: Host> Batch<'_, H> {
                 edge,
                 height,
             } => return self.contour_height(target, edge, height * scale),
-            Points { sources, guides } => {
+            Points { sources, guides } | PointsWithRim { sources, guides, .. } => {
                 let mut points = vec![];
                 self.terrain_sources(sources, &mut points, &mut vec![], true)?;
                 let rows = self.host.guides().unwrap_or_default();
@@ -282,7 +286,7 @@ impl<H: Host> Batch<'_, H> {
                         points.push(g.point);
                     }
                 }
-                terrain::survey(points)?
+                terrain::survey(points)?.limit_rim(max_side)?
             }
             Contours { sources, cell } => {
                 let mut segments = vec![];
@@ -299,7 +303,7 @@ impl<H: Host> Batch<'_, H> {
             .map(|x| x / scale);
         let mut root = self.placement_record(id, name, origin, "Terrain", None)?;
         root.child_count = 1;
-        let mesh = surface.mesh(root.translation.unwrap())?;
+        let mesh = surface.mesh(root.translation.unwrap(), max_side)?;
         self.charge_copies(&mesh.local(), 1)?;
         placed(mesh.extent(), root.translation.unwrap(), (&root).into())?;
         let id = self.child_id()?;

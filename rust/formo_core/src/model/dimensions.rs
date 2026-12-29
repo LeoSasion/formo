@@ -206,9 +206,13 @@ impl Dimension {
         self.endpoints().flat_map(|(_, a)| &a.path)
     }
 
-    pub(super) fn references(&self, id: &str) -> bool {
+    pub(super) fn anchor_leaf_ids(&self) -> impl Iterator<Item = &str> {
         self.endpoints()
-            .any(|(_, a)| a.path.last().is_some_and(|leaf| leaf == id))
+            .filter_map(|(_, anchor)| anchor.path.last().map(String::as_str))
+    }
+
+    pub(super) fn references(&self, id: &str) -> bool {
+        self.anchor_leaf_ids().any(|leaf| leaf == id)
     }
 }
 
@@ -279,6 +283,7 @@ fn precision() -> Failure {
 #[derive(Clone, Debug)]
 pub(super) enum Change {
     Text(usize, Option<String>),
+    Layers(Vec<(usize, Option<String>)>),
     // Resolve after the geometry has moved and bound positions are known.
     PendingMove {
         indices: Vec<usize>,
@@ -295,6 +300,7 @@ impl Change {
     pub(super) fn growth_bound(&self) -> usize {
         match self {
             Self::Text(..) => 32 * 1024,
+            Self::Layers(edits) => edits.len() * 2048,
             Self::PendingMove { indices, .. } => indices.len() * 512,
             Self::Move(edits) => edits.len() * 512,
             Self::Remove { .. } => 0,
@@ -303,6 +309,11 @@ impl Change {
     pub(super) fn toggle(&mut self, rows: &mut Vec<Dimension>) {
         match self {
             Self::Text(i, text) => std::mem::swap(&mut rows[*i].text, text),
+            Self::Layers(edits) => {
+                for (i, layer) in edits {
+                    std::mem::swap(&mut rows[*i].layer, layer);
+                }
+            }
             Self::PendingMove { .. } => {}
             Self::Move(edits) => {
                 for (i, [a, b, offset]) in edits {
@@ -647,11 +658,7 @@ struct Layout<'a> {
 
 impl<'a> Layout<'a> {
     fn for_rows(rows: &[Dimension], tree: &FileTree<'a>) -> Result<Self> {
-        let wanted: HashSet<_> = rows
-            .iter()
-            .flat_map(Dimension::endpoints)
-            .filter_map(|(_, a)| a.path.last().map(String::as_str))
-            .collect();
+        let wanted: HashSet<_> = rows.iter().flat_map(Dimension::anchor_leaf_ids).collect();
         let mut layout = Self::default();
         if !wanted.is_empty() {
             let mut path = Vec::new();
@@ -1055,7 +1062,11 @@ pub(super) fn swap(rows: &mut [Dimension], patch: &mut Patch) {
     if let Some(plan) = patch.regroup.as_ref().filter(|_| patch.has_anchors) {
         // Regrouped branches are disjoint from local edits. Only add or
         // remove the wrapper. Preserve the complete path below each member.
-        let ids: HashSet<_> = plan.members.iter().map(String::as_str).collect();
+        // All plans share one scope. Index the disjoint branches once so a
+        // dimension spanning two released groups resolves each end separately.
+        let parents: HashMap<_, _> = patch.regroups()
+            .flat_map(|p| p.members.iter().map(move |id| (id.as_str(), &p.root.id)))
+            .collect();
         for row in rows.iter_mut() {
             for anchor in [&mut row.anchors.a, &mut row.anchors.b]
                 .into_iter()
@@ -1065,11 +1076,11 @@ pub(super) fn swap(rows: &mut [Dimension], patch: &mut Patch) {
                     continue;
                 };
                 match local {
-                    [member, ..] if ids.contains(member.as_str()) => {
-                        anchor.path.insert(plan.path.len(), plan.root.id.clone());
+                    [member, ..] if parents.contains_key(member.as_str()) => {
+                        anchor.path.insert(plan.path.len(), parents[member.as_str()].clone());
                     }
                     [parent, member, ..]
-                        if parent == &plan.root.id && ids.contains(member.as_str()) =>
+                        if parents.get(member.as_str()).copied() == Some(parent) =>
                     {
                         anchor.path.remove(plan.path.len());
                     }

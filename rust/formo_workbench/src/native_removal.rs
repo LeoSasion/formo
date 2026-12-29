@@ -4,7 +4,14 @@ use super::{Object, Update, Workbench, actions::Dialog};
 use crate::{chrome, native::Job};
 use eframe::egui::{self, Ui};
 use std::{collections::HashMap, sync::Arc};
-use crate::viewport::PartSelection;
+use crate::viewport::{BoundaryPick, PartSelection};
+
+// A single loose wire can be a complete owner. Keep the exact click even when
+// the ordinary review consequently records a whole-object operation.
+enum HoverTarget {
+    Group,
+    Part(Arc<PartSelection>),
+}
 
 pub(super) struct Confirmation {
     session: String,
@@ -13,16 +20,29 @@ pub(super) struct Confirmation {
     names: Vec<String>,
     instances: Vec<(String, String)>,
     guides: Vec<(usize, String)>,
+    // Part of the original pick, never part of a cut's deletion list.
+    retained: Option<crate::native::ReviewedRows>,
     labels: Vec<(usize, String)>,
     dimensions: Vec<(usize, String)>,
     path: Vec<String>,
     parts: Option<Arc<PartSelection>>,
+    // Keep the actual pick for identity checks and undo. Project complete
+    // loose members to edge/face rows only for the whole-group review.
+    complete_members: std::collections::HashSet<String>,
     split_members: Option<Vec<(String, String)>>,
     remove_group: bool,
+    hover: Option<(HoverTarget, egui::Pos2)>,
     cut: Option<Box<super::native_clipboard::Clip>>,
+    // The original pick, including its vertices, must reach the checked cut
+    // job. A normal erase would also remove unpicked incident geometry.
+    cut_covered_corners: bool,
 }
 
 impl Confirmation {
+    pub(super) fn hover_origin(&self) -> Option<egui::Pos2> {
+        self.hover.as_ref().map(|(_, point)| *point)
+    }
+
     #[cfg(test)]
     pub(super) fn reviewed_instances(&self) -> usize {
         self.instances.len()
@@ -56,24 +76,77 @@ impl Confirmation {
             revision: revision.into(),
             ids: ids.to_vec(),
             guides: Vec::new(),
+            retained: None,
             labels,
             dimensions,
             path: vec![],
             instances: vec![],
             parts: None,
+            complete_members: Default::default(),
             split_members: None,
             remove_group: false,
+            hover: None,
             cut: None,
+            cut_covered_corners: false,
             names: names.into_iter().collect::<Option<_>>()?,
         })
     }
 
-    fn same_parts(&self, current: Option<&Arc<PartSelection>>) -> bool {
-        match (&self.parts, current.filter(|p| p.partial())) {
+    fn same_rows(&self, app: &Workbench) -> bool {
+        let guides = app.selected_guides.keys();
+        let labels = &app.annotations.selected_labels;
+        let dimensions = &app.annotations.selected_dimensions;
+        if let Some(rows) = &self.retained {
+            self.cut.is_some()
+                && guides.eq(&rows.guides)
+                && labels == &rows.labels
+                && dimensions == &rows.dimensions
+                && app.can_cut_native()
+        } else {
+            guides.eq(self.guides.iter().map(|(i, _)| i))
+                && labels.iter().eq(self.labels.iter().map(|(i, _)| i))
+                && dimensions.iter().eq(self.dimensions.iter().map(|(i, _)| i))
+        }
+    }
+
+    fn same_parts(&self, app: &Workbench) -> bool {
+        if self.cut_covered_corners {
+            return self.cut.is_some()
+                && self
+                    .parts
+                    .as_ref()
+                    .zip(app.part_selection.as_ref())
+                    .is_some_and(|(before, now)| Arc::ptr_eq(before, now))
+                && app.can_cut_native();
+        }
+        if !self.complete_members.is_empty()
+            && (app.edit_instances.is_some() || app.edit_path.len() != self.path.len())
+        {
+            return false;
+        }
+        match (&self.parts, app.part_selection.as_ref().filter(|p| p.partial())) {
             (None, None) => true,
             (Some(before), Some(now)) => Arc::ptr_eq(before, now),
             _ => false,
         }
+    }
+
+    fn group_review_owners(
+        &self,
+    ) -> (
+        Vec<String>,
+        std::collections::BTreeMap<String, Vec<formo_api::Element>>,
+    ) {
+        let Some(pick) = &self.parts else {
+            return (self.ids.clone(), Default::default());
+        };
+        let (whole, mut parts) = pick.split_owners();
+        for (id, rows) in &mut parts {
+            if self.complete_members.contains(id) {
+                rows.retain(|e| e.kind != formo_api::ElementKind::Vertex);
+            }
+        }
+        (whole, parts)
     }
 
     fn still_current(
@@ -103,7 +176,7 @@ impl Workbench {
     fn show_scope_warning(&self, ui: &mut Ui) {
         if let Some(n) = self.edit_instances {
             ui.colored_label(
-                chrome::MARKER,
+                chrome::colors(ui).warning,
                 if self.chinese {
                     format!("将同时修改此组件的全部 {n} 个实例。")
                 } else {
@@ -422,6 +495,12 @@ impl Workbench {
         if self.dialog.is_some() || self.confirm.is_some() || self.busy || !self.can_cut_native() {
             return;
         }
+        if self.edit_path.is_empty()
+            && let Some(message) = self.selected.iter().find_map(|id| self.terrain_removal_error(id))
+        {
+            self.error = Some(message.into());
+            return;
+        }
         // Never erase from a live copy recipe. It would refer to obsolete
         // indices immediately after committing the confirmed removal.
         let Some(mut clip) = self.capture_clip().filter(|c| c.frozen.is_some()) else {
@@ -454,13 +533,200 @@ impl Workbench {
                 }
             }
         }
-        self.request_removal();
-        if let Some(Dialog::Remove(state)) = &mut self.dialog {
-            state.cut = Some(Box::new(clip));
+        self.review_removal(Some(Box::new(clip)));
+    }
+
+    fn hover_group_allowed(&self, id: &str) -> bool {
+        if !self.can_enter_native(id)
+            || self.viewport.copy_source(id).is_some()
+            || self.viewport.contains_picture(id)
+            || self.terrain_group(id)
+        {
+            return false;
+        }
+        let Some(index) = self
+            .outliner_groups
+            .iter()
+            .position(|g| g.id == id && g.parent.as_ref() == self.python_console.edit_ids.last())
+        else {
+            return false;
+        };
+        let root = &self.outliner_groups[index];
+        std::iter::once(root)
+            .chain(
+                self.outliner_groups[index + 1..]
+                    .iter()
+                    .take_while(|g| g.depth > root.depth),
+            )
+            .all(|g| {
+                !g.hidden
+                    && !g.locked
+                    && !g.solid_text
+                    && !g.protected_text
+                    && !g.billboard
+                    && (!g.component || g.definition.is_some())
+            })
+    }
+
+    fn hover_scope_available(&self) -> bool {
+        self.tool == super::Tool::Select
+            && matches!(self.gesture, super::Gesture::Idle)
+            && !self.sheets_active()
+            && self.annotations.selected_plane.is_none()
+            && self.annotation_viewport_tool().is_none()
+            && self.reference_image.selected.is_empty()
+            && !self.reference_image.active()
+    }
+
+    fn hover_part_allowed(&self, p: &PartSelection) -> bool {
+        let kind = match p.grip.kind {
+            "edge" => formo_api::ElementKind::Edge,
+            "face" => formo_api::ElementKind::Face,
+            _ => return false,
+        };
+        if p.clicks != 1
+            || p.additive
+            || p.grip.connected
+            || !p.others.is_empty()
+            || !p.vertices.is_empty()
+            || !p.has_geometry()
+            || !self
+                .objects
+                .iter()
+                .any(|o| o.id == p.id && o.editable && !o.hidden && !o.locked)
+        {
+            return false;
+        }
+        let Some(source) = self.viewport.copy_source(&p.id) else {
+            return false;
+        };
+        let element = formo_api::Element {
+            kind,
+            index: p.grip.index,
+        };
+        let Some(selected) = source.selection(element, 1) else {
+            return false;
+        };
+        p.edges == selected.edges
+            && p.faces == selected.faces
+            && (!p.whole || selected.whole && self.edit_path.is_empty())
+            && p.edges
+                .iter()
+                .all(|&i| source.visible_edge_softness(i).is_some())
+            && p.faces
+                .iter()
+                .all(|&i| !source.face_attributes(i).is_some_and(|a| a.hidden))
+    }
+
+    pub(super) fn request_hover_removal(
+        &mut self,
+        ctx: &egui::Context,
+        part: Option<BoundaryPick>,
+        group: Option<String>,
+    ) {
+        if self.busy
+            || !self.is_native()
+            || self.dialog.is_some()
+            || self.confirm.is_some()
+            || !self.hover_scope_available()
+            || !self.selected.is_empty()
+            || self.part_selection.is_some()
+            || !self.hidden_selection.is_empty()
+            || !self.selected_guides.is_empty()
+            || !self.annotations.selected_labels.is_empty()
+            || !self.annotations.selected_dimensions.is_empty()
+        {
+            return;
+        }
+        let Some(origin) = ctx.pointer_hover_pos() else { return };
+        let target = match (part, group) {
+            (Some(BoundaryPick::Selected(p)), None) => {
+                if !self.hover_part_allowed(&p)
+                    || !self.replace_visible_parts(Some(Arc::clone(&p)), false)
+                {
+                    return;
+                }
+                HoverTarget::Part(p)
+            }
+            (None, Some(id)) if self.hover_group_allowed(&id) => {
+                self.select([id], egui::Modifiers::NONE);
+                HoverTarget::Group
+            }
+            _ => return,
+        };
+        if self.enabled(super::Action::Delete, ctx) {
+            self.request_removal();
+            if let Some(Dialog::Remove(state)) = &mut self.dialog {
+                let local = matches!(&target, HoverTarget::Part(p) if !p.whole);
+                if !state.remove_group && state.parts.is_some() == local {
+                    state.hover = Some((target, origin));
+                    return;
+                }
+                // Removing a parent needs an explicit selection.
+                self.dialog = None;
+            }
+        }
+        self.selected.clear();
+        self.part_selection = None;
+    }
+
+    fn same_hover_target(&self, state: &Confirmation) -> bool {
+        self.session.as_deref() == Some(state.session.as_str())
+            && self.python_console.edit_ids == state.path
+            && self.selected == state.ids
+            && match (&state.hover, &self.part_selection) {
+                (Some((HoverTarget::Group, _)), None) => true,
+                (Some((HoverTarget::Part(before), _)), Some(now)) => Arc::ptr_eq(before, now),
+                _ => false,
+            }
+    }
+
+    pub(super) fn cancel_hover_removal(&mut self, state: &Confirmation) {
+        if state.hover.is_some() && self.same_hover_target(state) {
+            self.selected.clear();
+            self.part_selection = None;
         }
     }
 
     pub(super) fn request_removal(&mut self) {
+        self.review_removal(None);
+    }
+
+    fn review_complete_members(&self, review: &mut Confirmation, delete: bool) {
+        let Some(pick) = &review.parts else { return };
+        for p in pick.parts().filter(|p| !p.whole) {
+            let Some(source) = self.viewport.copy_source(&p.id) else {
+                continue;
+            };
+            if !source.selection_covers_mesh(p.edges.len(), p.faces.len()) {
+                continue;
+            }
+            if !p.vertices.is_empty() {
+                // Additive picks are ordered by original row index. Require
+                // every row exactly once, not a count padded by stale hits.
+                if !delete
+                    || !p.edges.iter().copied().eq(0..p.edges.len())
+                    || !p.faces.iter().copied().eq(0..p.faces.len())
+                    || !self
+                        .layer_owner(&p.id)
+                        .is_some_and(|o| o.editable && !o.hidden && !o.locked)
+                    || p.edges.iter().any(|&i| {
+                        source.visible_edge_softness(i).is_none()
+                            || source.edge_attributes(i).is_some_and(|a| a.protected)
+                    })
+                    || p.faces.iter().any(|&i| {
+                        source.face_attributes(i).is_some_and(|a| a.hidden || a.protected)
+                    })
+                    || !self.viewport.can_copy_part(p)
+                {
+                    continue;
+                }
+            }
+            review.complete_members.insert(p.id.clone());
+        }
+    }
+
+    fn review_removal(&mut self, cut: Option<Box<super::native_clipboard::Clip>>) {
         if self.dialog.is_some() || self.confirm.is_some() || self.busy || !self.is_native() {
             return;
         }
@@ -478,9 +744,14 @@ impl Workbench {
         else {
             return;
         };
-        let dims = &self.annotations.selected_dimensions;
-        let indices = &self.annotations.selected_labels;
-        if self.selected.len() + self.selected_guides.len() + indices.len()+dims.len()
+        // Keep the deletion budget and the actual removal list independent
+        // from project rows retained solely for review and undo.
+        let (dims, indices, removing_guides): (&[usize], &[usize], _) = if cut.is_some() {
+            (&[], &[], 0)
+        } else {
+            (&self.annotations.selected_dimensions, &self.annotations.selected_labels, self.selected_guides.len())
+        };
+        if self.selected.len() + removing_guides + indices.len() + dims.len()
             > formo_api::MAX_REMOVALS
         {
             self.error = Some(
@@ -551,6 +822,27 @@ impl Workbench {
                 else {
                     continue;
                 };
+                let row = &self.outliner_groups[index];
+                if row.protected_text {
+                    self.error = Some(self.t(
+                        "Only original lettering can be removed as a whole. Check individual edits.",
+                        "仅能整组移除原始立体字，请先检查单字改动。",
+                    ).into());
+                    return;
+                }
+                if let Some(message) = self.terrain_removal_error(root) {
+                    self.error = Some(message.into());
+                    return;
+                }
+                if (row.solid_text || self.terrain_group(root))
+                    && (removing_guides > 0 || !dims.is_empty() || !indices.is_empty())
+                {
+                    self.error = Some(self.t(
+                        "Review lettering and terrain separately from guides, dimensions and labels.",
+                        "请将立体字或地形与辅助对象、尺寸和引线文字分开复核。",
+                    ).into());
+                    return;
+                }
                 confirmation.instances.extend(
                     self.outliner_groups[index + 1..]
                         .iter()
@@ -597,24 +889,23 @@ impl Workbench {
             );
             return;
         }
+        if !confirmation.path.is_empty() && self.edit_instances.is_none() {
+            self.review_complete_members(
+                &mut confirmation,
+                cut.is_none() && self.tool != super::Tool::Erase,
+            );
+        }
         if !confirmation.path.is_empty()
             && self.edit_instances.is_none()
             && confirmation.parts.as_ref().is_none_or(|parts| {
                 parts.parts().all(|p| {
-                    p.closed()
-                        || p.vertices.is_empty()
-                            && self.viewport.copy_source(&p.id).is_some_and(|s| {
-                                s.selection_covers_mesh(p.edges.len(), p.faces.len())
-                            })
+                    p.closed() || confirmation.complete_members.contains(&p.id)
                 })
             })
             && let Some(host) = &self.native
         {
             use formo_core::model::GroupRemovalReview::*;
-            let (whole, parts) = confirmation.parts.as_ref().map_or_else(
-                || (confirmation.ids.clone(), Default::default()),
-                |p| p.split_owners(),
-            );
+            let (whole, parts) = confirmation.group_review_owners();
             let instances: Vec<_> = confirmation
                 .instances
                 .iter()
@@ -639,11 +930,37 @@ impl Workbench {
                 }
             }
         }
-        for index in self.selected_guides.keys() {
-            let Some(row) = self.guide_label(&format!("guide:{index}")) else {
-                return;
-            };
-            confirmation.guides.push(row);
+        if let Some(clip) = cut {
+            if self
+                .part_selection
+                .as_ref()
+                .is_some_and(|p| p.parts().any(|part| !part.vertices.is_empty()))
+            {
+                if confirmation.parts.is_none()
+                    || !self.can_cut_native()
+                    || !clip
+                        .frozen
+                        .as_ref()
+                        .is_some_and(|g| g.independent() && !g.includes_group())
+                {
+                    return;
+                }
+                confirmation.cut_covered_corners = true;
+            }
+            if self.geometry_with_project_rows() {
+                if !self.can_retain_project_rows() {
+                    return;
+                }
+                confirmation.retained = Some(self.selected_project_rows());
+            }
+            confirmation.cut = Some(clip);
+        } else {
+            for index in self.selected_guides.keys() {
+                let Some(row) = self.guide_label(&format!("guide:{index}")) else {
+                    return;
+                };
+                confirmation.guides.push(row);
+            }
         }
         self.error = None;
         self.dialog = Some(Dialog::Remove(confirmation));
@@ -737,33 +1054,24 @@ impl Workbench {
                 &self.hidden_selection,
             )
             || self.python_console.edit_ids != state.path
-            || !state.same_parts(self.part_selection.as_ref())
-            || !self
-                .annotations
-                .selected_labels
-                .iter()
-                .eq(state.labels.iter().map(|(i, _)| i))
-            || !self
-                .annotations
-                .selected_dimensions
-                .iter()
-                .eq(state.dimensions.iter().map(|(i, _)| i))
-            || !self
-                .selected_guides
-                .keys()
-                .eq(state.guides.iter().map(|(i, _)| i))
+            || !state.same_parts(self)
+            || !state.same_rows(self)
+            || state.hover.is_some()
+                && (!self.same_hover_target(state) || !self.hover_scope_available())
         {
+            self.cancel_hover_removal(state);
             return;
         }
+        // The reviewed job owns its input. Withdraw the temporary highlight
+        // before dispatch so an asynchronous refusal also leaves no selection.
+        self.cancel_hover_removal(state);
+        state.hover = None;
         if let Some(rows) = &state.split_members {
             self.submit_split_parts(ctx, rows.iter().map(|(key, _)| key.clone()).collect());
             return;
         }
         let job = if state.remove_group {
-            let (whole, parts) = state.parts.as_ref().map_or_else(
-                || (state.ids.clone(), Default::default()),
-                |p| p.split_owners(),
-            );
+            let (whole, parts) = state.group_review_owners();
             Job::ConfirmedEmptyGroup {
                 whole,
                 instances: state.instances.iter().map(|(_, id)| id.clone()).collect(),
@@ -773,27 +1081,59 @@ impl Workbench {
                 parts,
             }
         } else if state.parts.is_some()
+            || state.retained.is_some()
             || !state.path.is_empty()
             || !state.guides.is_empty()
             || !state.labels.is_empty()
             || !state.dimensions.is_empty()
         {
-            let reviewed = (state
+            use crate::native::ReviewedExtras;
+            let complete: Vec<_> = state
                 .parts
-                .as_ref()
-                .is_some_and(|p| p.parts().any(|part| part.closed()))
+                .iter()
+                .flat_map(|p| p.parts())
+                .filter(|p| !p.vertices.is_empty() && state.complete_members.contains(&p.id))
+                .map(|p| p.id.clone())
+                .collect();
+            let reviewed = (!complete.is_empty()
+                || state.retained.is_some()
+                || state.parts.as_ref().is_some_and(|p| p.parts().any(|part| part.closed()))
                 || !state.path.is_empty() && state.parts.is_none())
-            .then(|| state.instances.iter().map(|(_, id)| id.clone()).collect());
-            let (whole, parts) = match state.parts.take() {
-                Some(parts) => parts.split_owners(),
-                None => (std::mem::take(&mut state.ids), Default::default()),
+                .then(|| state.instances.iter().map(|(_, id)| id.clone()).collect());
+            let extras = if state.cut_covered_corners || !complete.is_empty() {
+                let Some(pick) = &state.parts else { return };
+                let hits = pick
+                    .parts()
+                    .map(|p| (p.id.clone(), (!p.closed()).then_some(p.grip.anchor)))
+                    .collect();
+                if state.cut_covered_corners {
+                    ReviewedExtras::CutCoveredCorners { hits }
+                } else {
+                    if state.cut.is_some() || state.path.is_empty() || self.tool == super::Tool::Erase {
+                        return;
+                    }
+                    ReviewedExtras::RemoveMemberCorners { complete, hits }
+                }
+            } else if let Some(rows) = state.retained.take() {
+                ReviewedExtras::KeepForCut(rows)
+            } else {
+                ReviewedExtras::Remove(crate::native::ReviewedRows {
+                    guides: state.guides.iter().map(|(i, _)| *i).collect(),
+                    labels: state.labels.iter().map(|(i, _)| *i).collect(),
+                    dimensions: state.dimensions.iter().map(|(i, _)| *i).collect(),
+                })
+            };
+            // The checked jobs receive all original rows, including vertices.
+            // Only the kernel may omit covered corners from their erase plan.
+            let (whole, parts) = if let Some(pick) = state.parts.take() {
+                pick.split_owners()
+            } else {
+                (std::mem::take(&mut state.ids), Default::default())
             };
             Job::ConfirmedErase {
                 reviewed,
                 path: state.path.clone(),
-                guides: state.guides.iter().map(|(i, _)| *i).collect(),
-                labels: state.labels.iter().map(|(i, _)| *i).collect(),
-                dimensions: state.dimensions.iter().map(|(i, _)| *i).collect(),
+                extras,
                 whole,
                 session: state.session.clone(),
                 base: state.revision.clone(),
@@ -823,21 +1163,10 @@ impl Workbench {
             || self.confirm.is_some()
             || !self.is_native()
             || self.python_console.edit_ids != state.path
-            || !state.same_parts(self.part_selection.as_ref())
-            || !self
-                .annotations
-                .selected_labels
-                .iter()
-                .eq(state.labels.iter().map(|(i, _)| i))
-            || !self
-                .annotations
-                .selected_dimensions
-                .iter()
-                .eq(state.dimensions.iter().map(|(i, _)| i))
-            || !self
-                .selected_guides
-                .keys()
-                .eq(state.guides.iter().map(|(i, _)| i))
+            || !state.same_parts(self)
+            || !state.same_rows(self)
+            || state.hover.is_some()
+                && (!self.same_hover_target(state) || !self.hover_scope_available())
             || !state.still_current(
                 self.session.as_deref(),
                 self.modeling.revision(),
@@ -853,6 +1182,8 @@ impl Workbench {
             self.t("Replace members with parts?", "用零件替换原成员？")
         } else if state.remove_group {
             self.t("Remove the entire group?", "移除整个组？")
+        } else if state.retained.is_some() {
+            self.t("Cut geometry only?", "仅剪切几何体？")
         } else if state.cut.is_some() {
             self.t("Cut selected geometry?", "剪切所选几何？")
         } else if state.parts.is_some() {
@@ -924,11 +1255,28 @@ impl Workbench {
             }
             return;
         }
-        let definitions = state
-            .cut
-            .as_ref()
-            .and_then(|clip| clip.frozen.as_ref())
-            .filter(|g| g.creates_definitions());
+        if let Some(rows) = &state.retained
+            && (!rows.dimensions.is_empty() || !rows.labels.is_empty())
+        {
+            let (d, l) = (rows.dimensions.len(), rows.labels.len());
+            ui.strong(if self.chinese {
+                format!("保留 {d} 个尺寸、{l} 个引线文字，不复制也不删除。")
+            } else {
+                format!("Dimensions kept: {d}, labels kept: {l}. They will not be copied or deleted.")
+            });
+        }
+        if let Some(rows) = &state.retained && !rows.guides.is_empty() {
+            let n = rows.guides.len();
+            ui.strong(if self.chinese {
+                format!("{n} 个辅助对象将留在原位，不会被复制或删除。")
+            } else if n == 1 {
+                "One guide stays in place. It will not be copied or deleted.".into()
+            } else {
+                format!("{n} guides stay in place. They will not be copied or deleted.")
+            });
+        }
+        let frozen = state.cut.as_ref().and_then(|clip| clip.frozen.as_deref());
+        let definitions = frozen.filter(|g| g.creates_definitions());
         if state.remove_group {
             let message = if state.path.len() > 1 {
                 self.t(
@@ -941,7 +1289,7 @@ impl Workbench {
                     "已选中全部内容。确认后将移除当前组并退出编辑。",
                 )
             };
-            ui.colored_label(chrome::MARKER, message);
+            ui.colored_label(chrome::colors(ui).warning, message);
             if let Some(id) = state.path.last() {
                 ui.label(format!(
                     "{} · {}",
@@ -962,8 +1310,8 @@ impl Workbench {
                 ui.label(self.t("Paste in an ordinary group or at the root. Fully cut components are recreated. Other instances stay linked to their remaining peers.",
                     "可在普通组内或顶层粘贴。全部剪走的组件会重建，其他实例仍与保留的实例联动。"));
             } else if definitions.is_some() {
-                ui.label(self.t("Paste at the project root. Fully cut components are recreated. Other instances stay linked to their remaining peers.",
-                    "请在项目顶层粘贴。全部剪走的组件会重建，其他实例仍与保留的实例联动。"));
+                ui.label(self.t("Paste at the project root. In this project, fully cut components are recreated and other instances keep their links.",
+                    "请在项目顶层粘贴。粘回本项目时，全部剪走的组件会重建，其他实例仍与保留的实例联动。"));
             } else if self.edit_instances.is_some() {
                 ui.label(self.t(
                     "Remove the selection from every instance. One copy at the picked instance’s position goes to the clipboard. Paste inside to update every instance, or exit to paste one independent copy.",
@@ -974,27 +1322,71 @@ impl Workbench {
             }
         }
         if let Some(parts) = &state.parts {
-            let [points, edges, faces] = parts.counts();
+            let [selected_points, edges, faces] = parts.counts();
+            let points: usize = parts
+                .parts()
+                .filter(|p| !state.complete_members.contains(&p.id))
+                .map(|p| p.vertices.len())
+                .sum();
+            let removed_points = if state.cut_covered_corners { 0 } else { points };
             ui.label(format!(
                 "{} {} · {} {} · {} {}",
-                points,
-                self.t("points", "个点"),
+                removed_points,
+                self.t(if removed_points == 1 { "point" } else { "points" }, "个点"),
                 edges,
-                self.t("edges", "条边"),
+                self.t(if edges == 1 { "edge" } else { "edges" }, "条边"),
                 faces,
-                self.t("faces", "个面")
+                self.t(if faces == 1 { "face" } else { "faces" }, "个面")
             ));
-            if !state.remove_group {
+            let included = selected_points - points;
+            if included > 0 && state.cut.is_none() {
+                ui.label(if self.chinese {
+                    format!("另有 {included} 个附选顶点随组内成员整件删除，不计入上方单独删除的点数。")
+                } else {
+                    let noun = if included == 1 { "vertex" } else { "vertices" };
+                    format!("The point count above excludes {included} selected {noun} removed with entire group members.")
+                });
+            }
+            if state.cut_covered_corners {
+                ui.label(if self.chinese {
+                    format!("附选顶点 {points} 个。仅剪切所选边和面，不单独删除这些顶点。")
+                } else {
+                    let corners = if points == 1 { "vertex" } else { "vertices" };
+                    format!("Selection includes {points} additional {corners}. Only the selected edges and faces will be cut. Corners will not be deleted separately.")
+                });
+                if edges > 0 {
+                    ui.label(self.t(
+                        "Removing an edge may also remove adjacent faces or join compatible coplanar faces.",
+                        "删除边可能移除相邻的面，或合并相容的共面区域。",
+                    ));
+                }
+            } else if points > 0 {
+                ui.label(self.t(
+                    "Deleting a vertex also removes its incident edges and faces.",
+                    "删除顶点会连带删除相连的边和面。",
+                ));
+                if edges > 0 {
+                    ui.label(self.t(
+                        "Removing a shared planar seam joins compatible faces.",
+                        "删除共面分界边会合并相容的面。",
+                    ));
+                }
+            } else if !state.remove_group && (state.retained.is_none() || edges > 0) {
                 ui.label(self.t("Removing points or edges can also remove incident edges and faces. A shared planar seam joins compatible faces.",
                 "删除点或边也可能移除相连的边和面。删除共面分界边会合并相容的面。"));
             }
         }
-        ui.label(format!(
-            "{} · {} {}",
-            self.document_name,
-            state.ids.len() + state.labels.len() + state.dimensions.len() + state.guides.len(),
-            self.t("selected", "项已选内容")
-        ));
+        let total = state.ids.len() + state.labels.len() + state.dimensions.len() + state.guides.len();
+        let summary = if state.retained.is_none() {
+            format!("{total} {}", self.t("selected", "项已选内容"))
+        } else if self.chinese {
+            format!("涉及 {total} 个对象")
+        } else if total == 1 {
+            "1 object affected".to_owned()
+        } else {
+            format!("{total} objects affected")
+        };
+        ui.label(format!("{} · {summary}", self.document_name));
         if !state.remove_group {
             self.show_scope_warning(ui);
         }
@@ -1033,12 +1425,48 @@ impl Workbench {
             .into_iter()
             .flat_map(|clip| clip.linked_instances())
             .collect();
+        let mut paste_scope = frozen;
         for (name, id) in state.names.iter().zip(&state.ids) {
             let whole = state
                 .parts
                 .as_ref()
                 .is_none_or(|p| p.parts().any(|part| &part.id == id && part.closed()));
-            if whole
+            let terrain = whole && state.path.is_empty() && self.terrain_group(id);
+            if terrain || whole && state.path.is_empty()
+                && self.outliner_groups.iter().any(|g| &g.id == id && g.solid_text)
+            {
+                let scope = if terrain {
+                    self.t(
+                        "Entire terrain, including the surface and contour settings",
+                        "删除整组地形、曲面和等高线设置",
+                    )
+                } else {
+                    self.t(
+                        "Entire sign, including all glyphs and text settings",
+                        "删除整组立体字、全部字形和文字设置",
+                    )
+                };
+                ui.label(format!("{name} · {scope}"));
+                if terrain && self.terrain_has_survey(id) {
+                    ui.label(self.t(
+                        "The imported survey points stay in this project.",
+                        "原始测量点将保留在本项目中。",
+                    ));
+                }
+                if let Some(clip) = paste_scope.take() {
+                    ui.label(if clip.permits_transfer(&[]) {
+                        self.t(
+                            "Paste at the project root. Keep this project open to paste into another.",
+                            "请在项目顶层粘贴。跨项目粘贴前，请保持源项目打开。",
+                        )
+                    } else {
+                        self.t(
+                            "Paste at the root of this project only.",
+                            "仅可粘贴到本项目顶层。",
+                        )
+                    });
+                }
+            } else if whole
                 && self.can_enter_native(id)
                 && self
                     .outliner_groups
@@ -1083,14 +1511,7 @@ impl Workbench {
                 ui.label(format!("{name} · {label}"));
             } else if let Some(parts) = &state.parts {
                 let part = parts.parts().find(|p| &p.id == id);
-                let member = !state.path.is_empty()
-                    && self.edit_instances.is_none()
-                    && part.is_some_and(|p| {
-                        p.vertices.is_empty()
-                            && self.viewport.copy_source(id).is_some_and(|s| {
-                                s.selection_covers_mesh(p.edges.len(), p.faces.len())
-                            })
-                    });
+                let member = state.complete_members.contains(id);
                 let scope = if member {
                     self.t("Entire group member", "删除整个组内成员")
                 } else if part.is_some_and(|p| p.whole) {

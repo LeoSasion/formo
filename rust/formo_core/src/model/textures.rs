@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub const MAX_SIDE: u32 = 2048;
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]
 pub struct Tile {
@@ -20,6 +20,8 @@ pub struct Tile {
     pub id: String,
     #[serde(skip)]
     pub alpha: bool,
+    #[serde(skip)]
+    foot: std::sync::OnceLock<f32>,
 }
 
 fn encode<S: Serializer>(v: &[u8], s: S) -> std::result::Result<S::Ok, S::Error> {
@@ -69,7 +71,50 @@ impl Tile {
             rgba: bytes.into(),
             id: uuid::Uuid::new_v4().simple().to_string(),
             alpha,
+            foot: Default::default(),
         })
+    }
+
+    /// Horizontal pivot of an upright cutout, sampled once per immutable tile.
+    pub fn foot_fraction(&self) -> f32 {
+        *self.foot.get_or_init(|| {
+            if !self.alpha { return 0.5; }
+            let stride = self.pixels[0] as usize * 4;
+            let rows = self.rgba.chunks_exact(stride);
+            let opaque = |row: &[u8]| row.iter().skip(3).step_by(4).any(|&a| a >= 128);
+            let Some(bottom) = rows.clone().rposition(opaque) else { return 0.5 };
+            let top = rows.clone().position(opaque).unwrap_or(bottom);
+            let first = bottom - (bottom + 1 - top) / 20;
+            let (mut sum, mut count) = (0u64, 0u64);
+            for row in rows.take(bottom + 1).skip(first) {
+                for (x, &a) in row.iter().skip(3).step_by(4).enumerate() {
+                    if a >= 128 {
+                        sum += x as u64;
+                        count += 1;
+                    }
+                }
+            }
+            ((sum as f64 / count as f64 + 0.5) / f64::from(self.pixels[0])) as f32
+        })
+    }
+
+    pub(super) fn independent_tile(&self) -> Self {
+        Self {
+            pixels: self.pixels,
+            metres: self.metres,
+            rgba: self.rgba.clone(),
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            alpha: self.alpha,
+            foot: self.foot.clone(),
+        }
+    }
+
+    pub(super) fn faded(&self, percent: u8) -> Result<Self> {
+        let mut bytes = self.rgba.to_vec();
+        for alpha in bytes.iter_mut().skip(3).step_by(4) {
+            *alpha = ((u16::from(*alpha) * u16::from(percent) + 50) / 100) as u8;
+        }
+        Self::from_pixels(self.pixels, self.metres, bytes)
     }
 
     pub fn mapping(&self, normal: [f64; 3], map: Option<&formo_api::TextureMap>) -> [f64; 8] {
@@ -87,8 +132,325 @@ impl Tile {
     }
 }
 
+/// A construction image is a placed raster, never editable mesh geometry.
+/// Its unique material owns the bounded pixels and follows resource renames.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reference {
+    pub material: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub face_me: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    #[serde(default = "opaque", skip_serializing_if = "is_opaque")]
+    pub opacity: u8,
+    pub layer: String,
+    pub origin: [f64; 3],
+    pub u: [f64; 3],
+    pub v: [f64; 3],
+}
+
+fn opaque() -> u8 { 100 }
+fn is_opaque(value: &u8) -> bool { *value == opaque() }
+
+/// Shared world-aligned scale cage. Single pictures keep their own local grips.
+#[derive(Clone, Copy)]
+pub struct ReferenceBox {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+impl ReferenceBox {
+    pub fn from_images<'a>(images: impl IntoIterator<Item = &'a Reference>) -> Option<Self> {
+        let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+        let mut count = 0;
+        for image in images {
+            for point in image.plane_points() {
+                crate::include_position(&mut bounds, point);
+            }
+            count += 1;
+        }
+        (count >= 2).then_some(Self { min: bounds[0], max: bounds[1] })
+    }
+
+    pub fn spans(self) -> [f64; 3] {
+        std::array::from_fn(|i| self.max[i] - self.min[i])
+    }
+
+    pub fn pivot(self, anchor: [f64; 3]) -> [f64; 3] {
+        let spans = self.spans();
+        std::array::from_fn(|i| self.min[i] + spans[i] * anchor[i])
+    }
+
+    pub fn scaled(self, image: &Reference, anchor: [f64; 3], factors: [f64; 3]) -> Result<Reference> {
+        if !anchor.iter().all(|v| (0.0..=1.).contains(v))
+            || !factors.iter().all(|v| v.is_finite() && *v != 0.)
+        {
+            return fail("scale", "Use a fixed point in the picture box and nonzero factors.");
+        }
+        let pivot = self.pivot(anchor);
+        let point = |p: [f64; 3]| std::array::from_fn(|i| p[i] + (p[i] - pivot[i]) * (factors[i] - 1.));
+        let vector = |v: [f64; 3]| std::array::from_fn(|i| v[i] * factors[i]);
+        let mut next = image.clone();
+        next.origin = point(image.origin);
+        next.u = vector(image.u);
+        next.v = vector(image.v);
+        if !next.valid(next.size()) || !next.precise_corners() {
+            return fail("precision", "Check picture size and precision. Use uniform scaling to avoid shear.");
+        }
+        for (old, new) in image.plane_points().into_iter().zip(next.corners()) {
+            let target = point(old);
+            if (0..3).any(|i| (f64::from(new[i]) - target[i]).abs() >= 0.00005) {
+                return fail("precision", "A scaled image corner loses precision.");
+            }
+        }
+        Ok(next)
+    }
+}
+
+impl Reference {
+    pub(super) const MAX_COUNT: usize = 256;
+
+    pub fn size(&self) -> [f64; 2] {
+        [self.u, self.v].map(|a| a.into_iter().map(|x| x * x).sum::<f64>().sqrt())
+    }
+
+    fn fitted_size(width: f64, [w, h]: [u32; 2]) -> [f64; 2] {
+        [width, width * f64::from(h) / f64::from(w)]
+    }
+
+    /// Qt's image-size action restores the raster's original proportions, even
+    /// after free placement. Never rescale the shared material tile or pixels.
+    pub fn resized(&self, width: f64, pixels: [u32; 2]) -> Option<Self> {
+        let [w, h] = self.size();
+        let wanted = Self::fitted_size(width, pixels);
+        let mut resized = self.clone();
+        resized.u = self.u.map(|x| x * (width / w));
+        resized.v = self.v.map(|x| x * (wanted[1] / h));
+        (resized.valid(wanted) && resized.precise_corners()).then_some(resized)
+    }
+
+    pub fn placed(&self, place: &formo_api::Placement) -> Result<Self> {
+        let mut image = self.clone();
+        image.origin = place.transform_point(self.origin);
+        image.u = place.frame.apply(self.u);
+        image.v = place.frame.apply(self.v);
+        if image.face_me && (image.v[2] <= 0. || image.v[0] != 0. || image.v[1] != 0. || image.u[2] != 0.) {
+            return fail("reference_image", "Keep camera-facing pictures upright.");
+        }
+        if !image.valid(image.size()) || !image.precise_corners() {
+            return fail("precision", "This placement would distort the picture.");
+        }
+        Ok(image)
+    }
+
+    pub(super) fn plane_points(&self) -> [[f64; 3]; 4] {
+        use sculta_core::math::Vec3 as V;
+        let [o, u, v] = [self.origin, self.u, self.v].map(V::from_array);
+        [o, o + u, o + u + v, o + v].map(|p| p.to_array())
+    }
+
+    pub(super) fn precise_corners(&self) -> bool {
+        self.plane_points().into_iter().all(|p| {
+            super::geometry::precise_point(p, "Image corner loses precision.").is_ok()
+        })
+    }
+
+    /// Preview and commit use the same signed turn. FM stores the precise
+    /// plane, while the viewport must represent each independently turned corner.
+    pub fn rotated(
+        &self,
+        pivot: [f64; 3],
+        axis: formo_api::RotationAxis,
+        degrees: f64,
+        tile: &Tile,
+    ) -> Result<Self> {
+        if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&degrees) || degrees % 360. == 0. {
+            return fail("rotation", "Use a nonzero turn in the supported degree range.");
+        }
+        let turn = super::geometry::Orientation::about(axis, degrees)?;
+        let mut next = self.clone();
+        next.origin = turn.pivoted(self.origin, pivot)?.1;
+        next.u = turn.apply(self.u);
+        next.v = turn.apply(self.v);
+        if !next.valid(self.size()) || !next.valid_for_tile(tile) || !next.precise_corners() {
+            return fail("precision", "The rotated image loses its size or location.");
+        }
+        let corners = next.corners();
+        for (start, end) in self.plane_points().into_iter().zip(corners) {
+            let (_, exact) = turn.pivoted(start, pivot)?;
+            if (0..3).any(|i| (f64::from(end[i]) - exact[i]).abs() >= 0.00005) {
+                return fail("precision", "A rotated image corner loses precision.");
+            }
+        }
+        if corners == self.corners() {
+            return fail("unchanged", "Reference rotation is unchanged at display precision.");
+        }
+        Ok(next)
+    }
+
+    /// Fractional coordinates stay relative to the original plane even for
+    /// mirrored axes. Preview and commit never derive a pivot from screen pixels.
+    pub fn scaled(&self, anchor: [f64; 2], factors: [f64; 2]) -> Result<Self> {
+        use sculta_core::math::Vec3 as V;
+        if !anchor.iter().all(|v| (0.0..=1.).contains(v))
+            || !factors.iter().all(|v| v.is_finite() && *v != 0.)
+        {
+            return fail("scale", "Use a fixed point on the picture and nonzero factors.");
+        }
+        let [o, u, v] = [self.origin, self.u, self.v].map(V::from_array);
+        let [x, y] = anchor;
+        let [a, b] = factors;
+        let pivot = o + u * x + v * y;
+        let mut next = self.clone();
+        next.origin = (o + u * (x * (1. - a)) + v * (y * (1. - b))).to_array();
+        next.u = (u * a).to_array();
+        next.v = (v * b).to_array();
+        let [w, h] = self.size();
+        if !next.valid([w * a.abs(), h * b.abs()]) || !next.precise_corners() {
+            return fail("precision", "Check the picture dimensions and corner precision.");
+        }
+        let corners = next.corners();
+        for ([s,t], p) in [[0.,0.], [1.,0.], [1.,1.], [0.,1.]].into_iter().zip(corners) {
+            let target = (pivot + u * ((s - x) * a) + v * ((t - y) * b)).to_array();
+            if (0..3).any(|i| (f64::from(p[i]) - target[i]).abs() >= 0.00005) {
+                return fail("precision", "A scaled image corner loses precision.");
+            }
+        }
+        if corners == self.corners() {
+            return fail("unchanged", "Image scale is unchanged at display precision.");
+        }
+        Ok(next)
+    }
+
+    pub(super) fn valid_figure(&self, [w, h]: [f64; 2], pixels: [u32; 2]) -> bool {
+        self.origin == [-w / 2., 0., 0.] && self.u == [w, 0., 0.] && self.v == [0., 0., h]
+            && pixels.iter().all(|&v| v > 0) && self.valid([w, h]) && self.precise_corners()
+            && self.opacity == 100 && self.valid(Self::fitted_size(w, pixels))
+    }
+
+    pub(super) fn valid_for_tile(&self, tile: &Tile) -> bool {
+        self.valid(tile.metres) || (self.valid(self.size()) && self.precise_corners())
+    }
+
+    pub(super) fn matches_tile_or_pixels(&self, tile: &Tile) -> bool {
+        self.valid(tile.metres)
+            || (self.valid(Self::fitted_size(self.size()[0], tile.pixels)) && self.precise_corners())
+    }
+
+    /// Retain the precise plane and require the same visible displacement at all four corners.
+    pub fn translated(&self, delta: [f64; 3], tile: &Tile) -> Option<Self> {
+        if delta.iter().map(|d| d * d).sum::<f64>() <= 1e-8 {
+            return None;
+        }
+        let mut moved = self.clone();
+        moved.origin = std::array::from_fn(|i| self.origin[i] + delta[i]);
+        if !moved.valid_for_tile(tile) {
+            return None;
+        }
+        for (old, new) in self.corners().into_iter().zip(moved.corners()) {
+            super::geometry::point(new.map(f64::from)).ok()?;
+            if (0..3).any(|i| (f64::from(new[i]) - f64::from(old[i]) - delta[i]).abs() >= 0.00005) {
+                return None;
+            }
+        }
+        Some(moved)
+    }
+
+    pub fn corners(&self) -> [[f32; 3]; 4] {
+        self.plane_points().map(|p| p.map(|x| x as f32))
+    }
+
+    pub(super) fn valid(&self, metres: [f64; 2]) -> bool {
+        use sculta_core::math::Vec3 as V;
+        let [u, v] = [self.u, self.v].map(V::from_array);
+        if !(5..=100).contains(&self.opacity) {
+            return false;
+        }
+        let lengths = self.size();
+        if !lengths.into_iter().zip(metres).all(|(l, m)| {
+            (0.0001..=1e5).contains(&l) && (l - m).abs() <= 1e-6 * l
+        }) || u.dot(v).abs() > 1e-6 * lengths[0] * lengths[1] {
+            return false;
+        }
+        let corners = self.corners();
+        if !corners.iter().flatten().all(|p| p.is_finite()) {
+            return false;
+        }
+        let [a, b, c, d] = corners.map(|p| V::from_array(p.map(f64::from)));
+        // Reject placements that lose a short side at viewport precision.
+        [b - a, c - d, d - a, c - b].into_iter().zip([u, u, v, v]).all(|(stored, axis)| {
+            let error = stored - axis;
+            error.dot(error) <= 1e-8 * axis.dot(axis)
+        })
+    }
+
+    /// Anchor the mesh at the reference origin. Reuse the tracing plane's
+    /// signed axes on both sides, including after a reflection or free resize.
+    pub(super) fn textured_face(&self, material: &str) -> Result<super::Mesh> {
+        let mut local = self.clone();
+        local.origin = [0.; 3];
+        let points = local.plane_points();
+        for p in points {
+            if !(0..3).all(|i| super::geometry::placement_fits(self.origin[i], p[i])) {
+                return fail("precision", "The image corners lose precision in this group.");
+            }
+        }
+        let mut mesh = super::Mesh::explicit(formo_api::MeshTopology {
+            points: points.to_vec(),
+            faces: vec![vec![vec![0, 1, 2, 3]]],
+            ..Default::default()
+        }, 1., &mut Vec::new())?;
+        let mut attrs = formo_api::MeshAttributes::default();
+        let uv = local.sample().uv;
+        let wire = mesh.wire();
+        validate(&wire.points, &wire.faces[0], uv)?;
+        for (&i, [s, t]) in wire.faces[0].iter().zip([[0.,0.],[1.,0.],[1.,1.],[0.,1.]]) {
+            let [x,y,z] = wire.points[i];
+            let [a,b,c,d,e,f,g,h] = uv;
+            if (a*x+b*y+c*z+d-s).abs().max((e*x+f*y+g*z+h-t).abs()) > 1e-6 {
+                return fail("precision", "Texture alignment would change at file precision.");
+            }
+        }
+        drop(wire);
+        attrs.faces.push(formo_api::FaceAttributes {
+            face: 0,
+            material: Some(material.into()),
+            back_material: Some(material.into()),
+            texture: Some(map(uv)),
+            back_texture: Some(map(uv)),
+            ..Default::default()
+        });
+        mesh.set_attributes(attrs);
+        Ok(mesh)
+    }
+
+    pub fn sample(&self) -> Sample {
+        use sculta_core::math::Vec3 as V;
+        let [o, u, v] = [self.origin, self.u, self.v].map(V::from_array);
+        let n = u.cross(v).normalized();
+        let det = u.dot(v.cross(n));
+        let row = |g: V| {
+            let [x, y, z] = g.to_array();
+            [x, y, z, -g.dot(o)]
+        };
+        let [a, b, c, s] = row(v.cross(n) / det);
+        let [d, e, f, t] = row(n.cross(u) / det);
+        let mut sample = Sample::new(
+            formo_api::Placement {
+                origin: [0.; 3],
+                frame: formo_api::Frame([[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]),
+            },
+            self.origin, n.to_array(), [a, b, c, s, d, e, f, t],
+        );
+        sample.reference_opacity = (self.opacity < 100).then_some(self.opacity);
+        sample
+    }
+}
+
 /// Sampled appearance survives a new target pick without keeping the source mesh alive.
 pub struct Sample {
+    pub reference_opacity: Option<u8>,
     place: formo_api::Placement,
     anchor: [f64; 3],
     normal: [f64; 3],
@@ -108,6 +470,7 @@ impl Sample {
         uv: [f64; 8],
     ) -> Self {
         Self {
+            reference_opacity: None,
             place,
             anchor,
             normal,
@@ -463,6 +826,37 @@ impl Library {
         }
         Ok(())
     }
+    /// Reserve against all pending imports as well as the live library.
+    /// The temporary index shares immutable pixels with the original.
+    pub(super) fn import_tiles<'a>(
+        &self,
+        tiles: impl Iterator<Item = (&'a str, &'a Arc<Tile>)>,
+    ) -> Result<Vec<Change>> {
+        let mut pending = self.clone();
+        let mut changes = Vec::new();
+        for (name, tile) in tiles {
+            if pending.get(name).is_some() {
+                return fail("material_conflict", "Never overwrite an existing image on insertion.");
+            }
+            pending.check(name, tile)?;
+            pending.0.insert(name.to_owned(), Arc::clone(tile));
+            changes.push(Change {
+                name: name.to_owned(),
+                exchange: Some(Arc::clone(tile)),
+                removing: false,
+            });
+        }
+        Ok(changes)
+    }
+
+    pub(super) fn add_sample(&self, name: String, tile: Tile) -> Result<Change> {
+        if self.get(&name).is_some() {
+            return fail("material_exists", "Do not replace a texture while sampling.");
+        }
+        self.check(&name, &tile)?;
+        Ok(Change { name, exchange: Some(Arc::new(tile)), removing: false })
+    }
+
     pub(super) fn change(
         &self,
         name: String,

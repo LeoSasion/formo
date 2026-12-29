@@ -216,6 +216,7 @@ impl Viewport {
         let rect = self.last_rect;
         let frame = self.camera.frame(rect, self.geometry.bounds);
         let painter = painter.with_clip_rect(rect);
+        let colors = crate::chrome::context_colors(painter.ctx());
         for segment in &feedback.segments {
             draw_path(
                 &painter,
@@ -223,16 +224,23 @@ impl Viewport {
                 rect,
                 segment.map(display),
                 false,
-                Stroke::new(1.5_f32, MARKER),
+                Stroke::new(1.5_f32, colors.marker),
             );
         }
         if active && !feedback.prompt.is_empty() {
-            draw_note(
+            draw_note_with_colors(
                 &painter,
                 rect.left_top() + Vec2::new(8., 40.),
                 &feedback.prompt,
+                colors.ink,
+                colors.panel,
             );
         }
+        let handle_fill = if dark_workspace(painter.ctx()) {
+            colors.panel
+        } else {
+            Color32::WHITE
+        };
         let project = |items: &[Handle], handle: bool| {
             items
                 .iter()
@@ -242,8 +250,8 @@ impl Viewport {
                         .screen(rect, display(item.world))
                         .filter(|p| rect.contains(*p))?;
                     if handle {
-                        painter.circle_filled(pos, 4., Color32::WHITE);
-                        painter.circle_stroke(pos, 4., Stroke::new(1.5_f32, MARKER));
+                        painter.circle_filled(pos, 4., handle_fill);
+                        painter.circle_stroke(pos, 4., Stroke::new(1.5_f32, colors.marker));
                     }
                     Some((i, pos))
                 })
@@ -276,7 +284,7 @@ impl Viewport {
                 let (index, pos) = snaps[j];
                 let h = &feedback.snaps[index];
                 if i + 1 == count {
-                    painter.circle_filled(pos, 3., MARKER);
+                    painter.circle_filled(pos, 3., colors.marker);
                 }
                 pointer.point = Some(InputPoint {
                     world: h.world,

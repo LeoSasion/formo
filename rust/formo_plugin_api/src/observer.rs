@@ -20,6 +20,14 @@ impl EventQuery {
         schemars::schema_for!(Self).to_value()
     }
 
+    /// A schema annotation, not an extra query argument. Hosts that only
+    /// recognize the original observer contract reject this declaration.
+    pub fn schema_with_reparentings() -> Value {
+        let mut schema = Self::schema();
+        schema["x-formo-event-page"] = Value::from(2);
+        schema
+    }
+
     pub fn into_step(self) -> Step {
         Step::ChangesSince {
             since: self.since,
@@ -48,6 +56,9 @@ pub trait Observer {
     const NAME: &'static str;
     const DESCRIPTION: &'static str;
     const ENTRIES: &'static [Entry];
+    /// Opt in only when the observer accounts for every parent change in
+    /// a transaction. Legacy observers must resync on such a page.
+    const MULTIPLE_PARENT_CHANGES: bool = false;
 
     fn observe(entry: Entry, page: EventPage) -> Result<Self::Output, Failure>;
 
@@ -59,7 +70,11 @@ pub trait Observer {
             description: Self::DESCRIPTION.into(),
             entries: Self::ENTRIES.to_vec(),
             permissions: vec![Capability::ModelRead],
-            input_schema: EventQuery::schema(),
+            input_schema: if Self::MULTIPLE_PARENT_CHANGES {
+                EventQuery::schema_with_reparentings()
+            } else {
+                EventQuery::schema()
+            },
             output_schema: Some(schemars::schema_for!(Self::Output).to_value()),
             tool: None,
         }

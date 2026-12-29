@@ -5,13 +5,17 @@ pub(super) mod array;
 pub use array::CopiedSelection;
 mod assembly;
 mod clipboard;
+mod container_candidates;
+mod legacy_insert;
 pub(super) mod curve_ids;
 mod family;
-pub use clipboard::GeometryClip;
+pub use clipboard::{GeometryClip, StarterModel};
 pub(super) use family::{Family, FamilyLink};
 pub mod display;
 mod layer_rename;
 pub(super) use layer_rename::{ResourceKind, ResourceRename};
+mod layer_usage;
+pub use layer_usage::LayerUsage;
 mod loose;
 mod member_join;
 mod member_motion;
@@ -36,7 +40,7 @@ use super::{batch::layer_label, fail, Context, Creation, Host, Patch, Result};
 use formo_api::{Action, Changes, Failure, Layer, Material, Measurement, Object, DEFAULT_LAYER};
 use output::Encoding;
 pub(super) use regroup::Regroup;
-pub(super) use removal::{Removal, SolidPlan};
+pub(super) use removal::{ErasedSelection, Removal, SolidPlan};
 pub(super) use slots::Slots;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -48,6 +52,8 @@ pub use visibility::HiddenSelection;
 struct HistoryEntry {
     drawing: Option<Box<redraw::Drawing>>,
     copies: Option<Box<array::Copies>>,
+    regroup_pick: Option<Box<regroup::RegroupPick>>,
+    rotation_pick: Option<Box<redraw::RotationPick>>,
     patch: Patch,
     receipt: super::Receipt,
     alternate_state: u64,
@@ -55,6 +61,9 @@ struct HistoryEntry {
 }
 
 pub struct Document {
+    // Only the occurrence placed by the new-model template. Clones get fresh IDs.
+    initial_figure: Option<String>,
+    starters: HashMap<&'static str, String>,
     ctx: Context,
     journal: super::Journal,
     projections: super::analysis::Reuse<std::sync::Weak<super::geometry::WireMesh>>,
@@ -66,9 +75,11 @@ pub struct Document {
     guides: Vec<formo_api::ConstructionGuide>,
     sections: Vec<super::cuts::Section>,
     patterns: super::pat::Library,
+    bricks: formo_api::BrickLibrary,
     lines: super::lin::Styles,
     scenes: super::scenes::Book,
     textures: super::textures::Library,
+    reference_images: Vec<super::textures::Reference>,
     site: super::survey::Book,
     labels: Vec<super::leaders::Leader>,
     dimensions: Vec<super::dimensions::Dimension>,
@@ -79,6 +90,7 @@ pub struct Document {
     index: HashMap<String, usize>,
     materials: super::Palette,
     layers: Vec<Layer>,
+    layer_folders: Vec<formo_api::LayerFolder>,
     plugin_data: super::data::Records,
     // The cursor changes monotonically, but undo can return to a save point.
     history_state: u64,
@@ -93,6 +105,8 @@ impl Default for Document {
     fn default() -> Self {
         let id = Uuid::new_v4().simple().to_string();
         Self {
+            initial_figure: None,
+            starters: HashMap::new(),
             workbench: None,
             curves: Default::default(),
             view: display::FileView::default(),
@@ -102,9 +116,11 @@ impl Default for Document {
             guides: Vec::new(),
             sections: Vec::new(),
             patterns: Default::default(),
+            bricks: Default::default(),
             lines: Default::default(),
             scenes: Default::default(),
             textures: Default::default(),
+            reference_images: Vec::new(),
             site: Default::default(),
             labels: Vec::new(),
             dimensions: Vec::new(),
@@ -128,6 +144,7 @@ impl Default for Document {
             index: HashMap::new(),
             materials: super::Palette::new(),
             layers: vec![Layer::new(DEFAULT_LAYER.into())],
+            layer_folders: Vec::new(),
             plugin_data: Default::default(),
             undo_limit: Self::DEFAULT_UNDO_LIMIT,
             undo: VecDeque::new(),
@@ -149,6 +166,34 @@ impl Document {
             .map_err(|_| output::too_large())?;
         doc.fm_bound = doc.reserve_stamps(size);
         Ok(doc)
+    }
+
+    /// Build an unpublished template with the ordinary placement and FM checks.
+    /// As with units, there is no pre-template history or synthetic revision.
+    pub fn with_scale_figure(
+        units: Option<formo_api::DocumentUnits>,
+        name: String,
+        image: formo_api::TextureImage,
+        origin: [f64; 3],
+    ) -> Result<Self> {
+        let mut doc = units.map(Self::with_units).transpose()?.unwrap_or_default();
+        let control = super::RequestControl::default();
+        let mut batch = super::batch::Batch::new(&doc, formo_api::Unit::M, false, &control);
+        batch.step(formo_api::Step::PlaceFaceMeImage { name, image, origin }, None)?;
+        let (patch, _) = batch.finish();
+        doc.initial_figure = Some(patch.created.first().ok_or_else(super::hierarchy::missing)?.object.id.clone());
+        doc.stage(patch, true)?;
+        Ok(doc)
+    }
+
+    /// Only a standalone root may be left out of an inserted model. A
+    /// nested figure travels with its group. History can restore the root.
+    pub fn initial_figure(&self) -> Option<&str> {
+        // Replacing a component can reuse its occurrence ID for a different
+        // definition. Only skip an actual template picture, just as FM does.
+        self.initial_figure.as_deref().filter(|id| {
+            matches!(self.pictures(id), Some([picture]) if picture.face_me)
+        })
     }
 
     pub const DEFAULT_UNDO_LIMIT: u16 = 200;
@@ -186,6 +231,9 @@ impl Document {
 
     pub fn textures(&self) -> &super::textures::Library {
         &self.textures
+    }
+    pub fn reference_images(&self) -> &[super::textures::Reference] {
+        &self.reference_images
     }
     pub fn survey_book(&self) -> &super::survey::Book {
         &self.site
@@ -231,6 +279,30 @@ impl Document {
         !self.last_hidden_objects().is_empty()
     }
 
+    // Only an event from this live receipt can resolve session-local
+    // subelement indices. A matching revision by itself is insufficient.
+    fn live_history_entry(&self, event: &formo_api::Event) -> Option<&HistoryEntry> {
+        if event.revision != self.ctx.revision() {
+            return None;
+        }
+        let entry = match event.action {
+            Action::Undo => self.redo.last()?,
+            Action::Apply | Action::Redo => self.undo.back()?,
+            _ => return None,
+        };
+        let receipt = &entry.receipt;
+        let matches = match event.action {
+            Action::Apply => receipt.applied == event.revision && event.replay_of.is_none(),
+            _ => event.replay_of.as_ref() == Some(&receipt.applied),
+        };
+        let original = if event.action == Action::Undo {
+            receipt.reverse.upgrade()?
+        } else {
+            Arc::clone(&receipt.forward)
+        };
+        (matches && Arc::ptr_eq(&original, &event.changes)).then_some(entry)
+    }
+
     /// Resolve the pane side of a just-committed workbench event while the
     /// session still owns the document. Preview, no-op and stale replies have
     /// no transition. A pane remains live in the host, including while hidden.
@@ -266,6 +338,26 @@ impl Document {
 
     pub fn sections(&self) -> &[super::cuts::Section] {
         &self.sections
+    }
+
+    pub fn layer_folders(&self) -> &[formo_api::LayerFolder] {
+        &self.layer_folders
+    }
+
+    /// Source and destination of the next redo, if it removes a layer.
+    /// Bind a new confirmation to the current revision before replay.
+    pub fn pending_layer_removal(&self) -> Option<(&str, &str)> {
+        self.redo.last()?.patch.resource_rename.as_ref()?.layer_merge()
+    }
+
+    /// Project masonry sizes, separate from explicit layer overrides.
+    pub fn brick_library(&self) -> &formo_api::BrickLibrary {
+        &self.bricks
+    }
+
+    /// Export the current layer standard without changing document history.
+    pub fn export_layer_template(&self) -> Result<String> {
+        super::layer_template::export(&self.layers, &self.layer_folders, &self.lines, &self.bricks)
     }
 
     /// Export project line types in paper millimetres without changing history.
@@ -317,7 +409,10 @@ impl Document {
         super::execute_controlled(self, access, request, control, source)
     }
 
-    fn publish_resources(&mut self, patch: &Patch, forward: bool) {
+    fn publish_resources(&mut self, patch: &mut Patch, forward: bool) {
+        if let Some(folders) = &mut patch.layer_folders {
+            std::mem::swap(&mut self.layer_folders, folders);
+        }
         if let Some(rename) = &patch.resource_rename {
             rename.apply(self, forward);
         }
@@ -333,11 +428,16 @@ impl Document {
                 };
                 layer.visible = state.visible;
                 layer.locked = state.locked;
+                layer.printable = state.printable;
+                layer.folder.clone_from(&state.folder);
                 layer.hatch = state.hatch;
                 layer.linetype = state.linetype;
                 layer.lin.clone_from(&state.lin);
                 layer.pat.clone_from(&state.pat);
                 layer.color = state.color;
+                layer.opacity = state.opacity;
+                layer.lineweight = state.lineweight;
+                layer.cut_weight = state.cut_weight;
                 if layer.writable() {
                     self.ctx.blocked_layers.remove(&layer.name);
                 } else {
@@ -429,6 +529,9 @@ impl Document {
     }
 
     fn forward(&mut self, patch: &mut Patch) {
+        if let Some(map) = &mut patch.previous_starters {
+            std::mem::swap(&mut self.starters, map);
+        }
         if let Some(delta) = &mut patch.curve_delta {
             delta.swap(&mut self.curves);
         }
@@ -442,8 +545,8 @@ impl Document {
         if let Some(plan) = &mut patch.relocation {
             plan.apply(self, true);
         }
-        if let Some(plan) = patch.regroup.as_mut().filter(|p| p.path.is_empty()) {
-            plan.apply(self, true);
+        if patch.regroup.as_ref().is_some_and(|p| p.path.is_empty()) {
+            Regroup::apply_all(self, patch, true);
         }
         if let Some(removal) = &mut patch.removal {
             removal.take(self);
@@ -468,8 +571,11 @@ impl Document {
         if let Some(change) = &mut patch.leader {
             change.toggle(&mut self.labels);
         }
-        if let Some(c) = &mut patch.texture {
+        for c in &mut patch.texture_changes {
             self.textures.swap(c);
+        }
+        if let Some(rows) = &mut patch.reference_images {
+            std::mem::swap(&mut self.reference_images, rows);
         }
         if let Some(rows) = &mut patch.site {
             std::mem::swap(&mut self.site, rows);
@@ -486,6 +592,9 @@ impl Document {
         }
         if let Some(patterns) = &mut patch.patterns {
             std::mem::swap(&mut self.patterns, patterns);
+        }
+        if let Some(bricks) = &mut patch.bricks {
+            std::mem::swap(&mut self.bricks, bricks);
         }
         if let Some(rows) = &mut patch.sections {
             std::mem::swap(&mut self.sections, rows);
@@ -556,6 +665,9 @@ impl Document {
     }
 
     fn backward(&mut self, patch: &mut Patch, count: usize) {
+        if let Some(map) = &mut patch.previous_starters {
+            std::mem::swap(&mut self.starters, map);
+        }
         if let Some(delta) = &mut patch.curve_delta {
             delta.swap(&mut self.curves);
         }
@@ -617,8 +729,11 @@ impl Document {
         if let Some(change) = &mut patch.leader {
             change.toggle(&mut self.labels);
         }
-        if let Some(c) = &mut patch.texture {
+        for c in &mut patch.texture_changes {
             self.textures.swap(c);
+        }
+        if let Some(rows) = &mut patch.reference_images {
+            std::mem::swap(&mut self.reference_images, rows);
         }
         if let Some(rows) = &mut patch.site {
             std::mem::swap(&mut self.site, rows);
@@ -635,6 +750,9 @@ impl Document {
         }
         if let Some(patterns) = &mut patch.patterns {
             std::mem::swap(&mut self.patterns, patterns);
+        }
+        if let Some(bricks) = &mut patch.bricks {
+            std::mem::swap(&mut self.bricks, bricks);
         }
         if let Some(rows) = &mut patch.sections {
             std::mem::swap(&mut self.sections, rows);
@@ -658,8 +776,8 @@ impl Document {
             plan.apply(self, false);
         }
         // Recreate every lifted member before putting it back into the group.
-        if let Some(plan) = &mut patch.regroup {
-            plan.apply(self, false);
+        if patch.regroup.is_some() {
+            Regroup::apply_all(self, patch, false);
         }
     }
 
@@ -668,20 +786,24 @@ impl Document {
     pub fn from_fm(bytes: &[u8]) -> Result<Self> {
         let scene = super::fm_input::read(bytes)?;
         let mut doc = Self {
+            initial_figure: scene.initial_figure,
             workbench: scene.workbench,
             curves: scene.curves,
             view: scene.view,
             guides: scene.guides,
             sections: scene.sections,
             patterns: scene.hatch_patterns,
+            bricks: scene.bricks,
             lines: scene.line_types,
             scenes: scene.named_scenes,
             textures: scene.textures,
+            reference_images: scene.reference_images,
             site: scene.site,
             labels: scene.text_labels,
             dimensions: scene.dimensions,
             materials: scene.materials,
             layers: scene.layers,
+            layer_folders: scene.layer_folders,
             plugin_data: scene.plugin_data,
             objects: scene.objects,
             kept: scene.kept,
@@ -760,11 +882,42 @@ impl Document {
         }
         // Prove every field against the Qt encoding before switching to the
         // native scene table. Its IDs and derived render fields can grow the file.
+        let upgrade_pens = doc
+            .workbench
+            .as_mut()
+            .is_some_and(|w| std::mem::take(&mut w.legacy_pens));
+        let upgrade_opacity = doc
+            .workbench
+            .as_mut()
+            .is_some_and(|w| w.legacy_opacity.take().is_some());
+        let upgrade_print = doc
+            .workbench
+            .as_mut()
+            .is_some_and(|w| std::mem::take(&mut w.legacy_print));
+        let upgrade_bricks = doc
+            .workbench
+            .as_mut()
+            .is_some_and(|w| std::mem::take(&mut w.legacy_bricks));
         let upgrade_hatches = doc.workbench.as_mut().is_some_and(|w| std::mem::take(&mut w.legacy_hatch_options));
+        let legacy_folders = doc.workbench.as_mut().and_then(|w| w.legacy_layer_folders.take());
+        let upgrade_folders = legacy_folders.is_some();
+        if let Some(raw) = legacy_folders {
+            doc.layer_folders = raw.convert(&doc.layers)?;
+        }
         let legacy = doc.workbench.as_mut().and_then(|w| w.legacy_scenes.take());
         let upgrade_scenes = legacy.is_some();
-        if let Some(legacy) = legacy {
-            let mut book = legacy.convert(&doc.ctx.namespace)?;
+        if let Some(mut legacy) = legacy {
+            // Convert only after proving the original fields. One ID space
+            // spans planes and boxes. Resolve scene links against the result.
+            if legacy.section_planes.is_some() || legacy.section_boxes.is_some() {
+                doc.sections = super::cuts::qt::convert(
+                    legacy.section_planes.take().unwrap_or_default(),
+                    legacy.section_boxes.take().unwrap_or_default(),
+                    &doc.layers,
+                )
+                .map_err(|_| super::fm_input::unsupported())?;
+            }
+            let mut book = legacy.convert(&doc.ctx.namespace, !doc.sections.is_empty())?;
             book.dimension_style = doc.scenes.dimension_style.take();
             book.validate(&doc.sections, &doc.layers)
                 .map_err(|_| super::fm_input::unsupported())?;
@@ -773,7 +926,14 @@ impl Document {
             }
             doc.scenes = book;
         }
-        let size = if upgrade_hatches || upgrade_scenes {
+        let size = if upgrade_pens
+            || upgrade_opacity
+            || upgrade_print
+            || upgrade_bricks
+            || upgrade_hatches
+            || upgrade_scenes
+            || upgrade_folders
+        {
             drop(encoded);
             doc.write_fm_limited(std::io::sink(), super::MAX_NATIVE_FILE_BYTES)
                 .map_err(|_| output::too_large())?
@@ -854,16 +1014,20 @@ impl Document {
             &tree,
             &self.materials,
             &self.layers,
+            &self.layer_folders,
             &dimensions,
             &self.plugin_data,
             super::fm::Presentation {
+                initial_figure: self.initial_figure.as_deref(),
                 kept: &self.kept,
                 guides: &self.guides,
                 sections: &self.sections,
                 hatch_patterns: &self.patterns,
+                bricks: &self.bricks,
                 line_types: &self.lines,
                 named_scenes: &self.scenes,
                 textures: &self.textures,
+                reference_images: &self.reference_images,
                 site: &self.site,
                 text_labels: &self.labels,
                 workbench: self.workbench.as_ref(),
@@ -918,7 +1082,11 @@ impl Document {
             }
         }
         if let Some(plan) = &mut patch.member_edit {
+            plan.check_component(self)?;
             plan.prepare_removal(self)?;
+        }
+        if let Some(property) = &patch.member_property {
+            property.check_unique(self)?;
         }
         self.prepare_assemblies(&mut patch)?;
         self.prepare_members(&mut patch);
@@ -1011,7 +1179,30 @@ impl Document {
             if patch.dimension_edit.is_some() && !check_drawing {
                 super::dimensions::check_labels(&self.dimensions)?;
             }
-            if let Some(change) = patch.texture.as_ref().filter(|c| c.removing) {
+            if !patch.texture_changes.is_empty() {
+                let names: std::collections::HashSet<_> = patch.texture_changes.iter().map(|c| &c.name).collect();
+                // A new picture may bring its own material and pixels. Existing
+                // groups must never lose or replace a tile in the same edit.
+                let (old, added) = self.objects.split_at(self.objects.len() - count);
+                if super::hierarchy::walk(old).chain(&self.kept)
+                    .filter_map(|o| o.mesh.as_ref()?.pictures()).flatten()
+                    .any(|p| names.contains(&p.material))
+                    || super::hierarchy::walk(added).filter_map(|o| o.mesh.as_ref()?.pictures()).flatten()
+                        .any(|p| names.contains(&p.material) && !(
+                            patch.materials.iter().any(|m| m.name == p.material)
+                            && self.textures.get(&p.material).is_some_and(|tile| {
+                                if p.face_me {
+                                    p.valid_figure(tile.metres, tile.pixels)
+                                } else {
+                                    p.valid_for_tile(tile)
+                                }
+                            })
+                        ))
+                {
+                    return fail("reference_image", "Keep the grouped picture texture intact.");
+                }
+            }
+            for change in patch.texture_changes.iter().filter(|c| c.removing) {
                 if super::hierarchy::walk(&self.objects).chain(&self.kept)
                     .filter_map(|o| o.mesh.as_ref()?.attributes())
                     .any(|a| {
@@ -1047,7 +1238,7 @@ impl Document {
                     .into_iter()
                     .filter(|(id, _)| {
                         !removed.contains(id)
-                            && !patch.regroup.as_ref().is_some_and(|group| {
+                            && !patch.regroups().any(|group| {
                                 group.weld.pairs.iter().any(|[old, _]| old == id)
                             })
                             && !patch.geometry.get(id).is_some_and(lost_curve)
@@ -1104,6 +1295,27 @@ impl Host for Document {
         super::data::check_relocation(self, &self.plugin_data, &ids)?;
         Ok(c)
     }
+    fn check_terrain_copy(&self, root: &Creation) -> Result<()> {
+        if !std::ptr::eq(self.root_group(&root.object.id)?, root)
+            || self.has_nested_instances(&root.object.id)
+        {
+            return fail("terrain", "Copy independent top-level terrain.");
+        }
+        // Site profiles stay on the original ID. Never transfer a dimension
+        // or plugin reference to a newly generated surface ID.
+        let ids = super::hierarchy::walk(std::slice::from_ref(root))
+            .map(|row| row.object.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        if self
+            .dimensions
+            .iter()
+            .flat_map(|d| d.path_ids())
+            .any(|key| ids.contains(key.as_str()))
+        {
+            return fail("object_in_use", "A dimension is attached to the terrain.");
+        }
+        super::data::check_relocation(self, &self.plugin_data, &ids)
+    }
     fn scale_group(&self, id: &str) -> Result<&Creation> {
         self.root_group(id)
     }
@@ -1144,15 +1356,21 @@ impl Host for Document {
         Relocation::plan(self, path, ids, destination, check)
     }
 
+    fn container_family(&self, id: &str) -> Result<Vec<&Creation>> {
+        self.check_container_family(id)
+    }
+
     fn plan_regroup(
         &self,
         path: Vec<String>,
         root: Object,
         ids: Option<Vec<String>>,
+        parts: Vec<Creation>,
         allow_groups: bool,
+        multi_budget: Option<&std::cell::Cell<usize>>,
         check: impl FnMut(&Object, &super::Mesh) -> Result<()>,
     ) -> Result<Regroup> {
-        Regroup::plan(self, path, root, ids, allow_groups, check)
+        Regroup::plan(self, path, root, ids, parts, allow_groups, multi_budget, check)
     }
 
     fn solid_plan(
@@ -1184,9 +1402,14 @@ impl Host for Document {
         entry.is_some_and(|entry| entry.receipt.writes_resources)
     }
 
+    fn redo_removes_layer(&self) -> bool {
+        self.pending_layer_removal().is_some()
+    }
+
     fn redo_removes(&self) -> bool {
         self.redo.last().is_some_and(|e| {
-            e.patch.removal.is_some()
+            self.redo_removes_layer()
+                || e.patch.removal.is_some()
                 || e.patch.guide_removal.is_some()
                 || e.patch
                     .group_change
@@ -1196,9 +1419,13 @@ impl Host for Document {
                     e.patch.dimension_edit,
                     Some(super::dimensions::Change::Remove { .. })
                 )
+                || e.patch.reference_images.as_ref().is_some_and(|rows| rows.len() < self.reference_images.len())
                 || e.patch.removes_section
                 || e.patch.removes_scene
-                || e.patch.texture.as_ref().is_some_and(|c| c.removing)
+                || e.patch.layer_folders.as_ref().is_some_and(|next| {
+                    next.len() < self.layer_folders.len()
+                })
+                || e.patch.texture_changes.iter().any(|c| c.removing)
                 || e.patch.lines.as_ref().is_some_and(|next| {
                     next.custom.len() < self.lines.custom.len()
                 })
@@ -1222,6 +1449,9 @@ impl Host for Document {
 
     fn textures(&self) -> Option<&super::textures::Library> {
         Some(&self.textures)
+    }
+    fn reference_images(&self) -> Option<&[super::textures::Reference]> {
+        Some(&self.reference_images)
     }
     fn site(&self) -> Option<&super::survey::Book> {
         Some(&self.site)
@@ -1250,6 +1480,9 @@ impl Host for Document {
     fn plan_resource_rename(&self, kind: ResourceKind, old: &str, new: &str) -> Result<ResourceRename> {
         ResourceRename::plan(self, kind, old, new)
     }
+    fn plan_layer_merge(&self, old: &str, new: &str) -> Result<ResourceRename> {
+        ResourceRename::plan_layer_merge(self, old, new)
+    }
     fn scene_roots(&self) -> Option<&[Creation]> {
         Some(&self.objects)
     }
@@ -1261,6 +1494,9 @@ impl Host for Document {
     }
     fn patterns(&self) -> Option<(&super::pat::Library, &[Layer])> {
         Some((&self.patterns, &self.layers))
+    }
+    fn project_bricks(&self) -> Option<&formo_api::BrickLibrary> {
+        Some(&self.bricks)
     }
     fn cuts(&self) -> Option<&[super::cuts::Section]> {
         Some(&self.sections)
@@ -1427,6 +1663,10 @@ impl Host for Document {
         Ok(self.layers.iter().find(|layer| layer.name == name).cloned())
     }
 
+    fn layer_tree(&self) -> Option<(&[formo_api::LayerFolder], &[Layer])> {
+        Some((&self.layer_folders, &self.layers))
+    }
+
     fn layers(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Layer>)> {
         Ok((
             self.layers.len(),
@@ -1499,6 +1739,10 @@ impl Host for Document {
         Ok(mesh.is_solid().then(|| mesh.clone()))
     }
 
+    fn pictures(&self, owner: &str) -> Option<&[super::textures::Reference]> {
+        self.local_mesh(owner).ok()?.pictures()
+    }
+
     fn local_measurement(&self, id: &str) -> Result<super::geometry::Extent> {
         if self.is_container(id) {
             return fail(
@@ -1554,7 +1798,11 @@ impl Host for Document {
         if self.shared.contains_key(id) && scope != Some(formo_api::ComponentScope::Instance) {
             return fail("definition_conflict", "The definition has nested uses.");
         }
-        Ok(Some(staged.unwrap_or(self.local_mesh(id)?).clone()))
+        let mesh = staged.unwrap_or(self.local_mesh(id)?);
+        if mesh.pictures().is_some() {
+            return fail("reference_image", "Pictures have no editable topology.");
+        }
+        Ok(Some(mesh.clone()))
     }
 
     fn surface(
@@ -1586,10 +1834,12 @@ impl Host for Document {
             && patch.plugin_data.is_empty()
             && patch.north_deg.is_none()
             && patch.scenes.is_none()
+            && patch.layer_folders.is_none()
         {
             return Ok(());
         }
         if self.site.routes.is_empty()
+            && patch.texture_changes.is_empty()
             && patch.dimension_edit.is_none()
             && !(patch.moves_dimensions() || self.window.is_some() && patch.affects_drawing())
             && self.next_fm_bound(&patch) <= self.fm_budget()
@@ -1601,7 +1851,8 @@ impl Host for Document {
 
     fn commit(&mut self, patch: Patch, mut receipt: super::Receipt) -> Result<Arc<Changes>> {
         let alternate_bound = self.fm_bound;
-        let patch = self.stage(patch, true)?;
+        let mut patch = self.stage(patch, true)?;
+        self.follow_starters(&mut patch);
         // Only the staged tree can distinguish retired IDs from reparented
         // descendants. Publish the final delta to both observers and history.
         if patch.scenes.is_some() {
@@ -1624,6 +1875,8 @@ impl Host for Document {
         let entry = HistoryEntry {
             drawing: None,
             copies: None,
+            regroup_pick: None,
+            rotation_pick: None,
             patch,
             receipt,
             alternate_state: self.history_state,

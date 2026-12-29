@@ -7,6 +7,7 @@ use super::*;
 
 const NAME: &str = "room.fm";
 const DIVIDED: &str = "room-divided.fm";
+const GUIDED: &str = "guide-room.fm";
 
 // On a copy of the first run's saved window state, use the public API
 // to prepare unequal subdivisions. All subsequent gestures use the same
@@ -42,6 +43,8 @@ fn divided_seed(bytes: &[u8], id: &str) -> Result<Vec<u8>, String> {
 #[derive(Default)]
 pub(super) struct Room {
     divided: bool,
+    guided: bool,
+    sill: Option<formo_api::ConstructionGuide>,
     step: usize,
     button: usize,
     owner: Option<String>,
@@ -118,6 +121,9 @@ enum Input {
     Text(&'static str),
     Enter,
     Inspect(Shape),
+    TapeLine,
+    SillSource,
+    Sill,
     FaceBound,
     Depth(bool),
     Travel(i32),
@@ -159,8 +165,25 @@ const START: &[Input] = &[
     Inspect(Ring),
     Ctrl(Key::Num2),
     Fit,
+];
+const FREE_START: &[Input] = &[KeyPress(Key::R), Point([1.4, 0., 0.9])];
+// Aim deliberately above the sill. A plain face hit must fail FaceBound.
+const NEAR_SILL: [f32; 3] = [1.4, 0., 0.91];
+const GUIDED_START: &[Input] = &[
+    // Hover inside the face before T so no edge preview has started yet.
+    Hover([2.25, 0., 1.4]),
+    KeyPress(Key::T),
+    TapeLine,
+    Point([2.25, 0., 0.]),
+    SillSource,
+    Hover([2.25, 0., 0.65]),
+    Text("900mm"),
+    Enter,
+    Sill,
     KeyPress(Key::R),
-    Point([1.4, 0., 0.9]),
+    Point(NEAR_SILL),
+];
+const MAKE_WINDOW: &[Input] = &[
     FaceBound,
     Point([2.6, 0., 2.4]),
     Inspect(WindowPanel),
@@ -533,12 +556,40 @@ const FINISH: &[Input] = &[
 ];
 
 impl Room {
+    pub(super) fn guided() -> Self {
+        Self {
+            guided: true,
+            ..Self::default()
+        }
+    }
+    pub(super) fn is_guided(&self) -> bool {
+        self.guided
+    }
     fn event(&self, i: usize) -> Option<Input> {
-        let first = if self.divided { REUSE } else { START };
-        first.iter().chain(FINISH).nth(i).copied()
+        if self.divided {
+            return REUSE.iter().chain(FINISH).nth(i).copied();
+        }
+        let window = if self.guided {
+            GUIDED_START
+        } else {
+            FREE_START
+        };
+        START
+            .iter()
+            .chain(window)
+            .chain(MAKE_WINDOW)
+            .chain(FINISH)
+            .nth(i)
+            .copied()
     }
     fn name(&self) -> &'static str {
-        if self.divided { DIVIDED } else { NAME }
+        if self.guided {
+            GUIDED
+        } else if self.divided {
+            DIVIDED
+        } else {
+            NAME
+        }
     }
     pub(super) fn pending(&self) -> bool {
         self.event(self.step).is_some()
@@ -590,6 +641,43 @@ impl Replay {
         let mut bytes = Vec::new();
         file.write_fm_with_view(&mut bytes, &Default::default())
             .map_err(|e| e.to_string())?;
+        if matches!(self.room.event(self.room.step), Some(Sill)) {
+            let [guide] = drawing.guides else {
+                return Err("T must create a single horizontal sill guide".into());
+            };
+            check(
+                guide.direction.is_some_and(|[x, y, z]| {
+                    (x.abs() - 1.).abs() < 1e-8 && y.abs() < 1e-8 && z.abs() < 1e-8
+                }) && guide.point[1].abs() < 0.00005
+                    && (guide.point[2] - 0.9).abs() < 0.00005,
+                &format!("expected a 900 mm guide on the front wall, got {guide:?}"),
+            )?;
+            let (_, ring) = self
+                .room
+                .states
+                .iter_mut()
+                .find(|(s, _)| *s == Ring)
+                .ok_or("missing original band")?;
+            let old: Value = serde_json::from_slice(ring).map_err(|e| e.to_string())?;
+            let mut next: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            next["scene"]
+                .as_object_mut()
+                .ok_or("missing room scene")?
+                .remove("guides");
+            check(
+                next["scene"] == old["scene"],
+                "T may add only the sill, not change the room",
+            )?;
+            // Undo of the next R must restore the ring WITH the guide.
+            *ring = bytes.clone();
+            self.room.sill = Some(guide.clone());
+        }
+        if let Some(guide) = &self.room.sill {
+            check(
+                drawing.guides == std::slice::from_ref(guide),
+                "preserve the original sill guide across history and reopen",
+            )?;
+        }
         if let Some((_, previous)) = self.room.states.iter().find(|(state, _)| *state == shape) {
             check(
                 previous == &bytes,
@@ -613,6 +701,54 @@ impl Replay {
         if !matches!(shape, Footprint | Offset) {
             for p in [[0.2, 0.2, 0.], [7.8, 5.8, 3.], [8., 6., 3.]] {
                 check(at(p), &format!("band lost {p:?}"))?;
+            }
+        }
+        if shape == Ring {
+            // All four sides of the floor must share the actual endpoint IDs
+            // and a single edge with the inner walls, not just coordinates.
+            let mut corners = [0; 4];
+            for (slot, [x, y]) in
+                corners
+                    .iter_mut()
+                    .zip([[0.2, 0.2], [7.8, 0.2], [7.8, 5.8], [0.2, 5.8]])
+            {
+                let mut ids = mesh.points().iter().enumerate().filter_map(|(i, &point)| {
+                    let [a, b, z] = item.world.transform_point(point);
+                    ((a - x).abs() < 0.00005 && (b - y).abs() < 0.00005 && z.abs() < 0.00005)
+                        .then_some(i)
+                });
+                *slot = ids.next().ok_or("missing floor corner")?;
+                check(ids.next().is_none(), "duplicate floor corner")?;
+            }
+            for i in 0..4 {
+                let a = corners[i];
+                let b = corners[(i + 1) % 4];
+                let shared = |u, v| [u, v] == [a, b] || [u, v] == [b, a];
+                check(
+                    mesh.edges().iter().filter(|&&[u, v]| shared(u, v)).count() == 1,
+                    "missing or duplicate floor edge",
+                )?;
+                let mut floor = false;
+                let mut wall = false;
+                for f in 0..mesh.face_count() {
+                    let Some(ring) = mesh.face_loops(f).next() else {
+                        continue;
+                    };
+                    if ring
+                        .iter()
+                        .zip(ring.iter().cycle().skip(1))
+                        .any(|(&u, &v)| shared(u, v))
+                    {
+                        floor |= ring.len() == 4 && corners.iter().all(|c| ring.contains(c));
+                        wall |= ring.iter().any(|&j| {
+                            (item.world.transform_point(mesh.points()[j])[2] - 3.).abs() < 0.00005
+                        });
+                    }
+                }
+                check(
+                    floor && wall,
+                    "the floor and inner wall must use the same original edge",
+                )?;
             }
         }
         if self.room.divided {
@@ -739,7 +875,13 @@ impl Replay {
         if self.room.button == 0 {
             eprintln!(
                 "{} {} {event:?} tool={:?} value={:?} revision={:?}",
-                if self.room.divided { "divided" } else { "room" },
+                if self.room.guided {
+                    "guide-room"
+                } else if self.room.divided {
+                    "divided"
+                } else {
+                    "room"
+                },
                 self.room.step,
                 self.app.tool,
                 self.app.value_text,
@@ -818,6 +960,20 @@ impl Replay {
                 key(raw, Key::Enter, Modifiers::NONE);
             }
             Inspect(shape) => self.inspect_room(shape)?,
+            TapeLine => check(
+                self.app.tool == Tool::Tape
+                    && self.app.tape_mode == crate::app::TapeMode::Lines
+                    && matches!(self.app.gesture, Gesture::Idle),
+                "T starts in guide line mode away from the source edge",
+            )?,
+            SillSource => check(
+                matches!(self.app.gesture,Gesture::TapeGuide {start,source}
+                    if start[1].abs()<0.00005 && start[2].abs()<0.00005
+                    && source.iter().all(|p|p[1].abs()<0.00005 && p[2].abs()<0.00005)
+                    && (source[0][0]-source[1][0]).abs()>0.1),
+                "T picks the horizontal edge at the foot of the visible front wall",
+            )?,
+            Sill => self.inspect_room(Ring)?,
             FaceBound => {
                 let Gesture::Drawing(anchor, Some(_)) = &self.app.gesture else {
                     return Err("free rectangle instead of room face".into());
@@ -828,6 +984,13 @@ impl Replay {
                 let axis = usize::from(expected[1] == 0.);
                 if expected[2] == 0.01 {
                     expected[2] = 0.;
+                }
+                if self.room.guided && expected == NEAR_SILL {
+                    check(
+                        self.room.sill.is_some(),
+                        "missing T guide before starting R",
+                    )?;
+                    expected[2] = 0.9;
                 }
                 check(
                     anchor.normal[axis].abs() > 0.99999
@@ -882,7 +1045,7 @@ impl Replay {
         }
         if self.room.button == 0 {
             self.room.step += 1;
-            if !self.room.pending() && !self.room.divided {
+            if !self.room.pending() && !self.room.divided && !self.room.guided {
                 let (_, seed) = self
                     .room
                     .states

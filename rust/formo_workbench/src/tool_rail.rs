@@ -64,13 +64,70 @@ impl Workbench {
         }
     }
 
+    fn rail_order_controls(
+        &self,
+        ui: &mut Ui,
+        name: &str,
+        shortcut: String,
+        index: usize,
+        count: usize,
+    ) -> Option<usize> {
+        let mut target = None;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().button_padding.x = 4.0;
+            let size = egui::Vec2::splat(34.0);
+            for (icon, fallback, destination, en, zh) in [
+                (
+                    "chevron_down",
+                    "↓",
+                    (index + 1 < count).then_some(index + 1),
+                    "down",
+                    "下移",
+                ),
+                ("chevron_up", "↑", index.checked_sub(1), "up", "上移"),
+            ] {
+                if index >= count {
+                    // Menu-only tools keep the same shortcut column without extra tab stops.
+                    ui.allocate_space(size);
+                    continue;
+                }
+                let hint = if self.chinese {
+                    format!("{zh}「{name}」")
+                } else {
+                    format!("Move {name} {en}")
+                };
+                let button = match self.icons.image(icon, 18.0) {
+                    Some(image) => egui::Button::image(image.alt_text(&hint)),
+                    None => egui::Button::new(fallback),
+                };
+                let response = ui.add_enabled(
+                    destination.is_some(),
+                    button.min_size(size).frame_when_inactive(false),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), &hint)
+                });
+                if chrome::sidebar_hint(response, hint, true).clicked() {
+                    target = destination;
+                }
+            }
+            ui.add_space(10.);
+            ui.add(egui::Label::new(egui::RichText::new(shortcut).weak()).truncate());
+        });
+        target
+    }
+
     pub(super) fn rail_editor(&mut self, ui: &mut Ui, editor: &mut Editor) -> bool {
         ui.set_width(chrome::dialog_width(ui.ctx(), 410.));
         chrome::dialog_title(ui, self.t("Customize Toolbar", "自定义工具栏"));
-        ui.label(self.t(
-            "Choose tools for the left side. Other tools stay in the menus.",
-            "选择在左侧显示的工具。隐藏的工具仍可从菜单打开。",
-        ));
+        ui.colored_label(
+            chrome::colors(ui).muted,
+            self.t(
+                "Choose tools for the left side. Other tools stay in the menus.",
+                "选择在左侧显示的工具。隐藏的工具仍可从菜单打开。",
+            ),
+        );
         let mut rows = editor.tools.clone();
         for tool in self.available_rail_tools() {
             if !rows.contains(&tool) {
@@ -79,8 +136,9 @@ impl Workbench {
         }
         let count = editor.tools.len();
         let mut change = None;
+        ui.add_space(10.);
         egui::ScrollArea::vertical()
-            .max_height((ui.ctx().content_rect().height() - 260.).clamp(110., 440.))
+            .max_height((chrome::dialog_body_height(ui.ctx()) - 72.).clamp(92., 440.))
             .show(ui, |ui| {
                 for (i, tool) in rows.into_iter().enumerate() {
                     if i == count {
@@ -89,41 +147,20 @@ impl Workbench {
                     ui.push_id(tool.label(false), |ui| {
                         ui.horizontal(|ui| {
                             let mut checked = i < count;
+                            let name = tool.label(self.chinese);
                             if ui
                                 .add_enabled(
                                     !checked || count > 1,
-                                    egui::Checkbox::new(&mut checked, tool.label(self.chinese)),
+                                    egui::Checkbox::new(&mut checked, name),
                                 )
                                 .changed()
                             {
                                 change = Some((tool, i, None));
                             }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if i < count {
-                                        if ui
-                                            .add_enabled(
-                                                i + 1 < count,
-                                                egui::Button::new(self.t("Down", "下移")),
-                                            )
-                                            .clicked()
-                                        {
-                                            change = Some((tool, i, Some(i + 1)));
-                                        }
-                                        if ui
-                                            .add_enabled(
-                                                i > 0,
-                                                egui::Button::new(self.t("Up", "上移")),
-                                            )
-                                            .clicked()
-                                        {
-                                            change = Some((tool, i, Some(i.saturating_sub(1))));
-                                        }
-                                    }
-                                    ui.weak(self.shortcuts.label(Action::Tool(tool), ui.ctx()));
-                                },
-                            );
+                            let keys = self.shortcuts.label(Action::Tool(tool), ui.ctx());
+                            if let Some(to) = self.rail_order_controls(ui, name, keys, i, count) {
+                                change = Some((tool, i, Some(to)));
+                            }
                         });
                     });
                 }
@@ -138,10 +175,10 @@ impl Workbench {
             }
         }
         if let Some(error) = &editor.error {
-            ui.colored_label(chrome::MARKER, error);
+            ui.colored_label(ui.visuals().error_fg_color, error);
         }
         let mut finished = false;
-        chrome::dialog_actions(ui, |ui| {
+        chrome::dialog_footer(ui, |ui| {
             if ui
                 .add(chrome::dialog_primary(self.t("Apply", "应用")))
                 .clicked()
@@ -170,5 +207,79 @@ impl Workbench {
             }
         });
         finished
+    }
+}
+
+#[test]
+fn rail_order_arrows_move_only_visible_tools_and_keep_shortcuts_aligned() {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let app = Workbench::build(&cc, String::new()).unwrap();
+    let render = |events| {
+        let mut change = None;
+        let output = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.set_width(410.);
+                    for (i, key) in ["M", "Shift+L", "Z"].into_iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label("Tool");
+                            if let Some(to) = app.rail_order_controls(ui, "Tool", key.into(), i, 2)
+                            {
+                                change = Some((i, to));
+                            }
+                        });
+                    }
+                });
+            },
+        );
+        (output, change)
+    };
+    let (out, _) = render(vec![]);
+    let column: Vec<_> = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) if matches!(t.galley.text(), "M" | "Shift+L" | "Z") => {
+                // RTL labels anchor at the right. Measure the translated layout bounds.
+                Some(t.pos.x + t.galley.rect.right())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(column.len(), 3);
+    assert!(
+        column.iter().all(|x| (x - column[0]).abs() <= 1.0),
+        "shortcut right edges: {column:?}"
+    );
+    for (icon, targets) in [
+        ("chevron_up", [None, Some((1, 0))]),
+        ("chevron_down", [Some((0, 1)), None]),
+    ] {
+        let image = app.icons.image(icon, 18.).unwrap();
+        let egui::ImageSource::Texture(texture) = image.source(&ctx) else {
+            panic!()
+        };
+        let arrows: Vec<_> = out
+            .shapes
+            .iter()
+            .filter(|s| s.shape.texture_id() == texture.id)
+            .map(|s| s.shape.visual_bounding_rect().center())
+            .collect();
+        assert_eq!(arrows.len(), 2);
+        for (pos, expected) in arrows.into_iter().zip(targets) {
+            let press = |pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            render(vec![egui::Event::PointerMoved(pos), press(true)]);
+            assert_eq!(render(vec![press(false)]).1, expected);
+        }
     }
 }

@@ -1,14 +1,14 @@
 use std::collections::HashSet;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2,
+    self, Align, Align2, FontId, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2,
 };
 use serde_json::json;
 
 use super::{Action, Panel, Workbench, actions::NameTarget, inspector};
 use crate::{
     api::{SavedView, SceneFolder},
-    chrome::{self, INK, LINE, MUTED, PANEL},
+    chrome,
 };
 
 pub(super) struct SceneBrowser {
@@ -230,7 +230,8 @@ impl Workbench {
         }
         self.panel_heading(ui, self.t("Scenes", "场景"));
         if !self.document_name.is_empty() {
-            ui.label(RichText::new(&self.document_name).color(MUTED).size(14.0));
+            let name = RichText::new(&self.document_name).color(chrome::colors(ui).muted).size(14.0);
+            ui.add(egui::Label::new(name).truncate()).on_hover_text(&self.document_name);
         }
         if self.is_native() && !self.edit_path.is_empty() {
             ui.label(self.t(
@@ -238,13 +239,20 @@ impl Workbench {
                 "退出组编辑后可管理场景。",
             ));
         }
+        ui.add_space(12.);
         let hint = self.t("Search scenes…", "搜索场景…");
-        ui.add(chrome::dialog_input(
-            egui::TextEdit::singleline(&mut self.scene_browser.search).hint_text(hint),
-        ));
+        inspector::search_input(
+            ui,
+            chrome::dialog_input(egui::TextEdit::singleline(&mut self.scene_browser.search)),
+            hint,
+            Vec2::new(ui.available_width(), 36.0),
+            None,
+        );
         #[cfg(not(target_arch = "wasm32"))]
         self.sync_scene_thumbnails();
+        ui.add_space(12.);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(8.);
             for (shown, key, en, zh) in [
                 (true, "scenes_thumbs", "Thumbnails", "缩略图"),
                 (false, "scenes_list", "List", "列表"),
@@ -254,7 +262,7 @@ impl Workbench {
                 let font = FontId::proportional(14.0);
                 let text_width = ui
                     .painter()
-                    .layout_no_wrap(label.into(), font.clone(), INK)
+                    .layout_no_wrap(label.into(), font.clone(), chrome::colors(ui).ink)
                     .size()
                     .x;
                 let (rect, response) =
@@ -279,7 +287,7 @@ impl Workbench {
                     Align2::LEFT_CENTER,
                     label,
                     font,
-                    INK,
+                    chrome::colors(ui).ink,
                 );
                 if response.clicked() {
                     self.scene_browser.thumbnails = shown;
@@ -298,7 +306,7 @@ impl Workbench {
                 self.toggle_animation_panel();
             }
         });
-        ui.separator();
+        ui.add_space(16.);
         self.scene_browser_root(ui);
         let rows = self.scene_browser.rows(&self.views);
         if rows.is_empty() {
@@ -307,7 +315,7 @@ impl Workbench {
             } else {
                 self.t("No matching scenes.", "没有匹配的场景。")
             };
-            ui.label(RichText::new(label).color(MUTED));
+            ui.label(RichText::new(label).color(chrome::colors(ui).muted));
         }
         for row in rows {
             match row {
@@ -315,29 +323,20 @@ impl Workbench {
                 SceneRow::View(view, depth) => self.scene_view_row(ui, &view, depth),
             }
         }
-        if self.scene_read_only(){ return; }
-        ui.separator();
-        ui.label(RichText::new(self.t("Scene folders", "场景文件夹")).size(17.0));
-        ui.horizontal(|ui| {
-            let label = self.t("New Folder…", "新建文件夹…");
-            if self
-                .icon_button(
-                    ui,
-                    "folder_add",
-                    label,
-                    self.session.is_some() && !self.busy,
-                )
-                .clicked()
-                || ui
-                    .add_enabled(
-                        self.session.is_some() && !self.busy,
-                        egui::Button::new(label).frame(false),
-                    )
-                    .clicked()
-            {
-                self.create_scene_folder(self.scene_destination());
-            }
-        });
+        if self.scene_read_only() {
+            return;
+        }
+        ui.add_space(16.);
+        let label = self.t("New Folder…", "新建文件夹…");
+        let folder = egui::Button::opt_image_and_text(
+            self.icons.image("folder_add", 24.0),
+            Some(label.into()),
+        )
+        .min_size(Vec2::new(34.0, 32.0))
+        .frame_when_inactive(false);
+        if ui.add_enabled(self.session.is_some() && !self.busy, folder).clicked() {
+            self.create_scene_folder(self.scene_destination());
+        }
     }
 
     pub(super) fn scene_browser_footer(&mut self, ui: &mut Ui) {
@@ -347,12 +346,16 @@ impl Workbench {
         ui.horizontal(|ui| {
             let current = self.current_view.clone();
             let action = Action::NewScene;
-            let update = self.t("Update current scene", "更新当前场景");
+            let update = self.t("Update scene", "更新场景");
             let add = self.t("Add scene", "添加场景");
             let enabled = self.enabled(action, ui.ctx());
             let update_enabled = enabled && current.is_some();
             if ui
-                .add_enabled(update_enabled, egui::Button::new(update))
+                .add_enabled(
+                    update_enabled,
+                    chrome::dialog_secondary(update).min_size(Vec2::new(76.0, 28.0)),
+                )
+                .on_hover_text(self.t("Update current scene", "更新当前场景"))
                 .clicked()
                 && let Some(id) = &current
             {
@@ -362,7 +365,7 @@ impl Workbench {
                 );
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let button = egui::Button::new(RichText::new(add).color(Color32::WHITE)).fill(INK);
+                let button = chrome::dialog_primary(add).min_size(Vec2::new(104.0, 28.0));
                 if ui.add_enabled(enabled, button).clicked() {
                     self.run(ui.ctx(), action);
                 }
@@ -416,18 +419,18 @@ impl Workbench {
         let font = FontId::proportional(14.0);
         let reserved = ui
             .painter()
-            .layout_no_wrap(count.clone(), font.clone(), MUTED)
+            .layout_no_wrap(count.clone(), font.clone(), chrome::colors(ui).muted)
             .size()
             .x
             + 8.0;
         let name_area = rect.with_max_x((rect.right() - reserved).max(rect.left()));
-        inspector::row_text(ui, name_area, label, 25.0, INK);
+        inspector::row_text(ui, name_area, label, 25.0, chrome::colors(ui).ink);
         ui.painter().text(
             rect.right_center(),
             Align2::RIGHT_CENTER,
             count,
             font,
-            MUTED,
+            chrome::colors(ui).muted,
         );
         row.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
         if self.scene_read_only(){return;}
@@ -488,7 +491,8 @@ impl Workbench {
                     ),
                 );
             }
-            inspector::row_text(ui, rect, folder, offset + 45.0, INK);
+            let row = row.on_hover_text(folder);
+            inspector::row_text(ui, row.rect, folder, offset + 45.0, chrome::colors(ui).ink);
             if self.scene_read_only() {
                 return;
             }
@@ -553,8 +557,8 @@ impl Workbench {
                     rect.left_center() + Vec2::new(offset + width * 0.5, 0.0),
                     Vec2::new(width, width * 9.0 / 16.0),
                 );
-                ui.painter().rect_filled(image_area, 0.0, PANEL);
-                ui.painter().rect_stroke(image_area, 0.0, Stroke::new(1.0_f32, LINE), egui::StrokeKind::Inside);
+                ui.painter().rect_filled(image_area, 0.0, chrome::colors(ui).panel);
+                ui.painter().rect_stroke(image_area, 0.0, Stroke::new(1.0_f32, chrome::colors(ui).line), egui::StrokeKind::Inside);
                 if view.camera.is_some() {
                     self.scene_thumbnail(ui, image_area.shrink(1.0), &view.id);
                 }
@@ -574,15 +578,20 @@ impl Workbench {
                     Vec2::splat(17.0),
                 ));
             }
-            inspector::row_text(ui, text_area, &view.name, if thumbnail { 11.0 } else { offset + 29.0 }, INK);
-            if self.scene_read_only(){return;}
-            let options = self.row_icon(ui, inspector::row_control(text_area, 0), "panel_options",
+            let read_only = self.scene_read_only();
+            let actions = inspector::row_control(text_area, 0);
+            let label = if read_only { text_area } else { text_area.with_max_x(actions.left()) };
+            inspector::row_text(ui, label, &view.name, if thumbnail { 11.0 } else { offset + 29.0 }, chrome::colors(ui).ink);
+            let row = row.on_hover_text(&view.name);
+            if read_only {
+                return;
+            }
+            let options = self.row_icon(ui, actions, "panel_options",
                 self.t("Scene Actions", "场景操作"), !self.busy);
             if !self.busy && row.clicked() {
                 self.scene_browser.chosen_folder = None;
                 self.show_scene(ui.ctx(), &view.id);
             }
-            let row = row.on_hover_text(&view.name);
             let mut menu = |ui: &mut Ui| {
                 if ui.button(self.t("Update from Current View", "从当前视图更新")).clicked() {
                     self.edit(ui.ctx(), json!({"op":"scene_update", "id":view.id, "camera":self.viewport.camera_pose()}));
@@ -673,7 +682,7 @@ impl Workbench {
             ui.painter().rect_stroke(
                 rect,
                 0.0,
-                Stroke::new(2.0_f32, chrome::MARKER),
+                Stroke::new(2.0_f32, chrome::colors(ui).marker),
                 egui::StrokeKind::Inside,
             );
             if row.dnd_release_payload::<SceneDrag>().is_some() {
@@ -711,7 +720,7 @@ impl Workbench {
             ui.painter().hline(
                 rect.x_range(),
                 if below { rect.bottom() } else { rect.top() },
-                Stroke::new(2.0_f32, chrome::MARKER),
+                Stroke::new(2.0_f32, chrome::colors(ui).marker),
             );
             if row.dnd_release_payload::<SceneDrag>().is_some() {
                 self.scene_drop(ui, &drag, parent, before.as_deref());

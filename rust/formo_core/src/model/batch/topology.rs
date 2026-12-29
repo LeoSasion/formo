@@ -269,6 +269,11 @@ impl<H: Host> Batch<'_, H> {
         Ok(mesh)
     }
 
+    fn remember_root_parts(&mut self, id: String, elements: Vec<Element>) {
+        std::sync::Arc::make_mut(self.patch.regroup_parts.get_or_insert_with(Default::default))
+            .insert(id, elements);
+    }
+
     pub(super) fn copy_elements(
         &mut self,
         target: Target,
@@ -277,7 +282,14 @@ impl<H: Host> Batch<'_, H> {
         alias: Option<String>,
     ) -> Result<Outcome> {
         let (mut object, mesh, _, _) = self.selected_mesh(target, expected, &elements, false)?;
-        object.id = self.new_root_id(alias)?;
+        let id = self.new_root_id(alias)?;
+        if self.remember_component_parts {
+            if let Some(book) = self.host.scenes() {
+                self.patch.scenes = book.component_visibility(&[&object.id], &id, self.control)?;
+            }
+            self.remember_root_parts(object.id, elements);
+        }
+        object.id = id;
         Ok(self.insert_placement(object, Some(mesh))?.outcome())
     }
 
@@ -323,9 +335,17 @@ impl<H: Host> Batch<'_, H> {
             for i in 0..3 {
                 corner[i] = corner[i].min(bounds[0][i]);
             }
+            // Even an absorbed root was picked as rows. Undo must not
+            // promote it to an object selection or add implicit face edges.
             if complete {
+                if self.remember_component_parts {
+                    self.remember_root_parts(part.id.clone(), part.elements);
+                }
                 whole.push(part.id);
             } else {
+                if self.remember_component_parts {
+                    self.remember_root_parts(part.id, part.elements.clone());
+                }
                 self.step(
                     Step::EditTopology {
                         target,
@@ -343,6 +363,10 @@ impl<H: Host> Batch<'_, H> {
         }
         let alias = "component".to_owned();
         let id = self.new_root_id(Some(alias.clone()))?;
+        if let Some(book) = self.host.scenes() {
+            let sources = parts.iter().map(|(o, _)| o.id.as_str()).collect::<Vec<_>>();
+            self.patch.scenes = book.component_visibility(&sources, &id, self.control)?;
+        }
         let mut root = self.placement_record(id, Some(label), [0.; 3], "", None)?;
         root.translation = Some(precise_point(
             corner,
@@ -402,6 +426,16 @@ impl<H: Host> Batch<'_, H> {
                 &part.elements,
                 false,
             )?;
+            if self.regroup_containers {
+                // The extracted member gets a new UID. A scene that masks the
+                // original object would otherwise reveal just the moved part.
+                if self.host.scenes().is_some_and(|book| {
+                    book.views.iter().any(|view| view.hidden(&object))
+                }) {
+                    return fail("placement", "Keep the original object hidden in its saved scenes.");
+                }
+                self.remember_root_parts(object.id.clone(), part.elements);
+            }
             let child = self.child_id()?;
             if H::CURVE_BINDINGS && !slots.is_empty() {
                 self.patch
@@ -547,7 +581,10 @@ impl<H: Host> Batch<'_, H> {
                 levels = probe.levels;
             }
         }
-        if let Some(end)=&mut stop { end.depth_m*=travel; }
+        if let Some(end) = &mut stop {
+            end.depth_m *= travel;
+            end.through_only |= mesh.circular_panel == Some(face);
+        }
         for level in &mut levels { level.distance_m*=travel; }
         Ok(Outcome::PullTarget {
             handle,

@@ -173,6 +173,7 @@ pub(super) fn visible_ranges(
         let delta = word.center - eye;
         let ray = if uniform.edge_view[3] > 0.5 {
             super::Ray {
+                eye_position: Some(eye),
                 origin: eye,
                 direction: delta.normalize_or_zero(),
                 limit: delta.length(),
@@ -180,6 +181,7 @@ pub(super) fn visible_ranges(
         } else {
             let depth = delta.dot(forward);
             super::Ray {
+                eye_position: None,
                 origin: word.center - depth * forward,
                 direction: forward,
                 limit: depth,

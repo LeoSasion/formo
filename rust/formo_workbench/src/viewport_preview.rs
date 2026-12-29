@@ -472,6 +472,7 @@ mod tests {
     fn confirmed_component_matrices_match_rebuilt_geometry_and_local_preview() {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        println!("FORMO_COMPONENT_PREVIEW_ADAPTER {:?}", adapter.get_info());
         check_confirmed_component_matrices(&adapter, wgpu::Limits::default());
         check_confirmed_component_matrices(&adapter, wgpu::Limits::downlevel_webgl2_defaults());
     }
@@ -674,6 +675,7 @@ mod tests {
     fn rendered_preview_matches_confirmed_faces_edges_copy_and_cancel() {
         let instance = wgpu::Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        println!("FORMO_COPY_PREVIEW_ADAPTER {:?}", adapter.get_info());
         for required_limits in [wgpu::Limits::default(), wgpu::Limits::downlevel_webgl2_defaults()] {
             let (device, queue) =
                 pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {

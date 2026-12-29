@@ -1,6 +1,6 @@
 use std::ops::RangeInclusive;
 
-use eframe::egui::{self, Color32, FontId, Id, RichText, Stroke, Ui, WidgetInfo, WidgetType, vec2};
+use eframe::egui::{self, Color32, Id, RichText, Stroke, Ui, WidgetInfo, WidgetType, vec2};
 use serde_json::{Map, Value, json};
 
 use super::{EndpointType, FaceMode, ProfileCap, Style, Workbench, chrome};
@@ -26,33 +26,22 @@ struct EdgeAmount<'a> {
 impl Workbench {
     pub(in crate::app) fn style_editor(&mut self, ui: &mut Ui) {
         let current = self.appearance.document.style;
-        ui.scope(|ui| {
-            let theme = ui.style_mut();
-            for role in [egui::TextStyle::Body, egui::TextStyle::Button] {
-                theme.text_styles.insert(role, FontId::proportional(16.0));
-            }
-            theme.spacing.item_spacing = vec2(12.0, 8.0);
-            theme.spacing.interact_size.y = CONTROL_HEIGHT;
-            theme.spacing.icon_width = 17.0;
-
-            egui::CollapsingHeader::new(
-                RichText::new(self.t("Edge settings", "边线设置")).strong(),
-            )
-            .id_salt("style-edges")
-            .default_open(true)
-            .show(ui, |ui| self.style_edges(ui, current));
-            ui.separator();
-            egui::CollapsingHeader::new(RichText::new(self.t("Face settings", "面设置")).strong())
-                .id_salt("style-faces")
-                .show(ui, |ui| self.style_faces(ui, current));
-            ui.separator();
-            egui::CollapsingHeader::new(
-                RichText::new(self.t("Background settings", "背景设置")).strong(),
-            )
-            .id_salt("style-background")
-            .show(ui, |ui| self.style_background(ui, current));
-            ui.separator();
-            self.watermark_controls(ui);
+        ui.spacing_mut().icon_width = 17.0;
+        let edges = self.t("Edge settings", "边线设置");
+        chrome::section(ui, "style-edges", edges, true, |ui| {
+            self.style_edges(ui, current)
+        });
+        let faces = self.t("Face settings", "面设置");
+        chrome::section(ui, "style-faces", faces, false, |ui| {
+            self.style_faces(ui, current)
+        });
+        let background = self.t("Background settings", "背景设置");
+        chrome::section(ui, "style-background", background, false, |ui| {
+            self.style_background(ui, current)
+        });
+        let marks = self.t("Watermark settings", "水印设置");
+        chrome::section(ui, "style-watermarks", marks, false, |ui| {
+            self.watermark_controls(ui)
         });
     }
 
@@ -70,6 +59,7 @@ impl Workbench {
             None,
         );
 
+        ui.add_space(6.0);
         let profiles = self.style_edge_amount(
             ui,
             &mut changes,
@@ -107,6 +97,7 @@ impl Workbench {
             }
         });
 
+        ui.add_space(6.0);
         self.style_edge_amount(
             ui,
             &mut changes,
@@ -140,6 +131,7 @@ impl Workbench {
             },
         );
 
+        ui.add_space(6.0);
         let (key, help, value) = if current.endpoint_type == EndpointType::Default {
             (
                 "endpoint_length",
@@ -234,6 +226,7 @@ impl Workbench {
             current.back_color,
             Some(current.back_color_auto),
         );
+        ui.add_space(6.0);
         self.style_flag(
             ui,
             "material_transparency",
@@ -257,6 +250,7 @@ impl Workbench {
             current.background,
             None,
         );
+        ui.add_space(6.0);
         self.style_flag(ui, "sky", self.t("Sky", "天空"), current.sky);
         self.style_color(
             ui,
@@ -274,6 +268,7 @@ impl Workbench {
                 .unwrap_or(current.horizon_color_effective),
             Some(current.horizon_color.is_none()),
         );
+        ui.add_space(6.0);
         self.style_flag(ui, "ground", self.t("Ground", "地面"), current.ground);
         self.style_color(
             ui,
@@ -310,7 +305,7 @@ impl Workbench {
                 .map_or(amount.value, |(_, value)| value)
         });
         let mut enabled = amount.enabled;
-        let label_width: f32 = if self.chinese { 124.0 } else { 152.0 };
+        let label_width = label_column(ui);
         let number_width = if self.chinese { 82.0 } else { 72.0 };
         let response = ui
             .horizontal_wrapped(|ui| {
@@ -373,14 +368,14 @@ impl Workbench {
                 .add(
                     egui::Button::new("")
                         .fill(swatch)
-                        .stroke(Stroke::new(1.0_f32, chrome::LINE))
+                        .stroke(Stroke::new(1.0_f32, chrome::colors(ui).line))
                         .min_size(vec2(52.0, CONTROL_HEIGHT)),
                 )
                 .labelled_by(label_id)
                 .on_hover_text(label);
             button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
             if automatic == Some(true) {
-                ui.label(RichText::new(self.t("Automatic", "自动")).color(chrome::MUTED));
+                ui.label(RichText::new(self.t("Automatic", "自动")).color(chrome::colors(ui).muted));
             }
             let popup =
                 chrome::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
@@ -420,7 +415,7 @@ impl Workbench {
 
                     let mut result = None;
                     ui.horizontal_wrapped(|ui| {
-                        let apply = egui::Button::new(self.t("Apply", "应用"));
+                        let apply = chrome::dialog_primary(self.t("Apply", "应用"));
                         if ui.add_enabled(draft != swatch, apply).clicked() {
                             let rgb = [draft.r(), draft.g(), draft.b()]
                                 .map(|channel| f32::from(channel) / 255.0);
@@ -433,7 +428,10 @@ impl Workbench {
                             result = Some(Value::Null);
                             ui.close();
                         }
-                        if ui.button(self.t("Cancel", "取消")).clicked() {
+                        if ui
+                            .add(chrome::dialog_secondary(self.t("Cancel", "取消")))
+                            .clicked()
+                        {
                             ui.close();
                         }
                     });
@@ -447,6 +445,11 @@ impl Workbench {
     }
 }
 
+fn label_column(ui: &Ui) -> f32 {
+    // Reserve room for the widest paired controls before stacking a field.
+    (ui.available_width() - 148.0 - ui.spacing().item_spacing.x).clamp(100.0, 152.0)
+}
+
 pub(super) fn style_field<R>(
     ui: &mut Ui,
     title: &str,
@@ -458,14 +461,23 @@ pub(super) fn style_field<R>(
         .layout_no_wrap(
             title.to_owned(),
             egui::TextStyle::Body.resolve(ui.style()),
-            chrome::INK,
+            chrome::colors(ui).ink,
         )
         .size()
         .x
-        .max(109.0);
+        .max(label_column(ui));
     if ui.available_width() >= label_width + control_width + ui.spacing().item_spacing.x {
         ui.horizontal(|ui| {
-            let label = ui.add_sized(vec2(label_width, CONTROL_HEIGHT), egui::Label::new(title));
+            let label = ui
+                .allocate_ui_with_layout(
+                    vec2(label_width, CONTROL_HEIGHT),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(label_width);
+                        ui.label(title)
+                    },
+                )
+                .inner;
             control(ui, label.id)
         })
         .inner

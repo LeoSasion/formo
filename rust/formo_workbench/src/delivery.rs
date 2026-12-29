@@ -9,7 +9,7 @@ use serde_json::json;
 use super::{Workbench, imports::Unit};
 use crate::{
     api::{self, Request, SavedRender},
-    chrome::{self, LINE, PAPER},
+    chrome,
     viewport::{CaptureFrame, CaptureSource},
 };
 
@@ -447,7 +447,7 @@ impl Workbench {
                     });
             }
             if let Some(error) = &dialog.error {
-                ui.label(RichText::new(error).color(chrome::MARKER));
+                ui.label(RichText::new(error).color(chrome::colors(ui).error));
             }
             chrome::dialog_footer(ui, |ui| {
                 let ready = dialog.source().is_some()
@@ -578,7 +578,7 @@ impl Workbench {
                             Vec2::splat(step),
                         ),
                         0,
-                        if (x + y) % 2 == 0 { PAPER } else { LINE },
+                        if (x + y) % 2 == 0 { chrome::colors(ui).paper } else { chrome::colors(ui).line },
                     );
                 }
             }
@@ -597,8 +597,6 @@ impl Workbench {
 
     fn delivery_fields(&self, ui: &mut Ui, dialog: &mut ExportDialog, format: &str) {
         ui.spacing_mut().item_spacing.y = 12.0;
-        ui.visuals_mut().widgets.inactive.bg_stroke =
-            egui::Stroke::new(1.0_f32, Color32::from_gray(155));
         egui::Grid::new("delivery fields")
             .min_col_width(80.0)
             .spacing([12.0, 12.0])
@@ -806,7 +804,7 @@ impl Workbench {
                 .selected(selected)
                 .frame(selected)
                 .fill(if selected {
-                    chrome::ACTIVE
+                    chrome::colors(ui).active
                 } else {
                     Color32::TRANSPARENT
                 })
@@ -817,7 +815,7 @@ impl Workbench {
             ui.painter().vline(
                 response.rect.left() + 1.0,
                 response.rect.y_range(),
-                egui::Stroke::new(2.0_f32, chrome::MARKER),
+                egui::Stroke::new(2.0_f32, chrome::colors(ui).marker),
             );
         }
         response.clicked()

@@ -6,6 +6,7 @@ const OUTSIDE: u32 = 4u;
 const START: u32 = 8u;
 const END: u32 = 16u;
 const PAINT: u32 = 32u;
+const LOOSE: u32 = 64u;
 
 struct ModelEdge {
     @location(0) a: vec3<f32>,
@@ -23,7 +24,7 @@ struct StrokeFragment {
     @location(1) @interpolate(flat) widths_length_cap: vec4<f32>,
     @location(2) @interpolate(flat) limits_caps: vec4<f32>,
     @location(3) @interpolate(flat) slopes: vec4<f32>,
-    @location(4) @interpolate(flat) rgb: vec3<f32>,
+    @location(4) @interpolate(flat) pen: vec4<f32>,
     @location(5) world: vec3<f32>,
     @location(6) @interpolate(flat) dash: vec2<u32>,
     @location(7) @interpolate(flat) phase: vec3<f32>,
@@ -33,12 +34,30 @@ fn flag_set(flags: u32, bit: u32) -> bool {
     return (flags & bit) != 0u;
 }
 
-fn edge_ink(object_id: f32, flags: u32) -> vec3<f32> {
+fn edge_ink(object_id: f32, flags: u32, picked: bool) -> vec4<f32> {
     let style = select(vec3<f32>(0.39, 0.37, 0.34), camera.edge.rgb, camera.edge.w > 0.5);
-    let model = select(style, unpack4x8unorm(flags).yzw, flag_set(flags, PAINT));
+    let wire = camera.workspace_wire.w > 0.5 && (flag_set(flags, LOOSE) || camera.flags.x > 3.5);
+    let pen = select(style, camera.workspace_wire.rgb, wire);
+    let model = select(pen, unpack4x8unorm(flags).yzw, flag_set(flags, PAINT));
     let fade = select(0.0, f32((flags >> 8u) & 255u) / 255.0, flag_set(flags, OUTSIDE) && !flag_set(flags, PAINT));
-    let ink = mix(model, vec3<f32>(0.87, 0.86, 0.85), fade);
-    return select(ink, selection_ink(vec3<f32>(0.86, 0.24, 0.05)), selected(object_id));
+    let outside = select(vec3<f32>(0.87, 0.86, 0.85), camera.background.rgb, wire);
+    let ink = mix(model, outside, fade);
+    let accent = picked || selected(object_id);
+    let rgb = select(ink, selection_ink(vec3<f32>(0.86, 0.24, 0.05)), accent);
+    let contrast = camera.workspace_wire.w > 0.5 && (accent || (wire && !flag_set(flags, PAINT)));
+    return vec4<f32>(rgb, select(0.0, 1.0, contrast));
+}
+
+// A loose stroke can also pass in front of a pale wall. Composite a dark
+// backing inside its existing antialiasing fringe. This leaves the line on
+// empty background unchanged and uses the same depth, dash and cap tests.
+fn stroke_ink(pen: vec4<f32>, world: vec3<f32>, coverage: f32, distance: f32) -> vec4<f32> {
+    let rgb = mix(pen.rgb, camera.fog.rgb, fog_strength(world));
+    if pen.w == 0.0 {
+        return vec4<f32>(rgb, coverage);
+    }
+    let alpha = coverage + (1.0 - coverage) * 0.82 * smoothstep(-1.0, -0.25, distance);
+    return vec4<f32>(mix(camera.background.rgb, rgb, coverage / alpha), alpha);
 }
 
 fn projected_plane_slope(normal: vec3<f32>, point: vec3<f32>) -> vec2<f32> {
@@ -51,7 +70,7 @@ fn projected_plane_slope(normal: vec3<f32>, point: vec3<f32>) -> vec2<f32> {
 
 fn invisible_stroke() -> StrokeFragment {
     return StrokeFragment(vec4<f32>(2.0, 2.0, 2.0, 1.0), vec2<f32>(0.0),
-        vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0),
+        vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0), vec3<f32>(0.0),
         vec2<u32>(0u), vec3<f32>(0.0));
 }
 
@@ -184,7 +203,7 @@ fn project_stroke(input_edge: ModelEdge, i: u32, stroke: u32) -> StrokeFragment 
     }
     return StrokeFragment(clip, stroke_pixel_at_vertex(vec2<f32>(along, side), clip.w), vec4<f32>(widths, len, cap),
         vec4<f32>(limits, select(0.0, 1.0, start), select(0.0, 1.0, end)),
-        slopes, select(edge_ink(edge.object_id, edge.flags), selection_ink(vec3<f32>(0.86, 0.24, 0.05)), picked),
+        slopes, edge_ink(edge.object_id, edge.flags, picked),
         select(wa, wb, at_end), dash, phase);
 }
 
@@ -198,7 +217,7 @@ struct EqualStroke {
     @location(0) /* stroke screen interpolation */ pixel: vec2<f32>,
     @location(1) @interpolate(flat) length: f32,
     @location(2) @interpolate(flat) slopes: vec4<f32>,
-    @location(3) @interpolate(flat) rgb: vec3<f32>,
+    @location(3) @interpolate(flat) pen: vec4<f32>,
     @location(4) world: vec3<f32>,
     @location(6) @interpolate(flat) dash: vec2<u32>,
     @location(7) @interpolate(flat) phase: vec3<f32>,
@@ -207,7 +226,7 @@ struct EqualStroke {
 @vertex fn vs_stroke_equal(input_edge: ModelEdge, @builtin(vertex_index) i: u32,
                            @builtin(instance_index) stroke: u32) -> EqualStroke {
     let s = project_stroke(input_edge, i, stroke);
-    return EqualStroke(s.position, s.pixel, s.widths_length_cap.z, s.slopes, s.rgb, s.world, s.dash, s.phase);
+    return EqualStroke(s.position, s.pixel, s.widths_length_cap.z, s.slopes, s.pen, s.world, s.dash, s.phase);
 }
 
 struct EdgeColor {
@@ -278,8 +297,7 @@ fn stroke_color(fragment: StrokeFragment) -> EdgeColor {
     let margin = 0.75 * (max(abs(fragment.slopes.x), abs(fragment.slopes.y))
         + max(abs(fragment.slopes.z), abs(fragment.slopes.w)));
     let bias = min(max(0.0, -min(adjacent.x, adjacent.y)) + margin, 0.005) + 0.000003;
-    let rgb = mix(fragment.rgb, camera.fog.rgb, fog_strength(fragment.world));
-    return EdgeColor(vec4<f32>(rgb, coverage), max(0.0, fragment.position.z - bias));
+    return EdgeColor(stroke_ink(fragment.pen, fragment.world, coverage, distance), max(0.0, fragment.position.z - bias));
 }
 
 fn equal_stroke_color(fragment: EqualStroke) -> EdgeColor {
@@ -303,8 +321,7 @@ fn equal_stroke_color(fragment: EqualStroke) -> EdgeColor {
     let margin = 0.75 * (max(abs(fragment.slopes.x), abs(fragment.slopes.y))
         + max(abs(fragment.slopes.z), abs(fragment.slopes.w)));
     let bias = min(max(0.0, -min(adjacent.x, adjacent.y)) + margin, 0.005) + 0.000003;
-    let rgb = mix(fragment.rgb, camera.fog.rgb, fog_strength(fragment.world));
-    return EdgeColor(vec4<f32>(rgb, coverage), max(0.0, fragment.position.z - bias));
+    return EdgeColor(stroke_ink(fragment.pen, fragment.world, coverage, distance), max(0.0, fragment.position.z - bias));
 }
 
 @fragment fn fs_stroke_equal_gamma(fragment: EqualStroke) -> EdgeColor {
@@ -352,7 +369,7 @@ struct MarkerFragment {
     if i >= 5u && !moved { clip = vec4<f32>(2.0, 2.0, 2.0, 1.0); }
     clip.x += pixel.x * 2.0 / camera.edge_view.x * clip.w;
     clip.y += pixel.y * 2.0 / camera.edge_view.y * clip.w;
-    let rgb = mix(edge_ink(marker.object_id, marker.flags), camera.fog.rgb, fog_strength(world));
+    let rgb = mix(edge_ink(marker.object_id, marker.flags, false).rgb, camera.fog.rgb, fog_strength(world));
     return MarkerFragment(clip, stroke_pixel_at_vertex(pixel, clip.w), marker.slope * (2.0 / camera.edge_view.xy), rgb);
 }
 

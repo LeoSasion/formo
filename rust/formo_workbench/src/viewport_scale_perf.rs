@@ -377,6 +377,7 @@ fn residency(stage: &str, device: &wgpu::Device, geometry: Option<&Geometry>) ->
 
 fn ray(center: Vec3) -> Ray {
     Ray {
+        eye_position: None,
         origin: center + 0.9 * Vec3::Z,
         direction: -Vec3::Z,
         limit: 1.,

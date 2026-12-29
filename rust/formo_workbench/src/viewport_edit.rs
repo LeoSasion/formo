@@ -1,5 +1,5 @@
 use super::{Bounds, CursorProjection, Frame, Geometry, Mat3, ModelAxis, Ray, ScaleGrip, Vec3, clip_segment};
-use crate::chrome::{INK, MARKER, PANEL};
+use crate::chrome::{MARKER, context_colors};
 use eframe::egui::{self, Color32, Rect, Stroke, StrokeKind, Vec2};
 use std::collections::{BTreeMap, HashSet};
 
@@ -32,17 +32,28 @@ pub(super) fn draw_scope(painter: &egui::Painter, viewport: Rect, area: Rect) {
         area.left_bottom(),
         area.left_top(),
     ];
-    let stroke = Stroke::new(1.0_f32, crate::chrome::MUTED.gamma_multiply(0.8));
+    let colors = context_colors(painter.ctx());
+    let stroke = Stroke::new(1.0_f32, colors.muted.gamma_multiply(0.8));
+    let dark = super::dark_workspace(painter.ctx());
     for pair in corners.windows(2) {
         if let Some(segment) = clip_segment(viewport, pair[0], pair[1]) {
+            if dark {
+                let backing = Stroke::new(2.75_f32, Color32::from_black_alpha(184));
+                painter.extend(egui::Shape::dashed_line(&segment, backing, 4.0, 4.0));
+            }
             painter.extend(egui::Shape::dashed_line(&segment, stroke, 4.0, 4.0));
         }
     }
 }
 
-pub(super) fn draw_box(painter: &egui::Painter, area: Rect, crossing: bool) {
-    painter.rect_filled(area, 0, Color32::from_rgba_unmultiplied(213, 95, 40, 22));
-    let stroke = Stroke::new(1.0_f32, MARKER);
+pub(super) fn draw_box(painter: &egui::Painter, area: Rect, crossing: bool, marker: Color32) {
+    let fill = if marker == MARKER {
+        Color32::from_rgba_unmultiplied(213, 95, 40, 22)
+    } else {
+        Color32::from_rgba_unmultiplied(marker.r(), marker.g(), marker.b(), 22)
+    };
+    painter.rect_filled(area, 0, fill);
+    let stroke = Stroke::new(1.0_f32, marker);
     if crossing {
         painter.extend(egui::Shape::dashed_line(
             &[
@@ -62,6 +73,28 @@ pub(super) fn draw_box(painter: &egui::Painter, area: Rect, crossing: bool) {
 }
 
 impl Geometry {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn box_references(
+        &self, frame: Frame, viewport: Rect, area: Rect, crossing: bool,
+    ) -> Vec<formo_core::model::textures::Reference> {
+        self.reference_images.iter().filter_map(|image| {
+            let row = image.source.as_ref().filter(|row| !row.locked)?;
+            let points = image.corners.map(Vec3::from_array);
+            let projected = points.map(|p| frame.screen(viewport, p));
+            let hit = if crossing {
+                // A small crossing window can be completely inside the raster.
+                let [a, b, c, d] = points;
+                let ray = frame.ray(viewport, area.center());
+                ray.triangle([a, b, c]).or_else(|| ray.triangle([a, c, d])).is_some()
+                    || (0..4).any(|i| matches!((projected[i], projected[(i+1)%4]),
+                        (Some(a), Some(b)) if clip_segment(area, a, b).is_some()))
+            } else {
+                projected.iter().all(|p| p.is_some_and(|p| area.contains(p)))
+            };
+            hit.then(|| row.clone())
+        }).collect()
+    }
+
     pub(super) fn box_select(
         &self,
         frame: Frame,
@@ -108,6 +141,14 @@ impl Geometry {
             }
             if let Some(id) = edge.object.as_deref() {
                 visit(id, &edge.points, true);
+            }
+        }
+        for image in &self.reference_images {
+            if let Some(id) = image.owner.as_deref() {
+                let Some(quad) = image.displayed(frame, image.corners) else { continue };
+                for i in 0..4 {
+                    visit(id, &[quad[i], quad[(i + 1) % 4]], true);
+                }
             }
         }
         for (id, loops) in &self.face_outlines {
@@ -159,6 +200,41 @@ impl Geometry {
         )
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn picture_bounds(row: &formo_core::model::textures::Reference) -> (Bounds, Mat3) {
+        let [o, u, v] = [row.origin, row.u, row.v].map(glam::DVec3::from);
+        let x = u.normalize();
+        let z = u.cross(v).normalize();
+        let basis = glam::DMat3::from_cols(x, z.cross(x), z);
+        let start = basis.transpose() * o;
+        let end = start + glam::DVec3::new(u.length(), v.length(), 0.);
+        (Bounds { min: start.as_vec3(), max: end.as_vec3() }, basis.as_mat3())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn picture_box_scale_at(
+        bounds: formo_core::model::textures::ReferenceBox, grip: ScaleGrip, cursor: CursorProjection,
+        about_center: bool, uniform: bool,
+    ) -> Option<[f32; 3]> {
+        let fixed = glam::DVec3::from(bounds.pivot(grip.fractions(about_center)));
+        let arm = glam::DVec3::from(bounds.spans()) * glam::DVec3::from(grip.direction.map(f64::from))
+            * if about_center { 0.5 } else { 1. };
+        relative_scale(grip, cursor, fixed, arm, about_center, uniform)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn picture_scale_at(
+        row: &formo_core::model::textures::Reference, grip: ScaleGrip, cursor: CursorProjection,
+        about_center: bool, uniform: bool,
+    ) -> Option<[f32; 3]> {
+        let [o, u, v] = [row.origin, row.u, row.v].map(glam::DVec3::from);
+        let [x, y, _] = grip.fractions(about_center);
+        let fixed = o + u * x + v * y;
+        let [a,b,_] = grip.direction.map(f64::from);
+        let arm = (u * a + v * b) * if about_center { 0.5 } else { 1. };
+        relative_scale(grip, cursor, fixed, arm, about_center, uniform)
+    }
+
     pub(super) fn scale_bounds(&self, selection: &[String]) -> Option<(Bounds, Mat3)> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.native_scale() {
@@ -202,18 +278,7 @@ impl Geometry {
             let arm = pose.frame.apply(std::array::from_fn(|i| {
                 f64::from(grip.direction[i]) * extent[i] * if about_center { 0.5 } else { 1. }
             }));
-            // Subtract the true pivot before narrowing to the viewport
-            // basis. Never estimate a short arm by differencing distant
-            // rounded world-space handle positions.
-            let mut frame = cursor.frame;
-            frame.eye_position = (frame.eye_position.as_dvec3() - glam::DVec3::from(fixed)).as_vec3();
-            let relative = ScaleGrip {
-                center: [0.; 3],
-                fixed: [0.; 3],
-                handle: arm.map(|v| v as f32),
-                ..grip
-            };
-            return scale_factors(relative, frame.ray(cursor.rect, cursor.pointer), about_center, uniform);
+            return relative_scale(grip, cursor, fixed.into(), arm.into(), about_center, uniform);
         }
         #[cfg(target_arch = "wasm32")]
         let _ = selection;
@@ -235,7 +300,10 @@ impl Geometry {
                     .filter(|e| !e.soft && (wanted(e.id.as_deref()) || wanted(e.object.as_deref())))
                     .flat_map(|e| e.points),
             );
-        bounds_of(points.map(|p| inverse * Vec3::from_array(p)))
+        let pictures = self.reference_images.iter()
+            .filter(|image| wanted(image.owner.as_deref()))
+            .flat_map(|image| image.corners);
+        bounds_of(points.chain(pictures).map(|p| inverse * Vec3::from_array(p)))
     }
 }
 
@@ -346,6 +414,24 @@ pub(super) fn nearest_handle(cursor: CursorProjection, handles: &[ScaleGrip]) ->
         .map(|(_, _, grip)| grip)
 }
 
+// Subtract the true pivot before narrowing to the viewport basis. Never
+// infer a short arm by subtracting two rounded world-space handles.
+#[cfg(not(target_arch = "wasm32"))]
+fn relative_scale(
+    grip: ScaleGrip, cursor: CursorProjection, fixed: glam::DVec3, arm: glam::DVec3,
+    about_center: bool, uniform: bool,
+) -> Option<[f32; 3]> {
+    let mut frame = cursor.frame;
+    frame.eye_position = (frame.eye_position.as_dvec3() - fixed).as_vec3();
+    let relative = ScaleGrip {
+        center: [0.; 3],
+        fixed: [0.; 3],
+        handle: arm.as_vec3().to_array(),
+        ..grip
+    };
+    scale_factors(relative, frame.ray(cursor.rect, cursor.pointer), about_center, uniform)
+}
+
 pub(super) fn scale_factors(
     grip: ScaleGrip,
     ray: Ray,
@@ -381,6 +467,7 @@ pub(super) fn scale_cage(
     handles: &[ScaleGrip],
     hovered: Option<ScaleGrip>,
     preview: Option<([f32; 3], [f32; 3])>,
+    marker: Color32,
 ) {
     let transform = |p: Vec3| {
         if let Some((origin, factors)) = preview {
@@ -391,6 +478,8 @@ pub(super) fn scale_cage(
         }
     };
     let vertices = bounds.corners().map(|p| transform(axes * p));
+    let colors = context_colors(painter.ctx());
+    let dark = super::dark_workspace(painter.ctx());
     for i in 0..8 {
         for bit in [1, 2, 4] {
             let j = i ^ bit;
@@ -400,7 +489,13 @@ pub(super) fn scale_cage(
                     frame.screen(rect, vertices[j]),
                 )
             {
-                painter.line_segment([a, b], Stroke::new(1.0_f32, MARKER));
+                if dark {
+                    painter.line_segment(
+                        [a, b],
+                        Stroke::new(2.75_f32, Color32::from_black_alpha(184)),
+                    );
+                }
+                painter.line_segment([a, b], Stroke::new(1.0_f32, marker));
             }
         }
     }
@@ -408,8 +503,13 @@ pub(super) fn scale_cage(
         if let Some(pos) = frame.screen(rect, transform(Vec3::from_array(handle.handle))) {
             let grip = Rect::from_center_size(pos, Vec2::splat(9.0));
             let active = hovered.is_some_and(|hover| hover.handle == handle.handle);
-            painter.rect_filled(grip, 0, if active { MARKER } else { PANEL });
-            painter.rect_stroke(grip, 0, Stroke::new(1.0_f32, INK), StrokeKind::Inside);
+            let edge = if active && dark {
+                colors.panel
+            } else {
+                colors.ink
+            };
+            painter.rect_filled(grip, 0, if active { marker } else { colors.panel });
+            painter.rect_stroke(grip, 0, Stroke::new(1.0_f32, edge), StrokeKind::Inside);
         }
     }
 }

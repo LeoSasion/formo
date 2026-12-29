@@ -21,6 +21,7 @@ pub(in crate::model) struct Snapshot {
     pub graph: MeshTopology,
     pub history: Trail,
     pub segmented: bool,
+    pub circular_panel: Option<usize>,
 }
 
 fn counts(graph: &MeshTopology) -> [usize; 3] {
@@ -222,6 +223,7 @@ impl Snapshot {
         Ok(Self {
             graph: local(mesh)?,
             segmented: mesh.wire_roles().is_some(),
+            circular_panel: mesh.wire_roles().and_then(|_| super::circular::panel(&mesh.wire())),
             history: mesh.history().cloned().unwrap_or_default(),
         })
     }
@@ -242,6 +244,7 @@ impl Snapshot {
             graph,
             history: Arc::new(history),
             segmented: false,
+            circular_panel: None,
         })
     }
 
@@ -612,9 +615,47 @@ pub(in crate::model) fn apply_for_placements(
         _ => None,
     };
     let round_wall = round_pull.or(round_style);
+    let inset_circle = matches!(&edit, Mutation::Edit(TopologyEdit::InsetCircle { .. }));
+    let closed = mesh.wire_roles()
+        .is_some_and(|r| super::circular::closed(&mesh.wire().edges, r));
+    let cut_circle = closed && matches!(&edit,
+        Mutation::Edit(TopologyEdit::PullFace { face, keep_base: false, .. })
+        if super::circular::panel(&mesh.wire()) == Some(*face));
+    let linked_move = matches!(
+        &edit,
+        Mutation::Edit(
+            TopologyEdit::MoveElement { .. }
+                | TopologyEdit::MoveElements { .. }
+                | TopologyEdit::MoveWithFolds { .. }
+                | TopologyEdit::MoveConnected { .. }
+        )
+    );
+    if closed && !painting && !cut_circle && !linked_move {
+        return fail("curve", "Keep the circular rims and their connecting faces intact.");
+    }
+    let circle_edit = inset_circle || cut_circle || (closed && linked_move);
+    if circle_edit && tracking.is_none() {
+        return fail("unsupported_host", "Use a document that preserves circular edge bindings.");
+    }
+    if circle_edit
+        && (expected.is_none()
+            || scope.1.prototype_id.is_some()
+            || detached_from.is_some()
+            || scope.1.instance_scale.is_some()
+            || scope.2.is_some()
+            || mesh.has_hidden_elements()
+            || mesh.attributes().is_some_and(|a| {
+                a.faces.iter().any(|f| f.protected) || a.edges.iter().any(|e| e.protected)
+            }))
+    {
+        return fail(
+            "conflict",
+            "Pick an independent, visible plate on the current revision.",
+        );
+    }
     let arc_face = match &edit {
         Mutation::Edit(TopologyEdit::PullFace { face, distance, .. })
-            if mesh.wire_roles().is_some() || round_pull.is_some() =>
+            if !closed && (mesh.wire_roles().is_some() || round_pull.is_some()) =>
         {
             Some((*face, *distance))
         }
@@ -703,6 +744,7 @@ pub(in crate::model) fn apply_for_placements(
             Mutation::Edit(TopologyEdit::MoveElements { .. } | TopologyEdit::MoveWithFolds { .. } | TopologyEdit::MoveConnected { .. })
         );
     let editing_path = move_stroke
+        || cut_circle
         || section_circle.is_some()
         || crossing.is_some()
         || wire_circle.is_some()
@@ -719,14 +761,7 @@ pub(in crate::model) fn apply_for_placements(
                 || arc_copy
                 || arc_face.is_some()
                 || rounding.is_some()
-                || matches!(
-                    &edit,
-                    Mutation::Edit(
-                        TopologyEdit::MoveElement { .. }
-                            | TopologyEdit::MoveElements { .. } | TopologyEdit::MoveWithFolds { .. }
-                            | TopologyEdit::MoveConnected { .. }
-                    )
-                ));
+                || linked_move);
     if mesh.has_rims()
         && !editing_path
         && !(mesh.section_circle().is_none()
@@ -739,7 +774,9 @@ pub(in crate::model) fn apply_for_placements(
     // Both hosts check the operation's source on the original graph.
     // An unsupported compact pull cannot be made valid with a new handle.
     let mut snapshot = Snapshot::new(mesh)?;
-    let mut roles = if move_stroke {
+    let mut roles = if inset_circle {
+        Some(vec![0; snapshot.graph.edges.len()])
+    } else if move_stroke {
         Some(vec![1; snapshot.graph.edges.len()])
     } else if round_wall.is_some() {
         Some(mesh.wire().edge_roles.clone())
@@ -857,7 +894,9 @@ pub(in crate::model) fn apply_for_placements(
                     TopologyEdit::CutFace { .. }
                         | TopologyEdit::CutAcross { .. }
                         | TopologyEdit::SplitFace { .. }
+                        | TopologyEdit::OffsetFace { .. }
                         | TopologyEdit::InsetLoop { .. }
+                        | TopologyEdit::InsetCircle { .. }
                         | TopologyEdit::InsetRectangle { .. }
                 )
         ) {
@@ -883,6 +922,11 @@ pub(in crate::model) fn apply_for_placements(
             std::mem::take(&mut snapshot.graph.soft)
         }
     });
+    // Only the verified, complete panel may translate its whole run.
+    // Preserve the original handle and roles while checking every chord.
+    if cut_circle {
+        snapshot.graph.curved.clear();
+    }
     let curve_pull = arc_face
         .map(|(face, distance)| {
             super::pull::ArcPull::prepare(
@@ -1063,7 +1107,8 @@ pub(in crate::model) fn apply_for_placements(
         let slot = Mesh::next_curve_role(rows)?;
         rows.resize(snapshot.graph.edges.len(), slot);
     }
-    if sweep || rounding.is_some() || arc_face.is_some() || snapshot.graph.faces.len() > input[2] && deformation.is_some() {
+    if sweep || rounding.is_some() || arc_face.is_some() || inset_circle || cut_circle
+        || snapshot.graph.faces.len() > input[2] && deformation.is_some() {
         charge(&snapshot.graph, budget)?;
     }
     if !attrs.is_empty() {
@@ -1096,7 +1141,7 @@ pub(in crate::model) fn apply_for_placements(
         }
         let mut updated = Mesh::explicit(snapshot.graph, 1., &mut ids)?;
         if let Some(mut roles) = roles {
-            if arc_face.is_some() {
+            if arc_face.is_some() || cut_circle {
                 let total = updated.wire().edges.len();
                 if total < roles.len() {
                     return fail("arc_pull", "Keep all original curve segments.");

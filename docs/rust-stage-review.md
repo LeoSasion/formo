@@ -1,5 +1,959 @@
 # Rust 迁移阶段审查
 
+## 2026-12-30 · 未提交改动的修复与复测
+
+- 从 `aa8d41f8` 加原工作区出发，处理[审查报告](D:/formo-validation-9e7c13bc/review-20261229-1354/review.md)中的 28 项及共享编译缓存串用问题。保留原始选择和临时绘图支承的区别，按输入顺序处理退格、阵列、取样和取消。局部组件、焊接、插入和重排在历史及重开时保留场景、图片变换、资源和定义。无法保真的操作在写入前拒绝。
+- 复核了隐藏行与可见支承并存、同帧重新聚焦输入法候选、替换人物为另一张朝向相机的图片等边界。原审查中要求接受超精度人物的探针不符合精度约定。改验保存前拒绝、有效窄图可用、旧设置提示并回退。旧扩展未声明支持多个父级变化时先要求重新同步。
+- 常规测试通过 1,181 项内核、1,851 项工作台及 63 项其余工作区检查。32 项离屏渲染、8 项旧服务兼容、7 个实际 Rust 插件的定向检查均通过。修正了仍按旧红色判定选中轮廓的测试，保留深度、材质及遮挡断言。Web 目标编译通过。共享缓存切换 A、B、B、A，重复构建 B 无重编译，切换时只重编译验证用的两个本地包。
+- Windows DX12 独显后台全量回放通过 346 个具名套件及最后的建模流程。四个剪贴板片段已包含在完整剪贴板套件中。后续增量首轮 12 项通过，组件替换遇到残留搜索词。修正回放自身，去掉对长椅场景的依赖，相关及剩余 4 项通过。单客户端串行，成功轮次均报告未获得系统焦点。中断轮只有启动保护记录。
+- 最终开发版 CLI 重开房间后将门洞缩小 50 毫米，核对 32 点、49 边、18 面和六条射线。插件与原生输出一致。详见[双语检查表](desktop-interaction-audit.md)、[本地证据](D:/formo-validation-9e7c13bc/fixes-20261230-0349/checks.md)和[开发版目录](D:/formo-validation-9e7c13bc/fixes-20261230-0349/trial-final/)。桌面输入来自专用回放程序。真人键鼠和输入法、干净系统、非 Windows 后台拒绝的实机验证及发布验收仍未执行。
+
+## M401 · 再炸开最后一个组件外壳，原地修正圆的段数
+
+- 所有副本已炸开且子件仍完整、同序、同源时，单独选中最后一个外层，按 Ctrl+Shift+G。取出的子件继续联动。多壳首件、显隐变化、锁定和受引用的摆放仍受保护。
+- 贴面画圆沿用的段数不合适时，定心后即可看到允许范围。输入 24s 回车，再输入半径，无需重新定心。
+- 两项均先复现失败。修复后 19 项内核及 39 项无窗口工作台输入测试通过。 集成源码为 f0e76aa5a441ebf35a9628053e66d90d821b9f7b.
+
+## M399–M400 · 八项建模流程与验证边界
+
+[M400-20261228-023649](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/formo_workbench.exe) · [guide-room.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/guide-room.fm) · [cabinet-task.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/cabinet-task.fm) · [plate-task.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/plate-task.fm) · [array-task-array.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/array-task-array.fm) · [furniture-task.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/furniture-task.fm) · [roof-task.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/roof-task.fm) · [release-copy.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/release-copy.fm)
+
+- M400 在原生工作台恢复 T 默认辅助线，Ctrl 在辅助线、辅助点和仅测量之间循环。F 在可见的简单凸面上向内偏移。双击可复用本项目上次成功的偏移值。C 先绑定原面，P 按对面深度贯通。所有改动仍交给同一个 formo_core 文档和事务历史。
+- 多面偏移不跨孔、不外扩。圆孔限独立、未缩放、无保护的直边板件，12 至 256 段，须保留完整圆周且可直达对面。只验一次贯通，不含盲孔、二次开孔或复杂曲面。独立圆和垂直相交圆保留原路径。M399 可对符合条件的共享副本只解开外壳，子件仍联动。原始持有者和复杂嵌套继续受保护。
+- 无窗口。试验先复现立方体侧面偏移被拒和新增圆边重复。修正后内核偏移 10 项与圆孔 3 项通过。工作台圆与偏移 12 项、常用交互 53 项通过。M399 的 18 项内核和 34 项输入通过，关联输入 469 项通过，6 项忽略。各筛选有交集。
+- 桌面增量。32 套通过，113 张截图，50 份 FM。其中 43 份与既有样本归一化一致，7 份新增。柜门前两次回放分别点到不可见按钮和仍在滚动的按钮，均未到焦点终检。现经滚动、稳定等待和点按完成。板件先在形状套件输入低段数，再经数值框指定 24s。未改用户偏好。
+- 后台全量。344 套和 76 步建模连续通过，451 份 FM 与此前 444 份和本轮 7 份基准逐项归一化一致，记录 858 张截图。日志中有 56 次后台帧间隔达到 1 秒，最长 11.48 秒（阶段 7975）。这是后台回放的间隔，不能推断前台响应时间。
+- 本地开发机 Windows 后台原生输入回放，Dx12，NVIDIA RTX PRO 6000 Blackwell。首显前透明置底、鼠标穿透和无焦点检查通过。独立调试版另行构建，配套 CLI 只读打开 194 份 FM，目录哈希未变。普通鼠标、其他显卡、干净系统和发行包未验。未发布。
+
+[柜门取色](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023100/cabinet-task-paint.png) · [重开的板件](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023130/plate-task-reopened.png) · [全量日志](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023215/log.txt)
+
+- 本轮使用相同起点 4ea82dd98753 的三个独立开发目录。主线集成的最终 Rust 快照为 4dac4e6cb1e31034ac8eab447e8910a94a397922。测试队列始终单客户端。保留原工作区改动、逐次删除确认和 Alpha 范围。
+- F 复用 offset::contour 和 inset::apply，重新校验面的可见性、轮廓和原控制。后续内偏会破坏现有控制时整笔拒绝。C 把原面、当前句柄和局部圆周传给 inset_circle，重用已有分面生成的边。每次贯通按有向环和相邻四边形验证两端，重开时复核对面和实际行程。原圆周编号保留，出口另编号。未新增依赖。
+- 任务 1 和 2 共用 guide-room。第 5 项从一组相邻面及辅助点开始。第 6 和 8 项共用一份带尺寸底座和已涂装双面板的家具项目，验证已有引用保留。第 3 项的色板为预置。第 7 项的 E 确认仅作用于回放自建的临时 FM。
+- 本地独立调试版 SHA-256 为 EBF7F87493AC52BFDD1ED0737916598EE329F2498D1CE50D8CE2E94D4BC3FDB4。回放构建为 FED129D441A7E8DBD2685917720F8B532D58ABC64E9A67C321C0B324721A178C。空间不足时对本次验证目录中的闲置编译产物使用 NTFS 无损压缩并逐文件核对，见 M399 和 M400 的 ntfs.csv 记录。历史输入、无窗口筛选、后台回放和只读打开分别留证。
+
+[M399-core-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M399-core-before.log) · [M399-core-current](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M399-core-current.log) · [M399-inputs-current](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M399-inputs-current.log) · [M400-face-offset-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-face-offset-before.log) · [M400-face-offset-guard](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-face-offset-guard.log) · [M400-circle-initial](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-circle-initial.log) · [M400-circle-edges](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-circle-edges.log) · [M400-circle-inputs](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-circle-inputs.log) · [M400-eight-controls](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-eight-controls.log)
+
+## M398 · 与散边、散面一起封组，撤销后保留移动基点
+
+[M398-20261228-014339](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-20261228-014339/formo_workbench.exe) · [wrap-shell.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-20261228-014339/wrap-shell.fm) · [mixed](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-mixed.png) · [wrapped](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-wrapped.png) · [reopened](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-reopened.png) · [released](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-released.png) · [local](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-local.png) · [local-undo](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-local-undo.png) · [linked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-linked.png)
+
+- S11an–S11ap。选一个符合 S11am 的独立组件，按 Ctrl 加选散边、面或完整散件后按 **Ctrl+G**。解开普通外组时保留原组件和直属子件。撤销封组后按 **M**，仍会沿用原来点中的位置和主选顺序。保存的场景若只隐藏待接合网格的一侧，会阻止这次接合。
+- 无窗口。修复前，含子件组件的整件或局部封组被拒绝。另复现了接合后丢场景遮罩、边中点跳至端点和主选顺序变化。定向 16 项内核通过。加上场景遮罩保护前后的关联测试分别 229、182 项通过，库测试 15 项通过。工作台前一轮 464 项通过，修正落点后定向 31 项及扩大后 466 项通过，6 项按原设置忽略。各组有重叠。
+- 后台增量。51 步覆盖封组、撤销重做、保存重开、解开外组、面中心加选组件、撤销再按 M、Esc 取消和恢复存盘状态。另 23 套通过，共 120 张截图，24 份旧 FM 归一化一致。CLI 只读核对 187 份 FM，文件未变。DX12 NVIDIA RTX PRO 6000 Blackwell，首显前透明置底、鼠标穿透、未获系统焦点。[大类全量](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014541/log.txt)一次连续通过 337 套及 76 步建模，444 份归一化 FM 一致，813 张截图，含大纲筛选与图层标记。Dx12，RTX PRO 6000 Blackwell，首显保护和无焦点检查通过。 普通鼠标与干净系统仍待验。
+
+[qa-20261228-014212](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/log.txt) · [qa-20261228-014235](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014235/log.txt) · [core-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-core-before.log) · [core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-core-related.log) · [visibility-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-visibility-before.log) · [visibility-after](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-visibility-after.log) · [core-after-mask](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-core-after-mask.log) · [core-lib](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-core-lib.log) · [inputs-suite](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-inputs-suite.log) · [inputs-anchor-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-inputs-anchor-before.log) · [inputs-anchor-current](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-inputs-anchor-current.log) · [inputs-after-anchor](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-inputs-after-anchor.log) · [CLI](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-read-only.json)
+
+- 源码检查点 4ea82dd987539dbbf127e13d63197805d2902edc。顶层放置与新提取网格在 Regroup::plan 同一步核验，外壳和叶定义不交接。接合前核对保存场景的原 UID 遮罩。保留同一历史和事件，撤销才恢复已核验的鼠标落点。共享外壳仍需先独立化，普通组内二次套壳和跨父组操作未开放。
+- 验证盘只对生成的旧调试构建、测试副本和闲置缓存做无损 NTFS 压缩，逐文件核对哈希，见 M398-*-ntfs.csv。首次扩大测试指向错误的隔离目录，修正后从正确快照重跑。
+- 接续先复查期间改动，核验全量回归证据，继续按清单审查已确认的旧版能力。保持增量优先、同一时刻只运行一个后台客户端，保留逐项删除确认，不发布。
+
+## M397 · 炸开独立组件的最外层
+
+[M397-20261228-012921](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M397-20261228-012921/formo_workbench.exe) · [release-shell.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M397-20261228-012921/release-shell.fm) · [peer](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-012438/release-shell-peer.png) · [released](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-012438/release-shell-released.png) · [release-undo](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-012438/release-shell-release-undo.png) · [reopened](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-012438/release-shell-reopened.png) · [sheet-moved](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-012438/release-shell-sheet-moved.png) · [move-undo](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-012438/release-shell-move-undo.png)
+
+- S11am。选中一个已独立的顶层组件，按 **Ctrl+Shift+G** 或右键选 **炸开组件**，只去掉最外层。直属子件保持封闭并自动选中。撤销恢复外层和父件选区。共享组件需要先独立化。外层自带几何、子件另有共享、存在受保护引用或可能改变已保存场景显隐时拒绝。
+- 无窗口。原先用例在解开外层时被拒绝。修复后内核定向 13 项、关联集成 142 项和库测试 15 项通过，覆盖原组件和其他实例隔离、遮罩、图层、引用和完整文件往返。工作台定向 9 项、扩大后 460 项通过，6 项按原设置忽略。范围有重叠。
+- 后台增量。53 步覆盖右键独立化、保存重开、一次炸开、撤销重做、再保存重开、按 M 移动子件 125 毫米并撤销。另 26 套通过，共 126 张截图，27 份旧模型归一化一致。组内改层等截图返回并核对原坐标的三行标记后才发撤销。DX12 NVIDIA RTX PRO 6000 Blackwell，首显前透明置底、鼠标穿透、未获系统焦点。CLI 只读核对 186 份 FM，内容未变。普通鼠标及干净系统待验。
+
+[qa-20261228-012438](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-012438/log.txt) · [qa-20261228-012458](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-012458/log.txt) · [core-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M397-core-before.log) · [core-current](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M397-core-current.log) · [core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M397-core-related.log) · [core-lib](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M397-core-lib.log) · [inputs-release](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M397-inputs-release.log) · [inputs-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M397-inputs-related.log) · [CLI](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M397-read-only.json) · [Panels](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-003105/member-layer-Panels.png)
+
+- 源码检查点 38061415856bc2d427cd0134900376b5e03b5b97。候选和提交共用一次完整族检查。无自带网格的私有外壳退休时记录定义变化，直属叶按原顺序提升并保持组件身份。没有改变共享定义内部编辑、混选解组和命令行配方权限。首次隔离编译缺本地依赖目录，按同一检查点补全后离线通过。
+- M395 的旧截图显示 Panels 在第 2 行，撤销后该位置为 Trim。改为冻结三处物理坐标，等待截图返回并逐个核对，再放行 Ctrl+Z，超时仍失败。仅压缩验证盘 38 份闲置编译缓存，逐文件核对哈希，见 M397-*-ntfs.csv。
+- 接续时先核对期间改动，再看 S11an 私有组件与散件一起封组、解开普通外组和保存重开。继续单客户端后台增量。完成组件外层这一类后做全量，保留逐次删除确认。不得抢焦点或发布。
+
+## M396 · 让旧组件和直属子件一起独立
+
+[M396-20261228-005521](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M396-20261228-005521/formo_workbench.exe) · [unique-shell.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M396-20261228-005521/unique-shell.fm) · [menu](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-011403/unique-shell-menu.png) · [detached](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-011403/unique-shell-detached.png) · [undo](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-011403/unique-shell-undo.png) · [redo](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-011403/unique-shell-redo.png) · [reopened](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-011403/unique-shell-reopened.png)
+
+- S11al。单击旧组件内可见的面选中整个组件，右键选 **独立化组件**。外层和直属子组件一起解除与其他实例的共享，保留编号、名称、位置和材质。仅限顶层、外层本身没有几何、直属子件都是叶组件且对应关系明确的一套。先取消伴选。独立化后仍不能进入外层组件内部编辑。
+- 无窗口。改前两项内核用例复现拒绝。改后定向 7 项、关联集成 142 项和库测试 15 项通过，覆盖第一件、后放件、连续拆分、引用、撤销重做和重开。工作台菜单定向 12 项通过，扩大后 309 项通过，5 项依原设置忽略。范围有重叠。
+- 后台增量。右键独立化、撤销重做、保存关闭重开与重新拾取 36 步通过。另 28 套通过，共 111 张截图，29 份旧 FM 归一化一致。CLI 只读核对 185 份 FM，内容不变。
+- M395 多组解组全量。首次通过 166 套后大纲筛选第 21 步失败。单独重放和第二轮均通过该项。第二轮通过 282 套后在 member-layer 第 35 步中断。原图 Panels 的标记在第 2 行，撤销后 Trim 移到这里，截图回包时用到了撤销后的坐标。相同构建从上一套接续，53 套通过。分段去重覆盖 334 套及建模 76 步，786 张截图，441 份模型归一化一致。尚无一轮连续通过，首次筛选失败原因待确认。M396 回放先等待筛选结果行位置稳定，再按一次 Ctrl 单击并核对两项选区。均用 DX12 和 NVIDIA RTX PRO 6000 Blackwell，首显前透明置底、鼠标穿透。接续段和增量记录了最终无系统焦点检查，中断段未到终检。普通键鼠和干净系统仍待验证。
+
+[qa-20261228-011403](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-011403/log.txt) · [qa-20261228-011419](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-011419/log.txt) · [qa-20261228-001451](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-001451/log.txt) · [qa-20261228-003001](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-003001/log.txt) · [qa-20261228-003105](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-003105/log.txt) · [qa-20261228-010216](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-010216/log.txt) · [core-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M396-core-before.log) · [core-limits-source](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M396-core-limits-source.log) · [core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M396-core-related.log) · [core-lib](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M396-core-lib.log) · [inputs-current](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M396-inputs-current.log) · [inputs-menu](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M396-inputs-menu.log) · [inputs-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M396-inputs-related.log) · [CLI](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M396-read-only.json) · [M395](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M395-20261228-001206/full-evidence.json)
+
+- 源码检查点 a6cc41177f83841d728caee8cfc1b4888355dad9。原生 formo_core 在同一事务内处理外层与叶定义。首件按整个系列计算放置变更，其余按目标计算，候选和提交共用 65,536 个节点、255 个直属子件、8,192 个放置变更和已有网格及属性预算。外部共享、重复子定义、附着尺寸或记录、受保护面及隐藏层均保守拒绝。
+- 首次菜单测试在滚动时只识别“仅复制几何”，补认已有单件“复制”入口。修正超限用例中旧场景引用后重跑。仅对验证盘中 15 份早期调试程序和 21 份闲置测试缓存做无损 NTFS 压缩，核对哈希，见 M396-archived-builds-ntfs.csv、M396-prior-builds-builds-ntfs.csv、M396-test-cache-ntfs.csv。
+- 接续前核对期间改动。下一步 S11am 单件外壳炸开。保留共享、场景显隐、图层和引用检查。继续后台单客户端增量，功能大类结束后全量。禁止前台、发布和未确认删除。
+
+## M395 · 批量解组时保留内层组
+
+[M395-20261228-001206](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M395-20261228-001206/formo_workbench.exe) · [mixed-nested.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M395-20261228-001206/mixed-nested.fm) · [mixed](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-001028/mixed-nested-mixed.png) · [released](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-001028/mixed-nested-released.png) · [undo](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-001028/mixed-nested-undo.png) · [moved](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-001028/mixed-nested-moved.png) · [reopened](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-001028/mixed-nested-reopened.png)
+
+- S11ak。多选顶层普通组后按 **Ctrl+Shift+G**，只去掉最外层。子组保持封闭，内部组件继续共享定义。新选区只含释放出的直属成员。撤销恢复原组和伴选。共享实例位于其他组内时，也检查它的上级和引用。
+- 无窗口。修正一条旋转后标注方向无效的样本后，改前 4 项内核和 2 项工作台用例均复现限制。改后新增 4 项内核和 1 项外围实例测试通过，关联集成 118 项和库测试 10 项通过。工作台定向 39 项、扩大后 222 项通过，3 项按原设置忽略。另测移动与旋转手柄等 17 项通过，范围有重叠。
+- 后台增量。首次与诊断回放均在第 42 步发现测试基点命中旋转手柄。保留手柄行为，调整基点并检查移动手势与完整输入。重跑 55 步和另 30 套均通过，121 张截图，31 份旧模型归一化一致。DX12 NVIDIA RTX PRO 6000 Blackwell 独显，首显前透明置底、鼠标穿透、未获系统焦点。CLI 只读核对 184 份 FM，文件名与内容不变。多组解组全量回归在本检查点仍在执行。普通键鼠和干净系统待验。
+
+[qa-20261228-001028](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-001028/log.txt) · [qa-20261228-001055](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-001055/log.txt) · [qa-20261228-000532](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-000532/log.txt) · [qa-20261228-000821](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-000821/log.txt) · [qa-20261228-001451](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-001451/log.txt) · [core-baseline](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M395-core-baseline.log) · [inputs-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M395-inputs-before.log) · [core-current](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M395-core-current.log) · [deep-peers](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M395-deep-peers.log) · [core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M395-core-related.log) · [core-lib](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M395-core-lib.log) · [inputs-current](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M395-inputs-current.log) · [inputs-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M395-inputs-related.log) · [turn-grips](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M395-turn-grips.log) · [CLI](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M395-read-only.json)
+
+- 源码检查点 487bdffd8fbb15ad9f1ddf96d17092470e5b815e。保持单文档、单个事件与撤销步。255 个直属成员上限不重复计算后代，整批后代共用 65,536 次遍历额度。共享定义按原始树和最终顺序一次核实，再交接给新持有者。仅散几何参与接合。保护检查覆盖相关实例的祖先、图层、子元素和记录，隔离的无关分支可保持锁定。组件容器、地形、文字和图片未开放批量解组。
+- 修复全量中混合组件与剪贴板样本重名。当前解组样本为 explode-families.fm，归一化核对 M394 的 mixed-families.fm，旧构建原样保留。仅对验证盘 8 份闲置测试缓存和 14 份早期独立调试程序做 NTFS 压缩，逐文件核对哈希，记录见 M395-test-cache-ntfs.csv、M395-archived-builds-ntfs.csv。
+- 接续先核对暂停期间变更，复查全量 qa-20261228-001451 的完成状态和分开的两份样本。下一项 S11ac 旧组件容器独立化。继续单客户端后台增量，禁止前台、发布和未确认删除。
+
+## M394 · 按整批解组后的顺序恢复组件定义
+
+[M394-20261227-234614](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M394-20261227-234614/formo_workbench.exe) · [mixed-families.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M394-20261227-234614/mixed-families.fm) · [wrappers](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-234446/mixed-families-wrappers.png) · [released](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-234446/mixed-families-released.png) · [undo](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-234446/mixed-families-undo.png) · [linked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-234446/mixed-families-linked.png)
+
+1. Qt 400d6bda^ 的 core/history.py 只解除一层父级。Rust 原先为每个父组分别预测释放结果，无法证明多组间共享定义的归属。本轮复用 formo_core 的 inspect_family、families::resolve 和根层位置恢复逻辑。按原文件顺序计算首个根层实例和仍留在组内的首个实例。保持鼠标选取的顺序用于变更记录和选择。没有新增格式、依赖或建模算法。
+2. 先逐项核实各成员的世界位置，再按定义去重复核原始树、同伴和祖先，共用 65,536 个放置记录的检查额度。在执行前统一核对所有受影响根对象的插件引用。全部就位后再更新定义。模拟接合、正式提交和历史回退共用这条路径。仅散网格参与焊接。晚期接触失败后核对原 FM 和共享关系，未提交多余事件。
+3. 测试复用 mixed-instance 的历史和重开步骤，mixed-families 把两个实例分别封入普通组。检查同定义全部嵌入、两种定义交错、组外同伴、锁层、插件引用、双面涂装、尺寸、圆弧和圆柱边界。占用空间较大的旧验证产物继续使用可逆 NTFS 压缩，核对 [13 个本地构建](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M394-archived-builds-ntfs.csv) 与 [20 个内核测试缓存](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M394-test-cache-ntfs.csv) 的文件哈希，未删除文件。
+4. 待办。S11ab 独立子组需要保留子件层级与嵌套共享关系，不能直接移除限制。S11ac 旧版独立化递归拆分子网格，FM 能表达父子各层共享状态，现有独立化只支持叶组件。S11ah 直接炸开组件仍待实现。Alpha 范围未变。
+
+- 无窗口。改前 8 项内核测试中 5 项失败，6 项输入测试中 3 项失败。改后含新增圆弧和圆柱身份检查的 9 项通过。关联内核集成测试 109 项、库测试 10 项通过。工作台定向 35 项通过，扩大到相关场景后 218 项通过、3 项忽略。各轮有重叠。
+- 后台增量回放 1 套新增、29 套关联，115 张截图、30 个既有模型归一化比对一致。新增用例核对 47 步输入、撤销前后选中顺序、重开后的实例绑定与移动。左件不动，右件沿 Y 移动 125 毫米。CLI 只读检查 183 个 FM，文件名和哈希未变。DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首显前透明置底、禁止激活、鼠标穿透，无系统焦点。普通键鼠、发行包和干净系统仍待验。
+
+[qa-20261227-234446](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-234446/log.txt) · [qa-20261227-234502](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-234502/log.txt) · [inputs-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M394-inputs-before.log) · [core-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M394-core-before.log) · [core-extended](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M394-core-extended.log) · [inputs-current](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M394-inputs-current.log) · [inputs-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M394-inputs-related.log) · [core-lib](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M394-core-lib.log) · [core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M394-core-related.log) · [CLI](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M394-read-only.json)
+
+## M393 · 多组解组的选择、共享实例与历史（含 M392）
+
+[M393-20261227-232622](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393-20261227-232622/formo_workbench.exe) · [mixed-many.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393-20261227-232622/mixed-many.fm) · [mixed-corner.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393-20261227-232622/mixed-corner.fm) · [mixed-instance.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393-20261227-232622/mixed-instance.fm)
+
+1. Qt 400d6bda^ views/main_window.py:5855–5869 仅对选中的组执行命令。大纲 views/outliner.py:3099–3157 的同层批量操作一次撤销。沿用 Rust 单文档事务，app.rs 按原序核对目标，native.rs 只接受匹配的解组请求，document/regroup.rs 验证各步、编辑路径与伴选。错序、过期、跨域或丢行整批拒绝。撤销恢复完整边面，避免重新按对象编号扩大局部选择。
+2. viewport_parts.rs 区分整件移动和保留显式顶点。大纲、框选和视口点选沿用同一判据。旧组件容器不能按独立组释放，提前给出提示。普通单组与图片原路径保留。
+3. 一次只展开一个含叶实例的普通组。families::plan 沿用原有共享定义交接，纯散件组不会改变同定义实例的先后位置。batch/edits.rs 与 regroup/many.rs 阻止第二个此类父组，检查外部同伴、插件、锁层、图片、尺寸和原位置。散几何仍只联合焊接一次。组外同定义实例和受保护的无关几何保持原样。
+4. M393 的隔离审查树首次编译漏取资源与测试样例，补齐与集成树相同的输入后才记录失败用例。验证盘继续对 14 个、12 个和 7 个早期本地验证构建启用可逆 NTFS 压缩，分别核验 [M392](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M392-archived-builds-ntfs.csv)、[M393](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393-archived-builds-ntfs.csv) 和 [M393e](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393e-archived-builds-ntfs.csv) 的文件哈希。含 [M391](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M391-archived-builds-ntfs.csv) 和 [M393g](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393g-archived-builds-ntfs.csv) 共 55 个构建，均未删除。仅本地调试构建，Alpha 范围不变。
+
+- 无窗口。M392 在两次对照中分别复现 4 项和 4 项失败。修复后扩大回归 1,323 项通过、3 项忽略。M393 补测 4 项中原先 2 项失败，修复后 32 项定向、496 项关联工作台测试通过，另有 7 项忽略。内核 100 项通过。各轮有重叠。[CLI](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393-read-only.json) 只读查询 182 个 FM 后文件名和哈希未变。[M392-inputs-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M392-inputs-before.log) · [M392-corner-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M392-corner-before.log) · [M392-corner-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M392-corner-related.log) · [M392-core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M392-core-related.log) · [M393-inputs-red](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393-inputs-red.log) · [M393-inputs-validated](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393-inputs-validated.log) · [M393-workbench-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393-workbench-related.log) · [M393-core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393-core-related.log) · [M393-order-red-input](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393-order-red-input.log) · [M393-order-after](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393-order-after.log) · [M393-order-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M393-order-related.log)。
+- [M391](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M391-20261227-224413/full-evidence.json) 旋转矩形大类全量已结束。329 套及默认建模 76 步通过，758 张截图，436 个模型与对应归一化基线相同。解组两批在合并版本做增量验证。[M393a](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-231326/log.txt) 首次在第 18 步误要求撤销后没有边面记录。修正回放后核对原顺序、两个组以及散件的四条边和一个面。[M393c](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-231728/log.txt) 随后发现全选解组再撤销时，组顺序会受对象编号影响。工作台用例复现后，提交时按原选序保留组和散件的拾取记录。首次筛选未启用工作台测试，执行零项，不计入结果。启用后，六种建组次序和位置组合、69 项关联测试通过。3 套新增及 40 套关联回放通过，166 张截图，41 个既有模型与 M391 比对一致。另有 [三套截图补测](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-233035/log.txt)，原回放部分画面显示下一次按键结果，补测将截帧和按键分开。补测取得 16 张截图，3 个模型归一化后与原回放一致。DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首显前透明置底、禁激活、鼠标穿透，通过无系统焦点检查。普通键鼠、发行包、干净系统待验。[qa-20261227-232429](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-232429/log.txt) · [qa-20261227-232456](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-232456/log.txt)。[mixed-many-undo](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-233035/mixed-many-undo.png) · [mixed-corner-blocked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-233035/mixed-corner-blocked.png) · [mixed-instance-linked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-233035/mixed-instance-linked.png)。
+
+## M391 · 旋转矩形的两次 Alt 操作
+
+[M391-20261227-224413](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M391-20261227-224413/formo_workbench.exe) · [rotated-alt.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M391-20261227-224413/rotated-alt.fm) · [pinned](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-223911/rotated-alt-pinned.png) · [baseline](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-223911/rotated-alt-baseline.png) · [relative](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-223911/rotated-alt-relative.png) · [reopened](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-223911/rotated-alt-reopened.png)
+
+1. [SketchUp 桌面帮助](https://help.sketchup.com/en/sketchup/drawing-basic-shapes) 区分底边阶段锁定量角器平面和宽度阶段的临时零线。旧版 400d6bda^ tools/rotated_rectangle.py:160–196、243–244 已有 Shift 暂锁，通用 snapping.py:1686–1702 的 Alt 循环线性推断。本次按用户对齐 SketchUp 的要求补充轻按操作。未固定时仍按 FORMO 习惯用方向键切换平面。
+2. drawing_plane.rs 在 0.4 秒、4 个逻辑像素内识别短按。app.rs 的交互守卫在菜单、编辑器、窗口切换时清除本次候选。viewport_dial.rs 从底边的垂面求基线，真实吸附点不变。tool_values.rs 把相对角换为物理倾角后交给原有支承和精度检查。拒绝越界后保留底边和基线，不产生历史。未修改内核、文件格式或 Alpha 发行范围。
+3. 验证盘空间维护仅对 15 个早期本地验证构建的可执行文件启用可逆 NTFS 压缩，逐一核对 [SHA-256](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M391-archived-builds-ntfs.csv)，无删除。接续核查多组伴选散边面的解组与历史恢复。
+
+- 无窗口。接入键盘操作前 14 项中 6 项失败。接入后 61 项定向和 192 项关联输入测试通过，范围有重叠。核对反向基线、离面方向、失焦、按住移动、组合键和越界重试。[CLI](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M391-read-only.json) 只读检查 179 个 FM，目录文件名和哈希不变。[inputs-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M391-inputs-before.log) · [inputs-validated](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M391-inputs-validated.log) · [workbench-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M391-workbench-related.log)。
+- 后台增量回放。新增 43 步及 20 套关联场景通过，46 张截图，25 个既有 FM 与归一化基线一致。均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首显前透明置底、禁激活、鼠标穿透，无系统焦点。[qa-20261227-223911](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-223911/log.txt) · [qa-20261227-224006](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-224006/log.txt)。本类全量另记于 [qa-20261227-224309](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-224309/log.txt)，本检查点尚未结束。普通键鼠、发行包和干净系统待验。
+
+## M390 · 旋转放置后的原边覆盖
+
+[M390-20261227-222650](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M390-20261227-222650/formo_workbench.exe) · [rotated-placed.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M390-20261227-222650/rotated-placed.fm) · [border](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-222155/rotated-placed-border.png) · [split](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-222155/rotated-placed-split.png) · [picked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-222155/rotated-placed-picked.png)
+
+1. 首轮 7 项工作台用例有 6 项误拒。内核已找到合法外边，在屏幕三角形上直接要求叉积为零会让局部 3 米至 4.5 米的沿边区间消失，反方向有时仍成功。现在按原始边链、所在实例的拾取编号与实际显示三角形检查覆盖，只有相交区间内的真正相邻侧壁能作共边。反序、镜像、裁剪、局部第三面和前后窄遮挡有独立用例。沿用原来的显示精度及整段视线检查。
+2. 用合成方形作为旋转前置，随后走原生工作台输入，检查中点、输入方向、相机、原对象与变换、9 边 2 面、3 条反向共边、底边只出现一次、撤销重做和重开选面。未改变建模命令或文件格式。两轮分别在第 5 和第 4 次内部初始化恢复独显，保留原过程记录。独立读取 FM，局部四角最大误差约 0.00006 毫米，原 30° 变换不变。
+3. 400d6bda^ views/viewport/value_input.py:97、209 将 Enter 交给当前工具，tools/rotated_rectangle.py:207、419、542–550 在提交后清空首角。旧版通用数值框未独立重放这条命令。对照 [SketchUp 桌面帮助](https://help.sketchup.com/en/sketchup/drawing-basic-shapes)，Alt 锁定平面和临时基线需单独核对。
+
+- 无窗口。7 项中复现 6 项误拒。修复后 56 项定向和 160 项关联工作台测试通过，2 项独立 GPU 渲染测试按项目设置忽略。内核定向 35 项、关联 27 项通过。各轮有重叠。[CLI](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M390-read-only.json) 只读查询 178 个 FM，目录文件名与哈希未变。[inputs-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M390-inputs-before.log) · [inputs-validated](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M390-inputs-validated.log) · [workbench-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M390-workbench-related.log) · [core-places](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M390-core-places.log) · [core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M390-core-related.log)。
+- 增量窗口回放。新增 32 步和 18 套关联场景通过，包含参考图、局部推拉、开窗和连续房间。共 44 张截图，29 个既有 FM 与归一化基线一致。均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首显前透明置底、禁激活和鼠标穿透，未获得系统焦点。普通键鼠、发行包和干净系统待验。前一大类全量见 M383。[qa-20261227-222155](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-222155/log.txt) · [qa-20261227-222212](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-222212/log.txt)。
+
+## M389 · 普通组改轴与旋转矩形零度
+
+[M389-20261227-221502](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M389-20261227-221502/formo_workbench.exe) · [rotated-axes.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M389-20261227-221502/rotated-axes.fm) · [bearing](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-221157/rotated-axes-bearing.png) · [preview](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-221157/rotated-axes-preview.png) · [drawn](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-221157/rotated-axes-drawn.png) · [reopened](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-221157/rotated-axes-reopened.png)
+
+1. 对照 400d6bda^ tools/rotated_rectangle.py:462–475 和 core/axes.py:90。Qt 用当前红轴投影测角，Rust 原先固定从世界 X 起算。把红轴改成 +Y、绿轴改成 −X 后，输入 0°、30°、90° 均复现偏转。现在第一盘按普通矩形的选轴条件投影，锁轴保留原始方向，四分之一圈用精确坐标交换。第二盘和旋转工具保留原行为。
+2. 后台回放用两块合成矩形作前置，框选左面按 Ctrl+G，三击改轴，保存关闭重开。进组输入 `750mm;0` 和 `500mm;0`。单步撤销和重做后退出组，保存关闭再重开。分开读取 FM 和备份，比较组轴、原子件和组外邻件，再用新子件的变换检查世界四边，底边为 +Y，宽度为 −X。首批显卡初始化在第 7 次内部尝试后成功。
+3. 重用上轮 CLI，内核生产代码未变。当前输入值按 Enter 时生效，输入中截图只证明提示文字，角度确认后另查几何。原始 30° 放置的内核测试不替代真实视口的贴边拾取和遮挡验证。
+
+- 无窗口。改轴后三个方向复现旧问题，修复后工作台 36 项定向与 150 项关联测试通过，覆盖范围有重叠。内核 6 项通过，补查直通点尺寸、撤销重做、重开和放置旋转后的接触区间。[CLI](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M389-read-only.json) 只读检查 177 个 FM，目录名称及文件哈希不变。[input-baseline](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M389-input-baseline.log) · [inputs-validated](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M389-inputs-validated.log) · [workbench-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M389-workbench-related.log) · [core-axes](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M389-core-axes.log)。
+- 增量回放。新增 56 步与 18 套关联场景通过，52 张截图，22 个既有 FM 归一化比对一致。两批均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首显前透明置底、禁激活、鼠标穿透，均未获得系统焦点。普通键鼠、发行包及干净系统待验。大类全量见 M383。[qa-20261227-221157](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-221157/log.txt) · [qa-20261227-221214](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-221214/log.txt)。
+
+## M388 · 沿原直边分割与散线接触校验
+
+[M388-20261227-220732](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M388-20261227-220732/formo_workbench.exe) · [rotated-border.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M388-20261227-220732/rotated-border.fm) · [preview](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-220237/rotated-border-preview.png) · [split](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-220237/rotated-border-split.png) · [picked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-220237/rotated-border-picked.png) · [pulled](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-220237/rotated-border-pulled.png)
+
+1. 400d6bda^ 的 tools/rotated_rectangle.py:207、285、401–417 与 core/edits.py:693–730 以拾取平面重建边面。Rust 原先忽略贴边起点，面内起笔只走闭环。首轮 7 项工作台用例有 4 项失败。现复用普通矩形的 InsetRectangle 事务，以实际边环确定原链，显示端检查连续覆盖和遮挡，提交按输入及存储精度复核。任意方向的纯面内分割仍用 InsetLoop。
+2. 内核复现单条散线横穿两条新边且没有交点。共用底边之外的三段现在复用 Contacts 检查，拒绝悬空交叉和重叠。测试覆盖顺逆序、旋转放置的水平面与立面、原有直通点、两侧材质、图层、尺寸、分裂引用、单事件和重开。验证通过不表示任意散线都能自动接合。
+3. 第二轮发现先锁面后起笔的两个失败，另在 Y=64 米处，输入 ±0.00001° 的端点显示与零度相同，向外画时丢失基边方向。保留首击原面与输入方向后，正交向外和微小转角的行为已分开。独立复读 FM 确认原图从 4 点 4 边 1 面变为 8 点 9 边 2 面，三条共边绕序相反。俯视截图用于核对拾取和轮廓，250 毫米高度由原生模型四根竖边及总计 17 边确认。
+4. 新场景在显卡内部初始化第 10 次成功，随后正常回放，另 19 套一次完成。为留出编译空间，对 [15 个旧调试程序](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M388-archived-builds-ntfs.csv) 启用可逆的 NTFS 压缩，逐一校验文件哈希未变。未删除或发布。下一项对照 400d6bda^ core/axes.py:90 与 viewport_dial.rs 的零度取向。
+
+- 无窗口。内核定向 18 项，扩展 255 项通过，另 3 项发行版性能测量按原设置跳过。关联内核 27 项通过。工作台定向 48 项、关联 204 项通过。各轮有重叠。[CLI](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M388-read-only.json) 只读打开 176 个 FM，调试目录的名称和文件哈希不变。[core-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M388-core-before.log) · [inputs-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M388-inputs-before.log) · [inputs-checked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M388-inputs-checked.log) · [inputs-probe](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M388-inputs-probe.log) · [inputs-validated](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M388-inputs-validated.log) · [workbench-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M388-workbench-related.log) · [core-checked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M388-core-checked.log) · [core-extended](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M388-core-extended.log) · [core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M388-core-related.log)。
+- 增量回放。新增 46 步，从空白画面到贴边分面、撤销重做、保存关闭、重开后按 P 推拉 250 毫米并撤销。另 19 套包含同一圈墙的开窗、相邻墙落地洞及联动移动。38 张截图，34 个既有 FM 归一化后与历史基线一致。两批均使用 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首显前透明置底、禁激活和鼠标穿透。均未获得系统焦点。普通键鼠、打包和干净系统待验。上次大类全量为 M383。[qa-20261227-220237](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-220237/log.txt) · [qa-20261227-220259](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-220259/log.txt)。
+
+## M387 · 斜面首角与锁面折回
+
+[M387-20261227-214310](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-20261227-214310/formo_workbench.exe) · [rotated-scope.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-20261227-214310/rotated-scope.fm) · [rotated-lock.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-20261227-214310/rotated-lock.fm) · [组内分面](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-213641/rotated-scope-split.png) · [重输提示](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-214206/rotated-lock-refused.png)
+
+1. 对照 400d6bda^ 的 tools/rotated_rectangle.py:207、285、401–417 和 tests/test_rotated_rectangle_plane.py:81、90。Qt 取首击宿主，锁面可覆盖方向。提交后工具重置。Qt 工具自身没有承诺提交后重输，下一步核对通用数值框历史逻辑。
+2. 原分类先按工作面不平行判为独立面，锁定并折回 90° 可产生重合。内核和真实工作台事件均复现。现复核四角与原面的距离、浮点误差和原精度上限，无法区分时返回 coincident_plane。无额外拓扑命令。改角度后一次提交，撤销回到原面。面中心按原始拾取平面恢复。普通面上的射线深度误差曾使 1 米宽度提交失败，现首角与量角器对齐并保留原始精度门槛。
+3. 初测工作台 5 项中 3 项失败。修正组内拓扑记录和原始文件法向的测试预期，保留外部对象、原成员、尺寸、材质、图层及过期引用检查。内核共享夹具原误用 group_objects，改用 place_assembly 后验证缺少定义权限的写入被原子拒绝。组内斜面分割复用原生 inset_loop。普通组测试涵盖双击及快捷键进入。
+4. 首批回放在截图前取走了错误文本，红框仍可见。仅调整回放读错误的时机，确认状态栏显示并在重输时清除。两个回放版本的生产代码一致。检查组内模型的历史备份和保存结果，核对四条反向共边、2 米和 1 米边长及 250 毫米推拉，另核对重输后的世界坐标。为保留验证空间，对 [9 个归档调试程序](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-archived-builds-ntfs.csv) 启用可逆 NTFS 压缩，逐一核实哈希不变。
+
+- 无窗口。内核定向 13 项和关联 27 项通过。扩展测试通过 65 项，其中包含前述 13 项。工作台定向 33 项、关联 189 项通过。各轮有重叠。[CLI](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-read-only.json) 只读查询 175 个 FM，目录内容和哈希不变。[core-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-core-before.log) · [inputs-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-inputs-before.log) · [inputs-center-baseline](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-inputs-center-baseline.log) · [inputs-anchor-probe](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-inputs-anchor-probe.log) · [inputs-validated](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-inputs-validated.log) · [workbench-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-workbench-related.log) · [core-members](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-core-members.log) · [core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-core-related.log) · [core-extended](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M387-core-extended.log)。
+- 后台增量。2 套新增、27 套关联，提示文字另复跑 rotated-lock 一次。共 53 张截图，42 个既有 FM 与基线匹配。三次均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首显前透明置底、鼠标穿透、禁止激活。全程无系统焦点。普通桌面键鼠、发行包和干净系统待验。上次大类全量见 M383。[qa-20261227-213641](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-213641/log.txt) · [qa-20261227-213659](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-213659/log.txt) · [qa-20261227-214206](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-214206/log.txt)。
+
+## M386 · 旋转矩形的量角、朝向和面内联动
+
+[M386-20261227-211539](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M386-20261227-211539/formo_workbench.exe) · [rotated-values.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M386-20261227-211539/rotated-values.fm) · [rotated-front.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M386-20261227-211539/rotated-front.fm) · [rotated-inset.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M386-20261227-211539/rotated-inset.fm) · [PNG](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-211413/rotated-inset-split.png) · [Delete](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-211436/member-corner-review.png)
+
+1. M384 保留单值与鼠标量角盘。两步输入分别解析长度和度数。确认前检查两条宽边和角点储存精度。M385 依据工作平面决定正面，反转环时首点固定、两个尺寸随轴换位。直立时保留原方向。
+2. M386 绑定首次实际命中的原面、会话、版本、编辑范围和选区，锁定的绘图平面与实际支撑分开。复核闭环每条边对应的连续三角覆盖、射线遮挡与参考图，沿用 inset_loop 写入及同一份事务历史。误差、越界或权限不足时不可将拒绝的分面改作重叠面。
+3. 旧 Qt 的平面重建证据与现有核心的严格面内分割分开记录。下一步核对落到外边的旋转矩形、跨缝与开组范围，复核数值重输，继续分批核验其他旧工具。未扩大 Alpha 发行范围。
+
+仍有限制。竖起或斜离绘图面会创建独立轮廓。只接通原面严格内部的闭环。贴边、跨缝、共享定义内分面及无法保真的 UV 沿用已有保护。输入 200grad 与 180° 结果一致。宽度越界后保留原底边和输入。微小倾角若会在当前高度舍入成贴面则拒绝。
+
+无窗口。数值输入初测 8 项中 7 项失败，朝向 6 项中 5 项失败，面内分割 8 项中 5 项复现问题，另 1 项误用内核图层命令。改成工作台 layer_add 后复验。内核 10 项定向、228 项关联通过，跳过 3 项。另复现并修正半圈换算、微倾角舍入和越界后重输 3 项问题。工作台 37 项定向、196 项关联通过，跳过 1 项。CLI 只读查询 173 个 FM，文件名和哈希不变。[M384-inputs-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M384-inputs-before.log) · [M384-inputs-units](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M384-inputs-units.log) · [M385-inputs-baseline](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M385-inputs-baseline.log) · [M385-inputs-checked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M385-inputs-checked.log) · [M386-inputs-baseline](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M386-inputs-baseline.log) · [M386-inputs-layer](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M386-inputs-layer.log) · [M386-inputs-rounding-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M386-inputs-rounding-before.log) · [M386-inputs-rounding-fixed](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M386-inputs-rounding-fixed.log) · [M386-core-checked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M386-core-checked.log) · [M386-core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M386-core-related.log) · [M386-workbench-checked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M386-workbench-checked.log)。
+
+后台增量。38 套，55 张截图，46 个既有 FM 与基线一致。[qa-20261227-211413](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-211413/log.txt) · [qa-20261227-211436](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-211436/log.txt)。
+
+前一类 M383 全量。320 套及建模 0–75 步，714 张截图，427 个 FM 核对通过。[qa-20261227-203821](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-203821/log.txt) · [M383](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M383-20261227-203924/full-evidence.json)。增量首批 DX12 在第 7 次初始化时成功。两轮均用 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首显前透明置底、鼠标穿透、禁止激活，无系统焦点。普通键鼠、发行包与干净系统仍待验。
+
+## M383 · 复核组内移除和撤销后的移动基点
+
+[M383-20261227-203924](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M383-20261227-203924/formo_workbench.exe) · [member-corner.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M383-20261227-203924/member-corner.fm) · [Delete](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-203347/member-corner-review.png)
+
+1. 完整成员的附选点只参与原选区复原。兄弟成员上独立选中的点仍按原有删除语义处理。每次复核作用域和原版本，保留整组确认及父级选组规则。只在成功提交后记录命中位置和法线，撤销时只还原内核核准的行。
+2. 原来从下到上选共边两端，剪切撤销后按 M 落在下端。现按原点选顺序恢复上端。合成用例覆盖附选点、兄弟边和点、封闭子组、多成员、最后成员、取消、重做及重开。
+3. 组与局部剪切的大类全量单独记录。下一批 D4 恢复旋转矩形两阶段长度与角度输入，再核对朝向以及在已有面内绘制。未扩大 Alpha 发行范围。
+
+无窗口。修复前 7 项中 6 项失败。修复后 9 项内核、26 项工作台定向检查通过。关联检查内核 200 项、工作台 420 项通过，工作台另跳过 1 项。[M383-inputs-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M383-inputs-before.log) · [M383-core-checked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M383-core-checked.log) · [M383-inputs-checked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M383-inputs-checked.log) · [M383-core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M383-core-related.log) · [M383-workbench-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M383-workbench-related.log)。
+
+后台增量。29 套 2118 步，91 张截图，29 个既有 FM 与基线一致。两批均使用 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首显前透明置底、鼠标穿透、禁止激活，无系统焦点。普通键鼠和发行环境待验。[qa-20261227-203347](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-203347/log.txt) · [qa-20261227-203405](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-203405/log.txt)。
+
+## M382 · 区分剪切边面和删除端点
+
+[M382-20261227-202059](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M382-20261227-202059/formo_workbench.exe) · [cut-corner.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M382-20261227-202059/cut-corner.fm) · [Ctrl+X](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-201356/cut-corner-review.png)
+
+1. M15e。保留原始点选和待确认的内部副本。工作台复核选区身份，内核按同一版本的原始实例检查权限、面环覆盖和几何句柄。只对边面执行一次现有移除事务，原始顶点行供撤销恢复。未确认、过期、孤点、共享和越权均不可改写。
+2. 双面材质、尺寸绑定、隐藏锁定、共边愈合、洞内面、引用和重做授权均按原规则检查。新回放选左面和共边两端，取消再确认，撤销、重做、原位粘贴、保存重开后仍只有一条共边。
+3. 下一批核对 S1g 组内完整成员删除及 M15e 剪切后的撤销，分别检查点行、主选顺序和最后一次落点。整组移除仍须单独确认并在父级恢复。未扩大 Alpha 发行范围。
+
+无窗口。初测 8 项中 6 项失败。修复后通过 5 项内核和 14 项工作台定向测试。另跑关联测试，200 项内核及 199 项工作台通过。CLI 只读查询 169 个 FM，文件名和哈希不变。[M382-inputs-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M382-inputs-before.log) · [M382-core-checked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M382-core-checked.log) · [M382-inputs-checked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M382-inputs-checked.log) · [M382-core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M382-core-related.log) · [M382-workbench-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M382-workbench-related.log)。
+
+后台增量。首轮 24 套 2976 步，57 张截图。61 个关联 FM 中 60 个匹配。linked-wrapper.fm 的解组前备份在组外留了边框，解组后多出 3 条边。回放第 926 步遇到 470 毫秒的后台帧间隔，未记录当时实际点击时间，无法确认超时。只取消三击之间的等待帧，不改生产选择和焊接。[独立补测](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-202435/log.txt) 第 932 步误要求完整混选仍保留局部行，改为核对两个原始对象。重跑 47 步和整套 1130 步剪贴板，37 个剪贴板样本通过基线比对，两次解组前后均与 M378 一致。M64i 剪贴板 1130 步完整通过，两处旧偶发失败的原因仍待查。通过的各批均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。首显前透明置底、鼠标穿透、禁止激活，全程无系统焦点。普通键鼠及发行环境待验。[qa-20261227-201356](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-201356/log.txt) · [qa-20261227-201413](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-201413/log.txt) · [qa-20261227-202644](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-202644/log.txt) · [qa-20261227-202656](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-202656/log.txt)。
+
+## M381 · 普通组与独立图片的选区范围
+
+[M381-20261227-200355](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M381-20261227-200355/formo_workbench.exe) · [explode-complete.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M381-20261227-200355/explode-complete.fm) · [fit-reference.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M381-20261227-200355/fit-reference.fm)
+
+1. S11ae。核对大纲和视口的完整散件，拒绝部分行丢失或权限变化。混选解组只对一个普通组生效，撤销恢复完整散件的边面。继续使用原解组、焊接和历史路径。
+2. D16ad。按当前可见图片的世界坐标四角取景，跨窗格保留锁定相机。核对 [Ctrl+Alt+Z](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-200214/fit-reference-menu.png) 菜单、选取单图和双图、保存重开及历史不变。
+3. 下一步核对 S1d、M15 中附选端点的局部剪切，保留 Delete 的关联删除确认和剪贴板失败保护。Alpha 范围不变。
+
+无窗口。修复前 7 项中 6 项失败，修复后扩展到 10 项全部通过。另有 241 项内核、368 项工作台和 3 项单独运行的离屏测试通过。离屏日志记录 DX12 独显，未按测试单独记录设备。跳过 1 项 CPU 基准。CLI 只读查询 168 个 FM，文件名和哈希未变。[M381-inputs-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M381-inputs-before.log) · [M381-inputs-fixed](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M381-inputs-fixed.log) · [M381-core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M381-core-related.log) · [M381-workbench-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M381-workbench-related.log) · [M381-offscreen](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M381-offscreen.log)。
+
+后台增量。首轮单图取景在第 50 步因断言使用理想点击坐标而停止。改为按实际保存的图片角点精确核对。重跑两批共 31 套 2838 步，109 张截图，30 个关联 FM 与基线一致。均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首显前透明置底、鼠标穿透、禁止激活，全程无系统焦点。普通键鼠及发行环境待验。[qa-20261227-195941](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-195941/log.txt) · [qa-20261227-200214](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-200214/log.txt) · [qa-20261227-200237](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-200237/log.txt)。
+
+## M380 · 保留组件子树与混选
+
+[M380-20261227-194725](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M380-20261227-194725/formo_workbench.exe) · [unique-container.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M380-20261227-194725/unique-container.fm)
+
+1. S11ac。Qt 对每个节点分别复制网格。FM 的父级来源只描述该层网格，子件可以分别共享。以旧格式样本核对父级与子件独立共享的不同组合、材质、层、场景、世界位置与保存重开。不能按父级的一个标记代替整棵树的独立化。保留内核对不支持目标的整批拒绝及层级权限。
+2. S11ad。用视口和大纲的两种语言分别检查渲染文本、省略标记、裁切及快捷键间距。核对后台中文菜单截图。其他选区仍用原宽度。[M379](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-193515/explode-many-menu.png) → [M380](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-194626/explode-many-menu.png)。
+3. 下一批核对 S11v 完整散件混选解组和独立参考图片缩放至选区。未增加 FM 格式或修改 Alpha 发行范围。
+
+无窗口。先复现误启用。修正测试模块路径和旧样本的 X 轴位移断言后，13 项定向、32 项内核、356 项工作台测试通过。另跑 2 项 DX12 独显离屏测试通过，其中组显示在第 3 次初始化成功。跳过两个性能基准。CLI 只读查询 166 个 FM，文件名和哈希不变。[M380-container-preflight](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M380-container-preflight.log) · [M380-container-scope](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M380-container-scope.log) · [M380-container-scope-fixed](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M380-container-scope-fixed.log) · [M380-container-unique](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M380-container-unique.log) · [M380-core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M380-core-related.log) · [M380-workbench-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M380-workbench-related.log) · [M380-offscreen](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M380-offscreen.log)。
+
+后台增量。24 套 1414 步，99 张截图。新场景覆盖容器混选、提示与原选保留、单叶独立化及撤销。另有 23 个关联 FM 与基线一致。两批均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首显前透明置底、鼠标穿透、禁激活和全程无系统焦点均已确认。普通键鼠与发行环境待验。[qa-20261227-194608](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-194608/log.txt) · [qa-20261227-194626](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-194626/log.txt)。
+
+## M379 · 顶层多组解组、场景可见性与事件兼容
+
+[M379-20261227-192945](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M379-20261227-192945/formo_workbench.exe) · [explode-many.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M379-20261227-192945/explode-many.fm)
+
+1. S11ab。旧视口逐组执行，大纲支持同层批量撤销。本批只接受带当前版本的原生顶层手势，先逐组复核原始成员和权限，再按原位置逆序释放，统一处理接触。撤销正序复原。保留每个成员到最终持有者的映射，以及跨组尺寸两端的不同路径。任一约束失败整次不写入。禁止从选择里静默排除不支持的项。
+2. 两组各含一个面，同时接入带尺寸的中间面，正反顺序均保留原尺寸和两条接缝，根对象净减 2。被插件引用的中间面拒绝重建。合并双方在任一已存场景中的可见性有差异时也拒绝。组自身的隐藏记录按旧单组规则随组结束。
+3. 多组事件显式列出各自成员和合并对，单组不变。旧观察器对含多组事件的整页要求重新同步，不提前交付前半页或移动游标。首次共用目标目录构建生成了与旧插件相同的字节，已排除该次验证。隔离重建后确认模块标记和 SHA256 不同，新旧模块分别通过 7 项。
+4. 继续核对 S11p 的旧版组件子树。顶层多组与其他伴选、嵌套组和组件仍有限制。Alpha 发行范围不变。 本地验证盘空间有限，使用 NTFS 无损压缩已归档的调试版，逐份比较 SHA256。未清理历史工作区。
+
+无窗口。原来 3 项多组操作失败，另复现合并后不同场景可见性丢失。修复后内核相关 190 项、双侧接入带尺寸邻面 1 项、事件 6 项、API 15 项、工作台 450 项通过。另跑 6 项 DX12 独显离屏验证通过。两个性能基准未运行。CLI 只读核对独立调试目录 165 个 FM，目录文件名和哈希不变。新旧 Model Info 各 7 项事件测试通过。[M379-pre-ungroup](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M379-pre-ungroup.log) · [M379-scene-pre](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M379-scene-pre.log) · [M379-core-regroup](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M379-core-regroup.log) · [M379-stationary](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M379-stationary.log) · [M379-lib-journal](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M379-lib-journal.log) · [M379-workbench-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M379-workbench-related.log) · [M379-api-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M379-api-related.log) · [M379-offscreen](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M379-offscreen.log) · [M379-old-observers-page](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M379-old-observers-page.log) · [M379-isolated-observers-page](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M379-isolated-observers-page.log)。
+
+后台增量。共 32 套 2292 步、94 张截图。新场景解开相邻两组，检查 2 个面与 7 条边，撤销重做，用 M 移动且不带走外部线，保存重开再选共边。另有 33 个关联 FM 与 M378 全量结果一致。两批均用 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首显前透明置底、禁激活、鼠标穿透，均未取得系统焦点。中文右键中“炸开多个组”显示不全，M380 接续。 普通桌面鼠标、发行包及干净系统仍待验。[qa-20261227-193515](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-193515/log.txt) · [qa-20261227-193533](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-193533/log.txt)。
+
+## M378 · 单边恢复显示和右键菜单保护
+
+[M378-20261227-185929](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M378-20261227-185929/formo_workbench.exe) · [show-edge.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M378-20261227-185929/show-edge.fm)
+
+- 大类全量回归通过。Windows 原生窗口后台注入，首显前透明置底、鼠标穿透且全程未取得系统焦点。DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition 第 4 次初始化成功，单客户端正常退出。314 个具名套件、最终建模 0–75 步、683 张截图。421 个 FM 在对齐动态标识和证明值后，420 个与首选基线一致。library-bench.fm 与 M368 仅主相机和相应窗格的角度、适配距离不同。回放在打开文档后按 Ctrl+1 并切平行投影、显示全图，结果与独立俯视回放 qa-20261226-210928 一致。参见 S11z。普通桌面鼠标仍待验。[qa-20261227-190244](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-190244/log.txt) · [full-evidence.json](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M378-20261227-185929/full-evidence.json)。
+
+1. D11au。沿用橡皮擦 Restore 的可写原边，再核对实际绘制的灰线、屏幕距离、前景图片、原面遮挡和当前实例。只有命中的一段交给 StyleEdges。原有右键解锁和新命令共用文档、修订、路径、相机和窗格校验。
+2. D11av。egui 0.33.3 placer.rs 在设置父区域最大高度时会把布局光标移回区域顶部。原有锁定图片的两行仍绘制，却被后续滚动区域挡住。调整子区域高度后以真实菜单事件再次验证确认框、取消、失效绑定和纹理入口。
+3. S11aa。按键与解组的旧保护只检查按下状态及同帧事件，遗漏已松开鼠标的 M 基点。统一的命令启用检查保护两次单击之间的预览。
+
+无窗口。初测 7 项有 6 项失败。集成时另发现确认框未打开，以及复原边线断言漏计一次拓扑历史。修正后 5 项定向测试、346 项工作台测试通过。另跑 4 项默认跳过的离屏测试通过，DX12 独显验证背面涂色、剖切、雾和阴影，软件适配器验证捕获相机。CLI 只读验证 164 个 FM，目录文件名与哈希不变。[M378-pre-edge](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M378-pre-edge.log) · [M378-show-edge](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M378-show-edge.log) · [M378-locked-image](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M378-locked-image.log) · [M378-fixed-targets](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M378-fixed-targets.log) · [M378-show-edge-fixed](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M378-show-edge-fixed.log) · [M378-offscreen](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M378-offscreen.log)。
+
+后台增量。26 套 2257 步、83 张截图和 1 个新 FM。29 个关联 FM 对照一致。含两段连续边、图片确认、纹理、组与组件、连续墙体。两批均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，关联批次初始化第 3 次成功。首显前透明置底、鼠标穿透、禁激活和无系统焦点均已确认。普通鼠标和发行包待验。[qa-20261227-185808](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-185808/log.txt) · [qa-20261227-185832](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-185832/log.txt)。
+
+## M377 · 相邻面共边样式和可见性
+
+[M377-20261227-184414](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M377-20261227-184414/formo_workbench.exe) · [soften-faces.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M377-20261227-184414/soften-faces.fm)
+
+1. Qt 400d6bda^ views/main_window.py:7158–7202 与 tests/test_soften_edges.py:263–280 采用选面内部边与显式边的并集。沿用用户的单击单面偏好，避免自动扩选影响移动、封组和删除。
+2. formo_core 的 PickSource::internal_face_edges 复用原始环和边表，核对外圈、洞边与全部邻面。三面共边只选其中两面时保留。viewport_parts.rs 按几何快照和选区复用结果，检查边的显示与可写性。actions.rs 沿用 StyleEdges 单事务，不改普通选择和推断。
+3. S11v 多组解组仍待迁移。Qt 400d6bda^ views/main_window.py:5855–5869 在视口逐组执行，views/outliner.py:3099–3159 和 tests/test_make_group_inside.py:454–488 在大纲合为一步。当前 Changes.reparented 只跟踪一组父级变更。多组需要同一事务中验证共同焊接、引用、选区和逆操作。
+
+离线验证。新增 9 项中 5 项先失败。修复后内核 32 项、工作台 229 项通过，另跑 3 项默认跳过的离屏检查也通过。DX12 独显检查背面涂色与剖切，软件适配器检查相机捕获。CLI 只读打开调试目录的 163 个 FM，目录文件名和内容哈希不变。[M377-pre-soften](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M377-pre-soften.log) · [M377-core](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M377-core.log) · [M377-soften](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M377-soften.log) · [M377-offscreen](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M377-offscreen.log)。
+
+后台增量。前两次在第 10、25 步停下。修正了锁层只选所有者的预期，并核对样式操作新增的一条拓扑记录。最终 55 步新场景和 21 套关联回放通过，含连续墙体 room，共 1832 步、58 张截图和 1 份新增 FM。27 份关联 FM 与基线一致。两批均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首显前透明置底、禁激活、鼠标穿透，无系统焦点。普通鼠标和发行包待验。[qa-20261227-184040](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-184040/log.txt) · [qa-20261227-184254](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-184254/log.txt) · [qa-20261227-184557](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-184557/log.txt) · [qa-20261227-184618](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-184618/log.txt)。
+
+## M376 对齐视图、法线与短窗口菜单
+
+[M376-20261227-183148](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M376-20261227-183148/formo_workbench.exe) · [align-face.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M376-20261227-183148/align-face.fm)
+
+1. Qt 400d6bda^ views/main_window.py:6972–6984 与 tests/test_context_menu_reverse.py:97–169 以原面正向、外圈顶点均值和发生位置为准。formo_core display.rs 复用原始环平面与逆转置方向，不复制整网，不受三角划分、点击背面或孔的面积影响。
+2. actions.rs 绑定选区、文档版本、父路径及窗格。viewport.rs 复核原可编辑来源，固定视距，保持投影与视野，两点转回三点。水平面保留方位角，正上正下时按方位角恢复屏幕横轴。仅改变当前视图，不生成模型事件。
+3. 原工作台测试未真实点击纹理子菜单。首次关联回放在入口失败。修正菜单可用高度与纹理位置，清除失效的测试坐标，并在 650 像素高的工作台中点击两级菜单检查原面、正反及版本。
+
+离线测试。新增 5 项中 4 项在旧版失败。内核 24 项、工作台 143 项通过。3 项默认跳过的离屏测试单独通过，DX12 独显核对背面涂色和剖切填充，DX12 软件适配器核对捕获相机与预览。补齐纹理菜单点击后工作台 154 项通过。CLI 只读打开独立调试目录中 162 个 FM，全部文件名和哈希保持不变。[M376-pre-align](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M376-pre-align.log) · [M376-core](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M376-core.log) · [M376-align](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M376-align.log) · [M376-offscreen](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M376-offscreen.log) · [M376-align-texture](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M376-align-texture.log)。
+
+后台增量回放。首轮对齐通过，关联批次在 texture-pins 未打开预览时中断。修复后 19 套通过，936 个编号步骤另含建模子流程，48 张截图，22 份关联 FM 对照一致。三批均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，有首显前透明置底、禁激活、鼠标穿透与无系统焦点记录。普通鼠标和发行包待验。[qa-20261227-182309](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-182309/log.txt) · [qa-20261227-182334](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-182334/log.txt) · [qa-20261227-182957](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-182957/log.txt) · [qa-20261227-183024](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-183024/log.txt) · [qa-20261227-183046](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-183046/log.txt)。
+
+## M374–M375 锁定范围、拾取与文档焦点
+
+[M375-20261227-181550](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M375-20261227-181550/formo_workbench.exe) · [unlock-context.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M375-20261227-181550/unlock-context.fm) · [lock-mixed.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M375-20261227-181550/lock-mixed.fm)
+
+1. Qt 400d6bda^ tests/test_lock_group_context_menu.py:76–185 与 views/main_window.py:12035–12060 为组锁定、右键解锁依据。原生 viewport_native.rs 按原始拾取源保留锁定目标，viewport_rotation.rs 核对前后关系，actions.rs 和 native.rs 在有效范围内确认目标。取消不更换原选区。
+2. document/regroup.rs 核对版本与同父直接成员，调用现有 SetLocked。只把实际选中的闭合件放入一次提交。历史选区以文档为准，原点击顺序和坐标限本会话 8192 行。仅锁定保留伴选落点，焊接解组应用和重做不复用旧面位置。大纲行锁禁止将局部选择扩大到对象。
+3. app.rs 与 inspector.rs 按会话区分大纲和图层搜索框，成功替换文档才释放对应输入焦点。普通编辑和其他文本输入保持原快捷键保护。
+
+离线验证。右键解锁先复现 3 项失败，修复后工作台 149 项通过。混选锁定先复现 2 项失败。内核 117 项通过，工作台初测 151/155。修正大纲锁图标、对应全选与图片加选的测试预期后，扩大复测 172 项通过。独立调试目录的 161 个 FM 经 CLI 只读查询后，文件哈希与名称不变。[M374-pre-unlock](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M374-pre-unlock.log) · [M374-unlock](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M374-unlock.log) · [M375-pre-lock](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M375-pre-lock.log) · [M375-core](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M375-core.log) · [M375-lock](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M375-lock.log) · [M375-lock-tree](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M375-lock-tree.log)。
+
+后台增量回放。Windows DX12，NVIDIA RTX PRO 6000 Blackwell Workstation Edition。M374 共 9 套 486 步、21 张截图，M375 共 17 套次 926 步、48 张截图，含两次 model-picture。均确认首显前透明置底、禁止激活、鼠标穿透及未取得系统焦点。M374 关联批次指定显卡初始化失败 3 次，默认路径仍选中同一独显。
+
+M374 的 selection-feedback.fm 及 M373 的 group-feedback.fm 曾出现距离和俯仰、方位角差异。大纲搜索后切换文档，文字焦点仍会截获 Ctrl+1。M375 两条连续回放都核对顶视，17 份关联 FM 对照均通过，比较保留相机参数，仅归一化动态标识和凭据占位。普通鼠标、干净系统和发行包未验。[qa-20261227-175354](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-175354/log.txt) · [qa-20261227-175453](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-175453/log.txt) · [qa-20261227-181118](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-181118/log.txt) · [qa-20261227-181144](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-181144/log.txt) · [qa-20261227-181209](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-181209/log.txt)。
+
+## M372–M373 混选编辑范围与解组历史
+
+[M373-20261227-174422](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M373-20261227-174422/formo_workbench.exe) · [enter-mixed.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M373-20261227-174422/enter-mixed.fm) · [explode-mixed.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M373-20261227-174422/explode-mixed.fm)
+
+1. 旧 Qt 400d6bda^ views/main_window.py:6838–6847 判断唯一组，5855–5867 逐件解组。core/history.py:5494、5569–5588 保存原选并改选释放子件。原生本轮只开放一个普通容器与明确的边面同选。多组、组件解组、包含参考图片或地形的混合解组仍受限。
+2. actions.rs 和 app.rs 复核普通父组、选区、可见性与工具状态。native/scope.rs 排除图片定义。原生提交以单步 Ungroup 为入口，绑定原路径与版本后才允许组内 UngroupMember。document/regroup.rs 核对同父原始行和完整图片来源，使用既有焊接和历史事件。撤销才恢复原伴选。应用与重做只选可证明的释放部分。
+3. 解组历史中模型只保存原始行。native.rs 按事务在当前文档会话暂存点击顺序和世界坐标，最多 8192 行。只有原编辑路径与事件匹配才把落点附到重新解析的可见行上。记录淘汰后按当前几何重建，缓存不写入 FM。
+
+离线验证。进入编辑的 7 项新测试原先均失败，修复后相关 169 项通过。解组前 4 项中有 2 项失败。第一轮内核 114 项和工作台 221 项通过后，坐标日志仍显示中点和面内点跳到角点。加严断言后复现两处跳点和地形入口误开，另复现图片子件被放行。修复后内核 115 项、工作台 222 项通过，覆盖重复撤销、重做、共边焊接、尺寸、锁层和 FM 重开。[M372-pre-enter](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M372-pre-enter.log) · [M372-enter](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M372-enter.log) · [M373-pre-explode](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M373-pre-explode.log) · [M373-core](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M373-core.log) · [M373-explode](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M373-explode.log) · [M373-pre-hit](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M373-pre-hit.log) · [M373-pre-picture](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M373-pre-picture.log) · [M373-core-hits](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M373-core-hits.log) · [M373-hit](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M373-hit.log)。
+
+M373 增量。DX12 / RTX PRO 6000 独显通过新增 2 套与关联 14 套，共 830 步、52 张截图。首次比较要求鼠标投影与输入数值完全一致，失败后逐点核对。左边实际移动 124.99988 毫米，误差约 0.00012 毫米。移动点沿用鼠标投影容差，固定边及重开内容仍精确匹配。14 个关联 FM 的模型数据均一致，其中 group-feedback 的主相机和第 2 窗格仅有距离与两个角度不同，触发条件待查。软件渲染下 weld-group 首次多出一个对象。移除双击间多余等待，新增一面四边及编组数量检查，再以 DX12 / Microsoft Basic Render Driver 软件渲染重放这两套，100 步、3 张截图、两个 FM 均与基线一致。上述三次通过的回放首显前均透明置底，退出码 0，未取得系统焦点。另有六次独显初始化 0x80004005，均未建窗。CLI 只读验证 159 个 FM，文件哈希不变。普通鼠标和干净系统待验。 [qa-20261227-173846](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-173846/log.txt) · [qa-20261227-173900](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-173900/log.txt) · [qa-20261227-174119](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-174119/log.txt) · [qa-20261227-174134](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-174134/log.txt) · [qa-20261227-174158](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-174158/log.txt) · [qa-20261227-174211](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-174211/log.txt) · [qa-20261227-174233](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-174233/log.txt) · [qa-20261227-174508](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-174508/log.txt) · [qa-20261227-174520](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-174520/log.txt) · [qa-20261227-174532](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-174532/log.txt) · [qa-20261227-174830](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-174830/log.txt)。
+
+## M369–M371 组内独立化与移动基点
+
+[M371-20261227-170611](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M371-20261227-170611/formo_workbench.exe) · [member-unique-mixed.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M371-20261227-170611/member-unique-mixed.fm) · [member-unique-many.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M371-20261227-170611/member-unique-many.fm)
+
+1. 旧 Qt 400d6bda^ 的 views/main_window.py:5495–5500 逐个提交，views/outliner.py:3036–3064 通过复合命令一次撤销。原生沿用大纲的撤销粒度和当前顶层的模型顺序。旧测试 tests/test_browser_make_unique.py:80–97 有同定义部分选中证据。全选最后一件无重名时保留名字，依据原生顶层的既有测试。
+2. 仅通过当前工作台选区命令对同一普通组的多个直属共享叶组件操作。native/scope.rs 分批取得当前路径的几何句柄。document/regroup.rs 检查原始模型顺序、选择集合、编辑路径和版本，普通请求不能提交多条预绑定步骤。batch/member.rs 累积定义分离和名称，document/member_property.rs 按原定义核对共享同伴，整批共用原有 65,536 次遍历预算。保留曲线原持有者、尺寸、图层和引用保护。组件子树和共享定义内建组仍未开放。
+3. 旧选区恢复只记对象和边面编号。native.rs 标记独立化事件，app.rs 只在原会话及编辑范围内核对未改选的行，viewport_parts.rs 重新解析可见几何、运动轮廓和约束，再把鼠标落点关联到对应对象。没有原始落点的历史恢复按当前可见行处理。
+
+S11q–S11s。反向加选或一次全选共享组件，独立化按模型顺序处理。伴选的散面、边和普通组可接着按 M 移动。整个操作只产生一次修订，任何一个组件不符合条件都不提交。
+
+M369 改动前 5 项混选用例中有 3 项失败，M370 的两项多组件用例均失败。M371 复现独立化后中点和面内落点跳到角点。工作台分轮通过 50、69、75、76、85 及 99 项，后轮包含前轮的受影响用例。内核分轮通过 107、110、112 项。65 和 255 个实例按原顺序编号，均可一次撤销。检查跨组同伴、尺寸、双面材质、图层、隐藏软边与曲线编号，拒绝旧版本、越级请求、锁定同伴与不完整选区。 [M369-pre-mixed](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M369-pre-mixed.log) · [M369-core](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M369-core.log) · [M369-integrated](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M369-integrated.log) · [M369-replay-build](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M369-replay-build.log) · [M370-pre-many](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M370-pre-many.log) · [M370-core](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M370-core.log) · [M370-integrated](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M370-integrated.log) · [M370-capacity](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M370-capacity.log) · [M371-pre-anchor](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M371-pre-anchor.log) · [M371-anchor](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M371-anchor.log) · [M371-core](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M371-core.log) · [M371-hint](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M371-hint.log)。
+
+M371 后台增量。两套新增场景在 DX12 / RTX PRO 6000 独显通过，合计 91 步、11 张截图、2 个新 FM。另 18 套关联场景两次在建窗前遇到 0x80004005，改在 DX12 / Microsoft Basic Render Driver 软件渲染下通过，58 张截图、19 个 FM 归一化后全部匹配基线。两次成功回放均在首显前保护窗口，结束无焦点，退出码 0。另用 CLI 只读打开 157 个调试样例，全部通过且文件哈希不变。普通前台鼠标和干净系统尚未验证。 [qa-20261227-171313](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-171313/log.txt) · [qa-20261227-171345](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-171345/log.txt) · [qa-20261227-171358](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-171358/log.txt) · [qa-20261227-171415](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-171415/log.txt)。
+
+[M368 独显全量](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-164229/log.txt) 于 17:11 退出，退出码 0。前两次在建窗前出现 0x80004005，第三次通过 DX12 / NVIDIA RTX PRO 6000 Blackwell Workstation Edition 完成 305 套、剪贴板 0–1129 及建模 0–75。首显前透明置底，结束无系统焦点。638 张截图，412 个 FM 去除会话差异后与已验样例逐一一致。[清单](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M368-20261227-163804/full-evidence.json) 仅覆盖 M368。
+
+## M367–M368 右键选择、移动基点及复制提示
+
+[M368-20261227-163804](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M368-20261227-163804/formo_workbench.exe) · [selection-feedback.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M368-20261227-163804/selection-feedback.fm) · [transform-context.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M368-20261227-163804/transform-context.fm)
+
+1. 旧 Qt 400d6bda^ 的 views/viewport/interaction.py:410–427 和 tests/test_right_click_on_selection_744.py 支持选区内保留、区外换选。Rust 旧入口仅在选择工具解析子元素，其余情况可能沿用同一网格上的旧面或改选整件。actions.rs 在空闲 M/Q 复用 context_part，保留正在进行的手势和副本阵列。
+2. modeling_tools.rs 复用 start_selected_move，首次左击绑定局部移动，viewport.rs 防止基点改选其他边和拖动首帧出现整件预览。洞边的原轮廓与运动轴不变，只改变测距起点。普通右键恢复取消全选，反选移到选择子菜单。显式点提示不改变剪切和删除保护。
+3. M367 的隔离目录最初缺少字体和样例，补齐受版本控制的资源后再跑前后对照。M368 首轮整合时 51 项有 1 项把工具切换重置连击计数误判为改选。修正测试后，先比较跨工具的实际选区，再验证右击未重建选区。
+
+S1h–S1i。空选按 M 或 Q，右击未编组网格按点击位置选边或面。命中已选部分则保留混选。M 的第一个左键才指定基点。已绑定的手势或阵列不被另一次右击换掉。Ctrl+C 与 Ctrl+X 被顶点挡住时，提示分别说明内部副本已清空或保留。
+
+旧版本的 6 项反馈测试有 5 项失败，11 项变换测试有 10 项失败。选区反馈复测 27 项、整合复测 51 项通过。另复现 M 旋转把手完成后右击换错对象、洞边 Ctrl 切换把基点从 0.123456789 舍入到 0.12345679104328156 的问题。角度修正期间保留原目标，洞边保留完整推断基点，最终 93 项工作台测试通过。调试版随附的 155 个 FM 经 CLI 只读打开，文件哈希不变。 [M367-first-selection](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M367-first-selection.log) · [M367-selection](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M367-selection.log) · [M368-pre-context](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M368-pre-context.log) · [M368-integrated](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M368-integrated.log) · [M368-selection-integrated](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M368-selection-integrated.log) · [M368-pre-grip](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M368-pre-grip.log) · [M368-pre-precision](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M368-pre-precision.log) · [M368-retest](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M368-retest.log)。
+
+增量桌面回放。两次独显初始化失败（0x80004005），随后默认路径两批使用 DX12 软件渲染，16 套 992 步通过，42 张截图，新增 2 个 FM，另 17 个与基线一致。修正后指定 DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，第 10 次初始化成功，6 套 407 步通过，13 张截图，8 个 FM 规范化后均与基线一致。三次回放均未取得系统焦点。整次全量另记，普通鼠标和干净系统待验。 [qa-20261227-162644](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-162644/log.txt) · [qa-20261227-162710](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-162710/log.txt) · [qa-20261227-162753](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-162753/log.txt) · [qa-20261227-162916](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-162916/log.txt) · [qa-20261227-163836](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-163836/log.txt)。
+
+## M366 普通组内独立化与砖规格菜单
+
+[M366-20261227-161954](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M366-20261227-161954/formo_workbench.exe) · [member-unique.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M366-20261227-161954/member-unique.fm) · [19 scenarios](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-161717/log.txt)
+
+1. 400d6bda^ 的 tests/test_make_unique_nested.py:35–77 覆盖先创建的实例。旧 Qt 还支持组件树和大纲多选。原生本轮仅支持普通父组下单个直属叶。native/scope.rs 从当前修订和完整路径读取实例，拒绝预绑定、过期菜单和额外改名。formo_core 在一次事务内移交旧定义、分离实例并记录改名。持有者若有曲线编号则拒绝，副本获得新编号，其他圆柱与尺寸保留。
+2. S11p。打开普通组，选择一个共享的叶组件，右键独立化。无论选择复制件或先创建的实例，定义与当前实例分离，原位置、材质和尺寸保持不变。剩余实例继续共享。暂不处理整棵组件、多选、共享定义内的子项或带受保护曲线编号的原持有者。
+
+改动前，工作台中三项正例都因命令禁用而停止。两项保护测试通过。整合后 21 项工作台测试和 143 项内核关联测试通过。 [M366-pre-instance](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M366-pre-instance.log) · [M366-brick-pre](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M366-brick-pre.log) · [M366-brick-scope](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M366-brick-scope.log) · [M366-second-core](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M366-second-core.log) · [M366-linked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M366-linked.log)。
+
+短列表切换为普通砖规格时，第四行曾被裁到仅 1 个逻辑像素。工作台测试在不同窗口尺寸复现。brick_editor.rs 改用各自列表长度区分弹层状态。修复后在同一串场景中，原来的第四行有完整的 36 个逻辑像素，灰缝和砂浆检查均通过。
+
+DX12 独显 NVIDIA RTX PRO 6000 Blackwell 后台增量 19 套通过，含 76 步右键独立化、交接、撤销重做、重开并单独移边 125 毫米。73 张截图，23 份关联模型比对通过，153 份随附 FM 只读重开。无系统焦点。普通鼠标、整次全量仍待验。 [menu](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-161717/member-unique-menu.png) · [undo](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-161717/member-unique-undo.png) · [copy](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-161717/member-unique-copy.png) · [handoff](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-161717/member-unique-handoff.png) · [edge](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-161717/member-unique-edge.png) · [reopened](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-161717/member-unique-reopened.png)。
+
+## M365 普通组内从一个散成员制作叶组件
+
+[M365-20261227-154024](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M365-20261227-154024/formo_workbench.exe) · [member-component.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M365-20261227-154024/member-component.fm) · [member-component](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-155803/log.txt) · [20 related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-160714/log.txt)
+
+1. 旧 Qt 400d6bda^ 的 views/main_window.py::_can_make_here 与 tests/test_make_group_inside.py:141–180 将组件保留在打开的普通组内。原生工作台原先在任意组内禁用。现沿用同一命名框，确认时复查选择身份、会话、父路径和修订。native/scope.rs 生成实际成员句柄。原生命令、配方、插件与重排入口拒绝传入已绑定的内部步骤。
+2. 内核复用 group_members 的提取和保留共边逻辑。在父坐标系原位转换或追加独立组件，正反向检查选择行、共享定义、尺寸与撤销。内核首轮测试代码的 Arc 比较类型不一致，修正后 5 项通过。新功能前 6 项工作台用例有 3 项停在命令未启用。修复后含右键、配方和插件限制的 9 项针对性检查全部通过。关联测试通过工作台 1,184 项、内核 342 项。默认忽略工作台 9 项。工作台测试中用 M 复制后输入 2x，再次打开并进入第三个实例，移动一条边 125 毫米，三件均联动。[M365-pre-component](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M365-pre-component.log) · [M365-input-menu](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M365-input-menu.log) · [M365-core-linked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M365-core-linked.log) · [M365-workbench](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M365-workbench.log)。
+3. 后台增量共 21 项通过。member-component 走完 62 步，右键另由工作台测试覆盖。关联 20 套验证相邻、共享、撤销和图层。DX12 独显 NVIDIA RTX PRO 6000 Blackwell，77 张截图，25 份关联 FM 与基线一致，152 份调试样例只读重开。两次成功回放均未取得系统焦点。普通鼠标待验。 [name](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-155803/member-component-name.png) · [undo](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-155803/member-component-undo.png) · [component](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-155803/member-component-component.png) · [shared](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-155803/member-component-shared.png) · [reopened](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-155803/member-component-reopened.png)。
+4. M364e 全量在 291 套通过后，砖尺寸第 31 步失败。375 份模型与基线一致。M364f 同版后段 12 项补测通过，含到第 75 步的建模和 37 份模型比对。M365b 通过 17 套后，新增检查发现第 19 步仍为默认尺寸。回放现从本次菜单的可点击区域取点，保持按放位置不变，第 19、27、31 步分验规格、双线灰缝和砂浆。未改生产点击逻辑。M365a 关联回放及 M365c 首次启动未能初始化独显，均未创建窗口。重启后探针命中，但第四行只剩 1 个逻辑像素可点。下一轮检查短菜单切换长菜单的可达性。单次全量仍待复验。[M364e](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-152325/log.txt) · [M364f](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-155315/log.txt) · [M365a](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-155827/log.txt) · [M365b](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-155934/log.txt) · [M365c](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-160406/log.txt)。
+
+## M364 局部几何、移动保护与成员复核（含 M363）
+
+[M364-20261227-152035](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M364-20261227-152035/formo_workbench.exe) · [selection-copy-endpoint.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M364-20261227-152035/selection-copy-endpoint.fm) · [endpoint-group.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M364-20261227-152035/endpoint-group.fm) · [97 steps](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-151712/log.txt) · [20 related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-152146/log.txt)
+
+1. S1d 至 S1g。M363 的 13 项早期输入用例有 11 项未通过。覆盖角点按实例和原始行号核对。M364 的两个内核回归先报 isolated_vertex，修正 Detach 后共边、孔边、材质与重开通过。保留擦除原语义。先校正错误的粘贴落点与重复落键，再通过 15 项。
+2. 再测时，共选完整成员和另一件单点会把两件均报成局部，现对每个成员分别核对。Ctrl 拒绝复制时，拖动基点由 [2,1,0] 变为 [0,0,0]，同次键入 C 再松手使修订加一。现消耗这一次按键，阻止无效预览、拖动重绑和提交。14 组内核 337 项通过。工作台初轮关联 1,214 项通过，默认忽略 9 项。补测复现跨成员错误标记、基点被改及原件误移，修复后 47 项针对性测试通过。调试目录 151 份 FM 通过只读查询，文件摘要不变。普通桌面鼠标和干净 Windows 待验。[M364-kernel-linked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M364-kernel-linked.log) · [M364-workbench](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M364-workbench.log) · [M364-chord-red](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M364-chord-red.log) · [M364-chord-green](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M364-chord-green.log)。
+3. [第一次阵列回放](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-151428/log.txt) 的显示全部改变相机，保存前错误地比较了旧视图。第 27 步现确认仅视图改变，保存、重开及撤销旋转后严格比较适配后的场景。[第一次关联](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-151743/log.txt) 通过 19 项后在第 23 步截到图例淡入色 (195,49,79)。等待 egui 动画时间后原阈值通过，三个采样点分别等待 0.110、0.109、0.108 秒界面时间。两批最终增量的 53 张截图和 25 份 FM 分开留存。
+4. [M362](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-145230/log.txt) 的软件回退在约 189 步未达第 566 步检查点。随后指定独显的三次启动 [qa-20261227-145830](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-145830/log.txt)、[qa-20261227-145902](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-145902/log.txt)、[qa-20261227-145934](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-145934/log.txt) 均返回 0x80004005。回放器现支持限定已验证独显，软件路径按独立空文档边界检查进度，保留每段 90 秒限制和 1,130 步原有断言。[M364 full](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-152325/log.txt) 仅在本批增量通过后启动，普通键鼠测试与回放结果分开。
+
+## M362 图例、打印标记及多尺寸截图
+
+[M362-20261227-145148](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M362-20261227-145148/formo_workbench.exe) · [FM](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M362-20261227-145148/layer-legend.fm) · [layer-legend](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-144705/log.txt) · [14 related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-144808/log.txt)
+
+1. 400d6bda^ core/layers.py:908–938、views/composer.py:7159、12947、tests/test_layers_panel.py:538、1955 与 M355 的 FM44 打印标记为依据。api.rs 读取当前图层可见与可打印标记，不从面板可见行估算。inspector/layer_legend.rs 按项目和修订管理弹层，点外侧关闭不改选择。drafting/layer_swatch.rs 区分 RGB、独立线色、内置和自定义 LIN，普通实心、斜线、交叉线及标准砖纹显示图样。特殊 PAT、项目砖尺寸和带角度的图案显示类型或名称。很短的 LIN 间隔或同色前后景可能难辨，悬停查看名称。
+2. 图例增量回放 105 步，桌面自动回退到 DX12 软件适配器 Microsoft Basic Render Driver。旧 Qt 合成文档共 20 层。图例初始 18 层，跳过不打印的 Roof 和隐藏的 Hidden，保留锁定的 Zinc。全部设为不打印时列表为空，恢复后重开显示 19 层。[top](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-144705/layer-legend-top.png) · [bottom](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-144705/layer-legend-bottom.png) · [empty](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-144705/layer-legend-empty.png) · [reopen](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-144705/layer-legend-reopen.png)。
+3. 14 项关联回放在 DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition 上通过。两批合计 58 张截图、29 份 FM，27 份关联模型与原基线一致。均在后台串行且未获焦点。另有 145 项工作台与 14 项离屏图形测试通过。普通鼠标和干净 Windows 待验。
+4. 软件渲染下混合照片和剖切线再缩小图片，160 × 120 的蓝色背景一度只有 1,200 个蓝色像素。捕获时改用一个渲染器，先提交底图再复用缓冲绘制标注。软件及独显均恢复全部 19,200 个蓝色像素，放回原尺寸时红蓝像素数与之前一致。[WARP](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M362-warp-photo-input.log) · [DX12](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M362-warp-photo-retest.log)。 两批增量分别自动回退与第 20 次取得硬件适配器。viewport_capture.rs 改动后，640 × 480 混合图的红蓝像素分别为 5,748 和 189,100，320 × 240 纯剖切线是 2,868 和 0。重复生成缩略图后主视图仍有 6,004 个剖切线像素。
+5. 149 份调试样例只读重开前后摘要一致。[图层大类全量回放](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-145230/log.txt)单列，不计入上述两批增量。
+
+## M361 图层笔宽、裁剪来源及文件往返
+
+[M361-20261227-143931](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M361-20261227-143931/formo_workbench.exe) · [layer-pens](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-142917/log.txt) · [34 related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-142945/log.txt) · [FM](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M361-20261227-143931/layer-pens.fm)
+
+1. 旧 400d6bda^ core/layers.py:632–635、784–790，views/layers_panel.py:4844 与 views/composer.py:803–857。内存调用旧版 _layer_pen 与 vector_pens，实测普通覆盖影响边、轮廓和隐藏线，隐藏线保持 1.5/0.8 毫米虚实间隔。切线仍用原墨色和实线。未打开 Qt 桌面或调用打印。
+2. LayerPen、SetLayerPen、inspector/layer_pens.rs 与 native/commands.rs 复用资源权限和单一事务。mm 缺失拒绝，显式 null 恢复继承。覆盖 4,951 个合法千分毫米值、非规范输入、锁定层、混合状态、陈旧目标、命名层插入绑定、共享引用和原点边面选区。FM47 可包裹 1–46，验证模板覆盖、降级拒绝及 47→46→45→44→43→42→20。
+3. 旧 views/viewport/sections.py:842 的倍率按 cut_weight / 0.5 限至 0.4–2.4。起初 0.18 毫米仍显示 1 倍，两项针对性回归失败。修复后 display.rs 单独收集笔宽，section_view.rs 沿裁剪保留行、弦段、三角形和原面还原来源。切面有无排线均可用。viewport.rs 只改变对应剖切线段。反序、隐藏层、无图案、共享嵌套与剖切框均通过。DX12 独显离屏截图中 0.18、默认、0.70、5 毫米红线像素依次为 1,216、3,608、4,796、7,184。纸面线宽不影响普通边和剖面。
+4. 通过 11 项 API 测试、28 组 327 项内核测试和 1222 项工作台测试。工作台跳过 15 项，其中 12 项离屏图形测试单独通过。未测性能和外部插件订阅。后台增量通过 layer-pens 和 34 项关联回放，DX12 · NVIDIA RTX PRO 6000 Blackwell Workstation Edition。内部截图 135 张，FM 59 份，其中 56 份按原规则与已有基线一致。两次分别在第 6 次和第 14 次取得独显。初始帧最长间隔分别为 1.168 秒、0.974 秒，回放没有再次启动。layer-pens 120 步。按每条线 15 列独立取中位数，8 张截图核对两处厚度。[基准](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-142917/layer-pens-base.png) · [两层线宽](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-142917/layer-pens-split.png) · [重开](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-142917/layer-pens-reopen.png) · [恢复](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-142917/layer-pens-reset.png)。两种覆盖恢复继承后，本例从 FM47 回到 FM17。148 份 FM 文件只读重开前后内容相同。继续 U2ac 图例，图纸编排与打印、普通鼠标、干净 Windows 另验。
+5. **场景缩略图与软件渲染。** DX12 软件适配器上先打开场景缩略图，能让主界面和选区描边消失。[修复前](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-141620/layer-membership-pair.png)与[修复后](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-142725/layer-membership-pair.png)取自相同操作。现在只在 Windows 软件 DX12 首次需要绘制标注或照片时，给捕获任务分配独立的设备与队列。[软件回放](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-142725/log.txt)连跑场景、图层归属及透明度，13 张截图均有界面，选区截图与单跑图层归属逐字节一致。M360 的软件透明度复验通过。第一批软件回放 [关联项](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-140807/log.txt) 21/34 后失败，[缩小范围](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-141323/log.txt)和[两项复现](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-141620/log.txt)同样在 West 描边失败，三次截图摘要一致。[单跑归属与透明度](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-141500/log.txt)通过。隔离诊断版 [按帧记录](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-142111/log.txt) 显示第 101–237 帧的标题采样为空，137 个不同帧号、138 条采样，137 号重复一次。4 次失败的回放均未记为通过。
+6. 新增 [离屏复现](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M361-warp-input.log) 与[修复验证](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M361-warp-retest.log)。主图剖切线红色像素在生成缩略图前、共存和释放后，修复前为 6,004、5,976、0，修复后均为 6,004。viewport_capture.rs 在切换前清空旧设备上的几何缓存，软件设备不可用则报错。仅证实共享设备上的绘制相互干扰，未定位到具体驱动代码。所有成功的桌面回放都在首次显示前透明置底、禁止激活且鼠标穿透，最终无焦点。真实鼠标与不同尺寸底图和标注混合捕获另验。
+
+## M360 图层面透明度、阴影和重复放置
+
+[M360-20261227-135356](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M360-20261227-135356/formo_workbench.exe) · [layer-opacity](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-134440/log.txt) · [33 related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-134503/log.txt) · [FM](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M360-20261227-135356/layer-opacity.fm)
+
+1. 旧 400d6bda^ core/layers.py:609、659、856–873，core/materials.py:165–205 及 views/viewport/_support.py:1078–1096 区分图层效果、按层着色与材料。views/layers_panel.py:4845、5224 对应预设。新 inspector/layer_transparency.rs 绑定会话、文档、修订和目标集合，支持 0–90% 输入。formo_api::Layer.opacity 与 SetLayerFaceOpacity 复用工作台批次和文档事务。颜色 alpha 命令仍独立。未改变有效值时保留重做。混合命令不冒用纯透明度的选区保留标志。
+2. FM46 仅包裹含非默认面不透明度的 1–45，旧 Qt v1 和模板的显式 1.0 先核对再规范省略。测试包含 46→45→44→43→42→20、单默认层、锁定层、颜色、模板覆盖和降级。初测复现插入同名层绑定后改透明度仍允许放置。document/clipboard.rs 在首次和重复放置时核对原先已匹配的命名层。普通跨文件粘贴与隐式默认层仍使用目标样式。
+3. 先复现正面和离屏仍完全不透明。viewport_native.rs 按出现位置解析面层效果和容器回退，viewport.rs 与 viewport.wgsl 对默认背色独立应用透明度，保持材质和贴图。旧 views/viewport/shadows.py:48、453、478 要求不透明度至少 70%。首测 60% 仍投影，色卡 0.7 因 8 位取整变为 0.69803923。全文件重排的测试夹具被正常拒绝，改成只替换颜色字段后复现精度问题。保留色卡原始 alpha 并修正 viewport_shadow.rs。独显离屏复测 1 和 0.7 均有 2,442 个阴影像素，0.6999 和 0.6 为零。测试覆盖正反面、双面纹理、关闭材质透明和点选。
+4. 旧版 layer_fx、layer_look、effective_attrs 的五层输出与原生模板及 FM 一致。仅运行内存对照，未启动 Qt。首轮[软件回退](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-134150/log.txt)在关闭模型后收到最后一张截图，错误地按空白文档视角取样，未通过且没有最终焦点标记。回放改为按请求帧保存物理坐标。原图重新取样吻合。该轮不计作通过，修复版尚未在软件渲染下复测。复测 71 步，十张截图逐张检查五处 24 × 24 像素的 RGB 中位数。[按层着色](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-134440/layer-opacity-on.png) · [D 层透明度 80%](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-134440/layer-opacity-edit.png) · [恢复后重开](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-134440/layer-opacity-saved.png)。11 项 API 相关测试、26 组共 316 项内核测试、1214 项工作台测试通过。工作台跳过 13 项，其中 10 项离屏图形测试另跑通过。性能与外部插件订阅未验。后台增量回放通过新增 layer-opacity 和 33 个关联场景，DX12 · NVIDIA RTX PRO 6000 Blackwell Workstation Edition。内部截图 119 张，FM 55 份，其中 52 份与已有基线按原规则一致。两批均在首显前透明置底、禁止激活和鼠标穿透，日志确认未获得系统焦点，分别退出后才继续。DX12 初始化均在第 11 次内部尝试恢复，后台最长帧间隔为 1.177、2.946 秒。146 份 FM 只读查询前后摘要不变。本轮未跑全量。普通鼠标、系统打印及干净 Windows 仍待测。接续 U2ag 普通及剖切线宽，保留 U2ac 输出缺口。
+
+## M359 项目砌体规格、图层覆盖和整项目应用
+
+[M359-20261227-132327](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M359-20261227-132327/formo_workbench.exe) · [layer-bricks + layer-brick-project](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-131357/log.txt) · [32 related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-131430/log.txt) · [FM](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M359-20261227-132327/layer-brick-project.fm)
+
+1. 依据 400d6bda^ core/hatches.py:388–442、477–506，core/layers.py:970–992、1429、1454–1483，views/layers_panel.py:1545、4607、4639–4657 及 tests/test_layer_cut.py:2649。复用 BrickSize 和剖面绘制。BrickLibrary 存六类项目值。模板按提供的类别合入，漏列受影响继承层或影响锁定层则拒绝。含非空项目表才用 FM45 包裹原内容版本，保留旧版 Qt 数据及双灰缝。
+2. brick_editor.rs、drafting.rs、viewport_native.rs、document/display.rs 共用同一规格。确认前核对受影响层与覆盖数。SetProjectBrick 只接受项目顶层工作台单步，按当前图案判定同类，更新资源和受影响图层，同一次事务可撤销。预览、取消和拒绝不写历史。图层覆盖不展开写入项目值。跨文件复制、插入或重复放置按实际使用的同名同类规格核对，保留目标项目样式。
+3. M359-kernel-edge-input.log 先复现两个问题。原五项记录的两道相等灰缝被误拒，现保留文件表示，绘制和编辑用统一厚度。重复放置只核对源图层时可能遗漏外组，现分别保留两处依赖。两个反例均已复测。用合成图层核实旧实现。旧版 400d6bda^ 的 load_bricks、layer_brick 和 set_document_brick 在合成图层上与原生 FM 的六类规格、覆盖、应用及重置结果一致。未启动 Qt。 两个场景共 186 步，剖面左右采样变动 5,345 和 0 像素。[跟随项目](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-131357/layer-bricks-inherited.png) · [二次确认](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-131357/layer-brick-project-review.png) · [恢复内置](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-131357/layer-brick-project-reset-review.png)。
+4. API 相关测试 11 项、内核 24 组 301 项、工作台 1183 项通过。工作台定向复测 23 项与上述范围有重叠。工作台常规运行跳过 9 项，其中 7 项离屏图形检查另跑通过。性能与外部插件订阅环境未验。增量后台回放通过 2 个新增及 32 个关联场景，DX12 · NVIDIA RTX PRO 6000 Blackwell Workstation Edition。内部截图 168 张，FM 54 份，其中 48 份与既有基线按原规则一致。两批均为首显前透明置底、鼠标穿透，日志确认未获得系统焦点，分别退出后才继续。DX12 初始化分别在第 19、18 次内部尝试时恢复，后台最长帧间隔为 1.165、2.819 秒。独立调试目录的 144 份 FM 只读查询前后摘要不变。当前为开发机增量测试。图层大类结束后再全量，未验证普通鼠标、系统打印或干净 Windows。下一项 U2ag 独立透明度，面与容器、材质及按层着色分别核对，避免覆盖现有颜色 alpha。在内存中运行旧版 effective_attrs 与 layer_look，五组（颜色 alpha，不透明度）依次为 (1,1)、(0.4,1)、(1,0.6)、(0.4,0.6)、(0.8,0.6)。按层着色关闭时不透明度为 1、1、0.6、0.6、0.6，开启时为 1、0.4、0.6、0.4、0.6。此为待迁移的旧版对照值。随后对照普通与剖切线宽和 U2ac。
+
+## M358 图层转移、选区和重做确认
+
+[M358-20261227-124835](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M358-20261227-124835/formo_workbench.exe) · [layer-merge](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-124017/log.txt) · [22 related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-124037/log.txt) · [FM](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M358-20261227-124835/layer-merge.fm)
+
+1. 旧 400d6bda^ views/layers_panel.py:4470–4501、4676、4804，core/history.py:1274–1337、core/purge.py:70–89 和 tests/test_layer_undo.py:134、266 对照。Qt 迁移成员和活动层、保留目标显隐。FORMO 提高确认要求，单层、空层与重做均需逐次点击。目标是默认层的合并，重做按删除转默认层披露。
+2. inspector.rs → actions.rs / layer_removal.rs → native.rs 绑定会话、项目、版本和目标。在文档锁内复核根上下文与重做顶项。普通命令、配方、插件不得借道。formo_core 的 batch.rs、layer_rename.rs、scenes.rs 和 document.rs 复用成对快照及原事务，按原对象、槽位和图层索引还原。保留原有目标项，检查父级、共享实例、未放置定义、隐藏边面和图片锁。
+3. 先修正测试夹具缺少确认授权与实例换父级的路径，改走原生编组手势。首测复现图片改层丢选，交叉审查发现视口剖面只持有 UID。reference_image.rs 检查纹理、可见性及可编辑性后按顺序更新，annotations.rs 对仅改图层的更新按可编辑 UID 保留剖面。修正回车辅助函数的对话框预期，区分既有边拓扑记录和默认尺寸图层省略。重做后按 M 移动 125 mm 仍联动标注和辅助线。
+4. API 与插件 9 项、内核 22 组 282 项、工作台 1175 项通过，包含 9 项内核和 24 项工作台定向检查。另有 7 项离屏图形检查通过。性能及外部插件订阅环境未跑。单客户端后台增量回放通过 1 个新增及 22 个关联场景，DX12 · NVIDIA RTX PRO 6000 Blackwell Workstation Edition。内部截图 75 张，FM 35 份，其中 32 份与既有基线按原规则一致。两批均在首显前透明置底，未获得系统焦点。后台最长帧间隔分别为 0.980、1.645 秒。[合并确认框](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-124017/layer-merge-target.png)显示源层、目标层和场景影响。[重做](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-124017/layer-merge-redo.png)固定目标。取 400d6bda^ 的 DeleteLayerCommand、图层和遍历函数，在内存空网格夹具中各做两轮默认和指定目标转移、撤销。图层顺序、当前层、实例归属和隐藏列表与原生 FM 一致。此项未启动 Qt，也未验证旧渲染。调试目录 140 份 FM 只读查询通过。未运行全量，图层大类完成后再跑。普通鼠标及干净系统待验。下一项 U2ag，U2ac 图纸路径另验。
+
+## M357 新建图层与场景显隐
+
+[M357-20261227-122142](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M357-20261227-122142/formo_workbench.exe) · [layer-new-hidden](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-121409/log.txt) · [21 related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-121429/log.txt) · [FM](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M357-20261227-122142/layer-new-hidden.fm)
+
+1. 旧 Qt 400d6bda^ views/layers_panel.py:4339–4376、4523，core/layers.py:1386–1402 和 tests/test_layers_panel.py:267、1238。只有手动建层读取本地偏好，模板与选区改层另行处理。旧 Qt core/history.py:1274–1286 说明建层不进入撤销栈。Rust 保持单事务历史。原生 layer_order.rs 采用独立设置文件、旧排序配置与写入前版本检查。
+2. actions.rs 和 native/commands.rs 明确区分未设、关闭、开启和错误的参数。layer_folders.rs 复用原有建层及父目录校验，scenes.rs 在已验证的各个场景中按序插入新名称。权限、预览、取消、撤销和重做都经过同一个文档事务。空场景表保持为空。
+3. 先复现旧命令丢失隐藏设置。接入后发现建层清掉局部选区，native.rs 现区分单层新增及其撤销与改名、已有图层更新和几何操作。selection_input_tests.rs 核对边、辅助线、尺寸、文字、材质与拓扑记录。修正过测试闭包借用和面改层后预期的拓扑记录。
+4. API 与插件 9 项、内核 19 组 252 项、工作台 1154 项通过，含 6 项内核和 16 项工作台定向测试。另有 7 项离屏图形检查通过，性能测量未跑。后台单客户端增量回放通过 1 个新增和 21 个关联场景，DX12 · NVIDIA RTX PRO 6000 Blackwell Workstation Edition。内部截图 70 张，FM 32 份，其中 30 份与旧基线按既有规则一致。两批均未获得系统焦点，后台最长帧间隔为 1.106 和 1.694 秒。新增场景的 DX12 在第 3 次尝试时恢复，未使用软件回退。[菜单](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-121409/layer-new-hidden-checked.png)和 81 步回放核对本地偏好重载、一次撤销及两次重开。旧版 layers.py 的内存计算与 FM 43 的三份场景隐藏列表一致，未启动 Qt。另核对 1500×880 截图中 [Plan](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-121409/layer-new-hidden-plan.png) 与 [Later](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-121409/layer-new-hidden-later.png) 的图层眼睛图标，Rails、Glass 和 Roof 的状态改变，默认层与模板层始终可见。仅本地调试。普通鼠标及干净系统待验。U2af 需按源层、目标、文档和修订逐次确认。未执行删除。
+
+## M356 图层模板与文档绑定
+
+[M356-20261227-120053](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M356-20261227-120053/formo_workbench.exe) · [layer-template](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-115006/log.txt) · [layer-hatch](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-115424/log.txt) · [29 related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-115448/log.txt) · [JSON](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M356-20261227-120053/layer-template-export.json)
+
+1. 旧 Qt 400d6bda^ views/layers_panel.py:4506–4588、core/layers.py:1405–1488 和 tests/test_layers_panel.py:273、674。模板新增层并更新同名层的外观和目录。旧版允许更新隐藏层。原生版保留锁定保护，遇到必需的锁定层样式变更或共享资源冲突时整次拒绝。
+2. formo_core/model 的 layer_template.rs 复用 FM 图层编解码、父链、填充和 LIN 校验。batch/layer_template.rs 仅合并资源。按原文档修订一次提交，层名索引避免反复扫描新增层。撤销重做用 layer_template_changed 识别资源变更，复查局部边、尺寸、引线、辅助线和参考图顺序。
+3. 图层更多菜单经 layer_template.rs 和 native.rs 导入，api.rs 在目标目录暂存，发布前按会话、文档、修订、编辑范围及受保护路径复核，目标已存在时不替换。已存在的文件、取消、重复层、过期请求及并发创建目标均有拒绝检查。
+4. API 与插件 9 项，内核 19 组 246 项，工作台 1150 项，另有 7 项离屏图形检查通过。19 项定向测试已计入工作台。补齐后台文件选择保护后复测 38 项通过，与前述用例有重叠。1 项性能测量未跑。三批通过的单客户端后台增量回放，1 个新增和 30 个关联场景，DX12 · NVIDIA RTX PRO 6000 Blackwell Workstation Edition。96 张内部截图，43 份 FM，40 份按既有规则对照基线。三批均未获得系统焦点，后台最长帧间隔依次为 0.990、1.018、1.004 秒。最后一批 DX12 在第 11 次尝试时恢复，使用上述独显。旧 Qt 写出时省略可打印默认值，回放采用相同稀疏字段。首次回放编译用错界面字段，已改查自定义色状态和实际 FM 颜色、线型及填充，并核对非空的 named_scenes 表。首次[关联回放](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-115021/log.txt)在 layer-hatch 第 72 步找不到可视区下方的排线底色，退出码 1。回放补充面板滚动后[底色可见](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-115424/layer-hatch-84.png)，单独复测排线 176 步，另跑其余 29 项。旧版 layers.py 和 hatches.py 在内存中读取本例导出，合并得到的 4 层与 6 目录一致，未启动 Qt。普通构建提示 PathBuf 只用于回放，已加测试配置守卫并重新编译，未重复运行交互测试。系统对话框和手动鼠标仍待验。仅本地调试，下一项 U2ae。
+
+## M355 图层打印标记、FM 44 和跨项目校验
+
+[M355-20261227-112811](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M355-20261227-112811/formo_workbench.exe) · [layer-print](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-112251/log.txt) · [22 related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-112312/log.txt)
+
+1. 依据 400d6bda^ 的 core/layers.py、views/layers_panel.py 和 tests/test_layers_panel.py:1956–2033，显隐、锁定与打印分别保存。views/composer.py:14183 在非屏幕图纸中叠加场景遮罩和打印设置。当前原生 sheets.rs 仍依赖服务，本轮不承诺图纸渲染、图例、PDF 或打印机输出。
+2. inspector/layer_folders.rs 和 native/commands.rs 经单步 SetLayerPrint 写入。batch.rs 用单一资源事务记录实际差异，document.rs 双向发布。journal.rs 和 native.rs 在历史切换时保留局部及参考图选择。跨项目复制、插入和再次放置核查相关同名层，未标层的边面还要核查默认层。目录和打印标记不一致时拒绝。锁定或隐藏层的几何写保护不变。
+3. fm_input.rs 先回写比对旧 Qt，再核验升级后大小。fm.rs 只在有不打印层时添加 FM 44，保留原格式链。[文件实测](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M355-qt-print-outputs/results.json) 22 份各新增一个矩形后重开，11 份升至 44。12 份拒绝且不生成目的文件。34 份输入未变。
+4. API 与插件 9 项，内核 15 组 222 项，工作台 1140 项，离屏 7 项。11 项定向复测已计入工作台。普通回归跳过的 8 项中，7 项离屏单跑，1 项为性能测量。初次编译修正测试借用，首次内核测试发现重做后才绑定绘图。测试改为新建及重开时绑定一次，重跑全部 15 组通过。两项后台窗口保护测试通过。两张 1500 × 880 内部截图的视口区域 (134,175) 至 (1096,831) 不含右下边界，RGB 差异为零。后台增量 23 项，DX12 · NVIDIA RTX PRO 6000 Blackwell Workstation Edition，67 张截图、33 份 FM，31 份按既有动态编号映射规则比较。两批全程无系统焦点，最长后台帧间隔分别为 1.041 和 1.023 秒。未跑全量、系统对话框、普通鼠标和干净 Windows。仅供本地调试。
+
+## M354 图层名称、状态、反选与视口联动
+
+- U2ab。以 M353 `d88aa67c` 为共同基线，三棵开发树、一棵回放树、独立整合。对照 `400d6bda^` 的 views/layers_panel.py:3360–3493、tests/test_layers_panel.py:1168 与 core/purge.py:163–185。复用原生大纲 matches_text，普通文本查子串，* 和 ? 匹配全名。采用 Unicode 小写，不支持 Python 的完整 casefold 或方括号字符类。反选取名称与状态交集的补集。单独顶点没有层归属。
+- 使用情况仅在面板需要时按当前会话与修订读取，组内外口径一致，跨共享属性和图片表去重。失效或忙碌时不拿空结果算反选。缓存随修订、会话和关闭失效。原生屏幕内部筛选，不产生模型写入。单目录和全局眼锁控制全部子项。筛选中混选目录与层的批量操作仅纳入匹配层。含目录的多行移动需先清空筛选。
+- [复现](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M354-isolate-red.log)隔离误显被过滤子层、关闭最后项目残留目录。面板单独布局后还需在无窗口输入中重新注册建模窗口再点击。[8 个专项](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M354-filter-retest.log)全部通过，含混合隔离、退出隔离、局部改层、选区按 M、关闭、撤销重做、重开和场景保留层。已包含于[工作台 1126 项](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M354-workbench.log)。[内核 11 组 192 项](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M354-kernel.log)通过。另从工作台 7 个忽略项中选跑[6 项 DX12 离屏测试](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M354-offscreen.log)，均通过。未跑场景规模性能采样。
+- [新增 124 步](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-105921/log.txt)在旧 Qt 样本上另存、筛选、增减选和重开，复核内容、活动层、修订、撤销历史与磁盘文件。[关联 17 项](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-105943/log.txt)覆盖目录、改层、隔离、保存历史和场景。两批单客户端后台增量，首显前透明置底、防激活、鼠标穿透，退出 0 且无系统焦点。Windows DX12，NVIDIA RTX PRO 6000 Blackwell Workstation Edition。60 张内部截图均为 1500×880，21 份关联 FM 按既有规则映射动态身份和证明值后与历史基线一致。两批分别有 7、55 次后台帧间隔提示，最长 0.961 和 0.992 秒，不能据此推断普通鼠标时延。上次全量 M341 qa-20261227-051438。普通鼠标、系统文件对话框及干净 Windows 另验。
+- [独立调试版](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M354-20261227-110419/formo_workbench.exe) `M354-20261227-110419`，SHA-256 `051BECB96CD4AA38FBA32BE0074F80C76DD233EC6CB107B301C6003DD8919AFF`。137 份文件逐一核对，130 份 FM 只读查询通过。开发缓存与本地历史调试构建使用可逆 NTFS 压缩，并复核哈希。仅本地开发，Alpha 范围不变。
+- 先核对期间改动，接续 U2ac。旧 Qt 的 printable 缺省为 true，false 才写入，含单独默认层。核对 core/layers.py:661、913、1101 与 views/layers_panel.py:4660。先验跨项目同名层、引用、只改标记时选区和 FM 门控，再接面板。composer.py:14183 只为非屏幕图纸隐藏不打印层。原生 app.rs 的 session_url 返回 None，sheets.rs:512、541、1294、1318 仍依赖文档服务。图纸输出和图例另列，不能用屏幕 PNG 代替。[34 个只读样本](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M354-qt-print-probes/results.json)验证 11 个对照可读，11 份正常旧版不打印层仍拒绝，11 个错误类型、混合版本等反例和 1 个 Qt 非规范显式 true 也拒绝。输入哈希不变。U2ad 为模板。
+
+## M353 图层目录、混合选区与跨项目路径
+
+- U2aa。从 `8bc9e91a` 分出三棵开发树和一棵测试树，主线程在第五棵树整合。对照 `400d6bda^` 的 core/layers.py:1127–1316、1948，formats/igz.py:924、1871 和 views/layers_panel.py:3109、4429。目录与图层名分开，保留空目录、顺序、父链和层归属，折叠仅为界面状态。写入走同一文档事务。移除目录需绑定当前会话、修订和具体名称的确认。隐藏、锁定和默认层仍受保护。
+- [旧版失败复现](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M353-red.log)与[最终复测](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M353-qt-folder-outputs/results.json)。29 份原件内容不变，3 份对照和 11 份候选可读并各新增一个矩形、另存、重开。10 份使用 FM 43，两份 FM 42，两份 FM 20。15 份错误或混用输入不产生输出。跨项目粘贴核对每个实际引用层和全部祖先，模型插入可引入缺层但须已有目录，落点重验。没有接触系统剪贴板。
+- [内核 14 组](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M353-final-kernel.log)通过 254 项，3 个发布性能采样未跑。工作台[复现丢选](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M353-final-workbench.log)后，修复了目录调整清空文字和历史操作丢掉局部选区的路径，避免后续 M 意外作用于整件。[3 个专项](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M353-folder-history.log)纳入[611 项通过的工作台回归](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M353-working-history.log)。14 项默认忽略中另跑 [12 项 DX12 离屏](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M353-offscreen.log)均通过，2 个性能采样未跑。编译初次遇到系统盘空间不足，改到 D 盘串行构建。仅对开发缓存和既有本地调试构建做可逆压缩并校验哈希，迁移的旧临时缓存路径见 [清单](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M353-inactive-cache/paths.txt)。
+- [目录 88 步](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-103734/log.txt)和[相关 20 场景](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-103750/log.txt)均退出 0。单客户端、首显前透明置底、防激活、鼠标穿透，日志确认未获系统焦点。Windows DX12，NVIDIA RTX PRO 6000 Blackwell Workstation Edition。两批 57 张内部截图为 1500×880，27 份关联 FM 按既有规则映射动态身份和证明值后与历史基线相同。后台帧间隔告警各 4、55 次，最长分别为 1.076、1.002 秒，不能据此推断普通鼠标时延。这是增量回放，上一次全量见 M341 qa-20261227-051438。普通桌面鼠标、系统对话框及干净 Windows 另验。
+- [独立调试构建](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M353-20261227-104319/formo_workbench.exe) `M353-20261227-104319`，SHA-256 `99B0B7D20AB865B27465ACA6A248AFAC353AD92BF893CE598E7E2E5E96EF88DB`。135 份文件逐一核对，128 份 FM 均可只读查询。仅本地开发，不改变 Alpha 范围。下次先检查主工作区及五个隔离树的期间改动，从 U2ab 的通配、状态、反选和折叠恢复继续。U2ac 另见[不打印旧文件](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M353-qt-layer-print-probes/results.json)。旧 ZIP、共享定义内部局部改层和图层模板分开处理。
+
+## M352 旧 Qt 剖切项与保存场景
+
+- U2z。核对 `400d6bda^` 的 `formats/igz.py:1028`、`core/section.py:159,326` 与 `core/saved_views.py:186,346`。旧版平面默认不激活，盒默认激活。平面和盒共用 UID，切割顺序固定先平面再盒。全局显示开关、逐项框线、活动状态和图层显隐分开保存。[首次读取](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-red.log) 有效平面 UID 仍遭拒绝。[交叠剖切](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-cut-order.log) 复现编号较小的盒先于平面生成填充。
+- fm_input.rs、document.rs 和 cuts.rs 在旧版 JSON 整体回写等价校验通过后才转换。拒绝歧义、无法表示的法向、坐标、盒厚度、填充间距或颜色。沿用原生单文档、剖切校验与 64 MiB 上限。数值编号按原值保存，内部按编号排序。document/section_view.rs 按盒的 `after_plane` 标志恢复旧版顺序，原生文件仍按编号裁剪。反向编号的模型给出相同轮廓、颜色与 9 平方米剖面面积。无新增依赖。
+- scenes/qt.rs、scenes.rs 保留原始 `qt_display.section` 引用，校验类型和存在性。场景预览与调用共用同一解析，实时框线不被旧场景覆盖。缺失整个记录沿用现状，`active: null` 关闭平面，缺少盒编号关闭盒。移除剖切项时在同一历史步骤解除引用。fm.rs 对仍有编号引用或保留特殊裁剪顺序的场景使用 FM 42 与 content_format。两种条件均不满足时保留现有 FM 编码。旧版工作台的再编码允许键顺序变化。降级测试先证明不改内容的对照可以重开，再逐项变更。
+- [两项失败用例](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-red-order.log) 分别复现了无样式的 Qt 剖面默认色偏深，以及原生同平面剖切盒的叠色顺序反转。转换只在确有剖切项且没有显示样式时补上旧值 [0.35, 0.37, 0.41]。显示顺序仅标在需要后裁的旧盒上。[修复后](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-fixed-order.log) 13 项通过。CLI [50 份旧文件](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-final-qt-section-outputs/results.json) 的哈希不变。17 份新增、3 份对照均能打开、添加一个矩形、另存并再读，核对每次一个事件、形状、图层和原场景引用。FM 20 和 42 各 10 份。另 30 份拒绝且没有输出。调试目录 126 份 FM 用查询重新读取，全部 133 个文件哈希保持不变。
+- [内核](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-final-kernel.log) 12 组 237 通过，3 项性能测试未运行。[工作台](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-checked-workbench.log) 276 通过，12 项默认忽略。[单独运行](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-checked-offscreen.log) 10 项图形与 1 项原生文档监听通过。性能样本未运行。监听首次缺少原生文档配置，随后以 02b5d0bd 的旧 ABI 2 示例重试不兼容，按现行 ABI 3 同源构建 model_info 复测通过。未降低插件加载要求。
+- 两次工作台测试编译与一次独立版链接因系统盘空间不足中断。保留了[失败任务缓存](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-interrupted-test-cache/paths.txt)和[后续缓存](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-inactive-cache/paths.txt)的路径与哈希，移至验证盘。只对验证目录的缓存和调试产物做可逆的磁盘压缩，复核内容一致，重新以一条编译队列完成。
+- [新增回放](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-100152/log.txt) 27 步。初版样例把唯一处于盒内的 Panel 隐藏了，在启动回放前修正为只隐藏盒外的 Peer。两次重开、撤销、重做、源文件逐字节核对通过。[反转前](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-100152/qt-sections-plan.png)与[反转后](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-100152/qt-sections-reverse.png)的两侧边缘对比度从 [27,3690] 变为 [3686,0]，目视核对可见区域换侧。[关联回放](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-100212/log.txt) 的 14 项包括场景、剖面、盒、图层、历史和连续墙体。按 ID 映射比较 17 个关联模型，与已有基线一致，两批共留存 39 张 1500 × 880 截图。
+- 仅本轮增量。两批均以 DX12 在 NVIDIA RTX PRO 6000 Blackwell Workstation Edition 上通过，第二批初始化第 2 次成功。后台帧间隔提示分别 3 和 38 次，最长 1.361 和 1.353 秒。首显前透明置底、鼠标穿透和禁止激活，退出码均为 0，全程无系统焦点。离屏软件 DX12 单列 1 项。上一全量为 M341。
+- [调试版](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-20261227-100641/formo_workbench.exe) SHA-256 `E6FA705951879354A1F49D84451A614E3BBD7843AE523FDE90FDCC450DAE6873`。检查点 `checkpoint/formo-M352-20261227-100641`。普通鼠标、系统对话框、干净系统仍待验。无发布或发行范围变更。
+- 下一项 U2aa。核对 `400d6bda^` 的 formats/igz.py:924、1871，core/layers.py:1127、1948 与 views/layers_panel.py:3109、4429。先用 [29 份图层目录样例](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-qt-folder-probes/results.json) 检查独立目录表、父映射和层归属，保留同名层与目录、创建顺序、空目录和场景绑定。旧目录动作本身不入撤销栈，原生仍须使用单一事务。折叠为会话状态，默认展开。下轮先比对期间改动，后台单客户端增量验证，功能大类结束做全量。
+
+## M351 普通组内局部与混合选区改层
+
+- U2u。对照 `400d6bda^` 的 `core/scene.py:525`、`views/main_window.py:7133`、`views/layers_panel.py:4720` 和 `views/tray.py:5783`。旧编辑上下文切到组内网格，三个改层入口使用当前选区。旧 `test_layer_assignment.py` 不能单独证明嵌套局部选择。原生 M350 的 `open_mixed_group(false)` 可拾取共边但命令禁用，见[修复前记录](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-red.log)。
+- actions.rs 保留原有文档级限制，为普通组直接子项增加独立检查。app.rs 和 inspector.rs 共用按当前快照建立的成员索引。菜单、图层行、实体信息持有选区与完整编辑路径。native.rs 在会话锁内再次核对该路径。选择过期、进入共享定义、显式点、隐藏锁定层等不可写情形安全拒绝。普通组内全选或反选遇到锁层网格时跳过该网格。解析失败不退回整件 ID。大纲中显式整件操作保留原路径。
+- document/regroup.rs 按可编辑父路径查找直属子项。散网格复用 layer_rows 与 SetAttributes，保留原始行、双面涂装、UV、尺寸和绑定。同层也先检查权限。member_motion.rs 仅在专用组内改层入口合并可选建层、成员属性和同级整件摆放，沿用 ChildProperty 与单文档事务。成员事件完整，根只上报一次，撤销重做按完整路径恢复选区。普通属性命令不混入其他拓扑写入。未增加依赖或修改文件格式。
+- 首次工作台测试 3 个预期错误来自把父组的空原型当成叶网格。按成员编号追溯 proto 后通过。全选与反选另有 3 个断言遗漏首次修改矩形时新增的网格标记与属性历史。改为核对单条历史、图元计数和无重映射，保留完整同级比较。见 [原型记录](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-integrated.log) 和[历史记录](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-selectall.log)。
+- [内核](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-kernel.log) 10 组 241 项通过。[工作台](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-workbench.log) 656 项通过，含[专项 12 项](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-history.log)。[另跑离屏](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-offscreen.log) 14 项通过，含软件 DX12。后台单客户端增量 [member-layer](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-091528/log.txt) 74 步和[关联 17 套](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-092020/log.txt) 全过，含 room。19 份关联 FM 在规范化标识后与既有结果一致。两批共 56 张内部截图，Panels 与 Trim 的红点按像素核对。客户端首显前透明置底，禁止激活且鼠标穿透，未获得系统焦点，均已退出。DX12 分别在第 7、5 次内部尝试恢复，实际使用 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。后台帧间隔提示分别 4、54 次，最大 1.235、0.858 秒，不能据此推定前台帧率。沿用 M341 全量基线，本轮为增量。CLI 只读打开 124 份样例，整个目录内容哈希未变。
+- U2z 的 [50 份 v1 JSON 输入](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-qt-section-probes/manifest.json) 以 qt-scenes.fm 派生。[CLI 读取结果](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-qt-section-probes/results.json) 中 00–02 三份无模型剖面的对照可读，03–19 迁移候选与 20–49 错误或可能有损的输入均拒绝。源文件哈希不变。当前没有将新组合视作已支持。
+- [本地调试版](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-20261227-092437/formo_workbench.exe) SHA-256 `FC124E732DAB8E918C6B7C62B97C10A2B1765E5FEC844BAAE8B7E5D9F11208DB`。[样例](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-20261227-092437/member-layer.fm) 的共边属于 Trim，左面与组内实例在 Panels，组外同源实例保留原层。检查点 `checkpoint/formo-M351-20261227-092437`。普通鼠标、系统文件对话框、干净 Windows 待验。只在本地开发，未修改 Alpha 发行范围。
+- 下一轮从 U2z 的 Qt v1 JSON 开始。按 `formats/igz.py:1028`、`core/section.py:159`、`core/saved_views.py:186` 核对跨表 UID、活动引用、隐藏框、切割、填充和场景缺省值，先验证原文等价和转换后重开。旧 ZIP 与 U2aa 目录另列。恢复前检查工作区、五棵隔离树和新增指令。继续后台单客户端增量回放，功能大类完成后全量回归。
+
+## M350 图层所属提示与图片选区
+
+- 对照 `400d6bda^` 的 `core/layers.py:1336` 和 `views/layers_panel.py:3145`。先在 M349 复现组件层无标记、长列表未滚动到所属行、更改绘制层清空两图选区。首次长列表夹具从仅绘制面板的帧直接点视口，未命中。先刷新视口拾取区域后确认三处失败，见 [修改前记录](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M350-confirmed-red.log)。
+- U2y。图层面板单独标点，无需改写文档、历史、绘制层或批量行目标。视口快照按定义记录可直接选择的散几何显式边面标签。局部选择用原始边面索引查标签，未标时为默认层，单独顶点无归属。原生整件保留自身层，完整散网格另列显式标签，覆盖三击或只留对象编号的全选。未进入的组和组件不遍历子项。隐藏项按大纲所选整件处理。换选滚动仅在所属层集合改变时触发，避免打断输入和手动滚动。
+- 图层操作和历史回执须能证明是图层控件变化。图片先在旧修订确认选区有效，再在新快照核对会话、贴图、摆放、图层和可编辑性。任意图片失效时整批清空，避免移动对象悄然减少。图片本身的改层和历史继续按原事件恢复。该批无内核或 FM 写入格式变更。
+- 首轮窗口回放中图层提示和状态栏正确，鼠标留在面板时对比选中与清选截图，建模区域完全相同，两图的八条边均未出现描边。Qt `views/viewport/image_planes.py:452` 在有选区时绘制边框。原生版把已选图片与放置预览一起放在指针所在的窗格。新增 [PointerGone 回归](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M350-red-outlines.log) 复现后，`view_grid.rs` 在各实时建模窗格按各自相机和裁剪区绘制，放置预览仍要求指针交互。替代画面和回放路径保留原门槛。
+- U2aa。按 Qt `formats/igz.py:923,1871` 复制项目内 qt-scenes.fm 测试夹具，添加目录表、空目录、单项 folder、父关系和含同名图层的嵌套目录。原对照可读，[5 个变体](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M350-qt-layer-folders/results.json) 经 M349 CLI 只读打开均返回 2。未改动输入文件。缺少目录语义时不根据显示名称推断层级。
+- 最终工作台增量 541 项通过，另跑默认忽略的 13 项离屏检查通过，包含独立的软件 DX12 用例。首次后台回放 [qa-20261227-085116](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-085116/log.txt) 及 [qa-20261227-085136](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-085136/log.txt) 覆盖新增图层提示与 19 个关联场景，含 room 及分面模型。修复图片边框后 [qa-20261227-085915](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-085915/log.txt) 复跑 89 步并检查八个边中点，[qa-20261227-085939](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-085939/log.txt) 复测 10 个分屏与图片场景。共覆盖 24 个不同场景，取得 98 张截图，逐次保存的 31 份关联 FM 与基线按标识归一化比对一致，前后两次图片样例亦一致。四批均为开发机原生工作台注入事件，DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。启动前设置透明、置底、禁止激活和鼠标穿透，四批均未取得系统焦点，退出码均为 0。后两批在第二次初始化时恢复 DX12。后台帧间隔最大 2.037 秒，不用作性能证据。调试目录 123 份 FM 由未改动的 M349 CLI 只读打开，目录内容与哈希未变。普通鼠标、系统对话框和干净 Windows 未验。图层迁移仍在进行，未跑全量，最近全量为 M341。
+- 本地检查点 `checkpoint/formo-M350-20261227-090208`，调试版 SHA-256 `704ADC3F92227754B35B27F609B4E1337E0F382A4B9594D072F7792BD9F52579`。接续 U2u，在 `selection_input_tests.rs` 的 `open_mixed_group(false)` 内选择共边，核对 `actions.rs`、`native.rs`、`document/regroup.rs` 和 `batch/member.rs`，保留跨父级与共享定义检查。U2z 要区分旧平面与盒的激活默认值、米制填充间距和场景引用。发行范围不变。
+
+## M349 剖面图层、场景与旧显示开关
+
+- U2x。对照 `400d6bda^` 的 `core/section.py`、`core/scene.py:498`、`core/saved_views.py:186,346` 和 `tests/test_layers_panel.py:293`。旧 Qt 允许剖面挂图层，隐藏所属层时暂停剖切。原生版新剖面采用当前绘制层，旧版放在默认层。盒不挂图层。原工作台缺少剖面菜单项，图层行与换选保护测试也无法发起改层，新增 3 项先复现。
+- `SectionEdit::AssignLayer` 只允许当前修订、具备资源写权限的原生工作台单步提交。新建目标层与改层共用一次事务。检查目标、显式源和可能随动停用的其他活动面。锁层仍切割，阻止预览与落盘，包含零位移预览。重复选同层不消耗撤销或重做。图层改名更新剖面和存有隐藏层的场景。提交、撤销、重做按当前文档事件回执恢复平面 ID，切换选区后的旧菜单不可移用。
+- `checked_view` 与 `SectionVolume` 共用显示层集合。临时隐藏后恢复原切割，场景捕获有效切割，隐藏时保存的场景重新调用后保持停切。旧 Qt 场景没有 section 字段时，缩略预览与调用保留原来的框线和切割开关。明确 active 为空时停切。旧场景的填充和线型仍按自身样式恢复。
+- `FM 41` 在平面有非默认图层时包装原版本。content_format 保留图片、场景、曲线或其他格式的原验证链。旧默认层文件不变。拒绝降级、无效层、盒上附层及错绑编号。旧 Qt 的 section_planes、section_boxes、数值活动编号及未转换的填充等仍单列 U2z。先核对原始字段和全文件重编码，再考虑转换。
+- 13 组内核测试 300 项通过，另有 3 项发行性能测量默认跳过。重开测试第一次未命中原剖面，夹具只存模型，未存相机。按原标准俯视视角重新拾取后，右键、改层复选、同层不记历史、图层行、旧对话框换选、中文属性和锁层 M/Q 共 4 组通过。工作台相关范围 267 项通过。默认跳过的 9 项中另跑 8 项离屏图形测试通过，包含独显和单列的 DX12 软件适配器用例，另 1 项性能测量待验。
+- [新增 section-layer](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-082655/log.txt) 92 步，7 张图。检查方块两侧像素与拾取。隐藏层显示完整方块，重显、锁层和重开均保留原切割，反转后切换到另一侧。样例中剖面 ID 1，图层 Cuts，内层格式 7，交叉填充，法线朝负 X。[关联 17 项](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-082730/log.txt) 61 张图，18 份模型按标识映射与历史输出相符。两次均为后台单客户端增量输入回放，首显前置底、透明、禁激活并允许鼠标穿透，全程无系统焦点，退出码 0。DX12 两次都在内部第 3 次尝试恢复，使用 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。两批最长帧间隔 3.659 和 3.385 秒，不作性能验收。上次全量 M341。另以更新后的 CLI 只读打开 122 份 FM，目录文件名与摘要保持不变。
+- [调试版](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M349-20261227-083308/formo_workbench.exe)，SHA-256 `7B5E552446A4D3B426C79BCF9B4D73BDD2ABC02B6E84DB28BF715CD278108796`。本地检查点 `checkpoint/formo-M349-20261227-083308`。下一项 U2y 需区分图层行选择、当前绘制层和模型选区所属层。保留 `viewport_parts.rs` 的全覆盖选区语义，核对顶点、混合局部选区、图片、注记和剖面。继续单客户端后台增量回放。未做普通鼠标、系统文件对话框或干净 Windows 验收。未改变 Alpha 发行范围，未发布。
+
+## M348 独立参考图片改层与剖面兼容性排查
+
+- U2w。核对 `400d6bda^` 的 `core/layers.py::taggable`、`views/main_window.py::_assign_layer` 与 `core/history.py::AssignLayerCommand`。集成前单图、多图、目标选择、换选及受保护目标共 5 项工作台回归均复现改层不可用。单张或多张图片没有普通对象 ID。`actions.rs` 保存原始选区，菜单和实体信息按当前版本、图片与顺序核对。仅当所有源图片可编辑时允许改层。对话框或下拉列表换选后不可移用。
+- `native.rs` 依据选区类型路由到同一文档。`document/regroup.rs` 和 `batch.rs` 复用既有图层及图片校验，按材料名称唯一解析原放置记录。只改 layer，不改图块、材质、叠放次序、透明度、位置与未选图片。新建层与改层只提交一次。全同层无事件，部分同层时仍按原点击顺序回选。保留组和组件边界，未开放外部配方写入。提交、撤销和重做后从可见图片重建整组选区。
+- 内核 material_images 等 12 组共 266 项通过。工作台定向 85 项通过。扩展范围 469 项首轮 457 通过、7 项默认跳过、5 项失败。图片旋转、两项缩放、组内剪切和软边焊接失败时编译仍在进行，其中三项明确报等待模型命令超过 5 秒，另两项错误详情未完整保留，原因未定。编译结束后用同一测试程序、相同断言与时限将 5 项串行复测三轮，15 次全过。原范围复跑 462 通过、7 项默认跳过。另跑离屏图形测试 9 项通过。保留复测日志和首轮失败记录。
+- 增量桌面回放。M341 之后的透明置底保护首显前生效，串行两次，退出码均为 0 且未获得系统焦点。实际为 Dx12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。[新场景](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-075129/log.txt) 共 94 步，8 张截图。检查[右键菜单](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-075129/reference-layer-menu.png)与[重开画面](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-075129/reference-layer-reopened.png)，文件中 West 在默认层，East 在 Elevations。重开核对两处采样和完整场景，单独移动 East 125 mm 后撤销。[关联回放](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-075201/log.txt) 覆盖图片、图层和混选 19 项，59 张截图，19 份 FM 与前次基线按标识映射后吻合。两轮最大后台帧间隔分别为 5.690 和 10.480 秒，不据此验收性能。上次全量 M341。CLI 只读打开 121 份 FM，核对整个样例目录的文件摘要未变。
+- U2x。旧 Qt 的 `formats/igz.py` 分别保存 section_planes、section_boxes 与显示开关。`core/section.py:143` 与 `tests/test_layers_panel.py:293` 证明平面有可选图层，隐藏时停止剖切，盒没有此字段。Rust `model/fm_input.rs` 读取 sections，`model/cuts.rs::Section` 尚无图层。后续需核对旧 UID、场景引用、停切与恢复、版本和读写保真。`model/document/display.rs` 构造剖切体时需按场景实际图层过滤，保留活动状态，以便重新显示时恢复。隐藏边框与停切需分开。核对锁层平面改动和切换时对其他平面的影响、右键目标与历史复选。`scenes/qt.rs` 尚未验证带剖面的旧场景，不能把 UID 直接当作原生引用。未放宽文件拒绝条件。
+- U2y。旧 `views/layers_panel.py::_mark_selection` 独立提示模型选区所在层。`inspector.rs` 尚未区分这个提示与图层面板自身的行选择。后续需保留批量锁定、显隐的行目标和当前绘制层。普通鼠标、系统文件对话框、干净 Windows 待验。
+- [独立调试版](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M348-20261227-075214/formo_workbench.exe)，SHA-256 `6BE8AEA33EA68441B54C08C52A598543683A5FBB7295767A99B10819766353BA`。本地检查点 `checkpoint/formo-M348-20261227-075214`。下次先核对期间改动和隔离工作树，再按缺口继续。仅本地开发，未改 Alpha 范围，未发布。
+
+## M347 顶层辅助对象、尺寸、引线与几何混选改层
+
+- U2v。对照 `400d6bda^` 的 `core/layers.py::taggable`、`views/main_window.py::_assign_layer`、`core/history.py::AssignLayerCommand`。迁移前工作台 72 项聚焦测试中 6 项失败，复现仅标注、辅助线圆和混选不能改层、右键入口缺失。右击尺寸或引线时沿用左击拾取优先级，命中已选标注保留完整选区。属性读取原始行的指定层，过滤隐藏或锁定的图层时保留原索引。
+- `app.rs` 和 `native.rs` 传递当前文档、版本、几何选区及三类项目行。`document/regroup.rs` 复核原行、顶层范围、可写层及几何约束。`dispatch_with` 只对原生工作台提供改层事务，允许只有项目行的真实写入。辅助对象复用移动补丁，尺寸和引线只交换图层字段。撤销重做复核资源授权。保留尺寸绑定、双面材质、UV、共享实例和同层项的选区。再次选择同层时不生成事件，工作台在文档、版本和编辑范围不变时复核并保留标注选区。显式顶点、组内局部、参考图片与剖面不走此入口。
+- 工作台聚焦 77 项通过。内核 12 组 264 项通过，含资源授权与默认层读回。工作台相关回归首轮 1,162 项通过，3 项 `mixed_closed_` 触发 `selection_input_tests.rs:156` 的 5 秒等待上限。相同程序和超时设置单独串行复跑三轮，三项均通过，整轮分别用时 1.03、1.22、1.26 秒。首轮超时原因未定。13 项默认忽略中另跑 9 项离屏，DX12 独显 NVIDIA RTX PRO 6000 Blackwell 全通过。4 项性能探针未跑。
+- 后台增量回放 `qa-20261227-070800` 跑完 `mixed-layer` 101 步。新建 Panels 同时移入一个面、一个实例、辅助点、尺寸和引线，撤销重做，仅选后三项移回默认层，核对仅省略三项 layer，撤销重做后重新打开，M 移共边 125 mm 并撤销。应用内截图 9 张。相关 `qa-20261227-070848` 的 21 项见 [回放清单](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M347-20261227-070844/replay-evidence.json)。两批共 92 张 1500×880 应用内截图。21 个旧场景的 FM 按声明顺序统一标识及证明值后与各自基线相同，保留拓扑指纹。两批分别记录 15 和 148 次后台帧间隔提示，最长分别为 4.678 秒与 10.386 秒，未作性能验收。两次都在首显前全透明置底、禁止激活、鼠标穿透，结束日志确认未获系统焦点。桌面回放使用同一型号的 DX12 独显。上一次大类全量是 M341，本轮为增量。另用现有 CLI 只读查询 120 份样例，核对目录内容和文件哈希不变。
+- [独立调试版](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M347-20261227-070844/formo_workbench.exe)，SHA-256 `789359215975EBC6A8062C843199A784539FC94ABD989C49008D53EEEB3D4947`。本地检查点 `checkpoint/formo-M347-20261227-070844`。下次先核对期间修改，保留隔离分工，优先核对参考图片的独立图层字段及 FM 重开。`document/layer_rename.rs` 已处理图片层名。`model/cuts.rs::Section` 未见图层字段，剖面需先判定存储和兼容范围。日常增量，功能大类结束再全量。普通鼠标、系统文件对话框和干净 Windows 待验。未改变 Alpha 范围，未发布。
+
+## M346 整张网格加选顶点的改层保护
+
+- U2u。M345 复审提出的边界。双击独立矩形，按 Ctrl 加选角点和另一矩形的一条边。旧的部分选区判定发现整张网格已覆盖全部边面，会按整件发送该网格并丢掉单独加选的角点。selection_layer_explicit_vertex_on_whole_sheet_never_disappears_from_mixed_pick 首次在命令仍启用处失败。actions.rs 在全选和局部混选时都禁止含显式顶点的改层，app.rs 同时保护属性命令。检查原几何、选区和减选后的恢复。其他工具和内核保持 M345 的实现。
+- 66 项针对性、1,039 项关联工作台测试通过，默认忽略的 4 项离屏显卡检查另跑通过。增量 qa-20261227-063327 通过 selection-layer、tree-layer、layer-rows、annotation-unique-vertex 共 4 项。显式角点与完整选区同时选中由工作台输入测试直接覆盖。DX12，NVIDIA RTX PRO 6000 Blackwell。首次显示前透明置底、穿透且无激活，日志核实全程无焦点，已退出。22 次后台帧间隔，最长 2.954 秒。应用内截图 20 张，1500×880。4 份关联 FM 规范化一致。119 份样本 CLI 只读打开前后哈希不变。未重复 M345 内核测试，上次大类全量 M341。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M346-20261227-063420/formo_workbench.exe`，SHA-256 `8235FE1E81AEC9DEAF98C556FBC44A0487426834DC1F6D5978F1D25D27198792`。本地检查点 `checkpoint/formo-M346-20261227-063420`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M346-20261227-063420/`。先核对期间改动。后续核对辅助对象、标注与整件混合改层的存储、历史及入口。继续保留 S11a、U4i、IFC、D13d 等限制。普通鼠标及系统文件对话框、旧版客户端和干净系统未验。未扩大 Alpha 范围。
+
+## M345 顶层局部边面与整件混选分层
+
+- U2u。400d6bda^ 的 core/layers.py::taggable、views/main_window.py::_assign_layer、core/history.py::AssignLayerCommand 允许边面和整件同层操作，过滤同层行，并可同一步新建层。旧版也支持标注、辅助对象和参考图，原生需单独核对各类地址、存储格式和保护条件。组内整件仍走 U2r。
+- 三个开发树、回放树和集成树以 5ed80874 的 M344 源码为基线。actions.rs 将替换时的局部选择校验移入 RowTargets，同时核对改层对话框、命名和图层行。inspector.rs 显示实际的局部行标记，混合值显示「混合」。app.rs 阻止局部选择落到整件分支。native.rs、document/regroup.rs 在原文档内复用 DefineLayer、SetAttributes、AssignLayer 和编辑历史。只改原行图层，保留双面贴图、材质、软边、尺寸和其他实例。默认层清空标记，同层空操作不记历史。
+- 初验 8 项中 5 项因原入口禁用失败。接通后 58 项中 3 项失败。两个断言未计入属性修改产生的拓扑历史，第三个在弹窗尚未退出时模拟换选。现在逐条检查元素数、无重映射、前后历史衔接，并分帧验证同一网格换选和实体信息下拉框。后台首轮 qa-20261227-062052 在第 70 步停止。回放误认为清空层标记后会恢复旧历史编号。topology/lineage.rs 的每次变更均接续上一条，即使属性值相同。修正回放，逐步验证历史前缀、输入输出、几何及其余场景，保留失败日志。复跑 qa-20261227-062228 已通过第 70 步、重开和移动。第 89 步撤销仍引用首次改层的快照，现改为保存时经过三次改层的完整场景，保持逐字段相等。
+- 工作台针对性 60 项、关联 1,156 项和内核 11 套 251 项通过。13 项默认忽略，单跑其中 9 项离屏显卡测试通过，另 4 项为性能测量。增量 qa-20261227-062343 的 selection-layer 93 步、qa-20261227-062411 的 16 个关联场景通过。DX12，NVIDIA RTX PRO 6000 Blackwell。后台帧间隔记录 10 和 72 次，最大 1.367 和 3.314 秒，不作普通交互性能结论。首次显示前透明置底、穿透且无激活，成功场次均记录全程无焦点并退出。应用内截图 9 + 66 张，1500×880。16 份关联 FM 规范化一致，重开、移动、撤销、再存与原三次改层状态规范化一致。119 份样本经 CLI 只读检查，目录哈希不变。上次全量 M341。复审提出的整张网格加选角点再混选其他网格的情形另验。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M345-20261227-062404/formo_workbench.exe`，SHA-256 `6360A78743D56ACBF5693CBA9BBA5071303D4549E9FEB15EFFB382EA58B2681E`。本地检查点 `checkpoint/formo-M345-20261227-062404`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M345-20261227-062404/`。先核对期间改动。普通键鼠、系统文件对话框和干净 Windows 待验。未扩大 Alpha 范围。
+
+## M344 混选时替换组件
+
+- U4t。对照 400d6bda^ 的 views/main_window.py::_on_replace_component、replace_selection_with 和 core/history.py::ReplaceComponentCommand。旧版过滤非组件，菜单排除所有已选定义，卡片允许指定已选定义来统一组件。M343 的原生入口只接受纯组件。三个开发工作树、回放树与集成树从 1c90fabc 开始。
+- actions.rs 与 components.rs 分开记录完整选区和可替换的整件实例。native.rs 提交时绑定会话和修订，document/regroup.rs 复用独立化的整件与局部校验及原替换事务，保留普通组、未编组点边面、辅助对象、尺寸和引线的精确选择。沿用原定义保留、绘图轴、尺寸、图片、锁层、共享引用和插件记录保护。组内替换仍禁用。
+- 初验 48 项中 5 项未通过，确认新混选入口与旧条件冲突。修复后分别加入组件卡片菜单打开期间变更选区、模拟局部旧选区指向组件两例。两例首次失败，前者会更改模型，后者会错误启用命令。现同时检查面板、右键菜单的原选区和每个目标是否为整件。选回原选区可继续。
+- 复测 50 项，关联工作台 1,144 项通过、12 项默认忽略，另单跑其中 8 项离屏显卡检查通过。内核 11 套 248 项通过。增量 qa-20261227-060544 的 mixed-replace 和 qa-20261227-060610 的 16 个关联场景通过，覆盖 U4q、嵌套、保留定义、独立化、原位解组、重开后 M 移动共边。DX12，NVIDIA RTX PRO 6000 Blackwell。第二批初始化第二次成功。两批记录 7 和 67 次后台帧间隔，最大值 1.868 和 2.417 秒，均在起始阶段。不据此推断普通交互帧率。首次显示前透明置底、鼠标穿透，全程无前台焦点，均已退出。应用内 1500×880 截图 6 + 63 张，16 份已有 FM 仅归一化生成 ID 和绑定校验值后与基线相同。独立目录 118 份 FM 经 CLI 只读检查，目录文件哈希不变。此前大类全量 M341，下一项对照 U2r 顶层局部改层。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M344-20261227-060625/formo_workbench.exe`，SHA-256 `3594C7B887098143260FDF8090E3BEE99B76135A655CCA319173E17A08741449`。本地检查点 `checkpoint/formo-M344-20261227-060625`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M344-20261227-060625/`。先核对期间改动。保留 S11a、U4i、IFC、D13d 等限制。普通键鼠、系统文件选择框和干净 Windows 未验。未扩大 Alpha 范围。
+
+## M342–M343 独立化时保留伴选项并接续 M
+
+- S11l。400d6bda^ 的 views/main_window.py::_on_make_unique 仅作用于组件。独立工作树从 939b1582 出发，2a1b3af5 冻结 M342 源码。actions.rs 恢复标注混选入口和辅助对象右键菜单，app.rs 与 native.rs 区分整件与局部选择。document/regroup.rs 对当前修订的组件集合和可选的自动改名逐项核对，原操作与选区同一条历史，主菜单、右键、撤销和重做共用。
+- M342。首次测试误把独立化后的尺寸端点校验值当作不变量。地址包含定义序号，应更新两端校验值，同时验证路径、边、端点和局部坐标不变。编辑菜单十行后需滚动，测试改用实际子菜单和滚轮，等滚动停止后点击可见行。复测 34 项、关联 1135 项、内核 241 项通过。另有 12 项默认忽略。
+- S11m。M342 对单独顶点伴选会禁用独立化，内核及工作台先复现。2a1b3af5 之上用首见顶点序号、可见原始端点、边来源和截断标志重建精确选区。隐藏一条边时，另一条可拾取边仍能提供公共端点。测试区分两条邻边都隐藏、仅余一条、软线、锁层、剖切盒截断点和重复行。保持普通复制、全选与反选规则。
+- S11n。40 项初验中 1 项在重做后按 M 报 permission。leaders.rs 的标注验证只识别纯局部或纯整件。现仅接收工作台真实目标、绑定原网格的局部批量移动、不同整件的平移和有序的辅助对象及标注移动。按对象朝向反算局部向量，逐项校对世界位移。保留原工作台权限、事务、相邻拓扑和引用检查。新增旋转 90°、错误位移、越序、重复和失效引用测试。预览不提交，确认一次，撤销、重做和重开后核对整份 FM。
+- M343 隔离集成内核 245 项通过。工作台定向 50 项、关联 1137 项通过，默认忽略 12 项中另测 DX12 独显离屏 8 项通过。4 项性能测试未运行。最终回放新增六帧验证 M，普通程序及测试程序分别从合入的源码构建。054231 单客户端后台增量的 2 项、054311 关联 16 项均通过。后端 DX12、NVIDIA RTX PRO 6000 Blackwell Workstation Edition，关联组初始化第 2 次恢复。均有首次显示前保护和无系统焦点记录。57 张截图、18 份场景，保留的新例 2 份，其余与 M341 归一后相同。顶点保持在共边上端，M 向右 125 mm 带动三边两面、独立组件、辅助点和引线文字，下端、底边尺寸和原组件不动。一次撤销后保存重开再移整条共边。开发版 117 份 FM 的 CLI 只读查询后哈希未变。本轮增量，最近全量见 M341。先接续 U4q、400d6bda^ 的 _on_replace_component 和 components.rs 的 can_replace_components，区分开始时的伴选和菜单打开后选区发生变化，保留目标绑定、未放置定义与编辑范围的保护。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M343-20261227-054327/formo_workbench.exe`，SHA-256 `455C96C1DF4521D30E4AF83846960886EE873B4487D160E08EC27CA99408C6BC`。本地检查点 `checkpoint/formo-M343-20261227-054327`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M343-20261227-054327/`。先核对期间改动。保留 S11a、U4i、IFC、D13d 等限制。普通键鼠、系统文件选择框和干净 Windows 未验。未扩大 Alpha 范围。
+
+## M341 原位解组保留带尺寸的邻面
+
+- S11k。M340 的原位解组曾报 object_in_use。先核对 6a6d1e10 和隔离工作树。内核新增 3 项中 2 项先复现，再由 document/loose.rs 在首次确认直边接触时保留原有带尺寸的网格编号。沿用 topology::join::plan 和已有来源映射。验证单击和双击面、两侧绑定、跨件尺寸、插件引用和仅包围框重叠。两侧均须保留原编号、不能确认后续接触或无法保全插件引用时拒绝。
+- 工作台回放覆盖两条不同路径。原位解组后只选新面和四条边，撤销恢复原组、第二个辅助点、尺寸和引线，重做再次回选释放几何。重开移动共边 125 mm，实际尺寸由 1 m 变为 875 mm，界面按米显示 0.88。另一路先移开组 1250 mm 再炸开。原散边、右面与绑定均保留。
+- 仅测试入口 desktop_replay.rs 在首次显示前为自身窗口设置全透明、鼠标穿透、禁止激活和置底，拦截后续置顶或改样式请求，逐帧检查并过滤系统剪贴板与焦点操作。后台截图来自应用渲染结果。普通客户端显示行为不变。
+- 同源隔离集成内核 239 项通过，工作台定向 30 项、关联 1132 项通过，12 项默认忽略。单独核对本轮 1447 项清单的测试程序后，离屏 8 项通过，4 项性能试验未运行。场景缩略图首次初始化重试至第 10 次恢复。早先一次使用旧缓存的离屏结果排除。Windows DX12，NVIDIA RTX PRO 6000 Blackwell Workstation Edition。051152、051227 后台增量分别通过 2 项和 11 项，共 37 张图。051438 单客户端全量通过 278 项及 75 步建模，含 move-axes、inset、window、room。剪贴板组 0–1129，后续覆盖至 1198，130 和 979 这次通过，保留偶发记录。492 张 PNG、367 份 FM，359 份匹配 012558，8 份匹配后续增量。按出现顺序归一标识符及对应引用，保留绑定校验值的相等关系和拓扑指纹。见检查点 replay-evidence.json、full-evidence.json。增量和全量均记录首次显示前保护和无系统焦点结束。开发版 115 份 FM 的 CLI 只读查询未改变文件。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M341-20261227-051242/formo_workbench.exe`，SHA-256 `DDB027BBD315596977F0A4D9AAE88CA09FCC5BB979AD00860CEAFDC2CB3CAB17`。本地检查点 `checkpoint/formo-M341-20261227-051242`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M341-20261227-051242/`。接续前核对期间改动与 939b1582 上的三开发、测试和集成工作树，再处理 S11l 组件独立化伴选。日常增量，大类收尾全量。保留 S11a、U4i、IFC、D13d 等限制。普通键鼠、系统文件选择框和干净系统未测，Alpha 范围不变。
+
+## M340 混选辅助对象或标注时炸开单个组
+
+- S11j。旧版 400d6bda^ 的 views/main_window.py::_on_explode_group 在选区中查找组。原生以单个顶层组为限。三开发和测试工作树从 0f91a3f4 出发。集成保留 M339 的截图修正，按 4801b201 校对生产源文件。
+- actions.rs、app.rs 对当前伴选项核对可见性、编辑范围与原始索引。document/regroup.rs 只接收绑定当前修订、单步、顶层容器的 Ungroup。由既有解组计划恢复原边、面及实例。撤销恢复原组和伴选项，重做只选择已释放的几何。保留图片命令、多组、内层混选、过期及绑定冲突的保护。
+- 首轮 26 项工作台验证中 1 项失败。辅助对象有独立右键菜单，快捷键已通而菜单漏项。补入相同启用条件下的“炸开组”，复测 26 项通过。隔离集成内核 regroup、history、events、members、assembly、element_visibility、fm_attributes、removal、dimensions、leaders 和 material_images 共 234 项通过。
+- 025753 首次桌面回放第 45 步缺辅助点。闭合组优先于组面上的同位辅助点，见 selection_input_tests.rs 已有的独立组件案例。脚本改选右侧未封组面上的第二个点，要求解组前和撤销均选中索引 1，区别于建组时的索引 0。保留原拾取规则。
+- 025904 改选后，原网格带有尺寸，炸开时需并入释放件。document/loose.rs 的普通直边合并保留释放件编号，document/removal.rs 拒绝移除带有尺寸的邻件。030158 软件渲染验证拒绝前后原修订与整份场景不变，脚本未先拾取移动基点，随后移动未发生。补入整组 M 点基点、输入 -250mm,0,0 和边界核验。030338 软件渲染复查，移开 250mm 仍和封面后留下的边框重叠，按设计拒绝。改为 -1250mm,0,0，量得离原边框 250mm，离散边 350mm。与带尺寸邻件相接时的保留策略需单独核对。
+- 工作台 1128 项通过，默认跳过 12 项中另跑 DX12 RTX PRO 6000 离屏 8 项通过，4 项性能测试未跑。114 份 FM 在 CLI 中只读查询且哈希不变。独显增量 qa-20261227-030538 成功，未占前台。8 张截图、1 份场景模型。重开后移动右面左边 125mm，尺寸由 1m 变为 0.875m，已释放的面与散边不动。独显全量 qa-20261227-030618 通过 14 项，含剪贴板 130 和 979。用户暂停时停止在 move-axes，53 个 FM 中 52 个与前次全量匹配，未完成的 move-axes.fm 拓扑历史不同。该次不记全量通过，S11k 合并后重跑。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M340-20261227-030557/formo_workbench.exe`，SHA-256 `3FDD793BD39BB052ABDCA6FC4C9B3B54C9C3B0D0EF874913E6A974490B838713`。本地检查点 `checkpoint/formo-M340-20261227-030557`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M340-20261227-030557/`。先核对期间改动，再接续 S11k 解组共边时保留带尺寸邻件。保留 S11a、U4i、IFC、D13d 等限制。普通键鼠、系统文件选择框和干净系统未测，Alpha 范围不变。
+
+## M339 混选标注时用 Q 旋转、复制和阵列
+
+- D12m。400d6bda^ 的 tools/rotate.py 取组和局部几何，并另收集辅助对象。标注不单独旋转。三个隔离开发工作树从 3369d8d8 出发，分别处理旋转历史、引用与存储、工作台输入。测试工作树补两条场景。主线程集成并复核生产入口。
+- 初测 4 项失败，Q 被禁用。actions.rs、app.rs、modeling_tools.rs 让顶层混选保留标注，定轴时记录选区与版本，落点时复核。只有标注、失效行、基点后缩减为另一有效选区均不提交。viewport_leaders.rs 用当前旋转矩阵预览绑定端点，复用内核标注布局。工作台验证鼠标预览与落点的文字位置差小于半像素。若旋转使原尺寸失效，操作原子拒绝。
+- 第一轮接通后两项暴露原件旋转会丢混选。document/redraw/motion.rs 在原事务绑定伴选行，按拓扑变化核对原面与边，无法证明的情况整批清空选区。单独选面改角时事件记录的是相对于前一角度的变化，历史保存的是相对于原始图形的变化。单独绑定实际改角事件，拒绝内容相同的另一份事件和过期修订。native.rs 统一恢复继续编辑和撤销重做选区。document/array.rs 核对同一方向、中心与角度，旋转副本的历史保持首次撤销才恢复标注。
+- 023044 首次回放第 117 步在重开后移动原面时失败。测试原本要求整组记录完全相同，未区分几何变化产生的拓扑历史。改为单独核对新历史只有一条、前后指纹不同、输入输出为 6 点 5 边 1 面且无重排，再核对所有对象、所有原型、原四角、尺寸绑定、引线和辅助对象。此处只改回放。
+- 023331 枚举独显失败后使用 DX12 Microsoft Basic Render Driver，已将本测试进程调至低于正常优先级。12 项完成的 FM 与原基线一致，在 reference-turn 的像素检查中止。截图已写出。desktop_replay.rs 原先在跳帧时直接返回，可能漏掉该帧唯一的回执。现将截图引用保留到下一次脚本步骤，desktop_replay_preferences.rs 的九处像素验证继续使用原取样位置和阈值，应用仍只收到一次原事件。仅回放程序有改动，软件后端本轮未通过。
+- 内核 array_relayout、rotation、redraw、dimensions、leaders、history、events、regroup、removal、element_visibility、fm_attributes、members、assembly、material_images 共 311 项通过。工作台 1123 项通过，另 12 项默认忽略，其中 8 项在 DX12 RTX PRO 6000 离屏通过，4 项性能测试未跑。113 份 FM 的 CLI 只读核对通过且哈希不变。增量 023258、024640、024944、025156 均为 DX12 NVIDIA RTX PRO 6000，后三批分别在第 3、2、5 次成功初始化。后台单客户端 2+12+22+2 项全部通过，无系统焦点。reference-turn 重叠一次，共 37 个不同场景。rotation 282 步，room、modeling 含第 75 步。既有 FM 归一化标识和证明令牌后保持一致，保留拓扑指纹。新场景单独留样。详见 replay-evidence.json。M340 混选炸开组完成后全量回归。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M339-20261227-023328/formo_workbench.exe`，SHA-256 `03C742244AA4001C6E59FCB5A581F1C1BBC4ED5C0CC4077CA4229686F287BE8F`。本地检查点 `checkpoint/formo-M339-20261227-023328`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M339-20261227-023328/`。先核对期间改动，再接续 S11j 单组与辅助对象或标注混选时炸开。保留 S11a、U4i、IFC、D13d 的限制。普通键鼠、系统文件选择框和干净系统未测，Alpha 范围不变。
+
+## M338 混选标注时用 M 复制和阵列
+
+- D12l。400d6bda^ 的 tools/move.py::_make_copy_builder 取组、边、面和辅助对象。此前预览已排除标注，提交却拒绝混选。先复现 5 项工作台测试失败。三个开发工作树分别处理复制历史、引用和重开测试、视口输入测试。主线程核对四个工作树与 M337 的差异，集成生产调用。测试工作树补两条回放并串行运行集成版本。
+- modeling_tools.rs 和 actions.rs 复核层、剖切、可编辑范围和选区。app.rs、native.rs 只在首次 M 复制时把原标注交给 document/array.rs。复用单次文档事务，核对根层原件、辅助对象、位移和标注行。伴选记录不进入阵列源或 FM，改数和重做只选副本。再按 Ctrl 切回普通移动仍跟随绑定端点。不复制标注绑定。原先直接拒绝复制的回归用例改为验证发生实际冲突时整批回滚。
+- 首轮截图中底栏正确，实体信息仍提示文字会移动。inspector.rs 与 annotations.rs 现共用选择判断，复制时按钮显示“应用复制”。单独验证面板输入 500 mm，只有辅助点或另带一条边时标注均保持原位，撤销恢复原混选。
+- 内核增量 262 项，工作台增量 1,096 项通过，默认跳过 11 项中另跑 8 项 DX12 离屏通过。后台桌面增量 020332 新增 2 项、020358 相关 14 项、020505 同一圈墙和基础建模 2 项至第 75 步。面板修正后 021043 两项及 021112 六项通过，含 tree-move。共 19 个不同场景。均记录无系统焦点，独显 Dx12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。除 020358 外分别于第 8、4、3、2 次尝试恢复 DX12。两张预览图确认标注提示与按钮。核对复测及已有 FM 的标识对应关系和其他字段。111 份示例经 CLI 只读查询哈希不变。大类未结束，本轮未重跑全量。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M338-20261227-021104/formo_workbench.exe`，SHA-256 `8F9562C4E87CD52E03292D51E10A83B41C07406D72BCFB572D8F704083B4D66D`。本地检查点 `checkpoint/formo-M338-20261227-021104`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M338-20261227-021104/`。先核对期间改动，再沿 D12e 对照 tools/rotate.py 的 gather_targets 和 _moved_guides，验证 Q 的旋转、复制及阵列，区分随顶点更新的尺寸与留在原处的文字。继续跟踪 S11a、U4i、IFC、D13d。普通键鼠、系统文件选择框和干净系统未测，Alpha 范围不变。
+
+## M337 几何与标注混选时建组和制作组件
+
+- S11i。400d6bda^ 的 views/main_window.py::_on_make_group 和 _on_make_component 仅收集边、面和组。新版混选尺寸或引线文字后这两个入口都曾禁用。先复现 5 项输入失败。开发分工为内核历史、引用与文件保护、视口输入。主线程在独立工作树集成并与主目录逐文件核对，测试单客户端后台串行。
+- actions.rs 在命名时核对原局部选区、项目行、版本和编辑范围。native.rs 与 document/regroup.rs 在同一次操作中保存辅助点、尺寸和引线原始选择，撤销复选、重做只选新建项。图层、剖切、组件隔离和尺寸引用检查仍生效。拒绝会吞并受测原件的操作。核对 M 移动时以鼠标放置后实际保存的偏距为准，尺寸和引线偏距都须准确增加 125 毫米，原锚点不动。
+- 增量。内核 202 项通过。工作台 1,089 项通过，11 项忽略中单跑 8 项 Dx12 离屏通过，3 项性能未跑。原生桌面三批 qa-20261227-015215、qa-20261227-015239 和 qa-20261227-015358 共 20 项通过，含 2 项新增和 16 项相关套件，另有连续建筑、基础建模至第 75 步。两个新样例各留 1 面在外，1 面进入组或组件，保留 2 个辅助点、1 条引线文字和原件上 1 米关联尺寸。20 份既有模型按 M336 规则归一后与基线一致。Dx12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，单客户端后台运行，未取得系统焦点。另在命令行只读查询 109 份 FM，哈希不变。本轮未重复 M336 全量。最后一批 DX12 在同一进程第 3 次尝试恢复，未转软件渲染，原因待观察。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M337-20261227-015307/formo_workbench.exe`，SHA-256 `673084E258992E4A5A2674449014A0B6573962A7F44A7FCDA1EDD73A848037E9`。本地检查点 `checkpoint/formo-M337-20261227-015307`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M337-20261227-015307/`。先核对期间改动，下一轮沿 D12e 对照 tools/move.py::_make_copy_builder，核对 M 加 Ctrl 混选复制、预览、改数和撤销。完整复制标注绑定与 Q 旋转须单独定界。继续跟踪 S11a、U4i、IFC、D13d。普通键鼠、系统文件选择框和干净系统未测，Alpha 范围不变。
+
+## M336 混选标注时复制与剪切几何
+
+- 400d6bda^ 的 views/viewport/clipboard.py 中 copy_selection 和 cut_selection 只处理几何。原生工作台在混选标注后禁用命令。先复现 5 项失败。3 个开发工作树分工处理内核、引用回归和视口测试。主线程接入命令、提示和历史。测试工作树维护唯一后台回放队列。
+- M15c、M15d。actions.rs、native_clipboard.rs 与当前可见可编辑的行核对，只计算几何的粘贴基点。native_removal.rs、native.rs 在确认框和提交时分别核对会保留和会删除的行，换选或取消不提交。document/removal.rs 复用原始行及图层校验。保留项不占删除额度。撤销一条历史复选原边面、辅助对象、尺寸及引线文字。只有剪切成功才替换内部剪贴板。只选标注、组内混入项目标注或会破坏引用时继续拒绝。Delete 的范围与 M 的联动保持原行为。
+- 内核 222 项，工作台 1,084 项通过。11 项忽略中单跑 8 项 Dx12 独显离屏均通过，3 项性能未跑。输入测试中一处粘贴坐标在屏幕外，改用可见的 250 毫米间距并核对落点。独立命令行只读查询 107 份 FM，哈希未变。增量 qa-20261227-012158、qa-20261227-012218 共 14 项通过，12 份既有模型一致。全量 qa-20261227-012558 默认 270 个具名套件及建模至 75 步一次通过，未启用可选插件。clipboard 套件 1,130 步，含后续扩展覆盖 1,199 个步骤，130、979 未复发。保存 446 张截图。统一临时 ID、引用及命名空间后，349 份 FM 匹配 M333 全量，10 份匹配本类增量，拓扑指纹保留。Dx12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，单客户端原生后台回放，全程未获得系统焦点。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M336-20261227-012347/formo_workbench.exe`，SHA-256 `576AD82003AD7DD8CD8F66C28773EE6FCE0E3E9210542648180B1B07157758CE`。本地检查点 `checkpoint/formo-M336-20261227-012347`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M336-20261227-012347/`。接续前核对期间改动，下一项沿 S11g 核对建组和制作组件。S11a 共享定义内封组、U4i、IFC、D13d 继续单列。普通键鼠、系统文件选择框和干净系统未测，Alpha 范围不变。
+
+## M335 独立地形跨项目复制和插入
+
+- M13d。400d6bda^ 的 core/terrain_mesh.py::terrain_group 创建普通三角面组，core/group.py::copy_group 保留组属性。原生地形另有地形显示设置和测量引用。先复现四处工作台失败，涉及原位粘贴、普通放置和缺少限制提示。三名开发分别负责内核、文件及引用回归、输入测试。测试负责串行回放，主线程负责工作台提示、审查与集成。
+- document/clipboard.rs 在捕获时检查纵断面和测量绑定，后续组件重联和跨项目导入保持此范围。两端旧编号相同也不重绑。无绑定快照不受其后添加的剖面影响。带绑定的快照即使原件解绑也须重新复制。单地形插入保留组名、图层和材质，原有项目级受保护数据及自动套组检查仍适用。native_clipboard.rs 和 actions.rs 用同一个判断解释禁用原因，键盘显示短时提示。剪切仍需逐次核对、确认。独立地形仅在顶层放置。
+- 内核 16 套 290 项通过。工作台 1079 项通过，11 项默认忽略中另跑 8 项 DX12 离屏通过，3 项计时未跑。中英文 Ctrl+V、Ctrl+Alt+V 禁用提示保留选区、修订和 FM 内容。Windows 开发机 DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，后台增量 qa-20261227-010416、qa-20261227-010444、qa-20261227-010938、qa-20261227-011118，单客户端未获系统焦点。terrain-transfer 和 terrain-insert 重开后分别修改等高线、撤销和起伏，原件峰顶 0.6 m，目标 0.5 m。35 个点的平面位置保持一致。原位粘贴 X 为 0，插入 X 约 0.5 m。24 项关联回放、剪贴板 1130 步、连续房间与末段建模通过。54 张应用截图，75 份既有 FM 比对一致，CLI 只读查询 105 份样例哈希未变。上次大类全量见 M333，当前剪贴板大类仍在检查混选行为。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M335-20261227-010705/formo_workbench.exe`，SHA-256 `DA021720FBA42A3D38A038BA2FB37768B11AD7B3DE951779F5518E53226A472D`。本地检查点 `checkpoint/formo-M335-20261227-010705`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M335-20261227-010705/`。核对期间修改后，沿 M15a、M15b 查局部几何和尺寸或引线文字混选时的复制与剪切，保留引用保护和删除确认。继续记录 S11a、U4i、IFC、D13d 与剪贴板偶发情况。普通键鼠、系统选择框和干净系统未测，Alpha 范围不变。
+
+## M334 原生立体字跨项目顶层转移
+
+- 400d6bda^ 的 views/main_window.py::_sync_foreign_clipboard 和 core/group.py::copy_group 保留另一打开项目的选择及文字设置。新工作台继续用内部剪贴板，不访问系统剪贴板。三名开发分别负责内核、文件与引用保护、工作台输入。测试负责后台回放，主线程集成、修正中英文去向提示和阵列复测。先在 M333 复现 6 项拒绝，合入后 lettering 14 项通过。
+- document/clipboard.rs 区分普通组、限顶层的完整原生字牌、仅原项目顶层的地形。转移前核对来源与涂装，目标重绑字形及共享家族。已转入的阵列数据不能转发，重新选中实物后可再复制。单牌模型插入沿用资源映射和原组位置。多根自动套组、嵌入父组、个别字形修改和丢失引用继续拒绝。可编辑的旧 assembly.fm 接收新原生字牌后保留原组、原型及设置，重开能继续改字。D13d 的旧 Qt 文字记录仍不转换。
+- 内核 19 套 381 项通过。工作台 1074 项通过、10 项默认忽略，另跑 8 项 DX12 离屏通过，未跑两项计时。扩展阵列用例后再过 18 项，涵盖复制和剪切后放置、3x 改 2x、逐步撤销重做、重开只改末件。后台增量 qa-20261227-005304、qa-20261227-005330、qa-20261227-005536、qa-20261227-005714，单客户端 Windows 开发机 DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，未获系统焦点。solid-transfer、solid-insert 从 I 改为 O8墙，源文件仍为 I。前者不带墙，位置不变，后者落点 X 约 0.5 m，保留 Signs 图层。24 条关联路径、剪贴板 1130 步、连续房间和末段建模通过。61 张截图，70 份既有 FM 比对一致。CLI 只读查询 101 份示例，哈希未变。本批为增量，大类全量见 M333。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M334-20261227-005333/formo_workbench.exe`，SHA-256 `7BBD1314479C0C9370FC787F25CDD3234CE63B0C839EFE55A29A18CE8A55C71A`。本地检查点 `checkpoint/formo-M334-20261227-005333`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M334-20261227-005333/`。核对期间改动后检查独立地形跨项目的条件，尤其测量引用、海拔、图层和纵断面。保留 S11a、U4i、IFC、D13d 及剪贴板偶发记录。普通键鼠、系统文件选择框和干净系统未测，Alpha 范围不变。
+
+## M333 顶层地形复制与整组复核
+
+- 对照 400d6bda^ 的 core/terrain_mesh.py::terrain_group、core/group.py::copy_group 和 views/viewport/clipboard.py。开发分工为内核、引用兼容和工作台交互，测试负责唯一后台回放队列，主线程集成并复核。此前整组复制与移除受阻。修复后又复现重开点选原件、面板仍修改副本的问题。app.rs 和 terrain.rs 同步视口、大纲及面板，清除旧拖动，显示序号以区分同名地形。复制测点地形不会触发导入时的视图重置。
+- batch/assembly.rs、terrain.rs 复用源网格及落位检查，要求独立、直立且满足存储精度。document/clipboard.rs 核对测量记录本身，撤销导入后复用同一序号不能把旧剪贴板绑到新记录。纵断面只跟随原件。native_removal.rs、document/removal.rs 限定当前复核的整组，保护纵断面、尺寸和插件引用。继续拒绝嵌入组、跨项目地形、布尔消耗与无确认删除。保持同一原生文档、事件及历史。
+- 内核 17 套 290 项。工作台以修复面板后的 1070 项通过为准，默认跳过 10 项，其中 8 项另跑 DX12 离屏通过，未测两项计时。后台增量 qa-20261227-002008 和 002040 共 25 项，002530 复验 11 项。全量 qa-20261227-002708，Windows 开发机 DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，全程单客户端未获系统焦点。264 个具名场景及末段 75 步建模通过，含剪贴板独立 1130 步、后续覆盖至 1198、立体字、地形、墙带和相邻开口。保存 431 张应用截图，抽查原件和面板等高线。规范化随机身份、引用及证明标记后，338 份 FM 与 230838 全量一致，11 份与新增场景基线一致。97 份调试目录样例经 CLI 只读查询，哈希未变。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M333-20261227-002753/formo_workbench.exe`，SHA-256 `3DEA49FC92A65353571208B70FFBFD4A7D4580B7EA75CA4907964840672A1677`。本地检查点 `checkpoint/formo-M333-20261227-002753`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M333-20261227-002753/`。复核期间改动后接续原生立体字跨项目顶层转移、单牌插入和资源重绑。保留 S11a、U4i、IFC、D13d 限制及剪贴板 130、979 偶发记录。未做普通鼠标、干净系统或发行验收。
+
+## M332 原生立体字整组剪切和删除
+
+- 400d6bda^ 的 views/viewport/clipboard.py::cut_selection 和 tools/select.py::erase_entities 通过 DeleteGroupCommand 移除整组。当前工作台保留原子事务、逐次确认和成功后才写入项目剪贴板的规则。先复现剪切禁用、删除提交失败、单字涂装后错误悬停及混选受阻。三名开发分别负责内核、输入和文件兼容，测试负责回放，主线程集成工作台、剪贴板和保护检查。
+- document/removal.rs 仅对已复核的顶层实体检查原生文字记录，复用 text3d.rs 原字形顺序和拓扑检查。拒绝个别修改、引用、锁定、过期及错误名单。另复现单个闭合字形 I 被当作布尔候选，已排除并保留普通盒子对照。document/clipboard.rs 仅在同项目顶层重联混选实例。native_removal.rs 明示字形、设置及剪切去向。带辅助对象、尺寸或引线文字的删除分开复核，剪切时辅助对象留在原位。普通配方、插件、跨项目及组内粘贴权限不变。
+- 内核 14 套 269 项通过，工作台 658 项通过。另测 DX12 离屏 7 项通过，2 项计时未跑。后台增量 24 项通过，含 solid-cut、solid-delete、19 项受影响场景、剪贴板 1130 步、连续房间和建模。单客户端未获系统焦点。只读核对 94 份 FM，哈希未变。 qa-20261227-000358、000440、000611、000752 共 42 张图，实际核对两种确认框的名称、编号、按钮、提示和剪切范围。2 份新增模型，另 62 份 FM 按声明的随机编号、关联和证明标记归一后与此前基线一致。DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。剪贴板第 130、979 步本轮通过，偶发原因未确定。上次大类全量见 M329。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M332-20261227-000537/formo_workbench.exe`，SHA-256 `94FE033DFFC7E7D9E61594A6BBE66B641C6E5A3C7C360AC348FD3B9473BCAD2E`。本地检查点 `checkpoint/formo-M332-20261227-000537`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M332-20261227-000537/`。先核对期间改动，再处理 M13、M16 普通独立地形组复制和移除。鉴别测量引用、等高线与图层，保留 S11a、U4i、IFC、D13d 和剪贴板 130、979 偶发。未做普通鼠标、干净系统或发行验收。
+
+## M331 空选时按悬停目标复核删除
+
+- 400d6bda^ tools/select.py::delete_selection_or_hover 曾按单击范围展开目标。Rust 空选 Delete 原先无效。先复现 3 项失败。app.rs 只在键盘分发后一帧内发出请求。viewport.rs 和 view_grid.rs 在当前活动窗格重取实际命中，排除视图方块、拖拽、遮挡、端点、场地标记和歧义。native_removal.rs 仅把临时高亮交给已有复核，确认时重验，取消或失败不清除之后的不同选区。没有放开父组删除、组件写入、配方或插件权限。沿用已有历史和事件。三名开发分工为拾取、复核和回归，主线程整合键盘、遮挡及弹框，测试单队列。
+- 内核关联 141 项、工作台 648 项通过。默认跳过 9 项，其中 7 项另跑 DX12 离屏通过，2 项计时未跑。后台增量 26 项通过，含 3 项新增、21 项关联、连续房间和建模。调整弹框后再过 7 项，复测 7 份 FM 与调整前一致。DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，单客户端未获系统焦点。只读 CLI 核对 92 份样例，哈希未变。 qa-20261226-234840、234906、235049 三批记录 50 张截图。27 份既有 FM 归一比对一致。最初的居中复核覆盖悬停面。chrome.rs 为悬停复核保留原命中点，在有空间时向另一侧停靠。235303 复测记录 17 张图，hover-delete-review 可同时看到高亮面、相邻面和确认内容。窄窗空间不足时保留居中。前次全量见 M329。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M331-20261226-235352/formo_workbench.exe`，SHA-256 `47C95C16E346C0D9A184F8A6C3320EC3ADAC4247CA84BA289EF5B86BE114619B`。本地检查点 `checkpoint/formo-M331-20261226-235352`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M331-20261226-235352/`。核对期间改动，再看 M16 完整原生文字组的剪切、复核及引用保护。S11a、U4i、IFC、D13d 和剪贴板 130、979 偶发另列。普通鼠标和干净系统未验，未发布。
+
+## M330 原生立体字独立复制和阵列
+
+- M13a。旧版 core/group.py::copy_group 保留文字设置。内核原先拒绝所有立体字，工作台 M、Q 和 Ctrl+C 三条路径复现。batch/assembly.rs 以现有工作台授权和 Host::lettering 检查原件，text3d.rs 复用原始轮廓和拓扑戳，按字序绑定各自的 UID。document/clipboard.rs 保持项目和顶层范围。单字涂装后，工作台过去仍会用无效的移动命令覆盖有效复制，native_clipboard.rs 现在要求整组冻结成功。混选实例保留共享关系。尺寸、插件数据、失配字形、锁定、跨文档、嵌套和普通配方继续受保护。三名开发独立处理几何、文件与引用、视口工作台，主线程集成，测试单队列。
+- 内核 260 项和工作台 512 项通过，默认跳过 5 项，其中 3 项另跑 DX12 离屏通过，2 项计时未跑。增量后台 27 项通过，含 3 项新增、21 项关联、剪贴板 1130 步、连续房间和建模。51 张截图有记录，66 份既有 FM 经标识和校验值归一比对一致。DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，单客户端未获系统焦点。另以只读 CLI 核对 89 份样例，哈希未变。 四轮 qa-20261226-233600、233630、233801、233931。solid-copy、solid-turn、solid-clipboard 从墙上放 I 开始，2x 续排、历史、重开后在视口拾取最后一件改为 O8墙，再撤销、重做、重开。抽查移动和旋转改字截图，原件、首件和末件姿态与模型一致。剪贴板 130、979 均过。前次全量为 M329。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M330-20261226-233639/formo_workbench.exe`，SHA-256 `51131C2E734A48C7AE24611817852DD8545D44B5B0796DFBC0335804A5384B7F`。本地检查点 `checkpoint/formo-M330-20261226-233639`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M330-20261226-233639/`。核对期间改动。下一项检查旧版 tools/select.py::delete_selection_or_hover，空选按 Delete 仅用本帧可见拾取发起逐次复核。保留 S11a、U4i、IFC、D13d 和剪贴板偶发问题独立记录。未用真实鼠标，未验干净系统，未发布。
+
+## M329 组内直接复制和阵列选区历史
+
+- M43a。旧版 400d6bda^ 的 tools/move.py::_MoveCopiesCommand 撤销复制会在原父路径选回来源。两项组内直接复制和混选回归先失败，普通粘贴对照已通过。native_clipboard.rs 只对 M、Q 直接复制调用 capture_member_copy，沿用原 capture_row。document/clipboard.rs 和 document/array.rs 仅在首件提交时核对文档版本和普通父路径。追加和改量的历史各自指向修改前的实际副本。保留直属实例链接、局部选择、原尺寸和 FM，不从普通粘贴、撤销后的旧剪贴板或其他父路径猜测来源。三名开发分区，主线程集成，测试单队列。
+- 内核 12 组 253 项、工作台筛选 499 项通过，默认跳过 5 项，其中 3 项另跑 DX12 离屏通过，两项计时未跑。增量后台 3 项新增、24 项关联通过，24 份既有 FM 相符。选区历史大类全量 `qa-20261226-230838` 通过 253 个具名套件及最后 75 步建模，400 张 PNG 已核对文件记录，338 份 FM 在统一随机标识及校验值映射后与此前结果一致。两轮均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，单客户端未获系统焦点。剪贴板 130、979 此次通过，偶发失败根因待查。另以只读 CLI 核对 86 份样例，哈希未变。 增量 `qa-20261226-230613`、`qa-20261226-230641` 有 45 张截图，抽查了原件、旋转和混选副本。全量中 304 份与前次全量逐字段相符，另 34 份与近期增量相符。比对保留拓扑指纹和引用相等关系。未开启可选原生插件。详见备份内 replay-evidence.json 和 full-evidence.json。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M329-20261226-231100/formo_workbench.exe`，SHA-256 `36F0ABBC11C479D403EFE04406F9B97275AEA4087B2E099BAF6EE08DF7B50DB0`。本地检查点 `checkpoint/formo-M329-20261226-231100`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M329-20261226-231100/`。核对期间改动，接续 M13 原生立体字的移动复制、旋转复制、剪贴板、阵列及重开后独立改字。S11a 共享容器、U4i、IFC、D13d 另列。无普通鼠标或干净系统验收，未发布。
+
+## M328 撤销整件剪切与删除后恢复选区
+
+- 四个工作区从 7a4b5ed4 开始。三名开发分别处理顶层内核、选择输入测试和旧 FM 引用验证。测试负责两个新增桌面场景和后台串行队列。主线程接入组内整件、核对逆序选择、复核旧版与生产调用。400d6bda^ 的 core/history.py::DeleteGroupCommand 撤销恢复原组的位置，未见自动重选。沿用 S11e，作为交互改进。
+- 原来普通的整件 RemoveObjects 和仅选直属子件的空步骤没有选区记录。两项内核和五项工作台测试先失败。现由 document/removal.rs 中 remove_reviewed_selection 和 remove_member_set 在原事务绑定已核对的整件及路径。撤销只恢复同范围的原始选择，重做清空。保留分开的局部行、M327 辅助对象、最后成员的单独确认、原有权限和 FM 格式。常规配方不生成选区。经 native.rs、app.rs 的原快照路径应用。
+- 旧版 measured.fm 隔离副本中两个同位实例仅一个带尺寸。加正反材质和实例材质，先拒绝删除被引用实例，再删原定义所有者或反序剪切两件。核对存留定义、两端尺寸、图层、材质、撤销重做、过期确认、重开和粘贴共享。工作台输入含三击完整网格、反序 Ctrl 多选、封组隔离、子件和共享实例，撤销后 M 移动 125 mm。桌面截图核对 Room 组亮两个成员但大纲只选一组，以及移动 250 mm 后其他实例未动。
+- 内核 12 套 252 项通过。工作台增量 485 项通过，5 项默认忽略，其中 3 项离屏图形测试另跑通过，剩余 CPU 和 GPU 计时两项未跑。后台增量 27 套。qa-20261226-225234 两条新增，225316 关联 22 套，225455 剪贴板 1,130 步，225645 连续房间及建模。均为 Windows 开发机 Dx12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，首批在第二次初始化时恢复，均无系统焦点。M64i 第 130、979 步本次通过，偶发原因仍未定位。
+- 归一化对象 ID、命名空间和证明值，保留拓扑指纹。关联 30、剪贴板 37、建模 4 份 FM 对照既有结果一致，通用 replay.fm 只对照建模批次。另含两份新增 FM。检查点 replay-evidence.json 记录各套件、日志、42 张截图及文件哈希和对照路径。独立 CLI 查询 83 份随附 FM 成功，哈希不变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M328-20261226-225808/formo_workbench.exe`，SHA-256 `74946BA0CA69A80075B0AA663754AFB69ACC00B6016A715A0F640270AF191CB6`。检查点 `checkpoint/formo-M328-20261226-225808`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M328-20261226-225808/`。先核对期间改动。接续 M43、M47、M48。旧 tools/move.py::_MoveCopiesCommand 在原编辑范围内撤销恢复来源。native_clipboard.rs::copy_closed_members 经过 submit_paste，document/array.rs::original_copy_selection 不从普通剪贴板猜来源。先复现 M、Q 组内子件复制、混选局部和阵列缩排，分清直接复制和普通跨文档粘贴。另跟踪 S11a、S11c、U4i、IFC、D13d、M64i。保持 FORMO_QA_BACKGROUND=1 单客户端后台串行，禁止置顶、抢焦点和占用用户键鼠。日常增量，功能大类完成再全量。普通鼠标和干净系统待验。未发布，Alpha 范围不变。
+
+## M327 混选辅助对象时仅复制和剪切几何体
+
+- 四个工作区从 4291b0b4 开始。三名开发分别负责内核历史、选择输入用例、剪贴板和菜单兼容。测试负责两条新增回放及唯一后台队列。主线程处理确认清单、提交、联调和复核。旧版 400d6bda^ 的 views/viewport/clipboard.py 中 copy_selection 和 cut_selection 只取面、边、组及其范围。混选时复制辅助对象仍用 M 加 Ctrl。
+- 修复前两个用例因 Copy 和 Cut 被禁用失败。现在顶层混选只冻结几何，辅助点在选区外也不会拉偏粘贴基点。补测时发现辅助点与闭合组件重叠，保留组件优先拾取的断言，另在空隙选取辅助点。中英文菜单、状态和确认框标明操作范围。仅辅助对象、含标注、单独顶点仍受限。
+- native_removal.rs 分开保留行和实际删除清单。document/removal.rs 在同一事务校验修订、权限、受保护数据、引用、实例和保留行，沿用原始整件顺序。撤销按事件恢复几何及辅助选区，重做清空。取消、换选、失败均不替换原有内部剪贴板。Delete 原有逐次确认不变。无系统剪贴板读写，未修改 FM 和授权协议。
+- 内核 12 套 251 项通过。工作台增量 392 项通过，4 项默认忽略，其中 3 项离屏测试另跑通过，Dx12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，剩余 CPU 计时未跑。
+- 后台增量回放 27 套，目录 qa-20261226-*。223753 为两条新增的首次软件回退，Dx12 Microsoft Basic Render Driver。223852 关联 22 套，224023 剪贴板长回放 1,130 步，224222 连续房间和建模，224433 文案调整后重跑新增两套。后四批均为 Dx12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，通过且无系统焦点。中文截图复核了剪切确认和复制反馈，英文界面未实测。M64i 第 130、979 步此次通过，未定因。
+- 排除通用临时 replay.fm，归一化随机 ID 和证明值后，关联 25、剪贴板 37、建模 3 个 FM 与对应历史记录一致。剪贴板使用完整 185747 作对照，214317 分段回放同名 embedded-clipboard.fm 仅执行到中途。建模 replay.fm 另与 222932 一致，新增两份在软硬件间一致。独立 CLI 对 81 个随附 FM 查询成功，文件哈希不变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M327-20261226-224459/formo_workbench.exe`，SHA-256 `45BAA5CA545F2A9FC1CA62DBD6386E0FA1B2D9437C528BF38694711A0003C4BB`。检查点 `checkpoint/formo-M327-20261226-224459`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M327-20261226-224459/`。先核对期间改动。接续 M16、M24、M26，检查无辅助对象的整件剪切与删除在撤销后是否恢复原选区及 M，核对 ErasedSelection::capture 和原整件历史路径。另跟踪 S11a、S11c、U4i、IFC、D13d、M64i。保持 FORMO_QA_BACKGROUND=1 单客户端后台串行，禁止置顶、抢焦点和占用用户键鼠。日常增量，功能大类完成再全量。普通鼠标和干净系统待验。未发布，Alpha 范围不变。
+
+## M326 顶层封组与创建组件的混合选择
+
+- 四个隔离工作区从 45a57e23 开始。三名开发分担内核历史、输入回归和面板计数，测试负责新增两项输入回放和唯一后台队列。主线程接入命名校验、原生命令和同一历史快照。旧版 400d6bda^ 的 views/main_window.py::_on_make_group、_on_make_component 只将几何放进容器，恢复辅助选择是沿用 S11e 的交互改进。
+- 修复前，完整网格和局部面两项撤销都丢失辅助点。现在按原始文档行、当前事件和编辑范围恢复，拒绝重复、越界、隐藏或锁定的辅助行。原位转组件沿用原 ID。命名框核对辅助对象是否换选。入口沿用 execute_gesture，辅助对象不消耗建模步骤，不修改 FM、事件格式和授权。单条历史涵盖建组和选区恢复。
+- S11h。原大纲合计了网格和辅助点。现在按同一元素口径显示，宽度充足时另列涉及对象数，保留单件属性入口。三击完整网格且有辅助点时，明细也按实际边面显示。
+- 内核 12 组 249 项、工作台 364 项通过。默认忽略两项，其中组外淡化在 Dx12 独显另行离屏通过，独立 CPU 计时 measure_group_patch_cpu 本轮未跑。后台增量 28/28。qa-20261226-222740 两条新增，222800 关联 24 条，222932 连续墙体与基础建模两条。均为 Dx12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，日志确认未获系统焦点。44 张截图中抽查封组撤销 15 项、组件撤销 2 项、重做只选容器。29 份既有 FM 归一随机 ID 和校验标识后与基线一致。另核对两份新 FM 的原始 8 边、邻面、子件和辅助点位置。既有 CLI 只读查询 79 份样例，哈希未变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M326-20261226-223050/formo_workbench.exe`，SHA-256 `5D8564DE8B95B573220275C316F35D3F940826766920BF23010DF66490537B6F`。检查点 `checkpoint/formo-M326-20261226-223050`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M326-20261226-223050/`。接续前核对期间的改动。M15 的旧版 views/viewport/clipboard.py 复制与剪切只取几何，原生 native_clipboard.rs::can_copy_native 遇辅助对象禁用。下一步核对混选时的复制、剪切、确认清单、粘贴和撤销，避免未确认删除或静默丢选。另跟踪共享容器 S11a、嵌套组件、U4i、IFC、D13d、剪贴板 130 和 979 偶发失败。本周期保持 FORMO_QA_BACKGROUND=1 单客户端后台串行，禁止置顶、抢焦点或占用用户键鼠。日常增量，功能大类完成再全量。普通鼠标和干净系统待验。未发布，Alpha 范围不变。
+
+## M325 恢复辅助对象与几何的混合选区
+
+- 四个隔离工作区从 c0a66833 开始。三个开发分别补复制阵列的行号、混合删除的原始选择和工作台输入用例。主线程集成同一历史事件和视口校验。测试负责三条新回放、原阵列断言及后台单客户端队列。400d6bda^ 的 tools/move.py 中 _MoveCopiesCommand 在原编辑范围内恢复源选区。删除撤销后恢复确认清单沿用 FORMO 的 S4a。
+- 修改前复现三条丢选。撤销重排没有选回六份副本和辅助对象，撤销共边复制丢面，撤销混合删除丢边。现在使用原批次记录和追加区间定位辅助对象，重排时读取被替换的批次。删除使用确认时的行号，保留重做权限检查。工作台按文档索引核对每一项。隐藏、锁定或重复导致恢复不完整时清空。事件、FM 与单事务边界未改。
+- 内核新测试最初用普通接口创建引线，触发原有权限检查。改走工作台入口后内核 12 组 246 项、工作台 262 项通过，包括 Q 旋转阵列、改数、组件隔离、重开与后续移动。后台增量 27/27。qa-20261226-221534 首次在共边阵列第 18 步误用下标配对。新面最小 Y 的存储顺序为 1、3、2，辅助点 Y 依次为 1.25、2.25、3.25。改按四角唯一匹配，保留原边面、辅助行和选中索引集合的检查。221926 三条复测通过，截图中仅高亮 9 边、3 面和 3 个辅助点。大纲按 1 个主体和 3 个辅助点显示 4 项，实体信息按局部选择显示 15 项，后续核对两处提示。221554 关联 22 项、221718 连续墙体与基础建模两项通过。三批成功日志均确认无系统焦点，实际 Dx12、NVIDIA RTX PRO 6000 Blackwell Workstation Edition，221718 初始化第二次恢复。25 份既有 FM 归一随机 ID 和校验标识后与基线一致。三份新 FM 对照核实原边、邻面和辅助点位置。既有 CLI 只读查询调试目录 77 份 FM，哈希未变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M325-20261226-221945/formo_workbench.exe`，SHA-256 `D3FC6E624E0FD17CBF4BD19D4AC225891FEF75E409289BD14764A9F35EDC0571`。检查点 `checkpoint/formo-M325-20261226-221945`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M325-20261226-221945/`。为留出构建空间，仅压缩 13 个本项目测试缓存程序和 14 个早期调试副本，27 项压缩前后哈希一致，未删除文件。
+- 先核对期间改动，接续 M7c 与 S11e 中有辅助对象时 Ctrl+G、G 的撤销重做，保持辅助对象在组外。保留 S11a、嵌套组件、U4i、IFC、D13d 和剪贴板 130、979 偶发失败。仅允许 FORMO_QA_BACKGROUND=1 单客户端后台串行，禁置顶、切前台和占用用户键鼠。日常增量，大类完成再全量。普通鼠标和干净系统待验。未发布，Alpha 范围不变。
+
+## M324 追踪组件、局部删除和阵列的原始选区
+
+- 以 26371895 为四个隔离工作区的共同基线。三个开发分别负责组件建模、G 与命名框、复制及阵列。主线程接入删除审核、统一历史事件资格和追加批次，补共边阵列回放。测试负责组件、删面、删边及后台队列。400d6bda^ 的 views/main_window.py::_on_make_component 从边面集合建组件，core/history.py 的 EraseSelectionCommand 移除被删的选区记录。当前撤销后恢复已确认的原始边面是 FORMO 延续 S11e 的改进。
+- 首轮七条回归失败。六条暴露丢选、整选多件时 G 不可用等问题，单整件一条漏点移动基点。补齐后九条中余阵列一条。只按当前批次解析会在撤销追加时误选源面。现在按已核实的首修订绑定前序批次。撤销改数量由原批次的几何对应关系和实际输出重建选择，排除恢复的旧邻件。不从两次相似的独立复制猜阵列。历史裁剪导致依据缺失时清空。删除保留确认时的原始边面和整件，复用原有权限及单事务，重做仍需原授权。FM 和事件协议未改。
+- 内核 10 组 236 项、工作台 160 项通过。后台增量 30 组通过。215909 首次组件回放第 22 步把合法新增的拓扑记录视作位置变化。离线同几何对照 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M324-topology-6e07c962.fm` 复现。仅修回放并在 220333 验证一条 [8,8,2] 到 [8,8,2] 的记录，8 边 2 面坐标与离线样例一致，面和共边移动 125 毫米，另一端、孤线和辅助点不动。215931 关联 24 组、220121 删边删面和共边阵列、220142 房间及连续建模通过。DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，成功批次均记录后台无焦点。阵列截图仅 3 面 9 边高亮。归一随机标识及证明值后，27 份同阶段 FM 与旧基线一致，额外撤销重做后的 weld-history.fm 与 weld-selection.fm 相同。调试目录 74 份 FM 经已有 CLI 只读查询，哈希不变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M324-20261226-220351/formo_workbench.exe`，SHA-256 `10E3F750E5FE61F11EE7B64274203551C3EA5A95C4A71515BB0BEDB7BF4EDC61`。检查点 `checkpoint/formo-M324-20261226-220351`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M324-20261226-220351/`。先检查期间变更，接续几何与辅助线混选的复制、阵列、删除和历史选区，另查尺寸和引线。保留共享容器 S11a、嵌套组件、U4i、IFC、D13d 和剪贴板 130、979 偶发问题。只允许 FORMO_QA_BACKGROUND=1 单客户端后台串行，禁置顶、前台和占用用户键鼠。日常增量，大类完成再全量。普通鼠标与干净系统待验。未发布，Alpha 范围不变。
+
+## M323 混选封组与解组后的局部编辑
+
+- 基于 c48f993b 的三个开发工作区分别追踪拓扑、视口选区和旧 FM。测试工作区补独立场景，独占后台队列。主线程集成并检查生产请求、历史事件和编辑范围。400d6bda^ 的 core/history.py 中 MakeNestedGroupCommand 撤销会清空选择。S11e 按用户局部编辑偏好改进，三个工作台用例先复现丢选或误选整件，再验证直接 M 移动 125 毫米。
+- 内核只读取当前修订和匹配的历史记录。封组时保留原边面，解组时沿两种焊接方向追踪释放的面和分段共边。原生工作台核对文档、编辑路径、等待期间的选区和每条可见记录。隐藏、缺失或有歧义时不把局部选择扩大为整件。未改 FM 格式和公共事件，未增加撤销步骤。单顶点不能封组，带冗余顶点的选择仍可能清空。
+- U4s。共用 assembly.fm 派生样本，两个原生工作台用例覆盖旧文件组件预览、放置、替换和双语拒绝提示。保存前截取写入内容并重开，未操作系统对话框。M64i。剪贴板 130、979 两段独立通过。第一段在首次重开结束，embedded-clipboard.fm 与长流程的最终文件阶段不同，核实 5 个不同标识、组内两件与顶层副本共享定义、独立组件仍分离。长流程偶发原因待查。
+- 内核 14 组 259 项、工作台 65 项通过。后台增量 26 组通过。214259 首轮解组第 17 步检查误用静止网格编号，直线面板焊回保留释放子件编号。只改回放，从解组前快照独立读取编号，保留两组件身份、位置、共边和隐藏线检查。214656 两项重测通过，截图核对释放面及四边和组件。214317 两段剪贴板、214328 关联 20 组、214501 房间及连续建模通过。DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。前四批分别第 9、6、7、6 次恢复，重测未报恢复。成功批次均记录未获取系统焦点。排除随机标识和证明值后，27 份同阶段 FM 与基线一致。调试目录 70 份 FM 由已有 CLI 只读查询，前后哈希不变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M323-20261226-214713/formo_workbench.exe`，SHA-256 `31929C29942738BCE177A68AC1E7AEE48AFD05585452DFD780BE4F9EBAB50F89`。检查点 `checkpoint/formo-M323-20261226-214713`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M323-20261226-214713/`。先核对期间改动，继续 G 创建组件与局部复制、阵列、删除后的历史选区。保留 S11a、嵌套组件创建、U4i、D13d、IFC。只允许 FORMO_QA_BACKGROUND=1 单客户端串行，禁止置顶或占用键鼠。日常增量，大类完成再全量。普通鼠标和干净系统待验，Alpha 范围不变，未发布。
+
+## M322 混选独立化、替换和解组记录
+
+- 以 0048ea5e 为四个隔离工作区的共同基线。三开发分别处理解组历史、混选、旧文件。测试负责新增四项和唯一后台队列。主线程集成并复现替换候选误包含已选定义、变更选区后缺少说明。400d6bda^ 的 views/main_window.py::_replacement_choices 排除全部原定义，托盘右键仍能指定其中一种。components.rs 恢复此区别，失效选择保持停用，回到同一批目标可继续。
+- S11c。Qt 的 _on_make_unique 仅对组件执行。工作台保留绑定版本的纯独立化及其改名请求所对应的局部选区，其他写入不沿用。G 的嵌套组件限制由菜单和快捷键说明。S11d。解组预览、合并失败和撤销丢失地形、文字设置的两条回归先失败后通过。Regroup 复用空出的原容器，不复制子树。U4r。普通旧文件沿用原有同族、位姿及引用检查。保留零实例定义、曲线、图片等受限路径继续拒绝。用旧版 formats.igz.load_into 在无窗口环境重读 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/legacy-322-0048ea5e/` 内 4 份由 assembly.fm 派生的 FM 1，逐项核对 16/32 位标识、共享原型、树、图层、材质、隐藏锁定和矩阵。未做旧版窗口验收。
+- 内核 14 组 257 项、工作台 89 项通过。后台单客户端 Dx12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，无系统焦点。qa-20261226-212658 复验替换失效及独立化，212748 第 3 次尝试恢复 Dx12，解组撤销后重开，刷高地形中心至约 600 毫米、修改文字为 O8墙。212833 第 2 次尝试恢复 Dx12，mixed-review 第 20 步出现 5 行而非 4 行。双击两次释放之间原有 9 帧，后台可达 450 毫秒。仅对 mixed-review 和 nested-review 取消鼠标按钮后的空闲帧，增加第 13 步选中一面四边的断言，未改生产双击阈值、焦点检查及超时。212921 其余 16 项含 room 通过，213227 两项复测均为 4 行且通过。共 4 项新增、18 项关联，非全量。21 份关联 FM 归一化标识和证明字段后与历史一致。独立调试目录 68 份 FM 用已有 CLI 只读查询，哈希未变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M322-20261226-213149/formo_workbench.exe`，SHA-256 `CA73F7612D84E4E1D88D116177AEF579DE99442DBEE0CB762061FB02378D2948`。检查点 `checkpoint/formo-M322-20261226-213149`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M322-20261226-213149/`。先核对期间变更，继续局部混选的封组、解组和撤销重做后的选择。保留 S11a、嵌套组件创建、U4i 其余资源、IFC、D13d、剪贴板 130/979 偶发失败。仅 FORMO_QA_BACKGROUND=1 单客户端串行，严禁置顶、前台或占用键鼠。日常增量，大类结束再全量。普通鼠标及干净系统待验。未发布，Alpha 范围不变。
+
+## M321 端点右键、建组反馈与缩放记录
+
+- 四个隔离工作区以 b63d2e37 为基线。三开发分别处理尺寸、端点、组件，测试负责两条新增回放和唯一后台队列。主线程复现空选、单点无反馈并集成。空选和普通组中采用短时提示，更新选区后清除。菜单沿用同一原因。输入测试从属性面板切回视口时补一帧布局，复验连续点面、建组和进入。原有单组件整体建组保留。
+- S1c 按选中边的原始顶点核对端点，不扩选单面边界。S11b 仅修复共享组件预检。同父组无关尺寸不再误挡，根与嵌套实例按尺寸端点核验。插件引用仍按根保护。S11a 真实写入仍受限，旧版也拒绝。U4p 修复替换时沿用上一个定义的倍率及嵌套和零实例模板丢失记录。模板只移除实例变换。保留定义须有支持缩放的基础版本。拒绝不合法模板，旧版 assembly.fm 保留共享、隐藏和锁定。
+- 内核 12 组 241 项及 1 项共边单测，工作台 66 项通过。assembly 补测仅保留定义带倍率时的格式，13 项重跑通过，未重复计数。具体缩放组合由内核核验。首批 qa-20261226-210901 在第 4 次尝试恢复 Dx12，测试进入普通组后点到组外，退出编辑导致前置失败。改为检查进入后空选，仅共享组件明确受限时放行对应错误提示。qa-20261226-210918 的 selection-endpoint、210928 的 19 项关联套件（含 room）和 211254 的 group-feedback 通过。Dx12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，后台无系统焦点。截图核对端点菜单、顶层与普通组状态栏以及共享组件选区。23 份关联 FM 归一化随机标识和证明字段后与历史一致。另用已有 CLI 只读查询调试目录 64 份 FM，哈希不变。
+- 开发版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M321-20261226-211310/formo_workbench.exe`，SHA-256 `0775F74D50E40DFCCEF0A7BA55DFFBDB5B776964B97382AD6C1297288B004335`。检查点 `checkpoint/formo-M321-20261226-211310`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M321-20261226-211310/`。核对期间改动后，追踪局部选区与组件库替换、独立化及选取实例的作用范围，避免扩大到整件。保留 S11a 内核扩展、U4i 其余资源、IFC、D13d 和剪贴板 130、979 的偶发失败。仅 FORMO_QA_BACKGROUND=1 单客户端串行，禁止置顶、切前台和占用用户键鼠。日常增量，大类结束后全量。普通鼠标与干净系统待验。未发布，Alpha 范围不变。
+
+## M320 组内混选、嵌套组件与分割检查
+
+- 以 01f9d3c0 为四个隔离工作区的共同基线。主线程先用两个工作台用例复现组内仅存的内置定义失联，以及 Ctrl+G 无反馈，统一集成三名开发和一名测试提交的修改。U4o。跟随已验证的顶层和嵌套继任者，拒绝锁定的父组和同族实例。首次放回顶层沿用嵌套定义，撤销恢复嵌套关联，重开 FM 保留共享关系，内置卡片映射仅限会话。
+- S3d。框选和 Ctrl 混选以可见面修正子组范围，不把隐藏边加入预览。S11a。旧版 400d6bda^ 的 views/main_window.py::_can_make_here 已拒绝组件内建组。原生补齐快捷键反馈。只在显式操作时预检原始元素、受影响实例、引用、尺寸、曲线和图层，复用 selection_subset 和保留共边的拓扑操作验证局部分割，文档及历史不变。核心限制仍在 visit_family、Focus::locate、FM 叶实例缩放及容器的逐实例子树身份。未将预检当成建组成功。
+- 内核 10 组 222 项和 1 项共边双面色分割单测、工作台 53 项通过。测试起初未带删除授权就重做，被正确拒绝。新增无授权不写入的断言，在隔离测试模型中按已有授权路径重做并核对关联。后台 DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。`D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261226-205714` 的 library-bench-nested、selection-nested-boundary 及 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261226-205728` 的 16 个关联场景通过，含嵌套与混合确认、共边、room、divided。两个客户端串行且均未获得系统焦点。状态栏显示 1 条边和 1 个组，FM 核对两者各移动 2 米，原组和新子组都保留 4 条隐藏边。三张长椅的定义索引均为 2，还原底面中心后 2668 个顶点最大坐标差为 0，原边及双面色保留。相同起始视图下归一随机标识和 proof 后 20 份关联 FM 与历史样本一致。既有 CLI 对 62 份调试样例只读查询，哈希未变。
+- 开发版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M320-20261226-205930/formo_workbench.exe`，SHA-256 `A0C1EECF14D0DE4CAB550488A0ABCC1909FE9C3708C91CC6CEC32A6CFBDD53C6`。检查点 `checkpoint/formo-M320-20261226-205930`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M320-20261226-205930/`。先核对期间变更。继续检查普通组及空选按 Ctrl+G 的反馈，追踪 S11a 共享容器的存储、选择与事务边界。保留 U4i 其他模型、IFC、D13d 和剪贴板 130、979 偶发失败。三开发隔离并行，主线程审查集成，一测试独占串行后台队列。仅 FORMO_QA_BACKGROUND=1，保留焦点保护，禁止抢焦点、置顶或占用键鼠。日常增量、大类完成后全量。普通鼠标和干净系统待验。未发布，Alpha 范围不变。
+
+## M319 隐藏边框选、内置组件定义与旧模型面色
+
+- 基线 123fb293。主线程复现首件设为唯一后卡片指向独立件，整合三份隔离开发修改，测试独占后台队列。Document 随提交后的移交和独立化记录更新内置卡片映射，随历史交换，不写 FM。若无顶层实例则解除。后台解码及预览线提取移出项目锁，绑定时复核目标版本和范围，重复点击不重复解码，状态栏区分准备与放置。
+- S3c 按原面外环判断全包，隐藏或柔化原边不单独入选。D16ac 复用 BuildMesh、原生材质与资源重名处理。普通旧包不允许颜色近似。原始路灯和车辆仍保留限制。
+- 内核 9 组 204 项通过。工作台 standalone 与 qa-benchmark 的 41 项无窗口测试通过，含组内阵列、混选封组和剖切边界。增量 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261226-204534` 的 library-bench-unique、model-legacy-paint、selection-boundary 和 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261226-204608` 的 17 项关联场景通过，含 room、divided、图层、引用、撤销重做、保存重开。DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，初始化分别在第 2 和 6 次恢复。两批均未获得 OS 焦点。全隐藏外圈截图 1 面 0 边，单柔化 1 面 3 边。首件独立，后两件共享，定义索引 1、2、2。还原底面中心后 2668 个顶点最大坐标差为 0，原边和双面色保留，308 条新增柔化边各共用两次。旧包测试仅给隔离副本增加颜色和柔化标记，重开 39 边 19 面，正红背蓝、双面绿和一条柔化边保留。同起始视图比对，归一随机标识和 proof 后 22 份关联 FM 无差异。旧 CLI 对 60 个调试样例只读查询，哈希未变。全量留到大类完成。
+- 开发版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M319-20261226-204901/formo_workbench.exe`，SHA-256 `2499BFC81B8AF8FAB4E628F477B837B66880F3EEAE2108A0DF83AF03550387C4`。检查点 `checkpoint/formo-M319-20261226-204901`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M319-20261226-204901/`。先核对期间改动，优先 S11 组件内局部封组和共享实例，另查 U4i 仅剩嵌套实例。保留 IFC、D13d、剪贴板 130 和 979 的偶发失败。本轮仅增加两处诊断，未认定解决。三开发隔离并行，一测试独占后台队列，主线程集成。仅 FORMO_QA_BACKGROUND=1，禁止抢焦点、置顶或占用键鼠。日常增量，大类完成后全量。普通鼠标及干净系统待验。未发布，Alpha 范围不变。
+
+## M318 单击内置组件与原始姿态
+
+- U4l 对照 views/main_window.py 的 _start_place_shared。新增无窗口用例先复现第二张长椅的变换矩阵跟随第一张旋转 90°。内置卡片改为左击进入放置、右击只选，筛选掉当前项或 Esc 取消。仍可用底部按钮。复用 document/replacement.rs 的模板归一与组件库事务。校验会话、版本、来源、锁定和编辑范围。只把新实例写入活动图层。保留定义的绘图轴和共享属性，按底面中心预览和落点。普通“本文件”保留实例方向。
+- 旧包核对 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/vehicle-M318-20261226-202650`。皮卡 9 个带孔面中 4 个超 0.1 mm 平面误差，SUV 的 4 个带孔面均在公差内。两包的原边无重复或缺口。以 textures::validate 的投影方向条件作离线预检，分别有 52/476、8/478 个贴图面未通过。示例为皮卡面 995 和 SUV 面 1735，U 梯度全零。原始面序从 0 开始。外圈试算的反向、零面积或重复对角线仍需核对真实孔环和相邻面。不能当作整包导入验证。未放宽 FM 重开和贴图检查。
+- 内核 9 组 199 项，工作台 library_、save_history 和 native_model_insert 共 28 项通过。测试准备中 scale_exact 应为单步，拆开后通过。工作台启用 standalone 与 qa-benchmark。仅 standalone 筛选到的 1 项不另计。原 CLI 对调试目录中 56 个 FM 做只读查询，哈希未变。
+- 后台单客户端 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。qa-20261226-203024 通过组件筛选、长椅和旋转。203044 通过历史、跨文件、树与组件等 10 套后 model-insert 失败。model-list.png 显示目标的“本文件”组件列表为空。列表每帧刷新都取消正在放置的模型。改成只取消同一来源且当前卡片被过滤的放置，加入两个无窗口回归及保持面板打开的回放检查。
+- 203300 通过 8 套，覆盖嵌套、组件筛选、项目与文件插入、旧模型、旧图片、长椅及连续房间至 divided 343（58.104 秒）。203456 同一前置顺序复测筛选与长椅通过。合计 17 个不同场景，未跑全量。成功结束的客户端日志均确认未获系统焦点。
+- 按模型层级、随机 ID 与尺寸 proof 对应关系归一，跳过通用 replay.fm 和失败场景的源、目标文件。四轮分别 2、12、10、2 次与基线完全一致。203300 另有一份 library-bench.fm 仅相机及 panes[1] 的俯仰、偏航和距离不同。bench-card.png 在首次放置前已为斜视图，bench-rotation.png 可见首件转向。顶点最大偏差 0，原边、颜色、柔化和邻面一致。恢复同样前置的 203456 与基线相机一致。
+- 开发版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M318-20261226-203444/formo_workbench.exe`，SHA-256 `B652526F2EC21542980173B2D829DF9EDEBB506EE56BF760CC57D786FB1903AD`。检查点 `checkpoint/formo-M318-20261226-203444`，原始备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M318-20261226-203444/`。先核对期间改动，从 U4i 的首件设为唯一、编组和替换继续。当前会话只追踪原顶层定义。保留 S11、IFC、D13d 和剪贴板第 130、979 步偶发失败。用户使用电脑期间只跑单客户端后台测试，禁止置顶和抢焦点。真实鼠标及干净系统待验。日常增量、大类完成后全量。未发布，Alpha 范围不变。
+- 下一轮按用户要求以本检查点为共同基线。主线程负责接口、检查表、审查与集成，三名开发分工几何与拓扑、视口与界面、旧版组件与文件，以隔离工作区开展无窗口验证。测试负责回归覆盖和唯一桌面队列，仅在主线程确认集成版本及客户端空闲后串行使用 FORMO_QA_BACKGROUND=1 并保留焦点保护。限制编译并发。
+
+## M317 内置长椅、重复放置和共享定义
+
+- 对照 views/main_window.py 的 _build_bundled_component 和 _start_place_shared、scripts/workbench_components.py 的 _position、PlaceGroupTool、core/triangulate.py 与 components.json。核对 M267 的 asset-index-20261224-153249 后，starter-M317-20261226-190350 用独立 Rust 探针复用 facegeom、drawing_vector 和 triangulation，检查原始非平面环的绘制三角形。试算不能证明整体通过。树的零基面 2449 有方向相反且交叉的轮廓，面积向量为零。保留拒绝和具体提示。
+- 长椅的 228 个非平面环依旧绘制三角形拆分。原始面 749 扇尾的 4 个零面积三角形在相邻面的共线边界上恢复分点。2668 点、3703 条原边（3563 条柔化）、1053 个面转为 4011 条边和 1361 面。308 条新内部边柔化。沿用原生材质 8 位通道，两面同色。以底面中心为原点。组件归属和许可见 resources/components/SOURCES.md，Kator Legaz，CC BY 4.0。
+- document/starter 只为内置卡片读取单组包，严格核对单一文档成员、边界、方向、精度、预算和可表达属性。普通项目和文件插入不放宽。BuildMesh、MakeComponent 建只读放置源，document/clipboard 复用资源冲突和共享定义绑定，目标仍用 paste_geometry 和单事务。按会话跟踪原始顶层定义，只有实际提交才建立关联。取消、过期和切换项目不复用旧预览。重开后库的临时绑定不持久化，使用本文件卡片继续共享。
+- 无窗口先见第二次点击放置的原型号 1 而首张长椅为 4。目录刷新每次重置来源，改为只在新项目首次初始化时设置。library_starter 三项与内核 12 组 223 项通过。工作台 library_ 和 save_history 筛选共 24 项通过，随后内核复用 RGB 转换并简化对角线检查，最终调试版和回放重新构建。原 CLI 对调试目录 56 份 FM 做只读查询，哈希未变。
+- 同机 Windows DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，单客户端后台注入。qa-20261226-194634 首次通过长椅。200047 保存历史超时，200339 备份默认值断言失败，200424、200542、200816 右键替换失败。只在后台回放限制注入时间步长至 50 ms，窗口焦点检查和 90 秒实时时限不变。200950 替换及长椅通过，可见帧间隔达 3.059 秒。不能据此判断真实点击时序。
+- 201012 通过保存历史、嵌套、树、组件、材质、引用和文件插入等 17 套，随后长椅失败。bench-card.png 显示 SUV 筛选仍在。改用搜索框全选清空并核对详情，保留正式界面的搜索行为。201425 组件搜索和长椅通过，连续房间在 divided 66 超时。201616 单跑 room 原时限内通过（84.912 秒），完成 divided 343，日志确认未取得系统焦点。三轮合计 19 个不同场景通过，未跑全量。剔除未完成文件及通用 replay.fm，按组层级和首次出现关系归一随机 ID 与尺寸 proof，和 194634、M316 增量及 M315 全量对照分别 22、2、2 次一致，含重复的组件筛选。
+- 201425 的 library-bench.fm 还原底面原点后，全部原顶点坐标最大差为 0，原边柔化、颜色与面边关联一致。每条新边由两个子面使用。两次放置分别落在 (0,0,0)、(4,0,0) 米，共用定义，均为 Garden 图层。见该目录 bench-reopened.png。后台回放不能替代普通鼠标实测。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M317-20261226-200323/formo_workbench.exe`，SHA-256 `F4840D59536BF0C0F9203CE240F8B43AC68CED4B07E218D6473C2D112D6B2610`。检查点 `checkpoint/formo-M317-20261226-200323`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M317-20261226-200323/`。先核对期间改动。接续 U4i 车辆的内环、纹理映射和角点精度。保留 S11、D13d、IFC 及剪贴板 130、979 偶发问题。普通窗口与干净系统待验。单客户端，仅在 FORMO_QA_BACKGROUND=1 且焦点保护有效时回放。禁止置顶、激活和切换前台。日常增量、大类结束全量。未发布，Alpha 范围不变。
+
+## M316 旧版几何只读插入与内嵌朝向图片
+
+- 对照 formats/igz.py 的格式常量、附件布局、原始边环和初始标记。legacy-insert-M316-20261226-184701 下的 read.rs 与 results.json 记录 15 份仓库原件经 Document::from_insert_file 的结果。哈希与 M315 清单一致。14 份在进入解码回调前拒绝，含超出 JSON 预算、共享原型、复杂材质和尺寸等情形。pestanas-prueba.igz 原始几何通过，展示设置不带入。旧项目直接打开仍使用原生读取规则。
+- legacy-picture-M316-20261226-184810 只将 5 个真实图片组和各自原附件放入独立测试包。4 个无标记 billboard=true 经内核插入、一次事件、保存重读通过。billboard=mesh 在解码前拒绝。不能据此推断原包通过。桌面使用独立测试包 qt-insert-picture.igz 和仓库 checker.png 验证同位同名、同附件的两张图只排除明确标记的一张。按文件解码一次，保留对象名，材质分配编号，重开像素与原图完全相同。
+- document/legacy_insert 只在插入快照使用，普通打开、恢复、写入与文件格式保持。resource_zip 共用头校验、长度和 CRC，拒绝多余或重叠附件、越界路径和重复条目。逐点校验精度，用 linework::key 核对每段原始边和外环、洞边。图片按原角点核对落地精度。复用 BuildMesh、PlaceFaceMeImage、bind_drawing、prepare_model_insert 和 paste_geometry。未新增依赖或文档事务。预算与受限数据见[插入模型](rust-standalone.md#插入模型)。
+- material_images 等 12 组 222 项、工作台无窗口 1268 项（52 项默认忽略）、API 6 项、CLI connected_room 和独立调试构建通过。WebAssembly 保留 set_scene 警告。native_model_insert_legacy 验证重开后点选整组，M 输入 1000mm，只改变组平移，撤销、重做、再次重开完全一致。
+- 增量窗口回放 qa-20261226-184121 分别验证旧建筑与图片，发现图片预览仅有空框。改为复用纹理和朝向图片绘制。184455 核对 picture-preview.png 的实际图片、legacy-reopened.png 的完整建筑，保存后才在测试中主动切换轴测并取景。184953 超过原 90 秒上限，止于剪贴板 1099，不计通过。185132 其余 18 套通过。185421 在插入图片后重开，通过“查找对象”输入“图片”，另查 image 匹配，命中相同的唯一子件并保留父级路径。见 picture-filter.png。185431 在 979 无法确认子组与直属实例的组合选择。184953 同一步曾通过，原因未确定。185709 仅对这组复用的按下、释放事件取消中间空帧，保留选区和编组断言并补诊断，在 130 根层级粘贴应有 3 个对象却只见 2 个，提前退出。185747 使用同一构建从头重跑剪贴板 1130 步通过，总耗时 104.24 秒，前段 61.71 秒。两次间歇性失败原因未定位，不归为已修复。仅在 566 检查已返回空项目且无剪贴板后续计第二段 90 秒，总耗时仍按整套记录。合计 19 个不同场景，覆盖 model-legacy、model-picture、model-insert、model-file、scale-figure、face-me、group-display、qt-scenes、clipboard、transfer-child、transfer-twin、library-insert、reference-group、reference-review、paint-sample、texture-pins、tree-filter、save-history、room。DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，无系统焦点。跳过通用 replay.fm，对照首轮和 M315 全量，按层次归一随机 ID 与尺寸 proof 后 62 份不同文件一致，共 63 次比较。原始 IGZ 副本、39 边 19 面和 RGBA 另作精确比较。未将后台回放作为普通鼠标、系统文件框或干净系统验收。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M316-20261226-185940/formo_workbench.exe`，SHA-256 `D25FDEF5998886A032D56AA4125846CFD3194DD4751843AB55D0C6A3B3918CE7`。55 份 FM 只读查询哈希不变。检查点 `checkpoint/formo-M316-20261226-185940`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M316-20261226-185940/`。先核对期间变更，接续 U4i 旧组件几何和贴图。IFC、D13d 和 S11 另列。单客户端，本次 Goal 不置顶、不抢焦点、不切换前台。无窗口优先，增量回放仅用 FORMO_QA_BACKGROUND=1，大类结束再全量。未发布，Alpha 范围不变。
+
+## M315 磁盘模型快照、单组层级和原生插入大类回归
+
+- D16x–D16z。核对 400d6bda^ 的 core/insert.py::component_from_scene、tests/test_insert_document.py、views/main_window.py::import_igz_path。先复现外组取代原名、额外嵌套，再核对默认组名。单个独立组只应用一次原点位移，按原始根加载图层、材料和子件。按 Qt 的 Group 加空格和十进制编号规则及原生 actions.rs 的 Group 和组两个默认名替换显示名。手动使用这些名称无法区分。其他名称保留。共享叶组件和松散几何继续置于独立外组。组编辑、层锁、受保护数据及普通剪贴板检查保持。
+- actions、projects、components 与 native 共用插入预览。文件选择沿用 api::pick_assets 和 64 MiB 原生上限，后台执行 Document::from_fm 和 bind_drawing。文件只读快照不注册为项目，不建立保存或恢复绑定。目标会话、修订和编辑范围失效时丢弃，关闭对话框后旧请求无法进入下一个对话框。打开项目仍核对源修订。实际提交继续用 formo_core 的 paste_geometry 与阵列历史。无新依赖或 FM 字段。
+- material_images、fm_attributes、history、regroup、array_relayout、removal、assembly、display、events、dimensions、leaders 共 210 项通过。model_insert 六例覆盖旋转和负高程、仅根使用的图层、组材质冲突、默认名和历史。无窗口轮询曾混用时钟，改成单调递增后 native_model_insert 两例通过，含无效文件、过期目标、替换对话框、取消和重开。工作台 1266 通过、52 默认忽略。API 6、CLI connected_room、独立调试和回放构建、WebAssembly 检查通过，保留 set_scene 警告。
+- Windows DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。qa-20261226-180926 第 2 次尝试恢复，181242 重测。两轮增量各跑 model-insert 44 步和 model-file 40 步。按测试路径读取隔离 FM，核对文件选择入口截图、选择文件后取消、偏移、子件和源字节。未操作系统文件框。181309 大类全量保留 M312 的全部 219 套及顺序，加入两套插入场景，默认建模流程至第 75 步通过。对比 181242 的四份 FM 与 M312 全量 170848 的 300 份（含 replay.fm），归一随机标识与证明值后 304 份全部一致。后台无系统焦点，客户端已退出。普通输入、其他后端和干净系统另验。
+- legacy-igz-M315-20261226-181303 记录 15 份仓库样本的 inventory.json、read.json 和同扩展名对照 control.igz。12 份 ZIP 包内合计 28 个纹理条目，另有 3 份 JSON。4 个示例含 4 个 billboard=true 和 1 个 billboard=mesh，均为内嵌四边单面，无名称和初始人物标记。jsondoc::mesh_blocks 只进入 JSON 根。CLI 对 15 份均报告不支持，哈希不变，原生样本改用 IGZ 扩展名可读。未将 CLI 结果计入视口验收。后续先验证容器、附件和几何可保留性，不能按纹理文件名推断初始人物。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M315-20261226-181303/formo_workbench.exe`，SHA-256 `41D9088F0E3D083C274EAB4B8C7CCB72B9FC6507489E14C95BEFF969A00F6EEA`。53 份 FM 只读查询哈希不变。检查点 `checkpoint/formo-M315-20261226-181303`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M315-20261226-181303/`。先核对期间改动，接续 D16z、U2h。U4i 几何、IFC、D13d、S11 另列。单客户端，本次 Goal 禁止激活、置顶和切换前台。无窗口优先，增量回放仅用 FORMO_QA_BACKGROUND=1，大类结束再全量。未发布，Alpha 范围不变。
+
+## M314 插入模型时的材质冲突和引用重映射
+
+- D16y。对照 400d6bda^ 的 core/materials.py::register、core/insert.py::merge_materials 和 tests/test_insert_document.py。先复现同色异像素、同图异尺寸两次 material_conflict。按源材质表顺序，保留已使用的源名称与已分配名称。编号按字符缩短前缀，最多 120 字符。整次插入最多尝试一百万个候选名，超限原子拒绝。匹配时绑定目标已有贴图。仅改写冻结的副本。复用 ResourceKind 的网格改名和属性限额检查，共享族只改写一次。保留普通复制校验、可写图层门槛、色彩精度、贴图总量和历史权限。无新依赖或 FM 字段。
+- model_insert 覆盖已占用编号、长中文同前缀、整件、图片、边、双面材质与 UV、重复插入、共享阵列、重开和撤销重做。material_images、fm_attributes、history、regroup、array_relayout、removal、assembly、display、events 共 182 项，dimensions 21 项，leaders 5 项。工作台无窗口 1265 通过，52 默认忽略。API 6、CLI connected_room、调试和回放构建以及 WebAssembly 通过，已有 set_scene 警告。
+- qa-20261226-175558 单跑 model-insert 44 步。175607 增量 28 套通过，含连续房间、剪贴板、跨项目、共享定义、关联底图、图层、涂装、贴图、历史和重开。排除 replay.fm，归一随机标识和证明值，70 份 FM 与 175558、M313 和 M312 对应基线相同。对照 M313 又发现测试准备同帧覆盖俯视设置。将目标材质与建面同批准备，下一帧设置相机，增加平行视图和保存视图不变断言。qa-20261226-180029 补测 13 套通过，13 份 FM 对照一致，另核对 model-insert.fm 的红褐色 Inset 与蓝绿色 Inset (2) 及引用，其余字段含相机均与 M313 一致。Windows DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，175607 第 6 次尝试恢复。后台无系统焦点，客户端已退出。普通键鼠和干净系统仍待验证。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M314-20261226-180219/formo_workbench.exe`，SHA-256 `BCFE2931DA1E438B7ADED1EC45C1D0658662D40286DE42390426F4CA74CEDC77`。51 份 FM 只读查询哈希不变。检查点 `checkpoint/formo-M314-20261226-180219`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M314-20261226-180219/`。下次先复核期间改动，接续 D16z 单组层次、直接选择模型文件。旧 Qt 图片、IFC 和 D13d 单列。本次 Goal 全程禁止激活、置顶或切换前台。单客户端，无窗口优先，增量后台仅用 FORMO_QA_BACKGROUND=1，大类结束再全量。未发布，Alpha 范围不变。
+
+## M313 跨项目插入、初始人物来源与新增资源
+
+- D16x–D16z。对照 400d6bda^ 的 core/insert.py、core/scale_figure.py、views/main_window.py、tests/test_insert_document.py 和 tests/test_scale_figure_choice.py。复用已打开项目和组件放置。原点与鼠标推断点对齐，预览和提交核对两个项目、修订、编辑范围与图层。新入口创建一个独立外组。源文档和普通剪贴板保持原样。formo_core 的 prepare_model_insert 复用 capture_row、map_definitions、stamp_geometry 和阵列历史，首次插入将实际引用的缺失资源加入同一事务，按整批校验贴图数量和字节。受保护内容和同名冲突拒绝。继续阵列和改数时不重复登记。无新依赖。
+- 新建人物的原始组标识写入 FM 40。按标识排除独立的初始根，显式复制和手工副本不受影响。figure-markers-M313-tvmpenc4 只读检查 7 个隔离样本。新旧格式对照可读，错误目标、降版、附加 Qt ext 标记、标记加 billboard、billboard mesh 均拒绝，哈希不变。后 3 个为模拟旧字段的原生样本，旧 Qt 整包仍待验。
+- 先复现空白目标缺少材质导致拒绝。model_insert 检查同位置人物、材质尺寸冲突、共享定义、资源与移除权限、层锁、尺寸、失败回退、撤销重做、改数和重开。material_images、fm_attributes、history、regroup、array_relayout、removal、assembly、display、events 共 180 项，另 dimensions 21 项通过。工作台无窗口 1265 通过、52 忽略。API 6、CLI connected_room、调试及回放构建和 WebAssembly 检查通过。现有 set_scene 警告保留。
+- 后台 qa-20261226-173558 初版 44 步通过，174327 加入 Facade 图层和 Inset 材质后通过。174338 增量 25 套，覆盖剪贴板、跨项目、嵌套实例、图层、人物、关联底图、尺寸、历史、保存重开和连续房间。排除 replay.fm 后 67 份 FM 归一标识和证明值与 M312 全量及 174327 匹配。放置截图原与撤销同帧，174746 分帧后补测 model-insert 44 步，核对三个截图时点及两份模型。174327、174746 分别在第 4 和第 3 次适配器尝试后恢复。全部为 Windows DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，未取得系统焦点，测试客户端已退出。普通键鼠和干净系统待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M313-20261226-174728/formo_workbench.exe`，SHA-256 `86C5417FBB0C47FCCD78C2E35FBA4C8E7CC99B0BD1F12157F22E254C04ABB47A`。51 份 FM 只读查询哈希未变。检查点 `checkpoint/formo-M313-20261226-174728`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M313-20261226-174728/`。下一步先检查期间差异，接续 D16y 同名冲突的安全重映射和 D16z 直接选文件与单组层次。单客户端，本次 Goal 期间禁止激活、置顶和切换前台。无窗口优先，后台增量仅用 FORMO_QA_BACKGROUND=1。跨项目插入大类完成后全量。未发布。
+
+## M312 比例人物、新建文档和偏好隔离
+
+- D16w、D16v。对照 400d6bda^ 的 views/main_window.py 10667–10762、core/scale_figure.py 和 resources/components/people.json。手动插入走既有朝向图片命令，一次点击提交一次。新建模板使用 Document::with_scale_figure，在文档对外可用之前运行同一批处理校验，保留单位，初始历史为零。旧 Qt 默认工程师，当前 Rust 默认留空。新建可选人物，打开已有文档不套用。自定义图片在保存偏好时写入本机，按内容去重，读取有大小和内容校验。图片丢失时回退到工程师。复用现有素材和解码器，没有增加依赖。WebP 只放宽朝向图片与自定义人物的选择，普通底图和材质仍限制 PNG、JPEG。
+- material_images、fm_attributes、history、regroup、array_relayout、removal、assembly、display、events 共 178 项通过。工作台无窗口 1264 通过，52 默认忽略，覆盖旧设置、手动放置、取消、启用和关停、历史、重开、自定义图片及 WebP 半透明像素。API 6、CLI connected_room、独立版、回放构建及 WebAssembly 检查通过。保留 set_scene 警告。
+- qa-20261226-170021 的 87 步后台回放通过。初次截图显示第五张卡片换行，正视图仅见半身。收窄卡片，回放在悬停前发出滚轮事件。qa-20261226-170626 截图已见完整预览和五张卡片同排。15 套增量通过，含朝向图、人物、偏好、底图、分屏、模型树、图层、移动和连续房间，排除 replay.fm 后 17 份 FM 与先前样本一致。大类全量 qa-20261226-170848 通过 219 个具名场景和默认建模流程。客户端退出后归一随机标识与证明值，对照增量样例及 M310 全量，含 replay.fm 在内的 300 份 FM 一致。Windows DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，无系统焦点。真实文件选择、普通键鼠、其他后端及干净系统待验。
+- D16x。旧版 import_igz_path 与手动复制有不同语义。只读检查 8 份内置 IGZ 和本轮两个朝向图片样例，均无 scale_figure 来源标记。当前跨项目复制必须通过原始会话、定义和贴图核验。下一步先核对期间的差异，复核带原始标记的 Qt 样本、U2h 和跨工程复制，保留 D13d 与 IFC 限制。不能通过素材名称或落脚坐标排除用户内容。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M312-20261226-170842/formo_workbench.exe`，SHA-256 `EB9F1A719E2CF9D280889F77BCE1906CAA49F966109044F0BB2328A47C30B59D`。49 份 FM 只读查询哈希未变。检查点 `checkpoint/formo-M312-20261226-170842`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M312-20261226-170842/`。单客户端，本次 Goal 周期禁止激活、置顶或切换前台。无窗口优先，仅用 FORMO_QA_BACKGROUND=1 做后台回放，按受影响场景增量，大类完成后全量。未发布。
+
+## M311 朝向图片的放置、拾取与文件保护
+
+- D16v、U2h。400d6bda^ 的 views/main_window.py、core/group.py、views/viewport/billboards.py 和 core/outliner.py 分别提供导入、竖直平面、落脚点和分类依据。原生工作台共用图片选择、数值栏和单文档事务。复用 Tile、Reference、Mesh::from_pictures 和放置校验，FM 39 拒绝错误降版及混入散图的朝向标记。只对本次新增的有效朝向图片组允许同时创建配套材质与贴图。原有贴图替换、移除、倾倒和解组均拒绝。无新依赖。
+- 首测无法解析新命令，接入后原有成组保护拦截了新建的图片。按新建根对象和新增材质收窄例外。斜视时图片内部对角线会漏选，改为按显示平面内的两轴检查。正交、透视每种四个观察角，验证同一偏心支点、深度遮挡、框选和点选。material_images、fm_attributes、history、regroup、array_relayout、removal、assembly、display、events 共 177 项通过，含透明边距、复制、历史和重开。工作台无窗口 1259 通过、52 默认忽略。API 6、CLI connected_room、调试及回放构建、WebAssembly 检查通过。保留 set_scene 警告。
+- qa-20261226-164354 的 DX12 第二次尝试恢复，正面切换后原断言把相机变化算进模型变化。重开仍核对完整场景，换角度只允许 camera 和 views 变化。qa-20261226-164445 的 face-me 71 步通过，核对正面与右视图红蓝像素、选区、取消、保存、重开和移动。qa-20261226-164856 最终后台增量 16 套通过，含层隔离、移动、底图、模型树、历史和连续房间。排除 replay.fm 并归一随机标识和证明值后，19 份 FM 与 M310 全量及首轮通过样本一致。两次通过均为 Windows DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，未取得系统焦点，客户端已退出。文件对话框、普通鼠标、其他后端和干净系统待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M311-20261226-165116/formo_workbench.exe`，SHA-256 `BABDB79E4C6D3A74A50216D6A79BDFCFC99B9CE314624F1D625A7E854F4E6995`。48 份 FM 只读查询通过，哈希不变。检查点 `checkpoint/formo-M311-20261226-165116`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M311-20261226-165116/`。下一步先比较期间改动，按 D16w 和 400d6bda^ 的 core/scale_figure.py、resources/components/people.json 区分手动插入和默认人物。保留空白模板。旧 Qt 图片组、IFC、D13d 和 WebP 单列。单客户端，本次 Goal 期间禁止置顶和抢焦点，无窗口优先，仅 FORMO_QA_BACKGROUND=1 增量，朝向图片和人物大类完成后全量。不发布。
+
+## M310 多图确认、独立转面和锁定
+
+- 对照 400d6bda^ 的 views/main_window.py、tools/move.py。D16t、D16u。Delete 和通用炸开先核对会话、修订、放置状态和选区。多图只接受未锁定的可编辑目标。复用 reference_indices 和原叠放顺序，集中验证后更新同一补丁。删除保留材质与描图，炸开逐图保留图层、双面映射和透明度。沿用取样逻辑，在共享像素的临时材质库中累计预算，末项失败不提交。批量锁定复用变换的整组选图核验。无新依赖、文件版本或 Alpha 范围变更。
+- 初测缺少两条批量命令。容量测试先用手写的非规范 FM，被原有读回检查拦截。改用建材质和载入贴图命令构造 255 张贴图再重开，验证新增贴图超预算时原子拒绝。material_images、fm_attributes、history、regroup、array_relayout、removal、assembly、display、events 合计 175 通过。工作台无窗口 1257 通过、52 默认忽略。其中底图交互 31 通过。API 6、CLI connected_room、调试版及回放构建、WebAssembly 库检查通过，已有 set_scene 警告保留。
+- Windows DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。后台增量 qa-20261226-160033 第三次尝试恢复设备后 4 套通过。最终 qa-20261226-160854 7 套通过，reference-review 132 步含右键锁定、撤销、Delete 后回车不确认、Esc、显式确认、撤销重做、Ctrl+Shift+G 后取消、右键炸开、重开后只移动 East 125 mm。两张截图有名称和图层。全量 qa-20261226-161232 217 套及末段到第 75 步通过。以 123555 和后续增量为基线，排除 replay.fm、归一随机身份和证明值，增量 7 份、全量 297 份 FM 均一致。均未取得系统焦点，客户端已退出。普通前台键鼠、其他显卡与干净系统待验。
+- U2h 兼容性探查。400d6bda^ 的 formats/igz.py 保存 billboard 为 true 或 "mesh"，另存 ifc。native.rs 的 billboard 为 false，fm_input.rs 的 Group 无这些字段。对 reference-review.fm 的隔离副本仅附加单个标签作对照，原样副本查询通过，其余三个 CLI 拒绝且文件字节不变。记录保存在 compat-M310-20261226-161221。仅证明当前保护行为，未验收真实 Qt 文件。
+- 本地 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M310-20261226-161221/formo_workbench.exe`，SHA-256 `5B7A921878E49C1063A0BACD5BD346849BBCB3A4940295AD55F3FDE8D096BEB1`。47 份 FM 只读核验通过，哈希不变。检查点 `checkpoint/formo-M310-20261226-161221`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M310-20261226-161221/`。接续先核对期间变动，按 U2h 分开追踪旧 Qt 图片组、朝向相机类型和模型树。D13d 与 IFC 另列。本次 Goal 周期禁止弹出置顶、抢焦点及切换前台。单客户端、无窗口优先，只用 FORMO_QA_BACKGROUND=1 做增量，功能大类结束后全量。不操作用户文件，不发布。
+
+## M309 多张散图的共同旋转中心与缩放框
+
+- D16s。复核 400d6bda^ 的 tools/rotate.py、tools/scale.py 和 core/history.py。沿用 Reference::rotated、Orientation、图片四角精度验证及工作台相对坐标控制柄。多图由 ReferenceBox 读取原始世界坐标角点。单图继续沿自己的边。变换验证全部成员后一次提交，斜图的非正交变形整笔拒绝。与固定面重合的成员保留选择。改填绑定完整材质名列表和修订，按原图重算。没有新增依赖或文件版本。
+- 先复现缺少 rotate_reference_images。测试修正了拉伸后需 FM 35 的预期。无窗口旋转测试改为吸附真实中点，后台回放以实际点取中心为准。首次 qa-20261226-154612 的缩放断言写死左边界 0.25 m，实存 0.24999988079071045 m。改读原角点，保留完整场景比较。复测 qa-20261226-154712 的 150 步及两张图移动、缩放和旋转预览通过。
+- 内核 material_images、fm_attributes、history、regroup、array_relayout、removal、assembly、display 和 events 共 172 通过。工作台 1255 通过、52 默认忽略。API 6、CLI connected_room、桌面和回放构建、WebAssembly 检查通过，Web 保留 set_scene 警告。最终后台增量 qa-20261226-155018 23 套通过，25 份 FM 归一一致。Windows DX12 NVIDIA 独显，未取得系统焦点。普通鼠标、其他后端与干净机器待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M309-20261226-155427/formo_workbench.exe`，SHA-256 `C7F85F2769628282C162ADFFF53A28A58A953D93044CCFF765514AA43ACD994B`。46 份 FM 只读核验通过。检查点 `checkpoint/formo-M309-20261226-155427`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M309-20261226-155427/`。接续先核对期间改动，再按 D16t 对照 views/main_window.py 的批量移除和转贴图面。不得操作用户数据。本次 Goal 周期单客户端，无窗口优先，禁止抢焦点、弹出置顶或切换前台。仅后台增量，图片大类完成再后台全量。不发布。
+
+## M308 多图选择、移动与图片定义
+
+- D16r。对照 400d6bda^ 的 gather_images、MoveImagePlanesCommand、MakeImageGroupCommand 和图片选择分支。多选快照绑定会话、修订、图层、材质和坐标。M 预览所有选图，提交一次 move_reference_images。group_reference_images 按文档顺序归入一个定义，FM 38 用 pictures 保存多个平面，FM 37 保持单图格式。解组重新选择还原的多张底图。共享实例分别解组时，新增材质累计校验贴图数量和解码预算，历史交换所有变更。绘制预算按实例中每幅图计两个三角形和四条吸附边。
+- 初测发现散图会抢走同平面描线的点击。viewport_image_trace 按真实边拾取和图片平面核对前后关系，选取、右键和空选变换共用入口。先确认点击用例失败，再复测单击、直接 M 与前方图片。内核 material_images、fm_attributes、history、regroup、array_relayout、removal、assembly、display 和 events 共 170 通过。工作台 1253 通过，52 默认忽略。API 6、CLI connected_room、桌面与回放构建、WebAssembly 检查通过。Web 保留 set_scene 警告。
+- 后台 qa-20261226-152239 的 reference-multi-preview.png 检查两张图和旧位置。最终增量 qa-20261226-152930 25 套通过，27 份 FM 归一一致，Windows DX12 NVIDIA 独显，未取得系统焦点。普通鼠标与其他后端待验。本轮未做大类全量。调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M308-20261226-153235/formo_workbench.exe`，SHA-256 `983C912BE2715F699F54A6ED0FAA72A3FAD9A5B2104E974F2F63D11303F398E3`。46 份 FM 只读核验通过。检查点 `checkpoint/formo-M308-20261226-153235`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M308-20261226-153235/`。
+- 下次先比较期间修改，从 D16s 继续。Qt 的 RotateImagePlanesCommand 与 ScaleImagePlanesCommand 处理列表。_make_copy_builder 未见散图，因此单独核实直接复制。删除保持单图按名确认。单客户端，无窗口优先。本次 Goal 周期内禁止前台弹窗、置顶或抢焦点，后台增量，图片大类完成再后台全量。不发布。
+
+## M307 底图组和共享图片实例
+
+- D16q 对照 400d6bda^ 的 MakeImageGroupCommand、tests/test_image_plane.py 和 _placed_image_planes。正常选择、右键和快捷键进入单文档事务。图片实例按所属组拾取和高亮，描线优先。FM 37 只在定义里写一次图片。解组按实例矩阵恢复一张底图，保留其他实例。与已有散图同名时分配新材质并核对预算。未开放多图混合选择、组内图片改尺寸或旧 Qt 图片组导入。
+- 初始回放缺少右键入口。接入后发现普通图片组移动会误入自动焊接，已从散几何候选中排除。缺材质目标一度可接受剪贴板快照，补入图片材质依赖并复测。边框吸附中点曾遮挡真实描线，现在只对绘制等推断提供边框，局部拾取读原始边。Web 构建隔离桌面解组入口后复查通过。整件阵列测试按正常 M 取基点后复制，再输入 2x。重开后无预选 M 仅移动命中实例。
+- 内核 material_images、fm_attributes、history、regroup、array_relayout 和 removal 共 143 通过。工作台 1249 通过、52 默认忽略，API 6 和 connected_room 通过。WebAssembly 保留 set_scene 警告。后台 qa-20261226-145817 检查重开高亮及线框像素，最终增量 qa-20261226-150742 24 套通过，26 份 FM 归一一致。Windows DX12 NVIDIA 独显，全程未取得系统焦点。前台鼠标与其他后端待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M307-20261226-151044/formo_workbench.exe`，SHA-256 `C94A3BC845AFC9103B93841CE562C4E9BB6E0F2E3595D5259A43343307BF9FE6`。45 份 FM 只读核验通过。检查点 `checkpoint/formo-M307-20261226-151044`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M307-20261226-151044/`。接续先比较期间修改，再从 D16r 开始。维持单客户端，无窗口优先。用户本次 Goal 周期内不弹出置顶或切换焦点，仅后台增量，图片大类结束再后台全量。不发布。
+
+## M306 按名移除单张参考图
+
+- 对照 69cee8f5，D16p。400d6bda^ 的 tests/test_image_plane.py 明确锁定底图被面遮挡时仍有按名删除入口。tools/eraser.py 未找到直接擦除图片的路径，E 保留描线行为。actions 分流 Delete，reference_image 复核绑定，native 仅在指定图片确认后传递移除授权，保留原面选区。内核 batch 与炸开共用底图取出逻辑，按单图锁状态和可写图层校验，源材质可继续取样。未操作用户文件。
+- 原不透明度测试沿用禁用 Delete 的旧预期，改为检查可取消的专用确认。工作台无窗口 1247 通过、52 默认忽略，内核 52、API 6、CLI connected_room 通过。WebAssembly 保留原 set_scene 警告。后台 qa-20261226-143909 检查取消、按名解锁并删除、历史、重开后取样。增量 qa-20261226-144109 的 20 套通过，22 份 FM 归一一致。Windows DX12 NVIDIA 独显，未取得系统焦点。普通鼠标、其他后端和图片大类全量仍待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M306-20261226-144020/formo_workbench.exe`，SHA-256 `3EB1B1FDCB148C4FF5CE222312D851CCB58FE485B77E3FC25094780235CA8462`，44 份 FM 只读核验通过。检查点 `checkpoint/formo-M306-20261226-144020`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M306-20261226-144020/`。接续先核对期间修改，再做 D16q。检查旧版 MakeImageGroupCommand、formats/igz.py、core/group.py 和 views/viewport/image_planes.py。单客户端，无窗口优先，本次 Goal 周期禁止抢焦点或置顶，仅后台增量，图片大类结束才全量。未发布。
+
+## M305 炸开单张底图
+
+- 对照 fe68cd40，D16o。核对 400d6bda^ 的 _on_explode_image、ImagePlane.as_group 和 MakeImageGroupCommand。区分贴图面与图片实体。右键复用原生对话框，按图片名确认。native 的确认任务单独传递会话、版本和材质名。内核限制工作台单步，检查移除权限、资源权限、重做、图层与图片锁。batch 和 textures 使用现有贴图取样、存储精度、显式网格和组事务。失败不写入调淡材质，成功一次事件同时报告新组和底图变化。已有涂装、同层相邻几何和其他底图不变。
+- 工作台无窗口 1244 通过、52 默认忽略，内核 51、API 6、CLI connected_room 通过。WebAssembly 检查仅有原 set_scene 警告。142613 和 142648 暴露回放读取容器定义的问题。改为解析子成员 proto 后 qa-20261226-142720 通过，含正反两面像素、取消、确认、撤销重做、重开和继续移动。后台 qa-20261226-143009 的 18 套增量通过，20 份 FM 归一一致。Windows DX12 NVIDIA 独显，未取得系统焦点。普通键鼠、其他后端、多图和图片大类全量待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M305-20261226-142900/formo_workbench.exe`，SHA-256 `38FD0F27CE2BC0D14DB2C0A1ED63FE00209006221CE7DA51D3D7FF2000D62B8A`，43 份 FM 只读核验通过。检查点 `checkpoint/formo-M305-20261226-142900`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M305-20261226-142900/`。接续先核对期间变更，从 D16p 图片删除确认与隔离继续。单客户端，无窗口优先，本次 Goal 周期禁止置顶或抢焦点，仅用后台增量，大类完成后全量。未发布。
+
+## M304 单图锁定和穿透选择
+
+- 对照 `268cfa62`，D16n。核对旧版 image_planes.py、interaction.py、paint.py 和 main_window.py。原生版锁定即取消选中，避免预选变换误用底图。右键菜单保留原命中，解锁行绑定会话、版本、图块和图片，解锁后才选中。内核批处理先检查图层和单图锁，锁定时只能解锁。沿用工作台资源权限、单步历史和事件。FM 36 保存锁定，不改变涂装、图层和既有底图向量。
+- 工作台无窗口 1243 通过、52 默认忽略，内核 49、API 6、CLI connected_room 通过。后台增量 qa-20261226-141336 和 qa-20261226-141638 通过，后者 DX12 第二次初始化成功，16 套，18 份 FM 归一一致。核对右键解锁与面菜单并存、穿透选择、绘图平面、保存关闭、重开和撤销。Windows DX12 NVIDIA 独显，未取得系统焦点。普通键鼠、其他后端和图片大类全量仍待验。
+- 141408 的 reference-move 首次取样检查失败，当时并行运行无窗口测试。将吸管启用、样本命中、场景与视图不变分开断言。未改生产取样逻辑，独立重跑通过。原因未确定。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M304-20261226-141619/formo_workbench.exe`，SHA-256 `696A796E5E0E6864CD970F24B2E8C4B891EFE3702CE114747213771A2B038730`，42 份 FM 只读核验通过。检查点 `checkpoint/formo-M304-20261226-141619`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M304-20261226-141619/`。接续先核对期间修改，再做 D16o 炸开图片。用户本次 Goal 周期正在使用电脑，禁止置顶或抢焦点。单客户端，无窗口优先，仅后台增量回放，图片大类结束再做后台全量。未发布。
+
+## M303 参考图片手柄缩放
+
+- 对照 `cd9f7428`，D16m。复用几何缩放的手柄与相对固定点计算。预览和提交共用 Reference::scaled，沿实际两轴检查四角和显示精度。重输时由 document/redraw 核对历史顶端、版本、编辑范围和材质，使用原图重新计算，失败恢复前一次结果。只改变参考图片，独立宽高需要 FM 35，已有 FM 32 至 34 规则保留。
+- 工作台无窗口 1241 通过、52 默认忽略。内核 48、API 6、CLI connected_room 通过。135816 的 DX12 初始化第三次成功，qa-20261226-140016 和 qa-20261226-140348 后台增量通过，后者 DX12 第二次初始化成功。18 套覆盖图片与几何缩放、历史、图层、公式、焦点与连续房间，20 份 FM 归一一致。检查 0.75 倍手柄预览、中心镜像及重开后两面独立取样。Windows DX12 NVIDIA 独显，未取得系统焦点。普通键鼠、其他后端和图片大类全量待验。
+- 后台回放 140059 在 room 第 272 步收到系统焦点，保护中止。开发回放增加 Windows 禁用激活及工具窗口样式，启动和帧更新时核对，仅作用于后台模式。未改动正常桌面入口或移除保护。修正后 140348 加测鼠标离开再返回。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M303-20261226-140243/formo_workbench.exe`，SHA-256 `48840FF3074F3CEB51D44F13F909122737E9DBFB161C01DF7477B7C1FF23EC2A`，41 份 FM 只读核验通过。检查点 `checkpoint/formo-M303-20261226-140243`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M303-20261226-140243/`。接续先核对期间修改，再查 D16n 单图锁定和 D16o 炸开图片。本次 Goal 周期禁止测试窗口置顶或抢焦点。单客户端，仅后台增量 E2E，图片大类结束后也只在不影响前台时做全量。未发布。
+
+## M302 参考图片绕指定轴旋转
+
+- 对照 `2a882c48`，D16l。工作台从拾取到提交绑定单张图片和版本。预览与提交共用 formo_core 的 Orientation 和 Reference::rotated，独立校验四角精度。沿用资源授权、单步事务和 FM 版本规则。量角器侧对镜头时，只补起始方向，保留实际吸附，绝不从不可见深度猜测终角。
+- 工作台无窗口 1237 通过、52 默认忽略。内核 46、API 6、CLI connected_room 通过。134626、134759 立起失败，分别补了侧向起始方向和回放取点检查。134847 已立起，重开比对误用俯视快照。修正后 qa-20261226-135003 和 qa-20261226-135020 后台增量通过，后者 15 套，21 份 FM 归一一致。图片预览、立起像素、已有面 UV、再取样、撤销重做、保存关闭、重开及正视相机均有核对。Windows DX12 NVIDIA 独显，未获取系统焦点。普通键鼠、其他后端和图片大类全量待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M302-20261226-135121/formo_workbench.exe`，SHA-256 `A78C5FA92C3D8CEB44EAA9F8849CA1B2559544D33E530A51D5E0BD162CEEC022`，40 份 FM 只读核验通过。本地 `checkpoint/formo-M302-20261226-135121`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M302-20261226-135121/`。接续先核对期间改动，再做 D16m 图片手柄缩放。单客户端，后台增量 E2E，图片大类结束再全量。未发布。
+
+## M301 参考图片按实际宽度定标
+
+- 对照 `dcefea3a`，D16k。沿用 formo_core 的图片边向量、显示精度、实际像素及材质 UV 投影。复核工作台入口和单步资源权限，共用同一图片事务。未改动图块尺寸、旧涂装或旧版文件规则。独立尺寸使用 FM 34，读入时复核像素比例及四角精度。旧版无法打开该格式。
+- 工作台无窗口 1234 通过、52 默认忽略。内核 45、API 6、CLI connected_room 和 39 份只读查询通过。后台增量 133551、133807 通过。后者含 11 套，13 份 FM 归一一致。复查截图确认 1250 mm 对应 0.625 m 高度，实体信息四行完整。Windows DX12 NVIDIA 独显，未获取系统焦点。普通键鼠、其他后端和图片大类全量待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M301-20261226-134002/formo_workbench.exe`，SHA-256 `A5E0BE22B64960F10373460BE6F6FAD0247AC67A6B41F3BE3C92BC67F4B4055F`。本地 `checkpoint/formo-M301-20261226-134002`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M301-20261226-134002/`。接续先核对期间修改，再从 D16l 底图旋转继续。单客户端，增量 E2E，图片大类结束再全量。未发布。
+
+## M300 参考图片移动
+
+- 对照 `4240adae`，D16j。采用工作台原有 M 的基点、锁轴、位移和坐标输入，另存图片选择，避免把参考图片当作几何所有者。移动和预览共同复验四角位移。仅工作台可按当前版本单步提交，图层和资源权限不变。保留旧涂装和材质、边向量、不透明度及文件版本。
+- 回归了跨帧直接拖动时松开不提交的问题。工作台无窗口 1233 通过、52 默认忽略，material_images 26、API 6 和 connected_room 通过。CLI 核对 38 份样例。后台增量 132536、132622 通过。11 套覆盖图片、移动、分屏、焦点、历史和连续房间，13 份 FM 归一相符。Windows DX12 NVIDIA 独显，第二轮第三次初始化成功，未获取系统焦点。普通键鼠、其他后端及全量窗口回归待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M300-20261226-132944/formo_workbench.exe`，SHA-256 `3D1183BD101A64A66D94DD9761F75ECE69355988DD554378180D15137D8606CE`。本地 `checkpoint/formo-M300-20261226-132944`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M300-20261226-132944/`。恢复先对照期间改动，从 D16k 右键设置等比宽度继续。单客户端，日常增量，图片大类完成后再全量。未发布。
+
+## M299 参考图片的选择与不透明度
+
+- 对照 424c300d，D16i。通过可见性和图层检查后，由工作台提交图片不透明度。调淡使用 FM 33，100% 仍为 FM 32。已有面和像素保持原状。淡化后用吸管重新涂装时，内核按实际像素和尺寸复用，必要时按原库限额建独立材质。与涂装单次撤销。失败不留资源。
+- 工作台 1230 通过、52 默认忽略。material_images 25、API 6、connected_room 通过，CLI 查询 37 份文件哈希不变。后台 130822、131333、131534 均通过。11 套增量比较 13 份 FM。最后单独复测两种对话框入口，像素和模型一致。Windows DX12 NVIDIA 独显，未获取系统焦点。普通键鼠和其他后端待验。未另跑全量。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M299-20261226-131521/formo_workbench.exe`，SHA-256 `890B7CCDF741B814A966F2738FAE50FB67199B6BD6787057F6D051B7F36FEA2D`。本地 `checkpoint/formo-M299-20261226-131521`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M299-20261226-131521/`。重启核对期间变化，从 D16j 参考图移动继续。仅增量验证受影响路径，大类结束再全量。未发布。
+
+## M298 立体文字混排与模型树
+
+- 以 e863a3fe 为对照。修复同字体内文字方向、不可见隔离符报缺字、模型树缺字和行名方向。原生工作台用 unicode-bidi 和现有 rustybuzz 排版，Windows 界面从已安装字体补字。保留内核预览、提交和逐字拓扑保护。未改文件协议。旧 Qt 字组及对照四份只读拒绝，文件未变。
+- 无窗口工作台 1229 项通过，52 项默认忽略，lettering 3 项和 connected_room 通过。CLI 只读核对 36 份 FM。后台增量 125415、125425、125636、125859 均未获系统焦点。9 套主增量与两次各 5 套复测分别对照 11、5、5 份 FM。第一份截图暴露方框，第二次发现整行方向不同，最后截图和模型一致。普通窗口与双向输入光标仍待验。材质全量另见 M297。
+- 采用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M298-20261226-125930/formo_workbench.exe`，SHA-256 `DD89E064C5C40535AF015E38C4C5B8F88BE7CABEED190517002DCD9D37DCA6AE`。125640 为树标题修正前的中间版。本地 `checkpoint/formo-M298-20261226-125930`，备份 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M298-20261226-125930/`。接续先核对期间修改，再查 D16i。只测受影响场景，大类结束再全量。未发布。
+
+## M297 参考图片
+
+- 对照 ccb2e7dd。原生工作台放置参考图片，内核复用材质库、取样、历史、事件和图层改名，图片与面按深度取样。含图片的文档使用 FM 32。无窗口工作台 1226 项、内核 791 项、API 6 项与 connected_room 通过。CLI 只读查询 35 个样本。窗口增量 9 套、11 份 FM 对照一致。首轮截图发现共面遮挡，修复后加入像素检查。普通窗口选择文件待验。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M297-20261226-123744/formo_workbench.exe`，SHA-256 `75E93B03E0ACDC7008CCE45C76568399D6AAD3019A8E02AE62D3E9399E8A6BC0`。本地 `checkpoint/formo-M297-20261226-123744`，备份在 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M297-20261226-123744/`。材质大类全量 123350 超时，123555 保留原时限，205 个具名场景及默认流程通过，日志确认后台未获得系统焦点。与 M294 全量及新增场景对照，286 份 FM（含 replay.fm）按原方法归一后一致。未扩大 Alpha 范围或发布。
+
+## M296 纹理图钉和后台回放
+
+- 对照 17036a73。修正红钉吸附、绿钉释放、提钉取消和失焦中断，恢复定位中右键命令，继续由原生面侧绑定提交。无窗口工作台 1223 通过、52 忽略，内核材质 21 项和 connected_room 通过。CLI 查询 34 份样本未改写。
+- Windows 后台增量 qa-20261226-121718，DX12 · NVIDIA RTX PRO 6000 Blackwell Workstation Edition，9 套通过，11 份 FM 归一对照一致。核对 121313、121654 的应用截图，回放注入前未收到系统焦点。普通键鼠、最小化和锁屏未验。未执行大类全量，未改变 Alpha 范围。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M296-20261226-121857/formo_workbench.exe`，SHA-256 `D1CCC43FF3D4EC9C174212DEA64061C0E3B4B96BB8C253DB321A18284B7C3E73`。本地 `checkpoint/formo-M296-20261226-121857`，快照在 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M296-20261226-121857/`。先核对期间变更，再查 D16g 原生参考图的保存、放置和遮挡。继续单客户端增量验证，大类完成后全量。
+
+## M295 材质吸管
+
+- 恢复轻按 Alt 或面板按钮单次吸取面和边线材质。按住 Alt 仍可连续取样，鼠标按下后先松 Alt 不会意外涂刷。沿用原生工作台光标与涂装事务，未改模型协议。见[检查表](desktop-interaction-audit.md)及[英文记录](locales/en/desktop-interaction-audit.md)。D16g 独立参考图片尚无原生放置与采样路径。
+- M294 地形和测量大类的全量回放已完成。M295 吸管增量回放 11 套通过，15 份 FM 归一对照一致。工作台 1218 项通过，52 默认忽略。普通窗口验证轻按 Alt、面板按钮、取样、邻面涂刷、Esc、撤销重做和保存。CLI 只读查询 33 个样本，connected_room 通过。
+- 试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M295-20261226-115453/formo_workbench.exe`，SHA-256 `9F5915CA9DA4567A8B497A00D87A03715FCFF5FF99008107CD0D0C0AB864C751`。本地分支 `checkpoint/formo-M295-20261226-115453`，快照和校验单在 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M295-20261226-115453/`。基线 aa8d41f8。先核对期间变化，接续 D16b 纹理定位，单客户端，受影响路径增量，大类完成再全量。未改变 Alpha 范围，未发布或推送。
+
+## M292–294 建面与数值修订
+
+- 对照旧 Qt 的 _BuildTool、peel_long_rim 和原生 terrain.rs。复用三角剖分、原编辑事务、存储精度与平面检查。新增 points_with_rim 限单条工作台命令，原 points 不变。修订以原始输入重建，保留地形组与子网格标识、源线与辅助点。未改 FM 格式或 Alpha 范围。按存储精度重新检查外缘，拒绝不连通、穿孔或过密的结果。英文说明见[操作指南](locales/en/rust-standalone.md)与[检查表](locales/en/desktop-interaction-audit.md)。
+- 工作台 1214 项通过，52 默认忽略。内核库及修订、组成员、地形、测量共 104 项通过，API 6 项通过。增量 E2E 14 套，18 份 FM 对照一致。混合选择和零值修订后新增 114 步复测通过。普通窗口对照测点和等高线结果，含保存后继续改值，验证中文提示与撤销，详见[检查表](desktop-interaction-audit.md)。
+- M294 无默认特性内核全量 789 项通过、7 默认忽略。全量窗口回放 qa-20261226-114537 通过 202 个具名场景及默认流程。退出后全部 283 份 FM 归一对照一致。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M294-20261226-114436/formo_workbench.exe`，SHA-256 `CA9B23B8DA56BB8F0D32D472C65BC2F718EE803AC5A8772B8E15509F0979BDE6`。32 份 FM 只读检查通过。本地 `checkpoint/formo-M294-20261226-114436` 基于 aa8d41f8，快照和校验单在 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M294-20261226-114436/`。接续先核对期间改动，再查 D16 材质取样、B 与 Alt 手势。保留单客户端、增量选测和大类全量策略。未推送或发布。
+
+## M289–291 连续设高、单边投影与平台选取
+
+- 对照 400d6bda^ 的 tools/terrain.py 与 formo_core 的 batch/terrain.rs。拾取后按原始边求相连线，沿用三击选择的 PickSource 及剖切。放弃目标或完成设高立即清除拾取，保留空闲工具。平台预检独立水平单面，误点可重试。保留原命令、提交校验和单一历史，未改内核和文件格式。
+- 普通窗口核对三段连续设高、单边投影、建平台、撤销重做、重开续改、顶视图反馈和 Esc。新增 terrain-contour 104 步。工作台 1212 项通过，52 默认忽略。内核专项 11 项通过。增量回放 12 套和 7 套，15 和 9 份 FM 对照一致。保留 DX12 启动重试记录。详见[检查表](desktop-interaction-audit.md)。
+- 试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M291-20261225-020607/formo_workbench.exe`，SHA-256 `F9279A835ED04FD30555105884FEC025A1A804FD12FDA8DF4A3237EFC4D5AA0B`。CLI 只读核验 28 个样本。本地 `checkpoint/formo-M291-20261225-020607` 基于 aa8d41f8，原始文件和校验单在 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M291-20261225-020607/`。恢复时先检查期间改动，再接续 D14 建面输入。单客户端、增量 E2E、大类完成再全量。未扩大 Alpha 范围，未发布或推送。
+
+## M287–288 测量坐标与路径节点
+
+- 按 tools/geopath.py 和 scripts/workbench_site.py 对照原生 site.rs、site_trace.rs、viewport.rs 和 formo_core 的 survey.rs。抓取使用有效按下与松手位置，拖动投影到节点原高程。沿用 site_path_move 和原坐标转换，显示切换不修改原点或历史。没有新依赖、内核或存储格式变更。
+- 工作台 1207 项通过、52 默认忽略，内核测量和地形 11 项通过。普通窗口验证系统选择文件、导入、坐标切换、绘制、拖动、重开继续移动及历史。增量 11 套窗口回放和 18 份 FM 对照通过。两次 DX12 启动重试后恢复，原因未定位。分层证据和待验项见[检查表](desktop-interaction-audit.md)。
+- 试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M288-20261225-013833/formo_workbench.exe`，SHA-256 `A09BD437282E44A8F103E64998D128F73F50F28CFA3DCF19AC5358374655CEBA`。CLI 只读核验 23 个 FM。检查点 `checkpoint/formo-M288-20261225-013833` 基于 aa8d41f8。接续先核实工作区变化，再做 D14 平台、投影和设高普通窗口。维持单客户端、增量选跑和大类全量规则。未扩大 Alpha 范围，未推送或发布。
+
+## M283–286 地形拾取与剖面采样显示
+
+- 复核工具切换、视图方块与视口主键单击。统一使用有效松手位置，保留跨帧捕获、失焦、取消及右键处理。起伏、设高和平台复用原拾取与竖直平面求交，正俯仰视不提交高度。保持 formo_core、文档历史、可见性和锁定检查不变。菜单定位仅用于 qa-benchmark。
+- 沿用 survey.rs 的站点规则及同一份剖面和 CSV 数据。3 m 短剖面会漏掉半米处的峰谷，现标出全部有效点。窗口回放由 67 步增到 87 步。独显 16 套、22 份 FM 一致，新增剖面单套另经软件和独显验证。工作台 1202 项通过、52 忽略，内核地形和测量 11 项通过。普通窗口完成起伏、历史、保存、重开、剖面绘制与 CSV 另存。详细证据与限制见[检查表](desktop-interaction-audit.md)。
+- 试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M286-20261225-012502/formo_workbench.exe`，SHA-256 `8E08FDB1AD40D81F12F22655497B0D1D30D63997659FA89DCBF1216A2B2B4421`。20 个 FM 样例经只读 CLI 验证。先复核工作区，再接续 D15 测量文件与地理路径。保留 D14 普通窗口待验项。适用增量选跑和大类全量规则。未改 Alpha 范围，未推送或发布。
+
+## M281–282 立体文字的落点、贴面和改字
+
+- 对照 core/text3d.py、formats/igz.py、tests/test_text3d_letters.py。原生放置从同一个拾取结果取得精确锚点与支承法线。进入字组后右键可退出并改整行，经原生 ChangeScope 成功应答和外层状态复核再打开编辑器。没有在组内写整行或放宽替换权限。formo_core 原有字体轮廓、替换、尺寸保护与历史路径保留。
+- 新增 solid-text 可选窗口回放。桌面工作台 1195 项通过、52 默认忽略，内核 lettering 3 项通过。独显增量 12 套、14 份 FM 一致，另记软件单套通过。普通窗口覆盖双击、组内右键、预览取消、右墙贴字、撤销重做、保存和重开，未通过普通窗口提交替换。4 个旧 Qt 格式样本仍拒绝读取，见[检查表](desktop-interaction-audit.md)。
+- 开发版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M282-20261225-005316/formo_workbench.exe`，SHA-256 `2647ED8B197EECB8FF60D03FCADAB46D39856C329E5B4819C8B198BC9BA4AEDC`。CLI 只读核验 17 份样本。继续前核对工作区，接续 D14 地形工具，保持增量选跑与大类全量规则。未发布或推送。
+
+## M278–280 剖切盒和选中反馈
+
+- 基于 aa8d41f8 及未提交变更。M278 在 view_grid.rs 保留先松手后离窗的有效捕获，仍拒绝先离窗后松手。M279 对照旧 Qt 辅助线、尺寸和文字绘制，修复 viewport.rs 的局部选中色。M280 让没有几何体的选区也显示数量，复用 inspector.rs 的中英文计数，去掉 appearance.rs 中重复的色值。未改文档命令、授权、存储结构或几何计算。
+- 三次 Windows 增量回放分别 9、11、10 套通过，对应 FM 按既有规则一致。均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition。普通窗口分开核对手柄拖动与两击、跨视口右键菜单、颜色设置、辅助对象显隐、保存重开和 M 提示。M279 单独离屏测试图层色与隐藏边。M280 工作台 1193 通过、52 默认忽略，WASM 检查通过，CLI 只读 14 个样本。范围、目录和待验项详见[检查表](desktop-interaction-audit.md)。
+- 构建 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M280-20261225-003522/formo_workbench.exe`，SHA-256 `A32EFDB5842321ABE25E9173BE6E405C3C58B0096598D29D5A4C4443979C495C`。本地检查点 `checkpoint/formo-M280-20261225-003522`，归档 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/checkpoint-M280-20261225-003522/README.md`。继续时先比较工作区和检查点，保留其他改动。下一项 D13，延续增量选跑。未做大类全量或干净系统验收，未发布。
+
+## M277 贴边阵列键盘与输入法
+
+- 复用数值框与现有阵列命令。数字、后缀和回车同帧时先核对顺序，避免数量中的 x 变为 X 工具快捷键。普通窗口另复现 Windows 输入法接管 x 的情形，限制数值框的输入法请求。引线与尺寸文字仍可使用中文输入法。诊断期间的递归锁问题及复测结果见[检查表](desktop-interaction-audit.md)。
+- 最终调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M277-20261225-001220/formo_workbench.exe`，SHA-256 `678EC89B2B1792893192EBEE95CA784E3BC96F9055D121DB75CB30828352EB1E`。工作台 1188 通过，52 默认忽略。WASM 通过。最终开发窗口在 NVIDIA 独显逐键输入 2x 并一次回车，阵列后只封副本，撤销重做、保存和备份对照通过。软件窗口增量八套与 CLI 只读 11 文件另记。未做大类全量回放、发布或推送。
+
+## M275–276 窗口输入和引线
+
+- 复核 `aa8d41f8` 及 M273 暂停期间的改动。按键、长度框和视口共同检查捕获是否中断。失焦前的待定输入不得借新的焦点提交。多行文字的输入法候选缓冲只存在于对话框，应用时仍由原生标注命令提交。没有增加依赖或修改内核、文件协议与 Alpha 范围。
+- [交互对照和验证目录](desktop-interaction-audit.md)区分了独显增量 26 套、软件回放失败和复跑、无窗口 1185 项及普通窗口两次实测。独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M276-20261224-234649/formo_workbench.exe`，SHA-256 `D1FD6F68F41C968304D1F72725CC36E6BBE1D834726066FD794F7F5CC3E642EF`。未执行功能大类全量回归或发行。
+
 ## 交互对照后的补充验证
 
 [检查表](desktop-interaction-audit.md)记录选择、导航、建模工具和 UI 的本轮验证范围。下面的“未编组选择与 M 键”记录描述上一个开发状态。本批已补齐独立散网格的局部编组。下文旧记录中的限制以本节和检查表为准。用户关闭原窗口并允许补测后，使用单个隔离测试窗口，测试结束后退出。

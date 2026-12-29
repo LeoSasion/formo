@@ -29,6 +29,8 @@ pub(in crate::model) enum MemberValue {
     Layer(Option<String>),
     Paint(Option<String>),
     Name(String),
+    // Keep the occurrence selected even when it needs no name suffix.
+    Unique(Option<String>),
     Locked(bool),
 }
 
@@ -40,6 +42,63 @@ pub(in crate::model) struct MemberProperty {
 }
 
 impl MemberProperty {
+    pub(in crate::model) fn unique_id(&self) -> Option<&String> {
+        match self.values.first_key_value()? {
+            (id, MemberValue::Unique(_)) => Some(id),
+            _ => None,
+        }
+    }
+
+    // Splitting the first embedded placement can hand the old definition
+    // to a peer in another parent. Validate the whole family before staging.
+    pub(super) fn check_unique(&self, doc: &Document) -> Result<()> {
+        if self.unique_id().is_none() {
+            return Ok(());
+        }
+        let (rows, inside_component) = doc.visibility_scope(&self.path)?;
+        if inside_component {
+            return fail("scope", "Select a child inside an ordinary group.");
+        }
+        // Resolve every fork against the same pre-edit families. Selecting
+        // all siblings must not make the last one appear to be a singleton.
+        let mut remaining = 65_536;
+        let mut checked = HashSet::new();
+        let mut roots = HashSet::new();
+        let mut pending: HashSet<_> = self.values.keys().collect();
+        for row in rows {
+            let id = &row.object.id;
+            if !pending.remove(id) {
+                continue;
+            }
+            let source = row.source_id().ok_or_else(hierarchy::missing)?;
+            if checked.insert(source) {
+                let family = doc.inspect_family(row, source, None, &mut remaining)?;
+                if family.poses.len() < 2 {
+                    return fail(
+                        "not_shared",
+                        "The selected component is already independent.",
+                    );
+                }
+                roots.extend(family.roots);
+            }
+            let stored = doc.nested.get(source).ok_or_else(hierarchy::missing)?;
+            if !doc.editable_leaf(&row.object, &stored.mesh)
+                || row.mesh.is_some() != (source == id.as_str())
+                || doc.nested.contains_key(id) != (source == id.as_str())
+            {
+                return fail(
+                    "definition_conflict",
+                    "Reopen the component and check its instances.",
+                );
+            }
+        }
+        if !pending.is_empty() {
+            return Err(hierarchy::missing());
+        }
+        let affected = roots.iter().map(String::as_str).collect();
+        crate::model::data::check_relocation(doc, &doc.plugin_data, &affected)
+    }
+
     pub(super) fn swap(&mut self, doc: &mut Document) {
         use std::mem::swap;
         for row in &mut doc
@@ -53,9 +112,11 @@ impl MemberProperty {
             match self.values.get_mut(&obj.id) {
                 Some(MemberValue::Layer(value)) => swap(value, &mut obj.layer),
                 Some(MemberValue::Paint(value)) => swap(value, &mut obj.material),
-                Some(MemberValue::Name(value)) => swap(value, &mut obj.name),
+                Some(MemberValue::Name(value) | MemberValue::Unique(Some(value))) => {
+                    swap(value, &mut obj.name)
+                }
                 Some(MemberValue::Locked(value)) => swap(value, &mut obj.locked),
-                None => {}
+                Some(MemberValue::Unique(None)) | None => {}
             }
         }
     }

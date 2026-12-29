@@ -82,6 +82,7 @@ impl Viewport {
             let floor = self
                 .geometry
                 .first_hit(Ray {
+                    eye_position: None,
                     origin: from,
                     direction: Vec3::NEG_Z,
                     limit: self.geometry.bounds.radius() * 8.0 + height,
@@ -112,13 +113,14 @@ impl Viewport {
         let frame = self.camera.frame(rect, self.geometry.bounds);
         let painter = painter.with_clip_rect(rect);
         let eye = base + Vec3::Z * height;
-        let stroke = Stroke::new(1.4_f32, MARKER);
+        let colors = crate::chrome::context_colors(painter.ctx());
+        let stroke = Stroke::new(1.4_f32, colors.marker);
         draw_path(&painter, frame, rect, [base, eye], false, stroke);
         if let Some(at) = at {
             draw_path(&painter, frame, rect, [eye, at], false, stroke);
         }
         if let Some(pixel) = frame.screen(rect, base) {
-            painter.circle(pixel, 3.8, PANEL, stroke);
+            painter.circle(pixel, 3.8, colors.panel, stroke);
         }
     }
 }
@@ -131,6 +133,7 @@ impl Geometry {
             .into_iter()
             .any(|origin| {
                 self.first_hit(Ray {
+                    eye_position: None,
                     origin,
                     direction,
                     limit: reach,

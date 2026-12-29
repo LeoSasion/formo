@@ -293,6 +293,22 @@ pub(super) fn check_relocation(
     records: &Records,
     selected: &std::collections::HashSet<&str>,
 ) -> Result<()> {
+    visit_relocation_roots(host, records, |id| {
+        if selected.contains(id.as_str()) {
+            return fail(
+                "object_in_use",
+                "A document record references a selected object.",
+            );
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn visit_relocation_roots(
+    host: &impl Host,
+    records: &Records,
+    mut visit: impl FnMut(String) -> Result<()>,
+) -> Result<()> {
     let mut budget = Budget::default();
     let pending = Pending::new();
     let unknown = || {
@@ -313,12 +329,7 @@ pub(super) fn check_relocation(
                 formo_api::Target::Member { root_id, .. } => root_id,
                 formo_api::Target::Ref { .. } => return Err(invalid_schema()),
             };
-            if selected.contains(id.as_str()) {
-                return fail(
-                    "object_in_use",
-                    "A document record references a selected object.",
-                );
-            }
+            visit(id)?;
         }
     }
     Ok(())

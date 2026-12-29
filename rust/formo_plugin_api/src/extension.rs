@@ -70,18 +70,25 @@ pub trait Extension {
     const DESCRIPTION: &'static str;
     const ENTRIES: &'static [Entry];
     const PERMISSIONS: &'static [Capability];
+    /// Set only when every ChangesSince result handles all parent changes
+    /// in a single event, including undo and redo. No extra grant is implied.
+    const MULTIPLE_PARENT_CHANGES: bool = false;
 
     fn start(context: Context, args: Self::Arguments) -> ExtensionResult<Self>;
     fn resume(context: Context, state: Self::State, snapshot: Snapshot) -> ExtensionResult<Self>;
 
     fn spec() -> CommandSpec {
+        let mut input_schema = schemars::schema_for!(Self::Arguments).to_value();
+        if Self::MULTIPLE_PARENT_CHANGES {
+            input_schema["x-formo-event-page"] = Value::from(2);
+        }
         CommandSpec {
             name: Self::NAME.to_owned(),
             execution: ExecutionKind::Extension,
             description: Self::DESCRIPTION.to_owned(),
             entries: Self::ENTRIES.to_vec(),
             permissions: Self::PERMISSIONS.to_vec(),
-            input_schema: schemars::schema_for!(Self::Arguments).to_value(),
+            input_schema,
             output_schema: Some(schemars::schema_for!(Self::Output).to_value()),
             tool: None,
         }

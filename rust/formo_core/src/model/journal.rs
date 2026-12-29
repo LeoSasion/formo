@@ -8,6 +8,9 @@ use std::collections::VecDeque;
 use formo_api::{MAX_EVENT_DEFINITIONS, MAX_EVENT_REFERENCES};
 const MAX_EVENTS: usize = 64;
 
+#[cfg(test)]
+mod parent_changes;
+
 #[derive(Default)]
 pub(super) struct Journal {
     records: VecDeque<Record>,
@@ -90,7 +93,7 @@ impl super::Patch {
                 mark(owner, false, true, false);
             }
         }
-        if let Some(plan) = &self.regroup {
+        for plan in self.regroups() {
             for owner in plan.affected_definitions() {
                 mark(owner, false, true, false);
             }
@@ -143,6 +146,8 @@ impl super::Patch {
     /// occurrences still contributes just one hint per topic.
     pub(super) fn topics(&self, changes: &Changes, topology: bool) -> Vec<EventTopic> {
         use EventTopic::*;
+        let unique_member = self.container_fork.is_some()
+            || self.member_property.as_ref().is_some_and(|p| p.unique_id().is_some());
         let new_geometry = self.member_edit.is_some()
             || self.piece_swap.is_some()
             || super::hierarchy::walk(&self.created).any(|row| row.mesh.is_some())
@@ -150,19 +155,22 @@ impl super::Patch {
         let geometry = new_geometry
             || self.replacement.is_some()
             || self.replaced_group.is_some()
-            || !self.geometry.is_empty()
+            || !self.geometry.is_empty() && !unique_member
             || !self.definitions.is_empty()
-            || changes
-                .reparented
-                .as_ref()
-                .is_some_and(|p| !p.joined.is_empty());
+            || changes.parent_changes().any(|p| !p.joined.is_empty());
         let definitions = changes
             .definitions
             .iter()
-            .any(|d| d.geometry || d.membership);
+            .any(|d| d.geometry || d.membership)
+            || unique_member
+            || self
+                .member_edit
+                .as_ref()
+                .is_some_and(|edit| edit.component_id().is_some());
         use super::document::MemberValue;
         let property = self.member_property.as_ref().and_then(|p| p.values.values().next());
-        let mut placements = matches!(property, Some(MemberValue::Locked(_)))
+        let mut placements = unique_member
+            || matches!(property, Some(MemberValue::Locked(_)))
             || !self.scene_visibility.roots.is_empty()
             || self.member_frame.is_some()
             || !self.created.is_empty()
@@ -171,6 +179,7 @@ impl super::Patch {
             || self.member_edit.is_some()
             || self.piece_swap.is_some()
             || self.regroup.is_some()
+            || !changes.reparentings.is_empty()
             || self.relocation.is_some()
             || self.replacement.is_some()
             || !self.forks.links.is_empty();
@@ -179,7 +188,7 @@ impl super::Patch {
             || self.attribute_topics.materials
             || !self.materials.is_empty()
             || !changes.materials_removed.is_empty()
-            || self.texture.is_some()
+            || !self.texture_changes.is_empty()
             || !self.colors.is_empty()
             || self.created.iter().any(|c| c.object.material.is_some());
         let mut layers = matches!(property, Some(MemberValue::Layer(_)))
@@ -220,16 +229,25 @@ impl super::Patch {
             (Materials, materials),
             (
                 Layers,
-                layers || changes.patterns_changed || changes.line_types_changed,
+                layers
+                    || changes.layer_folders_changed
+                    || changes.layer_print_changed
+                    || changes.layer_template_changed
+                    || changes.patterns_changed
+                    || changes.line_types_changed,
             ),
             (
                 DocumentData,
                 changes.guides_changed
+                    || changes.layer_folders_changed
+                    || changes.layer_print_changed
+                    || changes.layer_template_changed
                     || changes.sections_changed
                     || changes.patterns_changed
                     || changes.line_types_changed
                     || changes.scenes_changed
                     || changes.site_changed
+                    || changes.reference_images_changed
                     || changes.labels_changed
                     || changes.north_deg.is_some()
                     || !changes.document_data.is_empty(),

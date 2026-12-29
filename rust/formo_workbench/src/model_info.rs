@@ -7,7 +7,7 @@ use serde_json::json;
 use super::Workbench;
 use crate::{
     api,
-    chrome::{self, MUTED},
+    chrome,
 };
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -240,12 +240,12 @@ impl Workbench {
                                     clear_position = ui.add_enabled(enabled && report.location.is_some(), egui::Button::new(self.t("Clear location", "清除位置"))).clicked();
                                 });
                                 if report.location_anchored {
-                                    ui.label(RichText::new(self.t("The location anchors survey data. Adjust it in the Site panel.", "此位置固定了测量数据，请在场地面板调整。")).color(MUTED));
+                                    ui.label(RichText::new(self.t("The location anchors survey data. Adjust it in the Site panel.", "此位置固定了测量数据，请在场地面板调整。")).color(chrome::colors(ui).muted));
                                 }
                             }
                         }
                     },
-                    Some(Err(error)) => { ui.colored_label(chrome::MARKER, error); }
+                    Some(Err(error)) => { ui.colored_label(chrome::colors(ui).error, error); }
                     None => { ui.spinner(); }
                 }
             });
@@ -533,7 +533,7 @@ fn table<const N: usize>(
         .show(ui, |ui| {
             if let Some(labels) = heading {
                 for label in labels {
-                    ui.label(RichText::new(label).color(MUTED));
+                    ui.label(RichText::new(label).color(chrome::colors(ui).muted));
                 }
                 ui.end_row();
             }

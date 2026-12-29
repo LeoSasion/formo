@@ -3,15 +3,25 @@ use eframe::egui::{
 };
 use serde_json::json;
 
+use super::layer_filter::{LayerFilter, LayerQuery, LayerState};
 use super::{Action, Panel, Tool, Workbench, actions::NameTarget, units::ValueTarget};
 use crate::{
     api::{Material, Update},
-    chrome::{self, INK, LINE, MUTED, PANEL},
+    chrome,
 };
 
-const FIELD_EDGE: Color32 = Color32::from_rgb(184, 181, 175);
-const SEARCH_PAPER: Color32 = Color32::from_rgb(250, 249, 247);
-const SPLITTER: Color32 = Color32::from_rgb(212, 209, 203);
+
+#[path = "inspector/layer_folders.rs"]
+mod layer_folders;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "inspector/layer_legend.rs"]
+mod layer_legend;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "inspector/layer_pens.rs"]
+mod layer_pens;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "inspector/layer_transparency.rs"]
+mod layer_transparency;
 
 // A modifier can change again between a button event and the end of the frame.
 fn tree_pointer_modifiers(input: &egui::InputState, pressed: bool) -> egui::Modifiers {
@@ -33,6 +43,10 @@ fn tree_pointer_modifiers(input: &egui::InputState, pressed: bool) -> egui::Modi
 
 #[derive(Default)]
 pub(super) struct LayerRows {
+    folders: layer_folders::FolderRows,
+    // Model membership never participates in row selection or batch actions.
+    marked: std::collections::HashSet<String>,
+    assignment: Option<(String, super::actions::RowTargets)>,
     #[cfg(not(target_arch = "wasm32"))]
     keyboard_row: Option<egui::Id>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -69,7 +83,14 @@ impl LayerRows {
         }
     }
 
+    // Undo may remove the anchor without removing other selected rows.
+    fn uses_drawing_layer(&self) -> bool {
+        self.names.is_empty() && self.folders.selected.is_empty()
+            && self.anchor.is_none() && self.folders.anchor.is_none()
+    }
+
     fn single(&mut self, name: &str) {
+        self.folders.clear_selection();
         self.names.clear();
         self.names.insert(name.to_owned());
         self.anchor = Some(name.to_owned());
@@ -169,14 +190,21 @@ impl Workbench {
             return;
         }
         let next: Vec<bool> = if let Some(name) = target {
-            let multi = self.layer_rows.names.contains(name);
-            let keep = |n: &str| {
-                if multi {
-                    self.layer_rows.names.contains(n)
-                } else {
-                    n == name
+            // Isolation can also be invoked independently of the panel. Never
+            // use a cached row list after an edit or a model selection change.
+            let rows = if self.filtering_layers() {
+                let search = self.layer_search.clone();
+                let rows = self.layer_tree_rows(&search);
+                if !rows.iter().any(|r| r.layer.is_some() && r.name == name) {
+                    return;
                 }
+                rows
+            } else {
+                Vec::new()
             };
+            let selected = self.layer_rows.names.contains(name)
+                .then(|| self.selected_layer_tree_names(&rows));
+            let keep = |n: &str| selected.as_ref().map_or(n == name, |set| set.contains(n));
             if !self
                 .layers
                 .iter()
@@ -208,6 +236,12 @@ impl Workbench {
                 LayerSwitch::Isolate(next) => (Some(next[index]), None),
                 LayerSwitch::Visible(on) => (Some(*on), None),
                 LayerSwitch::Locked(on) => (None, Some(*on)),
+                LayerSwitch::Selection(names, visible, locked) => {
+                    if !names.contains(&l.name) {
+                        continue;
+                    }
+                    (*visible, *locked)
+                }
             };
             if visible.is_some_and(|on| on != l.visible) || locked.is_some_and(|on| on != l.locked)
             {
@@ -256,6 +290,7 @@ enum LayerSwitch {
     Isolate(Vec<bool>),
     Visible(bool),
     Locked(bool),
+    Selection(std::collections::BTreeSet<String>, Option<bool>, Option<bool>),
 }
 
 struct GroupDrag {
@@ -264,12 +299,100 @@ struct GroupDrag {
     revision: Option<String>,
 }
 
+// The tree highlights one row per owner. A picked face and its edges
+// still count separately, even if all of them belong to one tree row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InspectorSelection {
+    items: usize,
+    objects: usize,
+}
+
+impl InspectorSelection {
+    fn label(self, chinese: bool, show_objects: bool) -> String {
+        let mut text = if chinese {
+            format!("已选 {} 项", self.items)
+        } else {
+            format!("{} selected", self.items)
+        };
+        if show_objects && self.objects > 0 && self.items > self.objects {
+            let n = self.objects;
+            if chinese {
+                text.push_str(&format!(" · 涉及 {n} 个对象"));
+            } else {
+                let unit = if n == 1 { "object" } else { "objects" };
+                text.push_str(&format!(" · {n} {unit}"));
+            }
+        }
+        text
+    }
+}
+
 fn compact_outliner(ui: &Ui) -> bool {
     ui.available_width() < 340.0
 }
 
+// Use the same text edges in the sidebar header, scrolling body and pinned actions.
+pub(super) fn panel_margin(ui: &Ui, vertical: i8) -> egui::Margin {
+    let inset = if compact_outliner(ui) { 18 } else { 24 };
+    egui::Margin {
+        left: inset + 1,
+        right: inset,
+        top: vertical,
+        bottom: vertical,
+    }
+}
+
 fn short_outliner(ui: &Ui) -> bool {
     ui.ctx().content_rect().height() < 700.0
+}
+
+pub(super) fn search_input(
+    ui: &mut Ui,
+    input: egui::TextEdit<'_>,
+    hint: &str,
+    size: Vec2,
+    icon: Option<egui::Image<'_>>,
+) -> egui::Response {
+    let colors = chrome::colors(ui);
+    let response = ui
+        .scope(|ui| {
+            let widgets = &mut ui.visuals_mut().widgets;
+            for style in [
+                &mut widgets.inactive,
+                &mut widgets.hovered,
+                &mut widgets.active,
+            ] {
+                style.bg_stroke = Stroke::new(1.0_f32, colors.field_edge);
+                style.corner_radius = 2.into();
+            }
+            let input = if icon.is_some() {
+                input.margin(egui::Margin {
+                    left: 35,
+                    right: 6,
+                    top: 4,
+                    bottom: 4,
+                })
+            } else {
+                input
+            };
+            ui.add_sized(
+                size,
+                input
+                    .min_size(size)
+                    .hint_text(RichText::new(hint).color(colors.muted))
+                    .font(FontId::proportional(15.0))
+                    .background_color(colors.field)
+                    .desired_width(size.x),
+            )
+        })
+        .inner;
+    if let Some(icon) = icon
+        && let Some(size) = icon.size()
+    {
+        let center = response.rect.left_center() + Vec2::new(15.0, 0.0);
+        icon.paint_at(ui, Rect::from_center_size(center, size));
+    }
+    response
 }
 
 pub(super) fn settings_header(
@@ -279,14 +402,15 @@ pub(super) fn settings_header(
     close_icon: Option<egui::Image<'static>>,
     close: &mut bool,
 ) {
+    let margin = panel_margin(ui, 0);
     ui.allocate_ui_with_layout(
         Vec2::new(ui.available_width(), chrome::VIEW_STRIP_HEIGHT - 1.0),
         egui::Layout::left_to_right(Align::Center),
         |ui| {
-            ui.add_space(20.0);
-            ui.label(RichText::new(title).font(chrome::medium(17.0)).color(INK));
+            ui.add_space(f32::from(margin.left));
+            ui.label(RichText::new(title).font(chrome::medium(18.0)).color(chrome::colors(ui).ink));
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(10.0);
+                ui.add_space(f32::from(margin.right) - 6.);
                 if let Some(icon) = close_icon {
                     let response = ui.add(
                         egui::Button::image(icon.alt_text(close_label))
@@ -310,16 +434,17 @@ fn settings_style(ui: &mut Ui) {
             .text_styles
             .insert(role, FontId::proportional(16.0));
     }
+    let colors = chrome::colors(ui);
     let inactive = &mut ui.visuals_mut().widgets.inactive;
-    inactive.weak_bg_fill = PANEL;
-    inactive.bg_fill = PANEL;
+    inactive.weak_bg_fill = colors.panel;
+    inactive.bg_fill = colors.panel;
     inactive.bg_stroke = Stroke::NONE;
 }
 
 pub(super) fn field_row(ui: &mut Ui, label: &str, field: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         let label_width = (ui.available_width() * 0.38).min(122.0);
-        let height = 35.0;
+        let height = 38.0;
         ui.allocate_ui_with_layout(
             Vec2::new(label_width, height),
             egui::Layout::left_to_right(Align::Center),
@@ -340,41 +465,135 @@ pub(super) fn field_row(ui: &mut Ui, label: &str, field: impl FnOnce(&mut Ui)) {
         ui.painter().hline(
             area.x_range(),
             area.bottom(),
-            Stroke::new(1.0_f32, FIELD_EDGE),
+            Stroke::new(1.0_f32, chrome::colors(ui).field_edge),
         );
     });
 }
 
 pub(super) fn settings_section(ui: &mut Ui, title: &str, contents: impl FnOnce(&mut Ui)) {
-    ui.separator();
-    let state = ui.id().with(title);
-    let mut open = ui
-        .data(|data| data.get_temp::<bool>(state))
-        .unwrap_or(false);
-    let (_, area) = ui.allocate_space(Vec2::new(ui.available_width(), 32.0));
-    let response = ui.interact(area, state, Sense::click());
-    if response.clicked() {
-        open = !open;
-        ui.data_mut(|data| data.insert_temp(state, open));
+    ui.add_space(6.);
+    chrome::section(ui, title, title, false, contents);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct StyleTargets {
+    enabled: bool,
+    mixed_opacity: bool,
+    mixed_normal: bool,
+    mixed_cut: bool,
+    binding: egui::Id,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StyleTargets {
+    // Commit explicitly. Moving to another control discards a pending draft.
+    fn number(
+        &self,
+        ui: &mut Ui,
+        name: &str,
+        original: String,
+        hint: &str,
+        width: f32,
+    ) -> (egui::Response, Option<String>) {
+        let id = self.binding.with(name);
+        let draft_id = ui.make_persistent_id(("layer style draft", name));
+        let draft = ui
+            .data(|d| d.get_temp::<(egui::Id, String)>(draft_id))
+            .filter(|(binding, _)| *binding == id && self.enabled);
+        let focused =
+            draft.is_some() && ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id));
+        let escape =
+            focused && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let submit = focused && !escape && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if escape {
+            ui.memory_mut(|m| m.surrender_focus(id));
+        }
+
+        let mut text = draft
+            .filter(|_| !escape)
+            .map_or_else(|| original.clone(), |(_, v)| v);
+        let number = ui.add_enabled(
+            self.enabled,
+            egui::TextEdit::singleline(&mut text)
+                .id(id)
+                .char_limit(18)
+                .frame(false)
+                .desired_width(width)
+                .hint_text(hint),
+        );
+
+        if number.has_focus() && self.enabled && !escape && !submit {
+            ui.data_mut(|d| {
+                d.insert_temp(egui::Id::new("formo-draft-field"), id);
+                d.insert_temp(draft_id, (id, text));
+            });
+            (number, None)
+        } else {
+            ui.data_mut(|d| d.remove::<(egui::Id, String)>(draft_id));
+
+            (number, (submit && text.trim() != original).then_some(text))
+        }
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, true, open, title)
-    });
-    chrome::paint_control(ui, &response, area, false);
-    ui.painter().text(
-        area.left_center(),
-        Align2::LEFT_CENTER,
-        title,
-        chrome::medium(16.0),
-        INK,
-    );
-    chevron(
-        ui.painter(),
-        area.right_center() - Vec2::new(5.0, 0.0),
-        open,
-    );
-    if open {
-        contents(ui);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Workbench {
+    fn layer_style_targets(&self, layer: &crate::api::Layer) -> StyleTargets {
+        let rows = &self.layer_rows.names;
+        let multi = rows.len() > 1 && rows.contains(&layer.name);
+        let mut enabled = self.folder_writable()
+            && self.edit_instances.is_none()
+            && self.python_console.edit_ids.is_empty()
+            && self.dialog.is_none()
+            && self.confirm.is_none()
+            && !self.document_modal()
+            && layer.visible
+            && !layer.locked
+            && (!rows.contains(&layer.name) || self.layer_rows.folders.selected.is_empty());
+        let (mut mixed_opacity, mut mixed_normal, mut mixed_cut) = (false, false, false);
+        if multi {
+            let mut seen = 0;
+            for selected in self.layers.iter().filter(|l| rows.contains(&l.name)) {
+                enabled &= selected.visible && !selected.locked;
+                mixed_opacity |= selected.opacity != layer.opacity;
+                mixed_normal |= selected.drafting.lineweight != layer.drafting.lineweight;
+                mixed_cut |= selected.drafting.cut_weight != layer.drafting.cut_weight;
+                seen += 1;
+            }
+            enabled &= seen == rows.len() && seen <= formo_api::MAX_STEPS;
+        }
+        // A draft or popup belongs to the exact row set that opened it.
+        let binding = egui::Id::new((
+            "layer style",
+            &self.session,
+            self.modeling.document_id(),
+            self.modeling.revision(),
+            &layer.name,
+            rows,
+            enabled,
+        ));
+        StyleTargets {
+            enabled,
+            mixed_opacity,
+            mixed_normal,
+            mixed_cut,
+            binding,
+        }
+    }
+
+    fn layer_style_menu(&mut self, ui: &mut Ui, layer: &crate::api::Layer) {
+        let targets = self.layer_style_targets(layer);
+        let current = self
+            .layer_rows
+            .assignment
+            .as_ref()
+            .is_some_and(|(name, pick)| name == &layer.name && pick.same_members(self));
+        ui.add_enabled_ui(current && targets.enabled, |ui| {
+            ui.push_id(targets.binding, |ui| {
+                self.layer_transparency_menu(ui, layer, &targets);
+                self.layer_pen_menu(ui, layer, &targets);
+            });
+        });
     }
 }
 
@@ -394,12 +613,12 @@ impl Workbench {
             .exact_width(chrome::inspector_width(ctx.content_rect().width()))
             .resizable(false)
             .show_separator_line(false)
-            .frame(chrome::strip().fill(PANEL))
+            .frame(chrome::strip(ctx).fill(chrome::context_colors(ctx).panel))
             .show(ctx, |ui| {
                 let area = ui.max_rect();
                 let divider =
                     Rect::from_min_max(area.min, egui::pos2(area.left() + 1.0, area.bottom()));
-                ui.painter().rect_filled(divider, 0, SPLITTER);
+                ui.painter().rect_filled(divider, 0, chrome::colors(ui).splitter);
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 if self.tool == Tool::Bevel {
                     settings_style(ui);
@@ -440,12 +659,7 @@ impl Workbench {
                 }
                 if matches!(self.panel, Panel::Components | Panel::Styles) {
                     egui::Frame::new()
-                        .inner_margin(egui::Margin {
-                            left: 20,
-                            right: 16,
-                            top: 0,
-                            bottom: 12,
-                        })
+                        .inner_margin(panel_margin(ui, 18))
                         .show(ui, |ui| match self.panel {
                             Panel::Styles => self.styles_panel(ui),
                             _ => self.component_library(ui),
@@ -454,62 +668,52 @@ impl Workbench {
                 }
                 if self.panel == Panel::Scenes && !self.animation_panel_open() {
                     egui::TopBottomPanel::bottom("scene_browser_actions")
-                        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)))
+                        .frame(egui::Frame::new().inner_margin(panel_margin(ui, 12)))
                         .show_inside(ui, |ui| self.scene_browser_footer(ui));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.panel == Panel::SolidInspector {
                     egui::TopBottomPanel::bottom("solid_inspector_actions")
-                        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)))
+                        .frame(egui::Frame::new().inner_margin(panel_margin(ui, 12)))
                         .show_inside(ui, |ui| self.solid_inspector_footer(ui));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.panel == Panel::Blender {
                     egui::TopBottomPanel::bottom("blender_actions")
-                        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)))
+                        .frame(egui::Frame::new().inner_margin(panel_margin(ui, 12)))
                         .show_inside(ui, |ui| self.blender_footer(ui));
                 }
-                egui::ScrollArea::vertical()
-                    .id_salt(("inspector_body", self.panel as u8))
+                let painting = self.panel == Panel::Structure
+                    && self.is_native()
+                    && self.tool == Tool::Paint;
+                let _body = egui::ScrollArea::vertical()
+                    .id_salt(("inspector_body", self.panel as u8, painting))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        let margin = if self.panel == Panel::Structure {
-                            let inset = if compact_outliner(ui) { 15 } else { 20 };
-                            egui::Margin {
-                                left: inset + 1,
-                                right: inset,
-                                top: 0,
-                                bottom: 12,
-                            }
-                        } else {
-                            egui::Margin {
-                                left: 20,
-                                right: 16,
-                                top: 0,
-                                bottom: 12,
-                            }
-                        };
+                        let mut margin = panel_margin(ui, 20);
+                        margin.top = if self.panel == Panel::Structure { 16 } else { 8 };
                         egui::Frame::new()
                             .inner_margin(margin)
                             .show(ui, |ui| match self.panel {
                                 Panel::Structure => {
+                                    // The eyedropper must remain in reach even with a
+                                    // long outliner. Restore the tree scroll on exit.
+                                    if painting {
+                                        ui.push_id("brush", |ui| self.materials(ui));
+                                        ui.add_space(18.);
+                                    }
                                     #[cfg(not(target_arch = "wasm32"))]
                                     if self.is_native() {
                                         self.native_building(ui);
                                     }
                                     let short = short_outliner(ui);
-                                    let compact = compact_outliner(ui);
                                     self.outliner(ui);
-                                    ui.add_space(if short { 2.0 } else { 10.0 });
+                                    ui.add_space(if short { 6.0 } else { 16.0 });
                                     self.entity_info(ui);
-                                    ui.add_space(if short {
-                                        0.0
-                                    } else if compact {
-                                        4.0
-                                    } else {
-                                        17.0
-                                    });
-                                    self.materials(ui);
+                                    if !painting {
+                                        ui.add_space(if short { 6. } else { 16. });
+                                        self.materials(ui);
+                                    }
                                 }
                                 Panel::Layers => self.layers_panel(ui),
                                 Panel::Scenes => self.scene_browser_panel(ui),
@@ -532,6 +736,15 @@ impl Workbench {
                                 Panel::PhotoMatch => self.photo_match_panel(ui),
                             });
                     });
+                #[cfg(feature = "qa-benchmark")]
+                if self.panel == Panel::Structure {
+                    let probe = egui::Id::new(("qa-tree-filter-click", &self.session));
+                    ui.ctx().data_mut(|d| {
+                        if d.get_temp::<String>(probe).is_some() {
+                            d.insert_temp(probe.with("body"), _body.state.offset.y);
+                        }
+                    });
+                }
             });
     }
 
@@ -568,7 +781,7 @@ impl Workbench {
         ui.painter().hline(
             (strip.left() + 1.0)..=strip.right(),
             strip.bottom() - 0.5,
-            Stroke::new(1.0_f32, LINE),
+            Stroke::new(1.0_f32, chrome::colors(ui).line),
         );
         let options = self.t("Panel Options", "面板选项");
         let response = chrome::sidebar_tab(
@@ -601,7 +814,7 @@ impl Workbench {
                     .find(|o| o.id == *id && o.kind == "group")
             {
                 let detail = format!("{}    {}", self.t("Layer", "图层"), group.layer);
-                ui.add(egui::Label::new(RichText::new(&detail).color(MUTED)).truncate())
+                ui.add(egui::Label::new(RichText::new(&detail).color(chrome::colors(ui).muted)).truncate())
                     .on_hover_text(detail);
                 self.opening_property(ui);
             }
@@ -654,32 +867,27 @@ impl Workbench {
     ) -> egui::Response {
         let response = ui
             .add_enabled_ui(enabled, |ui| {
-                ui.interact(
+                let response = ui.interact(
                     rect,
                     ui.id().with((icon, rect.left() as i32)),
                     Sense::click(),
-                )
+                );
+                chrome::paint_control(ui, &response, rect, false);
+                if let Some(image) = self.icons.image(icon, 18.0) {
+                    image.paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(18.0)));
+                }
+                response
             })
             .inner;
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
-        chrome::paint_control(ui, &response, rect, false);
-        if let Some(image) = self.icons.image(icon, 18.0) {
-            image
-                .tint(if enabled {
-                    Color32::WHITE
-                } else {
-                    Color32::from_white_alpha(100)
-                })
-                .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(18.0)));
-        }
         response.on_hover_text(label)
     }
 
     pub(super) fn panel_heading(&self, ui: &mut Ui, label: &str) {
         ui.add_space(10.0);
-        ui.label(RichText::new(label).font(chrome::medium(19.0)));
-        ui.add_space(9.0);
+        ui.label(RichText::new(label).font(chrome::medium(20.0)));
+        ui.add_space(16.0);
     }
 
     pub(super) fn edit_layer_rows(&mut self, ctx: &Context, command: serde_json::Value) {
@@ -748,14 +956,16 @@ impl Workbench {
             self.layer_rows.keyboard_row = None;
             return false;
         }
-        if self.layer_rows.names.len() != 1
+        if self.layer_rows.names.len() + self.layer_rows.folders.selected.len() != 1
             || !ctx.input_mut(|i| {
                 i.modifiers.is_none() && i.consume_key(egui::Modifiers::NONE, egui::Key::F2)
             })
         {
             return false;
         }
-        if let Some(layer) = self.layers.iter().find(|l| {
+        if let Some(name) = self.layer_rows.folders.selected.first().cloned() {
+            self.start_folder_editor(Some(name), None);
+        } else if let Some(layer) = self.layers.iter().find(|l| {
             self.layer_rows.names.contains(&l.name)
                 && l.name != formo_api::DEFAULT_LAYER
                 && l.visible
@@ -774,23 +984,129 @@ impl Workbench {
         self.name_dialog(NameTarget::Layer(name.clone()), name);
     }
 
+    fn layer_filter_menu(&mut self, ui: &mut Ui, width: f32) -> bool {
+        let mut filter = self.layer_filter;
+        let title = |state| match state {
+            LayerState::All => self.t("All", "全部"),
+            LayerState::Visible => self.t("Visible", "可见"),
+            LayerState::Hidden => self.t("Hidden", "隐藏"),
+            LayerState::Locked => self.t("Locked", "锁定"),
+            LayerState::Unprinted => self.t("Unprinted", "不打印"),
+            LayerState::Selection => self.t("Selection", "选区"),
+            LayerState::Used => self.t("In use", "已使用"),
+            LayerState::Unused => self.t("Unused", "未使用"),
+        };
+        let mut label = title(filter.state).to_owned();
+        if filter.inverted {
+            label.insert_str(0, "≠ ");
+        }
+        let mut reset = false;
+        let button = chrome::combo_box("layer-filter")
+            .width(width)
+            .height(chrome::menu_rows_height(6))
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                // Keep both actions visible even if the popup is height-limited.
+                use LayerState::*;
+                ui.set_width(if self.chinese { 242. } else { 322. });
+                ui.columns(2, |columns| {
+                    for pair in [[All, Selection], [Visible, Hidden], [Used, Unused], [Locked, Unprinted]] {
+                        for (col, state) in columns.iter_mut().zip(pair) {
+                            let option = chrome::combo_option(col, &mut filter.state, state, title(state));
+                            #[cfg(any(test, feature = "qa-benchmark"))]
+                            layer_folders::qa(col, &format!("qa-layer-filter-{state:?}").to_ascii_lowercase(), &option);
+                            if option.clicked() {
+                                col.close();
+                            }
+                        }
+                    }
+                });
+                ui.add_space(10.);
+                ui.columns(2, |columns| {
+                    let invert = chrome::menu_row(
+                        &mut columns[0], self.t("Invert filter", "反向筛选"), "", filter.inverted, true,
+                    );
+                    layer_folders::qa(&columns[0], "qa-layer-filter-invert", &invert);
+                    if invert.clicked() {
+                        filter.inverted = !filter.inverted;
+                        columns[0].close();
+                    }
+                    let clear = chrome::menu_row(
+                        &mut columns[1], self.t("Reset filters", "清空筛选"), "", false, true,
+                    );
+                    layer_folders::qa(&columns[1], "qa-layer-filter-reset", &clear);
+                    if clear.clicked() {
+                        filter = LayerFilter::default();
+                        reset = true;
+                        columns[1].close();
+                    }
+                });
+            })
+            .response;
+        layer_folders::qa(ui, "qa-layer-filter", &button);
+        button.on_hover_text(self.t(
+            "Filter the list without changing model visibility or selection.",
+            "仅筛选列表，保留模型可见性和选区。",
+        ));
+        if reset {
+            self.layer_search.clear();
+        }
+        let changed = reset || self.layer_filter != filter;
+        self.layer_filter = filter;
+        changed
+    }
+
+    fn layer_search_bar(&mut self, ui: &mut Ui, controls: f32) {
+        let hint = self.t("Search…", "搜索…");
+        let native = self.is_native();
+        let filter_width = if self.chinese { 96. } else { 124. };
+        let menu = if native {
+            filter_width + ui.spacing().item_spacing.x
+        } else {
+            0.
+        };
+        let width = (ui.available_width() - controls - menu).max(42.);
+        let input = search_input(
+            ui,
+            egui::TextEdit::singleline(&mut self.layer_search)
+                .id(egui::Id::new(("layer-search", &self.session))),
+            hint,
+            Vec2::new(width, 29.0),
+            None,
+        );
+        layer_folders::qa(ui, "qa-layer-search", &input);
+        let changed = input.changed();
+        input.on_hover_text(self.t(
+            "Search layer and folder names. * matches any text and ? matches one character.",
+            "按图层或目录名搜索。* 匹配任意文字，? 匹配一个字符。",
+        ));
+        if (native && self.layer_filter_menu(ui, filter_width)) || changed {
+            self.layer_rows = LayerRows {
+                marked: std::mem::take(&mut self.layer_rows.marked),
+                folders: self.layer_rows.folders.filtered(),
+                ..Default::default()
+            };
+        }
+    }
+
     fn layers_panel(&mut self, ui: &mut Ui) {
-        self.panel_heading(ui, self.t("Layers", "图层"));
+        self.layer_folder_heading(ui);
+        let native = self.is_native() && self.edit_path.is_empty();
+        let controls = if native { 158.0 } else { 41.0 };
+        let compact = native && ui.available_width() < 350.;
+        if compact {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.;
+                self.layer_search_bar(ui, 0.);
+            });
+            ui.add_space(8.);
+        }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
-            let hint = self.t("Filter layers…", "筛选图层…");
-            let native = self.is_native() && self.edit_path.is_empty();
-            let controls = if native { 158.0 } else { 41.0 };
-            if ui
-                .add_sized(
-                    [(ui.available_width() - controls).max(42.), 29.0],
-                    egui::TextEdit::singleline(&mut self.layer_search)
-                        .hint_text(hint)
-                        .background_color(SEARCH_PAPER),
-                )
-                .changed()
-            {
-                self.layer_rows = Default::default();
+            if compact {
+                ui.add_space((ui.available_width() - controls).max(0.));
+            } else {
+                self.layer_search_bar(ui, controls);
             }
             if native {
                 let all_visible = self.layers.iter().all(|l| l.visible);
@@ -852,53 +1168,106 @@ impl Workbench {
                 self.layer_order_menu(ui);
             }
             let action = Action::NewLayer;
-            if self
-                .icon_button(
-                    ui,
-                    "plus",
-                    action.label(self),
-                    self.enabled(action, ui.ctx()),
-                )
-                .clicked()
-            {
+            let add = self.icon_button(
+                ui,
+                "plus",
+                action.label(self),
+                self.enabled(action, ui.ctx()),
+            );
+            layer_folders::qa(ui, "qa-layer-new", &add);
+            if add.clicked() {
                 self.run(ui.ctx(), action);
             }
         });
-        ui.add_space(7.0);
-        let search = self.layer_search.trim().to_lowercase();
-        let visible_rows: Vec<_> = self.layer_order.indices(&self.layers)
-            .iter()
-            .map(|&i| &self.layers[i])
-            .filter(|ly| search.is_empty() || ly.name.to_lowercase().contains(&search))
-            .cloned()
-            .collect();
-        let names: Vec<_> = visible_rows.iter().map(|l| l.name.as_str()).collect();
-        for layer in &visible_rows {
+        ui.add_space(12.0);
+        self.layer_folder_editor(ui);
+        let search = self.layer_search.trim().to_owned();
+        let mut reveal = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            let marked = self.selection_layer_names();
+            // Consume the change even while filtering or scrolling. A later
+            // frame must not pull the list back to an unchanged selection.
+            reveal = !marked.is_empty()
+                && marked != self.layer_rows.marked
+                && !self.filtering_layers()
+                && self.tool == Tool::Select
+                && !self.busy
+                && !self.document_modal()
+                && !egui::Popup::is_any_open(ui.ctx())
+                && ui.input(|i| {
+                    i.focused && !i.pointer.any_down() && i.smooth_scroll_delta == Vec2::ZERO
+                })
+                && !ui
+                    .memory(|m| m.focused())
+                    .is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
+            self.layer_rows.marked = marked;
+        }
+        let rows = self.layer_tree_rows(&search);
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        ui.ctx().data_mut(|d| {
+            let shown: Vec<_> = rows.iter().map(|r| {
+                let kind = if r.layer.is_some() { "layer" } else { "folder" };
+                format!("{kind}:{}", r.name)
+            }).collect();
+            d.insert_temp(egui::Id::new("qa-layer-filter-rows"), shown);
+        });
+        if self.layer_usage_unavailable() {
+            ui.weak(self.t("Updating layer usage…", "正在更新图层用量…"));
+            if !self.busy {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
+            return;
+        }
+        let names: Vec<_> = rows.iter().filter(|r| r.layer.is_some()).map(|r| r.name.as_str()).collect();
+        for item in &rows {
+            let Some(index) = item.layer else {
+                self.layer_folder_row(ui, item, &rows, &mut reveal);
+                continue;
+            };
+            let layer = &self.layers[index].clone();
             ui.push_id(&layer.name, |ui| {
                 let current = self.active_layer == layer.name;
                 let selected = self.layer_rows.names.contains(&layer.name)
-                    || (self.layer_rows.anchor.is_none() && current);
+                    || (current && self.layer_rows.uses_drawing_layer());
                 let native = self.is_native();
-                let (row, rect) = panel_row(ui, &layer.name, selected, native);
+                let tree = !self.layer_folders.is_empty();
+                let draggable = tree && self.folder_writable() && layer.name != formo_api::DEFAULT_LAYER;
+                let (row, rect) = panel_row(ui, &layer.name, selected, native, draggable);
+                if tree {
+                    self.layer_folder_drag(ui, &row, item, layer.folder.as_deref());
+                }
+                let marked = native && self.layer_rows.marked.contains(&layer.name);
+                let marker = row.rect.right_center() - Vec2::new(8., 0.);
+                if marked && reveal {
+                    reveal = false;
+                    if !ui.clip_rect().contains_rect(row.rect) {
+                        row.scroll_to_me(None);
+                    }
+                }
                 let pencil = Rect::from_center_size(
                     rect.left_center() + Vec2::new(14., 0.),
                     Vec2::new(28., 30.),
                 );
                 let can_set_current = !self.busy
                     && (!native || self.edit_path.is_empty() && layer.visible && !layer.locked);
-                #[cfg(feature = "qa-benchmark")]
+                #[cfg(any(test, feature = "qa-benchmark"))]
                 ui.ctx().data_mut(|d| {
                     for (control, pos) in [
                         ("row", row.rect.center()),
                         ("pencil", pencil.center()),
                         ("eye", row_control(rect, 2).center()),
                         ("lock", row_control(rect, 1).center()),
+                        ("options", row_control(rect, 0).center()),
+                        ("marker", marker),
                     ] {
                         d.insert_temp(
                             egui::Id::new(format!("qa-layer-{control}-{}", layer.name)),
                             pos,
                         );
                     }
+                    d.insert_temp(egui::Id::new(format!("qa-layer-marked-{}", layer.name)), marked);
+                    d.insert_temp(egui::Id::new(format!("qa-layer-printable-{}", layer.name)), layer.printable);
                 });
                 if native {
                     let button = self.row_icon(
@@ -921,12 +1290,50 @@ impl Workbench {
                 } else if let Some(image) = self.icons.image("tree_cube", 17.0) {
                     image.paint_at(ui, Rect::from_center_size(pencil.center(), Vec2::splat(17.0)));
                 }
-                row_text(ui, row.rect, &layer.name, if native { 8. } else { 28. }, INK);
+                // Reserve space inside the name column. Hit targets and the
+                // drawing pencil stay fixed when the model selection changes.
+                if marked || native && (!layer.printable || layer.opacity < 1.) {
+                    egui::Tooltip::for_enabled(&row).show(|ui| {
+                        ui.label(&layer.name);
+                        if marked {
+                            ui.label(self.t("Contains selected items", "包含选中项"));
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if layer.opacity < 1. {
+                            ui.label(format!("{} {}%", self.t("Transparency", "透明度"),
+                                layer_transparency::percent(layer.opacity)));
+                        }
+                        if !layer.printable {
+                            ui.label(self.t("Marked unprinted", "已标记为不打印"));
+                            ui.weak(self.print_flag_hint());
+                        }
+                    });
+                }
+                let mut label_rect = if marked {
+                    ui.painter().circle_filled(marker, 4., chrome::colors(ui).marker);
+                    row.rect.with_max_x(row.rect.right() - 15.)
+                } else {
+                    row.rect
+                };
+                let offset = if native { 8. + item.indent(row.rect.width()) } else { 28. };
+                if native && !layer.printable {
+                    let status = ui.painter().layout_no_wrap(
+                        self.t("Unprinted", "不打印").into(),
+                        FontId::proportional(13.),
+                        chrome::colors(ui).muted,
+                    );
+                    if label_rect.width() - offset >= status.size().x + 56. {
+                        let pos = label_rect.right_center() - Vec2::new(status.size().x + 4., status.size().y * 0.5);
+                        ui.painter().galley(pos, status, chrome::colors(ui).muted);
+                        label_rect = label_rect.with_max_x(pos.x - 5.);
+                    }
+                }
+                row_text(ui, label_rect, &layer.name, offset, chrome::colors(ui).ink);
                 if !selected {
                     ui.painter().hline(
                         (rect.left() + 28.0)..=rect.right(),
                         rect.bottom() - 0.5,
-                        Stroke::new(1.0_f32, LINE),
+                        Stroke::new(1.0_f32, chrome::colors(ui).line),
                     );
                 }
                 let visible = if layer.visible {
@@ -948,13 +1355,7 @@ impl Workbench {
                     )
                     .clicked()
                 {
-                    if !selected {
-                        self.layer_rows.single(&layer.name);
-                    }
-                    self.edit_layer_rows(
-                        ui.ctx(),
-                        json!({"op":"layer_visible", "layer":layer.name, "visible":!layer.visible}),
-                    );
+                    self.layer_tree_switch(ui.ctx(), item, &rows, Some(!layer.visible), None);
                 }
                 let lock = if layer.locked {
                     self.t("Unlock Layer", "解锁图层")
@@ -975,13 +1376,7 @@ impl Workbench {
                     )
                     .clicked()
                 {
-                    if !selected {
-                        self.layer_rows.single(&layer.name);
-                    }
-                    self.edit_layer_rows(
-                        ui.ctx(),
-                        json!({"op":"layer_lock", "layer":layer.name, "locked":!layer.locked}),
-                    );
+                    self.layer_tree_switch(ui.ctx(), item, &rows, None, Some(!layer.locked));
                 }
                 let options = self.row_icon(
                     ui,
@@ -1017,22 +1412,32 @@ impl Workbench {
                         self.layer_rows.keyboard_row = Some(row.id);
                     }
                     if native
-                        && self.layer_rows.anchor.is_none()
+                        && self.layer_rows.uses_drawing_layer()
                         && (mods.command || mods.ctrl || mods.shift)
                         && names.contains(&self.active_layer.as_str())
                     {
                         self.layer_rows.single(&self.active_layer);
                     }
-                    self.layer_rows.pick(
-                        &layer.name,
-                        &names,
-                        native && (mods.command || mods.ctrl),
-                        native && mods.shift,
-                    );
+                    if native && tree {
+                        self.layer_rows.pick_tree(item, &rows, mods);
+                    } else {
+                        self.layer_rows.pick(
+                            &layer.name,
+                            &names,
+                            native && (mods.command || mods.ctrl),
+                            native && mods.shift,
+                        );
+                    }
+                }
+                if options.clicked() || row.secondary_clicked() {
+                    self.layer_rows.assignment = Some((
+                        layer.name.clone(), super::actions::RowTargets::capture(self),
+                    ));
                 }
                 let mut menu = |ui: &mut Ui| {
                     if self.is_native() && self.edit_path.is_empty() {
-                        let multi = selected && self.layer_rows.names.len() > 1;
+                        let multi = selected && (self.layer_rows.names.len() > 1
+                            || !self.layer_rows.folders.selected.is_empty());
                         let can_isolate = multi || layer.name != formo_api::DEFAULT_LAYER;
                         let isolate = ui.add_enabled(
                             can_isolate && !self.busy,
@@ -1067,6 +1472,9 @@ impl Workbench {
                                 ui.close();
                             }
                         }
+                        self.layer_print_menu_item(ui, item, &rows);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        self.layer_style_menu(ui, layer);
                         ui.separator();
                     }
                     if ui
@@ -1081,7 +1489,10 @@ impl Workbench {
                         ui.close();
                     }
                     let assign = ui.add_enabled(
-                        self.enabled(Action::AssignLayer, ui.ctx()) && layer.visible && !layer.locked,
+                        layer.visible && !layer.locked
+                            && self.layer_rows.assignment.as_ref().is_some_and(|(name, pick)| {
+                                *name == layer.name && pick.current(self, ui.ctx(), Action::AssignLayer)
+                            }),
                         egui::Button::new(self.t("Move Selection Here", "将选区移入此图层")),
                     );
                     #[cfg(feature = "qa-benchmark")]
@@ -1108,23 +1519,37 @@ impl Workbench {
                         self.rename_layer_dialog(layer.name.clone());
                         ui.close();
                     }
+                    if native && tree && layer.name != formo_api::DEFAULT_LAYER {
+                        self.layer_folder_move_menu(ui, item);
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if native {
+                        self.layer_removal_menu(ui, &layer.name);
+                    }
                 };
-                chrome::menu(&options).show(&mut menu);
-                chrome::context_menu(&row).show(menu);
+                let toolbar = chrome::menu(&options).show(&mut menu);
+                let context = chrome::context_menu(&row).show(menu);
+                if toolbar.is_none() && context.is_none()
+                    && self.layer_rows.assignment.as_ref().is_some_and(|(name, _)| *name == layer.name)
+                {
+                    self.layer_rows.assignment = None;
+                }
             });
         }
-        if self.layers.is_empty()
-            || !self
-                .layers
-                .iter()
-                .any(|ly| ly.name.to_lowercase().contains(&search))
-        {
-            ui.label(RichText::new(self.t("No matching layers.", "没有匹配的图层。")).color(MUTED));
+        if rows.is_empty() {
+            ui.label(RichText::new(self.t("No matching layers.", "没有匹配的图层。")).color(chrome::colors(ui).muted));
         }
-        self.layer_properties(ui);
+        let target = self.layer_rows.focus.as_ref().unwrap_or(&self.active_layer);
+        if !self.filtering_layers() || names.contains(&target.as_str()) {
+            ui.add_space(14.);
+            self.layer_properties(ui);
+        }
     }
 
     fn layer_properties(&mut self, ui: &mut Ui) {
+        if !self.layer_rows.folders.selected.is_empty() {
+            return;
+        }
         if self.layer_rows.focus.is_none() && self.layer_rows.anchor.is_some() {
             return;
         }
@@ -1164,6 +1589,7 @@ impl Workbench {
         let mut rgb = [r, g, b];
         let mut change = false;
         let mut automatic = false;
+        ui.add_space(6.);
         field_row(ui, self.t("Color", "颜色"), |ui| {
             ui.add_enabled_ui(
                 !self.busy && (!native || layer.visible && !layer.locked),
@@ -1190,6 +1616,42 @@ impl Workbench {
                 None,
                 false,
             );
+        } else if self.edit_path.is_empty() {
+            #[cfg(not(target_arch = "wasm32"))]
+            let targets = self.layer_style_targets(&layer);
+            ui.add_space(7.);
+            field_row(ui, self.t("Transparency", "透明度"), |ui| {
+                let compact = ui.available_width() < 194.;
+                ui.spacing_mut().item_spacing.x = if compact { 3. } else { 8. };
+                #[cfg(not(target_arch = "wasm32"))]
+                self.layer_transparency_control(ui, &layer, &targets, compact);
+                let multi = count > 1 && self.layer_rows.names.contains(&layer.name);
+                let mixed = multi && self.layers.iter().any(|l| {
+                    l.printable != layer.printable && self.layer_rows.names.contains(&l.name)
+                });
+                let mut printable = layer.printable;
+                let toggle = ui.add_enabled(
+                    self.folder_writable(),
+                    egui::Checkbox::new(&mut printable, if compact {
+                        self.t("Print", "打印")
+                    } else {
+                        self.t("Printable", "可打印")
+                    })
+                        .indeterminate(mixed),
+                );
+                layer_folders::qa(ui, "qa-layer-print-property", &toggle);
+                if toggle.changed() {
+                    let names = if multi {
+                        self.layer_rows.names.clone()
+                    } else {
+                        std::collections::BTreeSet::from([layer.name.clone()])
+                    };
+                    self.set_layer_printable(ui.ctx(), names, printable);
+                }
+                toggle.on_hover_text(self.print_flag_hint());
+            });
+            #[cfg(not(target_arch = "wasm32"))]
+            self.layer_pen_controls(ui, &layer, &targets);
         }
         if automatic {
             self.edit_layer_rows(
@@ -1255,7 +1717,7 @@ impl Workbench {
             rect.left_center() + Vec2::new(9., 0.),
             !head.folded,
         );
-        row_label(ui, title, &label, 23., chrome::medium(text_size), MUTED);
+        row_label(ui, title, &label, 23., chrome::medium(text_size), chrome::colors(ui).muted);
         let eye = row_control(controls, 0);
         let lock = row_control(controls, 1);
         #[cfg(any(test, feature = "qa-benchmark"))]
@@ -1348,6 +1810,36 @@ impl Workbench {
         })
     }
 
+    fn inspector_selection(&self) -> InspectorSelection {
+        let objects = self.selected.len() + self.hidden_selection.len();
+        let geometry = self
+            .part_selection
+            .as_deref()
+            .filter(|part| part.matches(&self.selected))
+            .map_or(objects, |part| {
+                // Closed groups and component instances have no picked mesh
+                // rows. Count each occurrence once, never its shared definition.
+                part.counts().into_iter().sum::<usize>()
+                    + part.parts().filter(|row| row.closed()).count()
+                    + self.hidden_selection.len()
+            });
+        InspectorSelection {
+            items: geometry
+                + self.selected_guides.len()
+                + self.annotations.selected_labels.len()
+                + self.annotations.selected_dimensions.len(),
+            objects,
+        }
+    }
+
+    pub(super) fn release_search_focus(&self, ctx: &Context) {
+        ctx.memory_mut(|m| {
+            for field in ["outliner-search", "layer-search"] {
+                m.surrender_focus(egui::Id::new((field, &self.session)));
+            }
+        });
+    }
+
     fn outliner(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
         let compact = compact_outliner(ui);
@@ -1378,73 +1870,55 @@ impl Workbench {
             });
         }
         let (_, title) = ui.allocate_space(egui::vec2(width, if compact { 44.0 } else { 48.0 }));
-        ui.painter().text(
+        let heading = ui.painter().text(
             title.left_center(),
             Align2::LEFT_CENTER,
             self.t("Outliner", "模型结构"),
             chrome::medium(if compact { 18.0 } else { 20.0 }),
-            INK,
+            chrome::colors(ui).ink,
         );
-        let selected = self.selected.len()
-            + self.hidden_selection.len()
-            + self.selected_guides.len()
-            + self.annotations.selected_labels.len()
-            + self.annotations.selected_dimensions.len();
+        let selected = self.inspector_selection();
         let title = if self.is_native() {
             self.outliner_order_menu(ui, title);
             title.with_max_x(title.right() - 34.)
         } else {
             title
         };
-        if selected > 0 {
-            ui.painter().text(
-                title.right_center(),
-                Align2::RIGHT_CENTER,
-                if self.chinese {
-                    format!("已选 {selected} 项")
-                } else {
-                    format!("{selected} selected")
-                },
-                FontId::proportional(14.0),
-                MUTED,
-            );
+        if selected.items > 0 {
+            let font = FontId::proportional(14.0);
+            let layout = |show_objects| {
+                ui.painter().layout_no_wrap(
+                    selected.label(self.chinese, show_objects),
+                    font.clone(),
+                    chrome::colors(ui).muted,
+                )
+            };
+            let mut text = layout(!compact);
+            if !compact && text.size().x > title.right() - heading.right() - 8.0 {
+                text = layout(false);
+            }
+            let rect = Align2::RIGHT_CENTER.anchor_size(title.right_center(), text.size());
+            ui.painter().galley(rect.min, text, chrome::colors(ui).muted);
         }
 
         let hint = self.t("Search objects…", "搜索对象…");
+        ui.add_space(6.);
         let search_response = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.;
             let filter_width = if self.chinese { 82. } else { 124. };
             let width = if self.is_native() {
                 (width - filter_width - ui.spacing().item_spacing.x).max(1.)
             } else {
                 width
             };
-            let response = ui.scope(|ui| {
-                let widgets = &mut ui.visuals_mut().widgets;
-                for style in [
-                    &mut widgets.inactive,
-                    &mut widgets.hovered,
-                    &mut widgets.active,
-                ] {
-                    style.bg_stroke = Stroke::new(1.0_f32, FIELD_EDGE);
-                    style.corner_radius = 2.into();
-                }
-                ui.add_sized(
-                    [width, 32.0],
-                    egui::TextEdit::singleline(&mut self.search)
-                        .min_size(egui::vec2(width, 32.0))
-                        .hint_text(RichText::new(hint).color(MUTED))
-                        .font(FontId::proportional(15.0))
-                        .background_color(SEARCH_PAPER)
-                        .margin(egui::Margin {
-                            left: 35,
-                            right: 6,
-                            top: 4,
-                            bottom: 4,
-                        })
-                        .desired_width(width),
-                )
-            })
-            .inner;
+            let response = search_input(
+                ui,
+                egui::TextEdit::singleline(&mut self.search)
+                    .id(egui::Id::new(("outliner-search", &self.session))),
+                hint,
+                Vec2::new(width, 32.0),
+                self.icons.image("search", 16.0),
+            );
             if self.is_native() {
                 ui.spacing_mut().interact_size.y = 32.;
                 self.outliner_filter_menu(ui, filter_width);
@@ -1460,10 +1934,6 @@ impl Workbench {
             search_response.request_focus();
             search_response.scroll_to_me(Some(Align::TOP));
         }
-        if let Some(icon) = self.icons.image("search", 16.0) {
-            let center = search_response.rect.left_center() + Vec2::new(15.0, 0.0);
-            icon.paint_at(ui, Rect::from_center_size(center, Vec2::splat(16.0)));
-        }
         if self.document_name.is_empty() {
             return;
         }
@@ -1472,7 +1942,7 @@ impl Workbench {
         let mut expanded = ui
             .data(|data| data.get_temp::<bool>(root_state))
             .unwrap_or(true);
-        ui.add_space(if compact { 4.0 } else { 5.0 });
+        ui.add_space(if compact { 8.0 } else { 10.0 });
         let (_, root_rect) = ui.allocate_space(egui::vec2(width, row_height));
         let root = ui.interact(root_rect, ui.id().with("document_root"), Sense::click());
         #[cfg(any(test, feature = "qa-benchmark"))]
@@ -1486,11 +1956,11 @@ impl Workbench {
                 egui::WidgetType::CollapsingHeader,
                 true,
                 expanded,
-                &self.document_name,
+                self.document_label(),
             )
         });
         chrome::paint_control(ui, &root, root.rect, false);
-        self.group_drop(ui, &root, root_rect, None, &self.document_name.clone());
+        self.group_drop(ui, &root, root_rect, None, &self.document_label().to_owned());
         let painter = ui.painter();
         let disclosure = if expanded {
             [
@@ -1508,7 +1978,7 @@ impl Workbench {
         let center = root.rect.left_center() + Vec2::new(6.0, 1.0);
         painter.add(egui::Shape::convex_polygon(
             disclosure.map(|point| center + point).to_vec(),
-            MUTED,
+            chrome::colors(ui).muted,
             Stroke::NONE,
         ));
         if let Some(icon) = self.icons.image("tree-document", 18.0) {
@@ -1518,17 +1988,21 @@ impl Workbench {
         row_label(
             ui,
             root.rect,
-            &self.document_name,
+            self.document_label(),
             46.0,
             chrome::medium(text_size),
-            INK,
+            chrome::colors(ui).ink,
         );
-        root.on_hover_text(&self.document_name);
+        root.on_hover_text(self.document_label());
         if !expanded && !self.outliner_filter.active(self.search.trim()) {
             return;
         }
         let search = self.search.trim().to_lowercase();
-        egui::ScrollArea::vertical()
+        #[cfg(feature = "qa-benchmark")]
+        let probe = egui::Id::new(("qa-tree-filter-click", &self.session));
+        #[cfg(feature = "qa-benchmark")]
+        let probed = ui.ctx().data(|d| d.get_temp::<String>(probe));
+        let _rows = egui::ScrollArea::vertical()
             .id_salt("object_rows")
             .max_height(217.0)
             .auto_shrink([false, true])
@@ -1633,7 +2107,7 @@ impl Workbench {
                     visible_count.unwrap_or_else(|| self.objects.iter().filter(|o| !o.hidden).count())
                 });
                 let can_lock_selected = native_locks && !self.selected.is_empty()
-                    && self.enabled(Action::Lock, ui.ctx());
+                    && self.can_lock_outliner_rows(ui.ctx());
                 for (id, name, depth, hidden, locked, editable, group, in_context, paint) in rows {
                     matched = true;
                     if let Some(head) = headings.remove(&id) {
@@ -1699,6 +2173,16 @@ impl Workbench {
                                 egui::Id::new(format!("qa-tree-row-{id}")), row.rect.center(),
                             ));
                         }
+                        #[cfg(feature = "qa-benchmark")]
+                        if probed.as_ref() == Some(&id) {
+                            ui.ctx().data_mut(|d| d.insert_temp(
+                                probe.with("row"), (row.rect, row.interact_rect),
+                            ));
+                            if row.clicked() || ui.input(|i| i.pointer.primary_released()) {
+                                eprintln!("tree-filter release id={id} clicked={} ctrl={} hovered={}",
+                                    row.clicked(), row_modifiers.ctrl, row.contains_pointer());
+                            }
+                        }
                         if group {
                             if draggable && row.drag_started_by(egui::PointerButton::Primary) {
                                 let ids = if self.selected.contains(&id)
@@ -1729,16 +2213,17 @@ impl Workbench {
                         if let Some(icon) = self.icons.image("tree_cube", 18.0) {
                             icon.paint_at(ui, Rect::from_center_size(center, Vec2::splat(18.0)));
                         }
+                        let display_name = outliner_display_name(&name);
                         row_label(
                             ui,
                             row.rect,
-                            &name,
+                            &display_name,
                             38.0,
                             FontId::proportional(text_size),
                             if editable || (group && !hidden && !locked) {
-                                INK
+                                chrome::colors(ui).ink
                             } else {
-                                MUTED
+                                chrome::colors(ui).muted
                             },
                         );
                         let controls = rect.with_max_x(rect.right() - 7.0);
@@ -1820,7 +2305,9 @@ impl Workbench {
                                 if locked {
                                     self.edit(ui.ctx(), json!({"op":"object_unlock", "id":id}));
                                 } else if member {
-                                    self.run(ui.ctx(), Action::Lock);
+                                    if self.can_lock_outliner_rows(ui.ctx()) {
+                                        self.edit(ui.ctx(), json!({"op":"object_lock", "ids":self.selected}));
+                                    }
                                 } else {
                                     self.edit(ui.ctx(), json!({"op":"object_lock", "id":id}));
                                 }
@@ -1915,12 +2402,14 @@ impl Workbench {
                             {
                                 row.request_focus();
                                 self.outliner_row = Some((row.id, id.clone()));
-                                if !self.local_selection() {
+                                if !self.local_selection()
+                                    && !self.part_selection.as_ref().is_some_and(|p| p.requires_element_rows())
+                                {
                                     self.outliner_anchor = Some(id.clone());
                                 }
                             }
                         }
-                        chrome::context_menu(&row.on_hover_text(&name)).show(|ui| {
+                        chrome::context_menu(&row.on_hover_text(display_name.as_ref())).show(|ui| {
                             #[cfg(not(target_arch = "wasm32"))]
                             if self.is_native() && self.edit_instances.is_none()
                                 && self.outliner_groups.iter().any(|g| g.id == id && g.definition.is_some())
@@ -1940,31 +2429,37 @@ impl Workbench {
                                 }
                                 if !in_context { return; }
                             }
-                            if self.is_native() && self.enabled(Action::MakeGroup, ui.ctx()) {
-                                self.menu_item(ui, Action::MakeGroup);
-                            }
-                            for action in [
-                                Action::EnterGroup,
-                                Action::Rename,
-                                Action::RenameSelection,
-                                Action::EditSolidText,
-                                Action::MakeComponent,
-                                Action::MakeUnique,
-                                Action::ReplaceComponent,
-                                Action::SplitComponent,
-                                Action::AssignLayer,
-                                Action::Hide,
-                                Action::Show,
-                                Action::Lock,
-                                Action::Unlock,
-                                Action::Explode,
-                                Action::Delete,
-                            ] {
-                                if self.enabled(action, ui.ctx()) {
-                                    self.menu_item(ui, action);
+                            let current = in_context && (self.selected.contains(&id) || self.hidden_selection.contains(&id));
+                            self.member_menu_rows(ui, current, |app, ui, explain_unique, explain_explode| {
+                                if app.is_native() && app.enabled(Action::MakeGroup, ui.ctx()) {
+                                    app.menu_item(ui, Action::MakeGroup);
                                 }
-                            }
-                            self.selection_menu(ui, true);
+                                for action in [
+                                    Action::EnterGroup,
+                                    Action::Rename,
+                                    Action::RenameSelection,
+                                    Action::EditSolidText,
+                                    Action::MakeComponent,
+                                    Action::MakeUnique,
+                                    Action::ReplaceComponent,
+                                    Action::SplitComponent,
+                                    Action::AssignLayer,
+                                    Action::Hide,
+                                    Action::Show,
+                                    Action::Lock,
+                                    Action::Unlock,
+                                    Action::Explode,
+                                    Action::Delete,
+                                ] {
+                                    if action == Action::Explode && explain_explode
+                                        || action == Action::MakeUnique && explain_unique
+                                        || app.enabled(action, ui.ctx())
+                                    {
+                                        app.menu_item(ui, action);
+                                    }
+                                }
+                                app.selection_menu(ui, true);
+                            });
                         });
                     });
                 }
@@ -1972,10 +2467,14 @@ impl Workbench {
                 if !matched && self.outliner_filter.active(&search) {
                     ui.label(
                         RichText::new(self.t("No matching objects.", "没有匹配的对象。"))
-                            .color(MUTED),
+                            .color(chrome::colors(ui).muted),
                     );
                 }
             });
+        #[cfg(feature = "qa-benchmark")]
+        if probed.is_some() {
+            ui.ctx().data_mut(|d| d.insert_temp(probe.with("list"), _rows.state.offset.y));
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -2044,6 +2543,7 @@ impl Workbench {
             return false;
         };
         if self.local_selection()
+            || self.part_selection.as_ref().is_some_and(|p| p.requires_element_rows())
             || !self.selected_guides.is_empty()
             || !self.annotations.selected_labels.is_empty()
             || !self.annotations.selected_dimensions.is_empty()
@@ -2224,7 +2724,7 @@ impl Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native()
             && (modifiers.ctrl || modifiers.shift)
-            && let Some(parts) = self.part_selection.as_deref().filter(|p| p.partial())
+            && let Some(parts) = self.part_selection.as_deref().filter(|p| p.requires_element_rows())
         {
             use crate::viewport::BoundaryPick;
             if hidden || !self.hidden_selection.is_empty() {
@@ -2418,7 +2918,7 @@ impl Workbench {
         ui.painter().rect_stroke(
             rect,
             0.0,
-            Stroke::new(1.0_f32, INK),
+            Stroke::new(1.0_f32, chrome::colors(ui).ink),
             egui::StrokeKind::Inside,
         );
         egui::Tooltip::for_enabled(row).at_pointer().show(|ui| {
@@ -2483,8 +2983,40 @@ impl Workbench {
             }
         }
         let groups = closed.len();
-        let instances = placements - groups;
+        Some(self.selection_counts_text(
+            [vertices, edges, faces],
+            groups,
+            placements - groups,
+            self.hidden_selection.len(),
+        ))
+    }
+
+    pub(super) fn selection_hint_text(&self) -> Option<String> {
+        if self.part_selection.is_some() {
+            return self.multi_selection_text().map(|(_, text)| text);
+        }
+        if self.selected_guides.is_empty()
+            && self.annotations.selected_dimensions.is_empty()
+            && self.annotations.selected_labels.is_empty()
+        {
+            return None;
+        }
+        let objects = self.selected.len() + self.hidden_selection.len();
+        Some(self.selection_counts_text([0; 3], 0, 0, objects).1)
+    }
+
+    fn selection_counts_text(
+        &self,
+        [vertices, edges, faces]: [usize; 3],
+        groups: usize,
+        instances: usize,
+        objects: usize,
+    ) -> (usize, String) {
+        let guides = self.selected_guides.len();
+        let dimensions = self.annotations.selected_dimensions.len();
+        let labels = self.annotations.selected_labels.len();
         let counts = [
+            (objects, "个对象", "object", "objects"),
             (vertices, "个点", "vertex", "vertices"),
             (edges, "条边", "edge", "edges"),
             (faces, "个面", "face", "faces"),
@@ -2514,7 +3046,7 @@ impl Workbench {
             })
             .collect::<Vec<_>>()
             .join(" · ");
-        Some((counts.iter().map(|row| row.0).sum(), text))
+        (counts.iter().map(|row| row.0).sum(), text)
     }
 
     fn entity_info(&mut self, ui: &mut Ui) {
@@ -2534,52 +3066,37 @@ impl Workbench {
         let labels = self.annotations.selected_labels.len();
         let dimensions = self.annotations.selected_dimensions.len();
         let multi = self.multi_selection_text();
-        let count = if let Some((total, _)) = &multi {
-            Some(if self.chinese {
-                format!("已选 {total} 项")
-            } else {
-                format!("{total} items selected")
-            })
+        let selected = self.inspector_selection();
+        let mixed_aids = [ids.len(), self.selected_guides.len(), dimensions, labels]
+            .into_iter()
+            .filter(|&count| count > 0)
+            .count()
+            > 1;
+        let multiple_properties =
+            ids.len() > 1 || dimensions > 0 || labels > 0 || guides || multi.is_some();
+        let count = if multi.is_some() || mixed_aids {
+            Some(selected.label(self.chinese, false))
         } else if dimensions > 0 || labels > 0 {
-            let items = [
-                (self.t("Objects", "构件"), ids.len()),
-                (self.t("Guides", "辅助对象"), self.selected_guides.len()),
-                (self.t("Dimensions", "尺寸"), dimensions),
-                (self.t("Labels", "引线文字"), labels),
-            ];
-            Some(
-                items
-                    .into_iter()
-                    .filter(|(_, n)| *n > 0)
-                    .map(|(name, n)| format!("{name} · {n}"))
-                    .collect::<Vec<_>>()
-                    .join("   "),
-            )
+            Some(self.selection_counts_text([0; 3], 0, 0, 0).1)
         } else if guides {
             Some(format!(
                 "{} · {}",
                 self.t("Guides", "辅助对象"),
                 self.selected_guides.len().max(1)
             ))
+        } else if selected.items > 1 {
+            Some(selected.label(self.chinese, false))
         } else if curve {
             Some(self.t("1 curve selected", "已选中 1 条曲线").to_owned())
         } else {
-            (ids.len() > 1).then(|| {
-                let all_groups = objects.len() == ids.len()
-                    && objects.iter().all(|object| object.kind == "group");
-                format!(
-                    "{} {}",
-                    ids.len(),
-                    if all_groups {
-                        self.t("groups", "个组")
-                    } else {
-                        self.t("items selected", "项已选中")
-                    }
-                )
-            })
+            None
         };
         let plane = self.annotations.selected_plane_info();
-        let prefer_palette = plane.is_none() && !guides
+        #[cfg(not(target_arch = "wasm32"))]
+        let has_reference = !self.reference_selection().is_empty();
+        #[cfg(target_arch = "wasm32")]
+        let has_reference = false;
+        let prefer_palette = !has_reference && plane.is_none() && !guides
             && labels == 0
             && (compact_outliner(ui) || short_outliner(ui))
             && !self.materials.is_empty()
@@ -2596,6 +3113,43 @@ impl Workbench {
         {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.reference_selection().len() > 1 {
+            field_with_height(ui, self.t("Reference images", "参考图片"),
+                &self.reference_selection().len().to_string(), None, false, 34.);
+            self.picture_layer_field(ui);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(image) = self.current_reference().cloned() {
+            // Keep both property controls visible below the outliner.
+            let field = |ui: &mut Ui, label: &str, value: &str, dropdown| {
+                field_with_height(ui, label, value, None, dropdown, 34.)
+            };
+            field(ui, self.t("Reference image", "参考图片"), &image.material, false);
+            self.picture_layer_field(ui);
+            use super::reference_image::Property;
+            let allowed = self.can_edit_reference_property(&image);
+            let [w,h] = image.size.map(|m| self.reference_dimension(m));
+            let size = field(ui, self.t("Image size", "图片尺寸"), &format!("{w} × {h}"), allowed);
+            #[cfg(feature = "qa-benchmark")]
+            if ui.clip_rect().contains(size.rect.center()) {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-ref-entity-size"), size.rect.center()));
+            }
+            if size.clicked() {
+                self.edit_reference_property(image.clone(), Property::Size);
+            }
+            let percent = format!("{}%", image.opacity);
+            let opacity = field(ui, self.t("Opacity", "不透明度"), &percent, allowed);
+            #[cfg(feature = "qa-benchmark")]
+            if ui.clip_rect().contains(opacity.rect.center()) {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-ref-entity-opacity"), opacity.rect.center()));
+            }
+            if opacity.clicked() {
+                self.edit_reference_property(image, Property::Opacity);
+            }
+            return;
+        }
         if let Some((name,symbol,active,frame))=plane {
             field(ui,self.t("Section plane","剖面"),name,None,false);
             field(ui,self.t("Symbol","符号"),symbol,None,false);
@@ -2603,11 +3157,46 @@ impl Workbench {
             field(ui,self.t("Frame","剖面框"),if frame {self.t("Visible","显示")} else {self.t("Hidden","隐藏")},None,false);
             return;
         }
-        if labels > 0 {
+        let resolved_objects = objects.len();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && !self.local_selection() && (guides || self.has_selected_annotations())
+            && self.enabled(Action::AssignLayer, ui.ctx())
+        {
+            self.local_layer_field(ui);
+        }
+        // Mixed annotations can be much wider than the narrow heading.
+        // Keep the breakdown in wrapping content, without changing the controls.
+        if mixed_aids && !self.local_selection() {
+            // A triple-click can pick every edge and face of a mesh. Even
+            // though M can move it as one object, keep the picked row count.
+            if let Some((_, text)) = &multi {
+                ui.label(text.as_str());
+            } else {
+                ui.label(self.selection_counts_text([0; 3], 0, 0, ids.len()).1);
+            }
+        }
+        if self.copying_with_annotations() {
+            ui.weak(self.t(
+                "Dimensions and labels stay in place.",
+                "尺寸和引线文字留在原位。",
+            ));
+        } else if self.tool == Tool::Rotate && self.has_selected_annotations() {
+            ui.weak(self.t(
+                "Dimension endpoints follow bound vertices. Labels stay in place.",
+                "尺寸端点跟随绑定顶点，引线文字留在原位。",
+            ));
+        } else if labels > 0 {
             ui.weak(self.t(
                 "M moves text ends with the selection. Anchors stay fixed. Delete reviews all targets.",
                 "M 将文字端与选区一起移动，锚点不动。按 Delete 核对全部目标。",
             ));
+        } else if guides && !ids.is_empty() {
+            ui.weak(self.t(
+                "M moves the selection. Ctrl copies it. Delete reviews the entire selection.",
+                "M 移动选区，Ctrl 切换复制。按 Delete 核对整个选区。",
+            ));
+        }
+        if labels > 0 {
             if moving_guides || matches!(self.gesture, super::Gesture::Move { .. }) {
                 self.move_fields(ui);
                 return;
@@ -2616,12 +3205,7 @@ impl Workbench {
                 return;
             }
         } else if guides && !ids.is_empty() {
-            ui.weak(self.t(
-                "M moves the selection. Ctrl copies it. Delete reviews the entire selection.",
-                "M 移动选区，Ctrl 切换复制。按 Delete 核对整个选区。",
-            ));
             if !self.local_selection() {
-                ui.label(format!("{} · {}", self.t("Objects", "对象"), ids.len()));
                 if matches!(self.gesture, super::Gesture::Move { .. }) {
                     self.move_fields(ui);
                 }
@@ -2655,6 +3239,10 @@ impl Workbench {
                     )
                 });
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.is_native() && self.enabled(Action::AssignLayer, ui.ctx()) {
+                self.local_layer_field(ui);
+            }
             if matches!(self.gesture, super::Gesture::MoveLinked { .. }) {
                 self.move_fields(ui);
             } else if matches!(self.gesture, super::Gesture::MoveBoundary { .. }) {
@@ -2663,10 +3251,12 @@ impl Workbench {
                     "请在状态栏输入移动距离。",
                 ));
             } else if let [id] = ids.as_slice() {
-                ui.weak(self.t(
-                    "Press M to move the selected geometry.",
-                    "按 M 联动移动所选几何。",
-                ));
+                if self.tool != Tool::Rotate || !self.has_selected_annotations() {
+                    ui.weak(self.t(
+                        "Press M to move the selected geometry.",
+                        "按 M 联动移动所选几何。",
+                    ));
+                }
                 if ui
                     .add_enabled(
                         !self.busy,
@@ -2684,8 +3274,10 @@ impl Workbench {
             self.curve_properties(ui);
             return;
         }
-        if count.is_some() {
-            if objects.len() == ids.len() {
+        // Picking every edge and face of one object may still expose its
+        // single-object properties, regardless of the number in the header.
+        if multiple_properties {
+            if resolved_objects == ids.len() {
                 ui.scope(|ui| {
                     settings_style(ui);
                     self.selection_properties(ui, &ids);
@@ -2730,7 +3322,7 @@ impl Workbench {
                 } else {
                     self.t("Edge", "边")
                 })
-                .color(MUTED),
+                .color(chrome::colors(ui).muted),
             );
             return;
         };
@@ -2842,13 +3434,13 @@ impl Workbench {
         } else {
             ui.painter().line_segment(
                 [chip.left_bottom(), chip.right_top()],
-                Stroke::new(1_f32, MUTED),
+                Stroke::new(1_f32, chrome::colors(ui).muted),
             );
         }
         ui.painter().rect_stroke(
             chip,
             2,
-            Stroke::new(1_f32, if enabled { MUTED } else { FIELD_EDGE }),
+            Stroke::new(1_f32, if enabled { chrome::colors(ui).muted } else { chrome::colors(ui).field_edge }),
             egui::StrokeKind::Inside,
         );
         #[cfg(any(test, feature = "qa-benchmark"))]
@@ -2893,6 +3485,100 @@ impl Workbench {
         });
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn picture_layer_field(&mut self, ui: &mut Ui) {
+        let pictures = self.reference_selection();
+        let Some(first) = pictures.first() else { return };
+        let current = pictures.iter().all(|p| p.layer == first.layer).then(|| first.layer.clone());
+        if !self.enabled(Action::AssignLayer, ui.ctx()) {
+            let name = current.as_deref().unwrap_or(self.t("Mixed", "混合"));
+            field_with_height(ui, self.t("Layer", "图层"), name, None, false, 34.);
+            return;
+        }
+        let mut id = ui.make_persistent_id(("picture_layer", &self.session, self.modeling.revision()));
+        for picture in pictures {
+            id = id.with(&picture.material);
+        }
+        self.selection_layer_combo(ui, id, current);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn local_layer_field(&mut self, ui: &mut Ui) {
+        // Show the assigned layer on each original element. An untagged
+        // element can inherit a different display layer from its owner.
+        let mut current: Option<String> = None;
+        let mut mixed = false;
+        let mut include = |name: &str| match &current {
+            Some(first) => mixed |= first != name,
+            None => current = Some(name.to_owned()),
+        };
+        // Entering a different group need not change the document revision.
+        let mut id = ui.make_persistent_id((
+            "local_layer", &self.session, self.modeling.revision(), &self.python_console.edit_ids,
+        ));
+        id = id.with((&self.annotations.selected_dimensions, &self.annotations.selected_labels));
+        for index in self.selected_guides.keys() {
+            id = id.with(index);
+        }
+        if !self.annotations.visit_selected_layers(&mut include)
+            || !self.viewport.visit_guide_layers(&self.selected_guides, &mut include)
+        {
+            return;
+        }
+        if self.part_selection.is_none() {
+            id = id.with(&self.selected);
+            for owner in &self.selected {
+                let Some(obj) = self.layer_owner(owner) else { return };
+                include(&obj.layer);
+            }
+        }
+        for p in self.part_selection.iter().flat_map(|pick| pick.parts()) {
+            id = id.with((&p.id, p.whole, &p.edges, &p.faces));
+            if p.whole {
+                let Some(obj) = self.layer_owner(&p.id) else { return };
+                include(&obj.layer);
+            } else {
+                let Some(src) = self.viewport.copy_source(&p.id) else { return };
+                for &i in &p.edges {
+                    include(src.edge_attributes(i).and_then(|r| r.layer.as_deref())
+                        .unwrap_or(formo_api::DEFAULT_LAYER));
+                }
+                for &i in &p.faces {
+                    include(src.face_attributes(i).and_then(|r| r.layer.as_deref())
+                        .unwrap_or(formo_api::DEFAULT_LAYER));
+                }
+            }
+        }
+        if mixed {
+            current = None;
+        }
+        self.selection_layer_combo(ui, id, current);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn selection_layer_combo(&mut self, ui: &mut Ui, id: egui::Id, current: Option<String>) {
+        let mut selected = current.clone();
+        // A changed pick closes an open combo before it can target another selection.
+        field_row(ui, self.t("Layer", "图层"), |ui| {
+            chrome::combo_box(id)
+                .width(ui.available_width())
+                .truncate()
+                .selected_text(current.as_deref().unwrap_or(self.t("Mixed", "混合")))
+                .show_ui(ui, |ui| {
+                    for choice in &self.layers {
+                        ui.add_enabled_ui(choice.visible && !choice.locked, |ui| {
+                            chrome::combo_option(
+                                ui, &mut selected, Some(choice.name.clone()), &choice.name,
+                            );
+                        });
+                    }
+                });
+        });
+        if selected != current && let Some(layer) = selected {
+            self.edit(ui.ctx(), json!({"op":"object_layer", "ids":self.selected, "layer":layer}));
+        }
+    }
+
     fn selection_properties(&mut self, ui: &mut Ui, ids: &[String]) {
         let mut objects = ids
             .iter()
@@ -2919,11 +3605,18 @@ impl Workbench {
         // tree and panel menus. Show mixed values inline for a multiple selection.
         let summary = ids.len() == 1 && first.kind == "group" && !first.hidden;
         let previous_layer = layer.clone();
-        if !summary || self.is_native() && !self.edit_path.is_empty() {
+        if (!summary || self.is_native() && !self.edit_path.is_empty())
+            && !(self.is_native() && self.has_selected_annotations())
+        {
             let assign = writable && self.enabled(Action::AssignLayer, ui.ctx());
+            let layer_id = ui.make_persistent_id((
+                "selection_layer", &self.session, self.modeling.revision(), ids,
+            ));
+            #[cfg(not(target_arch = "wasm32"))]
+            let layer_id = layer_id.with(&self.python_console.edit_ids);
             field_row(ui, self.t("Layer", "图层"), |ui| {
                 ui.add_enabled_ui(assign, |ui| {
-                    chrome::combo_box("selection_layer")
+                    chrome::combo_box(layer_id)
                         .width(ui.available_width())
                         .selected_text(layer.as_deref().unwrap_or(mixed))
                         .show_ui(ui, |ui| {
@@ -3043,7 +3736,11 @@ impl Workbench {
         if ui
             .add_enabled(
                 !self.busy,
-                egui::Button::new(self.t("Apply move", "应用移动")),
+                egui::Button::new(if self.alternate_mode {
+                    self.t("Apply copy", "应用复制")
+                } else {
+                    self.t("Apply move", "应用移动")
+                }),
             )
             .clicked()
         {
@@ -3104,11 +3801,6 @@ impl Workbench {
         }
         .map(str::to_owned);
         let mut chosen = None;
-        if self.materials.is_empty() {
-            ui.label(RichText::new(self.t("No document materials", "文档没有材质")).color(MUTED));
-            self.menu_item(ui, Action::MaterialLibrary);
-            return;
-        }
         let gap = if short_outliner(ui) {
             2.0
         } else if compact_outliner(ui) {
@@ -3116,9 +3808,16 @@ impl Workbench {
         } else {
             10.0
         };
-        ui.add_space(gap);
-        if self.is_native() {
+        let show_palette = !self.materials.is_empty() || self.tool == Tool::Paint;
+        if show_palette {
+            ui.add_space(gap);
+        }
+        if self.is_native() && show_palette {
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(12., 8.);
+                ui.spacing_mut().interact_size.y = 34.;
+                ui.spacing_mut().button_padding.x = 9.;
+                ui.spacing_mut().icon_spacing = 8.;
                 let edges = self.t("Edges only", "仅边线");
                 if ui
                     .selectable_label(
@@ -3137,10 +3836,31 @@ impl Workbench {
                     self.paint_default = true;
                     self.paint_material = None;
                 }
+                let sample = ui.selectable_label(
+                    self.paint_sample_armed,
+                    self.t("Eyedropper", "吸管"),
+                ).on_hover_text(self.t(
+                    "Sample once (Alt). Hold Alt to take several samples.",
+                    "单次取样（Alt）。按住 Alt 可连续取样。",
+                ));
+                #[cfg(feature = "qa-benchmark")]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-paint-sample"), sample.rect.center()));
+                if sample.clicked() {
+                    let arm = !self.paint_sample_armed;
+                    self.set_tool(Tool::Paint);
+                    self.paint_sample_armed = arm;
+                }
                 if ui.checkbox(&mut self.paint_edges, edges).changed() {
                     self.set_tool(Tool::Paint);
                 }
             });
+            ui.add_space(14.);
+        }
+        if self.materials.is_empty() {
+            ui.label(RichText::new(self.t("No document materials", "文档没有材质")).color(chrome::colors(ui).muted));
+            ui.add_space(8.);
+            self.menu_item(ui, Action::MaterialLibrary);
+            return;
         }
         let cell_width = (ui.available_width() / 4.0).max(60.0);
         egui::ScrollArea::horizontal()
@@ -3180,14 +3900,14 @@ impl Workbench {
     }
 }
 
-fn panel_row(ui: &mut Ui, label: &str, selected: bool, pencil: bool) -> (egui::Response, Rect) {
+fn panel_row(ui: &mut Ui, label: &str, selected: bool, pencil: bool, draggable: bool) -> (egui::Response, Rect) {
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 35.0));
     let name_area = if pencil {
         rect.with_min_x(rect.left() + 28.)
     } else {
         rect
     };
-    (row_response(ui, name_area, label, selected, 84.0, false), rect)
+    (row_response(ui, name_area, label, selected, 84.0, draggable), rect)
 }
 
 pub(super) fn collection_row(
@@ -3202,6 +3922,217 @@ pub(super) fn collection_row(
         row_response(ui, rect, label, selected, controls, draggable),
         rect,
     )
+}
+
+// egui draws the supplied characters from left to right. Only reorder the
+// painted label and tooltip. Editing, filtering and accessibility need source text.
+fn outliner_display_name(name: &str) -> std::borrow::Cow<'_, str> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use unicode_bidi::{BidiClass, ParagraphBidiInfo, bidi_class};
+        if name.chars().any(|c| {
+            matches!(bidi_class(c), BidiClass::R | BidiClass::AL | BidiClass::RLO)
+        }) {
+            return ParagraphBidiInfo::new(name, None).reorder_line(0..name.len());
+        }
+    }
+    std::borrow::Cow::Borrowed(name)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn inspector_search_preserves_focus_id_size_and_theme() {
+    let ctx = Context::default();
+    let id = egui::Id::new(("outliner-search", "document"));
+    let mut query = String::new();
+    for theme in [egui::ThemePreference::Dark, egui::ThemePreference::Light] {
+        ctx.set_theme(theme);
+        let size = Vec2::new(142.0, 32.0);
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let field = search_input(
+                    ui,
+                    egui::TextEdit::singleline(&mut query).id(id),
+                    "Search objects…",
+                    size,
+                    Some(egui::Image::new((egui::TextureId::default(), Vec2::splat(16.0)))),
+                );
+                assert_eq!(field.id, id);
+                assert_eq!(field.rect.size(), size);
+            });
+        });
+        let colors = chrome::context_colors(&ctx);
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect)
+                if rect.rect.size() == size
+                    && rect.fill == colors.field
+                    && rect.stroke.color == colors.field_edge)
+        }));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn camera_sections_keep_independent_state_and_full_width() {
+    use egui::collapsing_header::CollapsingState;
+
+    let ctx = Context::default();
+    chrome::setup(&ctx);
+    let title = "Angle, roll and shift";
+    for first in [true, false] {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.set_width(262.0);
+                let width = ui.available_width();
+                if first {
+                    let id = ui.make_persistent_id(title);
+                    CollapsingState::load_with_default_open(ctx, id, true).store(ctx);
+                }
+                let mut open = Vec::new();
+                for section in ["Position", title, "Clipping"] {
+                    settings_section(ui, section, |ui| {
+                        assert_eq!(ui.available_width(), width);
+                        open.push(section);
+                        ui.label("Horizontal shift");
+                    });
+                }
+                assert_eq!(open, [title]);
+            });
+        });
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn inspector_selection_labels_fit_compact_headers_and_distinguish_objects() {
+    let rows = InspectorSelection {
+        items: 15,
+        objects: 4,
+    };
+    assert_eq!(rows.label(true, true), "已选 15 项 · 涉及 4 个对象");
+    assert_eq!(rows.label(false, true), "15 selected · 4 objects");
+    assert_eq!(rows.label(true, false), "已选 15 项");
+    assert_eq!(rows.label(false, false), "15 selected");
+    let one = InspectorSelection {
+        items: 5,
+        objects: 1,
+    };
+    assert_eq!(one.label(false, true), "5 selected · 1 object");
+    for objects in [0, 2] {
+        let selection = InspectorSelection { items: 2, objects };
+        assert_eq!(selection.label(true, true), "已选 2 项");
+        assert_eq!(selection.label(false, true), "2 selected");
+    }
+}
+
+#[cfg(all(
+    test,
+    not(target_arch = "wasm32"),
+    feature = "standalone",
+    feature = "qa-benchmark"
+))]
+#[test]
+fn inspector_selection_counts_real_mesh_rows_instances_and_aids() {
+    use crate::native::{Job, Projects};
+    use formo_api::{Element, ElementKind};
+    use formo_core::model::CopiedSelection;
+
+    let cc = eframe::CreationContext::_new_kittest(Context::default());
+    let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+    let projects = Projects::default();
+    let scene = projects.run(Job::New).unwrap();
+    let request = serde_json::from_value(json!({
+        "version":1,"action":"apply","unit":"m","base":scene.revision,
+        "steps":[
+            {"op":"rectangle","size":[1,1]},
+            {"op":"rectangle","size":[1,1],"origin":[2,0,0]},
+            {"op":"rectangle","size":[1,1],"origin":[4,0,0]},
+            {"op":"rectangle","size":[1,1],"origin":[6,0,0]},
+            {"op":"rectangle","size":[1,1],"origin":[8,0,0],"as":"panel"},
+            {"op":"make_component","target":{"ref":"panel"}},
+            {"op":"instance","target":{"ref":"panel"},"origin":[10,0,0]},
+            {"op":"add_guide","point":[0,1,0]}
+        ]
+    }))
+    .unwrap();
+    let snapshot = projects
+        .run(Job::Command {
+            session: scene.session,
+            request,
+        })
+        .unwrap();
+    app.native = Some(projects);
+    app.apply_snapshot(snapshot, Update::Opened, None);
+    let ids: Vec<_> = app.objects.iter().map(|o| o.id.clone()).collect();
+    assert_eq!(ids.len(), 6);
+    // Four faces with eleven picked edges and four different owners.
+    let mut rows = CopiedSelection::default();
+    for (i, id) in ids[..4].iter().enumerate() {
+        let mut local = vec![Element {
+            kind: ElementKind::Face,
+            index: 0,
+        }];
+        for index in 0..if i == 0 { 2 } else { 3 } {
+            local.push(Element {
+                kind: ElementKind::Edge,
+                index,
+            });
+        }
+        rows.parts.insert(id.clone(), local);
+    }
+    for (expected, whole) in [(15, vec![]), (17, ids[4..].to_vec())] {
+        let parts = app
+            .viewport
+            .copied_parts(CopiedSelection {
+                whole,
+                parts: rows.parts.clone(),
+            })
+            .unwrap();
+        app.selected = parts.ids();
+        app.part_selection = Some(parts);
+        let totals = app.inspector_selection();
+        assert_eq!(totals.objects, app.selected.len());
+        assert_eq!(totals.items, expected);
+        assert_eq!(app.multi_selection_text().unwrap().0, totals.items);
+    }
+    app.selected_guides = app.viewport.select_guide_rows(|_| true);
+    app.annotations.selected_dimensions = vec![0, 1];
+    app.annotations.selected_labels = vec![0];
+    assert_eq!(
+        app.inspector_selection(),
+        InspectorSelection {
+            items: 21,
+            objects: 6
+        }
+    );
+    assert_eq!(app.multi_selection_text().unwrap().0, 21);
+    // A stale partial selection cannot contribute to a new outliner pick.
+    app.selected = ids[..1].to_vec();
+    app.hidden_selection = ids[1..2].to_vec();
+    assert_eq!(
+        app.inspector_selection(),
+        InspectorSelection {
+            items: 6,
+            objects: 2
+        }
+    );
+    app.selected.clear();
+    app.hidden_selection.clear();
+    assert_eq!(
+        app.inspector_selection(),
+        InspectorSelection {
+            items: 4,
+            objects: 0
+        }
+    );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn outliner_mixed_sign_shows_visual_order_without_renaming_letters() {
+    let name = "A \u{05d0}\u{05d1} 12 方";
+    assert_eq!(outliner_display_name(name), "A 12 \u{05d1}\u{05d0} 方");
+    assert!(matches!(outliner_display_name("Wall 墙"), std::borrow::Cow::Borrowed(_)));
 }
 
 fn row_response(
@@ -3267,9 +4198,20 @@ fn field(
     paint: Option<&Material>,
     dropdown: bool,
 ) -> egui::Response {
+    field_with_height(ui, label, value, paint, dropdown, 41.)
+}
+
+fn field_with_height(
+    ui: &mut Ui,
+    label: &str,
+    value: &str,
+    paint: Option<&Material>,
+    dropdown: bool,
+    height: f32,
+) -> egui::Response {
     let compact = compact_outliner(ui);
     let font = FontId::proportional(if compact { 16.0 } else { 17.0 });
-    let (id, row) = ui.allocate_space(egui::vec2(ui.available_width(), 41.0));
+    let (id, row) = ui.allocate_space(egui::vec2(ui.available_width(), height));
     let start = row.left() + (row.width() * 0.39).round();
     let area = row.with_min_x(start);
     let response = ui.interact(
@@ -3290,7 +4232,7 @@ fn field(
                 anchor + egui::vec2(4.0, -2.0),
                 anchor + egui::vec2(0.0, 3.0),
             ],
-            INK,
+            chrome::colors(ui).ink,
             Stroke::NONE,
         ));
     }
@@ -3301,7 +4243,7 @@ fn field(
         Align2::LEFT_CENTER,
         label,
         font.clone(),
-        INK,
+        chrome::colors(ui).ink,
     );
     let icon_offset = if let Some(material) = paint {
         painter.rect_filled(
@@ -3318,11 +4260,11 @@ fn field(
     } else {
         area
     };
-    row_label(ui, text_area, value, 7.0 + icon_offset, font, INK);
+    row_label(ui, text_area, value, 7.0 + icon_offset, font, chrome::colors(ui).ink);
     painter.hline(
         start..=row.right(),
         row.bottom() - 0.5,
-        Stroke::new(1.0_f32, FIELD_EDGE),
+        Stroke::new(1.0_f32, chrome::colors(ui).field_edge),
     );
     response.on_hover_text(value)
 }
@@ -3343,7 +4285,7 @@ fn swatch(
     let font_size = if width < 80.0 { 14.0 } else { 17.0 };
     let caption =
         ui.painter()
-            .layout_no_wrap(material.name.clone(), FontId::proportional(font_size), INK);
+            .layout_no_wrap(material.name.clone(), FontId::proportional(font_size), chrome::colors(ui).ink);
     let response = ui.add_enabled(
         enabled,
         egui::Button::new("")
@@ -3382,7 +4324,7 @@ fn swatch(
         ));
         painter.line_segment(
             [tile.left_bottom(), tile.right_top()],
-            Stroke::new(1.0_f32, MUTED),
+            Stroke::new(1.0_f32, chrome::colors(ui).muted),
         );
     } else {
         painter.rect_filled(tile, 0, Color32::from_rgb(r, g, b));
@@ -3390,7 +4332,7 @@ fn swatch(
     painter.rect_stroke(
         tile,
         0,
-        Stroke::new(1.0_f32, MUTED),
+        Stroke::new(1.0_f32, chrome::colors(ui).muted),
         egui::StrokeKind::Inside,
     );
     let anchor = egui::pos2(response.rect.center().x, tile.bottom() + 22.5);
@@ -3403,7 +4345,7 @@ fn swatch(
     ));
     painter
         .with_clip_rect(label_rect)
-        .galley(anchor - caption.size() / 2.0, caption, INK);
+        .galley(anchor - caption.size() / 2.0, caption, chrome::colors(ui).ink);
     response.on_hover_text(&material.name).clicked()
 }
 
@@ -3446,26 +4388,28 @@ fn section_heading(
         egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, true, expanded, title)
     });
     chrome::paint_control(ui, &response, toggle, false);
-    chevron(
-        ui.painter(),
-        area.left_center() + Vec2::new(9.0, 0.0),
-        expanded,
-    );
-    ui.painter().text(
-        area.left_center() + Vec2::new(26.0, 0.0),
+    chevron(ui.painter(), toggle.right_center() - Vec2::new(11., 0.), expanded);
+    let heading = ui.painter().text(
+        toggle.left_center(),
         Align2::LEFT_CENTER,
         title,
         chrome::medium(if compact { 18.0 } else { 20.0 }),
-        INK,
+        chrome::colors(ui).ink,
     );
     if let Some(detail) = detail {
-        ui.painter().text(
-            area.right_center() - Vec2::new(3.0, 0.0),
-            Align2::RIGHT_CENTER,
-            detail,
+        let mut text = egui::text::LayoutJob::simple_singleline(
+            detail.to_owned(),
             FontId::proportional(if compact { 14.0 } else { 15.0 }),
-            MUTED,
+            chrome::colors(ui).muted,
         );
+        text.wrap.max_width = (toggle.right() - heading.right() - 38.).max(1.);
+        text.wrap.max_rows = 1;
+        let galley = ui.painter().layout_job(text);
+        if galley.elided {
+            response.on_hover_text(detail);
+        }
+        let at = toggle.right_center() - Vec2::new(26. + galley.size().x, galley.size().y * 0.5);
+        ui.painter().galley(at, galley, chrome::colors(ui).muted);
     }
     (expanded, area)
 }
@@ -3486,6 +4430,6 @@ pub(super) fn chevron(painter: &egui::Painter, center: egui::Pos2, expanded: boo
     };
     painter.add(egui::Shape::line(
         points.map(|point| center + point).to_vec(),
-        Stroke::new(1.1_f32, INK),
+        Stroke::new(1.1_f32, chrome::context_colors(painter.ctx()).ink),
     ));
 }

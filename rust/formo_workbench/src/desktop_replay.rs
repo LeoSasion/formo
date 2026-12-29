@@ -1,10 +1,94 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Exercise real desktop frames. Input is synthetic and is confined to this
 //! test process. Only new FM fixtures in a private directory are opened.
+#[path = "desktop_replay_endpoint.rs"]
+mod endpoint;
+#[path = "desktop_replay_endpoint_group.rs"]
+mod endpoint_group;
+#[path = "desktop_replay_member_component.rs"]
+mod member_component;
+#[path = "desktop_replay_member_unique.rs"]
+mod member_unique;
+#[path = "desktop_replay_selection_feedback.rs"]
+mod selection_feedback;
+#[path = "desktop_replay_transform_context.rs"]
+mod transform_context;
+#[path = "desktop_replay_member_unique_mixed.rs"]
+mod member_unique_mixed;
+#[path = "desktop_replay_member_unique_many.rs"]
+mod member_unique_many;
+#[path = "desktop_replay_enter_mixed.rs"]
+mod enter_mixed;
+#[path = "desktop_replay_explode_mixed.rs"]
+mod explode_mixed;
+#[path = "desktop_replay_unlock_context.rs"]
+mod unlock_context;
+#[path = "desktop_replay_lock_mixed.rs"]
+mod lock_mixed;
+#[path = "desktop_replay_align_face.rs"]
+mod align_face;
+#[path = "desktop_replay_soften_faces.rs"]
+mod soften_faces;
+#[path = "desktop_replay_show_edge.rs"]
+mod show_edge;
+#[path = "desktop_replay_explode_many.rs"]
+mod explode_many;
+#[path = "desktop_replay_unique_container.rs"]
+mod unique_container;
+#[path = "desktop_replay_explode_complete.rs"]
+mod explode_complete;
+#[path = "desktop_replay_fit_reference.rs"]
+mod fit_reference;
+#[path = "desktop_replay_cut_corner.rs"]
+mod cut_corner;
+#[path = "desktop_replay_member_corner.rs"]
+mod member_corner;
+#[path = "desktop_replay_rotated_values.rs"]
+mod rotated_values;
+#[path = "desktop_replay_rotated_front.rs"]
+mod rotated_front;
+#[path = "desktop_replay_rotated_inset.rs"]
+mod rotated_inset;
+#[path = "desktop_replay_rotated_scope.rs"]
+mod rotated_scope;
+#[path = "desktop_replay_rotated_lock.rs"]
+mod rotated_lock;
+#[path = "desktop_replay_rotated_border.rs"]
+mod rotated_border;
+#[path = "desktop_replay_rotated_axes.rs"]
+mod rotated_axes;
+#[path = "desktop_replay_rotated_placed.rs"]
+mod rotated_placed;
+#[path = "desktop_replay_rotated_alt.rs"]
+mod rotated_alt;
+#[path = "desktop_replay_mixed_many.rs"]
+mod mixed_many;
+#[path = "desktop_replay_mixed_corner.rs"]
+mod mixed_corner;
+#[path = "desktop_replay_mixed_instance.rs"]
+mod mixed_instance;
+#[path = "desktop_replay_mixed_families.rs"]
+mod mixed_families;
+#[path = "desktop_replay_mixed_nested.rs"]
+mod mixed_nested;
+#[path = "desktop_replay_unique_shell.rs"]
+mod unique_shell;
 #[path = "desktop_replay_inset.rs"]
 mod inset;
 #[path = "desktop_replay_preferences.rs"]
 mod preferences;
+#[path = "desktop_replay_furniture_task.rs"]
+mod furniture_task;
+#[path = "desktop_replay_array_task.rs"]
+mod array_task;
+#[path = "desktop_replay_panel_tasks.rs"]
+mod panel_tasks;
+#[path = "desktop_replay_roof_task.rs"]
+mod roof_task;
+#[path = "desktop_replay_appearance.rs"]
+mod appearance;
+#[path = "desktop_replay_ui_states.rs"]
+mod ui_states;
 #[path = "desktop_replay_room.rs"]
 mod room;
 #[path = "desktop_replay_rotation.rs"]
@@ -61,6 +145,10 @@ impl Suites {
             !matches!(
                 name.as_str(),
                 "clipboard"
+                    | "clipboard-linked-wrapper"
+                    | "clipboard-root-paste"
+                    | "clipboard-member-rotation"
+                    | "clipboard-child-wrap"
                     | "scenes"
                     | "qt-scenes"
                     | "group-display"
@@ -135,6 +223,7 @@ impl Suites {
                     | "family-turn"
                     | "zoom-lens"
                     | "focus-return"
+                    | "pointer-return"
                     | "fold-move"
                     | "fold-box"
                     | "fold-turn"
@@ -165,6 +254,34 @@ impl Suites {
                     | "multi-values"
                     | "aid-values"
                     | "annotation-values"
+                    | "leader-ime"
+                    | "solid-text"
+                    | "terrain-brush"
+                    | "site-trace"
+                    | "terrain-contour"
+                    | "terrain-build"
+                    | "paint-sample"
+                    | "texture-pins"
+                    | "reference-image"
+                    | "solid-mixed"
+                    | "reference-opacity"
+                    | "reference-move"
+                    | "reference-size"
+                    | "reference-turn"
+                    | "reference-scale"
+                    | "reference-lock"
+                    | "reference-explode"
+                    | "reference-remove"
+                    | "reference-group"
+                    | "reference-multi"
+                    | "reference-review"
+                    | "face-me"
+                    | "scale-figure"
+                    | "model-insert"
+                    | "model-file"
+                    | "model-legacy"
+                    | "model-legacy-paint"
+                    | "model-picture"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -218,7 +335,128 @@ impl Suites {
                     | "library-kept"
                     | "library-rims"
                     | "library-nested"
+                    | "library-replace-selection"
+                    | "mixed-unique"
+                    | "group-undo-move"
+                    | "group-explode-selection"
+                    | "component-undo-selection"
+                    | "delete-undo-face"
+                    | "delete-undo-edge"
+                    | "weld-history"
+                    | "guide-history-array"
+                    | "guide-history-weld"
+                    | "guide-history-delete"
+                    | "guide-group-history"
+                    | "guide-component-history"
+                    | "guide-clipboard-copy"
+                    | "guide-clipboard-cut"
+                    | "annotation-clipboard-copy"
+                    | "annotation-clipboard-cut"
+                    | "annotation-group-history"
+                    | "annotation-component-history"
+                    | "annotation-move-copy"
+                    | "annotation-move-array"
+                    | "annotation-rotate-copy"
+                    | "annotation-rotate-array"
+                    | "annotation-explode-history"
+                    | "annotation-explode-separated"
+                    | "annotation-unique-history"
+                    | "annotation-unique-vertex"
+                    | "mixed-replace"
+                    | "selection-layer"
+                    | "mixed-layer"
+                    | "reference-layer"
+                    | "section-layer"
+                    | "layer-membership"
+                    | "member-layer"
+                    | "qt-sections"
+                    | "layer-folders"
+                    | "layer-filter"
+                    | "layer-print"
+                    | "layer-template"
+                    | "layer-new-hidden"
+                    | "layer-merge"
+                    | "layer-bricks"
+                    | "layer-brick-project"
+                    | "layer-opacity"
+                    | "layer-pens"
+                    | "layer-legend"
+                    | "group-delete-history"
+                    | "instance-cut-history"
+                    | "child-copy-history"
+                    | "child-turn-history"
+                    | "child-mixed-history"
+                    | "terrain-explode"
+                    | "solid-explode"
+                    | "solid-copy"
+                    | "solid-turn"
+                    | "solid-clipboard"
+                    | "hover-delete"
+                    | "hover-delete-priority"
+                    | "hover-delete-group"
+                    | "solid-cut"
+                    | "solid-delete"
+                    | "terrain-copy"
+                    | "terrain-cut"
+                    | "terrain-delete"
+                    | "solid-transfer"
+                    | "solid-insert"
+                    | "terrain-transfer"
+                    | "terrain-insert"
                     | "library-starter"
+                    | "library-bench"
+                    | "library-bench-unique"
+                    | "library-bench-nested"
+                    | "selection-boundary"
+                    | "selection-nested-boundary"
+                    | "group-feedback"
+                    | "selection-endpoint"
+                    | "selection-copy-endpoint"
+                    | "endpoint-group"
+                    | "member-component"
+                    | "member-unique"
+                    | "selection-feedback"
+                    | "transform-context"
+                    | "member-unique-mixed"
+                    | "member-unique-many"
+                    | "enter-mixed"
+                    | "explode-mixed"
+                    | "unlock-context"
+                    | "lock-mixed"
+                    | "align-face"
+                    | "soften-faces"
+                    | "show-edge"
+                    | "explode-many"
+                    | "unique-container"
+                    | "explode-complete"
+                    | "fit-reference"
+                    | "cut-corner"
+                    | "member-corner"
+                    | "rotated-values"
+                    | "rotated-front"
+                    | "rotated-inset"
+                    | "rotated-scope"
+                    | "rotated-lock"
+                    | "rotated-border"
+                    | "rotated-axes"
+                    | "rotated-placed"
+                    | "rotated-alt"
+                    | "mixed-many"
+                    | "mixed-corner"
+                    | "mixed-instance"
+                    | "mixed-families"
+                    | "mixed-nested"
+                    | "unique-shell"
+                    | "release-shell"
+                    | "wrap-shell"
+                    | "cabinet-task"
+                    | "plate-task"
+                    | "array-task"
+                    | "furniture-task"
+                    | "roof-task"
+                    | "appearance"
+                    | "ui-states"
+                    | "release-copy"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -255,6 +493,7 @@ impl Suites {
                     | "inset"
                     | "window"
                     | "room"
+                    | "guide-room"
                     | "modeling"
             )
         }) {
@@ -270,10 +509,17 @@ impl Suites {
 
 struct Replay {
     suites: Suites,
+    background: bool,
     app: Workbench,
     path: PathBuf,
     done: mpsc::Sender<Result<(), String>>,
     suite_start: Instant,
+    clipboard_checkpoint: Option<Instant>,
+    software_adapter: bool,
+    last_input_time: Option<f64>,
+    // Renderer replies can arrive during a skipped frame. Keep shared image
+    // handles until the next scripted step without sending the event twice.
+    step_screenshots: Vec<Event>,
     old_save: Option<u64>,
     selection_edit: Option<Instant>,
     blocked: Option<mpsc::Sender<()>>,
@@ -303,6 +549,18 @@ struct Replay {
 }
 
 impl Replay {
+    // Screenshots include the current frame's input. Hold this phase for
+    // one frame so the next shortcut cannot change the state being recorded.
+    fn before_shortcut(ctx: &Context, id: egui::Id, capture: impl FnOnce()) -> bool {
+        if ctx.data_mut(|d| d.remove_temp::<bool>(id)).is_some() {
+            return false;
+        }
+        ctx.data_mut(|d| d.insert_temp(id, true));
+        capture();
+        ctx.request_repaint();
+        true
+    }
+
     // Hold the same short-lived project lock as a backup. The real editor
     // or guest may prepare a request, but cannot publish it until released.
     fn hold_project(&mut self) -> Result<(), String> {
@@ -361,7 +619,24 @@ impl Replay {
         Ok(b)
     }
 
-    fn check_drawing_frame(&mut self, raw: &RawInput, second: [f32; 3]) -> Result<(), String> {
+    // An unsnapped click in empty space goes through a floating-point screen
+    // projection. Measure that part in pixels, then check edits against the
+    // exact coordinates actually picked and stored.
+    fn check_unsnapped_pick(
+        &self,
+        ctx: &Context,
+        expected: [f32; 3],
+        actual: [f32; 3],
+    ) -> Result<(), String> {
+        let screen = |p| self.app.viewport.replay_position(p).ok_or("pick offscreen");
+        let pixels = screen(actual)?.distance(screen(expected)?) * ctx.pixels_per_point();
+        check(
+            pixels < 0.01 && (actual[2] - expected[2]).abs() < 1e-6,
+            &format!("expected pick {expected:?}, got {actual:?} ({pixels} px)"),
+        )
+    }
+
+    fn check_drawing_frame(&mut self, ctx: &Context, second: [f32; 3]) -> Result<(), String> {
         let pixel = |world| {
             self.app
                 .viewport
@@ -371,10 +646,7 @@ impl Replay {
         let current = [pixel([0.; 3])?, pixel(second)?];
         let previous = *self.drawing_pixels.get_or_insert(current);
         for (a, b) in previous.into_iter().zip(current) {
-            let delta = (a - b).abs()
-                * raw.viewports[&raw.viewport_id]
-                    .native_pixels_per_point
-                    .unwrap_or(1.);
+            let delta = (a - b).abs() * ctx.pixels_per_point();
             if delta.x > 0.5 || delta.y > 0.5 {
                 return Err(format!("drawing moved the camera: {a:?} -> {b:?}"));
             }
@@ -382,13 +654,13 @@ impl Replay {
         Ok(())
     }
 
-    fn path_cycle(&mut self, raw: &mut RawInput) -> Result<(), String> {
+    fn path_cycle(&mut self, ctx: &Context, raw: &mut RawInput) -> Result<(), String> {
         let plain = Modifiers::NONE;
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let click = |step: u8| [None, Some(true), Some(false)][step as usize];
         let n = self.path_phase;
         if (4..=21).contains(&n) {
-            self.check_drawing_frame(raw, [1.2, 0., 0.])?;
+            self.check_drawing_frame(ctx, [1.2, 0., 0.])?;
         }
         eprintln!(
             "path {n} count={} tool={:?}",
@@ -1483,6 +1755,53 @@ impl Replay {
             self.app.objects.len(),
             self.app.edit_path.len()
         );
+        if matches!(phase, 923 | 926 | 929 | 932) {
+            let pick = self.app.part_selection.as_ref();
+            eprintln!(
+                "wrapper phase={phase} time={:?} selection={} rows={:?}",
+                raw.time, self.app.selected.len(), pick.map(|p| (p.clicks, p.counts()))
+            );
+            if phase == 932 {
+                // Ctrl-adding Room may reduce two complete picks to owner IDs.
+                // Require the two original non-component roots and no partial rows.
+                let whole: Vec<_> = self.app.outliner_groups.iter()
+                    .filter(|r| r.depth == 0 && !r.component).collect();
+                check(self.app.selected.len() == 2 && whole.len() == 2
+                    && whole.iter().all(|r| self.app.selected.contains(&r.id))
+                    && !self.app.local_selection()
+                    && pick.is_none_or(|p| p.matches(&self.app.selected)
+                        && p.counts() == [0, 4, 1] && p.parts().filter(|r| r.closed()).count() == 1),
+                    "select the complete rectangle and Room without the root instance")?;
+            } else {
+                let clicks = ((phase - 920) / 3) as u8;
+                check(self.app.selected.len() == 1 && pick.is_some_and(|p| {
+                    p.matches(&self.app.selected) && p.clicks == clicks && !p.closed()
+                        && p.counts() == if clicks == 1 { [0, 0, 1] } else { [0, 4, 1] }
+                        && (clicks < 3 || p.whole)
+                }), "check each click on the connected rectangle before grouping")?;
+            }
+        }
+        if phase == 933 {
+            check(self.app.objects.len() == 2, "no loose rim may remain outside the wrapper")?;
+        }
+        if phase == 976 {
+            check(
+                self.app.edit_path.len() == 1
+                    && self.app.selected.len() == 1
+                    && self.app.outliner_groups.iter().any(|r|
+                        r.depth == 1 && r.name == "Room" && r.id == self.app.selected[0]),
+                "pick Room alone before adding the direct instance with Ctrl",
+            )?;
+        }
+        if matches!(phase, 119 | 123 | 127..=130 | 976 | 979) {
+            eprintln!(
+                "clipboard selection={} local={} has_clip={} definitions={:?}",
+                self.app.selected.len(),
+                self.app.local_selection(),
+                self.app.current_clip().is_some(),
+                self.app.outliner_groups.iter().map(|r| r.definition).collect::<Vec<_>>()
+            );
+        }
         match phase {
             0 | 35 | 38 | 57 | 60 | 84 | 109 | 112 | 135 | 152 | 179 | 182 | 198 | 201 | 210 | 218 | 221 | 226 | 234 | 237 | 252 | 255 | 264 | 273 | 276 | 289 | 292 | 300 | 308 | 311 | 316 | 332 | 335 | 365 | 381 | 400 | 427 | 430 | 465 | 483 | 486 | 527 | 530 | 564 | 567 | 654 | 657 | 674 | 686 | 689 | 712 | 715 | 736 | 763 | 766 | 780 | 792 | 795 | 818 | 821 | 839 | 842 | 860 | 863 | 881 | 884 | 913 | 916 | 950 | 960 | 963 | 983 | 986 | 1019 | 1022 | 1043 | 1046 | 1069 | 1072 | 1091 | 1094 | 1111 | 1114 | 1127 | 1130 | 1149 | 1163 | 1183 => {
                 if matches!(phase, 0 | 38 | 60 | 112 | 201 | 210 | 221 | 226 | 237 | 255 | 264 | 276 | 292 | 300 | 311 | 316 | 335 | 430 | 486 | 530 | 567 | 657 | 715 | 766 | 795 | 821 | 842 | 863 | 884 | 916 | 963 | 986 | 1022 | 1046 | 1072 | 1094 | 1114 | 1130 | 1163) {
@@ -2092,7 +2411,17 @@ impl Replay {
             }
             119 => self.app.run(ctx,Action::MakeUnique),
             123 => self.app.run(ctx,Action::EnterGroup),
-            127 => key(raw,Key::C,ctrl),
+            127 => {
+                check(
+                    self.app.edit_path.len() == 1
+                        && self.app.selected.len() == 1
+                        && self.app.outliner_groups.get(3).is_some_and(|r|
+                            r.depth == 1 && r.component && r.id == self.app.selected[0])
+                        && self.app.enabled(Action::Copy, ctx),
+                    "pick the second inner instance before copying it to the root",
+                )?;
+                key(raw,Key::C,ctrl);
+            }
             128 => self.app.run(ctx,Action::LeaveGroup),
             129 => key(raw,Key::V,ctrl | Modifiers::ALT),
             130 | 132 | 136 => {
@@ -2104,6 +2433,9 @@ impl Replay {
                 match phase {
                     130 =>key(raw,Key::Z,ctrl),
                     132 =>key(raw,Key::S,ctrl),
+                    // This selector ends at the first reopen. The full
+                    // suite continues cutting and pasting in this project.
+                    136 if !self.suites.includes("clipboard") => self.app.run(ctx, Action::CloseProject),
                     _ => {}
                 }
             }
@@ -2115,6 +2447,12 @@ impl Replay {
                 check(!self.app.dirty && self.app.document_path.as_ref()==Some(&path),"save reconnected instance")?;
                 self.app.run(ctx,Action::CloseProject);
             }
+            137 if !self.suites.includes("clipboard") => check(
+                self.app.document_path.as_ref() == Some(&self.path)
+                    && self.app.objects.is_empty()
+                    && self.app.current_clip().is_none(),
+                "root paste diagnosis returned to the empty seed",
+            )?,
             137 => key(raw, Key::Num1, ctrl),
             138 => key(raw, Key::Z, Modifiers::SHIFT),
             139..=141 => self.pointer(
@@ -2531,16 +2869,35 @@ impl Replay {
                 check(!self.app.dirty && self.app.document_path.as_ref()==Some(&path),"save the pasted family")?;
                 self.app.run(ctx,Action::CloseProject);
             }
-            34 | 37 | 56 | 59 | 83 | 108 | 111 | 134 | 151 | 178 | 181 | 197 | 200 | 217 | 220 | 233 | 236 | 251 | 254 | 272 | 275 | 288 | 291 | 307 | 310 | 331 | 334 | 364 | 380 | 399 | 426 | 429 | 464 | 482 | 485 | 526 | 529 | 563 | 566 | 653 | 656 | 673 | 685 | 688 | 711 | 714 | 735 | 762 | 765 | 779 | 791 | 794 | 817 | 820 | 838 | 841 | 859 | 862 | 880 | 883 | 912 | 915 | 949 | 959 | 962 | 982 | 985 | 1018 | 1021 | 1042 | 1045 | 1068 | 1071 | 1090 | 1093 | 1110 | 1113 | 1126 | 1129 | 1148 | 1162 | 1182 | 1198 => check(
-                self.app.document_path.as_ref() == Some(&self.path)
-                    && self.app.objects.is_empty()
-                    && self.app.current_clip().is_none(),
-                "paste must not leak between projects",
-            )?,
+            34 | 37 | 56 | 59 | 83 | 108 | 111 | 134 | 151 | 178 | 181 | 197 | 200 | 217 | 220 | 233 | 236 | 251 | 254 | 272 | 275 | 288 | 291 | 307 | 310 | 331 | 334 | 364 | 380 | 399 | 426 | 429 | 464 | 482 | 485 | 526 | 529 | 563 | 566 | 653 | 656 | 673 | 685 | 688 | 711 | 714 | 735 | 762 | 765 | 779 | 791 | 794 | 817 | 820 | 838 | 841 | 859 | 862 | 880 | 883 | 912 | 915 | 949 | 959 | 962 | 982 | 985 | 1018 | 1021 | 1042 | 1045 | 1068 | 1071 | 1090 | 1093 | 1110 | 1113 | 1126 | 1129 | 1148 | 1162 | 1182 | 1198 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&self.path)
+                        && self.app.objects.is_empty()
+                        && self.app.current_clip().is_none(),
+                    "paste must not leak between projects",
+                )?;
+                // Only completed file groups followed by a new fixture may
+                // renew the 90 s watchdog. Keep suite_start for total time.
+                if phase == 566
+                    || self.software_adapter
+                        && matches!(phase, 111 | 220 | 334 | 429 | 485 | 656 | 765 | 862 | 962 | 1045)
+                {
+                    eprintln!(
+                        "clipboard checkpoint after {} steps in {:?}",
+                        phase + 1,
+                        self.suite_start.elapsed()
+                    );
+                    self.clipboard_checkpoint = Some(Instant::now());
+                }
+            }
             _ => unreachable!(),
         }
         self.clipboard_phase += 1;
-        self.skip = 2;
+        // Keep press and release on consecutive frames for the subgroup
+        // and Ctrl-sibling picks, even when a background frame is slow.
+        // The wrapper triple-click needs the move frames between successive
+        // clicks too. Nine padded frames can exceed the normal click interval.
+        self.skip = if matches!(phase, 900 | 903 | 920..=927 | 974 | 977 | 997 | 1000) { 0 } else { 2 };
         Ok(())
     }
 
@@ -2824,8 +3181,10 @@ impl Replay {
                 }
             }
             979=>{
-                check(self.app.edit_path.len()==1 && self.app.selected.len()==2
-                    && self.app.enabled(Action::MakeGroup,ctx),"wrap only the selected subgroup and direct instance")?;
+                let enabled = self.app.enabled(Action::MakeGroup,ctx);
+                check(self.app.edit_path.len()==1 && self.app.selected.len()==2 && enabled,
+                    &format!("wrap only the selected subgroup and direct instance (depth {}, selected {}, enabled {enabled})",
+                        self.app.edit_path.len(), self.app.selected.len()))?;
                 key(raw,Key::G,ctrl);
             }
             980 | 984=>{
@@ -2847,6 +3206,21 @@ impl Replay {
             ]}))?,
             946=>key(raw,Key::Y,ctrl),
             956 | 957 | 961=>{
+                if phase != 956 {
+                    let scene = self.stored_view_scene()?;
+                    let roots = scene["groups"].as_array().ok_or("wrapper roots")?;
+                    let loose = roots.iter().find(|r| r["component"] == false && r["children"].is_null())
+                        .ok_or("released loose panel")?;
+                    let index = loose["proto"].as_u64().ok_or("released panel geometry")? as usize;
+                    let mesh = &scene["protos"][index];
+                    check(roots.len() == 3 && mesh["faces"].as_array().is_some_and(|f| f.len() == 1)
+                        && mesh["edges"].as_array().is_some_and(|edges| edges.len() == 4
+                            && edges.iter().all(|e| ["a", "b"].iter().all(|key| {
+                                let x = &e[*key][0];
+                                x == 0.25 || x == 1.0
+                            }))),
+                        "exploding and reopening must preserve the moved rectangle without a stray rim")?;
+                }
                 let family:Vec<_>=self.app.outliner_groups.iter().filter(|g|g.component).collect();
                 check(family.len()==2 && family[0].definition.is_some()
                     && family[0].definition==family[1].definition &&
@@ -3474,21 +3848,47 @@ impl Replay {
                 )?;
                 self.app.run(ctx, Action::CloseProject);
             }
-            521 => check(
-                !self.app.alternate_mode && self.app.edit_path.len() == 1,
-                "rotate the original child",
-            )?,
+            521 => {
+                check(
+                    !self.app.alternate_mode && self.app.edit_path.len() == 1,
+                    "rotate the original child",
+                )?;
+                let Gesture::Rotate { center, arm: Some(arm), .. } = &self.app.gesture else {
+                    return Err("rotation requires a picked center and reference arm".into());
+                };
+                check(
+                    center.position == [0.; 3] && center.normal == [0., 0., 1.] && *arm == [1., 0., 0.],
+                    "rotate about the picked origin from the X axis",
+                )?;
+                let mut objects = self.app.objects.iter().collect::<Vec<_>>();
+                objects.sort_by(|a,b| a.bounds.partial_cmp(&b.bounds).unwrap_or(std::cmp::Ordering::Equal));
+                check(objects.len() == 2, "expected the loose face and original child")?;
+                let mut turned = Vec::new();
+                for (object, x) in objects.iter().zip([0., 2.]) {
+                    let [lo, hi] = object.bounds.ok_or("missing member bounds")?;
+                    self.check_unsnapped_pick(ctx, [x, 0., 0.], lo)?;
+                    self.check_unsnapped_pick(ctx, [x + 1., 1., 0.], hi)?;
+                    turned.push((object.id.clone(), [
+                        [-hi[1], lo[0], lo[2]],
+                        [-lo[1], hi[0], hi[2]],
+                    ]));
+                }
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-turned-members"), turned));
+            }
             522 => raw.events.push(Event::Text("90°".into())),
             523 => key(raw, Key::Enter, Modifiers::NONE),
             524 | 628 => {
+                let expected = ctx.data_mut(|d| {
+                    d.remove_temp::<Vec<(String, [[f32; 3]; 2])>>(egui::Id::new("qa-turned-members"))
+                }).ok_or("missing original member bounds")?;
                 check(
                     self.app.objects.len() == 2
-                        && self
-                            .app
-                            .objects
-                            .iter()
-                            .any(|o| o.bounds.is_some_and(|[lo, hi]| lo[1] == 2. && hi[1] == 3.)),
-                    "rotate the loose face and original child together",
+                        && !self.app.value_invalid
+                        && expected.iter().all(|(id, bounds)| {
+                            self.app.objects.iter().any(|o| o.id == *id && o.bounds == Some(*bounds))
+                        }),
+                    &format!("rotate the loose face and original child together at {phase}, expected={expected:?}, actual={:?}",
+                        self.app.objects.iter().map(|o| (&o.id, o.bounds)).collect::<Vec<_>>()),
                 )?;
                 key(raw, if phase == 628 { Key::Z } else { Key::S }, ctrl);
             }
@@ -3657,17 +4057,32 @@ impl Replay {
     fn finish_suite(&mut self, name: &str) {
         eprintln!("replay suite {name} passed in {:?}", self.suite_start.elapsed());
         self.suite_start = Instant::now();
+        self.clipboard_checkpoint = None;
     }
 
     fn drive(&mut self, ctx: &Context, raw: &mut RawInput) -> Result<bool, String> {
-        if self.suite_start.elapsed() > Duration::from_secs(90) {
+        if self.clipboard_checkpoint.unwrap_or(self.suite_start).elapsed() > Duration::from_secs(90) {
             return Err("replay suite timed out".into());
         }
         if let Some(error) = &self.app.error
             && !(self.stage == 0
+                && matches!(self.clipboard_phase.checked_sub(20591), Some(13 | 14))
+                && self.app.value_invalid && self.app.value_text == "1m;90"
+                && rotated_lock::overlap_message(error))
+            && !(self.stage == 0 && (self.clipboard_phase == 18548 + 31
+                || self.clipboard_phase == 18807 + 15)
+                && (error.starts_with("图层模板未导入")
+                    || error.starts_with("Layer template not imported")))
+            && !(self.stage == 0
                 && self.path_phase == 15
                 && self.path_retry == 5
                 && error.starts_with("折线端点"))
+            // Only the shared-component refusal raises an error. Empty
+            // selections must use a transient status message instead.
+            && !(self.stage == 0
+                && matches!(self.clipboard_phase.checked_sub(14452), Some(48 | 49))
+                && (error.starts_with("暂不支持在组件内部建组")
+                    || error.starts_with("Grouping inside a component is unavailable")))
             && !(self.stage == 0 && self.clipboard_phase == 10366 + 43
                 && Some(error.as_str()) == self.app.hidden_motion_hint())
             && !(self.stage == 0 && self.clipboard_phase == 9706 + 31
@@ -3747,8 +4162,27 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 11681 {
+        while n == 0 && self.clipboard_phase < ui_states::END {
             let (name, end) = match self.clipboard_phase {
+                // These selectors jump only to isolated project boundaries.
+                // An unfiltered run or an explicit clipboard request always
+                // drives the complete original sequence, without duplicates.
+                0..=137 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-root-paste") => {
+                    self.clipboard_phase = self.clipboard_phase.max(112);
+                    ("clipboard-root-paste", 138)
+                }
+                0..=656 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-member-rotation") => {
+                    self.clipboard_phase = self.clipboard_phase.max(567);
+                    ("clipboard-member-rotation", 657)
+                }
+                0..=962 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-linked-wrapper") => {
+                    self.clipboard_phase = self.clipboard_phase.max(916);
+                    ("clipboard-linked-wrapper", 963)
+                }
+                0..=985 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-child-wrap") => {
+                    self.clipboard_phase = self.clipboard_phase.max(963);
+                    ("clipboard-child-wrap", 986)
+                }
                 0..=1129 => ("clipboard", 1130),
                 1130..=1162 => ("scenes", 1163),
                 1163..=1198 => ("visibility", 1199),
@@ -3939,7 +4373,157 @@ impl Replay {
                 11486..=11538 => ("parts-panel", 11539),
                 11539..=11574 => ("split-parts", 11575),
                 11575..=11614 => ("part-skins", 11615),
-                _ => ("brick-scale", 11681),
+                11615..=11680 => ("brick-scale", 11681),
+                11681..=11696 => ("pointer-return", 11697),
+                11697..=11757 => ("leader-ime", 11758),
+                11758..=11809 => ("solid-text", 11810),
+                11810..=11896 => ("terrain-brush", 11897),
+                11897..=11958 => ("site-trace", 11959),
+                11959..=12062 => ("terrain-contour", 12063),
+                12063..=12176 => ("terrain-build", 12177),
+                12177..=12215 => ("paint-sample", 12216),
+                12216..=12276 => ("texture-pins", 12277),
+                12277..=12337 => ("reference-image", 12338),
+                12338..=12401 => ("solid-mixed", 12402),
+                12402..=12522 => ("reference-opacity", 12523),
+                12523..=12623 => ("reference-move", 12624),
+                12624..=12744 => ("reference-size", 12745),
+                12745..=12875 => ("reference-turn", 12876),
+                12876..=13005 => ("reference-scale", 13006),
+                13006..=13119 => ("reference-lock", 13120),
+                13120..=13239 => ("reference-explode", 13240),
+                13240..=13372 => ("reference-remove", 13373),
+                13373..=13506 => ("reference-group", 13507),
+                13507..=13656 => ("reference-multi", 13657),
+                13657..=13788 => ("reference-review", 13789),
+                13789..=13859 => ("face-me", 13860),
+                13860..=13946 => ("scale-figure", 13947),
+                13947..=13990 => ("model-insert", 13991),
+                13991..=14030 => ("model-file", 14031),
+                14031..=14070 => ("model-legacy", 14071),
+                14071..=14110 => ("model-picture", 14111),
+                14111..=14173 => ("library-bench", 14174),
+                14174..=14242 => ("library-bench-unique", 14243),
+                14243..=14282 => ("model-legacy-paint", 14283),
+                14283..=14339 => ("selection-boundary", 14340),
+                14340..=14411 => ("library-bench-nested", 14412),
+                14412..=14451 => ("selection-nested-boundary", 14452),
+                14452..=14508 => ("group-feedback", 14509),
+                14509..=14540 => ("selection-endpoint", 14541),
+                14541..=14620 => ("library-replace-selection", 14621),
+                14621..=14650 => ("mixed-unique", 14651),
+                14651..=14712 => ("terrain-explode", 14713),
+                14713..=14781 => ("solid-explode", 14782),
+                14782..=14809 => ("group-undo-move", 14810),
+                14810..=14837 => ("group-explode-selection", 14838),
+                14838..=14871 => ("component-undo-selection", 14872),
+                14872..=14896 => ("delete-undo-face", 14897),
+                14897..=14921 => ("delete-undo-edge", 14922),
+                14922..=14961 => ("weld-history", 14962),
+                14962..=14995 => ("guide-history-array", 14996),
+                14996..=15029 => ("guide-history-weld", 15030),
+                15030..=15063 => ("guide-history-delete", 15064),
+                15064..=15095 => ("guide-group-history", 15096),
+                15096..=15127 => ("guide-component-history", 15128),
+                15128..=15161 => ("guide-clipboard-copy", 15162),
+                15162..=15206 => ("guide-clipboard-cut", 15207),
+                15207..=15266 => ("group-delete-history", 15267),
+                15267..=15326 => ("instance-cut-history", 15327),
+                15327..=15373 => ("child-copy-history", 15374),
+                15374..=15420 => ("child-turn-history", 15421),
+                15421..=15476 => ("child-mixed-history", 15477),
+                15477..=15557 => ("solid-copy", 15558),
+                15558..=15638 => ("solid-turn", 15639),
+                15639..=15719 => ("solid-clipboard", 15720),
+                15720..=15750 => ("hover-delete", 15751),
+                15751..=15781 => ("hover-delete-priority", 15782),
+                15782..=15841 => ("hover-delete-group", 15842),
+                15842..=15922 => ("solid-cut", 15923),
+                15923..=15976 => ("solid-delete", 15977),
+                15977..=16095 => ("terrain-copy", 16096),
+                16096..=16198 => ("terrain-cut", 16199),
+                16199..=16277 => ("terrain-delete", 16278),
+                16278..=16363 => ("solid-transfer", 16364),
+                16364..=16449 => ("solid-insert", 16450),
+                16450..=16568 => ("terrain-transfer", 16569),
+                16569..=16687 => ("terrain-insert", 16688),
+                16688..=16745 => ("annotation-clipboard-copy", 16746),
+                16746..=16814 => ("annotation-clipboard-cut", 16815),
+                16815..=16861 => ("annotation-group-history", 16862),
+                16862..=16917 => ("annotation-component-history", 16918),
+                16918..=16977 => ("annotation-move-copy", 16978),
+                16978..=17059 => ("annotation-move-array", 17060),
+                17060..=17160 => ("annotation-rotate-copy", 17161),
+                17161..=17283 => ("annotation-rotate-array", 17284),
+                17284..=17353 => ("annotation-explode-history", 17354),
+                17354..=17434 => ("annotation-explode-separated", 17435),
+                17435..=17502 => ("annotation-unique-history", 17503),
+                17503..=17576 => ("annotation-unique-vertex", 17577),
+                17577..=17659 => ("mixed-replace", 17660),
+                17660..=17752 => ("selection-layer", 17753),
+                17753..=17853 => ("mixed-layer", 17854),
+                17854..=17947 => ("reference-layer", 17948),
+                17948..=18039 => ("section-layer", 18040),
+                18040..=18128 => ("layer-membership", 18129),
+                18129..=18202 => ("member-layer", 18203),
+                18203..=18229 => ("qt-sections", 18230),
+                18230..=18317 => ("layer-folders", 18318),
+                18318..=18441 => ("layer-filter", 18442),
+                18442..=18547 => ("layer-print", 18548),
+                18548..=18618 => ("layer-template", 18619),
+                18619..=18699 => ("layer-new-hidden", 18700),
+                18700..=18806 => ("layer-merge", 18807),
+                18807..=18897 => ("layer-bricks", 18898),
+                18898..=18992 => ("layer-brick-project", 18993),
+                18993..=19063 => ("layer-opacity", 19064),
+                19064..=19183 => ("layer-pens", 19184),
+                19184..=19288 => ("layer-legend", 19289),
+                19289..=19345 => ("selection-copy-endpoint", 19346),
+                19346..=19385 => ("endpoint-group", 19386),
+                19386..=19447 => ("member-component", 19448),
+                19448..=19523 => ("member-unique", 19524),
+                19524..=19570 => ("selection-feedback", 19571),
+                19571..=19642 => ("transform-context", 19643),
+                19643..=19689 => ("member-unique-mixed", 19690),
+                19690..=19733 => ("member-unique-many", 19734),
+                19734..=19783 => ("enter-mixed", 19784),
+                19784..=19824 => ("explode-mixed", 19825),
+                19825..=19874 => ("unlock-context", 19875),
+                19875..=19911 => ("lock-mixed", 19912),
+                19912..=19970 => ("align-face", 19971),
+                19971..=20025 => ("soften-faces", 20026),
+                20026..=20083 => ("show-edge", 20084),
+                20084..=20135 => ("explode-many", 20136),
+                20136..=20186 => ("unique-container", 20187),
+                20187..=20244 => ("explode-complete", 20245),
+                20245..=20306 => ("fit-reference", 20307),
+                20307..=20348 => ("cut-corner", 20349),
+                20349..=20393 => ("member-corner", 20394),
+                20394..=20436 => ("rotated-values", 20437),
+                20437..=20477 => ("rotated-front", 20478),
+                20478..=20528 => ("rotated-inset", 20529),
+                20529..=20590 => ("rotated-scope", 20591),
+                20591..=20621 => ("rotated-lock", 20622),
+                20622..=20667 => ("rotated-border", 20668),
+                20668..=20723 => ("rotated-axes", 20724),
+                20724..=20755 => ("rotated-placed", 20756),
+                20756..=20798 => ("rotated-alt", 20799),
+                20799..=20832 => ("mixed-many", 20833),
+                20833..=20866 => ("mixed-corner", 20867),
+                20867..=20913 => ("mixed-instance", 20914),
+                20914..=20960 => ("mixed-families", 20961),
+                20961..=21015 => ("mixed-nested", 21016),
+                21016..=21051 => ("unique-shell", 21052),
+                21052..=21104 => ("release-shell", 21105),
+                21105..=21155 => ("wrap-shell", 21156),
+                21156..=21223 => ("release-copy", 21224),
+                21224..=21287 => ("cabinet-task", 21288),
+                21288..=21333 => ("plate-task", 21334),
+                21334..=21434 => ("array-task", 21435),
+                21435..=21529 => ("furniture-task", 21530),
+                21530..=21612 => ("roof-task", 21613),
+                21613..ui_states::START => ("appearance", ui_states::START),
+                _ => ("ui-states", ui_states::END),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -3992,7 +4576,9 @@ impl Replay {
                     self.arc_partition_cycle(ctx, raw, self.clipboard_phase - 4317, name)?
                 }
                 "layer-hatch" => {
-                    self.layer_hatch_cycle(ctx, raw, self.clipboard_phase - 5752, "layer-hatch.fm")?
+                    let n = self.clipboard_phase - 5752;
+                    self.layer_hatch_cycle(ctx, raw, n, "layer-hatch.fm")?;
+                    self.reveal_hatch_fields(ctx, raw, n)?;
                 }
                 "wall-brick" => {
                     self.wall_brick_cycle(ctx, raw, self.clipboard_phase - 6044, "wall-brick.fm")?
@@ -4014,7 +4600,47 @@ impl Replay {
                 "weld-group" => self.weld_values_cycle(ctx, raw, self.clipboard_phase - 9798, name)?,
                 "weld-multi" => self.weld_values_cycle(ctx, raw, self.clipboard_phase - 9537, name)?,
                 "guide-weld" => self.weld_values_cycle(ctx, raw, self.clipboard_phase - 9573, name)?,
-                "guide-group" => self.guide_group_cycle(ctx, raw, self.clipboard_phase - 9609)?,
+                "guide-group" => self.guide_group_cycle(ctx, raw, self.clipboard_phase - 9609, "guide-group.fm")?,
+                "child-copy-history" | "child-turn-history" | "child-mixed-history" => {
+                    let length = if name == "child-mixed-history" { 56 } else { 47 };
+                    self.child_copy_history_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "group-delete-history" | "instance-cut-history" | "hover-delete-group" => {
+                    self.whole_removal_cycle(ctx, raw, self.clipboard_phase + 60 - end, name)?;
+                }
+                "annotation-unique-history" | "annotation-unique-vertex" => {
+                    let length = if name == "annotation-unique-vertex" { 74 } else { 68 };
+                    self.annotation_unique_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "annotation-explode-history" | "annotation-explode-separated" => {
+                    let length = if name == "annotation-explode-history" { 70 } else { 81 };
+                    self.annotation_explode_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "annotation-rotate-copy" | "annotation-rotate-array" => {
+                    let length = if name == "annotation-rotate-copy" { 101 } else { 123 };
+                    self.annotation_rotate_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "annotation-move-copy" | "annotation-move-array" => {
+                    let length = if name == "annotation-move-copy" { 60 } else { 82 };
+                    self.annotation_move_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "annotation-clipboard-copy" | "annotation-clipboard-cut" => {
+                    let length = if name == "annotation-clipboard-copy" { 58 } else { 69 };
+                    self.annotation_clipboard_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "guide-clipboard-copy" | "guide-clipboard-cut" => {
+                    let length = if name == "guide-clipboard-copy" { 34 } else { 45 };
+                    self.guide_clipboard_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "guide-group-history" | "guide-component-history"
+                | "annotation-group-history" | "annotation-component-history" => {
+                    let length = match name {
+                        "annotation-group-history" => 47,
+                        "annotation-component-history" => 56,
+                        _ => 32,
+                    };
+                    self.guide_container_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
                 "motion-values" | "motion-coordinates" => {
                     self.motion_values_cycle(ctx, raw, name, self.clipboard_phase + 58 - end)?
                 }
@@ -4026,7 +4652,11 @@ impl Replay {
                 "box-extend" => self.box_extend_cycle(ctx, raw, self.clipboard_phase - 10443)?,
                 "tree-keys" => self.tree_keys_cycle(ctx, raw, self.clipboard_phase - 10480)?,
                 "tree-range" => self.tree_range_cycle(ctx, raw, self.clipboard_phase - 10521)?,
-                "tree-filter" => self.tree_filter_cycle(ctx, raw, self.clipboard_phase - 10548)?,
+                "tree-filter" => {
+                    if !self.tree_filter_cycle(ctx, raw, self.clipboard_phase - 10548)? {
+                        return Ok(false);
+                    }
+                }
                 "tree-order" => self.tree_order_cycle(ctx, raw, self.clipboard_phase - 10584)?,
                 "tree-branch" => self.tree_branch_cycle(ctx, raw, self.clipboard_phase - 10628)?,
                 "tree-lock" => self.tree_lock_cycle(ctx, raw, self.clipboard_phase - 10683)?,
@@ -4039,7 +4669,144 @@ impl Replay {
                 "part-skins" => self.part_skins_cycle(ctx, raw, self.clipboard_phase - 11575)?,
                 "split-parts" => self.split_parts_cycle(ctx, raw, self.clipboard_phase - 11539)?,
                 "parts-panel" => self.parts_panel_cycle(ctx, raw, self.clipboard_phase - 11486)?,
+                "library-bench" | "library-bench-unique" | "library-bench-nested" => {
+                    let start = match name {
+                        "library-bench-unique" => 14174,
+                        "library-bench-nested" => 14340,
+                        _ => 14111,
+                    };
+                    if !self.library_bench_cycle(ctx, raw, self.clipboard_phase - start, name)? {
+                        return Ok(false);
+                    }
+                }
+                "selection-endpoint" => self.selection_endpoint_cycle(ctx, raw, self.clipboard_phase - 14509)?,
+                "selection-copy-endpoint" => self.endpoint_copy_cycle(ctx, raw, self.clipboard_phase - 19289)?,
+                "endpoint-group" => self.endpoint_group_cycle(ctx, raw, self.clipboard_phase - 19346)?,
+                "member-component" => self.member_component_cycle(ctx, raw, self.clipboard_phase - 19386)?,
+                "member-unique" => self.member_unique_cycle(ctx, raw, self.clipboard_phase - 19448)?,
+                "selection-feedback" => self.selection_feedback_cycle(ctx, raw, self.clipboard_phase - 19524)?,
+                "transform-context" => self.transform_context_cycle(ctx, raw, self.clipboard_phase - 19571)?,
+                "member-unique-mixed" => self.member_unique_mixed_cycle(ctx, raw, self.clipboard_phase - 19643)?,
+                "member-unique-many" => self.member_unique_many_cycle(ctx, raw, self.clipboard_phase - 19690)?,
+                "enter-mixed" => self.enter_mixed_cycle(ctx, raw, self.clipboard_phase - 19734)?,
+                "explode-mixed" => self.explode_mixed_cycle(ctx, raw, self.clipboard_phase - 19784)?,
+                "unlock-context" => self.unlock_context_cycle(ctx, raw, self.clipboard_phase - 19825)?,
+                "lock-mixed" => self.lock_mixed_cycle(ctx, raw, self.clipboard_phase - 19875)?,
+                "align-face" => self.align_face_cycle(ctx, raw, self.clipboard_phase - 19912)?,
+                "soften-faces" => self.soften_faces_cycle(ctx, raw, self.clipboard_phase - 19971)?,
+                "show-edge" => self.show_edge_cycle(ctx, raw, self.clipboard_phase - 20026)?,
+                "explode-many" => self.explode_many_cycle(ctx, raw, self.clipboard_phase - 20084)?,
+                "unique-container" => self.unique_container_cycle(ctx, raw, self.clipboard_phase - 20136)?,
+                "explode-complete" => self.explode_complete_cycle(ctx, raw, self.clipboard_phase - 20187)?,
+                "fit-reference" => self.fit_reference_cycle(ctx, raw, self.clipboard_phase - 20245)?,
+                "cut-corner" => self.cut_corner_cycle(ctx, raw, self.clipboard_phase - 20307)?,
+                "member-corner" => self.member_corner_cycle(ctx, raw, self.clipboard_phase - 20349)?,
+                "rotated-values" => self.rotated_values_cycle(ctx, raw, self.clipboard_phase - 20394)?,
+                "rotated-front" => self.rotated_front_cycle(ctx, raw, self.clipboard_phase - 20437)?,
+                "rotated-inset" => self.rotated_inset_cycle(ctx, raw, self.clipboard_phase - 20478)?,
+                "rotated-scope" => self.rotated_scope_cycle(ctx, raw, self.clipboard_phase - 20529)?,
+                "rotated-lock" => self.rotated_lock_cycle(ctx, raw, self.clipboard_phase - 20591)?,
+                "rotated-border" => self.rotated_border_cycle(ctx, raw, self.clipboard_phase - 20622)?,
+                "rotated-axes" => self.rotated_axes_cycle(ctx, raw, self.clipboard_phase - 20668)?,
+                "rotated-placed" => self.rotated_placed_cycle(ctx, raw, self.clipboard_phase - 20724)?,
+                "rotated-alt" => self.rotated_alt_cycle(ctx, raw, self.clipboard_phase - 20756)?,
+                "mixed-many" => {
+                    if !self.mixed_many_cycle(ctx, raw, self.clipboard_phase - 20799)? {
+                        return Ok(false);
+                    }
+                }
+                "cabinet-task" => {
+                    if !self.cabinet_task_cycle(ctx, raw, self.clipboard_phase - 21224)? {
+                        return Ok(false);
+                    }
+                }
+                "plate-task" => {
+                    if !self.plate_task_cycle(ctx, raw, self.clipboard_phase - 21288)? {
+                        return Ok(false);
+                    }
+                }
+                "array-task" => {
+                    if !self.array_task_cycle(ctx, raw, self.clipboard_phase - 21334)? {
+                        return Ok(false);
+                    }
+                }
+                "furniture-task" => {
+                    if !self.furniture_task_cycle(ctx, raw, self.clipboard_phase - 21435)? {
+                        return Ok(false);
+                    }
+                }
+                "appearance" => self.appearance_cycle(ctx, raw, self.clipboard_phase - 21613)?,
+                "ui-states" => self.ui_states_cycle(ctx, raw, self.clipboard_phase - ui_states::START)?,
+                "roof-task" => {
+                    if !self.roof_task_cycle(ctx, raw, self.clipboard_phase - 21530)? {
+                        return Ok(false);
+                    }
+                }
+                "release-copy" => {
+                    if !self.release_copy_cycle(ctx, raw, self.clipboard_phase - 21156)? {
+                        return Ok(false);
+                    }
+                }
+                "wrap-shell" => {
+                    if !self.wrap_shell_cycle(ctx, raw, self.clipboard_phase - 21105)? {
+                        return Ok(false);
+                    }
+                }
+                "release-shell" => {
+                    if !self.release_shell_cycle(ctx, raw, self.clipboard_phase - 21052)? {
+                        return Ok(false);
+                    }
+                }
+                "unique-shell" => {
+                    if !self.unique_shell_cycle(ctx, raw, self.clipboard_phase - 21016)? {
+                        return Ok(false);
+                    }
+                }
+                "mixed-nested" => {
+                    if !self.mixed_nested_cycle(ctx, raw, self.clipboard_phase - 20961)? {
+                        return Ok(false);
+                    }
+                }
+                "mixed-families" => {
+                    if !self.mixed_instance_cycle(
+                        ctx, raw, self.clipboard_phase - 20914, mixed_families::Left::Instance,
+                    )? {
+                        return Ok(false);
+                    }
+                }
+                "mixed-instance" => {
+                    if !self.mixed_instance_cycle(
+                        ctx, raw, self.clipboard_phase - 20867, mixed_families::Left::Sheet,
+                    )? {
+                        return Ok(false);
+                    }
+                }
+                "mixed-corner" => {
+                    if !self.mixed_corner_cycle(ctx, raw, self.clipboard_phase - 20833)? {
+                        return Ok(false);
+                    }
+                }
+                "weld-history" => self.welded_history_cycle(ctx, raw, self.clipboard_phase - 14922)?,
+                "guide-history-array" | "guide-history-weld" | "guide-history-delete" => {
+                    self.guide_history_cycle(ctx, raw, self.clipboard_phase + 34 - end, name)?;
+                }
+                "hover-delete" | "hover-delete-priority" => {
+                    self.local_history_cycle(ctx, raw, self.clipboard_phase + 31 - end, name)?;
+                }
+                "component-undo-selection" | "delete-undo-face" | "delete-undo-edge" => {
+                    let length = if name == "component-undo-selection" { 34 } else { 25 };
+                    self.local_history_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "group-undo-move" | "group-explode-selection" => self.mixed_group_history_cycle(
+                    ctx, raw, self.clipboard_phase + 28 - end, name == "group-explode-selection",
+                )?,
+                "mixed-unique" => self.mixed_unique_cycle(ctx, raw, self.clipboard_phase - 14621)?,
+                "mixed-replace" => self.mixed_replace_cycle(ctx, raw, self.clipboard_phase - 17577, name)?,
+                "group-feedback" => self.group_feedback_cycle(ctx, raw, self.clipboard_phase - 14452, "group-feedback.fm")?,
+                "selection-nested-boundary" => self.selection_nested_boundary_cycle(ctx, raw, self.clipboard_phase - 14412)?,
+                "selection-boundary" => self.selection_boundary_cycle(ctx, raw, self.clipboard_phase - 14283)?,
                 "library-starter" => self.library_starter_cycle(ctx, raw, self.clipboard_phase - 11458)?,
+                "library-replace-selection" => self.library_replace_selection_cycle(ctx, raw, self.clipboard_phase - 14541)?,
                 "library-nested" => self.library_nested_cycle(ctx, raw, self.clipboard_phase - 11410)?,
                 "library-hidden" => self.library_hidden_cycle(ctx, raw, self.clipboard_phase - 11269)?,
                 "library-unique" => self.library_unique_cycle(ctx, raw, self.clipboard_phase - 11242)?,
@@ -4047,6 +4814,44 @@ impl Replay {
                 "library" => self.library_cycle(ctx, raw, self.clipboard_phase - 11175)?,
                 "tree-child" => self.tree_child_cycle(ctx, raw, self.clipboard_phase - 11101)?,
                 "tree-layer" => self.tree_layer_cycle(ctx, raw, self.clipboard_phase - 11025)?,
+                "selection-layer" => self.selection_layer_cycle(ctx, raw, self.clipboard_phase - 17660, name)?,
+                "mixed-layer" => self.mixed_layer_cycle(ctx, raw, self.clipboard_phase - 17753, name)?,
+                "reference-layer" => self.reference_layer_cycle(ctx, raw, self.clipboard_phase - 17854)?,
+                "section-layer" => self.section_layer_cycle(ctx, raw, self.clipboard_phase - 17948)?,
+                "layer-membership" => self.layer_membership_cycle(ctx, raw, self.clipboard_phase - 18040)?,
+                "member-layer" => {
+                    if !self.member_layer_cycle(ctx, raw, self.clipboard_phase - 18129)? {
+                        return Ok(false);
+                    }
+                }
+                "qt-sections" => self.qt_sections_cycle(ctx, raw, self.clipboard_phase - 18203)?,
+                "layer-folders" => self.layer_folders_cycle(ctx, raw, self.clipboard_phase - 18230)?,
+                "layer-filter" => self.layer_filter_cycle(ctx, raw, self.clipboard_phase - 18318)?,
+                "layer-print" => self.layer_print_cycle(ctx, raw, self.clipboard_phase - 18442)?,
+                "layer-template" => self.layer_template_cycle(ctx, raw, self.clipboard_phase - 18548)?,
+                "layer-new-hidden" => self.layer_new_hidden_cycle(ctx, raw, self.clipboard_phase - 18619)?,
+                "layer-merge" => self.layer_merge_cycle(ctx, raw, self.clipboard_phase - 18700)?,
+                "layer-bricks" => self.layer_bricks_cycle(ctx, raw, self.clipboard_phase - 18807)?,
+                "layer-brick-project" => self.layer_brick_project_cycle(ctx, raw, self.clipboard_phase - 18898)?,
+                "layer-opacity" => self.layer_opacity_cycle(ctx, raw, self.clipboard_phase - 18993)?,
+                "layer-pens" => self.layer_pens_cycle(ctx, raw, self.clipboard_phase - 19064)?,
+                "layer-legend" => {
+                    let step = self.clipboard_phase - 19184;
+                    // egui fades the popup over UI time. Two spare frames can
+                    // still be translucent on a fast adapter. Keep checking the
+                    // original colors and let the existing wall-clock guard run.
+                    if matches!(step, 23 | 81 | 99) {
+                        let key = egui::Id::new(("legend-capture-start", step));
+                        let now = ctx.input(|i| i.time);
+                        let start = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(key, || now));
+                        if now - start < f64::from(ctx.style().animation_time) {
+                            ctx.request_repaint();
+                            return Ok(false);
+                        }
+                        eprintln!("layer-legend {step} settled after {:.3}s of UI time", now - start);
+                    }
+                    self.layer_legend_cycle(ctx, raw, step)?;
+                }
                 "tree-paint" => self.tree_paint_cycle(ctx, raw, self.clipboard_phase - 10972)?,
                 "tree-instances" => self.tree_instances_cycle(ctx, raw, self.clipboard_phase - 10929)?,
                 "tree-drop" => self.tree_drop_cycle(ctx, raw, self.clipboard_phase - 10865)?,
@@ -4075,10 +4880,90 @@ impl Replay {
                     let steps = if name == "brick-honeycomb" { 71 } else { 79 };
                     self.brick_detail_cycle(ctx, raw, name, self.clipboard_phase - (end - steps))?
                 }
-                "annotation-values" => {
-                    self.annotation_values_cycle(ctx, raw, self.clipboard_phase - 6855)?
+                "reference-image" => self.reference_image_cycle(ctx, raw, self.clipboard_phase - 12277, "reference-image.fm")?,
+                "reference-move" => self.reference_move_cycle(ctx, raw, self.clipboard_phase - 12523)?,
+                "reference-opacity" => self.reference_property_cycle(ctx, raw, self.clipboard_phase - 12402, false)?,
+                "reference-lock" => self.reference_lock_cycle(ctx, raw, self.clipboard_phase - 13006)?,
+                "reference-explode" => self.reference_explode_cycle(ctx, raw, self.clipboard_phase - 13120)?,
+                "reference-multi" => self.reference_multi_cycle(ctx, raw, self.clipboard_phase - 13507, "reference-multi.fm")?,
+                "model-insert" => self.model_insert_cycle(ctx, raw, self.clipboard_phase - 13947)?,
+                "model-file" | "model-legacy" | "model-legacy-paint" | "model-picture" => {
+                    if !self.model_file_cycle(ctx, raw, self.clipboard_phase + 40 - end, name)? {
+                        return Ok(false);
+                    }
                 }
-                "brick-mixed" => self.brick_mixed_cycle(ctx,raw,self.clipboard_phase-6438)?,
+                "scale-figure" => {
+                    if !self.scale_figure_cycle(ctx,raw,self.clipboard_phase-13860)? {
+                        return Ok(false);
+                    }
+                }
+                "face-me" => self.face_me_cycle(ctx, raw, self.clipboard_phase - 13789)?,
+                "reference-review" => self.reference_review_cycle(ctx, raw, self.clipboard_phase - 13657)?,
+                "reference-group" => self.reference_group_cycle(ctx, raw, self.clipboard_phase - 13373)?,
+                "reference-remove" => self.reference_remove_cycle(ctx, raw, self.clipboard_phase - 13240)?,
+                "reference-scale" => self.reference_scale_cycle(ctx, raw, self.clipboard_phase - 12876)?,
+                "reference-turn" => self.reference_turn_cycle(ctx, raw, self.clipboard_phase - 12745)?,
+                "reference-size" => self.reference_property_cycle(ctx, raw, self.clipboard_phase - 12624, true)?,
+                "texture-pins" => self.texture_pins_cycle(ctx, raw, self.clipboard_phase - 12216)?,
+                "paint-sample" => self.paint_sample_cycle(ctx, raw, self.clipboard_phase - 12177)?,
+                "terrain-build" => self.terrain_build_cycle(ctx, raw, self.clipboard_phase - 12063)?,
+                "terrain-contour" => self.terrain_contour_cycle(ctx, raw, self.clipboard_phase - 11959)?,
+                "site-trace" => self.site_trace_cycle(ctx, raw, self.clipboard_phase - 11897)?,
+                "terrain-explode" | "solid-explode" => {
+                    let terrain = name == "terrain-explode";
+                    let start = if terrain { 14651 } else { 14713 };
+                    if !self.special_explode_cycle(ctx, raw, self.clipboard_phase - start, terrain)? {
+                        return Ok(false);
+                    }
+                }
+                "terrain-brush" => {
+                    if !self.terrain_cycle(ctx, raw, self.clipboard_phase - 11810, None)? {
+                        return Ok(false);
+                    }
+                }
+                "solid-transfer" | "solid-insert" | "terrain-transfer" | "terrain-insert" => {
+                    let length = if name.starts_with("terrain-") { 119 } else { 86 };
+                    if !self.container_transfer_cycle(ctx, raw, self.clipboard_phase + length - end, name)? {
+                        return Ok(false);
+                    }
+                }
+                "terrain-copy" | "terrain-cut" | "terrain-delete" => {
+                    let length = match name {
+                        "terrain-copy" => 119,
+                        "terrain-cut" => 103,
+                        _ => 79,
+                    };
+                    if !self.terrain_history_cycle(ctx, raw, self.clipboard_phase + length - end, name)? {
+                        return Ok(false);
+                    }
+                }
+                "solid-cut" | "solid-delete" => {
+                    let length = if name == "solid-cut" { 81 } else { 54 };
+                    if !self.solid_removal_cycle(ctx, raw, self.clipboard_phase + length - end, name)? {
+                        return Ok(false);
+                    }
+                }
+                "solid-copy" | "solid-turn" | "solid-clipboard" => {
+                    if !self.solid_copy_cycle(ctx, raw, self.clipboard_phase + 81 - end, name)? {
+                        return Ok(false);
+                    }
+                }
+                "solid-text" | "solid-mixed" => {
+                    let mixed = name == "solid-mixed";
+                    let start = if mixed { 12338 } else { 11758 };
+                    if !self.solid_text_cycle(ctx, raw, self.clipboard_phase - start, name)? {
+                        return Ok(false);
+                    }
+                }
+                "annotation-values" | "leader-ime" => {
+                    let start = if name == "annotation-values" { 6855 } else { 11697 };
+                    self.annotation_values_cycle(ctx, raw, self.clipboard_phase - start, name)?
+                }
+                "brick-mixed" => {
+                    if !self.brick_mixed_cycle(ctx, raw, self.clipboard_phase - 6438)? {
+                        return Ok(false);
+                    }
+                }
                 "brick-bonds" => self.brick_bonds_cycle(ctx, raw, self.clipboard_phase - 6223)?,
                 "brick-size" => self.brick_size_cycle(ctx, raw, self.clipboard_phase - 5928)?,
                 "scale-values" => self.scale_values_cycle(ctx, raw, self.clipboard_phase - 5703, name)?,
@@ -4087,7 +4972,7 @@ impl Replay {
                 }
                 "scale-instance" => self.scale_values_cycle(ctx, raw, self.clipboard_phase - 7576, name)?,
                 "nested-review" => self.nested_review_cycle(ctx, raw, self.clipboard_phase - 9706, "nested-review.fm")?,
-                "mixed-review" => self.mixed_review_cycle(ctx, raw, self.clipboard_phase - 9753)?,
+                "mixed-review" => self.mixed_review_cycle(ctx, raw, self.clipboard_phase - 9753, "mixed-review.fm")?,
                 "guide-scale" => self.scale_values_cycle(ctx, raw, self.clipboard_phase - 9651, name)?,
                 "line-continue" => {
                     self.line_continue_cycle(ctx, raw, self.clipboard_phase - 5653)?
@@ -4212,7 +5097,10 @@ impl Replay {
                 "turn-flat" => self.fold_turn_cycle(ctx, raw, self.clipboard_phase - 9478, true)?,
                 "fold-box" => self.fold_box_cycle(ctx, raw, self.clipboard_phase - 9416)?,
                 "fold-move" => self.fold_move_cycle(ctx, raw, self.clipboard_phase - 9378)?,
-                "focus-return" => self.focus_return_cycle(ctx, raw, self.clipboard_phase - 9362)?,
+                "focus-return" | "pointer-return" => {
+                    let start = if name == "focus-return" { 9362 } else { 11681 };
+                    self.focus_return_cycle(ctx, raw, self.clipboard_phase - start, name)?
+                }
                 "zoom-lens" => self.zoom_lens_cycle(ctx, raw, self.clipboard_phase - 9336)?,
                 "family-turn" => self.family_turn_cycle(ctx, raw, self.clipboard_phase - 9305)?,
                 "direct-turn" => self.direct_turn_cycle(ctx, raw, self.clipboard_phase - 9276)?,
@@ -4273,7 +5161,23 @@ impl Replay {
                 "drawing-values" => self.drawing_values_cycle(ctx, raw, self.clipboard_phase - 1981)?,
                 "profile-values" => self.profile_values_cycle(ctx, raw, self.clipboard_phase - 1911)?,
                 "shape-axes" => self.shape_axes_cycle(ctx, raw, self.clipboard_phase - 1860)?,
-                "tape-axes" => self.tape_axes_cycle(ctx, raw, self.clipboard_phase - 1774)?,
+                "tape-axes" => {
+                    let n = self.clipboard_phase - 1774;
+                    if n == 6 {
+                        // Two complete Ctrl taps switch Lines -> Points -> Measure.
+                        let id = egui::Id::new("qa-tape-mode");
+                        let tap = ctx.data(|d| d.get_temp::<u8>(id)).unwrap_or_default();
+                        if tap < 4 {
+                            if tap % 2 == 0 {
+                                raw.modifiers = Modifiers::CTRL;
+                            }
+                            ctx.data_mut(|d| d.insert_temp(id, tap + 1));
+                            return Ok(false);
+                        }
+                        check(self.app.tape_mode == super::TapeMode::Distance, "measure-only after two taps")?;
+                    }
+                    self.tape_axes_cycle(ctx, raw, n)?;
+                }
                 "move-axes" => self.move_axes_cycle(ctx, raw, self.clipboard_phase - 1736)?,
                 "line-align" => self.line_align_cycle(ctx, raw, self.clipboard_phase - 1641)?,
                 "line-points" => self.line_points_cycle(ctx, raw, self.clipboard_phase - 1577)?,
@@ -4359,6 +5263,7 @@ impl Replay {
                     | "family-turn"
                     | "zoom-lens"
                     | "focus-return"
+                    | "pointer-return"
                     | "fold-move"
                     | "fold-box"
                     | "fold-turn"
@@ -4389,6 +5294,34 @@ impl Replay {
                     | "multi-values"
                     | "aid-values"
                     | "annotation-values"
+                    | "leader-ime"
+                    | "solid-text"
+                    | "terrain-brush"
+                    | "site-trace"
+                    | "terrain-contour"
+                    | "terrain-build"
+                    | "paint-sample"
+                    | "texture-pins"
+                    | "reference-image"
+                    | "solid-mixed"
+                    | "reference-opacity"
+                    | "reference-move"
+                    | "reference-size"
+                    | "reference-turn"
+                    | "reference-scale"
+                    | "reference-lock"
+                    | "reference-explode"
+                    | "reference-remove"
+                    | "reference-group"
+                    | "reference-multi"
+                    | "reference-review"
+                    | "face-me"
+                    | "scale-figure"
+                    | "model-insert"
+                    | "model-file"
+                    | "model-legacy"
+                    | "model-legacy-paint"
+                    | "model-picture"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -4442,7 +5375,128 @@ impl Replay {
                     | "library-kept"
                     | "library-rims"
                     | "library-nested"
+                    | "library-replace-selection"
+                    | "mixed-unique"
+                    | "group-undo-move"
+                    | "group-explode-selection"
+                    | "component-undo-selection"
+                    | "delete-undo-face"
+                    | "delete-undo-edge"
+                    | "weld-history"
+                    | "guide-history-array"
+                    | "guide-history-weld"
+                    | "guide-history-delete"
+                    | "guide-group-history"
+                    | "guide-component-history"
+                    | "guide-clipboard-copy"
+                    | "guide-clipboard-cut"
+                    | "annotation-clipboard-copy"
+                    | "annotation-clipboard-cut"
+                    | "annotation-group-history"
+                    | "annotation-component-history"
+                    | "annotation-move-copy"
+                    | "annotation-move-array"
+                    | "annotation-rotate-copy"
+                    | "annotation-rotate-array"
+                    | "annotation-explode-history"
+                    | "annotation-explode-separated"
+                    | "annotation-unique-history"
+                    | "annotation-unique-vertex"
+                    | "mixed-replace"
+                    | "selection-layer"
+                    | "mixed-layer"
+                    | "reference-layer"
+                    | "section-layer"
+                    | "layer-membership"
+                    | "member-layer"
+                    | "qt-sections"
+                    | "layer-folders"
+                    | "layer-filter"
+                    | "layer-print"
+                    | "layer-template"
+                    | "layer-new-hidden"
+                    | "layer-merge"
+                    | "layer-bricks"
+                    | "layer-brick-project"
+                    | "layer-opacity"
+                    | "layer-pens"
+                    | "layer-legend"
+                    | "group-delete-history"
+                    | "instance-cut-history"
+                    | "child-copy-history"
+                    | "child-turn-history"
+                    | "child-mixed-history"
+                    | "terrain-explode"
+                    | "solid-explode"
+                    | "solid-copy"
+                    | "solid-turn"
+                    | "solid-clipboard"
+                    | "hover-delete"
+                    | "hover-delete-priority"
+                    | "hover-delete-group"
+                    | "solid-cut"
+                    | "solid-delete"
+                    | "terrain-copy"
+                    | "terrain-cut"
+                    | "terrain-delete"
+                    | "solid-transfer"
+                    | "solid-insert"
+                    | "terrain-transfer"
+                    | "terrain-insert"
                     | "library-starter"
+                    | "library-bench"
+                    | "library-bench-unique"
+                    | "library-bench-nested"
+                    | "selection-boundary"
+                    | "selection-nested-boundary"
+                    | "group-feedback"
+                    | "selection-endpoint"
+                    | "selection-copy-endpoint"
+                    | "endpoint-group"
+                    | "member-component"
+                    | "member-unique"
+                    | "selection-feedback"
+                    | "transform-context"
+                    | "member-unique-mixed"
+                    | "member-unique-many"
+                    | "enter-mixed"
+                    | "explode-mixed"
+                    | "unlock-context"
+                    | "lock-mixed"
+                    | "align-face"
+                    | "soften-faces"
+                    | "show-edge"
+                    | "explode-many"
+                    | "unique-container"
+                    | "explode-complete"
+                    | "fit-reference"
+                    | "cut-corner"
+                    | "member-corner"
+                    | "rotated-values"
+                    | "rotated-front"
+                    | "rotated-inset"
+                    | "rotated-scope"
+                    | "rotated-lock"
+                    | "rotated-border"
+                    | "rotated-axes"
+                    | "rotated-placed"
+                    | "rotated-alt"
+                    | "mixed-many"
+                    | "mixed-corner"
+                    | "mixed-instance"
+                    | "mixed-families"
+                    | "mixed-nested"
+                    | "unique-shell"
+                    | "release-shell"
+                    | "wrap-shell"
+                    | "cabinet-task"
+                    | "plate-task"
+                    | "array-task"
+                    | "furniture-task"
+                    | "roof-task"
+                    | "appearance"
+                    | "ui-states"
+                    | "release-copy"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -4476,8 +5530,14 @@ impl Replay {
                     | "calculation"
             ) {
                 self.clipboard_phase += 1;
-                // The length field must see Shift held across consecutive keystrokes.
-                self.skip = if name == "line-lock" && raw.modifiers.shift { 0 } else { 2 };
+                // Keep Shift held across keystrokes. Do not pad component
+                // clicks with idle frames that can outlast the double-click
+                // interval on a software adapter.
+                let continuous = (name == "line-lock" && raw.modifiers.shift)
+                    || (matches!(name, "weld-scope" | "weld-family" | "weld-group" | "move-coordinates" | "selection-nested-boundary"
+                        | "mixed-review" | "nested-review" | "member-corner" | "child-mixed-history")
+                        && raw.events.iter().any(|e| matches!(e, Event::PointerButton { .. })));
+                self.skip = if continuous { 0 } else { 2 };
             }
             if self.clipboard_phase == end {
                 self.finish_suite(name);
@@ -4505,18 +5565,30 @@ impl Replay {
             }
             return Ok(false);
         }
-        if n == 0 && self.suites.includes("room") && self.room.pending() {
+        if n == 0 && !self.room.is_guided() && self.suites.includes("room") && self.room.pending() {
             self.room_cycle(ctx, raw)?;
             if !self.room.pending() {
                 self.finish_suite("room");
             }
             return Ok(false);
         }
+        if n == 0 && self.suites.includes("guide-room") {
+            if !self.room.is_guided() {
+                self.room = room::Room::guided();
+            }
+            if self.room.pending() {
+                self.room_cycle(ctx, raw)?;
+                if !self.room.pending() {
+                    self.finish_suite("guide-room");
+                }
+                return Ok(false);
+            }
+        }
         if !self.suites.includes("modeling") {
             return Ok(true);
         }
         if n == 0 && self.path_phase < 47 {
-            self.path_cycle(raw)?;
+            self.path_cycle(ctx, raw)?;
             return Ok(false);
         }
         if n == 10 && self.cut_phase < 25 {
@@ -5189,6 +6261,142 @@ impl Replay {
     }
 }
 
+// Keep the QA surface renderable for GPU readback without presenting it to
+// the user. Install before eframe's first ShowWindow, which rewrites styles.
+#[cfg(windows)]
+mod passive_window {
+    use eframe::{egui, wgpu::rwh::{HasWindowHandle, RawWindowHandle}};
+    use std::io::{Error, Result};
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        UI::{
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+            WindowsAndMessaging::*,
+        },
+    };
+
+    fn style(bits: u32) -> u32 {
+        (bits | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT)
+            & !(WS_EX_APPWINDOW | WS_EX_TOPMOST)
+    }
+
+    fn place(pos: &mut WINDOWPOS) {
+        pos.flags |= SWP_NOACTIVATE;
+        if pos.flags & SWP_SHOWWINDOW != 0 || pos.flags & SWP_NOZORDER == 0 {
+            pos.flags &= !SWP_NOZORDER;
+            pos.hwndInsertAfter = HWND_BOTTOM;
+        }
+    }
+
+    unsafe extern "system" fn guard(
+        hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, id: usize, _: usize,
+    ) -> LRESULT {
+        // SAFETY: installed only on our own HWND on its creating thread.
+        // Windows lends these writable structures for the duration of each message.
+        unsafe {
+            match msg {
+                WM_STYLECHANGING if w as i32 == GWL_EXSTYLE && l != 0 => {
+                    let change = &mut *(l as *mut STYLESTRUCT);
+                    change.styleNew = style(change.styleNew);
+                }
+                WM_WINDOWPOSCHANGING if l != 0 => place(&mut *(l as *mut WINDOWPOS)),
+                WM_MOUSEACTIVATE => return MA_NOACTIVATEANDEAT as LRESULT,
+                WM_NCDESTROY => { RemoveWindowSubclass(hwnd, Some(guard), id); }
+                _ => {}
+            }
+            DefSubclassProc(hwnd, msg, w, l)
+        }
+    }
+
+    pub(super) fn check(window: &impl HasWindowHandle, install: bool) -> Result<()> {
+        let RawWindowHandle::Win32(handle) = window.window_handle().map_err(Error::other)?.as_raw() else {
+            return Err(Error::other("Expected a Win32 replay window"));
+        };
+        // SAFETY: eframe owns this live window. No handles leave the event thread.
+        unsafe {
+            let hwnd = handle.hwnd.get() as HWND;
+            if install {
+                if IsWindowVisible(hwnd) != 0 || SetWindowSubclass(hwnd, Some(guard), 1, 0) == 0 {
+                    return Err(Error::other("Cannot protect replay before first show"));
+                }
+                let bits = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                SetWindowLongW(hwnd, GWL_EXSTYLE, style(bits) as i32);
+                if SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA) == 0 ||
+                    SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
+                        SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_FRAMECHANGED) == 0 {
+                    return Err(Error::last_os_error());
+                }
+            }
+            let current = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+            let mut alpha = 255;
+            let mut flags = 0;
+            if current != style(current) || GetForegroundWindow() == hwnd
+                || GetLayeredWindowAttributes(hwnd, std::ptr::null_mut(), &mut alpha, &mut flags) == 0
+                || flags & LWA_ALPHA == 0 || alpha != 0
+            {
+                return Err(Error::other("Replay lost passive window protection"));
+            }
+        }
+        if install {
+            eprintln!("Background replay protected before first show: bottom, alpha=0, no activation, mouse passthrough");
+        }
+        Ok(())
+    }
+
+    pub(super) struct PassiveOutput;
+
+    impl egui::Plugin for PassiveOutput {
+        fn debug_name(&self) -> &'static str { "Passive replay output" }
+
+        fn output_hook(&mut self, output: &mut egui::FullOutput) {
+            use egui::ViewportCommand::*;
+            // Keep egui events inside the test, away from the OS clipboard,
+            // browser, real pointer and the user's foreground window.
+            output.platform_output.commands.clear();
+            output.viewport_output.retain(|id, _| *id == egui::ViewportId::ROOT);
+            for view in output.viewport_output.values_mut() {
+                view.commands.retain(|cmd| !matches!(cmd,
+                    Focus | RequestUserAttention(_) | CursorPosition(_) | CursorGrab(_)
+                    | CursorVisible(_) | WindowLevel(_) | MousePassthrough(_) | Visible(_)
+                    | StartDrag | BeginResize(_)
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn replay_window_keeps_passive_styles_and_bottom_during_first_show() {
+        let flags = style(WS_EX_APPWINDOW | WS_EX_TOPMOST | WS_EX_ACCEPTFILES);
+        assert_eq!(flags, WS_EX_ACCEPTFILES | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+            | WS_EX_LAYERED | WS_EX_TRANSPARENT);
+        for f in [SWP_SHOWWINDOW | SWP_NOZORDER, SWP_FRAMECHANGED] {
+            let mut pos = WINDOWPOS { flags: f, hwndInsertAfter: HWND_TOPMOST, ..Default::default() };
+            place(&mut pos);
+            assert_eq!(pos.hwndInsertAfter, HWND_BOTTOM);
+            assert_eq!(pos.flags, (f | SWP_NOACTIVATE) & !SWP_NOZORDER);
+        }
+    }
+
+    #[test]
+    fn replay_window_filters_external_actions_but_keeps_readback() {
+        use egui::ViewportCommand::*;
+        let ctx = egui::Context::default();
+        ctx.add_plugin(PassiveOutput);
+        let output = ctx.run(Default::default(), |ctx| {
+            ctx.copy_text("qa".into());
+            for cmd in [
+                Focus, MousePassthrough(false), WindowLevel(egui::WindowLevel::AlwaysOnTop),
+                CursorPosition(egui::Pos2::ZERO), Screenshot(Default::default()), Close,
+            ] {
+                ctx.send_viewport_cmd(cmd);
+            }
+        });
+        assert!(output.platform_output.commands.is_empty());
+        assert!(matches!(output.viewport_output[&egui::ViewportId::ROOT].commands.as_slice(),
+            [Screenshot(_), Close]));
+    }
+}
+
 impl App for Replay {
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
         self.app.clear_color(visuals)
@@ -5197,13 +6405,44 @@ impl App for Replay {
         if self.app.closing {
             return;
         }
+        // Check the window's real input before the replay supplies its own
+        // synthetic focus. Never claim background coverage after activation.
+        if self.background && (raw.focused || raw.events.iter().any(|e| matches!(e, Event::WindowFocused(true)))) {
+            let _ = self.done.send(Err("Background replay received OS focus".into()));
+            self.app.finish_close(ctx);
+            return;
+        }
         raw.events
             .retain(|event| matches!(event, Event::Screenshot { .. }));
         raw.dropped_files.clear();
         raw.hovered_files.clear();
+        // A covered window may receive its next frame seconds later. Feed
+        // injected gestures a bounded frame delta, so an idle compositor
+        // cannot turn a scripted click into a hold. Keep the real focus
+        // check above and all watchdogs and measurements on wall time.
+        if self.background && let Some(now) = raw.time
+            && let Some(last) = self.last_input_time.replace(now)
+        {
+            let dt = (now - last).max(0.);
+            if dt > 0.25 {
+                eprintln!("background frame gap {dt:.3}s at phase {}", self.clipboard_phase);
+            }
+            raw.time = Some(ctx.input(|i| i.time) + dt.min(0.05));
+        }
         raw.focused = true;
         raw.modifiers = Modifiers::NONE;
-        let outcome = match self.drive(ctx, raw) {
+        let phase = self.clipboard_phase;
+        if self.stage == 0 {
+            self.step_screenshots.extend(raw.events.iter().cloned());
+        }
+        let result = self.drive(ctx, raw);
+        if self.stage == 0 {
+            ui_states::hold_file_hover(raw, self.clipboard_phase);
+        }
+        if phase != self.clipboard_phase || self.stage != 0 {
+            self.step_screenshots.clear();
+        }
+        let outcome = match result {
             Ok(false) => return,
             Ok(true) => Ok(()),
             Err(error) => Err(format!("stage {}: {error}", self.stage)),
@@ -5212,12 +6451,45 @@ impl App for Replay {
         self.app.finish_close(ctx);
     }
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if self.background && !self.app.closing && let Err(error) = passive_window::check(frame, false) {
+            let _ = self.done.send(Err(error.to_string()));
+            self.app.finish_close(ctx);
+            return;
+        }
         self.app.update(ctx, frame);
+        if (ui_states::START..ui_states::END).contains(&self.clipboard_phase) {
+            ui_states::observe(ctx);
+        }
+        // Inspect only the front dialog, after painting and before egui drains
+        // its shapes. A matching name in the outliner must not count as a review.
+        if self.app.dialog.is_some()
+            && let Some(output) = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("read-container-review")))
+            && let Some(layer) = ctx.memory(|m| m.top_modal_layer())
+        {
+            let labels = ctx.graphics(|g| {
+                g.get(layer)
+                    .into_iter()
+                    .flat_map(|list| list.all_entries())
+                    .filter_map(|entry| match &entry.shape {
+                        egui::Shape::Text(t) if entry.clip_rect.intersects(t.visual_bounding_rect()) => {
+                            Some(t.galley.text().to_owned())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            });
+            ctx.data_mut(|d| d.insert_temp(output, labels));
+        }
         ctx.request_repaint();
     }
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let background = std::env::var("FORMO_QA_BACKGROUND").as_deref() == Ok("1");
+    if background && !cfg!(windows) {
+        return Err(Error::other("FORMO_QA_BACKGROUND=1 requires Windows focus protection.").into());
+    }
     // Windows can report the same temporary directory through an 8.3
     // current path and long-form environment variables.
     let cwd = std::env::current_dir()?;
@@ -5234,32 +6506,121 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let suites = Suites::requested()?;
     let selected = suites.0.join(",");
-    if suites.includes("group-display") {
+    // Optional layout matrix for running the same interactions at different
+    // sizes. Exercise the real preference loader in the isolated QA profile.
+    let mut window = [1500., 880.];
+    let mut navigation = crate::viewport::NavigationPreferences {
+        chinese: true,
+        ..Default::default()
+    };
+    let layout = std::env::var_os("FORMO_QA_LAYOUT");
+    if let Some(layout) = &layout {
+        let value = layout.to_string_lossy();
+        let mut parts = value.split(',');
+        window = match parts.next() {
+            Some("1280x720") => [1280., 720.],
+            Some("1680x960") => [1680., 960.],
+            Some("1920x1080") => [1920., 1080.],
+            _ => return Err(Error::other("Unknown QA window size").into()),
+        };
+        navigation.sidebar_labels = match parts.next() {
+            Some("icons") => false,
+            Some("labels") => true,
+            _ => return Err(Error::other("Expected icons or labels").into()),
+        };
+        navigation.interface_theme = match parts.next() {
+            Some("light") => crate::chrome::InterfaceTheme::Light,
+            Some("dark") => crate::chrome::InterfaceTheme::Dark,
+            _ => return Err(Error::other("Expected light or dark").into()),
+        };
+        navigation.chinese = match parts.next() {
+            None => true,
+            Some("en") => false,
+            _ => return Err(Error::other("Expected optional en locale").into()),
+        };
+        if parts.next().is_some() {
+            return Err(Error::other("Unexpected QA layout argument").into());
+        }
+        eprintln!("Replay layout: {value}");
+    }
+    if suites.includes("group-display") || suites.includes("appearance") || layout.is_some() {
         // Simulate a previous launch only after validating an empty private profile.
+        let group_edit = if suites.includes("group-display") {
+            json!({"mode":"fade","fade_strength":43,"hide_similar":true})
+        } else {
+            json!(super::GroupPreferences::default())
+        };
         let prefs = json!({
-            "navigation":crate::viewport::NavigationPreferences{chinese:true,..Default::default()},
-            "group_edit":{"mode":"fade","fade_strength":43,"hide_similar":true}
+            "navigation": navigation,
+            "group_edit": group_edit
         });
         std::fs::File::create_new(data.join("standalone-preferences-v1.json"))?
             .write_all(&serde_json::to_vec(&prefs)?)?;
     }
     let path = cwd.join("replay.fm");
     std::fs::File::create_new(&path)?.write_all(&Document::default().export_fm())?;
+    let viewport = egui::ViewportBuilder::default()
+        .with_inner_size(window)
+        .with_decorations(!cfg!(windows));
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1500., 880.])
-            .with_decorations(!cfg!(windows)),
+        viewport: if background {
+            viewport.with_active(false)
+                .with_taskbar(false)
+                .with_window_level(egui::WindowLevel::AlwaysOnBottom)
+                .with_mouse_passthrough(true)
+        } else {
+            viewport
+        },
         depth_buffer: 24,
         ..Default::default()
     };
     #[cfg(windows)]
-    let options = crate::with_windows_graphics(options)?;
+    let options = if let Ok(name) = std::env::var("FORMO_TRACE_NATIVE_ADAPTER") {
+        if name.trim().is_empty() || std::env::var("FORMO_QA_WARP").as_deref() == Ok("1") {
+            return Err(Error::other("Select one named hardware adapter or WARP.").into());
+        }
+        // Fail before creating a window if the requested adapter is missing.
+        // Full hardware timings must never silently include a software run.
+        let mut options = options;
+        let eframe::egui_wgpu::WgpuSetup::CreateNew(config) = &options.wgpu_options.wgpu_setup
+        else {
+            return Err(Error::other("expected a new QA graphics context").into());
+        };
+        let gpu = crate::windows_gpu::open(config, Some(&name)).map_err(Error::other)?;
+        options.wgpu_options.wgpu_setup = gpu.into();
+        options
+    } else if std::env::var("FORMO_QA_WARP").as_deref() == Ok("1") {
+        let mut options = options;
+        let eframe::egui_wgpu::WgpuSetup::CreateNew(config) = &mut options.wgpu_options.wgpu_setup
+        else {
+            return Err(Error::other("expected a new QA graphics context").into());
+        };
+        config.native_adapter_selector = Some(std::sync::Arc::new(|adapters, surface| {
+            adapters.iter().find(|adapter| {
+                let info = adapter.get_info();
+                info.backend == wgpu::Backend::Dx12
+                    && info.device_type == wgpu::DeviceType::Cpu
+                    && surface.is_none_or(|s| adapter.is_surface_supported(s))
+            }).cloned().ok_or_else(|| "DX12 software adapter unavailable".to_owned())
+        }));
+        options
+    } else {
+        crate::with_windows_graphics(options)?
+    };
     let (tx, rx) = mpsc::channel();
     eframe::run_native(
         "FORMO · Desktop replay",
         options,
         Box::new(move |cc| {
+            #[cfg(windows)]
+            if background {
+                passive_window::check(cc, true)?;
+                cc.egui_ctx.add_plugin(passive_window::PassiveOutput);
+            }
             let mut app = Workbench::standalone(cc, Some(path.clone()))?;
+            if layout.is_some() && app.imports.navigation != navigation {
+                return Err(Error::other("QA toolbar preferences were not restored").into());
+            }
             if suites.includes("group-display") {
                 let settings = app.imports.group_edit;
                 if settings.fade() != 110 || !settings.hides(true) || settings.hides(false) {
@@ -5270,10 +6631,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             Ok(Box::new(Replay {
                 suites,
+                background,
                 app,
                 path,
                 done: tx,
                 suite_start: Instant::now(),
+                clipboard_checkpoint: None,
+                software_adapter: cc.wgpu_render_state.as_ref().is_some_and(|gpu| {
+                    gpu.adapter.get_info().device_type == wgpu::DeviceType::Cpu
+                }),
+                last_input_time: None,
+                step_screenshots: Vec::new(),
                 old_save: None,
                 selection_edit: None,
                 blocked: None,
@@ -5304,6 +6672,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }),
     )?;
     rx.try_recv().map_err(Error::other)?.map_err(Error::other)?;
+    if background {
+        println!("PASS background replay without OS focus");
+    }
     if !selected.is_empty() {
         println!("PASS selected desktop suites {selected}");
         return Ok(());

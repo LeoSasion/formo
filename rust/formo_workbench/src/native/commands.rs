@@ -659,6 +659,7 @@ pub(super) fn bind_local(
                 | TopologyEdit::Revolve { .. }
                 | TopologyEdit::OffsetFace { .. }
                 | TopologyEdit::InsetRectangle { .. }
+                | TopologyEdit::InsetCircle { .. }
                 | TopologyEdit::InsetLoop { .. }
                 | TopologyEdit::MoveOpeningEdge { .. }
                 | TopologyEdit::MovePartitionEdge { .. }
@@ -1207,6 +1208,7 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
         }
         "round_corner"
         | "inset_rectangle"
+        | "inset_circle"
         | "inset_loop"
         | "move_opening_edge"
         | "move_partition_edge"
@@ -1230,6 +1232,17 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
                     read(body, "face")?,
                     read(body, "corners")?,
                 )
+            } else if body["op"] == "inset_circle" {
+                formo_core::model::display::circle_edit(
+                    placement,
+                    read(body, "face")?,
+                    read(body, "center")?,
+                    read(body, "normal")?,
+                    read(body, "rim")?,
+                    read(body, "radius")?,
+                    read(body, "sides")?,
+                )
+                .map_err(super::failure)?
             } else if body["op"] == "inset_loop" {
                 let world: Vec<Point> = read(body, "points")?;
                 TopologyEdit::InsetLoop {
@@ -1285,13 +1298,20 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
                 edit,
             }]
         }
-        "rotated_rectangle" => vec![
-            formo_core::model::display::rotated_rectangle(
-                read(body, "points")?,
-                read(body, "typed")?,
-            )
-            .map_err(super::failure)?,
-        ],
+        "rotated_rectangle" => {
+            let points = read(body, "points")?;
+            let typed = read(body, "typed")?;
+            let step = if body.get("normal").is_some() {
+                formo_core::model::display::rotated_rectangle_facing(
+                    points,
+                    typed,
+                    read(body, "normal")?,
+                )
+            } else {
+                formo_core::model::display::rotated_rectangle(points, typed)
+            };
+            vec![step.map_err(super::failure)?]
+        }
         "rectangle" => vec![rectangle(
             read(body, "start")?,
             read(body, "end")?,
@@ -1300,15 +1320,15 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
         )?],
         "offset" => {
             let id: String = read(body, "id")?;
-            if !objects.iter().any(|o| o.id == id && o.editable) {
-                return Err("请选择可独立编辑的平面轮廓。".into());
+            if !objects.iter().any(|o| o.id == id && o.editable && !o.hidden && !o.locked) {
+                return Err("请选择可编辑的可见面。".into());
             }
             vec![Step::EditTopology {
                 target: Target::Id { id },
                 scope: None,
                 expected: None,
                 edit: TopologyEdit::OffsetFace {
-                    face: 0,
+                    face: if body.get("face").is_some() { read(body, "face")? } else { 0 },
                     distance: read(body, "distance")?,
                 },
             }]
@@ -1483,9 +1503,30 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
             name: read(body, "layer")?,
             new_name: read(body, "name")?,
         }],
-        "layer_add" => vec![Step::DefineLayer {
-            name: read(body, "name")?,
-        }],
+        "edit_layer_folder" => {
+            let edit = read(body, "edit")?;
+            // A confirmed removal has its own job bound to this revision.
+            if matches!(edit, formo_api::LayerFolderEdit::Remove { .. }) {
+                return Err("请先确认要删除的图层文件夹。".into());
+            }
+            vec![Step::EditLayerFolder { edit }]
+        }
+        "layer_add" => {
+            use formo_api::LayerFolderEdit;
+            let name = read(body, "name")?;
+            let folder = read(body, "folder")?;
+            let hidden = body.get("hide_in_existing_scenes").is_some()
+                && read::<bool>(body, "hide_in_existing_scenes")?;
+            vec![match (hidden, folder) {
+                (true, parent) => Step::EditLayerFolder {
+                    edit: LayerFolderEdit::CreateLayerHiddenInScenes { name, parent },
+                },
+                (false, Some(parent)) => Step::EditLayerFolder {
+                    edit: LayerFolderEdit::CreateLayer { name, parent },
+                },
+                (false, None) => Step::DefineLayer { name },
+            }]
+        }
         "draw_curve" => {
             let mut steps = Vec::new();
             if body.get("surface").is_some() {
@@ -1583,6 +1624,21 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
             alpha: read(body, "alpha")?,
             fallback_rgb: read(body, "fallback_rgb")?,
         }],
+        "layer_face_opacity" => vec![Step::SetLayerFaceOpacity {
+            name: read(body, "layer")?,
+            opacity: read(body, "opacity")?,
+        }],
+        "layer_pen" => {
+            // Missing is not a request to restore the sheet's default pen.
+            if body.get("mm").is_none() {
+                return Err("图层线宽缺少毫米值 · mm".into());
+            }
+            vec![Step::SetLayerPen {
+                name: read(body, "layer")?,
+                pen: read(body, "pen")?,
+                mm: read(body, "mm")?,
+            }]
+        }
         "layer_color" => {
             let name = read(body, "layer")?;
             if body.get("rgba").is_some_and(Value::is_null) {
@@ -1644,12 +1700,20 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
                 hatch: serde_json::from_value(value).map_err(|e| e.to_string())?,
             }]
         }
+        "set_project_brick" => vec![Step::SetProjectBrick {
+            layer: read(body, "layer")?,
+            size: read(body, "size")?,
+        }],
         "layer_hatch" => vec![Step::SetLayerHatch {
             name: read(body, "layer")?,
             hatch: read(body, "hatch")?,
         }],
         "layer_active" => vec![Step::ActivateLayer {
             name: read(body, "layer")?,
+        }],
+        "layer_print" => vec![Step::SetLayerPrint {
+            layers: read(body, "layers")?,
+            printable: read(body, "printable")?,
         }],
         "layer_visible" => vec![Step::SetLayerState {
             name: read(body, "layer")?,
@@ -1759,8 +1823,14 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
             name: read(body, "name")?,
         }],
         "explode" => {
-            let [id]: [String; 1] = read(body, "ids")?;
-            vec![Step::Ungroup { id }]
+            let ids: Vec<String> = read(body, "ids")?;
+            let mut seen = std::collections::HashSet::new();
+            if !(1..=formo_api::MAX_GROUP_MEMBERS).contains(&ids.len())
+                || ids.iter().any(|id| id.is_empty() || !seen.insert(id))
+            {
+                return Err("请重新选择要炸开的组。".into());
+            }
+            ids.into_iter().map(|id| Step::Ungroup { id }).collect()
         }
         "component_make" if body.get("parts").is_some() => {
             let parts: std::collections::BTreeMap<String, Vec<formo_api::Element>> =
@@ -1986,16 +2056,26 @@ pub(crate) fn measurement(kind: &str, text: &str, bare: f64, decimal_comma: bool
 pub(super) fn literal(kind: &str, field: &str, bare: f64) -> Option<f64> {
     let (number, factor) = match kind {
         "length" => return length_metres(field, bare).filter(|v| v.is_finite()),
-        "angle" => {
+        "angle" | "angle_degrees" => {
+            // The rectangle dials work in degrees. A trip through radians
+            // can turn an exact half turn into an apparent off-plane width.
+            let degrees = kind == "angle_degrees";
             if let Some(n) = field.strip_suffix("grad") {
+                if degrees {
+                    let grads = n.trim().parse::<f64>().ok()?;
+                    let angle = grads * 0.9;
+                    // A rounded quarter turn cannot stand in for a near miss.
+                    return (angle.is_finite() && (angle % 90. != 0. || grads % 100. == 0.))
+                        .then_some(angle);
+                }
                 (n, std::f64::consts::PI / 200.)
             } else if let Some(n) = field.strip_suffix("rad") {
-                (n, 1.)
+                (n, if degrees { 1_f64.to_degrees() } else { 1. })
             } else if let Some(n) = field
                 .strip_suffix("deg")
                 .or_else(|| field.strip_suffix('°'))
             {
-                (n, std::f64::consts::PI / 180.)
+                (n, if degrees { 1. } else { std::f64::consts::PI / 180. })
             } else {
                 (field, bare)
             }
@@ -2011,6 +2091,31 @@ mod tests {
     fn measurement(kind: &str, text: &str) -> Option<f64> {
         crate::app::units::UnitsSnapshot::default().parse_native(kind, text)
     }
+    #[test]
+    fn layer_new_hidden_is_explicit_and_keeps_the_destination() {
+        use formo_api::{LayerFolderEdit, Step};
+        use serde_json::json;
+        let mut body = json!({"op":"layer_add","name":"New"});
+        let steps = |b: &serde_json::Value| super::command(b, &[]).unwrap().steps;
+        assert!(matches!(steps(&body).as_slice(), [Step::DefineLayer { .. }]));
+        body["hide_in_existing_scenes"] = json!(true);
+        assert!(matches!(steps(&body).as_slice(), [Step::EditLayerFolder {
+            edit: LayerFolderEdit::CreateLayerHiddenInScenes { name, parent: None }
+        }] if name == "New"));
+        body["folder"] = json!("Roof");
+        assert!(matches!(steps(&body).as_slice(), [Step::EditLayerFolder {
+            edit: LayerFolderEdit::CreateLayerHiddenInScenes { parent: Some(p), .. }
+        }] if p == "Roof"));
+        body["hide_in_existing_scenes"] = json!(false);
+        assert!(matches!(steps(&body).as_slice(), [Step::EditLayerFolder {
+            edit: LayerFolderEdit::CreateLayer { parent, .. }
+        }] if parent == "Roof"));
+        for bad in [json!("true"), json!(1), json!(null)] {
+            body["hide_in_existing_scenes"] = bad;
+            assert!(super::command(&body, &[]).is_err());
+        }
+    }
+
     #[test]
     fn array_extensions_skip_existing_positions_and_reject_replacement() {
         let steps = |from: i64, to: i64, cost| {

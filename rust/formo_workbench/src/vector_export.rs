@@ -253,9 +253,9 @@ impl Workbench {
             chrome::combo_box("vector-source")
                 .selected_text(source)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut dialog.scene, None, current);
+                    chrome::combo_option(ui, &mut dialog.scene, None, current);
                     for view in &self.views {
-                        ui.selectable_value(&mut dialog.scene, Some(view.id.clone()), &view.name);
+                        chrome::combo_option(ui, &mut dialog.scene, Some(view.id.clone()), &view.name);
                     }
                 });
         });
@@ -332,7 +332,7 @@ impl Workbench {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
         ui.painter().rect_filled(rect, 0, egui::Color32::WHITE);
         ui.painter()
-            .rect_stroke(rect, 0, (1.0_f32, chrome::LINE), egui::StrokeKind::Inside);
+            .rect_stroke(rect, 0, (1.0_f32, chrome::colors(ui).line), egui::StrokeKind::Inside);
         if let Some((args, _, image)) = &dialog.preview
             && args == &dialog.options()
         {

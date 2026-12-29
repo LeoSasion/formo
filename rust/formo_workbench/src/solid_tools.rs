@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::{Tool, Workbench};
 use crate::api;
-use crate::chrome::{self, INK, MARKER, MUTED, PANEL};
+use crate::chrome;
 use crate::viewport::{ViewportResponse, ViewportTool};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -502,8 +502,8 @@ impl Workbench {
         egui::TopBottomPanel::bottom("solid_tools_footer")
             .frame(
                 egui::Frame::new()
-                    .fill(PANEL)
-                    .inner_margin(egui::Margin::symmetric(16, 10)),
+                    .fill(chrome::colors(ui).panel)
+                    .inner_margin(super::inspector::panel_margin(ui, 16)),
             )
             .show_inside(ui, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -515,7 +515,7 @@ impl Workbench {
                     if ui
                         .add_enabled(
                             !self.busy,
-                            egui::Button::new(label).min_size(Vec2::new(82.0, 36.0)),
+                            chrome::dialog_secondary(label).min_size(Vec2::new(82.0, 36.0)),
                         )
                         .clicked()
                     {
@@ -528,16 +528,28 @@ impl Workbench {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::same(20))
+                    .inner_margin(super::inspector::panel_margin(ui, 20))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 7.0;
-                        ui.label(RichText::new(self.t("Solid tools", "实体工具")).size(22.0));
-                        ui.label(RichText::new(selected).color(MUTED));
+                        let colors = chrome::colors(ui);
+                        ui.label(
+                            RichText::new(self.t("Solid tools", "实体工具"))
+                                .font(chrome::medium(19.0)),
+                        );
                         ui.add_space(5.0);
-                        ui.label(RichText::new(self.t("Operation", "运算")).size(17.0));
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(self.t("Operation", "运算"))
+                                    .font(chrome::medium(16.0)),
+                            );
+                            ui.colored_label(colors.muted, selected);
+                        });
                         let width = (ui.available_width() - 8.0) / 2.0;
                         for row in Operation::ALL.chunks_exact(2) {
                             ui.horizontal(|ui| {
+                                if self.busy {
+                                    ui.disable();
+                                }
                                 ui.spacing_mut().item_spacing.x = 8.0;
                                 for &operation in row {
                                     let (en, zh) = operation.label();
@@ -570,7 +582,7 @@ impl Workbench {
                                         Align2::LEFT_CENTER,
                                         label,
                                         FontId::proportional(14.0),
-                                        INK,
+                                        colors.ink,
                                     );
                                     if enabled && response.clicked() && operation != mode {
                                         self.open_solid_tools(ui.ctx(), operation, false);
@@ -580,7 +592,10 @@ impl Workbench {
                         }
                         ui.add_space(9.0);
                         ui.separator();
-                        ui.label(RichText::new(self.t("Pick order", "拾取顺序")).size(17.0));
+                        ui.label(
+                            RichText::new(self.t("Pick order", "拾取顺序"))
+                                .font(chrome::medium(16.0)),
+                        );
                         let labels = if mode.ordered() {
                             [self.t("Cutter", "切割体"), self.t("Target", "目标实体")]
                         } else {
@@ -598,6 +613,8 @@ impl Workbench {
                             }
                             let status = if index < next {
                                 self.t("Selected", "已选")
+                            } else if index == next && awaiting {
+                                self.t("Checking…", "检查中…")
                             } else if index == next {
                                 self.t("Awaiting pick", "待拾取")
                             } else {
@@ -608,21 +625,21 @@ impl Workbench {
                                 Align2::LEFT_CENTER,
                                 format!("{}   {label}", index + 1),
                                 FontId::proportional(15.0),
-                                INK,
+                                colors.ink,
                             );
                             ui.painter().text(
                                 area.right_center() - Vec2::X * 9.0,
                                 Align2::RIGHT_CENTER,
                                 status,
                                 FontId::proportional(13.0),
-                                MUTED,
+                                colors.muted,
                             );
                         }
                         ui.add_space(10.0);
                         if let Some(error) = &self.error {
-                            ui.label(RichText::new(error).color(MARKER));
+                            ui.colored_label(ui.visuals().error_fg_color, error);
                         } else if let Some(hint) = self.solid_hint() {
-                            ui.label(RichText::new(hint).color(MUTED));
+                            ui.colored_label(colors.muted, hint);
                         }
                     });
             });
@@ -684,7 +701,7 @@ impl Workbench {
         let (en, zh) = state.mode.label();
         chrome::dialog_title(ui, self.t(en, zh));
         ui.label(&self.document_name);
-        ui.label(match state.mode{
+        ui.colored_label(ui.visuals().warn_fg_color, match state.mode{
             Operation::Trim=>self.t("Keep the cutter and replace only the target with a trimmed group.","保留切割体，仅用修剪后的组替换目标。"),
             Operation::Subtract=>self.t("Remove the cutter and replace the target with the remaining solid.","移除切割体，用相减后的组替换目标。"),
             Operation::Split=>self.t("Replace both originals with separate groups for the two remainders and their overlap.","移除两个原件，将两侧剩余部分和重叠部分分别成组。"),

@@ -101,7 +101,9 @@ impl Workbench {
                 Kind::Components => g.component,
                 Kind::Sections => false,
             };
-            let (en, zh) = if g.component {
+            let (en, zh) = if g.billboard {
+                ("image", "图片")
+            } else if g.component {
                 ("component", "组件")
             } else if g.solid_text {
                 ("3d text", "立体文字")
@@ -136,7 +138,7 @@ impl Workbench {
         }
         let button = chrome::combo_box("outliner-filter")
             .width(width)
-            .height(chrome::menu_list_height(340.))
+            .height(chrome::menu_rows_height(9))
             .selected_text(label)
             .show_ui(ui, |ui| {
                 ui.set_min_width(158.);
@@ -193,7 +195,7 @@ impl Workbench {
 // Plain text matches anywhere. With wildcards the pattern covers the
 // entire field. Restart only at the last star and advance one Unicode
 // scalar each time, without recursion or building a pattern automaton.
-fn matches_text(value: &str, query: &str) -> bool {
+pub(super) fn matches_text(value: &str, query: &str) -> bool {
     if query.is_empty() {
         return true;
     }

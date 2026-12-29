@@ -23,6 +23,41 @@ fn capture_target() -> CaptureTarget {
 
 #[test]
 #[ignore = "requires a graphics adapter"]
+fn dark_workspace_softens_only_unpainted_sides_and_restores_pixels() {
+    let _guard = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut target = capture_target();
+    let mut v = top(super::matching_paint_scene());
+    let mut sample = |side, dark| {
+        v.camera.look_at(side);
+        target.dark_workspace = dark;
+        let (tx, rx) = std::sync::mpsc::channel();
+        target.render(&v.capture_source(), [600, 400], [600, 400], false, move |r| {
+            tx.send(r).unwrap()
+        });
+        let pixels = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap().unwrap().rgba;
+        [(0.75, 0.25), (0.25, 0.75)].map(|(x, y)| {
+            let p = at(&v, x, y).pointer;
+            let i = (p.y as usize * 600 + p.x as usize) * 4;
+            <[u8; 3]>::try_from(&pixels[i..i + 3]).unwrap()
+        })
+    };
+    let front = sample(CubeFace::Top, false);
+    let dark = sample(CubeFace::Top, true);
+    assert_eq!(front[0], front[1]);
+    assert_eq!(dark[0], [196; 3]);
+    assert_eq!(dark[1], front[1]);
+    assert_ne!(dark[0], dark[1]);
+    assert_eq!(sample(CubeFace::Top, false), front);
+    let back = sample(CubeFace::Bottom, false);
+    let dark_back = sample(CubeFace::Bottom, true);
+    assert_eq!(dark_back[0], back[0]);
+    assert_ne!(dark_back[1], back[1]);
+    assert!(dark_back[1].iter().all(|&v| (125..=138).contains(&v)));
+    assert_eq!(sample(CubeFace::Bottom, false), back);
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
 fn group_display_fades_only_outside_faces_and_restores_original_pixels() {
     let _guard = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
     let mut target = capture_target();
@@ -190,6 +225,76 @@ fn select_click_chain_uses_original_topology_and_stops_at_an_island() {
 }
 
 #[test]
+fn copy_parts_requires_selected_edges_or_face_rings_to_cover_every_vertex() {
+    let v = top(view(json!([{"op":"build_mesh","mesh":{
+        "points":[[0,0,0],[2000,0,0],[2000,1000,0],[0,1000,0],
+            [500,250,0],[500,750,0],[1500,750,0],[1500,250,0]],
+        "edges":[[1,2]],"faces":[[[0,1,2,3],[4,5,6,7]]]
+    }}])));
+    let hit = |x, y| v.geometry.part_pick(at(&v, x, y), None, 0., 0.3, 5.);
+    let add = |p: &PartSelection, x, y| {
+        selected(
+            v.geometry
+                .combine_parts(Some(p), &p.ids(), hit(x, y), Modifiers::CTRL),
+        )
+    };
+    let edge = selected(hit(2., 0.5));
+    assert!(v.can_copy_parts(&edge));
+    assert!(!v.can_copy_parts(&selected(hit(2., 1.))));
+    let ends = add(&add(&edge, 2., 1.), 2., 0.);
+    assert_eq!(ends.counts(), [2, 1, 0]);
+    assert!(v.can_copy_parts(&ends));
+    assert!(!v.can_copy_parts(&add(&ends, 0.5, 0.75)));
+    let face = selected(hit(0.2, 0.5));
+    let corners = add(&add(&face, 0., 1.), 0.5, 0.75);
+    assert_eq!(corners.counts(), [2, 0, 1]);
+    assert!(v.can_copy_parts(&corners));
+    let removed = selected(v.geometry.combine_parts(
+        Some(&corners),
+        &corners.ids(),
+        hit(0.2, 0.5),
+        Modifiers::CTRL | Modifiers::SHIFT,
+    ));
+    assert_eq!(removed.counts(), [2, 0, 0]);
+    assert!(!v.can_copy_parts(&removed));
+}
+
+#[test]
+fn copy_parts_coincident_endpoints_must_belong_to_the_selected_original_rows() {
+    use formo_api::{
+        Element,
+        ElementKind::{Edge, Vertex},
+    };
+    let v = top(view(json!([
+        {"op":"build_mesh","mesh":{"points":[[0,0,0],[1000,0,0]],"edges":[[0,1]],"faces":[]}},
+        {"op":"build_mesh","mesh":{"points":[[1000,0,0],[1000,1000,0],[2000,1000,0]],
+                                    "edges":[[0,1],[1,2]],"faces":[]}}
+    ])));
+    let edge = |x, y| selected(v.geometry.part_pick(at(&v, x, y), None, 0., 0.3, 5.));
+    let a = edge(0.5, 0.);
+    let b = edge(1.5, 1.);
+    assert_ne!(a.id, b.id);
+    let row = |kind, index| Element { kind, index };
+    let both = |second| {
+        v.regroup_parts(formo_core::model::CopiedSelection {
+            whole: vec![],
+            parts: [
+                (a.id.clone(), vec![row(Edge, 0), row(Vertex, 1)]),
+                (b.id.clone(), vec![row(Edge, second), row(Vertex, 0)]),
+            ]
+            .into(),
+        })
+        .unwrap()
+    };
+    let wrong = both(1);
+    let points: Vec<_> = wrong.parts().map(|p| p.vertices[0]).collect();
+    assert_eq!(points[0].1, points[1].1);
+    assert_ne!(points[0].0, points[1].0);
+    assert!(!v.can_copy_parts(&wrong));
+    assert!(v.can_copy_parts(&both(0)));
+}
+
+#[test]
 fn select_hole_rims_are_part_of_the_face_and_groups_are_not_loose() {
     let v = top(view(json!([{"op":"build_mesh","mesh":{
         "points":[[0,0,0],[2000,0,0],[2000,1000,0],[0,1000,0],
@@ -345,6 +450,16 @@ fn native_textures_draw_both_sides_and_replace_cached_pixels() {
         green[1] > green[2] + 50 && green[1] > green[0] + 50,
         "{green:?}"
     );
+    // Both texture draws obey the layer, then recover the original pixels.
+    let opacity = |alpha: f64| json!([
+        {"op":"set_layer_face_opacity","name":"Layer 0","opacity":alpha}
+    ]);
+    let faded = apply(opacity(0.4));
+    let faded_back = apply(texture("A", "/wAA/wAA//8="));
+    for pixel in render(faded, CubeFace::Top).into_iter().chain(render(faded_back, CubeFace::Bottom)) {
+        assert!(pixel[3].abs_diff(102) <= 2, "{pixel:?}");
+    }
+    assert_eq!(render(apply(opacity(1.)), CubeFace::Bottom)[0], green);
     // A half-tile shift swaps the colours without changing the palette.
     let id = &doc.objects.as_ref().unwrap()[0].id;
     let request=serde_json::from_value(json!({"version":1,"action":"apply","unit":"m","base":doc.revision,
@@ -363,6 +478,233 @@ fn native_textures_draw_both_sides_and_replace_cached_pixels() {
         red[0] > red[2] + 50 && blue[2] > blue[0] + 50,
         "{red:?} {blue:?}"
     );
+}
+
+fn layer_opacity_scene(face: f64, owner: f64, by_layer: bool, paint_back: bool) -> RenderScene {
+    use crate::native::{Job, Projects};
+    let host = Projects::default();
+    let mut doc = host.run(Job::New).unwrap();
+    let mut attrs = json!({"face":0,"layer":"Panel","material":"Red"});
+    if paint_back {
+        attrs["back_material"] = json!("Blue");
+    }
+    for steps in [
+        json!([
+            {"op":"define_layer","name":"Panel"},
+            {"op":"define_layer","name":"Frame"},
+            {"op":"define_material","name":"Red","rgb":[210,20,10]},
+            {"op":"define_material","name":"Blue","rgb":[20,40,205]},
+            {"op":"build_mesh","as":"leaf","mesh":{
+                "points":[[0,0,0],[2,0,0],[2,1,0],[0,1,0]],"faces":[[[0,1,2,3]]]},
+                "attributes":{"faces":[attrs]}},
+            {"op":"assign_layer","target":{"ref":"leaf"},"layer":"Frame"}
+        ]),
+        json!([{"op":"set_layer_color","name":"Panel","rgba":[24,65,192,102]}]),
+        json!([
+            {"op":"set_layer_face_opacity","name":"Panel","opacity":face},
+            {"op":"set_layer_face_opacity","name":"Frame","opacity":owner}
+        ]),
+        json!([{"op":"edit_scene","edit":{"kind":"modeling_aids",
+            "aids":{"color_by_layer":by_layer}}}]),
+    ] {
+        let request = serde_json::from_value(json!({"version":1,"action":"apply","unit":"m",
+            "base":doc.revision,"steps":steps}))
+        .unwrap();
+        doc = host
+            .run(Job::Command {
+                session: doc.session,
+                request,
+            })
+            .unwrap();
+    }
+    doc.mesh.unwrap()
+}
+
+#[test]
+fn layer_opacity_keeps_precise_paint_and_limits_both_sides_without_stacking() {
+    let (swatch, rgba) =
+        super::super::face_opacity(([76, 128, 178, 255], Some([0.3, 0.5, 0.7, 0.25])), 0.5);
+    assert_eq!(swatch, [76, 128, 178, 64]);
+    assert_eq!(rgba, Some([0.3, 0.5, 0.7, 0.25]));
+}
+
+#[test]
+fn layer_opacity_resolves_owner_override_and_colour_without_changing_picks() {
+    for (face, owner, by_layer, expected) in [
+        (1., 0.5, false, 0.5),
+        (0.75, 0.5, false, 0.75),
+        (0.75, 0.5, true, 0.4),
+        (0.3337, 0.5, true, 0.3337),
+        (1., 0.1, true, 0.1),
+    ] {
+        let scene = layer_opacity_scene(face, owner, by_layer, true);
+        assert_eq!(scene.triangles.len(), 2);
+        for t in &scene.triangles {
+            assert_eq!(t.color[3], (expected * 255.0_f64).round_ties_even() as u8);
+            let a = matte_color(t.color, t.material_rgba, 1.).1;
+            assert!((a - expected as f32).abs() < 1e-6, "{face} {owner} {a}");
+            if by_layer {
+                assert_eq!(t.color[..3], [24, 65, 192]);
+                assert!(matches!(t.back, Some(BackMaterial::Shared(true))));
+            } else {
+                let Some(BackMaterial::Paint {
+                    color,
+                    material_rgba,
+                    ..
+                }) = &t.back
+                else {
+                    panic!("lost the painted back")
+                };
+                assert_eq!(color[..3], [20, 40, 205]);
+                assert_eq!(matte_color(*color, *material_rgba, 1.).1, a);
+            }
+        }
+        let v = top(scene);
+        let pick = selected(v.geometry.part_pick(at(&v, 0.35, 0.4), None, 0., 0.3, 5.));
+        assert_eq!(pick.faces, [0]);
+    }
+}
+
+#[test]
+fn layer_opacity_preserves_fractional_palette_at_shadow_threshold() {
+    use crate::native::{Job, Projects};
+    let host = Projects::default();
+    let mut doc = host.run(Job::New).unwrap();
+    for steps in [
+        json!([{"op":"rectangle","size":[2,1]},
+            {"op":"set_layer_color","name":"Layer 0","rgba":[10,20,30,102]}]),
+        json!([{"op":"edit_scene","edit":{"kind":"modeling_aids",
+            "aids":{"color_by_layer":true}}}]),
+    ] {
+        let request = serde_json::from_value(json!({"version":1,"action":"apply","unit":"m",
+            "base":doc.revision,"steps":steps}))
+        .unwrap();
+        doc = host
+            .run(Job::Command {
+                session: doc.session,
+                request,
+            })
+            .unwrap();
+    }
+    let bytes = host
+        .save(&doc.session, doc.revision.as_deref().unwrap(), None)
+        .unwrap();
+    let fm: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let color = fm["scene"]["layers"][0]["color"].to_string();
+    assert!(color.starts_with('['));
+    let text = String::from_utf8(bytes).unwrap();
+    assert_eq!(text.matches(&color).count(), 1);
+    let bytes = text.replace(&color, "[0.1,0.2,0.3,0.7]").into_bytes();
+    let opened = host
+        .run(Job::Open {
+            name: "Palette.fm".into(),
+            bytes,
+        })
+        .unwrap();
+    let mesh = opened.mesh.unwrap();
+    assert!(mesh.modeling_aids.color_by_layer);
+    let t = &mesh.triangles[0];
+    assert_eq!(matte_color(t.color, t.material_rgba, 1.).1, 0.7);
+}
+
+#[test]
+#[ignore = "offscreen wgpu adapter"]
+fn layer_opacity_shadow_starts_at_seventy_percent() {
+    use crate::app::appearance::PaneAppearance;
+    let _guard = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut target = capture_target();
+    // The floor keeps its own layer. Only the suspended panel varies.
+    let mut darkened = |opacity| {
+        let mut v = top(view(json!([
+            {"op":"define_layer","name":"Glass"},
+            {"op":"set_layer_face_opacity","name":"Glass","opacity":opacity},
+            {"op":"build_mesh","mesh":{
+                "points":[[0,0,0],[2000,0,0],[2000,1000,0],[0,1000,0],
+                          [900,350,400],[1100,350,400],[1100,650,400],[900,650,400]],
+                "faces":[[[0,1,2,3]],[[4,5,6,7]]]},
+                "attributes":{"faces":[{"face":1,"layer":"Glass"}]}}
+        ])));
+        let mut render = |enabled| {
+            let mut style = formo_api::SceneStyle {
+                edges: false,
+                ground_grid: false,
+                ..Default::default()
+            };
+            style.shadow.enabled = enabled;
+            style.shadow.hour = 9;
+            style.shadow.darkness = 0.2;
+            v.set_pane_appearance(Some(&PaneAppearance::from_style(style, None, 0., 2026)));
+            let (tx, rx) = std::sync::mpsc::channel();
+            target.render(
+                &v.capture_source(),
+                [600, 400],
+                [600, 400],
+                false,
+                move |r| tx.send(r).unwrap(),
+            );
+            rx.recv_timeout(std::time::Duration::from_secs(20))
+                .unwrap()
+                .unwrap()
+                .rgba
+        };
+        let plain = render(false);
+        let shaded = render(true);
+        let n = plain
+            .chunks_exact(4)
+            .zip(shaded.chunks_exact(4))
+            .filter(|(a, b)| a[0].saturating_sub(b[0]) > 30)
+            .count();
+        eprintln!("layer opacity {opacity} shadow pixels {n}");
+        n
+    };
+    let solid = darkened(1.);
+    assert!(solid > 200);
+    assert_eq!(darkened(0.7), solid);
+    assert_eq!(darkened(0.6), 0);
+    assert_eq!(darkened(0.6999), 0);
+}
+
+#[test]
+#[ignore = "offscreen wgpu adapter"]
+fn layer_opacity_pixels_cover_style_back_painted_back_and_opaque_mode() {
+    use crate::app::appearance::PaneAppearance;
+    let _guard = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut target = capture_target();
+    let mut sample = |opacity, paint_back, side, transparent| {
+        let mut v = top(layer_opacity_scene(opacity, 1., false, paint_back));
+        let style = formo_api::SceneStyle {
+            material_transparency: transparent,
+            ..Default::default()
+        };
+        v.set_pane_appearance(Some(&PaneAppearance::from_style(style, None, 0., 2026)));
+        v.camera.look_at(side);
+        let p = at(&v, 0.6, 0.4).pointer;
+        let (tx, rx) = std::sync::mpsc::channel();
+        target.render(
+            &v.capture_source(),
+            [600, 400],
+            [600, 400],
+            true,
+            move |r| tx.send(r).unwrap(),
+        );
+        let image = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap()
+            .unwrap();
+        let start = (p.y as usize * 600 + p.x as usize) * 4;
+        <[u8; 4]>::try_from(&image.rgba[start..start + 4]).unwrap()
+    };
+    for (back, side) in [
+        (false, CubeFace::Top),
+        (false, CubeFace::Bottom),
+        (true, CubeFace::Bottom),
+    ] {
+        let opaque = sample(1., back, side, true);
+        let faded = sample(0.4, back, side, true);
+        assert_eq!(opaque[3], 255, "{opaque:?}");
+        assert!(faded[3].abs_diff(102) <= 2, "{faded:?} vs {opaque:?}");
+        assert_eq!(sample(0.4, back, side, false), opaque);
+    }
 }
 
 #[test]
@@ -480,6 +822,203 @@ fn crossing_window_ignores_clipped_outlines_and_generated_triangle_corners() {
     let part = selected(parts);
     assert_eq!(owners, part.ids());
     assert_eq!(part.counts(), [0, 1, 1]);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "offscreen DX12 software adapter"]
+fn photo_and_section_survive_resizing_and_single_pass_captures_on_warp() {
+    check_photo_and_section(true);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "offscreen wgpu adapter"]
+fn photo_and_section_survive_resizing_and_single_pass_captures() {
+    check_photo_and_section(false);
+}
+
+#[cfg(windows)]
+fn check_photo_and_section(software: bool) {
+    use crate::native::{Job, Projects};
+    let _guard = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
+    let (adapter, device, queue) = crate::viewport::capture::test_device(software);
+    let info = adapter.get_info();
+    eprintln!(
+        "offscreen {:?} {:?} {}",
+        info.backend, info.device_type, info.name
+    );
+    if software {
+        assert_eq!(info.backend, wgpu::Backend::Dx12);
+        assert_eq!(info.device_type, wgpu::DeviceType::Cpu);
+    }
+    let mut target = CaptureTarget::for_window(device, queue, &info);
+    let host = Projects::default();
+    let mut doc = host.run(Job::New).unwrap();
+    let mut plain = None;
+    for step in [
+        json!({"op":"box","size":[2,1,1]}),
+        json!({"op":"edit_section","edit":{"kind":"place","plane":{
+            "origin":[0,0,0.5],"normal":[0,0,1]}}}),
+        json!({"op":"edit_scene","edit":{"kind":"modeling_aids","aids":{
+            "show_section_planes":false,"section_cut_width":4.5,"section_cut":[1.,0.,0.]}}}),
+    ] {
+        let request = serde_json::from_value(json!({
+            "version":1,"action":"apply","unit":"m","base":doc.revision,"steps":[step]
+        }))
+        .unwrap();
+        doc = host
+            .run(Job::Command {
+                session: doc.session,
+                request,
+            })
+            .unwrap();
+        if plain.is_none() {
+            plain = Some(top(doc.mesh.take().unwrap()).capture_source());
+        }
+    }
+    let cut = top(doc.mesh.unwrap()).capture_source();
+    let ctx = egui::Context::default();
+    let image = egui::ColorImage::filled([4, 3], egui::Color32::BLUE);
+    let mut photo = PhotoBackdrop {
+        texture: ctx.load_texture("fixture", image.clone(), Default::default()),
+        image: std::sync::Arc::new(image),
+        aspect: 4. / 3.,
+        front: false,
+        opacity: 1.,
+        show_model: true,
+    };
+    let both = cut.clone().with_photo(photo.clone());
+    photo.show_model = false;
+    let photo_only = cut.clone().with_photo(photo);
+    let mut pixels = |source: &CaptureSource, size| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        target.render(source, size, size, true, move |r| tx.send(r).unwrap());
+        let rgba = rx
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap()
+            .unwrap()
+            .rgba;
+        let mut red = 0;
+        let mut blue = 0;
+        for c in rgba.chunks_exact(4).filter(|c| c[3] > 180) {
+            red += usize::from(c[0] > 180 && c[1] < 100 && c[2] < 100);
+            blue += usize::from(c[2] > 180 && c[0] < 100 && c[1] < 100);
+        }
+        (red, blue)
+    };
+    // Keep one target alive across all passes. A stale screen-size uniform
+    // shrinks the full-frame photograph or shifts the section out of view.
+    // Warm the geometry cache before an overlay first needs the private device.
+    assert_eq!(pixels(plain.as_ref().unwrap(), [200, 150]), (0, 0));
+    let mixed = pixels(&both, [640, 480]);
+    assert!(mixed.0 > 1000 && mixed.1 > 30_000, "{mixed:?}");
+    let background = pixels(&photo_only, [160, 120]);
+    assert!(background.0 == 0 && background.1 > 18_900, "{background:?}");
+    let foreground = pixels(&cut, [320, 240]);
+    assert!(foreground.0 > 500 && foreground.1 == 0, "{foreground:?}");
+    let restored = pixels(&both, [640, 480]);
+    eprintln!("capture red/blue {mixed:?}, photo {background:?}, section {foreground:?}, restored {restored:?}");
+    assert_eq!(restored, mixed);
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "offscreen DX12 software adapter"]
+fn section_thumbnail_preserves_the_main_overlay_on_warp() {
+    use crate::native::{Job, Projects};
+    let _guard = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
+    let (adapter, device, queue) = crate::viewport::capture::test_device(true);
+    let info = adapter.get_info();
+    eprintln!("offscreen {:?} {:?} {}", info.backend, info.device_type, info.name);
+    assert_eq!(info.backend, wgpu::Backend::Dx12);
+    assert_eq!(info.device_type, wgpu::DeviceType::Cpu);
+    let mut main = CaptureTarget::new(device.clone(), queue.clone());
+    let host = Projects::default();
+    let mut current = host.run(Job::New).unwrap();
+    let mut apply = |step: serde_json::Value| {
+        let request = serde_json::from_value(json!({
+            "version":1,"action":"apply","unit":"m","base":current.revision,"steps":[step]
+        })).unwrap();
+        current = host.run(Job::Command { session: current.session.clone(), request }).unwrap();
+        current.mesh.take().unwrap()
+    };
+    apply(json!({"op":"box","size":[2,1,1]}));
+    apply(json!({"op":"edit_section","edit":{"kind":"place","plane":{
+        "origin":[0,0,0.5],"normal":[0,0,1]}}}));
+    let v = top(apply(json!({"op":"edit_scene","edit":{"kind":"modeling_aids","aids":{
+        "show_section_planes":false,"section_cut_width":4.5,"section_cut":[1.,0.,0.]}}})));
+    let render = |target: &mut CaptureTarget, size| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        target.render(&v.capture_source(), size, size, true, move |r| tx.send(r).unwrap());
+        let image = rx.recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap().unwrap().rgba;
+        image.chunks_exact(4).filter(|c| c[0] > 180 && c[1] < 100 && c[2] < 100).count()
+    };
+    let before = render(&mut main, [600, 400]);
+    assert!(before > 1000);
+    let mut thumbnail = CaptureTarget::for_window(device, queue, &info);
+    let small = render(&mut thumbnail, [180, 120]);
+    assert!(small > 100);
+    let during = render(&mut main, [600, 400]);
+    drop(thumbnail);
+    let after = render(&mut main, [600, 400]);
+    eprintln!("WARP overlay pixels before {before}, thumbnail {small}, live {during}, after {after}");
+    assert_eq!([during, after], [before; 2]);
+}
+
+#[test]
+#[ignore = "offscreen wgpu adapter"]
+fn layer_pen_by_layer_cut_changes_only_the_section_stroke() {
+    use crate::native::{Job, Projects};
+    let _guard = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut target = capture_target();
+    let host = Projects::default();
+    let mut current = host.run(Job::New).unwrap();
+    let mut apply = |step: serde_json::Value| {
+        let request = serde_json::from_value(json!({
+            "version":1,"action":"apply","unit":"m","base":current.revision,"steps":[step]
+        })).unwrap();
+        current = host.run(Job::Command { session: current.session.clone(), request }).unwrap();
+        current.mesh.take().unwrap()
+    };
+    let mut pixels = |scene| {
+        let v = top(scene);
+        let (tx, rx) = std::sync::mpsc::channel();
+        target.render(
+            &v.capture_source(), [600, 400], [600, 400], true,
+            move |r| tx.send(r).unwrap(),
+        );
+        let image = rx.recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap().unwrap().rgba;
+        // A red section stroke, with plane, grid and axes hidden. Count
+        // actual captured pixels instead of inferring width from the scene.
+        let red = image.chunks_exact(4).filter(|c| c[0] > 180 && c[1] < 100 && c[2] < 100).count();
+        (image, red)
+    };
+    let pen = |kind, mm| json!({"op":"set_layer_pen","name":"Layer 0","pen":kind,"mm":mm});
+    let style = |enabled| json!({"op":"edit_scene","edit":{"kind":"modeling_aids","aids":{
+        "show_section_planes":false,"show_section_fill":enabled,"show_section_cuts":true,
+        "section_cut_width":2.5,"section_cut":[1.,0.,0.]}}});
+    let fill = |pattern| json!({"op":"edit_section","edit":{"kind":"fill","id":1,"pattern":pattern}});
+    let (ordinary, _) = pixels(apply(json!({"op":"box","size":[2,1,1]})));
+    assert!(ordinary == pixels(apply(pen("normal", 2.1))).0);
+    apply(json!({"op":"edit_section","edit":{"kind":"place","plane":{
+        "origin":[0,0,0.5],"normal":[0,0,1]}}}));
+    apply(style(true));
+    let (base_image, base) = pixels(apply(fill("layers")));
+    assert!(base > 500, "missing section stroke {base}");
+    let (_, thin) = pixels(apply(pen("cut", 0.18)));
+    let (_, thick) = pixels(apply(pen("cut", 0.70)));
+    let (wide_image, wide) = pixels(apply(pen("cut", 5.0)));
+    eprintln!("layer pen capture pixels {thin} {base} {thick} {wide}");
+    assert!(thin > 0 && thin < base && base < thick && thick < wide);
+    assert!(wide_image == pixels(apply(pen("normal", 0.115))).0);
+    assert_eq!(pixels(apply(style(false))).1, base);
+    assert!(wide_image == pixels(apply(style(true))).0);
+    assert_eq!(pixels(apply(fill("solid"))).1, base);
+    assert!(wide_image == pixels(apply(fill("layers"))).0);
+    assert!(base_image == pixels(apply(pen("cut", 0.5))).0);
 }
 
 #[test]

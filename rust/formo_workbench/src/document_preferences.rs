@@ -7,6 +7,9 @@ use crate::{
     viewport::{NavigationPreferences, SelectionOutline},
 };
 
+#[path = "preference_colors.rs"]
+mod preference_colors;
+
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub(super) struct SavePreferences {
@@ -80,33 +83,30 @@ impl Default for GroupPreferences {
     }
 }
 
-fn choice(ui: &mut Ui, id: &str, label: &str, value: &str, options: impl FnOnce(&mut Ui)) {
+fn preference_row(ui: &mut Ui, label: &str, widgets: impl FnOnce(&mut Ui, egui::Id)) {
     let width = ui.available_width();
-    let stacked = width < 365.0;
-    let field = if stacked {
-        width
-    } else {
-        (width * 0.54).round().max(223.0)
-    };
-    let mut caption = None;
-    if stacked {
-        caption = Some(ui.label(label).id);
+    if width < 434.0 {
+        let caption = ui.label(label).id;
+        ui.horizontal(|ui| widgets(ui, caption));
+        return;
     }
     ui.horizontal(|ui| {
-        if !stacked {
-            let indent = width - field - ui.spacing().item_spacing.x;
-            caption = Some(
-                ui.allocate_ui_with_layout(
-                    Vec2::new(indent, 38.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        ui.set_min_width(indent);
-                        ui.label(label).id
-                    },
-                )
-                .inner,
-            );
-        }
+        let indent = (width * 0.32).round().max(152.0) - ui.spacing().item_spacing.x;
+        let caption = ui.allocate_ui_with_layout(
+            Vec2::new(indent, 38.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.set_min_width(indent);
+                ui.label(label).id
+            },
+        ).inner;
+        widgets(ui, caption);
+    });
+}
+
+fn choice(ui: &mut Ui, id: &str, label: &str, value: &str, options: impl FnOnce(&mut Ui)) {
+    preference_row(ui, label, |ui, caption| {
+        let field = ui.available_width();
         let inactive = &mut ui.visuals_mut().widgets.inactive;
         inactive.weak_bg_fill = Color32::TRANSPARENT;
         inactive.bg_stroke = Stroke::NONE;
@@ -124,11 +124,9 @@ fn choice(ui: &mut Ui, id: &str, label: &str, value: &str, options: impl FnOnce(
         ui.painter().hline(
             response.rect.x_range(),
             response.rect.bottom(),
-            (1.0, Color32::from_rgb(184, 181, 175)),
+            (1.0, chrome::colors(ui).field_edge),
         );
-        if let Some(id) = caption {
-            response.labelled_by(id);
-        }
+        response.labelled_by(caption);
     });
 }
 
@@ -137,12 +135,13 @@ pub(super) fn preference_checkbox(ui: &mut Ui, checked: &mut bool, label: &str) 
         ui.spacing_mut().icon_width = 15.0;
         ui.spacing_mut().icon_width_inner = 9.0;
         ui.spacing_mut().icon_spacing = 13.0;
+        let colors = chrome::colors(ui);
         let visuals = &mut ui.visuals_mut().widgets.inactive;
         visuals.corner_radius = 0.into();
-        visuals.bg_stroke = Stroke::new(1.0_f32, chrome::INK);
-        visuals.bg_fill = if *checked { chrome::INK } else { chrome::PAPER };
-        visuals.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
-        ui.checkbox(checked, RichText::new(label).color(chrome::INK))
+        visuals.bg_stroke = Stroke::new(1.0_f32, colors.ink);
+        visuals.bg_fill = if *checked { colors.ink } else { colors.paper };
+        visuals.fg_stroke = Stroke::new(1.5_f32, colors.paper);
+        ui.checkbox(checked, RichText::new(label).color(chrome::colors(ui).ink))
             .rect
     })
     .inner
@@ -150,11 +149,13 @@ pub(super) fn preference_checkbox(ui: &mut Ui, checked: &mut bool, label: &str) 
 
 impl Workbench {
     pub(super) fn general_preferences_panel(&self, ui: &mut Ui, draft: &mut NavigationPreferences) {
-        ui.spacing_mut().item_spacing.y = 7.0;
+        ui.spacing_mut().item_spacing.y = 9.0;
         ui.spacing_mut().interact_size.y = 38.0;
+        self.appearance_preferences(ui, draft);
+        ui.add_space(19.0);
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(self.t("Appearance and navigation", "外观与导航"))
+                RichText::new(self.t("Interface and navigation", "界面与导航"))
                     .font(chrome::medium(19.0)),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -186,7 +187,6 @@ impl Workbench {
                 });
             });
         });
-        ui.add_space(4.0);
         choice(
             ui,
             "preferences-language",
@@ -223,13 +223,12 @@ impl Workbench {
                 }
             },
         );
-        ui.add_space(18.0);
+        ui.add_space(8.0);
         ui.spacing_mut().interact_size.y = 34.0;
-        ui.spacing_mut().item_spacing.y = 9.0;
         preference_checkbox(
             ui,
             &mut draft.sidebar_labels,
-            self.t("Show sidebar labels", "显示侧栏文字"),
+            self.t("Show toolbar labels", "显示工具栏文字"),
         );
         preference_checkbox(
             ui,
@@ -305,7 +304,7 @@ impl Workbench {
                 "Set 0 for unlimited undo history. Lowering the limit discards older undo steps in open projects when you save this setting.",
                 "0 表示不限步数。调低上限并保存设置后，已打开项目中超出上限的较早步骤将无法撤销。",
             ))
-            .color(chrome::MUTED),
+            .color(chrome::colors(ui).muted),
         );
     }
 

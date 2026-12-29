@@ -5,8 +5,7 @@ use super::{
     ConstructionHit, CursorProjection, EdgePick, Geometry, LeaderText, Viewport, ViewportTool,
     draw_path,
 };
-use crate::chrome::MARKER;
-use eframe::egui::{self, Pos2, Stroke};
+use eframe::egui::{self, Color32, Pos2, Stroke};
 use glam::Vec3;
 
 #[derive(Clone, Copy)]
@@ -221,6 +220,7 @@ impl LeaderText {
         frame: super::Frame,
         rect: egui::Rect,
         delta: Vec3,
+        marker: Color32,
     ) {
         let end = Vec3::from_array(self.position) + delta;
         draw_path(
@@ -229,7 +229,7 @@ impl LeaderText {
             rect,
             [Vec3::from_array(self.anchor), end],
             false,
-            Stroke::new(1.5_f32, MARKER),
+            Stroke::new(1.5_f32, marker),
         );
         if let Some((at, align)) = self.text_origin_at(frame, rect, end) {
             painter.text(
@@ -237,7 +237,7 @@ impl LeaderText {
                 align,
                 &self.text,
                 egui::FontId::proportional(14.),
-                MARKER,
+                marker,
             );
         }
     }
@@ -252,8 +252,13 @@ impl Viewport {
         selection: &[String],
         part: Option<&super::PartSelection>,
         tool: ViewportTool<'_>,
-        translation: Vec3,
+        motion: glam::Mat4,
+        marker: Color32,
     ) {
+        // Q changes bound endpoints only. Its pivot translation must never
+        // shift a free endpoint or slide the dimension line.
+        let rotating = matches!(tool, ViewportTool::Rotate { .. });
+        let translation = if rotating { Vec3::ZERO } else { motion.w_axis.truncate() };
         let delta = translation.as_dvec3().to_array();
         for dimension in &self.geometry.dimensions {
             if !dimension
@@ -301,18 +306,39 @@ impl Viewport {
                         }
                     }
                 }
+                if rotating {
+                    let point = Vec3::from_array(dimension.anchors[i]);
+                    return Some((motion.transform_point3(point) - point).as_dvec3().to_array());
+                }
                 Some(delta)
             });
+            if rotating && ends.iter().all(Option::is_none) {
+                continue;
+            }
             if let Some(preview) = dimension.preview_move(delta, ends) {
                 self.geometry.draw_dimension(
                     painter,
                     frame,
                     rect,
                     &preview,
-                    Stroke::new(2_f32, MARKER),
+                    Stroke::new(2_f32, marker),
                 );
             }
         }
+    }
+
+    pub(crate) fn context_annotation(&self, response: &egui::Response) -> Option<LeaderAction> {
+        let pointer = response.interact_pointer_pos()?;
+        let rect = self.last_rect;
+        let frame = self.camera.frame(rect, self.geometry.bounds);
+        // Match left-click priority, including blocked dimensions and leader text over faces.
+        self.leader_action(
+            &response.ctx.layer_painter(response.layer_id),
+            ViewportTool::Select,
+            CursorProjection { frame, rect, pointer },
+            None, true, false, false,
+            crate::chrome::context_colors(&response.ctx).marker,
+        )
     }
 
     pub(super) fn leader_action(
@@ -324,6 +350,7 @@ impl Viewport {
         clicked: bool,
         drag: bool,
         released: bool,
+        marker: Color32,
     ) -> Option<LeaderAction> {
         if self.geometry.text_labels.is_empty() && self.geometry.dimensions.is_empty() {
             return None;
@@ -395,7 +422,7 @@ impl Viewport {
                                 cursor.frame,
                                 cursor.rect,
                                 &preview,
-                                Stroke::new(2_f32, MARKER),
+                                Stroke::new(2_f32, marker),
                             );
                         }
                     }
@@ -404,7 +431,7 @@ impl Viewport {
                             l.index()
                                 .is_some_and(|i| self.selected_leaders.binary_search(&i).is_ok())
                         }) {
-                            l.preview_offset(painter, cursor.frame, cursor.rect, p - q);
+                            l.preview_offset(painter, cursor.frame, cursor.rect, p - q, marker);
                         }
                     }
                     if (released || clicked) && p.distance(q) > 0.00005 {
@@ -462,10 +489,19 @@ impl Viewport {
                 }
             }) {
                 preview_count += 1;
-                label.preview_offset(painter, cursor.frame, cursor.rect, delta);
+                label.preview_offset(painter, cursor.frame, cursor.rect, delta, marker);
             }
             if dimensions_selected {
-                self.preview_dimensions(painter, cursor.frame, cursor.rect, &[], None, tool, delta);
+                self.preview_dimensions(
+                    painter,
+                    cursor.frame,
+                    cursor.rect,
+                    &[],
+                    None,
+                    tool,
+                    glam::Mat4::from_translation(delta),
+                    marker,
+                );
             }
             if selected && preview_count != self.selected_leaders.len() {
                 return Some(LeaderAction::Blocked);
