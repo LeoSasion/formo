@@ -3567,13 +3567,18 @@ impl Workbench {
         if self.plugin_keyboard(ctx, editing_text) {
             return;
         }
+        let uninterrupted = ctx.input(|i| self.uninterrupted_input(i));
         #[cfg(not(target_arch = "wasm32"))]
         self.walkthrough_keyboard(
             ctx,
-            !editing_text && !self.document_modal() && !self.delivery.modal()
+            uninterrupted && !editing_text && !self.document_modal() && !self.delivery.modal()
                 && self.dialog.is_none() && self.confirm.is_none() && !self.tools_open
                 && !self.busy && !egui::Popup::is_any_open(ctx),
         );
+        if !uninterrupted {
+            self.control_tap.consume_hold(ctx.input(|i| i.modifiers.ctrl));
+            return;
+        }
         if self.confirm.is_none()
             && !self.delivery.modal()
             && !self.document_modal()
@@ -3623,7 +3628,6 @@ impl Workbench {
                 && !self.busy
                 && self.confirm.is_none()
                 && locks.direction().is_some()
-                && ctx.input(|i| i.focused)
                 && ctx.memory(|m| m.has_focus(Self::value_field_id()))
             {
                 locks.begin_frame(true, true);
@@ -3644,7 +3648,7 @@ impl Workbench {
         if !popup_open && self.tracing_path() && self.trace_keyboard(ctx) {
             return;
         }
-        if !popup_open && (drawing_line || starting_line || moving) && ctx.input(|i| i.focused) {
+        if !popup_open && (drawing_line || starting_line || moving) {
             if (drawing_line || moving)
                 && ctx.input(|i| alt_tap.single_release(alt_press, i.modifiers, &i.events, true))
             {
@@ -3937,17 +3941,22 @@ impl Workbench {
                 return None;
             }
             if self.value_label().is_some() {
+                // A complete measurement can arrive before the field is painted.
+                // Once it starts, suffixes (including the array 'x') belong to
+                // the same field and must not trigger tool shortcuts.
+                let mut typing = false;
                 input.events.retain(|event| {
                     if let egui::Event::Text(text) = event
-                        && text.starts_with(|ch: char| {
+                        && (typing || text.starts_with(|ch: char| {
                             ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.')
                                 || self.is_native() && ch == '='
                                 || self.tool == Tool::Zoom && ch == ','
                                 || self.is_native() && self.tool == Tool::Move
                                     && matches!(ch, '[' | '<' | '［' | '＜')
                                 || self.array_seed.is_some() && matches!(ch, 'x'|'X'|'*'|'/'|'×')
-                        })
+                        }))
                     {
+                        typing = true;
                         // A correction can arrive before the field has regained focus.
                         if self.value_invalid {
                             self.value_text.clear();
@@ -3960,6 +3969,9 @@ impl Workbench {
                     }
                     true
                 });
+                if typing {
+                    return None;
+                }
             }
             let action = self.shortcuts.consume(input, os, |action| {
                 action != Action::Search && action.visible(self)

@@ -2483,8 +2483,34 @@ impl Workbench {
             }
         }
         let groups = closed.len();
-        let instances = placements - groups;
+        Some(self.selection_counts_text([vertices, edges, faces], groups, placements - groups, 0))
+    }
+
+    pub(super) fn selection_hint_text(&self) -> Option<String> {
+        if self.part_selection.is_some() {
+            return self.multi_selection_text().map(|(_, text)| text);
+        }
+        if self.selected_guides.is_empty()
+            && self.annotations.selected_dimensions.is_empty()
+            && self.annotations.selected_labels.is_empty()
+        {
+            return None;
+        }
+        Some(self.selection_counts_text([0; 3], 0, 0, self.selected.len()).1)
+    }
+
+    fn selection_counts_text(
+        &self,
+        [vertices, edges, faces]: [usize; 3],
+        groups: usize,
+        instances: usize,
+        objects: usize,
+    ) -> (usize, String) {
+        let guides = self.selected_guides.len();
+        let dimensions = self.annotations.selected_dimensions.len();
+        let labels = self.annotations.selected_labels.len();
         let counts = [
+            (objects, "个对象", "object", "objects"),
             (vertices, "个点", "vertex", "vertices"),
             (edges, "条边", "edge", "edges"),
             (faces, "个面", "face", "faces"),
@@ -2514,7 +2540,7 @@ impl Workbench {
             })
             .collect::<Vec<_>>()
             .join(" · ");
-        Some((counts.iter().map(|row| row.0).sum(), text))
+        (counts.iter().map(|row| row.0).sum(), text)
     }
 
     fn entity_info(&mut self, ui: &mut Ui) {

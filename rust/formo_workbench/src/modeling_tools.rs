@@ -3449,7 +3449,7 @@ impl Workbench {
         }
         if self.tool == Tool::Select
             && self.array_seed.is_none()
-            && let Some((_, text)) = self.multi_selection_text()
+            && let Some(text) = self.selection_hint_text()
         {
             let exit = if self.edit_path.is_empty() {
                 ""

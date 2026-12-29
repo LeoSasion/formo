@@ -7518,6 +7518,92 @@ fn mixed_guide_array_selects_new_rows_and_always_reuses_the_original_point() {
     assert_eq!(t.saved_scene(), saved);
 }
 
+#[cfg(windows)]
+#[test]
+fn mixed_guide_array_takes_literal_suffixes_but_leaders_still_accept_ime() {
+    let mut t = mixed_drawing();
+    t.click(0.5, 0.5);
+    t.modified(0.25, 0.25, Modifiers::CTRL);
+    t.copy_move("0,1m,0");
+    t.step(vec![Input::Text("2".into())]);
+    let field = t.process_input(vec![]);
+    assert!(t.ctx.memory(|m| m.has_focus(Workbench::value_field_id())));
+    assert!(field.platform_output.ime.is_none(), "x must be a literal suffix");
+    t.step(vec![Input::Text("x".into())]);
+    t.key(Key::Enter);
+    t.step(vec![]);
+    assert_eq!(t.saved_guides().len(), 4);
+    t.key(Key::Space);
+    t.key(Key::X);
+    t.point([0., 0., 0.]);
+    t.point([1., 1., 0.]);
+    t.step(vec![]);
+    assert!(t.app.annotation_modal());
+    assert!(t.process_input(vec![]).platform_output.ime.is_some());
+}
+
+#[test]
+fn mixed_guide_array_earlier_enter_cannot_confirm_later_text() {
+    let mut t = mixed_drawing();
+    t.click(0.5, 0.5);
+    t.modified(0.25, 0.25, Modifiers::CTRL);
+    t.copy_move("0,1m,0");
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    let mut events = [true, false].map(|pressed| Input::Key {
+        key: Key::Enter, physical_key: Some(Key::Enter), pressed,
+        repeat: false, modifiers: Modifiers::NONE,
+    }).to_vec();
+    events.push(Input::Text("2x".into()));
+    t.step(events);
+    t.step(vec![]);
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.app.value_text, "2x");
+    t.key(Key::Enter);
+    assert_eq!(t.saved_guides().len(), 4);
+}
+
+#[test]
+fn mixed_guide_array_keyboard_batches_do_not_start_a_leader_or_drop_enter() {
+    for split in [1, 0, 2] {
+        let mut t = mixed_drawing();
+        t.click(0.5, 0.5);
+        t.modified(0.25, 0.25, Modifiers::CTRL);
+        let edges = t.edges().len();
+        t.copy_move("0,1m,0");
+        let mut batch = Vec::new();
+        for (index, (key, text)) in [(Key::Num2, "2"), (Key::X, "x"), (Key::Enter, "")]
+            .into_iter().enumerate()
+        {
+            if index == split && !batch.is_empty() {
+                t.step(std::mem::take(&mut batch));
+            }
+            for pressed in [true, false] {
+                batch.push(Input::Key {
+                    key, physical_key: Some(key), pressed,
+                    repeat: false, modifiers: Modifiers::NONE,
+                });
+                if pressed && !text.is_empty() {
+                    batch.push(Input::Text(text.into()));
+                }
+            }
+        }
+        t.step(batch);
+        t.step(vec![]);
+        assert_eq!(t.edges().len(), edges + 6, "split={split}, tool={:?}, value={:?}",
+            t.app.tool, t.app.value_text);
+        assert_eq!(t.saved_guides().len(), 4);
+        assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 6, 2]);
+        t.app.undo(&t.ctx);
+        t.step(vec![]);
+        assert_eq!(t.edges().len(), edges + 3);
+        t.app.run(&t.ctx, Action::Redo);
+        t.step(vec![]);
+        t.reopen();
+        assert_eq!(t.edges().len(), edges + 6);
+        assert_eq!(t.saved_guides().len(), 4);
+    }
+}
+
 #[test]
 fn mixed_guide_copy_welds_and_relayouts_with_one_history_entry() {
     let mut t = mixed_drawing();
@@ -9992,6 +10078,100 @@ fn same_material_and_outline_span_visible_independent_owners() {
     assert_eq!(t.edges().len(), 20);
 }
 
+fn custom_selection_ink(t: &mut InputTest) -> egui::Color32 {
+    t.app.edit(
+        &t.ctx,
+        json!({"op":"modeling_aids","aids":{"selected":[0.2,0.8,0.6]}}),
+    );
+    t.step(vec![]);
+    assert!(t.app.viewport.modeling_aids().selected_explicit);
+    egui::Color32::from_rgb(51, 204, 153)
+}
+
+#[test]
+fn native_aids_selection_ink_follows_vertex_and_guide_after_reopen() {
+    let mut t = mixed_drawing();
+    let ink = custom_selection_ink(&mut t);
+    t.reopen();
+    t.view(crate::viewport::CubeFace::Top);
+    let before = t.saved_scene();
+    t.click(0., 0.);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [1, 0, 0]);
+    let selected_vertex = |out: &egui::FullOutput| {
+        out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.fill == ink))
+    };
+    let vertex = t.process_input(vec![]);
+    t.click(0.25, 0.25);
+    assert_eq!(t.app.selected_guides.len(), 1);
+    let out = t.process_input(vec![]);
+    assert!(!selected_vertex(&out));
+    assert!(out.shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::LineSegment { stroke, .. } if stroke.color == ink && stroke.width == 2.)));
+    assert!(selected_vertex(&vertex));
+    assert_eq!(before, t.saved_scene());
+}
+
+#[test]
+fn native_aids_selection_hint_counts_guides_dimensions_and_labels_without_a_mesh() {
+    let mut t = annotated_square();
+    let before = t.saved_scene();
+    t.click(0.25, 1.);
+    for (chinese, expected) in [(true, "1 个辅助对象"), (false, "1 guide")] {
+        t.app.chinese = chinese;
+        let hint = t.app.tool_hint(false);
+        assert!(hint.contains(expected) && hint.contains('M'), "{hint}");
+    }
+    let note = t.text_block(0);
+    t.block_click(note);
+    t.modified(1., 0.5, Modifiers::CTRL);
+    t.modified(0.25, 1., Modifiers::CTRL);
+    for (chinese, expected) in [
+        (true, "1 个辅助对象 · 1 个尺寸 · 1 条引线文字"),
+        (false, "1 guide · 1 dimension · 1 label"),
+    ] {
+        t.app.chinese = chinese;
+        let hint = t.app.tool_hint(true);
+        assert!(hint.contains(expected), "{hint}");
+    }
+    t.key(Key::M);
+    assert!(!t.app.tool_hint(false).contains("Press M to move"));
+    t.key(Key::Escape);
+    t.key(Key::Space);
+    t.click(-0.1, -0.1);
+    assert!(!t.app.tool_hint(false).contains("1 guide"));
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn native_aids_selection_ink_for_mixed_dimension_and_leader() {
+    let mut t = annotated_square();
+    let ink = custom_selection_ink(&mut t);
+    let note = t.text_block(0);
+    t.block_click(note);
+    t.modified(1., 0.5, Modifiers::CTRL);
+    let out = t.process_input(vec![]);
+    assert_eq!(t.app.viewport.selected_dimensions, [0]);
+    assert_eq!(t.app.viewport.selected_leaders, [0]);
+    let marked: Vec<_> = out.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Text(txt) if txt.galley.job.sections[0].format.color == ink =>
+            Some(txt.galley.text()),
+        _ => None,
+    }).collect();
+    assert!(marked.contains(&"Facade"), "{marked:?}");
+    assert_eq!(marked.len(), 2, "{marked:?}");
+}
+
+#[test]
+fn native_aids_selection_ink_for_section_plane() {
+    let mut t = section_motion_fixture();
+    let ink = custom_selection_ink(&mut t);
+    t.key(Key::Space);
+    t.point([1., 1., 1.]);
+    let out = t.process_input(vec![]);
+    assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::LineSegment { stroke, .. }
+        if stroke.width == 3. && stroke.color == ink)));
+}
+
 #[test]
 fn native_aids_colors_preserve_selection_inside_groups_and_shared_definitions() {
     for component in [false, true] {
@@ -10564,6 +10744,13 @@ fn native_named_scenes_toggle_environment_in_display_panel() {
                 draw(vec![]);
             }
             let frame = draw(vec![]);
+            if en == "Model axes" {
+                // The color button already includes the current hex value.
+                let values = frame.shapes.iter().filter(|s| matches!(&s.shape,
+                    egui::Shape::Text(text) if text.galley.text().trim() == "#465A78"
+                )).count();
+                assert_eq!(values, 1);
+            }
             let pos = frame
                 .shapes
                 .iter()
@@ -22661,6 +22848,118 @@ fn preselected_drag_cancels_without_reusing_the_reference_and_handles_ctrl_mid_d
 }
 
 #[test]
+fn interrupted_capture_stays_in_source_pane_when_drag_returns_across_divider() {
+    let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[1,1]}]));
+    t.app.read_view_home(json!({"layout":"two"}));
+    t.step(vec![]);
+    t.view(crate::viewport::CubeFace::Top);
+    let slot = t.app.viewport.slot();
+    let before = t.edges();
+    t.click(0.5, 1.);
+    t.key(Key::M);
+    t.key(Key::ArrowLeft);
+    let a = t.app.viewport.replay_position([0., 0., 0.]).unwrap();
+    let b = t.app.viewport.replay_position([0., 1., 0.]).unwrap();
+    let layout = t.app.capture_native_view().layout.unwrap();
+    let button = |pos, pressed| Input::PointerButton {
+        pos,
+        pressed,
+        button: PointerButton::Primary,
+        modifiers: Modifiers::NONE,
+    };
+    t.step(vec![Input::PointerMoved(a), button(a, true)]);
+    for pos in [egui::pos2(460., 310.), egui::pos2(706., 310.), b] {
+        t.step(vec![Input::PointerMoved(pos)]);
+        assert_eq!(t.app.viewport.slot(), slot);
+        assert_eq!(t.edges(), before);
+        assert_eq!(t.app.capture_native_view().layout.unwrap(), layout);
+    }
+    t.step(vec![button(b, false), Input::PointerGone]);
+    let after = t.edges();
+    assert_eq!(after.len(), 4);
+    for corner in [[0., 0., 0.], [1., 0., 0.], [0., 2., 0.], [1., 2., 0.]] {
+        assert!(after.iter().flatten().any(|p| *p == corner), "{after:?}");
+    }
+    t.history(before);
+    t.reopen();
+    assert_eq!(t.edges(), after);
+}
+
+#[test]
+fn interrupted_line_enter_cannot_commit_a_length_across_focus_loss() {
+    let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[6,6]}]));
+    t.key(Key::L);
+    t.point([1., 1., 0.]);
+    t.hover([4., 1.04, 0.]);
+    t.with_modifiers(vec![], false, Modifiers::SHIFT);
+    assert!(t.app.line_locks.direction().is_some());
+    t.with_modifiers(vec![Input::Text("2000mm".into())], false, Modifiers::SHIFT);
+    assert_eq!(t.app.value_text, "2000mm");
+    let before = t.saved_scene();
+    let base = t.app.modeling.revision().unwrap().to_owned();
+    let mut events = vec![Input::WindowFocused(false), Input::WindowFocused(true)];
+    events.extend([true, false].map(|pressed| Input::Key {
+        key: Key::Enter,
+        physical_key: Some(Key::Enter),
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::SHIFT,
+    }));
+    t.with_modifiers(events, false, Modifiers::SHIFT);
+    t.step(vec![]);
+    assert_eq!(t.app.modeling.revision(), Some(base.as_str()));
+    assert_eq!(t.saved_scene(), before);
+    assert!(t.app.line_locks.direction().is_none());
+    assert!(matches!(t.app.gesture, Gesture::Idle));
+}
+
+#[test]
+fn interrupted_divider_drag_resets_without_stealing_the_next_press() {
+    let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[1,1]}]));
+    t.app.read_view_home(json!({"layout":"two"}));
+    t.step(vec![]);
+    let original = t.app.capture_native_view().layout.unwrap();
+    let slot = t.app.viewport.slot();
+    let start = egui::pos2(460., 300.);
+    let end = start + egui::vec2(100., 0.);
+    let button = |pos, pressed| Input::PointerButton {
+        pos, pressed, button: PointerButton::Primary, modifiers: Modifiers::NONE,
+    };
+    let dirty = t.app.dirty;
+    t.step(vec![Input::PointerMoved(start), button(start, true)]);
+    t.step(vec![Input::PointerMoved(end)]);
+    t.step(vec![Input::PointerGone, Input::PointerMoved(end), button(end, false)]);
+    assert_eq!(t.app.capture_native_view().layout.unwrap(), original);
+    assert_eq!(t.app.dirty, dirty);
+    assert_eq!(t.app.viewport.slot(), slot);
+    t.step(vec![Input::PointerGone, Input::PointerMoved(start), button(start, true)]);
+    t.step(vec![Input::PointerMoved(end), button(end, false), Input::PointerGone]);
+    assert_ne!(t.app.capture_native_view().layout.unwrap()["columns"], original["columns"]);
+    assert_eq!(t.app.viewport.slot(), slot);
+}
+
+#[test]
+fn interrupted_pointer_return_does_not_claim_a_late_click() {
+    for batched in [false, true] {
+        let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[1,1]}]));
+        let pos = t.app.viewport.replay_position([0.5, 0.5, 0.]).unwrap();
+        let button = |pressed| Input::PointerButton {
+            pos, pressed, button: PointerButton::Primary, modifiers: Modifiers::NONE,
+        };
+        let mut events = vec![Input::PointerMoved(pos), button(true)];
+        if !batched {
+            t.step(std::mem::take(&mut events));
+        }
+        events.extend([Input::PointerGone, Input::PointerMoved(pos)]);
+        t.step(events);
+        t.step(vec![button(false)]);
+        assert!(t.app.part_selection.is_none(), "batched={batched}");
+        t.click(0.5, 0.5);
+        assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 0, 1]);
+    }
+}
+
+#[test]
 fn interrupted_press_cannot_select_a_face_on_late_release() {
     for batched in [false, true] {
         let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[1,1]}]));
@@ -22686,7 +22985,7 @@ fn interrupted_press_cannot_select_a_face_on_late_release() {
 
 #[test]
 fn interrupted_drag_ignores_the_release_after_fast_refocus() {
-    for zoom in [false, true] {
+    for (zoom, pointer_gap) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[1,1]}]));
         t.click(0.5, 0.5);
         if zoom {
@@ -22705,12 +23004,13 @@ fn interrupted_drag_ignores_the_release_after_fast_refocus() {
         };
         t.step(vec![Input::PointerMoved(a), button(a, true)]);
         let camera = t.app.viewport.camera_pose();
-        t.step(vec![
-            Input::WindowFocused(false),
-            Input::WindowFocused(true),
-            Input::PointerMoved(b),
-            button(b, false),
-        ]);
+        let mut events = if pointer_gap {
+            vec![Input::PointerGone]
+        } else {
+            vec![Input::WindowFocused(false), Input::WindowFocused(true)]
+        };
+        events.extend([Input::PointerMoved(b), button(b, false)]);
+        t.step(events);
         assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
         assert_eq!(t.app.viewport.camera_pose(), camera);
         assert_eq!(t.saved_scene(), before);
@@ -31651,6 +31951,93 @@ fn native_leader_segment_crossing_matches_cue_and_fixed_dimension() {
 }
 
 #[test]
+fn native_leader_ime_escape_and_lost_focus_preserve_the_previous_text() {
+    for (escape, termination) in [
+        (true, vec![Input::Ime(egui::ImeEvent::Disabled)]),
+        (false, vec![Input::Ime(egui::ImeEvent::Disabled)]),
+        (false, vec![Input::Ime(egui::ImeEvent::Commit(String::new()))]),
+        (false, vec![Input::WindowFocused(false), Input::WindowFocused(true)]),
+    ] {
+        let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[4,4]}]));
+        t.key(Key::X);
+        t.point([0.5, 0.5, 0.]);
+        t.point([1., 3., 0.]);
+        t.step(vec![]);
+        let before = t.app.modeling.revision().unwrap().to_owned();
+        t.step(vec![
+            Input::Ime(egui::ImeEvent::Enabled),
+            Input::Ime(egui::ImeEvent::Preedit("bei".into())),
+        ]);
+        if escape {
+            t.key(Key::Escape);
+            assert!(t.app.annotation_modal());
+        }
+        t.step(termination);
+        assert_eq!(t.app.modeling.revision(), Some(before.as_str()));
+        t.submit_text(None);
+        assert_eq!(t.saved_scene()["text_labels"][0]["text"], "16.00 m²");
+    }
+}
+
+#[test]
+fn native_leader_ime_cross_pane_does_not_apply_unconfirmed_text() {
+    let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[4,4]}]));
+    t.app.read_view_home(json!({"layout":"two"}));
+    t.step(vec![]);
+    t.view(crate::viewport::CubeFace::Top);
+    let original = t.saved_scene();
+    let first = t.app.viewport.slot();
+    t.key(Key::X);
+    t.point([0., 0., 0.]);
+    let second = 1 - first;
+    let end = t.app.lookup_pane(second).unwrap().replay_position([4., 4., 0.]).unwrap();
+    t.block_click(end);
+    t.step(vec![]);
+    assert_eq!(t.app.viewport.slot(), second);
+    assert!(t.app.annotation_modal());
+    let ctrl = |key| [true, false].map(|pressed| Input::Key {
+        key,
+        physical_key: Some(key),
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    });
+    t.step(ctrl(Key::A).into());
+    t.step(vec![
+        Input::Ime(egui::ImeEvent::Enabled),
+        Input::Ime(egui::ImeEvent::Preedit("beiqiang".into())),
+    ]);
+    t.step(ctrl(Key::Enter).into());
+    assert!(t.app.annotation_modal(), "Ctrl+Enter during composition");
+    assert_eq!(t.saved_scene()["text_labels"], original["text_labels"]);
+    let mut commit = vec![Input::Ime(egui::ImeEvent::Commit("北墙".into()))];
+    commit.extend(ctrl(Key::Enter));
+    t.step(commit);
+    assert!(t.app.annotation_modal(), "do not reuse the candidate key");
+    t.key(Key::Enter);
+    t.step(vec![Input::Text("Wall A".into())]);
+    let mut refocus = vec![Input::WindowFocused(false), Input::WindowFocused(true)];
+    refocus.extend(ctrl(Key::Enter));
+    t.step(refocus);
+    assert!(t.app.annotation_modal(), "focus changed");
+    t.step(ctrl(Key::Enter).into());
+    t.step(vec![]);
+    let saved = t.saved_scene();
+    let label = &saved["text_labels"][0];
+    assert_eq!(label["text"], "北墙\nWall A");
+    assert_eq!(label["anchor"], json!([0.,0.,0.]));
+    assert_eq!(label["offset"], json!([4.,4.,0.]));
+    assert_eq!(saved["protos"], original["protos"]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene()["text_labels"], original["text_labels"]);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene()["text_labels"], saved["text_labels"]);
+}
+
+#[test]
 fn native_leader_x_defaults_drag_undo_and_reopen() {
     let mut t = InputTest::drawing(
         json!([{"op":"polygon","vertices":[[0,0],[4,0],[4,4],[0,4]],"holes":[[[1,1],[1,3],[3,3],[3,1]]]}]),
@@ -31795,6 +32182,53 @@ fn native_section_box_pick_visible_face_away_from_center_and_type() {
     let after = t.saved_scene();
     assert!((after["sections"][0]["shape"]["hi"][2].as_f64().unwrap() - 1.7).abs() < 1e-10);
     crossed_history(&mut t, &original);
+}
+
+#[test]
+fn native_section_box_pointer_loss_respects_release_order() {
+    for drop_click in [false, true] {
+        for interrupted in [true, false] {
+            let mut t = box_motion_fixture();
+            let before = t.saved_scene();
+            let revision = t.app.modeling.revision().unwrap().to_string();
+            let start = [2.1, 1., 1.];
+            let a = t.app.viewport.replay_position(start).unwrap();
+            let b = t.app.viewport.replay_position([1.6, 1., 1.]).unwrap();
+            let button = |pos, pressed| Input::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            if drop_click {
+                t.point(start);
+                t.step(vec![Input::PointerMoved(b), button(b, true)]);
+            } else {
+                t.step(vec![Input::PointerMoved(a), button(a, true)]);
+                t.step(vec![Input::PointerMoved(b)]);
+            }
+            assert!(t.app.annotations.box_overlay().is_some());
+            assert_eq!(t.saved_scene(), before);
+            if interrupted {
+                t.step(vec![Input::PointerGone, Input::PointerMoved(b), button(b, false)]);
+            } else {
+                t.step(vec![button(b, false), Input::PointerGone]);
+            }
+            t.step(vec![]);
+            assert!(t.app.annotations.box_overlay().is_none());
+            assert!(t.app.box_distance().is_none());
+            if interrupted {
+                assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+                assert_eq!(t.saved_scene(), before);
+            } else {
+                let after = t.saved_scene();
+                let x = after["sections"][0]["shape"]["hi"][0].as_f64().unwrap();
+                assert!((x - 1.6).abs() < 1e-5, "drop_click={drop_click}, x={x}");
+                assert_eq!(after["protos"], before["protos"]);
+                crossed_history(&mut t, &before);
+            }
+        }
+    }
 }
 
 #[test]

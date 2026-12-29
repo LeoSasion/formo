@@ -424,7 +424,61 @@ enum Dialog {
         text: String,
         measured: Option<String>,
         automatic: bool,
+        preedit: Option<String>,
     },
+}
+
+// egui writes an unconfirmed IME candidate into the edit buffer. Keep
+// that buffer local to the dialog until the user confirms the candidate.
+fn annotation_text_input(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    preedit: &mut Option<String>,
+    hint: &str,
+    uninterrupted: bool,
+) -> (egui::Response, bool) {
+    use egui::{Event, ImeEvent};
+    let mut pending = !uninterrupted || preedit.is_some();
+    let mut commit = false;
+    let mut discard = false;
+    let mut escape = false;
+    ui.input_mut(|input| {
+        for event in &input.events {
+            match event {
+                Event::Ime(ImeEvent::Preedit(mark)) => {
+                    pending = true;
+                    preedit.get_or_insert_with(|| text.clone());
+                    discard = mark.is_empty();
+                }
+                Event::Ime(ImeEvent::Commit(value)) => {
+                    pending = true;
+                    commit = !value.is_empty();
+                    discard = !commit;
+                }
+                Event::Ime(ImeEvent::Disabled) => discard = true,
+                _ => {}
+            }
+        }
+        if pending {
+            // The key used to select or dismiss a candidate belongs to the IME.
+            escape = input.key_pressed(Key::Escape);
+            input.events.retain(|event| {
+                !matches!(event, Event::Key { key: Key::Enter | Key::Escape, .. })
+            });
+        }
+    });
+    let response = chrome::multiline_text(ui, preedit.as_mut().unwrap_or(text), hint);
+    if commit && uninterrupted {
+        if let Some(confirmed) = preedit.take() {
+            *text = confirmed;
+        }
+    } else if discard || !uninterrupted || response.lost_focus() || escape {
+        *preedit = None;
+    }
+    if escape && uninterrupted {
+        response.request_focus();
+    }
+    (response, pending)
 }
 
 impl Annotations {
@@ -710,6 +764,7 @@ impl Workbench {
                                 text: row.text.clone(),
                                 measured: Some(row.measured.clone()),
                                 automatic: false,
+                                preedit: None,
                             });
                         }
                     } else {
@@ -790,6 +845,7 @@ impl Workbench {
                             text: row.text.clone(),
                             measured: None,
                             automatic: false,
+                            preedit: None,
                         });
                     }
                 } else {
@@ -1765,6 +1821,7 @@ impl Workbench {
                     text,
                     measured: None,
                     automatic: false,
+                    preedit: None,
                 });
             }
         }
@@ -1961,6 +2018,7 @@ impl Workbench {
         };
         let mut cancel = false;
         let mut submit = false;
+        let mut editing_candidate = false;
         let response = chrome::modal(ctx, "annotation-edit", |ui| {
             ui.set_width(chrome::dialog_width(ctx, 396.0));
             let mut shortcut = false;
@@ -2093,6 +2151,7 @@ impl Workbench {
                     text,
                     measured,
                     automatic,
+                    preedit,
                     ..
                 } => {
                     chrome::dialog_title(
@@ -2111,8 +2170,11 @@ impl Workbench {
                         ui.label(RichText::new(format!("<> = {measured}")).color(MUTED));
                     }
                     if !*automatic {
-                        let input =
-                            chrome::multiline_text(ui, text, self.t("Enter text…", "输入文字…"));
+                        let (input, pending) = annotation_text_input(
+                            ui, text, preedit, self.t("Enter text…", "输入文字…"),
+                            ctx.input(|i| self.uninterrupted_input(i)),
+                        );
+                        editing_candidate = pending;
                         if std::mem::take(&mut self.annotations.focus_leader_text) {
                             input.request_focus();
                         }
@@ -2163,6 +2225,7 @@ impl Workbench {
                 } else {
                     label
                 };
+                let valid = valid && !editing_candidate;
                 let apply = ui.add_enabled(valid, chrome::dialog_primary(label));
                 #[cfg(all(feature = "qa-benchmark", not(target_arch = "wasm32")))]
                 if matches!(&dialog, Dialog::CutStyle { .. }) {
@@ -2986,6 +3049,7 @@ impl Workbench {
                             Some(Dialog::Text {
                                 update: json!({"op":format!("{kind}_edit"),"id":id}),
                                 automatic: measured.is_some() && text.is_empty(),
+                                preedit: None,
                                 text: text.clone(),
                                 measured: measured.cloned(),
                             }),

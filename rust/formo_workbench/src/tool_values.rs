@@ -745,6 +745,12 @@ impl Workbench {
                 })
                 .inner
                 .labelled_by(label.id);
+            // A Windows IME can turn "x" or "mm" into a candidate and
+            // consume Enter. Only the measurements field needs literal keys.
+            #[cfg(windows)]
+            if self.is_native() && response.has_focus() {
+                ui.output_mut(|output| output.ime = None);
+            }
             if !placeholder.is_empty() && self.value_text.is_empty()
                 && (self.confirmed_value.is_some() || self.tool == Tool::Rectangle)
             {
@@ -788,7 +794,24 @@ impl Workbench {
                     state.store(ui.ctx(), response.id);
                 }
             };
-            if std::mem::take(&mut self.value_focus) {
+            let starting = std::mem::take(&mut self.value_focus);
+            let lost_focus = response.lost_focus();
+            let enter = ui.input(|input| {
+                if !input.key_pressed(Key::Enter) {
+                    return false;
+                }
+                if !starting {
+                    return lost_focus;
+                }
+                // keyboard() already collected the first frame's text. Only
+                // an Enter following that text can submit the new value.
+                !self.value_invalid && input.raw.events.iter().rev().find_map(|event| match event {
+                    egui::Event::Text(_) => Some(false),
+                    egui::Event::Key { key: Key::Enter, pressed: true, .. } => Some(true),
+                    _ => None,
+                }) == Some(true)
+            });
+            if starting && !enter {
                 focus(self.value_invalid, &self.value_text);
             }
             if response.lost_focus()
@@ -799,8 +822,9 @@ impl Workbench {
                 self.value_invalid = false;
                 self.error = None;
             }
-            let enter = response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-            if (apply.clicked() || enter) && !self.busy && !self.value_text.trim().is_empty() {
+            if (apply.clicked() || enter) && !self.busy && !self.value_text.trim().is_empty()
+                && ui.input(|input| self.uninterrupted_input(input))
+            {
                 let text = std::mem::take(&mut self.value_text);
                 self.error = None;
                 self.value_invalid = false;

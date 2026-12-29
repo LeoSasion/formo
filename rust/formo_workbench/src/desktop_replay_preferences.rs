@@ -1616,6 +1616,10 @@ impl Replay {
                         pos.x -= 22.;
                     }
                 }
+                if n == 53 {
+                    // The release must still land at 0.4 before the cursor leaves.
+                    raw.events.push(Event::PointerGone);
+                }
             }
             _ => unreachable!(),
         }
@@ -2084,10 +2088,11 @@ impl Replay {
         ctx: &Context,
         raw: &mut RawInput,
         n: u16,
+        suite: &str,
     ) -> Result<(), String> {
         use crate::app::Gesture;
         match n {
-            0..=6 => self.mixed_preview_cycle(ctx, raw, n, "focus-return.fm")?,
+            0..=6 => self.mixed_preview_cycle(ctx, raw, n, &format!("{suite}.fm"))?,
             7 => key(raw, Key::M, Modifiers::NONE),
             8 | 12 => self.pointer(raw, [0., 0., 0.], Some(true))?,
             9 | 13 => self.pointer(raw, [0., 1., 0.], None)?,
@@ -2095,7 +2100,11 @@ impl Replay {
                 check(matches!(self.app.gesture, Gesture::MoveLinked { .. }), "drag the face")?;
                 let revision = self.app.modeling.revision().ok_or("missing revision")?.to_owned();
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new("before-focus-loss"), revision));
-                raw.events.extend([Event::WindowFocused(false), Event::WindowFocused(true)]);
+                if suite == "pointer-return" {
+                    raw.events.push(Event::PointerGone);
+                } else {
+                    raw.events.extend([Event::WindowFocused(false), Event::WindowFocused(true)]);
+                }
                 self.pointer(raw, [0., 1., 0.], Some(false))?;
             }
             11 => {
@@ -2103,7 +2112,7 @@ impl Replay {
                 check(
                     self.app.modeling.revision() == revision.as_deref()
                         && !self.app.dirty && matches!(self.app.gesture, Gesture::Idle),
-                    "focus loss must cancel the drag before release",
+                    "interrupted capture must cancel the drag before release",
                 )?;
                 key(raw, Key::M, Modifiers::NONE);
             }
@@ -7597,8 +7606,10 @@ impl Replay {
         ctx: &Context,
         raw: &mut RawInput,
         n: u16,
+        suite: &str,
     ) -> Result<(), String> {
-        let file = "annotation-values.fm";
+        let ime = suite == "leader-ime";
+        let file = if ime { "leader-ime.fm" } else { "annotation-values.fm" };
         let path = self.path.with_file_name(file);
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let plain = Modifiers::NONE;
@@ -7625,7 +7636,7 @@ impl Replay {
                 "move the dimension line and preserve its anchors",
             )?;
             check(
-                l["text"] == "Facade"
+                l["text"] == (if ime { "北墙\nWall A" } else { "Facade" })
                     && l["anchor"] == json!([0., 2., 0.])
                     && close(&l["offset"][0], 1.)
                     && close(&l["offset"][1], -0.5 + delta),
@@ -7634,9 +7645,30 @@ impl Replay {
             Ok(())
         };
         eprintln!(
-            "annotation-values {n} dims={:?} labels={:?}",
+            "{suite} {n} dims={:?} labels={:?}",
             self.app.annotations.selected_dimensions, self.app.annotations.selected_labels
         );
+        // Exercise an IME candidate on the same anchored dimension and
+        // label. Continue through movement, history and reopening.
+        if ime && (19..=23).contains(&n) {
+            check(self.app.annotation_modal(), "keep editing the leader until explicit apply")?;
+            match n {
+                19 => raw.events.extend([
+                    Event::Ime(egui::ImeEvent::Enabled),
+                    Event::Ime(egui::ImeEvent::Preedit("beiqiang".into())),
+                ]),
+                20 => key(raw, Key::Enter, ctrl),
+                21 => {
+                    raw.events.push(Event::Ime(egui::ImeEvent::Commit("北墙".into())));
+                    key(raw, Key::Enter, ctrl);
+                }
+                22 => key(raw, Key::Enter, plain),
+                23 => raw.events.push(Event::Text("Wall A".into())),
+                _ => unreachable!(),
+            }
+            return Ok(());
+        }
+        let n = if ime && n >= 24 { n - 4 } else { n };
         match n {
             0 | 41 => {
                 if n == 0 {
@@ -7753,7 +7785,7 @@ impl Replay {
                 )?;
                 inspect(0.25)?;
                 if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
-                    let file = std::path::PathBuf::from(dir).join("annotation-values.png");
+                    let file = std::path::PathBuf::from(dir).join(format!("{suite}.png"));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
                 }
             }
@@ -12886,7 +12918,7 @@ impl Replay {
                 check(self.app.objects.len()==3 && self.app.array_seed.is_some(), "first local copy")?;
                 raw.events.push(Event::Text("2000mm".into()));
             }
-            14 | 19 | 26 | 50 | 56 => key(raw, Key::Enter, plain),
+            14 | 19 | 50 | 56 => key(raw, Key::Enter, plain),
             15 | 20 | 51 => {
                 check(matches!(self.app.dialog, Some(crate::app::actions::Dialog::ReplaceArray(_))),
                     "review before changing a copy")?;
@@ -12897,7 +12929,16 @@ impl Replay {
             16 | 17 => check(self.app.dialog.is_none() && !panel(2., 2.), "cancel correction")?,
             21..=23 | 52..=54 => click(ctx, raw, n - if n < 24 { 21 } else { 52 }, "qa-replace-copies")?,
             24 => check(panel(2., 2.), "exact linear spacing")?,
-            25 => raw.events.push(Event::Text("2x".into())),
+            25 => {
+                // Fast input includes a real X key event as well as the
+                // printable character and Enter before the next repaint.
+                key(raw, Key::Num2, plain);
+                raw.events.push(Event::Text("2".into()));
+                key(raw, Key::X, plain);
+                raw.events.push(Event::Text("x".into()));
+                key(raw, Key::Enter, plain);
+            }
+            26 => check(self.app.selected.len() == 2, "submit 2x without a second Enter")?,
             27 | 31 => {
                 check(panel(2., 2.) && panel(2., 4.), "linear array with revised step")?;
                 if n == 27 {

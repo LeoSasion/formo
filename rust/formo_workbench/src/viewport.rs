@@ -2635,6 +2635,9 @@ impl Viewport {
         if !line_start || !primary_down {
             self.line_ctrl_down = false;
         }
+        // PointerGone after a valid release clears hover, but the captured
+        // drag still has its endpoint. Earlier interruptions revoke ownership.
+        let positioned = positioned || (owns_pointer && released.is_some());
         // A fast drag can arrive entirely between repaints, after egui has
         // already cleared its press origin. Keep the origin through release.
         if !focused || !positioned || press_origin.is_some() {
@@ -3884,6 +3887,7 @@ impl Viewport {
                 editing_box.map(|(section, _)| section.uid),
                 sections.selected,
                 &self.selected_dimensions,
+                &self.selected_leaders,
             );
         }
         #[cfg(not(target_arch="wasm32"))]
@@ -3909,24 +3913,25 @@ impl Viewport {
             {
                 label.preview_offset(&painter, frame, rect, translation.w_axis.truncate());
             }
+            let ink = visible.selection_ink(MARKER);
             draw_path(
                 &painter,
                 frame,
                 rect,
                 [label.anchor, label.position].map(Vec3::from_array),
                 false,
-                Stroke::new(2_f32, MARKER),
+                Stroke::new(2_f32, ink),
             );
             if let Some((pos, align)) = label.text_origin(frame, rect) {
                 let layout = painter.layout_no_wrap(
                     label.text.clone(),
                     egui::FontId::proportional(14.),
-                    MARKER,
+                    ink,
                 );
                 painter.rect_stroke(
                     align.anchor_size(pos, layout.size()).expand(3.),
                     2.,
-                    Stroke::new(1_f32, MARKER),
+                    Stroke::new(1_f32, ink),
                     egui::StrokeKind::Outside,
                 );
             }
@@ -4334,7 +4339,7 @@ impl Viewport {
                     && self.geometry.visible_at(CursorProjection { frame, rect, pointer: pixel }, point, pixel)
                 {
                     painter.circle_filled(pixel, 5., Color32::WHITE);
-                    painter.circle_filled(pixel, 3.7, MARKER);
+                    painter.circle_filled(pixel, 3.7, visible.selection_ink(MARKER));
                 }
             }
         }
@@ -7655,8 +7660,13 @@ impl Geometry {
             || !self.section_cut_lines.is_empty()
     }
 
+    fn selection_ink(&self, fallback: Color32) -> Color32 {
+        let aids = self.modeling_aids;
+        if aids.selected_explicit { aid_color(aids.selected) } else { fallback }
+    }
+
     pub(super) fn draw_annotations(&self, painter: &egui::Painter, frame: Frame, rect: Rect) {
-        self.draw_annotations_with_box(painter, frame, rect, None, None, &[]);
+        self.draw_annotations_with_box(painter, frame, rect, None, None, &[], &[]);
     }
 
     fn draw_dimension(
@@ -7722,6 +7732,7 @@ impl Geometry {
         editing: Option<u64>,
         selected_plane: Option<u64>,
         selected: &[usize],
+        selected_leaders: &[usize],
     ) {
         let aids = self.modeling_aids;
         if aids.show_section_cuts && !self.section_cut_lines.is_empty() {
@@ -7737,15 +7748,13 @@ impl Geometry {
         {
             section.paint(painter, frame, rect);
         }
-        let ink = INK.gamma_multiply(0.88);
-        let line = Stroke::new(1.0_f32, ink);
         for section in &self.section_frames {
             let normal = Vec3::from_array(section.normal).normalize_or_zero();
             if normal.length_squared() < 0.1 {
                 continue;
             }
             let stroke = if selected_plane == Some(section.uid) {
-                Stroke::new(3.0_f32, MARKER)
+                Stroke::new(3.0_f32, self.selection_ink(MARKER))
             } else if section.active {
                 Stroke::new(1.0_f32, aid_color(aids.section_active))
             } else {
@@ -7779,7 +7788,7 @@ impl Geometry {
                     .index()
                     .is_some_and(|i| selected.binary_search(&i).is_ok());
             let ink = if marked {
-                MARKER
+                self.selection_ink(MARKER)
             } else {
                 Color32::from_rgb(r, g, b)
             };
@@ -7791,7 +7800,13 @@ impl Geometry {
                 Stroke::new(if marked { 2_f32 } else { 1_f32 }, ink),
             );
         }
+        let normal = INK.gamma_multiply(0.88);
+        let selected_text = self.selection_ink(normal);
         for label in &self.text_labels {
+            let marked = !selected_leaders.is_empty()
+                && label.index().is_some_and(|i| selected_leaders.binary_search(&i).is_ok());
+            let ink = if marked { selected_text } else { normal };
+            let line = Stroke::new(1.0_f32, ink);
             let anchor = Vec3::from_array(label.anchor);
             let at = Vec3::from_array(label.position);
             draw_path(painter, frame, rect, [anchor, at], false, line);
@@ -7859,7 +7874,7 @@ impl Geometry {
                 .native_index
                 .is_some_and(|id| selected.contains_key(&id))
             {
-                Stroke::new(2.0_f32, MARKER)
+                Stroke::new(2.0_f32, self.selection_ink(MARKER))
             } else {
                 stroke
             };
@@ -7890,8 +7905,7 @@ impl Geometry {
         objects: impl Iterator<Item = &'a str>,
         transform: impl Fn(Vec3) -> Vec3,
     ) {
-        let aids = self.modeling_aids;
-        let color = if aids.selected_explicit { aid_color(aids.selected) } else { MARKER.gamma_multiply(0.72) };
+        let color = self.selection_ink(MARKER.gamma_multiply(0.72));
         let stroke = Stroke::new(1.4_f32, color);
         let mut wire = HashSet::new();
         for object in objects {

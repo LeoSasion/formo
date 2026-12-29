@@ -505,8 +505,6 @@ impl Workbench {
                 if color_picker(ui, &mut value, t(en, zh), chinese) {
                     changes.insert(key.into(), json!(value));
                 }
-                let [r, g, b] = value.map(|channel| (channel * 255.0).round() as u8);
-                ui.label(RichText::new(format!("#{r:02X}{g:02X}{b:02X}")).color(MUTED));
             });
         }
         if self.is_native() {

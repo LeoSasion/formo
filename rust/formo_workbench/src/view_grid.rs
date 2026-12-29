@@ -930,6 +930,30 @@ impl Workbench {
         }
     }
 
+    pub(super) fn uninterrupted_input(&self, input: &egui::InputState) -> bool {
+        // A cursor may leave and return between repaints. Only an
+        // interruption between press and release breaks capture. A
+        // leave before a new press must not swallow the first click.
+        let mut held = self.view_grid.pointer.map(|p| p.button)
+            .or_else(|| self.view_grid.dragging.map(|_| egui::PointerButton::Primary));
+        let interrupted = input.events.iter().any(|event| match event {
+            egui::Event::WindowFocused(false) => true,
+            egui::Event::PointerGone => held.is_some(),
+            egui::Event::PointerButton { button, pressed, .. } => {
+                if *pressed && matches!(button, egui::PointerButton::Primary
+                    | egui::PointerButton::Secondary | egui::PointerButton::Middle)
+                {
+                    held.get_or_insert(*button);
+                } else if !*pressed && held == Some(*button) {
+                    held = None;
+                }
+                false
+            }
+            _ => false,
+        });
+        input.focused && !interrupted && (held.is_none() || input.pointer.hover_pos().is_some())
+    }
+
     pub(super) fn model_panes(
         &mut self,
         ui: &mut Ui,
@@ -937,12 +961,6 @@ impl Workbench {
         render: Option<&RenderState>,
     ) -> Option<ViewportCursor> {
         let rect = ui.available_rect_before_wrap();
-        let (panes, bars) = arrange(
-            self.view_grid.layout,
-            self.view_grid.lines,
-            self.view_grid.expanded,
-            rect,
-        );
         let (start, down, focused, hover) = ui.input(|input| {
             let start = input.events.iter().find_map(|event| match event {
                 egui::Event::PointerButton {
@@ -966,15 +984,13 @@ impl Workbench {
                 self.view_grid
                     .pointer
                     .is_some_and(|press| input.pointer.button_down(press.button)),
-                // Focus may have returned by the time the frame is painted.
-                // Never attach the old gesture to a release across that gap.
-                input.focused && !input.events.iter().any(|event| {
-                    matches!(event, egui::Event::WindowFocused(false))
-                }),
+                self.uninterrupted_input(input),
                 input.pointer.hover_pos(),
             )
         });
-        if !focused || (self.view_grid.pointer.is_some() && hover.is_none()) {
+        if !focused {
+            // Restore split positions before auto-fitting cameras for this frame.
+            self.cancel_divider_drag();
             self.view_grid.pointer = None;
             self.cancel_native_line();
             if !self.busy {
@@ -982,6 +998,12 @@ impl Workbench {
             }
             self.viewport.cancel_model_press();
         }
+        let (panes, bars) = arrange(
+            self.view_grid.layout,
+            self.view_grid.lines,
+            self.view_grid.expanded,
+            rect,
+        );
         let blocked = self.document_modal()
             || self.delivery.modal()
             || self.confirm.is_some()
@@ -1017,7 +1039,6 @@ impl Workbench {
         {
             self.view_grid.notice_press = None;
         }
-        self.check_box_grip(focused && !blocked && hover.is_some());
         let on_pane = |position: Pos2| {
             panes
                 .iter()
@@ -1057,6 +1078,12 @@ impl Workbench {
                 activated,
             });
         }
+        // A captured release still has its own endpoint when the cursor
+        // leaves after mouse-up. An earlier interruption revoked capture.
+        let finishing_grip = self.view_grid.pointer.is_some_and(|press| {
+            press.button == egui::PointerButton::Primary && ui.input(|i| i.pointer.primary_released())
+        });
+        self.check_box_grip(focused && !blocked && (hover.is_some() || finishing_grip));
         let active = self.viewport.slot();
         #[cfg(windows)]
         self.navigate_ndof(

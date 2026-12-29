@@ -135,6 +135,7 @@ impl Suites {
                     | "family-turn"
                     | "zoom-lens"
                     | "focus-return"
+                    | "pointer-return"
                     | "fold-move"
                     | "fold-box"
                     | "fold-turn"
@@ -165,6 +166,7 @@ impl Suites {
                     | "multi-values"
                     | "aid-values"
                     | "annotation-values"
+                    | "leader-ime"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -3747,7 +3749,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 11681 {
+        while n == 0 && self.clipboard_phase < 11758 {
             let (name, end) = match self.clipboard_phase {
                 0..=1129 => ("clipboard", 1130),
                 1130..=1162 => ("scenes", 1163),
@@ -3939,7 +3941,9 @@ impl Replay {
                 11486..=11538 => ("parts-panel", 11539),
                 11539..=11574 => ("split-parts", 11575),
                 11575..=11614 => ("part-skins", 11615),
-                _ => ("brick-scale", 11681),
+                11615..=11680 => ("brick-scale", 11681),
+                11681..=11696 => ("pointer-return", 11697),
+                _ => ("leader-ime", 11758),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4075,8 +4079,9 @@ impl Replay {
                     let steps = if name == "brick-honeycomb" { 71 } else { 79 };
                     self.brick_detail_cycle(ctx, raw, name, self.clipboard_phase - (end - steps))?
                 }
-                "annotation-values" => {
-                    self.annotation_values_cycle(ctx, raw, self.clipboard_phase - 6855)?
+                "annotation-values" | "leader-ime" => {
+                    let start = if name == "annotation-values" { 6855 } else { 11697 };
+                    self.annotation_values_cycle(ctx, raw, self.clipboard_phase - start, name)?
                 }
                 "brick-mixed" => self.brick_mixed_cycle(ctx,raw,self.clipboard_phase-6438)?,
                 "brick-bonds" => self.brick_bonds_cycle(ctx, raw, self.clipboard_phase - 6223)?,
@@ -4212,7 +4217,10 @@ impl Replay {
                 "turn-flat" => self.fold_turn_cycle(ctx, raw, self.clipboard_phase - 9478, true)?,
                 "fold-box" => self.fold_box_cycle(ctx, raw, self.clipboard_phase - 9416)?,
                 "fold-move" => self.fold_move_cycle(ctx, raw, self.clipboard_phase - 9378)?,
-                "focus-return" => self.focus_return_cycle(ctx, raw, self.clipboard_phase - 9362)?,
+                "focus-return" | "pointer-return" => {
+                    let start = if name == "focus-return" { 9362 } else { 11681 };
+                    self.focus_return_cycle(ctx, raw, self.clipboard_phase - start, name)?
+                }
                 "zoom-lens" => self.zoom_lens_cycle(ctx, raw, self.clipboard_phase - 9336)?,
                 "family-turn" => self.family_turn_cycle(ctx, raw, self.clipboard_phase - 9305)?,
                 "direct-turn" => self.direct_turn_cycle(ctx, raw, self.clipboard_phase - 9276)?,
@@ -4359,6 +4367,7 @@ impl Replay {
                     | "family-turn"
                     | "zoom-lens"
                     | "focus-return"
+                    | "pointer-return"
                     | "fold-move"
                     | "fold-box"
                     | "fold-turn"
@@ -4389,6 +4398,7 @@ impl Replay {
                     | "multi-values"
                     | "aid-values"
                     | "annotation-values"
+                    | "leader-ime"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -4476,8 +4486,13 @@ impl Replay {
                     | "calculation"
             ) {
                 self.clipboard_phase += 1;
-                // The length field must see Shift held across consecutive keystrokes.
-                self.skip = if name == "line-lock" && raw.modifiers.shift { 0 } else { 2 };
+                // Keep Shift held across keystrokes. Do not pad component
+                // clicks with idle frames that can outlast the double-click
+                // interval on a software adapter.
+                let continuous = (name == "line-lock" && raw.modifiers.shift)
+                    || (matches!(name, "weld-scope" | "weld-family" | "move-coordinates")
+                        && raw.events.iter().any(|e| matches!(e, Event::PointerButton { .. })));
+                self.skip = if continuous { 0 } else { 2 };
             }
             if self.clipboard_phase == end {
                 self.finish_suite(name);
@@ -5253,7 +5268,24 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     #[cfg(windows)]
-    let options = crate::with_windows_graphics(options)?;
+    let options = if std::env::var("FORMO_QA_WARP").as_deref() == Ok("1") {
+        let mut options = options;
+        let eframe::egui_wgpu::WgpuSetup::CreateNew(config) = &mut options.wgpu_options.wgpu_setup
+        else {
+            return Err(Error::other("expected a new QA graphics context").into());
+        };
+        config.native_adapter_selector = Some(std::sync::Arc::new(|adapters, surface| {
+            adapters.iter().find(|adapter| {
+                let info = adapter.get_info();
+                info.backend == wgpu::Backend::Dx12
+                    && info.device_type == wgpu::DeviceType::Cpu
+                    && surface.is_none_or(|s| adapter.is_surface_supported(s))
+            }).cloned().ok_or_else(|| "DX12 software adapter unavailable".to_owned())
+        }));
+        options
+    } else {
+        crate::with_windows_graphics(options)?
+    };
     let (tx, rx) = mpsc::channel();
     eframe::run_native(
         "FORMO · Desktop replay",
