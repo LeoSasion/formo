@@ -706,6 +706,10 @@ impl Workbench {
             (Tool::Offset, Gesture::Offset { .. }) => {
                 (self.t("Offset", "偏移"), self.units.length(self.value_offset))
             }
+            (Tool::Offset, _) if self.last_offset.is_some() => (
+                self.t("Offset", "偏移"),
+                self.last_offset.map(|d| self.units.document.length.format(d)).unwrap_or_default(),
+            ),
             _ => return None,
         })
     }
@@ -881,7 +885,9 @@ impl Workbench {
                     self.value_text = text;
                     self.value_invalid = true;
                     focus(true, &self.value_text);
-                    if self.tool != Tool::RotatedRectangle || self.error.is_none() {
+                    if self.error.is_none()
+                        || self.tool != Tool::RotatedRectangle && !self.drawing_surface_circle()
+                    {
                         self.error = Some(
                             self.t("Check the value and try again.", "请检查输入数值后重试。")
                                 .to_owned(),
@@ -1342,8 +1348,10 @@ impl Workbench {
                 (self.tool == Tool::Arc || matches!(self.gesture, Gesture::Idle)).then_some(text)
             });
             if let Some(segments) = segments {
-                let minimum = if arc { 2 } else { 3 };
+                let inset = self.drawing_surface_circle();
+                let minimum = if inset { 12 } else if arc { 2 } else { 3 };
                 let maximum = match (self.is_native(), self.tool) {
+                    _ if inset => 256,
                     (true, Tool::Pie) => 510,
                     (true, Tool::Circle | Tool::Polygon) => 512,
                     _ => 720,
@@ -1354,6 +1362,12 @@ impl Workbench {
                     .ok()
                     .filter(|n| (minimum..=maximum).contains(n))
                 else {
+                    if inset {
+                        self.error = Some(self.t(
+                            "Use 12–256 segments for a circle on a face. Try 24s.",
+                            "面内圆需 12–256 段，试试输入 24s。",
+                        ).into());
+                    }
                     return false;
                 };
                 #[cfg(not(target_arch = "wasm32"))]
@@ -1824,6 +1838,10 @@ impl Workbench {
                 }
                 if self.is_native() {
                     let rim = self.value_point.map_or(start.position, |p| p.position);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.tool == Tool::Circle && matches!(self.gesture, Gesture::Drawing(_, Some(_))) {
+                        return self.finish_surface_circle(ctx, rim, Some(entered));
+                    }
                     let op = if self.tool == Tool::Circle {
                         "circle"
                     } else {
@@ -1898,7 +1916,7 @@ impl Workbench {
                 }
                 self.finish_rotation(ctx, angle_deg);
             }
-            (Tool::Offset, Gesture::Offset { id, .. }) => {
+            (Tool::Offset, Gesture::Offset { .. }) => {
                 let mut distance = entered;
                 if distance.abs() < 0.0001 {
                     return false;
@@ -1907,8 +1925,7 @@ impl Workbench {
                 {
                     distance = -distance;
                 }
-                let command = json!({ "op":"offset", "id":id, "distance":distance });
-                self.edit_gesture(ctx, command, Gesture::Idle);
+                self.commit_offset(ctx, distance);
             }
             (Tool::CenterArc | Tool::Pie | Tool::Protractor, Gesture::Sketch { start, second: Some(base) }) => {
                 if value.abs() < 0.00001 || value.abs() > std::f32::consts::PI {

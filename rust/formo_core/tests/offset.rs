@@ -28,6 +28,110 @@ fn rect() -> Value {
 }
 
 #[test]
+fn offset_on_prism_side_partitions_the_original_support_and_reopens_for_recess() {
+    let mut doc = Document::default();
+    let made = ok(
+        &mut doc,
+        "apply",
+        json!([rect(), {"op":"extrude","target":{"ref":"r"},"height":3000}]),
+    );
+    let target = json!({"id":made["events"][0]["changes"]["created"][0]});
+    let before = doc.export_fm();
+    let input = ok(&mut doc, "query", json!([read(&target)]));
+    let graph = &input["results"][0]["definitions"][0];
+    let side = graph["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|rings| {
+            rings[0]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|i| graph["points"][i.as_u64().unwrap() as usize][1] == 0.0)
+        })
+        .unwrap();
+    let mut edit = offset(&target, 200.);
+    edit["edit"]["face"] = json!(side);
+    edit["expected"] = input["results"][0]["instances"][0]["handle"].clone();
+    let batch = json!([edit, read(&target)]);
+    let preview = ok(&mut doc, "preview", batch.clone());
+    assert_eq!(preview["events"], json!([]));
+    assert_eq!(doc.export_fm(), before);
+    let applied = ok(&mut doc, "apply", batch);
+    assert_eq!(preview["results"], applied["results"]);
+    assert_eq!(applied["events"].as_array().unwrap().len(), 1);
+    let inset = &applied["results"][1]["definitions"][0];
+    assert_eq!(inset["faces"].as_array().unwrap().len(), 7);
+    for i in 0..6 {
+        if i != side {
+            assert_eq!(inset["faces"][i], graph["faces"][i]);
+        }
+    }
+    let mut ring = inset["faces"][side][1].as_array().unwrap().clone();
+    ring.reverse();
+    assert_eq!(inset["faces"][6][0], json!(ring));
+    for corner in ring {
+        let v = &inset["points"][corner.as_u64().unwrap() as usize];
+        assert_eq!(v[1], 0.0);
+        for (k, n) in [(0, 8.0), (2, 3.0)] {
+            let x = v[k].as_f64().unwrap();
+            assert!((x.min(n - x) - 0.2).abs() < 1e-6);
+        }
+    }
+    let frame = doc.export_fm();
+    let stale = send(&mut doc, "apply", json!([edit]));
+    assert_eq!(stale["error"]["code"], "conflict");
+    assert_eq!(doc.export_fm(), frame);
+    ok(&mut doc, "undo", json!([]));
+    assert_eq!(doc.export_fm(), before);
+    ok(&mut doc, "redo", json!([]));
+    assert_eq!(doc.export_fm(), frame);
+    let mut reopened = Document::from_fm(&frame).unwrap();
+    let mut repeat = offset(&target, 100.);
+    let current = ok(&mut reopened, "query", json!([read(&target)]));
+    let handle = &current["results"][0]["instances"][0]["handle"];
+    repeat["expected"] = handle.clone();
+    repeat["edit"]["face"] = json!(6);
+    // The original inset still has a depth handle. A second loop inside
+    // it must not silently retire that control.
+    let nested = send(&mut reopened, "preview", json!([repeat]));
+    assert_eq!(nested["error"]["code"], "opening_controls");
+    assert_eq!(nested["events"], json!([]));
+    for dist in [-100., 1500.] {
+        repeat["edit"]["distance"] = json!(dist);
+        let failed = send(&mut reopened, "apply", json!([repeat]));
+        assert_eq!(failed["ok"], false);
+        assert_eq!(failed["events"], json!([]));
+        assert_eq!(reopened.export_fm(), frame);
+    }
+    let r = ok(
+        &mut reopened,
+        "apply",
+        json!([
+        {"op":"edit_topology","target":target,"expected":handle,"edit":{"kind":"pull_face","face":6,"distance":-80}},
+        read(&target)]),
+    );
+    let recessed = &r["results"][1]["definitions"][0];
+    assert_eq!(recessed["faces"].as_array().unwrap().len(), 11);
+    assert_eq!(
+        recessed["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| (p[1].as_f64().unwrap() - 0.08).abs() < 1e-6)
+            .count(),
+        4
+    );
+    let finished = reopened.export_fm();
+    ok(&mut reopened, "undo", json!([]));
+    assert_eq!(reopened.export_fm(), frame);
+    ok(&mut reopened, "redo", json!([]));
+    assert_eq!(reopened.export_fm(), finished);
+    assert_eq!(Document::from_fm(&finished).unwrap().export_fm(), finished);
+}
+
+#[test]
 fn directed_offset_reuses_all_old_vertices_and_one_shared_loop() {
     for distance in [200., -200.] {
         let mut doc = Document::default();
@@ -127,7 +231,7 @@ fn invalid_bands_do_not_commit_preceding_edits() {
             "holes":[[[100,1000],[1300,1000],[1300,1500],[100,1500]]]}),
             200.,
         ),
-        (json!({"op":"box","as":"r","size":[8000,6000,100]}), 200.),
+        (json!({"op":"box","as":"r","size":[8000,6000,100]}), -200.),
     ] {
         let failed = send(&mut doc, "apply", json!([spec, offset(&target, distance)]));
         assert_eq!(failed["error"]["step"], 1, "{failed}");

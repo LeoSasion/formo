@@ -573,7 +573,10 @@ impl<H: Host> Batch<'_, H> {
                 levels = probe.levels;
             }
         }
-        if let Some(end)=&mut stop { end.depth_m*=travel; }
+        if let Some(end) = &mut stop {
+            end.depth_m *= travel;
+            end.through_only |= mesh.circular_panel == Some(face);
+        }
         for level in &mut levels { level.distance_m*=travel; }
         Ok(Outcome::PullTarget {
             handle,

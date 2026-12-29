@@ -1013,6 +1013,46 @@ pub(super) fn apply(
             let edges = inset::apply(mesh, face, points, scale, join_crossings, attrs)?;
             Ok(panel_changes(mesh, attrs, face, edges))
         }
+        TopologyEdit::InsetCircle { face, mut points } => {
+            if !mesh.curved.is_empty() || !mesh.hidden.is_empty() || !mesh.soft.is_empty() {
+                return fail("curve", "Pick a clear support without protected edges.");
+            }
+            if !(12..=256).contains(&points.len()) {
+                return fail("segments", "Use 12 to 256 circle segments.");
+            }
+            for p in &mut points {
+                *p = p.map(|v| v * scale);
+            }
+            super::circular::regular(&points, false)?;
+            let sides = points.len();
+            let edges = inset::apply(mesh, face, points, 1., false, attrs)?;
+            if !edges.is_empty() {
+                return fail("circle", "Keep the full circle inside a single face.");
+            }
+            let rows = roles.ok_or_else(|| Failure::new("circle", "Bind the original plate."))?;
+            // Contacts has already appended the directed chords. The panel
+            // may have reversed its winding while keeping the first station.
+            // Only reverse a proven complete new run, never an existing edge.
+            let invalid = || Failure::new("circle", "Keep one complete circular panel.");
+            let [ring] = mesh.faces.last().ok_or_else(invalid)?.as_slice() else {
+                return Err(invalid());
+            };
+            let added = mesh.edges.get_mut(rows.len()..).ok_or_else(invalid)?;
+            if added.len() != sides {
+                return Err(invalid());
+            }
+            if !boundary(ring).eq(added.iter().copied()) {
+                if !boundary(ring).eq(added.iter().rev().map(|&[a, b]| [b, a])) {
+                    return Err(invalid());
+                }
+                added.reverse();
+                for edge in added {
+                    edge.reverse();
+                }
+            }
+            rows.resize(mesh.edges.len(), 1);
+            Ok(panel_changes(mesh, attrs, face, edges))
+        }
         TopologyEdit::InsetRectangle {
             face,
             corners,
@@ -1040,8 +1080,17 @@ pub(super) fn apply(
             move_vertices(mesh, positions, 1.)
         }
         TopologyEdit::OffsetFace { face, distance } => {
+            let distance = distance * scale;
+            visible_face(attrs, face)?;
+            let (points, enclosed) = super::offset::contour(mesh, face, distance)?;
+            if mesh.faces.len() > 1 {
+                // The contour is already in local meters. Validate both its
+                // intended and stored positions against all adjacent geometry.
+                let edges = inset::apply(mesh, face, points, 1., false, attrs)?;
+                return Ok(panel_changes(mesh, attrs, face, edges));
+            }
             let child = mesh.faces.len();
-            super::offset::apply(mesh, face, distance * scale)?;
+            super::offset::apply_isolated(mesh, face, distance, points, &enclosed)?;
             inherit_face(attrs, face, child);
             if distance > 0. {
                 Ok(vec![relation(ElementKind::Face, face, vec![face, child])])
@@ -1059,11 +1108,18 @@ pub(super) fn apply(
             visible_face(attrs, face)?;
             let distance = distance * scale;
             let graph = super::connectivity::SurfaceGraph::read(mesh)?;
+            let circle = arc.is_none() && roles.is_some();
             let effect = if let Some(band) = super::opening::prepare_pull(&graph, face, keep_base)?
             {
+                if circle {
+                    return fail("circle", "Keep the complete circular panel.");
+                }
                 super::opening::pull(mesh, band, face, distance, attrs)?
             } else {
                 let plan = super::pull::prepare(&graph, face, distance, keep_base, attrs, arc)?;
+                if circle && (plan.back.is_none() || keep_base) {
+                    return fail("circle", "Push the circular panel exactly to the opposite face.");
+                }
                 retained.caps.extend_from_slice(&plan.verify);
                 retained.opening = super::opening::opening_hints(&graph);
                 if plan.back.is_none() && !plan.reveal {
@@ -1086,6 +1142,10 @@ pub(super) fn apply(
                     }
                 }
                 super::pull::move_panel(mesh, face, plan.cap, plan.separate.as_deref());
+                if let Some(rows) = roles.filter(|_| circle) {
+                    mesh.edges.extend(boundary(&mesh.faces[face][0]));
+                    rows.resize(mesh.edges.len(), 2);
+                }
                 super::opening::finish(mesh, face, plan.back)
             };
             // Each new reveal inherits the removed panel. A split

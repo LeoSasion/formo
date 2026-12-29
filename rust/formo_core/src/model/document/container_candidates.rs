@@ -19,6 +19,7 @@ fn unsupported() -> Failure {
 struct Families<'a> {
     roots: HashMap<&'a str, Vec<&'a Creation>>,
     uses: HashMap<&'a str, usize>,
+    exposed: HashMap<&'a str, Vec<usize>>,
     referenced: HashSet<String>,
     dimensioned: HashSet<&'a str>,
 }
@@ -64,7 +65,9 @@ impl Document {
         let scan = Families::scan(self)?;
         // Do not infer uniqueness from the shell UID. A nested owner can
         // have a second use anywhere, including outside this wrapper.
-        scan.check(self, &[shell])?;
+        if scan.check(self, &[shell])? {
+            return Err(unsupported());
+        }
         check_scene_masks(self, wrapper, members)?;
         Ok(true)
     }
@@ -73,31 +76,46 @@ impl Document {
         self.container_edit_candidates().0
     }
 
-    /// Disjoint sets of shared shells to make unique and private shells
-    /// to dissolve. Both depend on all uses, not just the visible roots.
+    /// A copy can be eligible for both Make Unique and Explode.
     pub fn container_edit_candidates(&self) -> (HashSet<String>, HashSet<String>) {
+        let (unique, release, _) = self.container_action_candidates();
+        (unique, release)
+    }
+
+    /// Make Unique, Explode and wrapping with loose geometry, respectively.
+    /// Only a private shell may change depth while keeping its children.
+    pub fn container_action_candidates(
+        &self,
+    ) -> (HashSet<String>, HashSet<String>, HashSet<String>) {
         let Ok(scan) = Families::scan(self) else {
             return Default::default();
         };
         let mut unique = HashSet::new();
         let mut release = HashSet::new();
+        let mut wrap = HashSet::new();
         for rows in scan.roots.values() {
-            if scan.check(self, rows).is_err() {
+            let Ok(exposed) = scan.check(self, rows) else {
                 continue;
-            }
+            };
             if let [root] = rows.as_slice() {
                 release.insert(root.object.id.clone());
+                if !exposed {
+                    wrap.insert(root.object.id.clone());
+                }
                 continue;
             }
             for (i, row) in rows.iter().enumerate() {
+                if i != 0 && check_scene_masks(self, &row.object, row.children().iter()).is_ok() {
+                    release.insert(row.object.id.clone());
+                }
                 let edits =
                     hierarchy::ContainerFork::edits(i == 0, rows.len(), row.children().len());
-                if edits <= MAX_OBJECT_EDITS {
+                if !exposed && edits <= MAX_OBJECT_EDITS {
                     unique.insert(row.object.id.clone());
                 }
             }
         }
-        (unique, release)
+        (unique, release, wrap)
     }
 
     pub(super) fn check_container_family<'a>(&'a self, id: &str) -> Result<Vec<&'a Creation>> {
@@ -121,10 +139,16 @@ impl Document {
             .ok_or_else(unsupported)?;
         let mut scan = Families::scan(self)?;
         let rows = scan.roots.remove(source).ok_or_else(unsupported)?;
-        if release != (rows.len() == 1) {
+        if !release && rows.len() == 1 || release && rows.len() > 1 && id == source {
             return Err(unsupported());
         }
-        scan.check(self, &rows)?;
+        let exposed = scan.check(self, &rows)?;
+        if !release && exposed {
+            return Err(unsupported());
+        }
+        if release && rows.len() > 1 {
+            check_scene_masks(self, &root.object, root.children().iter())?;
+        }
         Ok(rows)
     }
 }
@@ -137,9 +161,11 @@ impl<'a> Families<'a> {
             return Ok(scan);
         }
         let mut left = 65_536usize;
-        for root in &doc.objects {
+        for (i, root) in doc.objects.iter().enumerate() {
             if let Some(source) = root.container.as_ref().and_then(|c| c.source.as_deref()) {
                 scan.roots.entry(source).or_default().push(root);
+            } else if let Some(key) = root.source_id().filter(|key| doc.shared.contains_key(*key)) {
+                scan.exposed.entry(key).or_default().push(i);
             }
             for row in hierarchy::walk(std::slice::from_ref(root)) {
                 left = left
@@ -166,7 +192,9 @@ impl<'a> Families<'a> {
         Ok(scan)
     }
 
-    fn check(&self, doc: &Document, roots: &[&Creation]) -> Result<()> {
+    // A true result means previous lifts have introduced top-level leaf
+    // peers. They may take part in another lift, never a private fork.
+    fn check(&self, doc: &Document, roots: &[&Creation]) -> Result<bool> {
         let first = roots.first().ok_or_else(unsupported)?;
         let source = first.object.id.as_str();
         let columns = first.children();
@@ -179,6 +207,7 @@ impl<'a> Families<'a> {
         }
         let mut forks = batch::FORK_BUDGET;
         let mut bytes = attributes::BUDGET;
+        let mut exposed = false;
         for (index, root) in roots.iter().enumerate() {
             let shell = root.container.as_ref().ok_or_else(unsupported)?;
             if root.mesh.is_some()
@@ -214,8 +243,8 @@ impl<'a> Families<'a> {
                 // still has its own placement, layer, material and lock.
                 let stored = doc.nested.get(key).ok_or_else(unsupported)?;
                 let mesh = &stored.mesh;
+                exposed |= stored.visible.is_some();
                 if self.uses.get(key) != Some(&roots.len())
-                    || stored.visible.is_some()
                     || !leaf.mesh.as_ref().is_some_and(|m| m.same_snapshot(mesh))
                     || mesh.pictures().is_some()
                     || mesh.has_rims()
@@ -233,8 +262,57 @@ impl<'a> Families<'a> {
                 }
             }
         }
+        if exposed {
+            // On the last lift the embedded leaves become visible owners.
+            // All exposed rows must still follow them in complete columns.
+            self.check_exposed(doc, first, roots.len())?;
+        }
         if roots.len() == 1 {
             check_scene_masks(doc, &first.object, columns.iter())?;
+        }
+        Ok(exposed)
+    }
+
+    // A lift inserts the complete row in column order at the old shell's
+    // slot. Prove those same links and positions from the current document
+    // after reopening, without relying on an earlier transaction receipt.
+    fn check_exposed(&self, doc: &Document, first: &Creation, shells: usize) -> Result<()> {
+        let owner = &first.object.id;
+        let head = *doc.index.get(owner).ok_or_else(unsupported)?;
+        let mut starts: Option<&[usize]> = None;
+        for (col, leaf) in first.children().iter().enumerate() {
+            let key = &leaf.object.id;
+            let stored = doc.nested.get(key).ok_or_else(unsupported)?;
+            let top = stored.visible.as_deref().ok_or_else(unsupported)?;
+            let link = doc.shared.get(top).ok_or_else(unsupported)?;
+            let positions = self.exposed.get(top).ok_or_else(unsupported)?;
+            let rows = *starts.get_or_insert(positions);
+            if link.id != *key
+                || link.root != *owner
+                || link.original != *key
+                || positions.len() != rows.len()
+                || shells + positions.len() > MAX_OBJECT_EDITS
+                || self.uses.get(top) != Some(&positions.len())
+            {
+                return Err(unsupported());
+            }
+            for (i, (&start, &at)) in rows.iter().zip(positions).enumerate() {
+                let peer = &doc.objects[at];
+                if start <= head
+                    || at != start + col
+                    || peer.container.is_some()
+                    || peer.object.child_count != 0
+                    || (peer.object.id == top) != (i == 0)
+                    || peer.mesh.is_some() != (i == 0)
+                    || peer
+                        .mesh
+                        .as_ref()
+                        .is_some_and(|m| !m.same_snapshot(&stored.mesh))
+                {
+                    return Err(unsupported());
+                }
+                self.check_placement(doc, &peer.object)?;
+            }
         }
         Ok(())
     }

@@ -435,6 +435,9 @@ pub struct Triangle {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     source_face: Option<u16>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    offset_panel: bool,
     /// Editable region, using the same ordinal range as its source face.
     #[serde(skip)]
     region: Option<u16>,
@@ -823,6 +826,7 @@ pub struct ViewportResponse {
     pub(crate) flip_axis: Option<ModelAxis>,
     pub offset_reference: Option<OffsetReference>,
     pub offset_distance: Option<f32>,
+    pub(crate) repeat_offset: bool,
     pub cursor: Option<ViewportCursor>,
     pub context: Option<egui::Response>,
     pub context_target: Option<String>,
@@ -911,6 +915,9 @@ impl ScaleGrip {
 
 #[derive(Clone, Copy, Debug)]
 pub struct OffsetReference {
+    /// None keeps the original two-way offset of a standalone profile.
+    pub(crate) panel: Option<u16>,
+    hit: [f32; 3],
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub inward: [f32; 3],
@@ -4379,12 +4386,10 @@ impl Viewport {
         }
         if let ViewportTool::Offset { reference } = tool {
             offset_reference = offset_candidate.map(|(_, anchor)| anchor);
-            let outline = offset_candidate
-                .and_then(|(object, _)| self.geometry.face_outlines.get(object))
-                .or_else(|| selected.and_then(|object| self.geometry.face_outlines.get(object)))
-                .map(Vec::as_slice);
             let active = reference.or(offset_reference);
             if let Some(anchor) = active {
+                let outline = offset_candidate.map(|(id, _)| id).or(selected)
+                    .and_then(|id| self.geometry.offset_loops(id, anchor.panel));
                 if reference.is_some() {
                     offset_distance = point.map(|point| {
                         let shift =
@@ -4396,7 +4401,7 @@ impl Viewport {
                     &painter,
                     frame,
                     rect,
-                    outline,
+                    outline.as_deref(),
                     anchor,
                     offset_distance,
                 );
@@ -5125,6 +5130,9 @@ impl Viewport {
                 .zip(construction)
                 .map(|(cursor, hit)| match tool {
                     ViewportTool::Rectangle(None) => self.geometry.rectangle_target(cursor, hit),
+                    ViewportTool::Circle(None) | ViewportTool::GuideCircle(None)
+                    | ViewportTool::Polygon { center: None, .. } =>
+                        self.geometry.circle_target(cursor, hit),
                     ViewportTool::Sketch {
                         mode: SketchMode::RotatedRectangle,
                         start: None,
@@ -5212,6 +5220,14 @@ impl Viewport {
             flip_axis,
             offset_reference,
             offset_distance,
+            repeat_offset: clicked && response.double_clicked_by(egui::PointerButton::Primary)
+                && matches!(tool, ViewportTool::Offset { reference: Some(anchor) }
+                    if projection.is_some_and(|cursor| {
+                        frame.screen(rect, anchor.hit.into()).is_some_and(|at|
+                            at.distance(cursor.pointer) <= ui.ctx().options(|o| o.input_options.max_click_dist))
+                            && self.geometry.offset_reference(cursor).is_some_and(|(id, other)|
+                                Some(id) == selected && other.panel == anchor.panel)
+                    })),
             cursor,
             context: Some(response),
             context_target,
@@ -6622,6 +6638,7 @@ fn draw_offset_preview(
         // The server plans arbitrary contour arrangements. Preview only simple convex offsets.
         if let [outer] = loops
             && let Some(distance) = distance.filter(|value| value.abs() >= 0.000001)
+            && (reference.panel.is_none() || distance > 0.)
             && let Some(points) = convex_offset(outer, Vec3::from_array(reference.normal), distance)
         {
             draw_path(
@@ -7764,6 +7781,22 @@ impl Geometry {
         }))
     }
 
+    fn offset_loops(&self, id: &str, panel: Option<u16>) -> Option<std::borrow::Cow<'_, [Vec<Vec3>]>> {
+        if let Some(loops) = self.face_boundaries(id, panel) {
+            return Some(std::borrow::Cow::Borrowed(loops));
+        }
+        // A neighbouring edit may disable pulling without changing this
+        // face. Read its original ring only on demand, not for every mesh.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(face) = panel {
+            let source = self.pick_sources.get(*self.editable_sources.get(id)?)?;
+            let outer = source.face_corners(usize::from(face))
+                .map(|p| Vec3::from_array(p.map(|x| x as f32))).collect();
+            return Some(std::borrow::Cow::Owned(vec![outer]));
+        }
+        None
+    }
+
     fn offset_reference(&self, cursor: CursorProjection) -> Option<(&str, OffsetReference)> {
         // After an offset the newly created edge runs through the cursor. Allow
         // for f32 roundoff there so we keep the front face on both wasm and native.
@@ -7775,11 +7808,37 @@ impl Geometry {
         let ray = cursor.ray();
         let (depth, face) = self.first_hit_with_margin(ray, margin)?;
         let object = face.object.as_deref()?;
-        let loop_points = self.face_outlines.get(object)?.first()?;
         #[cfg(not(target_arch = "wasm32"))]
-        if self.overlapping_profiles(ray, depth, object) {
-            return None;
-        }
+        let panel = if face.native_face {
+            let index = face.source_face?;
+            let slot = *self.editable_sources.get(object)?;
+            if face.pick_key.source_slot() != Some(slot)
+                || self.front_image(ray, Some(depth), false).is_some()
+                || self.pick_sources.get(slot)?.face_attributes(usize::from(index))
+                    .is_some_and(|a| a.hidden || a.protected)
+            {
+                return None;
+            }
+            if face.offset_panel {
+                if self.covers(ray, depth, |t| t.native_face
+                    && t.pick_key.source_slot() == Some(slot) && t.source_face == Some(index))
+                {
+                    return None;
+                }
+                Some(index)
+            } else {
+                if index != 0 || self.overlapping_profiles(ray, depth, object) {
+                    return None;
+                }
+                None
+            }
+        } else {
+            None
+        };
+        #[cfg(target_arch = "wasm32")]
+        let panel = None;
+        let loops = self.offset_loops(object, panel)?;
+        let loop_points = loops.first()?;
         let first = *loop_points.first()?;
         let normal = loop_segments(loop_points)
             .fold(Vec3::ZERO, |normal, [a, b]| {
@@ -7808,6 +7867,8 @@ impl Geometry {
         Some((
             object,
             OffsetReference {
+                panel,
+                hit: hit.to_array(),
                 position: point.to_array(),
                 normal: normal.to_array(),
                 inward: normal.cross(direction).to_array(),

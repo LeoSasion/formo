@@ -14,6 +14,7 @@ pub(super) use intersections::{collinear, IntersectionBudget};
 pub use intersections::{SnapLine, StrokeSight};
 pub(super) use sections::SectionBudget;
 mod edit;
+pub(super) mod circular;
 pub(super) use edit::{bevel, fold, follow, imprint};
 pub(super) mod join;
 mod lineage;
@@ -100,7 +101,9 @@ pub(super) fn check_source(
             | Edit::StyleEdges { .. }
             | Edit::SetHidden { .. }
             | Edit::InsetRectangle { .. }
+            | Edit::OffsetFace { .. }
             | Edit::InsetLoop { .. }
+            | Edit::InsetCircle { .. }
             | Edit::CutFace { .. }
             | Edit::CutAcross { .. }
             | Edit::SplitFace { .. } => {

@@ -455,6 +455,7 @@ pub struct Workbench {
     value_offset: f32,
     value_extrusion: f64,
     last_pull: Option<f64>,
+    last_offset: Option<f64>,
     current_view: Option<String>,
     confirm: Option<DocumentAction>,
 }
@@ -762,6 +763,7 @@ impl Workbench {
             value_offset: 0.0,
             value_extrusion: 0.0,
             last_pull: None,
+            last_offset: None,
             current_view: None,
             confirm: None,
         })
@@ -1222,6 +1224,7 @@ impl Workbench {
                     | "rectangle"
                     | "rotated_rectangle"
                     | "inset_rectangle"
+                    | "inset_circle"
                     | "inset_loop"
                     | "move_opening_edge"
                     | "move_partition_edge"
@@ -1950,6 +1953,7 @@ impl Workbench {
         }
         if replaced {
             self.last_pull = None;
+            self.last_offset = None;
             // Keep the prewarmed renderer when the first document arrives.
             self.interrupt_save();
             self.reference_image = Default::default();
@@ -2660,7 +2664,10 @@ impl Workbench {
             self.value_point = None;
             // A revision change invalidates the local grip. Never silently
             // turn the next vertex or edge click into a placement drag.
-            self.gesture = if let Gesture::CopyCommitted(seed) = gesture {
+            self.gesture = if let Gesture::OffsetCommitted(distance) = gesture {
+                self.last_offset = Some(distance);
+                Gesture::Idle
+            } else if let Gesture::CopyCommitted(seed) = gesture {
                 self.array_seed = Some(seed);
                 Gesture::Idle
             } else if let Gesture::ProfileCommitted(profile, sides) = gesture {
@@ -2802,11 +2809,7 @@ impl Workbench {
             self.start_selected_move();
         }
         if tool == Tool::Tape {
-            self.tape_mode = if self.is_native() {
-                TapeMode::Distance
-            } else {
-                TapeMode::default()
-            };
+            self.tape_mode = TapeMode::default();
         }
         if tool == Tool::Paint {
             self.inspector_open = Some(true);
@@ -5158,14 +5161,10 @@ impl Workbench {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new("formo-hover-delete"), frame));
                 return;
             }
-            let restart_guide = self.is_native()
-                && action == Action::Tool(Tool::Tape)
-                && self.tool == Tool::Tape
-                && self.tape_mode == TapeMode::Lines;
+            let start_guide = self.is_native() && action == Action::Tool(Tool::Tape);
             self.run(ctx, action);
-            if restart_guide && self.tool == Tool::Tape {
-                self.tape_mode = TapeMode::Lines;
-                self.tape_hover_requested = true;
+            if start_guide && self.tool == Tool::Tape {
+                self.tape_hover_requested = self.tape_mode == TapeMode::Lines;
             }
         }
     }

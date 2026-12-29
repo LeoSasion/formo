@@ -494,6 +494,7 @@ fn failure(error: Failure) -> String {
         "parametric_wall" => return "反转面会使参数墙失去尺寸编辑能力。请取消选择参数墙上的面后再试。".into(),
         "opening_scope" => return "请选择能对应到平行背面的矩形内面或洞边。参数墙请在编辑面板修改洞口。".into(),
         "opening_size" => return "请让矩形位于面内或仅沿一条外边接合，宽高和其他边距都须大于 0.1 毫米。".into(),
+        "circle" => return "请在可见面内画完整的圆，确认背面没有遮挡，并按提示的深度一次推穿。".into(),
         "boundary_depth" => return "贴边分区须一次推到背面，请输入提示的贯通距离。".into(),
         "opening_exists" => return "请先推穿已有的内面，再画下一个矩形。".into(),
         "opening_gap" => return "窗洞之间须留出大于 0.1 毫米的净距，请调整尺寸或位置。".into(),
@@ -3273,7 +3274,7 @@ impl Project {
         let protected_roots = multi_release.then(|| self.document.protected_release_roots()).flatten();
         // Resolve shared hierarchies once per snapshot, only when the tree
         // actually contains a selectable top-level component with children.
-        let container_edits = std::cell::LazyCell::new(|| self.document.container_edit_candidates());
+        let container_edits = std::cell::LazyCell::new(|| self.document.container_action_candidates());
         let mut root_index = 0;
         let mut root_protected = false;
         let mut release_blocked = HashMap::new();
@@ -3351,19 +3352,20 @@ impl Project {
                                     || a.faces.iter().any(|f| f.protected)
                             })
                     })));
-            let (container_unique, container_explode) = if focus.depth == 0 && item.depth == 0
+            let (container_unique, container_explode, container_wrap) = if focus.depth == 0 && item.depth == 0
                 && item.component && obj.child_count > 0 && item.visible && item.editable
             {
-                let (unique, explode) = &*container_edits;
-                (unique.contains(&obj.id), explode.contains(&obj.id))
+                let (unique, explode, wrap) = &*container_edits;
+                (unique.contains(&obj.id), explode.contains(&obj.id), wrap.contains(&obj.id))
             } else {
-                (false, false)
+                (false, false, false)
             };
             groups.push(OutlinerGroup {
                 definition: item.definition.filter(|_| item.component),
                 member_unique: false,
                 container_unique,
                 container_explode,
+                container_wrap,
                 release_blocked: direct && blocked_leaf,
                 // RenderSelection renders the complete definition. Never
                 // reveal hidden subelements in a thumbnail. Test each

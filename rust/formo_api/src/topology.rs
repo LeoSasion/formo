@@ -417,6 +417,14 @@ pub enum TopologyEdit {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         join_crossings: bool,
     },
+    /// Partition a rectangular plate with a complete regular circle on a
+    /// picked face. Ordered local stations, without repeating the first one.
+    /// Its circular panel supports an exact through pull to the opposite face.
+    InsetCircle {
+        face: usize,
+        #[schemars(length(min = 12, max = 256))]
+        points: Vec<[f64; 3]>,
+    },
     /// Split a planar face at two opposite local rectangle corners in request
     /// units. By default leave a clear margin on all four sides. Interactive
     /// drawing may join one side along a straight run of existing boundary

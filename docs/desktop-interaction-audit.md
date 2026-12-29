@@ -6,13 +6,51 @@
 
 下表中的路径相对 `rust/formo_workbench/src`。输入指无窗口 egui 事件。离屏指独立 GPU 像素验证。窗口回放在 Windows 原生窗口注入 egui 事件。普通窗口键鼠、窗口回放、离屏和无窗口结果分别记录。均为本地开发版。
 
+## 当前 Goal · 八项建模验收
+
+**完整通过 8/8**。按用户最新指令，只以以下八条日常建模流程作为完成条件。已有输入证据可以复用。单独的内核、无窗口输入、菜单或预置模型测试不能证明整条路径。窗口回放通过 Windows 原生工作台注入事件，普通窗口真人鼠标和全新系统验收另记。
+
+|序号|建模任务|状态|证据与下一步|
+|---|---|---|---|
+|1|房间|通过|空白 R 8×6 米，F 内偏 200 mm，P 拉高 3 米。014235 的 room 从地面到墙带保持单一对象。另查存档，地面内侧同一边由三个面环共用。021831 再从空白完成并接续门窗。|
+|2|门窗|通过|021831 guide-room 用 T 定位 900 mm 窗台，从 910 mm 吸附，R 贴面，P 打通，M 改宽。相邻墙落地门、地面、转角、原洞口及重开后续作一并核对。|
+|3|柜门|通过|023100 从空白 R、P 成体，F 正面内偏 200 mm、P 推凹 80 mm、用 B 从色板取样 Walnut，只涂凹面正面。核对边框、背面、侧壁、撤销重做和重开。|
+|4|带孔板|通过|023130 从空白 R、P 拉厚 200 mm，C 24s 在顶面分出半径 250 mm 的圆，P 贯通。核对两圈圆边的编号、孔壁、撤销重做和重开。|
+|5|格栅|通过|021717 array-task 用 M+Ctrl 复制，3x 改 2x。核选区、重开及共边移动至 y = 2.125 m，检查相邻板。|
+|6|重复家具|通过|021754 furniture-task 单击左面，Ctrl+G 封组，进组按 G 制作组件，M+Ctrl 复制并输入 2x。三件联动后右键将中间一件独立，再分别移边。|
+|7|坡屋顶|通过|021739 roof-task 串联 L 分面、M 抬脊、局部 P、E 确认去共面余线。核折线和邻坡。|
+|8|项目续作|通过|同一家具 FM 两次保存、关闭和重开。重开后用 M 再移共享边 125 mm，撤销重做。定义索引 3/4/3，独立件未动，原底座标注两端、Joinery 层和蓝正红背均保留。标注及初始涂层来自样本。|
+
+[房间回放](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014235/log.txt) · [先前通过的单项](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-003105/log.txt) · [分段补测](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-010216/log.txt)。003105 在后续图层检查失败，仅引用有通过记录的套件。非阻塞的图纸打印、砖纹、地形测绘、IFC、专业渲染、特殊附件、全模型兼容、特殊混选、深层嵌套、复杂曲面、UV 和无关 UI 复刻延至后续。保留删除确认和数据保护，Alpha 范围不变。
+
+[门窗](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021831/log.txt) · [阵列](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021717/log.txt) · [家具与续作](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021754/log.txt) · [屋顶](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-021739/log.txt) · [柜门](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023100/log.txt) · [带孔板](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023130/log.txt)
+
+## M401 · 再炸开最后一个组件外壳，原地修正圆的段数
+
+- 所有副本已炸开且子件仍完整、同序、同源时，单独选中最后一个外层，按 Ctrl+Shift+G。取出的子件继续联动。多壳首件、显隐变化、锁定和受引用的摆放仍受保护。
+- 贴面画圆沿用的段数不合适时，定心后即可看到允许范围。输入 24s 回车，再输入半径，无需重新定心。
+- 两项均先复现失败。修复后 19 项内核及 39 项无窗口工作台输入测试通过。 集成源码为 f0e76aa5a441ebf35a9628053e66d90d821b9f7b.
+
+## M399–M400 · 八项建模流程与验证边界
+
+[M400-20261228-023649](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/formo_workbench.exe) · [guide-room.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/guide-room.fm) · [cabinet-task.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/cabinet-task.fm) · [plate-task.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/plate-task.fm) · [array-task-array.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/array-task-array.fm) · [furniture-task.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/furniture-task.fm) · [roof-task.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/roof-task.fm) · [release-copy.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/release-copy.fm)
+
+- M400 在原生工作台恢复 T 默认辅助线，Ctrl 在辅助线、辅助点和仅测量之间循环。F 在可见的简单凸面上向内偏移。双击可复用本项目上次成功的偏移值。C 先绑定原面，P 按对面深度贯通。所有改动仍交给同一个 formo_core 文档和事务历史。
+- 多面偏移不跨孔、不外扩。圆孔限独立、未缩放、无保护的直边板件，12 至 256 段，须保留完整圆周且可直达对面。只验一次贯通，不含盲孔、二次开孔或复杂曲面。独立圆和垂直相交圆保留原路径。M399 可对符合条件的共享副本只解开外壳，子件仍联动。原始持有者和复杂嵌套继续受保护。
+- 无窗口。试验先复现立方体侧面偏移被拒和新增圆边重复。修正后内核偏移 10 项与圆孔 3 项通过。工作台圆与偏移 12 项、常用交互 53 项通过。M399 的 18 项内核和 34 项输入通过，关联输入 469 项通过，6 项忽略。各筛选有交集。
+- 桌面增量。32 套通过，113 张截图，50 份 FM。其中 43 份与既有样本归一化一致，7 份新增。柜门前两次回放分别点到不可见按钮和仍在滚动的按钮，均未到焦点终检。现经滚动、稳定等待和点按完成。板件先在形状套件输入低段数，再经数值框指定 24s。未改用户偏好。
+- 后台全量。344 套和 76 步建模连续通过，451 份 FM 与此前 444 份和本轮 7 份基准逐项归一化一致，记录 858 张截图。日志中有 56 次后台帧间隔达到 1 秒，最长 11.48 秒（阶段 7975）。这是后台回放的间隔，不能推断前台响应时间。
+- 本地开发机 Windows 后台原生输入回放，Dx12，NVIDIA RTX PRO 6000 Blackwell。首显前透明置底、鼠标穿透和无焦点检查通过。独立调试版另行构建，配套 CLI 只读打开 194 份 FM，目录哈希未变。普通鼠标、其他显卡、干净系统和发行包未验。未发布。
+
+[柜门取色](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023100/cabinet-task-paint.png) · [重开的板件](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023130/plate-task-reopened.png) · [全量日志](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023215/log.txt)
+
 ## M398 · 与散边、散面一起封组，撤销后保留移动基点
 
 [M398-20261228-014339](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-20261228-014339/formo_workbench.exe) · [wrap-shell.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-20261228-014339/wrap-shell.fm) · [mixed](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-mixed.png) · [wrapped](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-wrapped.png) · [reopened](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-reopened.png) · [released](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-released.png) · [local](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-local.png) · [local-undo](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-local-undo.png) · [linked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-linked.png)
 
 - S11an–S11ap。选一个符合 S11am 的独立组件，按 Ctrl 加选散边、面或完整散件后按 **Ctrl+G**。解开普通外组时保留原组件和直属子件。撤销封组后按 **M**，仍会沿用原来点中的位置和主选顺序。保存的场景若只隐藏待接合网格的一侧，会阻止这次接合。
 - 无窗口。修复前，含子件组件的整件或局部封组被拒绝。另复现了接合后丢场景遮罩、边中点跳至端点和主选顺序变化。定向 16 项内核通过。加上场景遮罩保护前后的关联测试分别 229、182 项通过，库测试 15 项通过。工作台前一轮 464 项通过，修正落点后定向 31 项及扩大后 466 项通过，6 项按原设置忽略。各组有重叠。
-- 后台增量。51 步覆盖封组、撤销重做、保存重开、解开外组、面中心加选组件、撤销再按 M、Esc 取消和恢复存盘状态。另 23 套通过，共 120 张截图，24 份旧 FM 归一化一致。CLI 只读核对 187 份 FM，文件未变。DX12 NVIDIA RTX PRO 6000 Blackwell，首显前透明置底、鼠标穿透、未获系统焦点。[大类全量](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014541/log.txt)已启动，337 套和 76 步建模待核验。 普通鼠标与干净系统仍待验。
+- 后台增量。51 步覆盖封组、撤销重做、保存重开、解开外组、面中心加选组件、撤销再按 M、Esc 取消和恢复存盘状态。另 23 套通过，共 120 张截图，24 份旧 FM 归一化一致。CLI 只读核对 187 份 FM，文件未变。DX12 NVIDIA RTX PRO 6000 Blackwell，首显前透明置底、鼠标穿透、未获系统焦点。[大类全量](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014541/log.txt)一次连续通过 337 套及 76 步建模，444 份归一化 FM 一致，813 张截图，含大纲筛选与图层标记。Dx12，RTX PRO 6000 Blackwell，首显保护和无焦点检查通过。 普通鼠标与干净系统仍待验。
 
 [qa-20261228-014212](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/log.txt) · [qa-20261228-014235](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014235/log.txt) · [core-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-core-before.log) · [core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-core-related.log) · [visibility-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-visibility-before.log) · [visibility-after](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-visibility-after.log) · [core-after-mask](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-core-after-mask.log) · [core-lib](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-core-lib.log) · [inputs-suite](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-inputs-suite.log) · [inputs-anchor-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-inputs-anchor-before.log) · [inputs-anchor-current](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-inputs-anchor-current.log) · [inputs-after-anchor](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-inputs-after-anchor.log) · [CLI](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-read-only.json)
 
@@ -909,7 +947,7 @@
 |S11aj|每个普通组都含直属叶组件，同定义、不同定义各试一次。反序选组再炸开，带一条散边重试，撤销重做、重开后移动其中一个实例|Qt 400d6bda^ core/history.py:5547–5573 一次解除一层，views/outliner.py:3099–3157 保留同层操作的共同历史|M394。app.rs、document/regroup/many.rs 与 families.rs 统一计算新旧定义持有者，检查同伴和引用。多个父组可共享同一定义。只释放直属成员，散件按原规则接合。全部组共计最多 255 个直属成员，子组见 S11ak。不能直接选组件。见 ungroup_many_instances、mixed_instance_、mixed-families。|
 |S11ak|顶层选两组，一个含两个子组。伴选散面，炸开、撤销、重做、保存重开，单击子组按 M 移动 125 毫米。另测嵌套共享叶的组外同伴、深路径记录、逆序和接触冲突|Qt 400d6bda^ core/history.py:5547–5573 移出直接子件，views/outliner.py:3099–3157 支持同层多组共同撤销|M395。app.rs、native.rs、document/regroup.rs 与 regroup/families.rs 按整批检查，后代共享遍历上限，按最终顺序一次交接定义。内层普通组整体提升一级，不参与散件焊接。锁隐、保护、危险引用和冲突整批拒绝。见 ungroup_many_nested、ungroup_many_nested_peers、mixed_nested_ 和 mixed-nested。|
 |S11al|在旧模型中点第二套组件的面，右键独立化，清选、撤销、清选、重做、保存重开再点。另测第一套、剩余共享实例、插件和尺寸、隐藏锁定及预算|Qt 400d6bda^ core/group.py:243–263、966–976 与 tests/test_make_unique_nested.py:35–62 保持实例编号并递归复制定义。S11ac 的混选仍整批拒绝|M396。document/container_candidates.rs、hierarchy.rs、components.rs 和 native.rs 核对顶层空外壳、直属叶及其所有使用位置，第一件独立时由下一件接管共享定义。整套一次撤销，保留原选区。见 unique_container_scope、unique_container_、unique-shell。|
-|S11am|单选独立后的顶层组件，Ctrl+Shift+G 或右键炸开，撤销重做，保存重开后单选子件按 M 移动 125 毫米，再撤销|Qt 400d6bda^ views/main_window.py:5319–5338、5856–5864 与 core/history.py:5471–5489、5542–5588 提升一级并恢复选区。旧版可直接炸开共享件，原生当前要求先独立化|M397。actions.rs、native.rs、document/container_candidates.rs 和 document/regroup.rs 核实一个不带几何的外层、直属独立叶和全部使用位置。保留世界姿态与原编号，拒绝会改变场景显隐的解组、共享件和混选。见 unique_container_scope、unique_container_explode_、release-shell。|
+|S11am|单选独立后的顶层组件，Ctrl+Shift+G 或右键炸开，撤销重做，保存重开后单选子件按 M 移动 125 毫米，再撤销|Qt 400d6bda^ views/main_window.py:5319–5338、5856–5864 与 core/history.py:5471–5489、5542–5588 提升一级并恢复选区。旧版可直接炸开共享件，原生按使用位置判断|M397。actions.rs、native.rs、document/container_candidates.rs 和 document/regroup.rs 核实一个不带几何的外层、直属独立叶和全部使用位置。保留世界姿态与原编号，拒绝会改变场景显隐的解组、共享件和混选。见 unique_container_scope、unique_container_explode_、release-shell。M399 的 release-copy 另允许炸开符合条件的非原始副本外壳，直属叶仍共享原定义。原始持有者和不明确的嵌套继续受保护。|
 |S11an|顶层独立一套旧组件，加选散边、面或完整散网格，按 Ctrl+G。保存重开后 Ctrl+Shift+G，核对原子件和未选同伴，再逐层解除|Qt 400d6bda^ core/history.py:5155–5191 与 tests/test_make_group_selection.py:207–247 支持组合封组。单独选择已有组件时旧版不再套组|M398。actions.rs、components.rs、document/container_candidates.rs、document/regroup.rs 和 batch/edits.rs 同时核验完整成员和提取件。仅一件符合 S11am 的组件与可编辑散几何。保留原层次和所有定义，不允许组件内部编辑。见 unique_container_scope_wrap、unique_container_group_、wrap-shell。|
 |S11ao|选边中点或面中心，Ctrl 加选组件，或反序混选两片散网格。封组、撤销、重做、再撤销，按 M 与直接按 M 对比|用户要求 M 直接按所选位置联动移动。原回选按首端点重建，样例中偏离半米|M398。app.rs 和 native.rs 按事务和编辑路径保留拾取位置。撤销先重查原成员、局部行和可见性，匹配才恢复主选和落点。见 unique_container_group_anchor_、wrap-shell。|
 |S11ap|一片散面封入组内，另一片留在原处。保存场景只隐藏一侧，重开后解组。另测原件带尺寸、双面材质和插件引用|两个不同的显隐状态不能合为一个编号。原来只在多组同时解开时拦截|M398。batch/topology.rs 拒绝提取被场景单独隐藏的面。document/loose.rs 在确认实际接合后复核两侧，任何场景显隐不同均拒绝。正常接合保留已标尺寸网格、绑定和涂装。见 unique_container_scope_wrap_explode_、unique_container_scope_measured_。|
@@ -1182,7 +1220,7 @@
 |D1m|R 两点画矩形、Ctrl 从中心画、在面上分区，P 上拉后再选一次面，观察底栏并输入修正值|用户要求鼠标交互与预览一致。以工作平面和本次推拉的有向距离为准|M228。普通窗口发现一直显示示例尺寸。tool_values.rs 改用工作平面的四角和当前推拉量，提交后显示原操作尺寸或上次推拉量。手输结果优先。mouse_value_readout、retype_pull_mouse_commit、drawing-values 和 pull-values。|
 |D1n|L 连画两段，改前一段长度，C 和多边形先改半径再改边数，T 放平行辅助线，F 内外偏移|D1m 的鼠标读数约定，复用 viewport_feedback.rs 中的距离定义|M230。此前 L 预览 0.75 米、T 偏移 0.70 米均显示 1.00 米。tool_values.rs 读取当前推断点、上一段、实际半径、当前边数及偏移方向。输入仍可覆盖。mouse_value_readout_line_radial_and_offset、tape_axis_typed_offset、drawing-values、profile-values 和 tape-axes。|
 |D1|端点、中点、交点、面、轴锁、工作平面、数值和 Esc|tools/line.py、rectangle.py、tape.py|viewport_native.rs 的 linked_view、stroke_points、opening_panel 与 viewport_plane.rs、viewport_feedback.rs 覆盖方向、方形和预览取消。T 端点到中点、M 单轴 125mm、Q 90° 通过。交叉线共点由 native/tests/loose.rs 验证|
-|D2|L 闭合，R 保持镜头，F 偏移，P 连续推拉与分面|tools/line.py、rectangle.py、offset.py、pushpull.py|native_rail_hotkeys 与 continuous_room 输入测试，另有 native/tests.rs 的 cut_uses_original、pull_a_box。恢复 Qt on_double_click 的 P 重复距离。double_click_p_reuses 先失败后通过，已验证撤销重做、取消和重开清空记录|
+|D2|L 闭合，R 保持镜头，F 偏移，P 连续推拉与分面|tools/line.py、rectangle.py、offset.py、pushpull.py|native_rail_hotkeys 与 continuous_room 输入测试，另有 native/tests.rs 的 cut_uses_original、pull_a_box。恢复 Qt on_double_click 的 P 重复距离。double_click_p_reuses 先失败后通过，已验证撤销重做、取消和重开清空记录。M400 给多面网格补入简单面内偏，双击 F 可重复上次成功的距离。见 offset_face_task_ 与柜门验收。|
 |D4|旋转矩形、D 尺寸与 Shift+H 量角|tools/rotated_rectangle.py、dimension.py、protractor.py|rotated_rectangle_keeps、dimension_shortcut、protractor_measures 已通过。测定长定宽、保持镜头、重开推拉、顶点绑定随 M 更新、只读测角和整件翻转。M386 前旋转矩形创建独立轮廓。现有面内的分割见 D4aj|
 |D4ah|旋转矩形点起点，输入 1500mm;30、500mm;90，分别回车。试毫米文档、负角度、非法值及 Esc|Qt 400d6bda^ tools/rotated_rectangle.py:207、477 与 tests/test_rotated_rectangle_protractors.py:85、126|M384。tool_values.rs 使用两次量角器方向。左栏按文档单位或显式长度计算，右栏裸角度按度。第一步只预览，第二步提交一次。单值沿鼠标方向。见 rotated_values_、rotated_rectangle_direction_ 与 rotated-values。|
 |D4ai|沿底边两侧分别点宽度，再试负单值、180°、斜角和直立，保存重开后推拉|Qt 400d6bda^ tools/base.py:522–545 与 tests/test_shapes_face_their_plane.py:79–85|M385。工作台将绘图法向传给 display::rotated_rectangle_facing。正面朝向绘图平面法向所在的一侧。需要翻转时固定首角，反排轮廓并交换尺寸参数，保留原来两条边的实长。直立时保留原方向。见 rotated_front_ 与 rotated-front。|
@@ -1233,7 +1271,7 @@
 |D3b|T 靠近轴向量距，Shift+H 在量角器盘内测角|400d6bda^ 的 tools/tape.py、tools/protractor.py 和 tests/test_snap_protractor_arm.py|M91。viewport_axis.rs 在空白处沿经过起点的平面取深度，按 3° 或 9 像素吸轴，精确点优先。Shift+H 保留 viewport_dial.rs 的盘内基线规则。tape_axis_ 覆盖近轴、离轴、不同距离、立面、等轴、组内自定义轴和精确端点。tape-axes 验证 4 米及 90° 只读测量。|
 |D3c|T 从可见坐标轴起量，拉平行辅助线或带线段的辅助点|400d6bda^ 的 tests/test_tape_axis_source_and_guide_segment.py|M91。可见轴能给 TapeGuide 提供方向。辅助线模式由端点起量可留下带线段的辅助点。已测隐藏、遮挡、原点前的边、键入 350 毫米与单击 −700 毫米偏移、300 毫米辅助点、1 米高处平移 500 毫米、历史与 FM 重开。原生命令沿用 Step::AddGuide。|
 |D3d|L、R、圆和圆弧在空白处靠近坐标轴起笔|同一 Qt 测试中的 axis_source_empty_only|M91。空白处起笔可取 world_axes 已绘制的部分，包括旋转坐标系。Qt 拾取较长的双向线段。Rust 核对投影、可见范围和遮挡，保留原有面拾取。tape_axis_drawing_tools 覆盖九种工具、取消、隐藏轴和负向延长线。tape-axes 重开后从 X 轴起笔画 1 米。|
-|D3e|悬停在边、辅助线或轴上，直接开始预览平行辅助线|400d6bda^ 的 tests/test_tape_hover_start.py 和 [SketchUp 官方帮助](https://help.sketchup.com/en/measuring-distance)|M91。保留原生 T 初次进入仅测量。Qt 和 SketchUp 默认辅助线。FORMO 从仅测量切到辅助线时，在参考线上轻按 Ctrl，已在辅助线模式时可再按 T。已测散边、组边、辅助线、可见轴、端点、空白、输入距离和取消。网格直边在光标旁显示长度。见[指南](rust-standalone.md)。|
+|D3e|悬停在边、辅助线或轴上，直接开始预览平行辅助线|400d6bda^ 的 tests/test_tape_hover_start.py 和 [SketchUp 官方帮助](https://help.sketchup.com/en/measuring-distance)|M400。原生 T 初次进入默认辅助线，和旧版 Qt 一致。Ctrl 依次切换辅助线、辅助点和仅测量。见 tape-axes 与 guide-room。FORMO 从仅测量切到辅助线时，在参考线上轻按 Ctrl，已在辅助线模式时可再按 T。已测散边、组边、辅助线、可见轴、端点、空白、输入距离和取消。网格直边在光标旁显示长度。见[指南](rust-standalone.md)。|
 |D3f|量完后输入新长度调整模型比例|400d6bda^ 的 tools/tape.py 中 _resize_to 和 tests/test_tape_resize.py|Alpha 后另评。缩放整个当前编辑范围需要单独的变换和确认，测距不会自动缩放模型。已支持的选区仍可用精确缩放。|
 |B1|空白建筑到重开续改|项目连续建模要求|continuous_room 输入与内存 FM 往返通过，普通窗口未复验|
 |U1|菜单、工具栏、搜索、快捷键与中英文状态|views/main_window.py、views/shortcuts.py|actions.rs 的 visible、enabled、main_menu、tools_menu 与 shortcuts.rs 共用注册项。native_rail_hotkeys 覆盖八个工具栏键及 F、S、B。tool_cursor.rs 测修饰键和图标|
@@ -1307,7 +1345,7 @@
 
 |Qt 操作|独立桌面现状|
 |---|---|
-|select、line、rectangle、pushpull、move、rotate、tape|新侧栏和工具箱，空格、L、R、P、M、Q、T。T 默认测距，Ctrl 切换平行辅助线、辅助点与仅测量。局部选区允许 M，整件命令需先选完整对象。Ctrl+Alt+Z 聚焦已选几何|
+|select、line、rectangle、pushpull、move、rotate、tape|新侧栏和工具箱，空格、L、R、P、M、Q、T。T 默认辅助线，Ctrl 依次切换辅助线、辅助点和仅测量。局部选区允许 M，整件命令需先选完整对象。Ctrl+Alt+Z 聚焦已选几何|
 |offset、scale、paint|F、S、B 或工具箱。缩放按对象，B 按面侧涂纯色与图片材质，见 D16 至 D16e|
 |组、组件、选择扩展|Ctrl+G、Ctrl+Shift+G、G；右键选择和编辑菜单。外层保持隔离。已支持拆出局部编组和跨散网格局部制作组件。支持跨散网格混选、同图层、同材质和同定义扩选。已支持嵌套独立组内的局部编辑，见 S9 至 S12|
 |实体属性、图层、尺寸|结构面板和图层面板。建筑构件 → 编辑 → 标注 X/Y/Z 调用 native/building.rs。D 绑定一条边或两个原始顶点，可以跨独立网格。Alt 单击首点建立固定尺寸。两种标注重开后分别验证随动与保持原位|

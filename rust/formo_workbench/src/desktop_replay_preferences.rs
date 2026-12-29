@@ -28699,7 +28699,10 @@ impl Replay {
                 self.app.run(ctx, Action::Parallel);
                 self.app.run(ctx, Action::FitModel);
             }
-            5 | 34 => key(raw, Key::T, Modifiers::NONE),
+            5 | 34 | 55 | 73 => {
+                raw.events.push(Event::PointerGone);
+                key(raw, Key::T, Modifiers::NONE);
+            }
             6..=8 => self.pointer(raw, [-2., 0., 0.], button(n - 6))?,
             9..=11 => self.pointer(raw, [2., 0.16, 0.], button(n - 9))?,
             12 => {
@@ -28770,9 +28773,11 @@ impl Replay {
             }
             30 | 85 => self.app.run(ctx, Action::CloseProject),
             35 => self.pointer(raw, [1., 0.08, 0.], None)?,
-            36 | 57 => raw.modifiers = Modifiers::CTRL,
+            36 => {
+                check(self.app.tape_mode == crate::app::TapeMode::Lines, "T starts with lines")?;
+            }
             38..=39 => self.pointer(raw, [1., 0.08, 0.], button(n - 37))?,
-            55 => key(raw, Key::T, Modifiers::NONE),
+            57 => key(raw, Key::T, Modifiers::NONE),
             56 => self.pointer(raw, [-0.7, 1., 0.], None)?,
             59 => {
                 check(
@@ -28797,9 +28802,8 @@ impl Replay {
                 "protractor reads 90 degrees without writing",
             )?,
             72 => key(raw, Key::Space, Modifiers::NONE),
-            73 => key(raw, Key::T, Modifiers::NONE),
             74 => self.pointer(raw, [0., -2., 1.], None)?,
-            75 => raw.modifiers = Modifiers::CTRL,
+            75 => key(raw, Key::T, Modifiers::NONE),
             76 => raw.modifiers = Modifiers::NONE,
             77 => {
                 check(

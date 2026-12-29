@@ -332,6 +332,7 @@ pub(super) enum Gesture {
     },
     // Pending only. A failed request never advances the repeat distance.
     ScaleCommitted,
+    OffsetCommitted(f64),
     #[cfg(not(target_arch = "wasm32"))]
     ReferenceUnlocked(String),
     #[cfg(not(target_arch = "wasm32"))]
@@ -382,6 +383,9 @@ pub(super) enum Gesture {
     Offset {
         id: String,
         reference: OffsetReference,
+        source: Option<LocalEdit>,
+        #[cfg(not(target_arch = "wasm32"))]
+        path: Vec<String>,
     },
     Extrude {
         id: String,
@@ -1297,6 +1301,18 @@ impl Workbench {
             Tool::Rectangle | Tool::Circle | Tool::GuideCircle | Tool::Polygon => {
                 if let Some(point) = point {
                     #[cfg(not(target_arch = "wasm32"))]
+                    if self.is_native() && self.tool == Tool::Circle {
+                        let anchor = response.anchor.unwrap_or_else(|| point.into());
+                        if matches!(self.gesture, Gesture::Idle) {
+                            self.begin_circle(anchor, response.partition_target, response.plane_surface);
+                            return;
+                        }
+                        if !self.alternate_mode && matches!(self.gesture, Gesture::Drawing(_, Some(_))) {
+                            self.finish_surface_circle(ctx, anchor.position, None);
+                            return;
+                        }
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
                     if self.is_native() && self.tool == Tool::Rectangle {
                         use crate::viewport::PartitionTarget;
                         let mut anchor = response.anchor.unwrap_or_else(|| point.into());
@@ -1472,19 +1488,46 @@ impl Workbench {
                 }
             }
             Tool::Offset => {
-                if let Gesture::Offset { id, .. } = &self.gesture {
-                    if let Some(distance) = response.offset_distance.filter(|d| d.abs() >= 0.0001) {
-                        let command = json!({ "op":"offset", "id":id, "distance":distance });
-                        self.edit_gesture(ctx, command, Gesture::Idle);
+                if let Gesture::Offset { .. } = &self.gesture {
+                    // Unlike P, a stationary second click can measure a
+                    // nonzero gap to the nearest edge. Repeat takes priority.
+                    let distance = if self.is_native() && response.repeat_offset {
+                        self.last_offset
+                    } else {
+                        response.offset_distance.map(f64::from)
+                    };
+                    if let Some(distance) = distance.filter(|d| d.abs() >= 0.0001) {
+                        self.commit_offset(ctx, distance);
                     }
                 } else if let (Some(id), Some(reference)) = (object, response.offset_reference) {
+                    let source = if self.is_native() {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if !self.viewport.offset_target_visible(&id, reference, None) {
+                            self.error = Some(self.t(
+                                "Pick a visible, editable face with a clear convex boundary.",
+                                "请选择边界清晰、可编辑的可见凸面。",
+                            ).into());
+                            return;
+                        }
+                        self.begin_selection_change();
+                        let Some(binding) = self.bind_pick(&id, usize::from(reference.panel.unwrap_or(0))) else {
+                            return;
+                        };
+                        Some(binding)
+                    } else {
+                        self.selected = vec![id.clone()];
+                        None
+                    };
                     self.value_offset = 0.0;
-                    self.selected = vec![id.clone()];
-                    self.gesture = Gesture::Offset { id, reference };
+                    self.gesture = Gesture::Offset {
+                        id, reference, source,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        path: self.python_console.edit_ids.clone(),
+                    };
                 } else if self.is_native() {
                     self.error = Some(self.t(
-                        "Pick a single visible face to offset. Hide overlapping faces first.",
-                        "请选择一个清晰可见的独立面偏移。面重叠时请先隐藏其他对象。",
+                        "Pick an editable profile or a visible straight-sided face without holes.",
+                        "请选择可编辑的独立面，或没有孔洞的可见直边面。",
                     ).to_owned());
                 }
             }
@@ -1705,6 +1748,36 @@ impl Workbench {
         self.edit_gesture(ctx, command, Gesture::Idle);
     }
 
+    pub(super) fn commit_offset(&mut self, ctx: &Context, distance: f64) {
+        let Gesture::Offset { id, reference, .. } = &self.gesture else { return };
+        let mut command = json!({ "op":"offset", "id":id, "distance":distance });
+        let next = if self.is_native() {
+            if reference.panel.is_some() && distance <= 0. {
+                self.error = Some(self.t(
+                    "Offset inward on this face. Only standalone profiles can expand outward.",
+                    "此面仅支持向内偏移。向外偏移需选择独立面。",
+                ).into());
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if !matches!(&self.gesture, Gesture::Offset { path, .. } if path == &self.python_console.edit_ids)
+                || !self.viewport.offset_target_visible(id, *reference, Some(distance))
+            {
+                self.cancel_transform();
+                self.error = Some(self.t(
+                    "Pick the face again. The entire offset must fit inside the same visible face.",
+                    "请重新拾取面，确保偏移轮廓完整落在同一可见面内。",
+                ).into());
+                return;
+            }
+            command["face"] = json!(reference.panel.unwrap_or(0));
+            Gesture::OffsetCommitted(distance)
+        } else {
+            Gesture::Idle
+        };
+        self.edit_gesture(ctx, command, next);
+    }
+
     pub(super) fn push_pull(&mut self, ctx: &Context, id: String, height: f64) {
         let keep_base = self.alternate_mode || ctx.input(|input| input.modifiers.ctrl);
         let mut command = json!({ "op":"push_pull", "id":id, "height":height, "keep_base":keep_base });
@@ -1908,6 +1981,7 @@ impl Workbench {
             }
             if let Gesture::Drawing(_, Some(RectangleBinding { source: Some(source), .. }))
                 | Gesture::Extrude { source: Some(source), .. }
+                | Gesture::Offset { source: Some(source), .. }
                 | Gesture::Scale { source: Some(source), .. }
                 | Gesture::MoveLinked { source, .. }
                 | Gesture::MoveGuide { source, .. }
@@ -2602,6 +2676,104 @@ impl Workbench {
                 || ctx.input(|i| i.modifiers.shift),
         }));
         self.edit_gesture(ctx, command, Gesture::ProfileCommitted(profile, None));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn begin_circle(
+        &mut self,
+        anchor: crate::viewport::PlaneAnchor,
+        target: crate::viewport::PartitionTarget,
+        surface: Option<[f64; 3]>,
+    ) {
+        use crate::viewport::PartitionTarget;
+        self.last_drawing = None;
+        self.error = None;
+        let support = surface.unwrap_or(anchor.normal);
+        let binding = match target {
+            PartitionTarget::Free => None,
+            // A prelocked perpendicular circle can cross an existing disk,
+            // including a disk used as a reference outside the edit scope.
+            _ if self.plane.locked()
+                && glam::DVec3::from(support).dot(anchor.normal.into()).abs() < 1e-12
+                && self.viewport.has_radial_center(anchor.position) =>
+            {
+                Some(RectangleBinding { source: None, support, inward: None })
+            }
+            PartitionTarget::Face { id, face, support } if self.edit_path.is_empty() => {
+                let Some(source) = self.bind_pick(&id, face) else { return };
+                Some(RectangleBinding { source: Some(source), support, inward: None })
+            }
+            // A guide can use a read-only reference. Switching back to a
+            // solid circle must not turn that reference into a free disk.
+            _ if self.alternate_mode => Some(RectangleBinding {
+                source: None, support, inward: None,
+            }),
+            _ => {
+                self.error = Some(self.t(
+                    "Choose an unobstructed face on an editable, ungrouped plate.",
+                    "请在未编组、可编辑的板件上选择无遮挡的面。",
+                ).into());
+                return;
+            }
+        };
+        self.gesture = Gesture::Drawing(anchor, binding);
+    }
+
+    // The free-disk segment setting survives tool and document switches.
+    // Restrict it only while cutting the actual picked support.
+    fn drawing_surface_circle(&self) -> bool {
+        self.tool == Tool::Circle && !self.alternate_mode && self.is_native()
+            && matches!(&self.gesture, Gesture::Drawing(start, Some(binding))
+                if binding.source.is_some() && binding.on_support(*start))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish_surface_circle(&mut self, ctx: &Context, rim: [f64; 3], typed: Option<f64>) -> bool {
+        let Gesture::Drawing(start, Some(ref binding)) = self.gesture else { return false };
+        let sides = self.radial_sides();
+        // Never retry a failed inset or an unlocked crossing as a free disk.
+        if binding.source.is_none() && self.plane.locked()
+            && glam::DVec3::from(binding.support).dot(start.normal.into()).abs() < 1e-12
+            && self.viewport.has_radial_center(start.position)
+        {
+            let radius = typed.unwrap_or_else(|| f64::from(
+                start.display().radius_at(Vec3::from_array(rim.map(|v| v as f32)))
+            ));
+            let command = json!({"op":"circle", "center":start.position, "normal":start.normal,
+                "rim":rim, "radius":typed, "sides":sides});
+            self.submit_radial(ctx, command, radius);
+            return true;
+        }
+        let Some(source) = binding.source.as_ref().filter(|_| self.edit_path.is_empty()) else {
+            self.error = Some(self.t(
+                "Pick the center again on an editable plate.",
+                "请重新在可编辑的板件上指定圆心。",
+            ).into());
+            return false;
+        };
+        let visible = binding.on_support(start) && self.objects.iter()
+            .find(|o| o.id == source.id && o.editable && !o.hidden && !o.locked)
+            .and_then(|o| o.placement.as_ref())
+            .is_some_and(|placement| {
+                let Ok(formo_api::TopologyEdit::InsetCircle { face, points }) =
+                    formo_core::model::display::circle_edit(
+                        placement, source.index, start.position, start.normal, rim, typed, sides as u32,
+                    ) else { return false };
+                face == source.index && self.viewport.visible_circle_inset(
+                    &source.id, face, start.position, placement, &points,
+                )
+            });
+        if !visible {
+            self.error = Some(self.t(
+                "Keep the whole circle visible inside the picked plate face. Use 12–256 segments.",
+                "圆周须完整可见且位于原板面内，请使用 12 至 256 段。",
+            ).into());
+            return false;
+        }
+        let command = json!({"op":"inset_circle", "id":source.id, "face":source.index,
+            "center":start.position, "normal":start.normal, "rim":rim, "radius":typed, "sides":sides});
+        self.edit_gesture(ctx, command, Gesture::Idle);
+        true
     }
 
     fn shape_click(&mut self, ctx: &Context, point: ConstructionPoint) {
@@ -3700,6 +3872,14 @@ impl Workbench {
     }
 
     pub(super) fn tool_hint(&self, narrow: bool) -> String {
+        if self.drawing_surface_circle() && !(12..=256).contains(&self.circle_sides) {
+            let count = self.circle_sides;
+            return if self.chinese {
+                format!("当前 {count} 段。面内圆需 12–256 段，输入 24s 调整。")
+            } else {
+                format!("{count} segments. A circle on a face needs 12–256. Type 24s to adjust.")
+            };
+        }
         if let Some(hint) = self.hidden_motion_hint() {
             return hint.into();
         }
@@ -3969,9 +4149,9 @@ impl Workbench {
         {
             let (depth, through_only) = (stop.depth_m, stop.through_only);
             let tip = if through_only && self.alternate_mode {
-                self.t("Press Ctrl to turn off Keep Base. Push through at", "按 Ctrl 关闭保留底面。贴边分区须推穿，输入")
+                self.t("Press Ctrl to turn off Keep Base. Push through at", "按 Ctrl 关闭保留底面。贴边分区或圆孔须推穿，输入")
             } else if through_only {
-                self.t("Push the boundary panel to the opposite face or enter", "贴边分区须一次推到背面，或输入")
+                self.t("Push the panel or disk to the opposite face or enter", "贴边分区或圆孔须一次推到背面，或输入")
             } else if self.alternate_mode {
                 self.t("Ctrl turns off Keep Base. Push inwards, or open through at", "按 Ctrl 关闭保留底面。向内推凹，打通请输入")
             } else {
@@ -4168,6 +4348,10 @@ impl Workbench {
             (Tool::Circle, Gesture::Drawing(..)) if self.alternate_mode => (
                 "Set the guide radius. Ctrl switches to a face.",
                 "指定辅助圆半径。Ctrl 切换为圆面。",
+            ),
+            (Tool::Circle, _) if self.drawing_surface_circle() => (
+                "Pick the rim inside the face or type the radius. Ctrl switches to a guide.",
+                "在面内指定圆周或输入半径。Ctrl 切换为辅助圆。",
             ),
             (Tool::Circle, Gesture::Drawing(..)) => (
                 "Click the rim. Ctrl switches to a guide.",
@@ -4496,7 +4680,11 @@ impl Workbench {
                 "Move the pointer to set the offset, then click or enter a distance.",
                 "移动指针设定偏移量，再单击确认或输入距离。",
             ),
-            (Tool::Offset, _) => ("Click the face to offset.", "单击要偏移的独立面。"),
+            (Tool::Offset, _) if self.last_offset.is_some() => (
+                "Click a face to offset, or double-click to repeat the last distance.",
+                "单击面开始偏移，或双击面重复上次距离。",
+            ),
+            (Tool::Offset, _) => ("Click the face to offset.", "单击要偏移的面。"),
             (Tool::Extrude, Gesture::Extrude { .. }) if self.alternate_mode => (
                 "Keep the base. Click or enter a distance to apply.",
                 "保留底面。单击确认或输入距离。",

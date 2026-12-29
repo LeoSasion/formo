@@ -56,10 +56,14 @@ pub(crate) struct OutlinerGroup {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub container_unique: bool,
-    /// A private component shell whose direct children can become roots.
+    /// A shell whose direct children can become roots, including eligible shared copies.
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub container_explode: bool,
+    /// A private shell whose entire subtree can move into an ordinary wrapper.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub container_wrap: bool,
     /// A protected child or complete loose companion in a multi-group gesture.
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]

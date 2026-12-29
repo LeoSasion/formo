@@ -27,6 +27,10 @@ mod explode_mixed;
 mod explode_many;
 #[path = "selection_input_tests/unique_container.rs"]
 mod unique_container;
+#[path = "selection_input_tests/offset_face_task.rs"]
+mod offset_face_task;
+#[path = "selection_input_tests/plate_task.rs"]
+mod plate_task;
 #[path = "selection_input_tests/fit_reference.rs"]
 mod fit_reference;
 #[path = "selection_input_tests/explode_complete.rs"]
@@ -6993,7 +6997,7 @@ fn guide_circles_keep_analytic_radii_and_snap_to_the_rim_after_reopening() {
     t.reopen();
     assert_eq!(t.saved_scene()["guide_circles"], circles);
     t.view(crate::viewport::CubeFace::Top);
-    t.key(Key::T);
+    start_tape_measure_only(&mut t);
     t.click(0.51, 0.51);
     let Gesture::Measure { start, .. } = t.app.gesture else {
         panic!()
@@ -8199,6 +8203,13 @@ fn tape_axis_scene(axes: bool) -> InputTest {
     t
 }
 
+fn start_tape_measure_only(t: &mut InputTest) {
+    t.key(Key::T);
+    cycle_tape_mode(t);
+    cycle_tape_mode(t);
+    assert!(t.app.tape_mode == TapeMode::Distance);
+}
+
 fn cycle_tape_mode(t: &mut InputTest) {
     crate::CONTROL_PRESS.set(true);
     t.step(vec![]);
@@ -8209,7 +8220,6 @@ fn tape_axis_typed_offset_then_click_from_visible_axes() {
     let mut t = tape_axis_scene(true);
     let before = t.saved_scene();
     t.key(Key::T);
-    cycle_tape_mode(&mut t);
     t.click(2., 0.025);
     assert!(
         matches!(t.app.gesture,Gesture::TapeGuide{start,..} if start[1]==0. && (start[0]-2.).abs()<1e-5)
@@ -8243,7 +8253,7 @@ fn tape_axis_typed_offset_then_click_from_visible_axes() {
 fn tape_axis_near_direction_and_exact_endpoints_are_read_only() {
     let mut t = tape_axis_scene(false);
     let before = t.saved_scene();
-    t.key(Key::T);
+    start_tape_measure_only(&mut t);
     t.click(-2., 0.);
     t.hover([2., 0.16, 0.]);
     let [x, y, z] = t.app.value_point.unwrap().position;
@@ -8266,7 +8276,6 @@ fn tape_axis_near_direction_and_exact_endpoints_are_read_only() {
 fn tape_axis_point_segment_and_named_endpoint_rules() {
     let mut t = tape_axis_scene(true);
     t.key(Key::T);
-    cycle_tape_mode(&mut t);
     t.click(1., 0.08);
     t.click(1.6, 0.08);
     assert!(t.saved_guides().is_empty());
@@ -8355,7 +8364,6 @@ fn tape_axis_drawing_tools_start_only_on_shown_axes_in_empty_space() {
     for (enabled, x) in [(false, 2.), (true, -2.)] {
         let mut t = tape_axis_scene(enabled);
         t.key(Key::T);
-        cycle_tape_mode(&mut t);
         t.click(x, 0.025);
         assert!(matches!(t.app.gesture,Gesture::Measure{start,..} if (start[1]-0.025).abs()<1e-5));
         t.key(Key::Space);
@@ -8374,7 +8382,6 @@ fn tape_axis_never_grabs_through_a_face_or_pulls_a_rectangle_off_it() {
         .edit(&t.ctx, json!({"op":"appearance_set","style":{"axes":true}}));
     t.step(vec![]);
     t.key(Key::T);
-    cycle_tape_mode(&mut t);
     t.click(1.4, 0.02);
     assert!(matches!(t.app.gesture,Gesture::Measure{start,..} if start[2]==1. && start[1]>0.01));
     t.key(Key::Space);
@@ -8392,7 +8399,6 @@ fn tape_axis_typed_point_and_cancel_only_affect_confirmed_guides() {
     let mut t = tape_axis_scene(true);
     let before = t.saved_scene();
     t.key(Key::T);
-    cycle_tape_mode(&mut t);
     t.click(2., 0.);
     t.hover([2., 0.5, 0.]);
     t.key(Key::Escape);
@@ -8423,7 +8429,7 @@ fn tape_axis_front_and_isometric_follow_visible_z_from_elevated_point() {
             t.app.viewport.fit();
             t.step(vec![]);
         }
-        t.key(Key::T);
+        start_tape_measure_only(&mut t);
         t.point([0.13, 2., 2.]);
         t.hover([0.16, 2., 3.]);
         let [x, y, z] = t.app.value_point.unwrap().position;
@@ -8450,8 +8456,7 @@ fn tape_axis_hover_requires_guide_mode_and_a_fresh_visible_source() {
         let before = t.saved_scene();
         t.hover(point);
         t.key(Key::T);
-        assert!(matches!(t.app.gesture, Gesture::Idle) && t.app.tape_mode == TapeMode::Distance);
-        cycle_tape_mode(&mut t);
+        assert!(t.app.tape_mode == TapeMode::Lines);
         assert!(
             matches!(t.app.gesture,Gesture::TapeGuide{start,..} if start[1]==origin),
             "{point:?}"
@@ -8474,7 +8479,6 @@ fn tape_axis_hover_requires_guide_mode_and_a_fresh_visible_source() {
         let mut t = tape_axis_scene(true);
         t.hover(point);
         t.key(Key::T);
-        cycle_tape_mode(&mut t);
         t.hover([2., 0., 0.]);
         assert!(matches!(t.app.gesture, Gesture::Idle), "{point:?}");
         assert!(t.saved_guides().is_empty());
@@ -8530,7 +8534,6 @@ fn tape_axis_group_edges_and_rotated_axes_use_the_displayed_frame() {
     let before = t.saved_scene();
     t.hover([1., 1., 0.]);
     t.key(Key::T);
-    cycle_tape_mode(&mut t);
     assert!(matches!(t.app.gesture, Gesture::TapeGuide { .. }));
     t.key(Key::Escape);
     t.key(Key::Space);
@@ -8538,7 +8541,7 @@ fn tape_axis_group_edges_and_rotated_axes_use_the_displayed_frame() {
     t.click(0.5, 0.5);
     t.click(0.5, 0.5);
     assert_eq!(t.app.edit_path.len(), 1);
-    t.key(Key::T);
+    start_tape_measure_only(&mut t);
     t.click(2.02, 1.6);
     assert!(
         matches!(t.app.gesture,Gesture::Measure{start,..} if start[0]==2. && (start[1]-1.6).abs()<1e-5)
@@ -8559,7 +8562,6 @@ fn tape_axis_elevated_parallel_guides_stay_at_source_depth() {
         }}]));
         let before = t.saved_scene();
         t.key(Key::T);
-        cycle_tape_mode(&mut t);
         // The midpoint projects onto the world origin. The visible
         // source edge also has to work away from that midpoint.
         t.point([if typed { 0. } else { 0.25 }, 0., 1.]);
@@ -8592,8 +8594,6 @@ fn tape_guides_and_protractor_snap_after_reopening_and_never_add_mesh_edges() {
     let mut t = InputTest::new();
     let edges = t.edges();
     t.key(Key::T);
-    crate::CONTROL_PRESS.set(true);
-    t.step(vec![]);
     assert!(t.app.tape_mode == TapeMode::Lines);
     t.click(0.5, 0.);
     assert!(matches!(t.app.gesture, Gesture::TapeGuide { .. }));
@@ -8632,7 +8632,7 @@ fn tape_guides_and_protractor_snap_after_reopening_and_never_add_mesh_edges() {
     assert_eq!(t.saved_guides(), guides);
     assert_eq!(edges, t.edges());
     t.view(crate::viewport::CubeFace::Top);
-    t.key(Key::T);
+    start_tape_measure_only(&mut t);
     t.click(0.65, 0.7);
     let Gesture::Measure { start, .. } = t.app.gesture else {
         panic!()
@@ -10664,7 +10664,7 @@ fn native_aids_hidden_guides_invalidate_tape_and_both_panes() {
     t.view(crate::viewport::CubeFace::Top);
     let main = t.app.viewport.slot();
     t.hover([1.5, 0.25, 0.]);
-    t.key(Key::T);
+    start_tape_measure_only(&mut t);
     t.click(1.5, 0.25);
     let Gesture::Measure { start, .. } = t.app.gesture else {
         panic!("expected a tape anchor in the first pane");
@@ -10705,7 +10705,7 @@ fn native_aids_hidden_wire_is_display_only() {
     t.time += 0.8;
     t.click(2.5, 0.5);
     assert!(t.app.selected.is_empty() && t.app.part_selection.is_none());
-    t.key(Key::T);
+    start_tape_measure_only(&mut t);
     t.click(2.49, 0.506);
     let Gesture::Measure { start, .. } = t.app.gesture else {
         panic!("tape")
@@ -10719,7 +10719,7 @@ fn native_aids_guides_drop_selection_and_snaps_without_erasing() {
     let mut t = mixed_drawing();
     let stored = t.saved_guides();
     let tape = |t: &mut InputTest| {
-        t.key(Key::T);
+        start_tape_measure_only(t);
         t.click(0.258, 0.257);
         let Gesture::Measure { start, .. } = t.app.gesture else {
             panic!("tape")
@@ -12565,7 +12565,7 @@ fn visibility_key(t: &mut InputTest, all: bool) {
 fn native_hide_local_wire_excludes_midpoint_inference_until_restored() {
     let mut t = InputTest::new();
     for visible in [true, false, true] {
-        t.key(Key::T);
+        start_tape_measure_only(&mut t);
         t.click(2.49, 0.506);
         let Gesture::Measure { start, .. } = t.app.gesture else {
             panic!("expected a tape start");
@@ -29543,7 +29543,7 @@ fn scope_input_group_display_removes_hidden_snaps_from_both_panes() {
     t.view(crate::viewport::CubeFace::Top);
     let main = t.app.viewport.slot();
     let snap = |t: &mut InputTest, x: f32, y: f32| {
-        t.key(Key::T);
+        start_tape_measure_only(t);
         t.hover([x + 0.009, y + 0.007, 0.]);
         t.click(x + 0.009, y + 0.007);
         let Gesture::Measure { start, .. } = t.app.gesture else {
@@ -33280,12 +33280,16 @@ fn ctrl_move_after_a_triple_click_copies_only_a_whole_selection() {
 }
 
 #[test]
-fn t_measures_visible_snaps_in_model_units_and_never_writes_a_guide() {
+fn t_defaults_to_guides_and_ctrl_cycles_to_measure_without_writing() {
     let mut t = InputTest::new();
     let before = t.app.modeling.revision().unwrap().to_owned();
     t.key(Key::T);
-    assert_eq!(t.app.tool, Tool::Tape);
+    assert!(t.app.tape_mode == TapeMode::Lines);
+    cycle_tape_mode(&mut t);
+    assert!(t.app.tape_mode == TapeMode::Points);
+    cycle_tape_mode(&mut t);
     assert!(t.app.tape_mode == TapeMode::Distance);
+    assert_eq!(t.app.tool, Tool::Tape);
     t.click(0., 0.);
     t.click(1., 0.5);
     assert!(matches!(
@@ -42563,7 +42567,6 @@ fn continuous_room_uses_picks_for_the_band_window_door_and_reopened_jamb() {
     t.step(vec![Input::Zoom(3.)]);
     t.step(vec![]);
     cycle_tape_mode(&mut t);
-    cycle_tape_mode(&mut t);
     t.point([4., 6.55, 1.]);
     t.hover([4.8, 6.58, 1.]);
     t.enter("600mm");
@@ -42599,7 +42602,7 @@ fn continuous_room_uses_picks_for_the_band_window_door_and_reopened_jamb() {
     t.reopen();
     assert_eq!(t.saved_scene(), marked);
     t.view(Top);
-    t.key(Key::T);
+    start_tape_measure_only(&mut t);
     t.point([4.6, 6.55, 1.]);
     assert!(
         matches!(t.app.gesture,Gesture::Measure{start,..} if (start[0]-4.6).abs()<1e-5 && start[2]==1.)

@@ -184,10 +184,14 @@ fn unique_container_explode_private_root_by_shortcut_or_menu_and_reselect_childr
         t.pointer(at, Modifiers::NONE);
         let root = t.app.selected[0].clone();
         let shared = t.saved_scene();
-        assert!(!t.app.enabled(Action::Explode, &t.ctx));
-        regroup_shortcut(&mut t, Key::G, true);
-        assert_eq!(t.saved_scene(), shared);
-        assert!(!t.app.can_undo);
+        assert_eq!(t.app.enabled(Action::Explode, &t.ctx), index != 0);
+        if index == 0 {
+            // The first placement still holds both child definitions.
+            regroup_shortcut(&mut t, Key::G, true);
+            assert_eq!(t.saved_scene(), shared);
+            assert_eq!(t.app.selected, [root.clone()]);
+            assert!(!t.app.can_undo);
+        }
         assert!(t.app.enabled(Action::MakeUnique, &t.ctx));
         t.app.run(&t.ctx, Action::MakeUnique);
         t.step(vec![]);
@@ -243,6 +247,130 @@ fn unique_container_explode_private_root_by_shortcut_or_menu_and_reselect_childr
             assert_eq!(t.app.selected, std::slice::from_ref(id));
         }
     }
+}
+
+#[test]
+fn unique_container_shared_copy_explode_and_move_only_lifted_instances() {
+    for menu in [false, true] {
+        let mut t = legacy_pair(true);
+        let at = [8., 1.5, 2.];
+        t.pointer(at, Modifiers::NONE);
+        let before = t.saved_scene();
+        let owner = &before["groups"][0];
+        let copy = &before["groups"][1];
+        let root = copy["uid"].as_str().unwrap().to_owned();
+        let children: Vec<_> = copy["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["uid"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(children.len(), 2);
+        let shell_selected = |t: &InputTest| {
+            assert_eq!(t.app.selected, [root.clone()]);
+            assert!(t.app.enabled(Action::MakeUnique, &t.ctx));
+            assert!(t.app.enabled(Action::Explode, &t.ctx));
+        };
+        shell_selected(&t);
+        if menu {
+            t.context_item(at, "Explode Component");
+        } else {
+            regroup_shortcut(&mut t, Key::G, true);
+        }
+        let released = t.saved_scene();
+        let check = |t: &InputTest, x: f64| {
+            let scene = t.saved_scene();
+            let groups = scene["groups"].as_array().unwrap();
+            assert_eq!(groups.len(), 3);
+            assert!(!groups.iter().any(|g| g["uid"] == root));
+            assert_eq!(&groups[0], owner);
+            assert_eq!(scene["protos"], before["protos"]);
+            let rows = &t.app.outliner_groups;
+            for (i, id) in children.iter().enumerate() {
+                // Names repeat. Match by occurrence UID, then compare the
+                // definition with the corresponding still-nested leaf.
+                let original = &owner["children"][i];
+                let peer = rows.iter().find(|r| original["uid"] == r.id).unwrap();
+                let leaf = rows.iter().find(|r| &r.id == id).unwrap();
+                assert!(peer.component && peer.definition.is_some());
+                assert!(leaf.component && leaf.parent.is_none());
+                assert_eq!(leaf.definition, peer.definition);
+                let mut expected = copy["children"][i].clone();
+                expected["xform"][12] = json!(x);
+                assert_eq!(groups.iter().find(|g| g["uid"] == *id), Some(&expected));
+            }
+        };
+        for pass in 0..2 {
+            check(&t, 6.);
+            assert_eq!(t.app.selected, children);
+            assert!(!t.app.local_selection() && t.app.edit_path.is_empty());
+            assert_eq!(t.saved_scene(), released);
+            if pass == 0 {
+                t.app.run(&t.ctx, Action::SelectNone);
+                regroup_shortcut(&mut t, Key::Z, false);
+                assert_eq!(t.saved_scene(), before);
+                assert!(!t.app.can_undo);
+                shell_selected(&t);
+                t.app.run(&t.ctx, Action::SelectNone);
+                regroup_shortcut(&mut t, Key::Y, false);
+            }
+        }
+        t.key(Key::M);
+        if matches!(t.app.gesture, Gesture::Idle) {
+            t.pointer([7., 0.75, 2.], Modifiers::NONE);
+        }
+        t.enter("125mm,0,0");
+        check(&t, 6.125);
+        let moved = t.saved_scene();
+        regroup_shortcut(&mut t, Key::Z, false);
+        assert_eq!(t.saved_scene(), released);
+        regroup_shortcut(&mut t, Key::Y, false);
+        assert_eq!(t.saved_scene(), moved);
+        t.reopen();
+        check(&t, 6.125);
+        t.view(crate::viewport::CubeFace::Top);
+        for (id, y) in children.iter().zip([1.5, 5.5]) {
+            t.pointer([8.125, y, 2.], Modifiers::NONE);
+            assert_eq!(t.app.selected, std::slice::from_ref(id));
+        }
+    }
+}
+
+#[test]
+fn unique_container_shared_copy_requires_a_single_pick_and_an_editable_owner() {
+    let (mut t, owner) = container_with_loose(true, false);
+    let at = [8., 1.5, 2.];
+    let reject = |t: &mut InputTest| {
+        let before = t.saved_scene();
+        let revision = t.app.modeling.revision().unwrap().to_owned();
+        let ids = t.app.selected.clone();
+        assert!(!t.app.enabled(Action::Explode, &t.ctx));
+        regroup_shortcut(t, Key::G, true);
+        assert_eq!(t.app.selected, ids);
+        assert_eq!(t.saved_scene(), before);
+        assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    };
+    t.pointer(at, Modifiers::NONE);
+    assert!(t.app.enabled(Action::Explode, &t.ctx));
+    t.pointer([5., 1.5, 2.], Modifiers::CTRL);
+    assert_eq!(t.app.selected.len(), 2);
+    reject(&mut t);
+    reject_container_group(&mut t);
+    t.app.run(&t.ctx, Action::SelectNone);
+    t.app
+        .edit(&t.ctx, json!({"op":"object_lock","ids":[owner]}));
+    t.step(vec![]);
+    assert!(t.app.objects.iter().any(|o| o.id == owner && o.locked));
+    t.time += 0.8;
+    t.pointer(at, Modifiers::NONE);
+    assert_eq!(t.app.selected.len(), 1);
+    assert!(!t.app.enabled(Action::MakeUnique, &t.ctx));
+    reject(&mut t);
+    regroup_shortcut(&mut t, Key::Z, false);
+    t.time += 0.8;
+    t.pointer(at, Modifiers::NONE);
+    assert!(t.app.enabled(Action::Explode, &t.ctx));
+    assert!(t.app.enabled(Action::MakeUnique, &t.ctx));
 }
 
 #[test]
@@ -809,4 +937,59 @@ fn unique_container_menu_tree_and_search_explain_the_same_block() {
     assert_eq!(t.app.selected, ids);
     assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
     assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn unique_container_shared_copy_external_leaves_never_enable_private_wrapping() {
+    let mut file = legacy_file(true);
+    let groups = file["scene"]["groups"].as_array_mut().unwrap();
+    let mut third = groups[1].clone();
+    third["uid"] = json!("ffffffffffffffffffffffffffffffff");
+    third["children"][0]["uid"] = json!("33333333333333333333333333333333");
+    third["children"][1]["uid"] = json!("44444444444444444444444444444444");
+    third["xform"][12] = json!(12.);
+    groups.push(third);
+    let mut t = open_containers(file);
+    t.app.edit(
+        &t.ctx,
+        json!({"op":"rectangle","start":[4.5,1,2],"end":[5.5,2,2],"normal":[0,0,1]}),
+    );
+    t.step(vec![]);
+    t.pointer([14., 1.5, 2.], Modifiers::NONE);
+    assert!(t.app.enabled(Action::MakeUnique, &t.ctx));
+    assert!(t.app.enabled(Action::Explode, &t.ctx));
+    regroup_shortcut(&mut t, Key::G, true);
+    assert_eq!(t.app.selected.len(), 2);
+    let first_release = t.saved_scene();
+
+    for reopened in [false, true] {
+        if reopened {
+            t.reopen();
+            assert_eq!(t.saved_scene(), first_release);
+            t.view(crate::viewport::CubeFace::Top);
+        }
+        // Each column still shares a definition with the two lifted leaves.
+        // Only release is available on the second placement now.
+        t.time += 0.8;
+        t.pointer([8., 1.5, 2.], Modifiers::NONE);
+        assert!(!t.app.enabled(Action::MakeUnique, &t.ctx));
+        assert!(t.app.enabled(Action::Explode, &t.ctx));
+        t.pointer([5., 1.5, 2.], Modifiers::CTRL);
+        assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 0, 1]);
+        reject_container_group(&mut t);
+    }
+
+    t.time += 0.8;
+    t.pointer([8., 1.5, 2.], Modifiers::NONE);
+    regroup_shortcut(&mut t, Key::G, true);
+    assert_eq!(t.app.selected.len(), 2);
+    // A single remaining shell is not private if its leaves still have peers.
+    t.pointer([2., 1.5, 2.], Modifiers::NONE);
+    t.pointer([5., 1.5, 2.], Modifiers::CTRL);
+    assert_eq!(t.app.selected.len(), 2);
+    reject_container_group(&mut t);
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), first_release);
+    assert!(t.app.enabled(Action::Explode, &t.ctx));
+    assert!(!t.app.enabled(Action::MakeUnique, &t.ctx));
 }

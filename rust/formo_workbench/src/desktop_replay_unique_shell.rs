@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Detach a Qt component tree by picking its visible leaf through the closed shell.
+//! Pick a Qt component through its visible leaf and verify sharing across edits.
 use super::{
     Context, Event, Key, Modifiers, PointerButton, RawInput, Replay, Value, check, egui, json, key,
     preferences::click,
@@ -77,6 +77,15 @@ impl Replay {
         n: u16,
     ) -> Result<bool, String> {
         self.shell_cycle(ctx, raw, n, "release-shell")
+    }
+
+    pub(super) fn release_copy_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<bool, String> {
+        self.shell_cycle(ctx, raw, n, "release-copy")
     }
 
     pub(super) fn wrap_shell_cycle(
@@ -364,7 +373,9 @@ impl Replay {
         stem: &str,
     ) -> Result<bool, String> {
         const ITEM: &str = "qa-context-unique";
-        let release = stem == "release-shell";
+        const EXPLODE: &str = "qa-context-explode";
+        let copy = stem == "release-copy";
+        let release = copy || stem == "release-shell";
         let wrap = stem == "wrap-shell";
         let file = format!("{stem}.fm");
         let fixture_path = self.path.with_file_name(&file);
@@ -376,10 +387,14 @@ impl Replay {
             self.app.selected, self.app.can_undo, self.app.can_redo, self.app.dirty
         );
         let shot = match n {
+            12 if copy => Some("holder"),
+            22 if copy => Some("menu"),
+            25 if copy => Some("menu-released"),
+            28 if copy => Some("menu-undo"),
             12 => Some("menu"),
-            15 => Some("detached"),
-            17 => Some("undo"),
-            19 => Some("redo"),
+            15 if !copy => Some("detached"),
+            17 if !copy => Some("undo"),
+            19 if !copy => Some("redo"),
             29 if release => Some("peer"),
             30 if release => Some("released"),
             32 if release => Some("release-undo"),
@@ -388,6 +403,10 @@ impl Replay {
             43 if release => Some("reopened"),
             50 if release => Some("sheet-moved"),
             51 if release => Some("move-undo"),
+            58 if copy => Some("last-shell"),
+            59 if copy => Some("both-released"),
+            60 if copy => Some("last-undo"),
+            66 if copy => Some("both-reopened"),
             _ => None,
         };
         if let Some(label) = shot
@@ -448,21 +467,35 @@ impl Replay {
                 "only Peer is selected and Make Unique follows its sharing",
             )
         };
-        // The second suite starts from the same real pick after reopening the
-        // detached pair. A single release retires Peer but never its Sheet.
-        if release && n >= 29 {
+        // The private shell and the shared copy take different paths to the
+        // same shortcut, undo, reopen and continued-edit checks.
+        if (copy && n >= 4) || (release && n >= 29) {
             use crate::app::Gesture;
             let saved = id.with("reopened-scene");
+            let shared_pick = |index: usize| -> Result<(), String> {
+                verify(false)?;
+                check(
+                    self.app.selected == [ROOTS[index]]
+                        && !self.app.local_selection()
+                        && enabled
+                        && self.app.enabled(Action::Explode, ctx) == (index == 1)
+                        && !self.app.dirty
+                        && !self.app.can_undo,
+                    "both shells allow Make Unique, only the copy allows Explode",
+                )
+            };
             let released = |selected: bool| -> Result<(), String> {
                 let mut expected = baseline()?;
                 let mut sheet = expected["groups"][1]["children"][0].take();
                 sheet["xform"][12] = json!(6.);
-                sheet["proto"] = json!(2);
+                if !copy {
+                    sheet["proto"] = json!(2);
+                    expected["protos"]
+                        .as_array_mut()
+                        .ok_or("missing meshes")?
+                        .extend_from_within(1..2);
+                }
                 expected["groups"][1] = sheet;
-                expected["protos"]
-                    .as_array_mut()
-                    .ok_or("missing meshes")?
-                    .extend_from_within(1..2);
                 let scene = self.stored_view_scene()?;
                 let rows = &self.app.outliner_groups;
                 check(
@@ -496,16 +529,91 @@ impl Replay {
                 Ok(())
             };
             match n {
+                4..=6 | 8..=10 | 14..=16 | 18..=20 => {
+                    if n == 14 {
+                        shared_pick(0)?;
+                        check(!self.app.can_redo, "blocked shortcut leaves no history")?;
+                    }
+                    let (start, x, right) = match n {
+                        4..=6 => (4, 2., false),
+                        8..=10 => (8, 2., true),
+                        14..=16 => (14, 8., false),
+                        _ => (18, 8., true),
+                    };
+                    self.pointer(
+                        raw,
+                        [x, 1.5, 2.],
+                        [None, Some(true), Some(false)][usize::from(n - start)],
+                    )?;
+                    if right
+                        && let Some(Event::PointerButton { button, .. }) = raw.events.last_mut()
+                    {
+                        *button = PointerButton::Secondary;
+                    }
+                }
+                7 | 17 => {
+                    shared_pick(usize::from(n == 17))?;
+                    ctx.data_mut(|d| {
+                        for item in [ITEM, EXPLODE] {
+                            d.remove::<egui::Pos2>(egui::Id::new(item));
+                        }
+                    });
+                }
+                11 | 21 => {}
+                12 | 22 => {
+                    let peer = n == 22;
+                    shared_pick(usize::from(peer))?;
+                    let marked = |item: &str| {
+                        ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(item)).is_some())
+                    };
+                    check(
+                        egui::Popup::is_any_open(ctx) && marked(ITEM) && marked(EXPLODE) == peer,
+                        "the context menu follows the shared shell permissions",
+                    )?;
+                    if peer {
+                        click(ctx, raw, 0, EXPLODE)?;
+                    } else {
+                        key(raw, Key::Escape, Modifiers::NONE);
+                    }
+                }
+                13 => {
+                    check(!egui::Popup::is_any_open(ctx), "dismiss the holder menu")?;
+                    key(raw, Key::G, ctrl | Modifiers::SHIFT);
+                }
+                23 | 24 => click(ctx, raw, n - 22, EXPLODE)?,
+                25 => {
+                    released(true)?;
+                    check(
+                        self.app.dirty && self.app.can_undo && !self.app.can_redo,
+                        "menu release commits once",
+                    )?;
+                }
+                26 => key(raw, Key::T, ctrl),
+                27 => {
+                    check(
+                        self.app.selected.is_empty(),
+                        "clear the menu release selection",
+                    )?;
+                    key(raw, Key::Z, ctrl);
+                }
+                28 => {
+                    shared_pick(1)?;
+                    check(self.app.can_redo, "one undo restores the shared copy")?;
+                }
                 29 => {
-                    picked(true)?;
+                    picked(!copy)?;
                     check(
                         self.app.enabled(Action::Explode, ctx),
-                        "release the private shell",
+                        "release Peer by shortcut",
                     )?;
                     key(raw, Key::G, ctrl | Modifiers::SHIFT);
                 }
                 30 => {
                     released(true)?;
+                    check(
+                        self.app.dirty && self.app.can_undo && !self.app.can_redo,
+                        "shortcut release commits once",
+                    )?;
                     key(raw, Key::T, ctrl);
                 }
                 31 | 33 => {
@@ -516,12 +624,19 @@ impl Replay {
                     key(raw, if n == 31 { Key::Z } else { Key::Y }, ctrl);
                 }
                 32 => {
-                    picked(true)?;
-                    check(self.app.can_redo, "restore Peer in one undo")?;
+                    picked(!copy)?;
+                    check(
+                        self.app.can_redo && !self.app.dirty && !self.app.can_undo,
+                        "restore Peer in one undo",
+                    )?;
                     key(raw, Key::T, ctrl);
                 }
                 34 => {
                     released(true)?;
+                    check(
+                        self.app.dirty && self.app.can_undo && !self.app.can_redo,
+                        "redo the release",
+                    )?;
                     key(raw, Key::S, ctrl);
                 }
                 35 => {}
@@ -530,12 +645,12 @@ impl Replay {
                     check(!self.app.dirty, "close only the saved released pair")?;
                     self.app.run(ctx, Action::CloseProject);
                 }
-                37 | 52 => check(
+                37 | 52 | 64 | 67 => check(
                     self.app.document_path.as_ref() == Some(&self.path)
                         && self.app.objects.is_empty(),
                     "return to the seed project after release",
                 )?,
-                38 => self.child_values_cycle(ctx, raw, 46, &file)?,
+                38 | 53 | 65 => self.child_values_cycle(ctx, raw, 46, &file)?,
                 39 => released(false)?,
                 40..=42 => self.pointer(
                     raw,
@@ -607,6 +722,79 @@ impl Replay {
                         self.app.run(ctx, Action::CloseProject);
                     }
                 }
+                // After the shared copy was released and saved, the original
+                // is the only shell. Its leaf still has a peer at the root.
+                54 | 58 | 60 if copy => {
+                    released(false)?;
+                    let original = ctx
+                        .data(|d| d.get_temp::<Value>(saved))
+                        .ok_or("missing original one-shell scene")?;
+                    check(
+                        self.stored_view_scene()? == original
+                            && !self.app.dirty
+                            && !self.app.can_undo
+                            && self.app.can_redo == (n == 60),
+                        "reopen or restore the saved one-shell model in one undo",
+                    )?;
+                    if n != 54 {
+                        check(
+                            self.app.selected == [ROOTS[0]]
+                                && !self.app.local_selection()
+                                && self.app.enabled(Action::Explode, ctx),
+                            "select only the remaining Panel shell",
+                        )?;
+                        if n == 58 {
+                            key(raw, Key::G, ctrl | Modifiers::SHIFT);
+                        } else {
+                            key(raw, Key::Y, ctrl);
+                        }
+                    }
+                }
+                55..=57 if copy => self.pointer(
+                    raw,
+                    [2., 1.5, 2.],
+                    [None, Some(true), Some(false)][usize::from(n - 55)],
+                )?,
+                59 | 61 | 63 | 66 if copy => {
+                    let mut expected = ctx
+                        .data(|d| d.get_temp::<Value>(saved))
+                        .ok_or("missing original one-shell scene")?;
+                    // Panel was at the world origin. Retire its empty mesh,
+                    // lifting only its child, without cloning the common sheet.
+                    let first = expected["groups"][0]["children"][0].take();
+                    expected["groups"][0] = first;
+                    for i in 0..2 {
+                        expected["groups"][i]["proto"] = json!(0);
+                    }
+                    expected["protos"] = json!([expected["protos"][1]]);
+                    let rows = &self.app.outliner_groups;
+                    check(
+                        self.app.document_path.as_ref() == Some(&fixture_path)
+                            && self.stored_view_scene()? == expected
+                            && self.app.edit_path.is_empty()
+                            && self.app.objects.len() == 2
+                            && rows.len() == 2
+                            && rows.iter().zip(LEAVES).all(|(row, uid)| {
+                                row.id == uid && row.component && row.parent.is_none()
+                            })
+                            && self.app.dirty == (n == 59 || n == 61),
+                        "two root Sheets in original order with one shared definition and unchanged placements",
+                    )?;
+                    if n == 59 || n == 61 {
+                        check(
+                            self.app.selected == [LEAVES[0]]
+                                && !self.app.local_selection()
+                                && enabled
+                                && self.app.can_undo
+                                && !self.app.can_redo,
+                            "select only the newly lifted shared Sheet",
+                        )?;
+                        key(raw, if n == 59 { Key::Z } else { Key::S }, ctrl);
+                    } else {
+                        self.app.run(ctx, Action::CloseProject);
+                    }
+                }
+                62 if copy => {}
                 _ => unreachable!(),
             }
             return Ok(true);

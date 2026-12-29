@@ -77,6 +77,14 @@ mod unique_shell;
 mod inset;
 #[path = "desktop_replay_preferences.rs"]
 mod preferences;
+#[path = "desktop_replay_furniture_task.rs"]
+mod furniture_task;
+#[path = "desktop_replay_array_task.rs"]
+mod array_task;
+#[path = "desktop_replay_panel_tasks.rs"]
+mod panel_tasks;
+#[path = "desktop_replay_roof_task.rs"]
+mod roof_task;
 #[path = "desktop_replay_room.rs"]
 mod room;
 #[path = "desktop_replay_rotation.rs"]
@@ -436,6 +444,12 @@ impl Suites {
                     | "unique-shell"
                     | "release-shell"
                     | "wrap-shell"
+                    | "cabinet-task"
+                    | "plate-task"
+                    | "array-task"
+                    | "furniture-task"
+                    | "roof-task"
+                    | "release-copy"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -472,6 +486,7 @@ impl Suites {
                     | "inset"
                     | "window"
                     | "room"
+                    | "guide-room"
                     | "modeling"
             )
         }) {
@@ -4100,7 +4115,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 21156 {
+        while n == 0 && self.clipboard_phase < 21613 {
             let (name, end) = match self.clipboard_phase {
                 // These selectors jump only to isolated project boundaries.
                 // An unfiltered run or an explicit clipboard request always
@@ -4449,7 +4464,13 @@ impl Replay {
                 20961..=21015 => ("mixed-nested", 21016),
                 21016..=21051 => ("unique-shell", 21052),
                 21052..=21104 => ("release-shell", 21105),
-                _ => ("wrap-shell", 21156),
+                21105..=21155 => ("wrap-shell", 21156),
+                21156..=21223 => ("release-copy", 21224),
+                21224..=21287 => ("cabinet-task", 21288),
+                21288..=21333 => ("plate-task", 21334),
+                21334..=21434 => ("array-task", 21435),
+                21435..=21529 => ("furniture-task", 21530),
+                _ => ("roof-task", 21613),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4636,6 +4657,36 @@ impl Replay {
                 "rotated-alt" => self.rotated_alt_cycle(ctx, raw, self.clipboard_phase - 20756)?,
                 "mixed-many" => {
                     if !self.mixed_many_cycle(ctx, raw, self.clipboard_phase - 20799)? {
+                        return Ok(false);
+                    }
+                }
+                "cabinet-task" => {
+                    if !self.cabinet_task_cycle(ctx, raw, self.clipboard_phase - 21224)? {
+                        return Ok(false);
+                    }
+                }
+                "plate-task" => {
+                    if !self.plate_task_cycle(ctx, raw, self.clipboard_phase - 21288)? {
+                        return Ok(false);
+                    }
+                }
+                "array-task" => {
+                    if !self.array_task_cycle(ctx, raw, self.clipboard_phase - 21334)? {
+                        return Ok(false);
+                    }
+                }
+                "furniture-task" => {
+                    if !self.furniture_task_cycle(ctx, raw, self.clipboard_phase - 21435)? {
+                        return Ok(false);
+                    }
+                }
+                "roof-task" => {
+                    if !self.roof_task_cycle(ctx, raw, self.clipboard_phase - 21530)? {
+                        return Ok(false);
+                    }
+                }
+                "release-copy" => {
+                    if !self.release_copy_cycle(ctx, raw, self.clipboard_phase - 21156)? {
                         return Ok(false);
                     }
                 }
@@ -5049,7 +5100,23 @@ impl Replay {
                 "drawing-values" => self.drawing_values_cycle(ctx, raw, self.clipboard_phase - 1981)?,
                 "profile-values" => self.profile_values_cycle(ctx, raw, self.clipboard_phase - 1911)?,
                 "shape-axes" => self.shape_axes_cycle(ctx, raw, self.clipboard_phase - 1860)?,
-                "tape-axes" => self.tape_axes_cycle(ctx, raw, self.clipboard_phase - 1774)?,
+                "tape-axes" => {
+                    let n = self.clipboard_phase - 1774;
+                    if n == 6 {
+                        // Two complete Ctrl taps switch Lines -> Points -> Measure.
+                        let id = egui::Id::new("qa-tape-mode");
+                        let tap = ctx.data(|d| d.get_temp::<u8>(id)).unwrap_or_default();
+                        if tap < 4 {
+                            if tap % 2 == 0 {
+                                raw.modifiers = Modifiers::CTRL;
+                            }
+                            ctx.data_mut(|d| d.insert_temp(id, tap + 1));
+                            return Ok(false);
+                        }
+                        check(self.app.tape_mode == super::TapeMode::Distance, "measure-only after two taps")?;
+                    }
+                    self.tape_axes_cycle(ctx, raw, n)?;
+                }
                 "move-axes" => self.move_axes_cycle(ctx, raw, self.clipboard_phase - 1736)?,
                 "line-align" => self.line_align_cycle(ctx, raw, self.clipboard_phase - 1641)?,
                 "line-points" => self.line_points_cycle(ctx, raw, self.clipboard_phase - 1577)?,
@@ -5361,6 +5428,12 @@ impl Replay {
                     | "unique-shell"
                     | "release-shell"
                     | "wrap-shell"
+                    | "cabinet-task"
+                    | "plate-task"
+                    | "array-task"
+                    | "furniture-task"
+                    | "roof-task"
+                    | "release-copy"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -5429,12 +5502,24 @@ impl Replay {
             }
             return Ok(false);
         }
-        if n == 0 && self.suites.includes("room") && self.room.pending() {
+        if n == 0 && !self.room.is_guided() && self.suites.includes("room") && self.room.pending() {
             self.room_cycle(ctx, raw)?;
             if !self.room.pending() {
                 self.finish_suite("room");
             }
             return Ok(false);
+        }
+        if n == 0 && self.suites.includes("guide-room") {
+            if !self.room.is_guided() {
+                self.room = room::Room::guided();
+            }
+            if self.room.pending() {
+                self.room_cycle(ctx, raw)?;
+                if !self.room.pending() {
+                    self.finish_suite("guide-room");
+                }
+                return Ok(false);
+            }
         }
         if !self.suites.includes("modeling") {
             return Ok(true);

@@ -456,6 +456,14 @@ impl Workbench {
                 "请先将此共享组件独立化，再与散几何建组。",
             ));
         }
+        // A released sibling can leave shared children outside the last
+        // shell. Being able to explode it does not imply private ownership.
+        if root.container_explode && !root.container_wrap {
+            return Err(self.t(
+                "This component still shares its children. Select an independent component to group with loose geometry.",
+                "此组件的子件仍与其他实例共享定义。请选择子件也已独立的组件与散几何建组。",
+            ));
+        }
         if self.selected.len() > formo_api::MAX_GROUP_MEMBERS {
             return Err(self.t("Select fewer objects to group.", "选中的对象过多，请减少选择后再建组。"));
         }
@@ -463,7 +471,7 @@ impl Workbench {
             "Check the component, loose geometry, layers and saved scenes for restrictions.",
             "请检查组件、散几何、图层和已保存的场景是否受限。",
         );
-        if !root.container_explode || self.modeling.revision().is_none()
+        if !root.container_wrap || self.modeling.revision().is_none()
             || self.modeling.document_id().is_none() || !self.idle_context_pick()
             || self.scene_transition_active() || self.terrain_viewport_tool().is_some()
             || self.solid_text_placement()

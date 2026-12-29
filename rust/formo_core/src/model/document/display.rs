@@ -1315,6 +1315,42 @@ impl PickSource {
     }
 }
 
+/// C on an existing plate uses the same radius and first spoke as a free
+/// circle. Keep the original f64 stations through the contact checks.
+pub fn circle_edit(
+    placement: &Placement,
+    face: usize,
+    center: [f64; 3],
+    normal: [f64; 3],
+    rim: [f64; 3],
+    typed: Option<f64>,
+    sides: u32,
+) -> Result<formo_api::TopologyEdit> {
+    let formo_api::Step::RadialProfile { plane: Some(plane), radius, .. } =
+        radial_profile(center, normal, rim, typed, sides, true)?
+    else {
+        return Err(Failure::new("plane", "Pick a circle on the original face."));
+    };
+    let radial = geometry::Radial { height: 0., radius, sides, smooth: true };
+    if !(12..=256).contains(&sides) || !radius.is_finite() || radius <= 0.0001 {
+        return Err(Failure::new("segments", "Use a positive radius and 12 to 256 segments."));
+    }
+    let frame = geometry::Orientation::on_plane(plane)?;
+    let mut points = Vec::with_capacity(sides as usize);
+    for i in 0..sides {
+        let [x, y] = radial.vertex(i);
+        let d = frame.apply([x, y, 0.]);
+        let world = std::array::from_fn(|j| center[j] + d[j]);
+        let local = placement.local_point(world);
+        let shown = placement.transform_point(local.map(|v| f64::from(v as f32)));
+        if !(0..3).all(|j| (f64::from(shown[j] as f32) - world[j]).abs() < DISPLAY_TOLERANCE_M) {
+            return Err(Failure::new("precision", "The circle would move at file precision."));
+        }
+        points.push(local);
+    }
+    Ok(formo_api::TopologyEdit::InsetCircle { face, points })
+}
+
 /// Convert a rim pick into the work plane's X direction. Typed radii
 /// survive independently of the rounded construction cursor.
 pub fn radial_profile(

@@ -775,6 +775,27 @@ impl super::Geometry {
         )
     }
 
+    pub(super) fn circle_target(
+        &self,
+        cursor: super::CursorProjection,
+        hit: super::ConstructionHit<'_>,
+    ) -> PartitionTarget {
+        // An origin, guide or other inferred center can still coincide
+        // with a real support. Resolve it at the snap, not the raw mouse.
+        let miss = if matches!(hit.inference, Some(super::Inference::Face | super::Inference::FaceCenter)) {
+            PartitionTarget::Blocked
+        } else {
+            PartitionTarget::Free
+        };
+        let target = self.face_target(cursor, hit.point.position.into(), hit.object, miss);
+        if let PartitionTarget::Face { id, face, .. } = &target
+            && !self.editable_inset_face(id, *face)
+        {
+            return PartitionTarget::Blocked;
+        }
+        target
+    }
+
     pub(super) fn rotated_rectangle_target(
         &self,
         cursor: super::CursorProjection,
@@ -1209,6 +1230,125 @@ pub(crate) struct DivisionSource {
 }
 
 impl super::Viewport {
+    pub(crate) fn has_radial_center(&self, center: [f64; 3]) -> bool {
+        self.geometry.circle_centers.contains(&center.map(|v| v as f32))
+    }
+
+    /// Use the kernel's actual vertices, including the radial phase chosen
+    /// for a typed radius. A visible center cannot authorize an obscured arc.
+    pub(crate) fn visible_circle_inset(
+        &self,
+        id: &str,
+        face: usize,
+        center: [f64; 3],
+        placement: &formo_api::Placement,
+        points: &[[f64; 3]],
+    ) -> bool {
+        use super::{CursorProjection, Vec3};
+        let g = &self.geometry;
+        let rect = self.last_rect;
+        if !rect.is_positive() || !rect.is_finite() || !self.shows_model()
+            || !g.editable_inset_face(id, face) || !(12..=256).contains(&points.len())
+        {
+            return false;
+        }
+        let Some(source) = g.editable_sources.get(id).and_then(|&i| g.pick_sources.get(i)) else {
+            return false;
+        };
+        if source.face_edges(&[face], true).is_none_or(|edges| {
+            edges.is_empty() || edges.into_iter().any(|i| {
+                source.visible_edge_softness(i).is_none()
+                    || source.edge_attributes(i).is_some_and(|a| a.protected)
+            })
+        }) {
+            return false;
+        }
+        let frame = self.camera.frame(rect, g.bounds);
+        let cursor = CursorProjection { frame, rect, pointer: rect.center() };
+        let visible = |world: [f64; 3]| {
+            let p = Vec3::from_array(world.map(|v| v as f32));
+            if !p.is_finite() || p.as_dvec3().distance(world.into()) >= 0.00005 {
+                return None;
+            }
+            let pointer = frame.screen(rect, p).filter(|q| rect.contains(*q))?;
+            let ray = frame.ray(rect, pointer);
+            let depth = (p - ray.origin).dot(ray.direction);
+            (g.front_image(ray, Some(depth), false).is_none()
+                && matches!(g.face_target(cursor, p, Some(id), PartitionTarget::Blocked),
+                    PartitionTarget::Face { face: actual, .. } if actual == face))
+                .then_some(p)
+        };
+        if visible(center).is_none() {
+            return false;
+        }
+        let Some(ring) = points.iter().map(|&p| visible(placement.transform_point(p)))
+            .collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        super::loop_segments(&ring).all(|edge| {
+            g.stroke_path(cursor, id, edge, None, Some(face), None).is_some()
+        })
+    }
+
+    /// Check the picked occurrence again after navigation. Do not scan the
+    /// definition's edges per pointer frame. The kernel checks the actual
+    /// stored inset, including its contacts and any attached references.
+    pub(crate) fn offset_target_visible(
+        &self,
+        id: &str,
+        reference: super::OffsetReference,
+        distance: Option<f64>,
+    ) -> bool {
+        use super::{CursorProjection, Vec3};
+        let g = &self.geometry;
+        let rect = self.last_rect;
+        if !rect.is_positive() || !rect.is_finite() || !self.shows_model() {
+            return false;
+        }
+        let frame = self.camera.frame(rect, g.bounds);
+        let Some(pointer) = frame.screen(rect, reference.hit.into()).filter(|p| rect.contains(*p))
+        else {
+            return false;
+        };
+        let cursor = CursorProjection { frame, rect, pointer };
+        if !g.offset_reference(cursor).is_some_and(|(owner, pick)|
+            owner == id && pick.panel == reference.panel)
+        {
+            return false;
+        }
+        let Some(face) = reference.panel.map(usize::from) else {
+            return true;
+        };
+        let Some(source) = g.editable_sources.get(id).and_then(|&i| g.pick_sources.get(i)) else {
+            return false;
+        };
+        let Some(loops) = g.offset_loops(id, reference.panel) else {
+            return false;
+        };
+        let [outer] = loops.as_ref() else { return false };
+        if !(3..=256).contains(&outer.len())
+            || source.face_edges(&[face], true).is_none_or(|edges| {
+                edges.len() != outer.len() || edges.into_iter().any(|i| {
+                    source.visible_edge_softness(i).is_none()
+                        || source.edge_attributes(i).is_some_and(|a| a.protected)
+                })
+            })
+        {
+            return false;
+        }
+        // A convex preview gives the exact miter construction at display
+        // precision. Screen the entire projected loop, not just its corners.
+        let Some(ring) = super::convex_offset(
+            outer, Vec3::from_array(reference.normal), distance.unwrap_or(0.) as f32,
+        ) else {
+            return false;
+        };
+        distance.is_none() || super::loop_segments(&ring).all(|edge| {
+            frame.screen(rect, edge[0]).is_some_and(|p| rect.contains(p))
+                && g.stroke_path(cursor, id, edge, None, Some(face), None).is_some()
+        })
+    }
+
     /// Right-click can restore either a hidden line or a smooth seam.
     pub(crate) fn hidden_edge_target(&self, pos: super::Pos2) -> Option<(String, usize)> {
         use super::{CursorProjection, EdgePick};
@@ -1887,6 +2027,12 @@ impl RenderScene {
                     .insert(item.object.id.clone(), slot - 1);
             }
             let isolated = independent && mesh.can_offset();
+            // Rely on the definition-wide layer gate, including edge layers.
+            // A segmented curve needs its own identity-preserving offset.
+            let offset_panel = writable && mesh.face_count() > 1 && !item.component
+                && !mesh.segmented_curves() && mesh.radial_centers().next().is_none()
+                && item.object.instance_scale.as_deref()
+                    .is_none_or(|s| s[0] == s[1] && s[1] == s[2]);
             let formo_core::model::display::EditControls {
                 pulls: mut pullable,
                 opening,
@@ -2072,6 +2218,7 @@ impl RenderScene {
                     outside,
                     pick_key: super::rotation::PickKey::new(slot, index),
                     source_face,
+                    offset_panel: offset_panel && mesh.face_loops(tri.face).nth(1).is_none(),
                     region: source_face.filter(|_| {
                         (isolated && (!mesh.profile || focus.frame.is_some()) && writable)
                             || pullable.binary_search(&tri.face).is_ok()

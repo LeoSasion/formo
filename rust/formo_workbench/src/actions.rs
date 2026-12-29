@@ -1966,13 +1966,18 @@ impl Workbench {
                 "请退出编辑，单独选中一个完整的顶层组件。",
             ));
         }
+        // A non-owning copy can offer both commands. Exploding it keeps
+        // the child definitions shared with the original placements.
+        if row.container_explode {
+            return None;
+        }
         if row.container_unique {
             return Some(self.t(
-                "A shared component cannot be exploded directly. Make it unique first.",
-                "共享组件不能直接炸开，请先独立化。",
+                "This shared component cannot be exploded directly. Check saved scenes or use Make Unique.",
+                "此共享组件无法直接炸开。请检查已保存的场景，或先将组件独立化。",
             ));
         }
-        (!row.container_explode).then(|| self.t(
+        Some(self.t(
             "This component cannot be exploded. Check its contents, layers and saved scenes.",
             "此组件无法炸开。请检查其内容、图层和已保存的场景。",
         ))

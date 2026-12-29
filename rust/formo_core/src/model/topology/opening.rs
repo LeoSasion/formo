@@ -765,6 +765,18 @@ pub(in crate::model) fn edit_controls(
         return EditControls::default();
     }
     let protected = protected_vertices(&mesh, attrs);
+    if wire.explicit.is_some()
+        && wire.radial.is_none()
+        && super::circular::closed(&wire.edges, &wire.edge_roles)
+    {
+        // tag_wire already verified the complete opposing sweep on
+        // this immutable graph. No need to run it again for each draw.
+        let mut controls = EditControls::default();
+        if protected.is_empty() {
+            controls.pulls.extend(super::circular::panel(wire));
+        }
+        return controls;
+    }
     let vertical =
         (wire.explicit.is_some() && wire.radial.is_some()).then(|| std::mem::take(&mut mesh.soft));
     let arc_pulls = (wire.explicit.is_some() && !wire.edge_roles.is_empty()).then(|| {

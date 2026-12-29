@@ -1,12 +1,38 @@
 # Rust 迁移阶段审查
 
+## M401 · 再炸开最后一个组件外壳，原地修正圆的段数
+
+- 所有副本已炸开且子件仍完整、同序、同源时，单独选中最后一个外层，按 Ctrl+Shift+G。取出的子件继续联动。多壳首件、显隐变化、锁定和受引用的摆放仍受保护。
+- 贴面画圆沿用的段数不合适时，定心后即可看到允许范围。输入 24s 回车，再输入半径，无需重新定心。
+- 两项均先复现失败。修复后 19 项内核及 39 项无窗口工作台输入测试通过。 集成源码为 f0e76aa5a441ebf35a9628053e66d90d821b9f7b.
+
+## M399–M400 · 八项建模流程与验证边界
+
+[M400-20261228-023649](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/formo_workbench.exe) · [guide-room.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/guide-room.fm) · [cabinet-task.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/cabinet-task.fm) · [plate-task.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/plate-task.fm) · [array-task-array.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/array-task-array.fm) · [furniture-task.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/furniture-task.fm) · [roof-task.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/roof-task.fm) · [release-copy.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-20261228-023649/release-copy.fm)
+
+- M400 在原生工作台恢复 T 默认辅助线，Ctrl 在辅助线、辅助点和仅测量之间循环。F 在可见的简单凸面上向内偏移。双击可复用本项目上次成功的偏移值。C 先绑定原面，P 按对面深度贯通。所有改动仍交给同一个 formo_core 文档和事务历史。
+- 多面偏移不跨孔、不外扩。圆孔限独立、未缩放、无保护的直边板件，12 至 256 段，须保留完整圆周且可直达对面。只验一次贯通，不含盲孔、二次开孔或复杂曲面。独立圆和垂直相交圆保留原路径。M399 可对符合条件的共享副本只解开外壳，子件仍联动。原始持有者和复杂嵌套继续受保护。
+- 无窗口。试验先复现立方体侧面偏移被拒和新增圆边重复。修正后内核偏移 10 项与圆孔 3 项通过。工作台圆与偏移 12 项、常用交互 53 项通过。M399 的 18 项内核和 34 项输入通过，关联输入 469 项通过，6 项忽略。各筛选有交集。
+- 桌面增量。32 套通过，113 张截图，50 份 FM。其中 43 份与既有样本归一化一致，7 份新增。柜门前两次回放分别点到不可见按钮和仍在滚动的按钮，均未到焦点终检。现经滚动、稳定等待和点按完成。板件先在形状套件输入低段数，再经数值框指定 24s。未改用户偏好。
+- 后台全量。344 套和 76 步建模连续通过，451 份 FM 与此前 444 份和本轮 7 份基准逐项归一化一致，记录 858 张截图。日志中有 56 次后台帧间隔达到 1 秒，最长 11.48 秒（阶段 7975）。这是后台回放的间隔，不能推断前台响应时间。
+- 本地开发机 Windows 后台原生输入回放，Dx12，NVIDIA RTX PRO 6000 Blackwell。首显前透明置底、鼠标穿透和无焦点检查通过。独立调试版另行构建，配套 CLI 只读打开 194 份 FM，目录哈希未变。普通鼠标、其他显卡、干净系统和发行包未验。未发布。
+
+[柜门取色](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023100/cabinet-task-paint.png) · [重开的板件](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023130/plate-task-reopened.png) · [全量日志](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-023215/log.txt)
+
+- 本轮使用相同起点 4ea82dd98753 的三个独立开发目录。主线集成的最终 Rust 快照为 4dac4e6cb1e31034ac8eab447e8910a94a397922。测试队列始终单客户端。保留原工作区改动、逐次删除确认和 Alpha 范围。
+- F 复用 offset::contour 和 inset::apply，重新校验面的可见性、轮廓和原控制。后续内偏会破坏现有控制时整笔拒绝。C 把原面、当前句柄和局部圆周传给 inset_circle，重用已有分面生成的边。每次贯通按有向环和相邻四边形验证两端，重开时复核对面和实际行程。原圆周编号保留，出口另编号。未新增依赖。
+- 任务 1 和 2 共用 guide-room。第 5 项从一组相邻面及辅助点开始。第 6 和 8 项共用一份带尺寸底座和已涂装双面板的家具项目，验证已有引用保留。第 3 项的色板为预置。第 7 项的 E 确认仅作用于回放自建的临时 FM。
+- 本地独立调试版 SHA-256 为 EBF7F87493AC52BFDD1ED0737916598EE329F2498D1CE50D8CE2E94D4BC3FDB4。回放构建为 FED129D441A7E8DBD2685917720F8B532D58ABC64E9A67C321C0B324721A178C。空间不足时对本次验证目录中的闲置编译产物使用 NTFS 无损压缩并逐文件核对，见 M399 和 M400 的 ntfs.csv 记录。历史输入、无窗口筛选、后台回放和只读打开分别留证。
+
+[M399-core-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M399-core-before.log) · [M399-core-current](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M399-core-current.log) · [M399-inputs-current](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M399-inputs-current.log) · [M400-face-offset-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-face-offset-before.log) · [M400-face-offset-guard](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-face-offset-guard.log) · [M400-circle-initial](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-circle-initial.log) · [M400-circle-edges](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-circle-edges.log) · [M400-circle-inputs](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-circle-inputs.log) · [M400-eight-controls](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M400-eight-controls.log)
+
 ## M398 · 与散边、散面一起封组，撤销后保留移动基点
 
 [M398-20261228-014339](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-20261228-014339/formo_workbench.exe) · [wrap-shell.fm](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-20261228-014339/wrap-shell.fm) · [mixed](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-mixed.png) · [wrapped](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-wrapped.png) · [reopened](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-reopened.png) · [released](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-released.png) · [local](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-local.png) · [local-undo](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-local-undo.png) · [linked](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/wrap-shell-linked.png)
 
 - S11an–S11ap。选一个符合 S11am 的独立组件，按 Ctrl 加选散边、面或完整散件后按 **Ctrl+G**。解开普通外组时保留原组件和直属子件。撤销封组后按 **M**，仍会沿用原来点中的位置和主选顺序。保存的场景若只隐藏待接合网格的一侧，会阻止这次接合。
 - 无窗口。修复前，含子件组件的整件或局部封组被拒绝。另复现了接合后丢场景遮罩、边中点跳至端点和主选顺序变化。定向 16 项内核通过。加上场景遮罩保护前后的关联测试分别 229、182 项通过，库测试 15 项通过。工作台前一轮 464 项通过，修正落点后定向 31 项及扩大后 466 项通过，6 项按原设置忽略。各组有重叠。
-- 后台增量。51 步覆盖封组、撤销重做、保存重开、解开外组、面中心加选组件、撤销再按 M、Esc 取消和恢复存盘状态。另 23 套通过，共 120 张截图，24 份旧 FM 归一化一致。CLI 只读核对 187 份 FM，文件未变。DX12 NVIDIA RTX PRO 6000 Blackwell，首显前透明置底、鼠标穿透、未获系统焦点。[大类全量](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014541/log.txt)已启动，337 套和 76 步建模待核验。 普通鼠标与干净系统仍待验。
+- 后台增量。51 步覆盖封组、撤销重做、保存重开、解开外组、面中心加选组件、撤销再按 M、Esc 取消和恢复存盘状态。另 23 套通过，共 120 张截图，24 份旧 FM 归一化一致。CLI 只读核对 187 份 FM，文件未变。DX12 NVIDIA RTX PRO 6000 Blackwell，首显前透明置底、鼠标穿透、未获系统焦点。[大类全量](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014541/log.txt)一次连续通过 337 套及 76 步建模，444 份归一化 FM 一致，813 张截图，含大纲筛选与图层标记。Dx12，RTX PRO 6000 Blackwell，首显保护和无焦点检查通过。 普通鼠标与干净系统仍待验。
 
 [qa-20261228-014212](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014212/log.txt) · [qa-20261228-014235](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261228-014235/log.txt) · [core-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-core-before.log) · [core-related](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-core-related.log) · [visibility-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-visibility-before.log) · [visibility-after](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-visibility-after.log) · [core-after-mask](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-core-after-mask.log) · [core-lib](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-core-lib.log) · [inputs-suite](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-inputs-suite.log) · [inputs-anchor-before](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-inputs-anchor-before.log) · [inputs-anchor-current](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-inputs-anchor-current.log) · [inputs-after-anchor](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-inputs-after-anchor.log) · [CLI](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M398-read-only.json)
 

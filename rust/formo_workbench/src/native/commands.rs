@@ -659,6 +659,7 @@ pub(super) fn bind_local(
                 | TopologyEdit::Revolve { .. }
                 | TopologyEdit::OffsetFace { .. }
                 | TopologyEdit::InsetRectangle { .. }
+                | TopologyEdit::InsetCircle { .. }
                 | TopologyEdit::InsetLoop { .. }
                 | TopologyEdit::MoveOpeningEdge { .. }
                 | TopologyEdit::MovePartitionEdge { .. }
@@ -1207,6 +1208,7 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
         }
         "round_corner"
         | "inset_rectangle"
+        | "inset_circle"
         | "inset_loop"
         | "move_opening_edge"
         | "move_partition_edge"
@@ -1230,6 +1232,17 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
                     read(body, "face")?,
                     read(body, "corners")?,
                 )
+            } else if body["op"] == "inset_circle" {
+                formo_core::model::display::circle_edit(
+                    placement,
+                    read(body, "face")?,
+                    read(body, "center")?,
+                    read(body, "normal")?,
+                    read(body, "rim")?,
+                    read(body, "radius")?,
+                    read(body, "sides")?,
+                )
+                .map_err(super::failure)?
             } else if body["op"] == "inset_loop" {
                 let world: Vec<Point> = read(body, "points")?;
                 TopologyEdit::InsetLoop {
@@ -1307,15 +1320,15 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
         )?],
         "offset" => {
             let id: String = read(body, "id")?;
-            if !objects.iter().any(|o| o.id == id && o.editable) {
-                return Err("请选择可独立编辑的平面轮廓。".into());
+            if !objects.iter().any(|o| o.id == id && o.editable && !o.hidden && !o.locked) {
+                return Err("请选择可编辑的可见面。".into());
             }
             vec![Step::EditTopology {
                 target: Target::Id { id },
                 scope: None,
                 expected: None,
                 edit: TopologyEdit::OffsetFace {
-                    face: 0,
+                    face: if body.get("face").is_some() { read(body, "face")? } else { 0 },
                     distance: read(body, "distance")?,
                 },
             }]

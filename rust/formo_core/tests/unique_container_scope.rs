@@ -594,7 +594,7 @@ fn deny_shell(doc: &mut Document, id: &str) {
 #[test]
 fn unique_container_scope_explode_guards_sharing_and_saved_visibility() {
     let mut doc = shell_family();
-    deny_shell(&mut doc, ROOTS[1]);
+    deny_shell(&mut doc, ROOTS[0]);
     assert!(top_unique(&mut doc, &ROOTS[..1]).ok);
     deny_shell(&mut doc, ROOTS[0]); // Explicit Plan object mask.
 
@@ -624,6 +624,185 @@ fn unique_container_scope_explode_guards_sharing_and_saved_visibility() {
         let mut doc = Document::from_fm(&serde_json::to_vec(&file).unwrap()).unwrap();
         deny_shell(&mut doc, ROOTS[1]);
     }
+}
+
+#[test]
+fn unique_container_scope_shared_copy_releases_both_columns_in_either_order() {
+    fn membership(reply: &Reply, peer: &str) {
+        assert!(reply.ok && reply.events.len() == 1, "{reply:?}");
+        let changes = &reply.events[0].changes;
+        assert!(changes
+            .definitions
+            .iter()
+            .any(|d| d.prototype_id == ROOTS[0] && d.membership));
+        assert!(!changes.definitions.iter().any(|d| d.prototype_id == peer));
+    }
+    let mut file: Value = serde_json::from_slice(&shell_family().export_fm()).unwrap();
+    let scene = &mut file["scene"];
+    scene["materials"] = json!([{"name":"Oak","color":[0.25,0.5,0.75]}]);
+    scene["groups"][1]["material"] = json!({"mat":"Oak","color":[0.25,0.5,0.75]});
+    let bytes = serde_json::to_vec(&file).unwrap();
+    for order in [[THIRD, ROOTS[1]], [ROOTS[1], THIRD]] {
+        let mut doc = Document::from_fm(&bytes).unwrap();
+        let mut snapshots = vec![doc.export_fm()];
+        let mut expected: Value = serde_json::from_slice(&snapshots[0]).unwrap();
+        let (unique, release) = doc.container_edit_candidates();
+        assert!(order
+            .iter()
+            .all(|&id| unique.contains(id) && release.contains(id)));
+        assert!(!release.contains(ROOTS[0]));
+        for (i, peer) in order.into_iter().enumerate() {
+            let roots = expected["scene"]["groups"].as_array_mut().unwrap();
+            let index = roots.iter().position(|r| r["uid"] == peer).unwrap();
+            let mut shell = roots.remove(index);
+            let material = shell["material"].clone();
+            let x = shell["xform"][12].clone();
+            let children = shell["children"].as_array_mut().unwrap();
+            let ids: Vec<_> = children
+                .iter()
+                .map(|c| c["uid"].as_str().unwrap().to_owned())
+                .collect();
+            for child in children.iter_mut() {
+                child["xform"][12] = x.clone();
+                if !material.is_null() {
+                    child["material"] = material.clone();
+                }
+            }
+            roots.splice(index..index, children.drain(..));
+
+            let result = explode_shell(&mut doc, peer);
+            membership(&result, peer);
+            let event = &result.events[0];
+            assert_eq!(event.changes.removed, [peer]);
+            assert!(event.changes.created.is_empty());
+            assert_eq!(doc.regroup_selection(event, &[]).unwrap().whole, ids);
+            let after = doc.export_fm();
+            assert_eq!(serde_json::from_slice::<Value>(&after).unwrap(), expected);
+            let mut reopened = Document::from_fm(&after).unwrap();
+            assert_eq!(reopened.export_fm(), after);
+            if i == 0 {
+                let (unique, release) = reopened.container_edit_candidates();
+                assert!(unique.is_empty());
+                assert!(release.len() == 1 && release.contains(order[1]));
+                membership(&explode_shell(&mut reopened, order[1]), order[1]);
+                assert!(reopened.container_edit_candidates().1.is_empty());
+            } else {
+                deny_shell(&mut reopened, ROOTS[0]);
+            }
+            snapshots.push(after);
+        }
+        for (action, row, snapshot) in [
+            ("undo", 1, 1),
+            ("undo", 0, 0),
+            ("redo", 0, 1),
+            ("redo", 1, 2),
+        ] {
+            membership(&run(&mut doc, action, json!([])), order[row]);
+            assert_eq!(doc.export_fm(), snapshots[snapshot]);
+        }
+    }
+}
+
+#[test]
+fn unique_container_scope_last_shell_releases_only_after_both_copies() {
+    for order in [[THIRD, ROOTS[1]], [ROOTS[1], THIRD]] {
+        let mut doc = shell_family();
+        for peer in order {
+            deny_shell(&mut doc, ROOTS[0]);
+            assert!(explode_shell(&mut doc, peer).ok);
+        }
+        // The original Plan masks the shell itself. A saved mask on a
+        // surviving top-level peer instead must remain valid after lift.
+        deny_shell(&mut doc, ROOTS[0]);
+        let mut file: Value = serde_json::from_slice(&doc.export_fm()).unwrap();
+        file["scene"]["named_scenes"]["views"][0]["hidden_objects"] = json!([LEAVES[1]]);
+        let before = serde_json::to_vec(&file).unwrap();
+        let mut doc = Document::from_fm(&before).unwrap();
+        let before = doc.export_fm();
+        let (unique, release, wrap) = doc.container_action_candidates();
+        assert!(unique.is_empty() && wrap.is_empty());
+        assert!(release.len() == 1 && release.contains(ROOTS[0]));
+        assert!(!top_unique(&mut doc, &ROOTS[..1]).ok);
+        assert_eq!(doc.export_fm(), before);
+
+        let mut expected: Value = serde_json::from_slice(&before).unwrap();
+        let scene = &mut expected["scene"];
+        // Retire the empty shell only. Its two former children must become
+        // the first visible owners without splitting the other four peers.
+        scene["protos"].as_array_mut().unwrap().remove(0);
+        let roots = scene["groups"].as_array_mut().unwrap();
+        let mut shell = roots.remove(0);
+        let children = shell["children"].as_array_mut().unwrap();
+        let ids: Vec<_> = children
+            .iter()
+            .map(|c| c["uid"].as_str().unwrap().to_owned())
+            .collect();
+        roots.splice(0..0, children.drain(..));
+        for (i, leaf) in roots.iter_mut().enumerate() {
+            assert_eq!(leaf["proto"], 1 + i % 2);
+            leaf["proto"] = json!(i % 2);
+        }
+        let reply = explode_shell(&mut doc, ROOTS[0]);
+        assert!(reply.ok && reply.events.len() == 1, "{reply:?}");
+        let event = &reply.events[0];
+        let changes = &event.changes;
+        assert_eq!(changes.removed, [ROOTS[0]]);
+        assert!(changes.created.is_empty());
+        assert!(changes
+            .definitions
+            .iter()
+            .any(|d| d.prototype_id == ROOTS[0] && d.membership));
+        let change = changes.reparented.as_ref().unwrap();
+        assert!(change.joined.is_empty() && change.after.is_none());
+        assert_eq!(change.moved(&changes.updated), ids);
+        assert_eq!(doc.regroup_selection(event, &[]).unwrap().whole, ids);
+        let after = doc.export_fm();
+        assert_eq!(serde_json::from_slice::<Value>(&after).unwrap(), expected);
+        assert_eq!(Document::from_fm(&after).unwrap().export_fm(), after);
+        for (action, snapshot) in [("undo", &before), ("redo", &after)] {
+            let reply = run(&mut doc, action, json!([]));
+            assert_eq!(reply.events.len(), 1);
+            assert_eq!(&doc.export_fm(), snapshot);
+        }
+        let mut linked = Document::from_fm(&before).unwrap();
+        run(
+            &mut linked,
+            "apply",
+            json!([{"op":"set_document_data","plugin":"fixture",
+            "value":{"tag":"Keep"},"schema":{"to":{"version":1,"objects":[{"id":LEAVES[1]}]}}}]),
+        );
+        deny_shell(&mut linked, ROOTS[0]);
+        file["scene"]["groups"][1]["locked"] = json!(true);
+        let mut locked = Document::from_fm(&serde_json::to_vec(&file).unwrap()).unwrap();
+        deny_shell(&mut locked, ROOTS[0]);
+    }
+}
+
+#[test]
+fn unique_container_scope_shared_copy_protects_other_placements() {
+    let mut doc = shell_family();
+    assert!(explode_shell(&mut doc, ROOTS[1]).ok);
+    let snapshot = doc.export_fm();
+    for link in [
+        json!({"id":LEAVES[1]}),
+        json!({"root_id":ROOTS[0],"path":[LEAVES[0]]}),
+    ] {
+        let mut doc = Document::from_fm(&snapshot).unwrap();
+        run(
+            &mut doc,
+            "apply",
+            json!([{"op":"set_document_data","plugin":"fixture",
+            "value":{"tag":"Keep"},"schema":{"to":{"version":1,"objects":[link]}}}]),
+        );
+        assert!(!doc.container_edit_candidates().1.contains(THIRD));
+        deny_shell(&mut doc, THIRD);
+    }
+    let mut file: Value = serde_json::from_slice(&snapshot).unwrap();
+    assert_eq!(file["scene"]["groups"][1]["uid"], LEAVES[1]);
+    file["scene"]["groups"][1]["locked"] = json!(true);
+    let mut doc = Document::from_fm(&serde_json::to_vec(&file).unwrap()).unwrap();
+    assert!(!doc.container_edit_candidates().1.contains(THIRD));
+    deny_shell(&mut doc, THIRD);
 }
 
 #[test]
@@ -731,7 +910,7 @@ fn unique_container_scope_wraps_a_private_shell_and_releases_one_level_after_reo
     assert_eq!(doc.export_fm(), before);
     let (shared, private) = doc.container_edit_candidates();
     assert!(shared.len() == 2 && ROOTS.iter().all(|id| shared.contains(*id)));
-    assert!(private.len() == 1 && private.contains(THIRD));
+    assert!(private.len() == 2 && private.contains(THIRD) && private.contains(ROOTS[1]));
     let inner = explode_shell(&mut doc, THIRD);
     assert!(inner.ok && inner.events.len() == 1, "{inner:?}");
     let after = doc.export_fm();

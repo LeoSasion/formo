@@ -80,7 +80,7 @@ pub(super) struct Radial {
 }
 
 impl Radial {
-    fn vertex(&self, i: u32) -> [f64; 2] {
+    pub(super) fn vertex(&self, i: u32) -> [f64; 2] {
         let turn = 4 * i;
         let (x, y) = if turn % self.sides == 0 {
             match turn / self.sides {

@@ -144,12 +144,22 @@ fn offset_loop(outer: &[XY], distance: f64) -> Result<Vec<XY>> {
     Ok(full)
 }
 
-pub(super) fn apply(mesh: &mut MeshTopology, face: usize, distance: f64) -> Result<()> {
+pub(super) fn contour(
+    mesh: &MeshTopology,
+    face: usize,
+    distance: f64,
+) -> Result<(Vec<Point>, Vec<usize>)> {
     let rings = mesh
         .faces
         .get(face)
         .ok_or_else(|| Failure::new("face", "Choose a current face."))?;
-    if !isolated(
+    if mesh.faces.len() > 1 {
+        // A new inner panel cannot absorb an existing boundary or
+        // expand through the neighboring faces of a solid.
+        if distance <= 0. || rings.len() != 1 {
+            return fail("offset_scope", "Offset a simple face toward its interior.");
+        }
+    } else if !isolated(
         mesh.faces.len(),
         mesh.edges.len(),
         rings.iter().map(Vec::len),
@@ -173,29 +183,41 @@ pub(super) fn apply(mesh: &mut MeshTopology, face: usize, distance: f64) -> Resu
     if !follows_edges(&outer, &path, distance) {
         return Err(invalid());
     }
-    let points: Vec<_> = path
+    let points = path
         .iter()
-        .map(|&[x, y]| {
-            let intended = (origin + du * x + dv * y).to_array();
-            precise_point(intended, "The offset is too far from the local origin.")
-        })
-        .collect::<Result<_>>()?;
-    let next: Vec<_> = (mesh.points.len()..mesh.points.len() + points.len()).collect();
-    // The old directed edges stay first. Explicit construction appends
-    // missing edges once for both faces and publishes the point permutation.
+        .map(|&[x, y]| (origin + du * x + dv * y).to_array())
+        .collect();
+    let mut enclosed = Vec::new();
     if distance > 0. {
-        let mut enclosed = Vec::new();
         for (i, hole) in rings.iter().enumerate().skip(1) {
             // The explicit builder checks strict containment after rounding.
             if planar::inside::<Failure>(&path, local(hole[0]), |_, _| Ok(false))? {
                 enclosed.push(i);
             }
         }
-        super::edit::insert_panel(mesh, face, next, &enclosed);
+    }
+    Ok((points, enclosed))
+}
+
+pub(super) fn apply_isolated(
+    mesh: &mut MeshTopology,
+    face: usize,
+    distance: f64,
+    mut points: Vec<Point>,
+    enclosed: &[usize],
+) -> Result<()> {
+    for p in &mut points {
+        *p = precise_point(*p, "The offset is too far from the local origin.")?;
+    }
+    let next: Vec<_> = (mesh.points.len()..mesh.points.len() + points.len()).collect();
+    // The old directed edges stay first. Explicit construction appends
+    // missing edges once for both faces and publishes the point permutation.
+    if distance > 0. {
+        super::edit::insert_panel(mesh, face, next, enclosed);
         // Offsets have always enumerated the new ring before existing holes.
         mesh.faces[face][1..].rotate_right(1);
     } else {
-        let mut hole = rings[0].clone();
+        let mut hole = mesh.faces[face][0].clone();
         hole.reverse();
         mesh.faces.push(vec![next, hole]);
     }

@@ -21,7 +21,7 @@ pub(in crate::model) struct Regroup {
     pub grouping: bool,
     native: bool,
     multi: bool,
-    released_component: bool,
+    released_definition: Option<String>,
     pub(super) nested: bool,
     pub(super) bind_curves: bool,
     pub(super) transfers: Vec<families::Transfer>,
@@ -1623,14 +1623,17 @@ impl Regroup {
             root = rows[position(&root.id)?].object.clone();
         }
 
-        // A shell UID can also be the first placement of a shared definition.
-        // Resolve the complete family before using the private release path.
-        let released_component = if allow_groups && !multi && !grouping && path.is_empty() {
-            let picked = &rows[position(&root.id)?];
-            picked.container.is_some() && picked.source_id().is_some()
+        // A shared copy retires a placement, not its shell definition.
+        // Keep the actual owner for both directions of the journal entry.
+        let released_definition = if allow_groups && !multi && !grouping && path.is_empty() {
+            rows[position(&root.id)?]
+                .container
+                .as_ref()
+                .and_then(|c| c.source.clone())
         } else {
-            false
+            None
         };
+        let released_component = released_definition.is_some();
         if released_component {
             doc.check_container_release(&root.id)?;
         }
@@ -1753,8 +1756,8 @@ impl Regroup {
                         }
                         mesh
                     } else if released_component {
-                        // The shell and each of its leaves have one proven use.
-                        // Keep the leaf as a closed instance in the new scope.
+                        // The complete family was checked above. Transfer the
+                        // leaf handle without opening or welding the instance.
                         linked.insert(c.source_id().ok_or_else(hierarchy::missing)?.to_owned());
                         doc.check_occurrence_pose(c, world)?
                     } else if multi {
@@ -1928,7 +1931,7 @@ impl Regroup {
             grouping,
             native: allow_groups,
             multi,
-            released_component,
+            released_definition,
             nested,
             extracted: parts,
             slots,
@@ -1946,7 +1949,7 @@ impl Regroup {
         self.transfers
             .iter()
             .flat_map(families::Transfer::visible)
-            .chain(self.released_component.then_some(self.root.id.as_str()))
+            .chain(self.released_definition.as_deref())
     }
 
     pub fn parent_change(&self) -> ParentChange {
