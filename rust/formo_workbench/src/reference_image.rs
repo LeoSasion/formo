@@ -541,6 +541,7 @@ impl Workbench {
             self.request_reference_removal();
             return;
         }
+        self.menu_item(ui, super::Action::FitSelection);
         self.menu_item(ui, super::Action::SelectNone);
     }
 

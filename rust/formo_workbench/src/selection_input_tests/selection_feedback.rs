@@ -66,24 +66,36 @@ fn selection_feedback_unrelated_vertex_explains_clearing_a_previous_copy() {
 }
 
 #[test]
-fn selection_feedback_covered_corner_copies_but_cut_keeps_the_frozen_clip() {
+fn selection_feedback_covered_corner_copies_and_cancelled_cut_keeps_the_frozen_clip() {
     for face in [false, true] {
         let mut t = endpoint_copy_pick(face, true);
         t.app.chinese = face;
         assert!(t.app.enabled(Action::Copy, &t.ctx));
         t.clipboard_key(Key::C);
         let saved = t.app.current_clip().unwrap().frozen.clone().unwrap();
-        blocked(&mut t, Key::X);
+        let before = state(&t);
+        let rows = t.app.part_selection.clone().unwrap();
+        assert!(t.app.enabled(Action::Cut, &t.ctx));
+        t.clipboard_key(Key::X);
+        assert!(matches!(t.app.dialog, Some(actions::Dialog::Remove(_))));
+        t.dialog_key(Key::Escape, None);
+        t.step(vec![]);
+        assert_eq!(state(&t), before);
+        assert!(t.app.pending_cut.is_none());
+        assert!(Arc::ptr_eq(t.app.part_selection.as_ref().unwrap(), &rows));
         assert!(Arc::ptr_eq(
             &saved,
             t.app.current_clip().unwrap().frozen.as_ref().unwrap()
         ));
-        let before = state(&t);
         t.clipboard_key(Key::V);
         assert!(t.app.paste_pending);
         t.key(Key::Escape);
         assert!(!t.app.paste_pending);
         assert_eq!(state(&t), before);
+
+        let mut unrelated = endpoint_copy_pick(face, false);
+        unrelated.app.chinese = face;
+        blocked(&mut unrelated, Key::X);
     }
 }
 

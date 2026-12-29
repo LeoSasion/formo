@@ -52,6 +52,10 @@ pub(crate) struct OutlinerGroup {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub member_unique: bool,
+    /// A direct child that cannot be released by a multi-group gesture.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub release_blocked: bool,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub component_preview: bool,

@@ -94,6 +94,94 @@ impl ErasedSelection {
 }
 
 impl Document {
+    /// Cut one reviewed loose pick. A selected corner travels with the clip
+    /// and is restored on undo, but never erases its other incident edges.
+    pub fn cut_reviewed_local_geometry(
+        &mut self,
+        access: crate::model::Access,
+        mut request: formo_api::Request,
+    ) -> formo_api::Reply {
+        use formo_api::{
+            Action, ElementKind, EventEntry, EventSource, Failure, Step, Target, TopologyEdit,
+        };
+        if !access.read || !access.write || !access.remove {
+            return self.ctx.reply().failed(Failure::new(
+                "permission",
+                "Confirm the selected geometry before cutting.",
+            ));
+        }
+        let invalid = || {
+            self.ctx.reply().failed(Failure::new(
+                "selection",
+                "Review one partial selection with corners on the selected edges or faces.",
+            ))
+        };
+        let [Step::EditTopology {
+            target: Target::Id { id }, expected: Some(handle), scope: None,
+            edit: TopologyEdit::EraseElements { elements, keep_shared: false },
+        }] = request.steps.as_mut_slice() else {
+            return invalid();
+        };
+        if request.action != Action::Apply || self.ctx.editing_group || request.base.is_none()
+            || handle.path.as_slice() != std::slice::from_ref(id)
+            || elements.len() > ErasedSelection::MAX_ROWS
+            || !elements.iter().any(|e| e.kind == ElementKind::Vertex)
+        {
+            return invalid();
+        }
+        let mut pick = super::CopiedSelection::default();
+        let original = std::mem::take(elements);
+        elements.extend(original.iter().copied().filter(|e| e.kind != ElementKind::Vertex));
+        if elements.is_empty() {
+            return invalid();
+        }
+        pick.parts.insert(id.clone(), original);
+        let control = crate::model::RequestControl::default();
+        let source = EventSource { entry: EventEntry::Workbench, plugin_command: None };
+        // Let the normal dispatcher report an already committed operation
+        // before trying to resolve rows that may have since disappeared.
+        if request.operation_id.as_deref()
+            .is_some_and(|op| self.journal.operation_revision(op).is_some())
+        {
+            return self.execute_from(access, request, &control, &source);
+        }
+        if request.base.as_deref() != Some(self.ctx.revision().as_str()) {
+            return self.ctx.reply().failed(Failure::new(
+                "conflict",
+                "Select geometry in the current revision.",
+            ));
+        }
+        if let Err(error) = self.check_geometry_pick(&pick, None, None) {
+            return self.ctx.reply().failed(error);
+        }
+        // Use the clipboard's own original-index filter, including inner
+        // rings and the exact mesh handle. A complete member has a separate
+        // removal review and must not be inferred from a local command.
+        let Some(Creation { object, mesh: Some(mesh), .. }) =
+            self.index.get(id.as_str()).and_then(|&index| self.objects.get(index))
+        else {
+            return invalid();
+        };
+        let mut batch = crate::model::batch::Batch::new(&*self, request.unit, true, &control);
+        match batch.filter_selection(
+            mesh.clone(), &pick.parts[id.as_str()], true, Some((object, None, handle)),
+        ) {
+            Ok(Some(_)) => {}
+            Ok(None) => return invalid(),
+            Err(error) => return self.ctx.reply().failed(error),
+        }
+        let reply = self.execute_from(access, request, &control, &source);
+        if let [event] = reply.events.as_slice() {
+            if self.live_history_entry(event).is_some() {
+                let patch = &mut self.undo.back_mut().expect("committed cut").patch;
+                if let Some(erased) = &mut patch.erased_selection {
+                    erased.parts = pick.parts;
+                }
+            }
+        }
+        reply
+    }
+
     /// A reviewed top-level Cut moves only geometry to the clipboard.
     /// Companion guides stay in the document and rejoin the selection on undo.
     pub fn cut_reviewed_geometry(
@@ -481,6 +569,99 @@ impl Document {
         groups: Vec<String>,
     ) -> formo_api::Reply {
         self.remove_reviewed_member_selection(access, request, groups, &[])
+    }
+
+    /// Preserve extra corner hits on fully selected loose members for undo.
+    /// The ordinary member transaction still checks every handle, disallows
+    /// an empty parent, and reviews any closed children separately.
+    pub fn remove_reviewed_member_corners(
+        &mut self,
+        access: crate::model::Access,
+        mut request: formo_api::Request,
+        groups: Vec<String>,
+        instances: &[String],
+        complete: &[String],
+    ) -> formo_api::Reply {
+        use formo_api::{
+            Action, ElementKind, EventEntry, EventSource, Failure, Step, Target, TopologyEdit,
+        };
+        if !access.read || !access.write || !access.remove {
+            return self.ctx.reply().failed(Failure::new(
+                "permission",
+                "Confirm this member selection before removal.",
+            ));
+        }
+        let invalid = || {
+            self.ctx.reply().failed(Failure::new(
+                "selection",
+                "Review the selected geometry in one open group.",
+            ))
+        };
+        if request.action != Action::Apply || self.ctx.editing_group || request.base.is_none()
+            || complete.is_empty() || complete.len() > request.steps.len()
+            || request.steps.len() + groups.len() > formo_api::MAX_REMOVALS
+            || instances.len() > formo_api::MAX_CREATED || groups.is_empty() && !instances.is_empty()
+            || !request.steps.iter().all(|step| matches!(step,
+                Step::EditTopology {
+                    target: Target::Member { root_id, path }, expected: Some(handle), scope: None,
+                    edit: TopologyEdit::EraseElements { keep_shared: false, .. },
+                } if !path.is_empty() && path.len() <= crate::model::hierarchy::MAX_DEPTH
+                    && handle.path.iter().eq(std::iter::once(root_id).chain(path))
+            ))
+        {
+            return invalid();
+        }
+        let projected: HashSet<_> = complete.iter().map(String::as_str).collect();
+        if projected.len() != complete.len() {
+            return invalid();
+        }
+        // Capture before projection, including the original row budget,
+        // occurrence path and one distinct handle per direct child.
+        let Some(original) = ErasedSelection::capture(&request.steps) else {
+            return invalid();
+        };
+        let pick = super::CopiedSelection { whole: Vec::new(), parts: original.parts };
+        // A replay goes to the normal operation receipt check even after
+        // the affected members have disappeared from this revision.
+        if !request.operation_id.as_deref().is_some_and(|op| self.journal.operation_revision(op).is_some()) {
+            if request.base.as_deref() != Some(self.ctx.revision().as_str()) {
+                return self.ctx.reply().failed(Failure::new(
+                    "conflict",
+                    "Review the current group again.",
+                ));
+            }
+            if let Err(error) = self.check_member_corner_pick(&original.path, &pick, &projected) {
+                return self.ctx.reply().failed(error);
+            }
+        }
+        for step in &mut request.steps {
+            if let Step::EditTopology {
+                target: Target::Member { path, .. },
+                edit: TopologyEdit::EraseElements { elements, .. }, ..
+            } = step {
+                if path.last().is_some_and(|id| projected.contains(id.as_str())) {
+                    elements.retain(|e| e.kind != ElementKind::Vertex);
+                }
+            }
+        }
+        let reply = if groups.is_empty() {
+            self.execute_from(
+                access, request, &crate::model::RequestControl::default(),
+                &EventSource { entry: EventEntry::Workbench, plugin_command: None },
+            )
+        } else {
+            self.remove_reviewed_member_selection(access, request, groups, instances)
+        };
+        if let [event] = reply.events.as_slice() {
+            if self.live_history_entry(event).is_some() {
+                let patch = &mut self.undo.back_mut().expect("committed member removal").patch;
+                if let Some(erased) = &mut patch.erased_selection {
+                    // The closed placements come from remove_member_set.
+                    erased.parts = pick.parts;
+                }
+            }
+        }
+        reply
     }
 
     /// As above, with an additional explicit list of direct component

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Move objects between the root list and a single container.
 pub(super) mod families;
+mod many;
 use super::super::{
     data,
     hierarchy::{self, Container, Pose},
@@ -17,6 +18,7 @@ pub(in crate::model) struct Regroup {
     pub members: Vec<String>,
     pub grouping: bool,
     native: bool,
+    multi: bool,
     pub(super) nested: bool,
     pub(super) bind_curves: bool,
     pub(super) transfers: Vec<families::Transfer>,
@@ -700,7 +702,7 @@ impl Document {
 
     // Resolve whole placements and original loose rows in the same revision.
     // Definition commands additionally require an exact component target set.
-    fn check_geometry_pick(
+    pub(super) fn check_geometry_pick(
         &self,
         geometry: &super::CopiedSelection,
         mut component_targets: Option<HashSet<&String>>,
@@ -841,6 +843,36 @@ impl Document {
                     return Err(invalid());
                 }
             }
+        }
+        Ok(())
+    }
+
+    // Only a fully selected loose child can omit its redundant corners
+    // from a reviewed member removal. Other children keep normal point erasure.
+    pub(super) fn check_member_corner_pick(
+        &self,
+        path: &[String],
+        pick: &super::CopiedSelection,
+        complete: &HashSet<&str>,
+    ) -> Result<()> {
+        let siblings = Self::sibling_index(self.pick_siblings(path)?)?;
+        self.check_geometry_pick(pick, None, Some(&siblings))?;
+        let mut matched = 0;
+        for (id, elements) in &pick.parts {
+            let vertices = elements.iter().filter(|e| e.kind == formo_api::ElementKind::Vertex).count();
+            // The check above proved that every row is unique and in range
+            // and that each vertex belongs to a pickable original edge.
+            // All original edges therefore cover all these vertices.
+            let row = siblings[id.as_str()];
+            let local = row.mesh.as_ref().ok_or_else(hierarchy::missing)?.local();
+            let projected = vertices > 0 && elements.len() - vertices == local.edges + local.faces;
+            if projected != complete.contains(id.as_str()) {
+                return fail("selection", "Review every complete member and its corners again.");
+            }
+            matched += usize::from(projected);
+        }
+        if matched != complete.len() {
+            return fail("selection", "Review only members in the current selection.");
         }
         Ok(())
     }
@@ -1403,21 +1435,32 @@ impl Document {
                 return None;
             }
             if plan.grouping != undo {
-                selection.whole.push(plan.root.id.clone());
+                selection
+                    .whole
+                    .extend(patch.regroups().map(|g| g.root.id.clone()));
                 return Some(rows);
             }
             let joined = patch.joined.as_ref();
             if patch.regroup_parts.is_none()
-                && (joined.is_some() || !plan.weld.pairs.is_empty())
+                && (joined.is_some() || patch.regroups().any(|g| !g.weld.pairs.is_empty()))
             {
                 return Some(Default::default());
             }
-            let absorbed: HashSet<_> = plan.weld.pairs.iter().map(|p| &p[0])
-                .chain(joined.into_iter().flat_map(|j| &j.ids)).collect();
-            selection.whole.extend(plan.members.iter()
-                .filter(|id| !absorbed.contains(*id)
-                    && !patch.regroup_parts.as_ref().is_some_and(|parts| parts.contains_key(*id)))
-                .cloned());
+            let absorbed: HashSet<_> = patch
+                .regroups()
+                .flat_map(|g| g.weld.pairs.iter().map(|p| &p[0]))
+                .chain(joined.into_iter().flat_map(|j| &j.ids))
+                .collect();
+            let parts = patch.regroup_parts.as_deref();
+            selection.whole.extend(
+                patch
+                    .regroups()
+                    .flat_map(|g| &g.members)
+                    .filter(|id| {
+                        !absorbed.contains(*id) && !parts.is_some_and(|p| p.contains_key(*id))
+                    })
+                    .cloned(),
+            );
         } else {
             // A selection made entirely of loose elements creates a new
             // root directly. There is no reparenting event in this case.
@@ -1445,9 +1488,13 @@ impl Regroup {
         mut root: Object,
         ids: Option<Vec<String>>,
         allow_groups: bool,
+        multi: bool,
         mut check: impl FnMut(&Object, &Mesh) -> Result<()>,
     ) -> Result<Self> {
         let grouping = ids.is_some();
+        if multi && (!allow_groups || grouping || !path.is_empty()) {
+            return fail("scope", "Select independent groups at the document root.");
+        }
         let mut outer = None;
         let rows = if let Some((id, tail)) = path.split_first() {
             let mut node = &doc.objects[*doc.index.get(id).ok_or_else(hierarchy::missing)?];
@@ -1644,6 +1691,9 @@ impl Regroup {
                 if group.children().len() > MAX_GROUP_MEMBERS {
                     return fail("limit", "Dissolve at most 255 members together.");
                 }
+                if multi {
+                    Self::check_plain_group(doc, group)?;
+                }
                 for (i, c) in group.children().iter().enumerate() {
                     validate(c, Some(group.pose())).map_err(|mut error| {
                         error.item = Some(i);
@@ -1673,7 +1723,9 @@ impl Regroup {
         } else {
             Vec::new()
         };
-        data::check_relocation(doc, &doc.plugin_data, &selected)?;
+        if !multi {
+            data::check_relocation(doc, &doc.plugin_data, &selected)?;
+        }
 
         if grouping && hierarchy::walk(&doc.objects).any(|c| c.object.id == root.id) {
             return Err(Failure::new("duplicate_id", "Group ID already in use."));
@@ -1683,7 +1735,10 @@ impl Regroup {
         // A native wrapper changes file order, not the identity of a rim.
         // For nested placements compare the actual tree during admission.
         let bind_curves = if allow_groups {
-            nested || !path.is_empty()
+            // Multiple releases check file order once against the combined tree.
+            multi
+                || nested
+                || !path.is_empty()
                 || transfers.iter().any(|t| t.curve_successor().is_some())
                 || !slots.rims_stable(doc, &selected, grouping, extra)
         } else {
@@ -1700,6 +1755,7 @@ impl Regroup {
             members,
             grouping,
             native: allow_groups,
+            multi,
             nested,
             extracted: Vec::new(),
             slots,
@@ -1726,7 +1782,8 @@ impl Regroup {
             } else {
                 self.extracted.iter().map(|c| c.object.id.clone()).collect()
             },
-            members: if !self.path.is_empty()
+            members: if self.multi
+                || !self.path.is_empty()
                 || !self.weld.pairs.is_empty()
                 || self.root.child_count > self.members.len()
             {

@@ -282,6 +282,10 @@ struct Patch {
     joined: Option<Box<document::Removal>>,
     #[serde(skip)]
     regroup: Option<Box<document::Regroup>>,
+    // A single gesture may dissolve several independent root containers.
+    // Preserve request order in receipts, independent of the slot edit order.
+    #[serde(skip)]
+    additional_regroups: Vec<document::Regroup>,
     #[serde(skip)]
     placed_template: Option<Box<(usize, Creation)>>,
     #[serde(skip)]
@@ -412,6 +416,10 @@ struct Patch {
 }
 
 impl Patch {
+    fn regroups(&self) -> impl Iterator<Item = &document::Regroup> {
+        self.regroup.as_deref().into_iter().chain(&self.additional_regroups)
+    }
+
     /// Metadata in the plugin store has no effect on built-in drawing
     /// buffers. Include layers because revealing a subtree changes capacity.
     fn affects_drawing(&self) -> bool {
@@ -599,7 +607,20 @@ impl Patch {
             changes.updated = plan.updated.clone();
             changes.reparented = Some(plan.parent_change());
         }
-        if let Some(plan) = &self.regroup {
+        if !self.additional_regroups.is_empty() {
+            // A weld may absorb a lifted member or a former neighbor. Keep
+            // every change of parent, but never advertise a retired ID as live.
+            changes.removed.extend(self.regroups().map(|p| p.root.id.clone()));
+            changes.updated.retain(|id| !changes.removed.contains(id));
+            for plan in self.regroups() {
+                changes.reparentings.push(plan.parent_change());
+                for id in &plan.members {
+                    if !changes.removed.contains(id) && !changes.updated.contains(id) {
+                        changes.updated.push(id.clone());
+                    }
+                }
+            }
+        } else if let Some(plan) = &self.regroup {
             let parent = plan.parent_change();
             if plan.path.is_empty() {
                 if plan.grouping {
@@ -769,6 +790,7 @@ trait Host {
         _root: Object,
         _ids: Option<Vec<String>>,
         _allow_groups: bool,
+        _multi: bool,
         _check: impl FnMut(&Object, &Mesh) -> Result<()>,
     ) -> Result<document::Regroup> {
         fail("unsupported_host", "Regrouping requires a native document.")
@@ -1549,7 +1571,17 @@ fn dispatch_with<H: Host>(
             "Set the absolute scale in a standalone step.",
         );
     }
-    if steps.len() != 1
+    // Only a native gesture stages all released meshes for one joint weld.
+    // Explicit batches and plugin recipes still require standalone regrouping.
+    let multi_ungroup = matches!(mode, GestureMode::Regroup)
+        && source.entry == EventEntry::Workbench
+        && source.plugin_command.is_none()
+        && action == Apply
+        && operation_id.is_none()
+        && base.is_some()
+        && (2..=formo_api::MAX_GROUP_MEMBERS).contains(&steps.len())
+        && steps.iter().all(|s| matches!(s, Step::Ungroup { .. }));
+    if steps.len() != 1 && !multi_ungroup
         && steps
             .iter()
             .any(|s| matches!(s, Step::GroupObjects { .. } | Step::Ungroup { .. } | Step::GroupMembers{..} | Step::UngroupMember{..}))
@@ -1827,6 +1859,7 @@ fn dispatch_with<H: Host>(
         }
         batch.copy_groups = matches!(mode, GestureMode::GroupCopies);
         batch.regroup_containers = matches!(mode, GestureMode::Regroup);
+        batch.multi_ungroup = multi_ungroup;
         if let GestureMode::ConfirmedRemoval(members) = mode {
             batch.remove_groups = Some(members.to_vec());
         }
@@ -1927,6 +1960,12 @@ fn dispatch_with<H: Host>(
                 delta.project_brick_changed = project_size;
                 delta.layer_face_opacity_changed = face_opacity_only && !delta.layers_updated.is_empty();
                 delta.layer_pen_changed = pens_only && !delta.layers_updated.is_empty();
+                if multi_ungroup
+                    && (delta.reference_count() > formo_api::MAX_EVENT_REFERENCES
+                        || delta.definitions.len() > formo_api::MAX_EVENT_DEFINITIONS)
+                {
+                    return fail("limit", "Explode fewer groups to keep all event references.");
+                }
                 let mut changes = Arc::new(delta);
                 let ctx = host.context();
                 let mut receipt = Receipt::new(

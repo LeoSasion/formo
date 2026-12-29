@@ -2359,12 +2359,25 @@ impl Viewport {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn picture_rows<'a>(
+        &self, names: impl Iterator<Item = &'a str>,
+    ) -> Option<Vec<&formo_core::model::textures::Reference>> {
+        names.map(|name| self.visible_reference(name).map(|(_, row)| row)).collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn reference_bounds<'a>(
+        &self, names: impl Iterator<Item = &'a str>,
+    ) -> Option<Bounds> {
+        let rows = self.picture_rows(names)?;
+        edit::bounds_of(rows.into_iter().flat_map(|row| row.corners()).map(Vec3::from_array))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn picture_box<'a>(
         &self, names: impl Iterator<Item = &'a str>,
     ) -> Option<formo_core::model::textures::ReferenceBox> {
-        let rows = names.map(|name| self.visible_reference(name).map(|(_, row)| row))
-            .collect::<Option<Vec<_>>>()?;
-        formo_core::model::textures::ReferenceBox::from_images(rows)
+        formo_core::model::textures::ReferenceBox::from_images(self.picture_rows(names)?)
     }
 
     #[cfg(not(target_arch = "wasm32"))]

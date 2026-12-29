@@ -26,13 +26,16 @@ pub(super) struct Confirmation {
     dimensions: Vec<(usize, String)>,
     path: Vec<String>,
     parts: Option<Arc<PartSelection>>,
-    // Keep the actual pick for identity checks. Only these complete loose
-    // members use an edge/face-only projection throughout this review.
+    // Keep the actual pick for identity checks and undo. Project complete
+    // loose members to edge/face rows only for the whole-group review.
     complete_members: std::collections::HashSet<String>,
     split_members: Option<Vec<(String, String)>>,
     remove_group: bool,
     hover: Option<(HoverTarget, egui::Pos2)>,
     cut: Option<Box<super::native_clipboard::Clip>>,
+    // The original pick, including its vertices, must reach the checked cut
+    // job. A normal erase would also remove unpicked incident geometry.
+    cut_covered_corners: bool,
 }
 
 impl Confirmation {
@@ -84,6 +87,7 @@ impl Confirmation {
             remove_group: false,
             hover: None,
             cut: None,
+            cut_covered_corners: false,
             names: names.into_iter().collect::<Option<_>>()?,
         })
     }
@@ -106,6 +110,15 @@ impl Confirmation {
     }
 
     fn same_parts(&self, app: &Workbench) -> bool {
+        if self.cut_covered_corners {
+            return self.cut.is_some()
+                && self
+                    .parts
+                    .as_ref()
+                    .zip(app.part_selection.as_ref())
+                    .is_some_and(|(before, now)| Arc::ptr_eq(before, now))
+                && app.can_cut_native();
+        }
         if !self.complete_members.is_empty()
             && (app.edit_instances.is_some() || app.edit_path.len() != self.path.len())
         {
@@ -118,7 +131,7 @@ impl Confirmation {
         }
     }
 
-    fn reviewed_owners(
+    fn group_review_owners(
         &self,
     ) -> (
         Vec<String>,
@@ -892,7 +905,7 @@ impl Workbench {
             && let Some(host) = &self.native
         {
             use formo_core::model::GroupRemovalReview::*;
-            let (whole, parts) = confirmation.reviewed_owners();
+            let (whole, parts) = confirmation.group_review_owners();
             let instances: Vec<_> = confirmation
                 .instances
                 .iter()
@@ -917,14 +930,30 @@ impl Workbench {
                 }
             }
         }
-        if cut.is_some() {
+        if let Some(clip) = cut {
+            if self
+                .part_selection
+                .as_ref()
+                .is_some_and(|p| p.parts().any(|part| !part.vertices.is_empty()))
+            {
+                if confirmation.parts.is_none()
+                    || !self.can_cut_native()
+                    || !clip
+                        .frozen
+                        .as_ref()
+                        .is_some_and(|g| g.independent() && !g.includes_group())
+                {
+                    return;
+                }
+                confirmation.cut_covered_corners = true;
+            }
             if self.geometry_with_project_rows() {
                 if !self.can_retain_project_rows() {
                     return;
                 }
                 confirmation.retained = Some(self.selected_project_rows());
             }
-            confirmation.cut = cut;
+            confirmation.cut = Some(clip);
         } else {
             for index in self.selected_guides.keys() {
                 let Some(row) = self.guide_label(&format!("guide:{index}")) else {
@@ -1042,7 +1071,7 @@ impl Workbench {
             return;
         }
         let job = if state.remove_group {
-            let (whole, parts) = state.reviewed_owners();
+            let (whole, parts) = state.group_review_owners();
             Job::ConfirmedEmptyGroup {
                 whole,
                 instances: state.instances.iter().map(|(_, id)| id.clone()).collect(),
@@ -1058,31 +1087,53 @@ impl Workbench {
             || !state.labels.is_empty()
             || !state.dimensions.is_empty()
         {
-            let reviewed = (state.retained.is_some() || state
+            use crate::native::ReviewedExtras;
+            let complete: Vec<_> = state
                 .parts
-                .as_ref()
-                .is_some_and(|p| p.parts().any(|part| part.closed()))
+                .iter()
+                .flat_map(|p| p.parts())
+                .filter(|p| !p.vertices.is_empty() && state.complete_members.contains(&p.id))
+                .map(|p| p.id.clone())
+                .collect();
+            let reviewed = (!complete.is_empty()
+                || state.retained.is_some()
+                || state.parts.as_ref().is_some_and(|p| p.parts().any(|part| part.closed()))
                 || !state.path.is_empty() && state.parts.is_none())
-            .then(|| state.instances.iter().map(|(_, id)| id.clone()).collect());
-            let (whole, parts) = if state.parts.is_some() {
-                let rows = state.reviewed_owners();
-                state.parts = None;
-                rows
+                .then(|| state.instances.iter().map(|(_, id)| id.clone()).collect());
+            let extras = if state.cut_covered_corners || !complete.is_empty() {
+                let Some(pick) = &state.parts else { return };
+                let hits = pick
+                    .parts()
+                    .map(|p| (p.id.clone(), (!p.closed()).then_some(p.grip.anchor)))
+                    .collect();
+                if state.cut_covered_corners {
+                    ReviewedExtras::CutCoveredCorners { hits }
+                } else {
+                    if state.cut.is_some() || state.path.is_empty() || self.tool == super::Tool::Erase {
+                        return;
+                    }
+                    ReviewedExtras::RemoveMemberCorners { complete, hits }
+                }
+            } else if let Some(rows) = state.retained.take() {
+                ReviewedExtras::KeepForCut(rows)
+            } else {
+                ReviewedExtras::Remove(crate::native::ReviewedRows {
+                    guides: state.guides.iter().map(|(i, _)| *i).collect(),
+                    labels: state.labels.iter().map(|(i, _)| *i).collect(),
+                    dimensions: state.dimensions.iter().map(|(i, _)| *i).collect(),
+                })
+            };
+            // The checked jobs receive all original rows, including vertices.
+            // Only the kernel may omit covered corners from their erase plan.
+            let (whole, parts) = if let Some(pick) = state.parts.take() {
+                pick.split_owners()
             } else {
                 (std::mem::take(&mut state.ids), Default::default())
             };
             Job::ConfirmedErase {
                 reviewed,
                 path: state.path.clone(),
-                extras: if let Some(rows) = state.retained.take() {
-                    crate::native::ReviewedExtras::KeepForCut(rows)
-                } else {
-                    crate::native::ReviewedExtras::Remove(crate::native::ReviewedRows {
-                        guides: state.guides.iter().map(|(i, _)| *i).collect(),
-                        labels: state.labels.iter().map(|(i, _)| *i).collect(),
-                        dimensions: state.dimensions.iter().map(|(i, _)| *i).collect(),
-                    })
-                },
+                extras,
                 whole,
                 session: state.session.clone(),
                 base: state.revision.clone(),
@@ -1277,16 +1328,41 @@ impl Workbench {
                 .filter(|p| !state.complete_members.contains(&p.id))
                 .map(|p| p.vertices.len())
                 .sum();
+            let removed_points = if state.cut_covered_corners { 0 } else { points };
             ui.label(format!(
                 "{} {} · {} {} · {} {}",
-                points,
-                self.t("points", "个点"),
+                removed_points,
+                self.t(if removed_points == 1 { "point" } else { "points" }, "个点"),
                 edges,
-                self.t("edges", "条边"),
+                self.t(if edges == 1 { "edge" } else { "edges" }, "条边"),
                 faces,
-                self.t("faces", "个面")
+                self.t(if faces == 1 { "face" } else { "faces" }, "个面")
             ));
-            if !state.remove_group && (state.retained.is_none() || points > 0 || edges > 0) {
+            if state.cut_covered_corners {
+                ui.label(if self.chinese {
+                    format!("附选顶点 {points} 个。仅剪切所选边和面，不单独删除这些顶点。")
+                } else {
+                    let corners = if points == 1 { "vertex" } else { "vertices" };
+                    format!("Selection includes {points} additional {corners}. Only the selected edges and faces will be cut. Corners will not be deleted separately.")
+                });
+                if edges > 0 {
+                    ui.label(self.t(
+                        "Removing an edge may also remove adjacent faces or join compatible coplanar faces.",
+                        "删除边可能移除相邻的面，或合并相容的共面区域。",
+                    ));
+                }
+            } else if points > 0 {
+                ui.label(self.t(
+                    "Deleting a vertex also removes its incident edges and faces.",
+                    "删除顶点会连带删除相连的边和面。",
+                ));
+                if edges > 0 {
+                    ui.label(self.t(
+                        "Removing a shared planar seam joins compatible faces.",
+                        "删除共面分界边会合并相容的面。",
+                    ));
+                }
+            } else if !state.remove_group && (state.retained.is_none() || edges > 0) {
                 ui.label(self.t("Removing points or edges can also remove incident edges and faces. A shared planar seam joins compatible faces.",
                 "删除点或边也可能移除相连的边和面。删除共面分界边会合并相容的面。"));
             }

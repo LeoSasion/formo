@@ -8,6 +8,9 @@ use std::collections::VecDeque;
 use formo_api::{MAX_EVENT_DEFINITIONS, MAX_EVENT_REFERENCES};
 const MAX_EVENTS: usize = 64;
 
+#[cfg(test)]
+mod parent_changes;
+
 #[derive(Default)]
 pub(super) struct Journal {
     records: VecDeque<Record>,
@@ -90,7 +93,7 @@ impl super::Patch {
                 mark(owner, false, true, false);
             }
         }
-        if let Some(plan) = &self.regroup {
+        for plan in self.regroups() {
             for owner in plan.affected_definitions() {
                 mark(owner, false, true, false);
             }
@@ -156,10 +159,7 @@ impl super::Patch {
             || self.replaced_group.is_some()
             || !self.geometry.is_empty() && !unique_member
             || !self.definitions.is_empty()
-            || changes
-                .reparented
-                .as_ref()
-                .is_some_and(|p| !p.joined.is_empty());
+            || changes.parent_changes().any(|p| !p.joined.is_empty());
         let definitions = changes
             .definitions
             .iter()
@@ -181,6 +181,7 @@ impl super::Patch {
             || self.member_edit.is_some()
             || self.piece_swap.is_some()
             || self.regroup.is_some()
+            || !changes.reparentings.is_empty()
             || self.relocation.is_some()
             || self.replacement.is_some()
             || !self.forks.links.is_empty();

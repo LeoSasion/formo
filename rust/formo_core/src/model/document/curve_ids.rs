@@ -112,7 +112,7 @@ impl Document {
             || !patch.curve_groups.is_empty()
             || patch.removal.as_ref().is_some_and(|r| r.bind_curves)
             || patch.relocation.is_some() || patch.replacement.is_some()
-            || patch.regroup.as_ref().is_some_and(|g| g.bind_curves)
+            || patch.regroups().any(|g| g.bind_curves)
             // A private copy of an existing placement inserts a definition
             // in file order, even when the copied mesh has no curves itself.
             || !patch.forks.links.is_empty()
@@ -158,7 +158,7 @@ impl Document {
             .inserted_peers(patch)
             .chain(patch.replacement.iter().flat_map(|g| g.curve_successors()))
             .chain(patch.relocation.iter().flat_map(|g| g.curve_successors()))
-            .chain(patch.regroup.iter().flat_map(|g| g.curve_successors()))
+            .chain(patch.regroups().flat_map(|g| g.curve_successors()))
             .chain(patch.removal.iter().flat_map(|r| r.curve_successors()))
             .chain(patch.member_edit.iter().flat_map(|m| {
                 m.transfers
@@ -302,8 +302,11 @@ impl Document {
         if patch.relocation.is_some() || patch.replacement.is_some() {
             required.extend(original.keys().map(String::as_str).filter(|id| !retired.contains(id)));
         }
-        if let Some(group) = &patch.regroup {
-            let joined: HashSet<_> = group.weld.pairs.iter().map(|p| p[0].as_str()).collect();
+        if patch.regroup.is_some() {
+            let joined: HashSet<_> = patch.regroups()
+                .flat_map(|g| &g.weld.pairs)
+                .map(|p| p[0].as_str())
+                .collect();
             for id in original.keys() {
                 if !retired.contains(id.as_str())
                     && !joined.contains(id.as_str())

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A trusted interactive gesture may extend a neighboring loose mesh.
 //! Run before receipts, dimensions and FM admission, in the original patch.
-use super::{Document, Patch, Removal, Result};
+use super::{Document, Patch, Regroup, Removal, Result};
 use crate::model::{
     attributes, fail,
     geometry::{placed, Orientation, Point},
@@ -228,7 +228,11 @@ impl Document {
                 | Step::GroupMembers { .. }
                 | Step::UngroupMember { .. }]
                 | [Step::GroupElements { .. }, ..]
-        );
+        ) || request.steps.len() > 1
+            && request
+                .steps
+                .iter()
+                .all(|s| matches!(s, Step::Ungroup { .. }));
         let eligible = request.action == Action::Apply
             && (matches!(request.steps.last(), Some(Step::PlaceMember { .. }))
                 || linked
@@ -324,6 +328,9 @@ impl Document {
                             return Ok(false);
                         }
                         return doc.join_edited_members(patch, results, false);
+                    }
+                    if !patch.additional_regroups.is_empty() {
+                        return Regroup::join_many(doc, patch, results);
                     }
                     let Some(mut group) = patch.regroup.take() else {
                         return doc.join_drawing(patch, results, bound.as_deref(), draw_wire);
@@ -462,8 +469,19 @@ impl Document {
             return Ok(false);
         }
         let created = !patch.created.is_empty();
+        let multi = !patch.additional_regroups.is_empty();
+        let released = patch.edited.len();
+        let mut pairs = Vec::new();
         let mut lifted_rows = match results.as_slice() {
             [Outcome::Reparented { ids, .. }] => Some(super::array::LiftedRows::new(ids)),
+            _ if multi => {
+                let ids = patch
+                    .edited
+                    .iter()
+                    .map(|e| e.after.id.clone())
+                    .collect::<Vec<_>>();
+                Some(super::array::LiftedRows::new(&ids))
+            }
             _ => None,
         };
         let lifted = lifted_rows.is_some();
@@ -477,8 +495,9 @@ impl Document {
         // member. Freeze the stationary set before earlier contacts add edits.
         let mut anchored = std::collections::HashSet::<&str>::new();
         if self.ctx.has_dimensions
-            && matches!(results.as_slice(), [Outcome::Reparented { parent, .. }]
-                if parent.before.is_some() && parent.after.is_none() && parent.path.is_empty())
+            && (multi
+                || matches!(results.as_slice(), [Outcome::Reparented { parent, .. }]
+                if parent.before.is_some() && parent.after.is_none() && parent.path.is_empty()))
         {
             anchored.extend(
                 self.dimensions
@@ -592,6 +611,15 @@ impl Document {
                 if joined.contains(id) {
                     continue;
                 }
+                // Each released member must test its own original bounds once.
+                // Absorbing a later one now could miss a neighbor at its far end.
+                if multi
+                    && placements
+                        .get(id)
+                        .is_some_and(|&i| i > index && i < released)
+                {
+                    continue;
+                }
                 let o = placements
                     .get(id)
                     .map_or(&item.object, |&i| &patch.edited[i].after);
@@ -663,6 +691,27 @@ impl Document {
                 let Some(mut plan) = plan else {
                     continue;
                 };
+                if multi {
+                    // A scene can hide just one of two loose meshes. After
+                    // welding, its single owner cannot express that distinction.
+                    if self.scenes.views.iter().any(|view| view.hidden(&owner) != view.hidden(o)) {
+                        return fail(
+                            "protected",
+                            "A saved scene shows only one side of this shared edge.",
+                        );
+                    }
+                    if !Regroup::can_weld(&next) || !Regroup::can_weld(other) {
+                        return fail(
+                            "protected",
+                            "Explode protected or curved contacts separately.",
+                        );
+                    }
+                    pairs.push(if first {
+                        [owner.id.clone(), o.id.clone()]
+                    } else {
+                        [o.id.clone(), owner.id.clone()]
+                    });
+                }
                 let incoming_owner = (lifted && first).then(|| owner.id.clone());
                 if first {
                     if keep_stationary {
@@ -815,6 +864,9 @@ impl Document {
         }
         if let Some(rows) = lifted_rows {
             rows.remember(patch);
+        }
+        if multi {
+            Regroup::record_welds(patch, results, pairs)?;
         }
         if !lifted {
             changed.extend(patch.created.iter().map(|c| Outcome::Object {

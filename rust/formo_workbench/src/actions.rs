@@ -804,6 +804,8 @@ impl Action {
             Explode if app.reference_selection().len() > 1 => ("Explode Images…", "炸开多张图片…"),
             #[cfg(not(target_arch = "wasm32"))]
             Explode if app.current_reference().is_some() => ("Explode Image", "炸开图片"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Explode if app.is_native() && app.multiple_closed_owners() => ("Explode Groups", "炸开多个组"),
             Explode => ("Explode Group", "炸开组"),
             EnterGroup
                 if app.is_native()
@@ -1328,7 +1330,7 @@ impl Workbench {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if action == Explode && self.is_native() && self.needs_ungroup_rows() {
-            return self.mixed_ungroup_target().is_some();
+            return self.mixed_ungroup_target().is_some() || self.can_ungroup_many();
         }
         #[cfg(not(target_arch = "wasm32"))]
         if action == Lock && self.is_native() && !self.selected.is_empty() && !_outliner_lock {
@@ -1583,6 +1585,11 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             PasteInPlace if self.is_native() => self.can_paste_in_place(),
             Paste | PasteInPlace => self.can_paste,
+            #[cfg(not(target_arch = "wasm32"))]
+            FitSelection if !self.reference_image.selected.is_empty() => {
+                let pictures = self.reference_selection();
+                !pictures.is_empty() && pictures.iter().all(|p| self.can_edit_reference(p))
+            }
             FitSelection => {
                 !self.selected.is_empty()
                     || !self.selected_guides.is_empty()
@@ -1638,7 +1645,8 @@ impl Workbench {
             MakeComponent => self.can_make_component(),
             #[cfg(not(target_arch = "wasm32"))]
             ReplaceComponent if self.is_native() => self.can_replace_components(),
-            MakeUnique | ReplaceComponent => !self.component_targets().is_empty(),
+            MakeUnique => self.unique_targets().is_ok_and(|ids| !ids.is_empty()),
+            ReplaceComponent => !self.component_targets().is_empty(),
             SplitComponent => self.split_component_target().is_some(),
             Explode => self.can_group && groups(),
             Lock => (!self.is_native() || (self.hidden_selection.is_empty()
@@ -1763,6 +1771,18 @@ impl Workbench {
             &self.annotations.selected_dimensions,
             &self.annotations.selected_labels,
         )
+    }
+
+    // Only an explicit zoom frames pictures. Projection changes keep their
+    // existing pivot, even when a reference image is selected.
+    fn zoom_selection_bounds(&self) -> Option<crate::viewport::Bounds> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.reference_image.selected.is_empty() {
+            return self.viewport.reference_bounds(
+                self.reference_selection().iter().map(|p| p.material.as_str()),
+            );
+        }
+        self.view_selection_bounds()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1909,7 +1929,10 @@ impl Workbench {
         match action {
             MakeGroup => self.group_block_hint(),
             MakeComponent => self.component_container_hint(),
-            MakeUnique => self.member_unique_hint(),
+            MakeUnique => self.unique_hint(),
+            Explode if self.is_native() && !self.busy && self.selected.len() > 1 && self.idle_context_pick() => {
+                self.check_ungroup_many().err()
+            }
             Copy | Cut => self.vertex_clipboard_hint(action == Cut),
             Paste | PasteInPlace => self.paste_scope_hint(),
             _ => None,
@@ -1920,9 +1943,10 @@ impl Workbench {
     fn explain_disabled(&self, action: Action, item: &egui::Response) -> bool {
         let Some(hint) = self.disabled_hint(action) else { return false; };
         #[cfg(any(test, feature = "qa-benchmark"))]
-        if action == MakeUnique {
+        if action == MakeUnique || action == Explode && item.interact_rect.contains(item.rect.center()) {
+            let key = if action == MakeUnique { "qa-unique-disabled" } else { "qa-explode-disabled" };
             item.ctx.data_mut(|d| d.insert_temp(
-                egui::Id::new("qa-unique-disabled"), (item.rect.center(), hint.to_owned()),
+                egui::Id::new(key), (item.rect.center(), hint.to_owned()),
             ));
         }
         item.clone().on_disabled_hover_text(hint);
@@ -1930,21 +1954,33 @@ impl Workbench {
     }
 
     pub(super) fn member_menu_rows(
-        &mut self, ui: &mut Ui, current: bool, rows: impl FnOnce(&mut Self, &mut Ui, bool),
+        &mut self, ui: &mut Ui, current: bool, rows: impl FnOnce(&mut Self, &mut Ui, bool, bool),
     ) {
         self.context_rows(ui, current, false, rows);
     }
 
+    fn command_menu_width(&self) -> f32 {
+        if self.chinese { 310.0 } else { 362.0 }
+    }
+
     // Keep the preceding command and popup margins clear of the scrollable rows.
     fn context_rows(
-        &mut self, ui: &mut Ui, current: bool, scroll: bool, rows: impl FnOnce(&mut Self, &mut Ui, bool),
+        &mut self, ui: &mut Ui, current: bool, scroll: bool, rows: impl FnOnce(&mut Self, &mut Ui, bool, bool),
     ) {
         #[cfg(not(target_arch = "wasm32"))]
-        let explain = current && !self.edit_path.is_empty() && !self.enabled(MakeUnique, ui.ctx())
+        let explain = current && (self.edit_path.is_empty() || !self.enabled(MakeUnique, ui.ctx()))
             && self.disabled_hint(MakeUnique).is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let explain_explode = if current && self.is_native() && self.multiple_closed_owners() {
+            // Fit the plural label and Ctrl+Shift+G in both viewport and outliner popups.
+            ui.set_min_width(self.command_menu_width());
+            self.disabled_hint(Explode).is_some()
+        } else {
+            false
+        };
         #[cfg(target_arch = "wasm32")]
-        let explain = { let _ = current; false };
-        if explain || scroll {
+        let (explain, explain_explode) = { let _ = current; (false, false) };
+        if explain || explain_explode || scroll {
             // Locked image actions and Repeat Last can precede these rows.
             // Setting the height on their parent resets the layout cursor
             // to the top of the popup and overlaps those buttons.
@@ -1954,11 +1990,11 @@ impl Workbench {
                 ui.set_max_height(height);
                 egui::ScrollArea::vertical()
                     .max_height(height)
-                    .show(ui, |ui| rows(self, ui, explain));
+                    .show(ui, |ui| rows(self, ui, explain, explain_explode));
             });
             return;
         }
-        rows(self, ui, false);
+        rows(self, ui, false, false);
     }
 
     pub(super) fn run(&mut self, ctx: &Context, action: Action) {
@@ -2149,7 +2185,7 @@ impl Workbench {
             SelectNone => self.select([], Modifiers::NONE),
             MakeComponent => self.open_make_component(ctx),
             MakeUnique => {
-                let ids = self.component_targets();
+                let Ok(ids) = self.unique_targets() else { return };
                 self.edit(ctx, json!({"op":"component_unique", "ids":ids}));
             }
             ReplaceComponent => self.open_component_replacement(ctx),
@@ -2283,8 +2319,11 @@ impl Workbench {
             MakeGroup if !self.reference_selection().is_empty() => self.group_reference(ctx, None),
             #[cfg(not(target_arch = "wasm32"))]
             Explode if self.is_native() && self.needs_ungroup_rows() => {
-                let Some(id) = self.mixed_ungroup_target() else { return };
-                self.edit(ctx, json!({"op":"explode", "ids":[id]}));
+                if let Some(id) = self.mixed_ungroup_target() {
+                    self.edit(ctx, json!({"op":"explode", "ids":[id]}));
+                } else if self.can_ungroup_many() {
+                    self.edit(ctx, json!({"op":"explode", "ids":self.selected}));
+                }
             }
             #[cfg(not(target_arch = "wasm32"))]
             Explode if !self.reference_selection().is_empty() => self.review_image_explosion(),
@@ -2475,7 +2514,7 @@ impl Workbench {
             ExpandView => self.expand_active_view(),
             FitModel => self.fit_visible_views(|pane| pane.fit()),
             FitSelection => {
-                if let Some(bounds) = self.view_selection_bounds() {
+                if let Some(bounds) = self.zoom_selection_bounds() {
                     self.fit_visible_views(|pane| pane.fit_bounds(bounds));
                 }
             }
@@ -2791,6 +2830,12 @@ impl Workbench {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-context-align-face"), item.rect.center()));
         }
         #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "qa-benchmark")))]
+        if action == FitSelection && enabled && !self.reference_image.selected.is_empty()
+            && ui.clip_rect().contains(item.rect.center())
+        {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-ref-fit-selection"), item.rect.center()));
+        }
+        #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "qa-benchmark")))]
         if _geometry_menu && matches!(action, SoftenEdges | HardenEdges) && enabled
             && ui.clip_rect().contains(item.rect.center())
         {
@@ -2853,7 +2898,7 @@ impl Workbench {
             (("Help", "帮助"), HELP),
         ] {
             ui.menu_button(self.t(en, zh), |ui| {
-                ui.set_width(if self.chinese { 310.0 } else { 362.0 });
+                ui.set_width(self.command_menu_width());
                 egui::ScrollArea::vertical()
                     .id_salt(("main-menu", en))
                     .auto_shrink([false, true])
@@ -3052,9 +3097,12 @@ impl Workbench {
             #[cfg(any(test, feature = "qa-benchmark"))]
             response.ctx.data_mut(|d| {
                 for key in ["qa-context-align-face", "qa-context-soften", "qa-context-harden",
-                    "qa-context-show-edge", "qa-context-unlock", "qa-uv-open", "qa-uv-submenu"] {
+                    "qa-context-show-edge", "qa-context-unlock", "qa-context-explode", "qa-context-unique",
+                    "qa-uv-open", "qa-uv-submenu", "qa-ref-fit-selection"] {
                     d.remove::<egui::Pos2>(egui::Id::new(key));
                 }
+                d.remove::<(egui::Pos2, String)>(egui::Id::new("qa-explode-disabled"));
+                d.remove::<(egui::Pos2, String)>(egui::Id::new("qa-unique-disabled"));
             });
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -3278,6 +3326,7 @@ impl Workbench {
                 self.menu_item(ui, Tool(super::Tool::Scale));
                 self.menu_item(ui, AssignLayer);
                 self.multi_reference_menu(ui);
+                self.menu_item(ui, FitSelection);
                 self.menu_item(ui, SelectNone);
                 return;
             }
@@ -3314,7 +3363,7 @@ impl Workbench {
             let scroll = align || self.is_native()
                 && self.part_selection.as_ref().is_some_and(|p| p.parts().any(|p| p.faces.len() > 1))
                 && (self.enabled(SoftenEdges, ui.ctx()) || self.enabled(HardenEdges, ui.ctx()));
-            self.context_rows(ui, true, scroll, |app, ui, explain_unique| {
+            self.context_rows(ui, true, scroll, |app, ui, explain_unique, explain_explode| {
                 if !app.selected_guides.is_empty()
                     || app.is_native() && app.selected.is_empty() && app.has_selected_annotations()
                 {
@@ -3327,7 +3376,7 @@ impl Workbench {
                         app.menu_item(ui, MakeGroup);
                         app.menu_item(ui, MakeComponent);
                         #[cfg(not(target_arch = "wasm32"))]
-                        if app.picture_to_release().is_none() && app.enabled(Explode, ui.ctx()) {
+                        if app.picture_to_release().is_none() && (explain_explode || app.enabled(Explode, ui.ctx())) {
                             app.menu_item(ui, Explode);
                         }
                         #[cfg(not(target_arch = "wasm32"))]
@@ -3376,6 +3425,7 @@ impl Workbench {
                         }
                         if (action != LeaveGroup || !app.edit_path.is_empty())
                             && (!matches!(action, EnterGroup | Explode | Lock | Rename | RenameSelection | PreciseScale | Tool(super::Tool::ChangeAxes) | ReverseFaces | OrientFaces | SoftenEdges | HardenEdges)
+                                || action == Explode && explain_explode
                                 || app.enabled(action, ui.ctx()))
                             && (!matches!(action, MakeComponent | MakeUnique | ReplaceComponent | SplitComponent | EditSolidText)
                                 || app.enabled(action, ui.ctx())
@@ -3603,6 +3653,9 @@ impl Workbench {
                 if query.split_whitespace().all(|term| {
                     if label.to_lowercase().contains(term)
                         || shortcut.to_lowercase().contains(term)
+                        // A group query must never activate the image command.
+                        || (action == Explode && matches!(zh, "炸开组" | "炸开多个组")
+                            && matches!(term, "炸开组" | "爆炸组"))
                         || (action == SheetComposer && ["sheet composer", "图纸编排", "打印布局"]
                             .iter().any(|alias| alias.contains(term))) {
                         return true;
@@ -3659,7 +3712,7 @@ impl Workbench {
                         let cursor = typing && choice == Some(action);
                         let row = chrome::menu_row(ui, label, &shortcut, false, enabled);
                         #[cfg(not(target_arch = "wasm32"))]
-                        if !enabled && action == MakeUnique {
+                        if !enabled && matches!(action, MakeUnique | Explode) {
                             self.explain_disabled(action, &row);
                         }
                         if cursor {

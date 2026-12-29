@@ -540,8 +540,8 @@ impl Document {
         if let Some(plan) = &mut patch.relocation {
             plan.apply(self, true);
         }
-        if let Some(plan) = patch.regroup.as_mut().filter(|p| p.path.is_empty()) {
-            plan.apply(self, true);
+        if patch.regroup.as_ref().is_some_and(|p| p.path.is_empty()) {
+            Regroup::apply_all(self, patch, true);
         }
         if let Some(removal) = &mut patch.removal {
             removal.take(self);
@@ -771,8 +771,8 @@ impl Document {
             plan.apply(self, false);
         }
         // Recreate every lifted member before putting it back into the group.
-        if let Some(plan) = &mut patch.regroup {
-            plan.apply(self, false);
+        if patch.regroup.is_some() {
+            Regroup::apply_all(self, patch, false);
         }
     }
 
@@ -1226,7 +1226,7 @@ impl Document {
                     .into_iter()
                     .filter(|(id, _)| {
                         !removed.contains(id)
-                            && !patch.regroup.as_ref().is_some_and(|group| {
+                            && !patch.regroups().any(|group| {
                                 group.weld.pairs.iter().any(|[old, _]| old == id)
                             })
                             && !patch.geometry.get(id).is_some_and(lost_curve)
@@ -1350,9 +1350,10 @@ impl Host for Document {
         root: Object,
         ids: Option<Vec<String>>,
         allow_groups: bool,
+        multi: bool,
         check: impl FnMut(&Object, &super::Mesh) -> Result<()>,
     ) -> Result<Regroup> {
-        Regroup::plan(self, path, root, ids, allow_groups, check)
+        Regroup::plan(self, path, root, ids, allow_groups, multi, check)
     }
 
     fn solid_plan(

@@ -118,6 +118,17 @@ fn deliver(
             return Err(invalid());
         }
     }
+    // An older guest can silently ignore an unknown field on Changes and
+    // miscount released objects. Reject the whole matching page before the
+    // callback. Registration has already checked the two exact schemas.
+    if items.iter().any(|e| !e.changes.reparentings.is_empty())
+        && spec.input_schema != EventQuery::schema_with_reparentings()
+    {
+        return Err(Failure::new(
+            "resync_required",
+            "Refresh the document. This observer cannot read multiple parent changes.",
+        ));
+    }
     let page = EventPage {
         document_id: reply.document_id.clone(),
         revision: reply.revision.clone(),

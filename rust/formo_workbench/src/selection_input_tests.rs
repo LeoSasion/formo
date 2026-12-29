@@ -23,6 +23,14 @@ mod enter_mixed;
 mod enter_mixed_guards;
 #[path = "selection_input_tests/explode_mixed.rs"]
 mod explode_mixed;
+#[path = "selection_input_tests/explode_many.rs"]
+mod explode_many;
+#[path = "selection_input_tests/unique_container.rs"]
+mod unique_container;
+#[path = "selection_input_tests/fit_reference.rs"]
+mod fit_reference;
+#[path = "selection_input_tests/explode_complete.rs"]
+mod explode_complete;
 #[path = "selection_input_tests/explode_mixed_terrain.rs"]
 mod explode_mixed_terrain;
 #[path = "selection_input_tests/unlock_context.rs"]
@@ -37,6 +45,8 @@ mod soften_faces;
 mod show_edge;
 #[path = "selection_input_tests/selection_feedback.rs"]
 mod selection_feedback;
+#[path = "selection_input_tests/cut_covered_corners.rs"]
+mod cut_covered_corners;
 
 struct InputTest {
     ctx: Context,
@@ -28383,20 +28393,24 @@ fn endpoint_copy_rotation_and_array_accept_a_selected_face_corner() {
     assert_eq!(t.saved_scene(), after);
 }
 
+fn endpoint_clipboard_fixture() -> InputTest {
+    // Leave enough room in view to paste clear of the neighbouring panel.
+    InputTest::drawing(json!([{"op":"build_mesh","mesh":{
+        "points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0],[6,0,0],[6,1,0]],
+        "edges":[[1,4],[6,7]],"faces":[[[0,1,4,3]],[[1,2,5,4]]]
+    }}]))
+}
+
 #[test]
-fn endpoint_copy_clipboard_preserves_neighbors_and_does_not_enable_cut() {
+fn endpoint_copy_clipboard_preserves_neighbors_and_allows_reviewed_cut() {
     for face in [false, true] {
-        // Leave enough room in view to paste clear of the neighbouring panel.
-        let mut t = InputTest::drawing(json!([{"op":"build_mesh","mesh":{
-            "points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0],[6,0,0],[6,1,0]],
-            "edges":[[1,4],[6,7]],"faces":[[[0,1,4,3]],[[1,2,5,4]]]
-        }}]));
+        let mut t = endpoint_clipboard_fixture();
         t.click(if face { 0.5 } else { 1. }, 0.5);
         t.modified(1., 1., Modifiers::CTRL);
         let counts = if face { [1, 0, 1] } else { [1, 1, 0] };
         assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), counts);
         let before = t.saved_scene();
-        assert!(!t.app.enabled(Action::Cut, &t.ctx));
+        assert!(t.app.enabled(Action::Cut, &t.ctx));
         assert!(t.app.enabled(Action::Copy, &t.ctx));
         t.clipboard_key(Key::C);
         assert!(t.app.current_clip().is_some());

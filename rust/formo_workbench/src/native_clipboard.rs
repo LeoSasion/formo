@@ -65,7 +65,7 @@ impl Workbench {
             || self.python_console.edit_ids.len() != self.edit_path.len()
             || !pick.matches(&self.selected)
             || !pick.parts().any(|p| !p.vertices.is_empty())
-            || cut && self.selected.len() > formo_api::MAX_REMOVALS
+            || cut && (self.selected.len() > formo_api::MAX_REMOVALS || self.can_cut_native())
             || !cut && self.viewport.can_copy_parts(pick)
         {
             return None;
@@ -90,8 +90,8 @@ impl Workbench {
         }
         Some(if cut {
             self.t(
-                "Cut cannot include explicitly selected vertices. Select only edges or faces.",
-                "剪切不能包含单独选中的顶点。请只选择边或面。",
+                "To cut with vertices selected, select part of one loose mesh at the project root. Each vertex must belong to a selected edge or face.",
+                "带顶点剪切时，请只选项目顶层一个散件的局部边面。每个顶点都须属于所选边或面。",
             )
         } else {
             self.t(
@@ -255,15 +255,37 @@ impl Workbench {
     }
 
     pub(super) fn can_cut_native(&self) -> bool {
-        // Copy verifies that a point belongs to a picked edge or face. Erasing
-        // that same point would also remove its unpicked incident edges.
-        if self
-            .part_selection
-            .as_ref()
-            .is_some_and(|pick| pick.parts().any(|row| !row.vertices.is_empty()))
-            || !self.can_copy_native()
-        {
+        if !self.can_copy_native() {
             return false;
+        }
+        if let Some(pick) = self.part_selection.as_deref()
+            && pick.parts().any(|row| !row.vertices.is_empty())
+        {
+            // Copy already checked each vertex against this occurrence's
+            // selected edges and face rings. Only the dedicated cut review
+            // can omit those vertices from the erase operation.
+            return self.is_native()
+                && self.edit_path.is_empty()
+                && self.python_console.edit_ids.is_empty()
+                && self.edit_instances.is_none()
+                && !self.sheets_active()
+                && self.idle_context_pick()
+                && !self.preview_active()
+                && !self.geometry_with_project_rows()
+                && self.annotations.selected_plane.is_none()
+                && self.reference_image.selected.is_empty()
+                && pick.others.is_empty()
+                && !pick.whole
+                && self.layer_owner(&pick.id).is_some_and(|owner| {
+                    owner.placement.is_some() && owner.editable && !owner.hidden && !owner.locked
+                })
+                && self.layers.iter().any(|layer| {
+                    layer.name == formo_api::DEFAULT_LAYER && layer.visible && !layer.locked
+                })
+                && self.editable_member_rows(pick)
+                && self.viewport.copy_source(&pick.id).is_some_and(|source| {
+                    !source.selection_covers_mesh(pick.edges.len(), pick.faces.len())
+                });
         }
         if self.edit_instances.is_some() {
             return self.selected.len() == 1

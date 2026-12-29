@@ -382,7 +382,8 @@ fn register(
             ) != spec.output_schema.is_some()
             || (spec.execution == ExecutionKind::Observer
                 && (spec.permissions != [Capability::ModelRead]
-                    || spec.input_schema != EventQuery::schema()))
+                    || (spec.input_schema != EventQuery::schema()
+                        && spec.input_schema != EventQuery::schema_with_reparentings())))
             || (spec.execution == ExecutionKind::Tool) != spec.tool.is_some()
             || spec.input_schema["type"] != "object"
             || spec
@@ -1318,6 +1319,23 @@ mod tests {
         assert!(check(&m).is_err()); // cannot substitute a custom read
         m.commands[0].input_schema = EventQuery::schema();
         assert!(check(&m).is_ok());
+        let mut multi = m.clone();
+        let schema = EventQuery::schema_with_reparentings();
+        assert_ne!(schema, EventQuery::schema());
+        multi.commands[0].input_schema = schema.clone();
+        assert!(check(&multi).is_ok());
+        assert!(schema::compile(&schema)
+            .unwrap()
+            .is_valid(&json!({"since":"r0"})));
+        for value in [json!(1), json!("2"), json!(null), json!(3)] {
+            multi.commands[0].input_schema["x-formo-event-page"] = value;
+            assert!(check(&multi).is_err());
+        }
+        for input in [EventQuery::schema(), schema] {
+            multi.commands[0].input_schema = input;
+            multi.commands[0].input_schema["extra"] = json!(true);
+            assert!(check(&multi).is_err());
+        }
         for capability in [Capability::DocumentData, Capability::ModelWrite] {
             m.commands[0].permissions.push(capability);
             assert!(check(&m).is_err());

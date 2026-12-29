@@ -31,6 +31,18 @@ mod align_face;
 mod soften_faces;
 #[path = "desktop_replay_show_edge.rs"]
 mod show_edge;
+#[path = "desktop_replay_explode_many.rs"]
+mod explode_many;
+#[path = "desktop_replay_unique_container.rs"]
+mod unique_container;
+#[path = "desktop_replay_explode_complete.rs"]
+mod explode_complete;
+#[path = "desktop_replay_fit_reference.rs"]
+mod fit_reference;
+#[path = "desktop_replay_cut_corner.rs"]
+mod cut_corner;
+#[path = "desktop_replay_member_corner.rs"]
+mod member_corner;
 #[path = "desktop_replay_inset.rs"]
 mod inset;
 #[path = "desktop_replay_preferences.rs"]
@@ -91,6 +103,7 @@ impl Suites {
             !matches!(
                 name.as_str(),
                 "clipboard"
+                    | "clipboard-linked-wrapper"
                     | "clipboard-root-paste"
                     | "clipboard-child-wrap"
                     | "scenes"
@@ -370,6 +383,12 @@ impl Suites {
                     | "align-face"
                     | "soften-faces"
                     | "show-edge"
+                    | "explode-many"
+                    | "unique-container"
+                    | "explode-complete"
+                    | "fit-reference"
+                    | "cut-corner"
+                    | "member-corner"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -1641,6 +1660,35 @@ impl Replay {
             self.app.objects.len(),
             self.app.edit_path.len()
         );
+        if matches!(phase, 923 | 926 | 929 | 932) {
+            let pick = self.app.part_selection.as_ref();
+            eprintln!(
+                "wrapper phase={phase} time={:?} selection={} rows={:?}",
+                raw.time, self.app.selected.len(), pick.map(|p| (p.clicks, p.counts()))
+            );
+            if phase == 932 {
+                // Ctrl-adding Room may reduce two complete picks to owner IDs.
+                // Require the two original non-component roots and no partial rows.
+                let whole: Vec<_> = self.app.outliner_groups.iter()
+                    .filter(|r| r.depth == 0 && !r.component).collect();
+                check(self.app.selected.len() == 2 && whole.len() == 2
+                    && whole.iter().all(|r| self.app.selected.contains(&r.id))
+                    && !self.app.local_selection()
+                    && pick.is_none_or(|p| p.matches(&self.app.selected)
+                        && p.counts() == [0, 4, 1] && p.parts().filter(|r| r.closed()).count() == 1),
+                    "select the complete rectangle and Room without the root instance")?;
+            } else {
+                let clicks = ((phase - 920) / 3) as u8;
+                check(self.app.selected.len() == 1 && pick.is_some_and(|p| {
+                    p.matches(&self.app.selected) && p.clicks == clicks && !p.closed()
+                        && p.counts() == if clicks == 1 { [0, 0, 1] } else { [0, 4, 1] }
+                        && (clicks < 3 || p.whole)
+                }), "check each click on the connected rectangle before grouping")?;
+            }
+        }
+        if phase == 933 {
+            check(self.app.objects.len() == 2, "no loose rim may remain outside the wrapper")?;
+        }
         if phase == 976 {
             check(
                 self.app.edit_path.len() == 1
@@ -2752,7 +2800,9 @@ impl Replay {
         self.clipboard_phase += 1;
         // Keep press and release on consecutive frames for the subgroup
         // and Ctrl-sibling picks, even when a background frame is slow.
-        self.skip = if matches!(phase, 900 | 903 | 974 | 977 | 997 | 1000) { 0 } else { 2 };
+        // The wrapper triple-click needs the move frames between successive
+        // clicks too. Nine padded frames can exceed the normal click interval.
+        self.skip = if matches!(phase, 900 | 903 | 920..=927 | 974 | 977 | 997 | 1000) { 0 } else { 2 };
         Ok(())
     }
 
@@ -3061,6 +3111,21 @@ impl Replay {
             ]}))?,
             946=>key(raw,Key::Y,ctrl),
             956 | 957 | 961=>{
+                if phase != 956 {
+                    let scene = self.stored_view_scene()?;
+                    let roots = scene["groups"].as_array().ok_or("wrapper roots")?;
+                    let loose = roots.iter().find(|r| r["component"] == false && r["children"].is_null())
+                        .ok_or("released loose panel")?;
+                    let index = loose["proto"].as_u64().ok_or("released panel geometry")? as usize;
+                    let mesh = &scene["protos"][index];
+                    check(roots.len() == 3 && mesh["faces"].as_array().is_some_and(|f| f.len() == 1)
+                        && mesh["edges"].as_array().is_some_and(|edges| edges.len() == 4
+                            && edges.iter().all(|e| ["a", "b"].iter().all(|key| {
+                                let x = &e[*key][0];
+                                x == 0.25 || x == 1.0
+                            }))),
+                        "exploding and reopening must preserve the moved rectangle without a stray rim")?;
+                }
                 let family:Vec<_>=self.app.outliner_groups.iter().filter(|g|g.component).collect();
                 check(family.len()==2 && family[0].definition.is_some()
                     && family[0].definition==family[1].definition &&
@@ -3972,7 +4037,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 20084 {
+        while n == 0 && self.clipboard_phase < 20394 {
             let (name, end) = match self.clipboard_phase {
                 // These selectors jump only to isolated project boundaries.
                 // An unfiltered run or an explicit clipboard request always
@@ -3980,6 +4045,10 @@ impl Replay {
                 0..=137 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-root-paste") => {
                     self.clipboard_phase = self.clipboard_phase.max(112);
                     ("clipboard-root-paste", 138)
+                }
+                0..=962 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-linked-wrapper") => {
+                    self.clipboard_phase = self.clipboard_phase.max(916);
+                    ("clipboard-linked-wrapper", 963)
                 }
                 0..=985 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-child-wrap") => {
                     self.clipboard_phase = self.clipboard_phase.max(963);
@@ -4294,7 +4363,13 @@ impl Replay {
                 19875..=19911 => ("lock-mixed", 19912),
                 19912..=19970 => ("align-face", 19971),
                 19971..=20025 => ("soften-faces", 20026),
-                _ => ("show-edge", 20084),
+                20026..=20083 => ("show-edge", 20084),
+                20084..=20135 => ("explode-many", 20136),
+                20136..=20186 => ("unique-container", 20187),
+                20187..=20244 => ("explode-complete", 20245),
+                20245..=20306 => ("fit-reference", 20307),
+                20307..=20348 => ("cut-corner", 20349),
+                _ => ("member-corner", 20394),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4460,6 +4535,12 @@ impl Replay {
                 "align-face" => self.align_face_cycle(ctx, raw, self.clipboard_phase - 19912)?,
                 "soften-faces" => self.soften_faces_cycle(ctx, raw, self.clipboard_phase - 19971)?,
                 "show-edge" => self.show_edge_cycle(ctx, raw, self.clipboard_phase - 20026)?,
+                "explode-many" => self.explode_many_cycle(ctx, raw, self.clipboard_phase - 20084)?,
+                "unique-container" => self.unique_container_cycle(ctx, raw, self.clipboard_phase - 20136)?,
+                "explode-complete" => self.explode_complete_cycle(ctx, raw, self.clipboard_phase - 20187)?,
+                "fit-reference" => self.fit_reference_cycle(ctx, raw, self.clipboard_phase - 20245)?,
+                "cut-corner" => self.cut_corner_cycle(ctx, raw, self.clipboard_phase - 20307)?,
+                "member-corner" => self.member_corner_cycle(ctx, raw, self.clipboard_phase - 20349)?,
                 "weld-history" => self.welded_history_cycle(ctx, raw, self.clipboard_phase - 14922)?,
                 "guide-history-array" | "guide-history-weld" | "guide-history-delete" => {
                     self.guide_history_cycle(ctx, raw, self.clipboard_phase + 34 - end, name)?;
@@ -5116,6 +5197,12 @@ impl Replay {
                     | "align-face"
                     | "soften-faces"
                     | "show-edge"
+                    | "explode-many"
+                    | "unique-container"
+                    | "explode-complete"
+                    | "fit-reference"
+                    | "cut-corner"
+                    | "member-corner"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -5154,7 +5241,7 @@ impl Replay {
                 // interval on a software adapter.
                 let continuous = (name == "line-lock" && raw.modifiers.shift)
                     || (matches!(name, "weld-scope" | "weld-family" | "weld-group" | "move-coordinates" | "selection-nested-boundary"
-                        | "mixed-review" | "nested-review" | "child-mixed-history")
+                        | "mixed-review" | "nested-review" | "member-corner" | "child-mixed-history")
                         && raw.events.iter().any(|e| matches!(e, Event::PointerButton { .. })));
                 self.skip = if continuous { 0 } else { 2 };
             }

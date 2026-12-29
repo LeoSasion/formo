@@ -67,6 +67,8 @@ Rust 是唯一正式插件开发语言。取消 FormoScript、自建建模语言
 
 `EventFilter` 可按[宿主核实的入口与命令](formo-api.md#提交来源与历史关联)组合筛选。用 `entries` 选入口，用 `plugin_commands` 选独立宿主内实际执行的注册命令。撤销和重做用 `replay_of` 关联原始提交。跨桥调用只报告 `bridge`。观察器按本次事件的修订去重，不能把一次正常重做当成重复提交。用 `filter.affected` [按记录、资源库或活动层筛选](formo-api.md#按插件命名空间和活动层订阅)。例如 `{"observer":"formo.info.activity","filter":{"affected":{"document_data":["org.paper"],"active_layer":true}}}`。订阅指向变化的内容，与哪个命令发起修改无关。
 
+只有能处理同一事件内全部父级变更的观察器才应声明 `Observer::MULTIPLE_PARENT_CHANGES = true`。声明使用 `EventQuery::schema_with_reparentings()` 的 `x-formo-event-page` 标记。旧观察器读到含多组解组的匹配页时，宿主在调用前返回 `resync_required`，保留原游标。请重新读取当前模型再接续。只接受原查询声明的旧宿主无法注册新版示例插件。
+
 [Model Info 示例](../rust/plugins/model_info/src/lib.rs)实现 [Observer](../rust/formo_plugin_api/src/observer.rs)，用 `export_plugin!("formo.info", observers = [Activity], views = [Monitor], documents = [Lifetime]);` 注册。它按一页事务统计涉及的不同对象数、顶层对象净增减、撤销与重做次数、变化主题。用 `Changes::top_level_delta()` 统计顶层净变化。两件[编成一组](formo-api.md#编组和解组已有构件)时会新增父组、移入两件，净变化为 −1。解组或撤销编组时为 +1。累计统计由调用方按游标维护。原插件的体积、分类和面板等功能仍须单独验收。
 
 1. 用下方构建命令生成 `formo_model_info.wasm`。本机在 `FORMO_WASM_PLUGINS` 中声明绝对路径，或启动 `formo mcp --plugin rust/target/wasm32-unknown-unknown/release/formo_model_info.wasm`。读取无需授予建模写权限。

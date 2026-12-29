@@ -1803,8 +1803,14 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
             name: read(body, "name")?,
         }],
         "explode" => {
-            let [id]: [String; 1] = read(body, "ids")?;
-            vec![Step::Ungroup { id }]
+            let ids: Vec<String> = read(body, "ids")?;
+            let mut seen = std::collections::HashSet::new();
+            if !(1..=formo_api::MAX_GROUP_MEMBERS).contains(&ids.len())
+                || ids.iter().any(|id| id.is_empty() || !seen.insert(id))
+            {
+                return Err("请重新选择要炸开的组。".into());
+            }
+            ids.into_iter().map(|id| Step::Ungroup { id }).collect()
         }
         "component_make" if body.get("parts").is_some() => {
             let parts: std::collections::BTreeMap<String, Vec<formo_api::Element>> =

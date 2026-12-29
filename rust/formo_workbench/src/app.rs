@@ -968,29 +968,24 @@ impl Workbench {
                                     }).collect(),
                                 })
                             }
-                            Some("explode") if self.needs_ungroup_rows() => {
-                                // Only the wrapper is edited. The complete observed pick
-                                // belongs to this undo entry, in this exact parent.
-                                let Some(target) = self.mixed_ungroup_target() else { return };
-                                let [formo_api::Step::Ungroup { id }] = request.steps.as_slice() else { return };
-                                if id.as_str() != target {
-                                    return;
-                                }
-                                let Some(pick) = &self.part_selection else { return };
-                                let (whole, parts) = pick.split_owners();
-                                if !matches!(whole.as_slice(), [wrapper] if wrapper == id)
-                                    || parts.is_empty() || parts.len() + 1 != self.selected.len()
-                                    || parts.contains_key(id)
+                            Some("explode") if request.steps.len() > 1 => {
+                                // Every selected wrapper must be present, in pick order.
+                                // This is a single root gesture with no companion rows.
+                                if !self.can_ungroup_many() || request.steps.len() != self.selected.len()
+                                    || !request.steps.iter().zip(&self.selected).all(|(step, target)| {
+                                        matches!(step, formo_api::Step::Ungroup { id } if id == target)
+                                    })
                                 {
                                     return;
                                 }
-                                Some(RetainedRows::Ungroup {
-                                    path: self.python_console.edit_ids.clone(),
-                                    geometry: formo_core::model::CopiedSelection { whole, parts },
-                                    hits: pick.parts().map(|p| {
-                                        (p.id.clone(), (!p.closed()).then_some(p.grip.anchor))
-                                    }).collect(),
-                                })
+                                None
+                            }
+                            Some("explode") if self.needs_ungroup_rows() => {
+                                // Only the wrapper is edited. The complete observed pick
+                                // belongs to this undo entry, in this exact parent.
+                                let [formo_api::Step::Ungroup { id }] = request.steps.as_slice() else { return };
+                                let Some(rows) = self.mixed_ungroup_rows(id) else { return };
+                                Some(rows)
                             }
                             Some("make_group" | "component_make" | "explode") if self.geometry_with_project_rows() => {
                                 if !self.can_retain_project_rows() {
@@ -2929,12 +2924,16 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn mixed_geometry_only(&self) -> bool {
+        (2..=formo_api::MAX_OBJECT_EDITS).contains(&self.selected.len())
+            && self.hidden_selection.is_empty() && self.selected_guides.is_empty()
+            && !self.has_selected_annotations() && self.annotations.selected_plane.is_none()
+            && self.reference_image.selected.is_empty() && !self.preview_active()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn explicit_mixed_pick(&self) -> Option<&crate::viewport::PartSelection> {
-        if !(2..=formo_api::MAX_OBJECT_EDITS).contains(&self.selected.len())
-            || !self.hidden_selection.is_empty() || !self.selected_guides.is_empty()
-            || self.has_selected_annotations() || self.annotations.selected_plane.is_some()
-            || !self.reference_image.selected.is_empty() || self.preview_active()
-        {
+        if !self.mixed_geometry_only() {
             return None;
         }
         let pick = self.part_selection.as_deref()?;
@@ -3022,9 +3021,137 @@ impl Workbench {
         None
     }
 
+    // The outliner can supply only IDs. Viewport hits must also be complete
+    // closed occurrences, never a face that happens to fill a loose mesh.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn multiple_closed_owners(&self) -> bool {
+        self.selected.len() > 1
+            && self.part_selection.as_deref().is_none_or(|pick| {
+                pick.matches(&self.selected) && pick.parts().all(|p| {
+                    p.closed() && !p.has_geometry() && p.vertices.is_empty()
+                })
+            })
+            && self.selected.iter().all(|id| {
+                self.layer_owner(id).is_some_and(|o| o.kind == "group" && o.placement.is_none())
+            })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn can_ungroup_many(&self) -> bool {
+        self.check_ungroup_many().is_ok()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_ungroup_many(&self) -> Result<(), &'static str> {
+        use formo_api::MAX_GROUP_MEMBERS;
+        let limit = self.t(
+            "Select at most 255 groups with up to 255 members in total.",
+            "一次最多炸开 255 个组，成员总数不能超过 255。",
+        );
+        let ordinary = self.t(
+            "Select only independent top-level groups containing loose geometry. Leave out components and nested groups.",
+            "请只选择由散几何组成的顶层普通组，排除组件和嵌套组。",
+        );
+        let protected = self.t(
+            "Check groups, members, edges, faces and their layers for hidden, locked or protected content.",
+            "请检查组、子件、边面及其图层是否隐藏、锁定或受保护。",
+        );
+        if self.selected.len() > MAX_GROUP_MEMBERS {
+            return Err(limit);
+        }
+        if !self.edit_path.is_empty() || !self.python_console.edit_ids.is_empty()
+            || self.edit_instances.is_some()
+        {
+            return Err(self.t(
+                "Exit group or component editing before exploding several groups.",
+                "请先退出组或组件编辑，再炸开多个组。",
+            ));
+        }
+        if !self.multiple_closed_owners() || self.modeling.revision().is_none()
+            || self.modeling.document_id().is_none() || !self.idle_context_pick()
+            || self.preview_active() || self.terrain_viewport_tool().is_some()
+            || self.solid_text_placement()
+            || !self.selected_guides.is_empty() || self.has_selected_annotations()
+            || self.annotations.selected_plane.is_some() || !self.reference_image.selected.is_empty()
+        {
+            return Err(ordinary);
+        }
+        let mut pending: std::collections::HashSet<_> = self.selected.iter().collect();
+        if pending.len() != self.selected.len() || self.selected.iter().any(|id| self.terrain_group(id)) {
+            return Err(ordinary);
+        }
+        if !self.hidden_selection.is_empty() || self.selected.iter().any(|id| {
+            self.layer_owner(id).is_none_or(|o| !o.editable || o.hidden || o.locked || o.depth != 0)
+        }) {
+            return Err(protected);
+        }
+        let writable: std::collections::HashSet<_> = self.layers.iter()
+            .filter(|l| l.visible && !l.locked).map(|l| l.name.as_str()).collect();
+        let check_row = |row: &api::OutlinerGroup| {
+            if row.component || row.picture || row.billboard || row.solid_text || row.protected_text {
+                return Err(ordinary);
+            }
+            if row.hidden || row.locked || !writable.contains(row.layer.as_str()) {
+                return Err(protected);
+            }
+            Ok(())
+        };
+        // Parent-first snapshot, before display sorting. Each wrapper must
+        // have at least one direct loose child and no nested placement.
+        let mut remaining = MAX_GROUP_MEMBERS;
+        let mut rows = self.outliner_groups.iter().peekable();
+        while let Some(root) = rows.next() {
+            if !pending.remove(&root.id) {
+                continue;
+            }
+            check_row(root)?;
+            if root.depth != 0 || root.parent.is_some()
+                || !rows.peek().is_some_and(|row| row.depth == 1)
+            {
+                return Err(ordinary);
+            }
+            while let Some(child) = rows.next_if(|row| row.depth > 0) {
+                if remaining == 0 {
+                    return Err(limit);
+                }
+                if child.depth != 1 || child.parent.as_ref() != Some(&root.id)
+                    || rows.peek().is_some_and(|row| row.depth > 1)
+                {
+                    return Err(ordinary);
+                }
+                check_row(child)?;
+                if child.release_blocked {
+                    return Err(protected);
+                }
+                remaining -= 1;
+            }
+            if pending.is_empty() {
+                return Ok(());
+            }
+        }
+        Err(ordinary)
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn mixed_ungroup_target(&self) -> Option<&str> {
-        self.explicit_mixed_pick()?;
+        if !self.mixed_geometry_only() || self.modeling.revision().is_none()
+            || self.modeling.document_id().is_none() || !self.idle_context_pick()
+            || self.terrain_viewport_tool().is_some() || self.solid_text_placement()
+        {
+            return None;
+        }
+        if let Some(pick) = self.part_selection.as_deref() {
+            let mut remaining = 131_072usize;
+            for row in pick.parts() {
+                remaining = remaining.checked_sub(row.faces.len() + row.edges.len())?;
+                if row.whole && !row.closed()
+                    && !self.viewport.copy_source(&row.id)?
+                        .selection_covers_mesh(row.edges.len(), row.faces.len())
+                {
+                    return None;
+                }
+            }
+        }
         let id = self.mixed_group_target()?;
         let index = self.outliner_groups.iter().position(|g| g.id == id)?;
         let row = &self.outliner_groups[index];
@@ -3036,9 +3163,64 @@ impl Workbench {
             .take_while(|g| g.depth > row.depth).peekable();
         children.peek()?;
         let blocked: std::collections::HashSet<_> = self.layers.iter()
-            .filter(|l| !l.visible || l.locked).map(|l| &l.name).collect();
-        children.all(|g| !g.hidden && !g.locked && !g.picture && !blocked.contains(&g.layer))
-            .then_some(id)
+            .filter(|l| !l.visible || l.locked).map(|l| l.name.as_str()).collect();
+        if blocked.contains(formo_api::DEFAULT_LAYER) {
+            return None;
+        }
+        children.all(|g| !g.hidden && !g.locked && !g.picture && !g.release_blocked
+            && !blocked.contains(g.layer.as_str())).then_some(id)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mixed_ungroup_rows(&self, id: &str) -> Option<crate::native::RetainedRows> {
+        if self.mixed_ungroup_target()? != id {
+            return None;
+        }
+        // Ctrl+A and the outliner may retain only placement IDs. Resolve
+        // those once at dispatch. Never expand an existing local pick.
+        let pick = match &self.part_selection {
+            Some(pick) => pick.clone(),
+            None => match self.viewport.select_rows(&self.selected, false, &[], None)? {
+                crate::viewport::BoundaryPick::Selected(pick) => pick,
+                _ => return None,
+            },
+        };
+        let mut pending: std::collections::HashSet<_> = self.selected.iter().collect();
+        let mut parts = std::collections::BTreeMap::new();
+        let mut remaining = 131_072usize;
+        for row in pick.parts() {
+            if !pending.remove(&row.id) || !row.vertices.is_empty() {
+                return None;
+            }
+            if row.id == id {
+                if !row.closed() || row.has_geometry() {
+                    return None;
+                }
+                continue;
+            }
+            remaining = remaining.checked_sub(row.edges.len() + row.faces.len())?;
+            if row.closed() || !row.has_geometry() {
+                return None;
+            }
+            if self.part_selection.is_none()
+                && (!self.viewport.copy_source(&row.id)?
+                    .selection_covers_mesh(row.edges.len(), row.faces.len())
+                    || !self.editable_member_rows(row))
+            {
+                return None;
+            }
+            parts.insert(row.id.clone(), row.elements());
+        }
+        if !pending.is_empty() || parts.len() + 1 != self.selected.len() {
+            return None;
+        }
+        Some(crate::native::RetainedRows::Ungroup {
+            path: self.python_console.edit_ids.clone(),
+            geometry: formo_core::model::CopiedSelection { whole: vec![id.to_owned()], parts },
+            hits: self.part_selection.iter().flat_map(|p| p.parts()).map(|p| {
+                (p.id.clone(), (!p.closed()).then_some(p.grip.anchor))
+            }).collect(),
+        })
     }
 
     fn can_enter_native(&self, id: &str) -> bool {

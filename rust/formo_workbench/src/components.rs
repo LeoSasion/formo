@@ -404,14 +404,35 @@ impl Workbench {
             .collect()
     }
 
-    // Called only for a disabled command. A selected closed group does not
-    // count as selecting its nested components.
+    // Root Make Unique forks a mesh definition, not a hierarchy. Use the
+    // actual child links, since a component can also carry its own mesh.
+    // Reject the entire pick instead of silently detaching just its leaves.
+    pub(super) fn unique_targets(&self) -> Result<Vec<String>, &'static str> {
+        let targets = self.component_targets();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && self.edit_path.is_empty() && !targets.is_empty() {
+            let selected = super::id_membership(targets.iter(), self.outliner_groups.len());
+            if self.outliner_groups.iter().any(|row| row.parent.as_ref().is_some_and(&selected)) {
+                return Err(self.t(
+                    "Make Unique does not support components with children. Deselect those components first.",
+                    "暂不支持独立化含子件的组件。请先取消选择这些组件。",
+                ));
+            }
+        }
+        Ok(targets)
+    }
+
+    // A selected closed group does not count as selecting its nested
+    // components. Inside a group we only explain a disabled command.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn member_unique_hint(&self) -> Option<&'static str> {
+    pub(super) fn unique_hint(&self) -> Option<&'static str> {
         if !self.is_native() || self.busy || self.session.is_none() || self.sheets_active()
-            || self.edit_path.is_empty() || self.selected.is_empty() && self.hidden_selection.is_empty()
+            || self.selected.is_empty() && self.hidden_selection.is_empty()
         {
             return None;
+        }
+        if self.edit_path.is_empty() {
+            return self.unique_targets().err();
         }
         let path = &self.python_console.edit_ids;
         let selected = super::id_membership(

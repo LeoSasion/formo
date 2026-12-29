@@ -2412,7 +2412,7 @@ impl Workbench {
                                 if !in_context { return; }
                             }
                             let current = in_context && (self.selected.contains(&id) || self.hidden_selection.contains(&id));
-                            self.member_menu_rows(ui, current, |app, ui, explain_unique| {
+                            self.member_menu_rows(ui, current, |app, ui, explain_unique, explain_explode| {
                                 if app.is_native() && app.enabled(Action::MakeGroup, ui.ctx()) {
                                     app.menu_item(ui, Action::MakeGroup);
                                 }
@@ -2433,7 +2433,10 @@ impl Workbench {
                                     Action::Explode,
                                     Action::Delete,
                                 ] {
-                                    if app.enabled(action, ui.ctx()) || action == Action::MakeUnique && explain_unique {
+                                    if action == Action::Explode && explain_explode
+                                        || action == Action::MakeUnique && explain_unique
+                                        || app.enabled(action, ui.ctx())
+                                    {
                                         app.menu_item(ui, action);
                                     }
                                 }

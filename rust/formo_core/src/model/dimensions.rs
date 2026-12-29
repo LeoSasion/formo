@@ -1062,7 +1062,11 @@ pub(super) fn swap(rows: &mut [Dimension], patch: &mut Patch) {
     if let Some(plan) = patch.regroup.as_ref().filter(|_| patch.has_anchors) {
         // Regrouped branches are disjoint from local edits. Only add or
         // remove the wrapper. Preserve the complete path below each member.
-        let ids: HashSet<_> = plan.members.iter().map(String::as_str).collect();
+        // All plans share one scope. Index the disjoint branches once so a
+        // dimension spanning two released groups resolves each end separately.
+        let parents: HashMap<_, _> = patch.regroups()
+            .flat_map(|p| p.members.iter().map(move |id| (id.as_str(), &p.root.id)))
+            .collect();
         for row in rows.iter_mut() {
             for anchor in [&mut row.anchors.a, &mut row.anchors.b]
                 .into_iter()
@@ -1072,11 +1076,11 @@ pub(super) fn swap(rows: &mut [Dimension], patch: &mut Patch) {
                     continue;
                 };
                 match local {
-                    [member, ..] if ids.contains(member.as_str()) => {
-                        anchor.path.insert(plan.path.len(), plan.root.id.clone());
+                    [member, ..] if parents.contains_key(member.as_str()) => {
+                        anchor.path.insert(plan.path.len(), parents[member.as_str()].clone());
                     }
                     [parent, member, ..]
-                        if parent == &plan.root.id && ids.contains(member.as_str()) =>
+                        if parents.get(member.as_str()).copied() == Some(parent) =>
                     {
                         anchor.path.remove(plan.path.len());
                     }

@@ -417,8 +417,7 @@ impl Document {
 
     fn surviving_starter<'a>(&'a self, patch: &'a Patch, mut id: &'a str) -> Option<&'a str> {
         let mut transfers = patch
-            .regroup
-            .iter()
+            .regroups()
             .flat_map(|p| &p.transfers)
             .chain(patch.relocation.iter().flat_map(|p| &p.transfers))
             .chain(patch.replacement.iter().flat_map(|p| &p.transfers))

@@ -140,6 +140,14 @@ pub(crate) enum RetainedRows {
 pub(crate) enum ReviewedExtras {
     Remove(ReviewedRows),
     KeepForCut(ReviewedRows),
+    // Keep the original vertices for undo. Only the reviewed edges and faces are cut.
+    CutCoveredCorners { hits: crate::api::SelectionHits },
+    // Only these complete direct members have redundant selected corners.
+    // A separate point on another member keeps its ordinary erase semantics.
+    RemoveMemberCorners {
+        complete: Vec<String>,
+        hits: crate::api::SelectionHits,
+    },
 }
 
 pub(crate) enum Job {
@@ -1852,6 +1860,58 @@ impl Projects {
                     });
                 }
                 match extras {
+                    ReviewedExtras::CutCoveredCorners { hits } => {
+                        let mut projects = self.lock()?;
+                        let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                        if !path.is_empty()
+                            || !project.scope.ids.is_empty()
+                            || reviewed.is_some()
+                            || !matches!(request.steps.as_slice(), [formo_api::Step::EditTopology { .. }])
+                            || !commands::bind_local(project, &mut request)?
+                        {
+                            return Err("编辑范围已改变，请重新核对剪切范围。".into());
+                        }
+                        let reply = project.document.cut_reviewed_local_geometry(
+                            Access { remove: true, ..Access::OWNER },
+                            request,
+                        );
+                        if let Some(error) = reply.error {
+                            return Err(removal_failure(error));
+                        }
+                        if let [event] = reply.events.as_slice() {
+                            project.remember_selection_hits(event, hits, false);
+                        }
+                        project.last_edit = None;
+                        return project.snapshot(Vec::new());
+                    }
+                    ReviewedExtras::RemoveMemberCorners { complete, hits } => {
+                        let mut projects = self.lock()?;
+                        let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                        let instances = reviewed.ok_or("请重新核对组内删除范围。")?;
+                        if path.is_empty()
+                            || project.scope.ids != path
+                            || project.scope.family.is_some()
+                            || complete.is_empty()
+                            || !project.bind_scoped(&mut request, true)?
+                        {
+                            return Err("编辑范围已改变，请重新核对组内删除范围。".into());
+                        }
+                        let reply = project.document.remove_reviewed_member_corners(
+                            Access { remove: true, ..Access::OWNER },
+                            request,
+                            scoped_groups.unwrap_or_default(),
+                            &instances,
+                            &complete,
+                        );
+                        if let Some(error) = reply.error {
+                            return Err(removal_failure(error));
+                        }
+                        if let [event] = reply.events.as_slice() {
+                            project.remember_selection_hits(event, hits, false);
+                        }
+                        project.last_edit = None;
+                        return project.snapshot(Vec::new());
+                    }
                     ReviewedExtras::KeepForCut(retained) => {
                         let mut projects = self.lock()?;
                         let project = projects.get_mut(&session).ok_or("文档已关闭")?;
@@ -2183,6 +2243,16 @@ impl Projects {
         if project.scope.ids != path || Project::has_bound_member_component(&request) {
             return Err("编辑范围已改变，请重新选择。".into());
         }
+        let many_ungroup = request.steps.len() > 1
+            && request.steps.iter().any(|s| matches!(s, formo_api::Step::Ungroup { .. }));
+        if many_ungroup && (remove || retained.is_some() || !path.is_empty()
+            || project.scope.family.is_some() || request.action != formo_api::Action::Apply
+            || request.operation_id.is_some() || request.steps.len() > formo_api::MAX_GROUP_MEMBERS
+            || request.base.as_deref() != Some(project.document.status().revision.as_str())
+            || !request.steps.iter().all(|s| matches!(s, formo_api::Step::Ungroup { .. })))
+        {
+            return Err("请重新选择当前文档中的顶层普通组。".into());
+        }
         // Do not let a stale retained selection become a root edit, a family
         // edit or a generic scoped command which drops its companion rows.
         let unique_members = if let Some(RetainedRows::UniqueMember { path: observed, geometry }) = &retained {
@@ -2317,7 +2387,7 @@ impl Projects {
                 ..
             }]
         );
-        let regroup = matches!(
+        let regroup = many_ungroup || matches!(
             request.steps.as_slice(),
             [formo_api::Step::GroupObjects { .. }
                 | formo_api::Step::Ungroup { .. }
@@ -2502,7 +2572,13 @@ impl Projects {
             project.scope = Default::default();
         }
         let path = if relocating { &[][..] } else { path };
+        let several_parents = changes.is_some_and(|c| !c.reparentings.is_empty());
         let selection = changes.map_or_else(Vec::new, |c| {
+            if several_parents {
+                // A common weld can consume members from multiple groups.
+                // Only the document's selection receipt knows their live rows.
+                return vec![];
+            }
             if let Some(id) = selected_target.filter(|id| c.updated.contains(id)) {
                 return vec![id];
             }
@@ -2599,22 +2675,19 @@ impl Projects {
                     geometry, guides, dimensions, labels,
                 })
                 .map(Box::new);
-            // Track original pointer hits. Only the document decides which
-            // rows belong in the current selection.
-            let cache = &mut project.selection_hits;
-            if let Some((hits, retain_loose)) = original_hits
-                && !hits.is_empty() && hits.len() <= formo_api::MAX_OBJECT_EDITS
-            {
-                let mut total = hits.len() + cache.iter().map(|row| row.hits.len()).sum::<usize>();
-                while total > formo_api::MAX_OBJECT_EDITS {
-                    let Some(old) = cache.pop_front() else { break };
-                    total -= old.hits.len();
-                }
-                cache.push_back(StoredHits { revision: event.revision.clone(), hits, retain_loose });
+            if several_parents && let Some(rows) = &snapshot.history_selection {
+                // Keep the complete element selection for the viewport. The
+                // outliner needs each live owner just once, including on undo.
+                let selection = &rows.geometry;
+                snapshot.selection = selection.whole.iter().chain(selection.parts.keys()).cloned().collect();
+                snapshot.selected = snapshot.selection.first().cloned();
+            }
+            if let Some((hits, retain_loose)) = original_hits {
+                project.remember_selection_hits(event, hits, retain_loose);
             }
             if snapshot.history_selection.is_some() {
                 let applied = event.replay_of.as_ref().unwrap_or(&event.revision);
-                if let Some(saved) = cache.iter().rev().find(|row| &row.revision == applied) {
+                if let Some(saved) = project.selection_hits.iter().rev().find(|row| &row.revision == applied) {
                     // Undo restores the entire pick. After a mixed lock only
                     // loose rows remain. Exploded children have new owners.
                     if event.action == formo_api::Action::Undo {
@@ -2676,7 +2749,7 @@ impl Projects {
         if let [formo_api::Outcome::SceneEdited { id }] = reply.results.as_slice() {
             snapshot.current_view = id.clone();
         }
-        if (history || relocating) && changes.is_some_and(|c| c.reparented.is_some()) {
+        if (history || relocating) && changes.is_some_and(|c| c.parent_changes().next().is_some()) {
             snapshot.outliner_selection = Some(snapshot.selection.clone());
         }
         Ok(snapshot)
@@ -2824,6 +2897,26 @@ impl Projects {
 mod tests;
 
 impl Project {
+    // Track only original pointer hits. The document decides which rows
+    // belong in the restored selection at the current scope and revision.
+    fn remember_selection_hits(
+        &mut self,
+        event: &formo_api::Event,
+        hits: crate::api::SelectionHits,
+        retain_loose: bool,
+    ) {
+        if hits.is_empty() || hits.len() > formo_api::MAX_OBJECT_EDITS {
+            return;
+        }
+        let cache = &mut self.selection_hits;
+        let mut total = hits.len() + cache.iter().map(|row| row.hits.len()).sum::<usize>();
+        while total > formo_api::MAX_OBJECT_EDITS {
+            let Some(old) = cache.pop_front() else { break };
+            total -= old.hits.len();
+        }
+        cache.push_back(StoredHits { revision: event.revision.clone(), hits, retain_loose });
+    }
+
     // Only bind_scoped can issue these internal steps after checking the live
     // path and resolving the selection against the current document revision.
     fn has_bound_member_component(request: &Request) -> bool {
@@ -3127,16 +3220,17 @@ impl Project {
         // A definition can span several groups and the root. Count the
         // occurrences while building the tree, including invisible peers.
         // Item::editable already accounts for the complete ancestor chain.
-        let member_layers = (focus.depth > 0 && focus.family.is_none()).then(|| {
+        let writable = std::cell::LazyCell::new(|| {
             drawing.layers.iter().filter(|l| l.writable())
                 .map(|l| l.name.as_str()).collect::<std::collections::HashSet<_>>()
         });
+        let mut release_blocked = HashMap::new();
         let mut families = HashMap::new();
         let mut direct_components = Vec::new();
         for (at, item) in drawing.items.iter().enumerate() {
             let obj = item.object;
             let layer = obj.layer.as_deref().unwrap_or(DEFAULT_LAYER);
-            if let Some(writable) = &member_layers
+            if focus.depth > 0 && focus.family.is_none()
                 && let Some(index) = item.definition.filter(|_| item.component)
             {
                 let (count, editable, checked) = families.entry(index).or_insert((0usize, true, false));
@@ -3179,6 +3273,24 @@ impl Project {
             groups.push(OutlinerGroup {
                 definition: item.definition.filter(|_| item.component),
                 member_unique: false,
+                // Closed groups expose no loose pick sources. Check each direct
+                // loose definition once in this snapshot, never in a menu frame.
+                // editable_leaf also requires Layer 0 for fully tagged meshes.
+                // An inner group or component remains closed when its parent
+                // is released. Multi-group explode checks those separately.
+                release_blocked: item.depth == focus.depth + 1 && focus.rows.contains(&at)
+                    && !item.component && obj.child_count == 0 && focus.family.is_none()
+                    && (!item.editable || !obj.editable || item.terrain.is_some()
+                        || item.definition.is_none_or(|i| *release_blocked.entry(i).or_insert_with(|| {
+                            let mesh = &drawing.definitions[i];
+                            mesh.pictures.is_some() || !writable.contains(DEFAULT_LAYER)
+                                || !mesh.editable_layers(|name| writable.contains(name))
+                                || mesh.has_hidden_elements()
+                                || mesh.attributes.is_some_and(|a| {
+                                    a.edges.iter().any(|e| e.protected)
+                                        || a.faces.iter().any(|f| f.protected)
+                                })
+                        }))),
                 // RenderSelection renders the complete definition. Never
                 // reveal hidden subelements in a thumbnail. Test each
                 // definition once, irrespective of its occurrence count.

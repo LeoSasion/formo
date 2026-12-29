@@ -2919,6 +2919,12 @@ pub struct ParentChange {
 }
 
 impl ParentChange {
+    fn inverse(&self) -> Self {
+        let mut reverse = self.clone();
+        std::mem::swap(&mut reverse.before, &mut reverse.after);
+        reverse
+    }
+
     pub fn moved<'a>(&'a self, updated: &'a [String]) -> &'a [String] {
         if self.path.is_empty() && self.members.is_empty() {
             updated
@@ -2926,6 +2932,20 @@ impl ParentChange {
             &self.members
         }
     }
+}
+
+// In a single top-level receipt an omitted member list means "all updated".
+// That shorthand cannot identify the children of two different parents.
+fn read_reparentings<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ParentChange>, D::Error> {
+    let rows = Vec::<ParentChange>::deserialize(deserializer)?;
+    if rows.len() == 1 || rows.iter().any(|p| p.members.is_empty()) {
+        return Err(serde::de::Error::custom(
+            "Supply explicit members for each of two or more parent changes.",
+        ));
+    }
+    Ok(rows)
 }
 
 /// Direct children affected inside an independent editing context.
@@ -2951,6 +2971,14 @@ pub struct Changes {
     /// Only the specified members change parent in a mixed edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reparented: Option<ParentChange>,
+    /// Multiple parents, in original request order in both directions of
+    /// history. Each row names its own members. Never sent with reparented.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_reparentings"
+    )]
+    pub reparentings: Vec<ParentChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub members: Option<MemberChange>,
     pub materials_added: Vec<String>,
@@ -3018,16 +3046,20 @@ pub const MAX_EVENT_REFERENCES: usize = 16_384;
 pub const MAX_EVENT_DEFINITIONS: usize = 16_384;
 
 impl Changes {
+    /// Single-parent events retain the original wire shape and member shorthand.
+    pub fn parent_changes(&self) -> impl Iterator<Item = &ParentChange> {
+        self.reparented.iter().chain(&self.reparentings)
+    }
+
     /// Net number of top-level objects introduced by this revision.
     /// A reparented ID can enter or leave the root list without being
     /// created or removed from the document.
     pub fn top_level_delta(&self) -> i64 {
         let roots = self.created.len() as i64 - self.removed.len() as i64;
-        let Some(parent) = &self.reparented else {
-            return roots;
-        };
-        let direction = i64::from(parent.before.is_some()) - i64::from(parent.after.is_some());
-        roots + direction * parent.moved(&self.updated).len() as i64
+        self.parent_changes().fold(roots, |net, parent| {
+            let direction = i64::from(parent.before.is_some()) - i64::from(parent.after.is_some());
+            net + direction * parent.moved(&self.updated).len() as i64
+        })
     }
 
     /// Count object and resource references once per transaction. Both
@@ -3036,9 +3068,12 @@ impl Changes {
         self.created.len()
             + self.updated.len()
             + self.removed.len()
-            + self.reparented.as_ref().map_or(0, |p| {
-                1 + p.members.len() + p.path.len() + p.extracted.len() + 2 * p.joined.len()
-            })
+            + self
+                .parent_changes()
+                .map(|p| {
+                    1 + p.members.len() + p.path.len() + p.extracted.len() + 2 * p.joined.len()
+                })
+                .sum::<usize>()
             + self.members.as_ref().map_or(0, |m| {
                 m.path.len() + m.created.len() + m.updated.len() + m.removed.len()
             })
@@ -3061,14 +3096,12 @@ impl Changes {
             created: self.removed.clone(),
             updated: self.updated.clone(),
             removed: self.created.clone(),
-            reparented: self.reparented.as_ref().map(|p| ParentChange {
-                path: p.path.clone(),
-                extracted: p.extracted.clone(),
-                joined: p.joined.clone(),
-                members: p.members.clone(),
-                before: p.after.clone(),
-                after: p.before.clone(),
-            }),
+            reparented: self.reparented.as_ref().map(ParentChange::inverse),
+            reparentings: self
+                .reparentings
+                .iter()
+                .map(ParentChange::inverse)
+                .collect(),
             members: self.members.as_ref().map(|m| MemberChange {
                 path: m.path.clone(),
                 created: m.removed.clone(),
