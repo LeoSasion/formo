@@ -260,11 +260,15 @@ impl PickKey {
         }
     }
 
+    pub(super) fn source_slot(self) -> Option<usize> {
+        Some(self.slot.checked_sub(1)? as usize)
+    }
+
     pub(super) fn source(
         self,
         scene: &Geometry,
     ) -> Option<(&formo_core::model::display::PickSource, usize)> {
-        let slot = self.slot.checked_sub(1)? as usize;
+        let slot = self.source_slot()?;
         Some((scene.pick_sources.get(slot)?, self.index as usize))
     }
 }

@@ -1043,7 +1043,7 @@ impl Workbench {
         let input = ui.add_sized(
             [(ui.available_width() - controls - menu).max(42.), 29.0],
             egui::TextEdit::singleline(&mut self.layer_search)
-                .id_salt("layer-search")
+                .id(egui::Id::new(("layer-search", &self.session)))
                 .hint_text(hint)
                 .background_color(SEARCH_PAPER),
         );
@@ -1808,6 +1808,14 @@ impl Workbench {
         }
     }
 
+    pub(super) fn release_search_focus(&self, ctx: &Context) {
+        ctx.memory_mut(|m| {
+            for field in ["outliner-search", "layer-search"] {
+                m.surrender_focus(egui::Id::new((field, &self.session)));
+            }
+        });
+    }
+
     fn outliner(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
         let compact = compact_outliner(ui);
@@ -1890,6 +1898,7 @@ impl Workbench {
                 ui.add_sized(
                     [width, 32.0],
                     egui::TextEdit::singleline(&mut self.search)
+                        .id(egui::Id::new(("outliner-search", &self.session)))
                         .min_size(egui::vec2(width, 32.0))
                         .hint_text(RichText::new(hint).color(MUTED))
                         .font(FontId::proportional(15.0))
@@ -2092,7 +2101,7 @@ impl Workbench {
                     visible_count.unwrap_or_else(|| self.objects.iter().filter(|o| !o.hidden).count())
                 });
                 let can_lock_selected = native_locks && !self.selected.is_empty()
-                    && self.enabled(Action::Lock, ui.ctx());
+                    && self.can_lock_outliner_rows(ui.ctx());
                 for (id, name, depth, hidden, locked, editable, group, in_context, paint) in rows {
                     matched = true;
                     if let Some(head) = headings.remove(&id) {
@@ -2280,7 +2289,9 @@ impl Workbench {
                                 if locked {
                                     self.edit(ui.ctx(), json!({"op":"object_unlock", "id":id}));
                                 } else if member {
-                                    self.run(ui.ctx(), Action::Lock);
+                                    if self.can_lock_outliner_rows(ui.ctx()) {
+                                        self.edit(ui.ctx(), json!({"op":"object_lock", "ids":self.selected}));
+                                    }
                                 } else {
                                     self.edit(ui.ctx(), json!({"op":"object_lock", "id":id}));
                                 }

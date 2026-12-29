@@ -196,6 +196,8 @@ pub(super) struct RegroupPick {
 enum PickKind {
     // Rename + MakeComponent promotes a root in place. There is no created ID.
     Regroup { promoted: Option<String> },
+    Ungroup(super::CopiedSelection),
+    Lock { path: Box<[String]>, geometry: super::CopiedSelection },
     // Both definition commands preserve the original placement IDs.
     MakeUnique(super::CopiedSelection),
     Replace(super::CopiedSelection),
@@ -252,6 +254,141 @@ impl Document {
             dimensions,
             labels,
         )
+    }
+
+    /// Explode one ordinary group while retaining the loose selection for undo.
+    /// On apply and redo the usual release and weld receipts select the result.
+    pub fn execute_ungroup_gesture(
+        &mut self,
+        request: formo_api::Request,
+        geometry: super::CopiedSelection,
+    ) -> formo_api::Reply {
+        if let Err(error) = self.check_ungroup_pick(&request, &geometry) {
+            return self.ctx.reply().failed(error);
+        }
+        let reply = self.execute_gesture(request);
+        self.bind_pick(reply, PickKind::Ungroup(geometry), Vec::new(), Vec::new(), Vec::new())
+    }
+
+    fn check_ungroup_pick(
+        &self,
+        request: &formo_api::Request,
+        geometry: &super::CopiedSelection,
+    ) -> Result<()> {
+        use formo_api::Step;
+        let (id, path): (_, &[String]) = match request.steps.as_slice() {
+            [Step::Ungroup { id }] => (id, &[]),
+            [Step::UngroupMember { id, path }]
+                if !path.is_empty() && path.len() <= hierarchy::MAX_DEPTH => (id, path),
+            _ => return fail("selection", "Select one ordinary group to explode."),
+        };
+        if request.action != formo_api::Action::Apply
+            || request.operation_id.is_some()
+            || self.ctx.editing_group
+            || request.base.as_deref() != Some(self.ctx.revision().as_str())
+        {
+            return fail("conflict", "Select the current group and loose geometry again.");
+        }
+        if geometry.whole.as_slice() != std::slice::from_ref(id) || geometry.parts.is_empty() {
+            return fail("selection", "Select one group with loose faces or edges.");
+        }
+        let siblings = (!path.is_empty())
+            .then(|| Self::sibling_index(self.pick_siblings(path)?))
+            .transpose()?;
+        let group = self.pick_row(id, siblings.as_ref())?;
+        if group.container.as_ref().is_none_or(|c| {
+            c.source.is_some() || c.text.is_some() || c.terrain.is_some() || c.children.is_empty()
+        }) {
+            return fail("selection", "Select an ordinary group.");
+        }
+        // Section cuts can hide a picture from the viewport. Check the
+        // original leaves, including images stored in a shared definition.
+        for row in hierarchy::walk(group.children()) {
+            let mesh = row.mesh.as_ref().or_else(|| {
+                row.source_id().and_then(|id| self.nested.get(id)).map(|record| &record.mesh)
+            });
+            if mesh.is_some_and(|mesh| mesh.pictures().is_some()) {
+                return fail("selection", "Select the group containing pictures separately.");
+            }
+        }
+        self.check_geometry_pick(geometry, None, siblings.as_ref())?;
+        if geometry.parts.values().flatten().any(|e| e.kind == formo_api::ElementKind::Vertex) {
+            return fail("selection", "Deselect individual vertices before exploding a group.");
+        }
+        Ok(())
+    }
+
+    /// Lock closed placements without promoting accompanying loose rows.
+    /// Only this selection-bound workbench edit restores the mixed pick.
+    pub fn execute_lock_gesture(
+        &mut self,
+        request: formo_api::Request,
+        geometry: super::CopiedSelection,
+    ) -> formo_api::Reply {
+        let path = match self.check_lock_pick(&request, &geometry) {
+            Ok(path) => path,
+            Err(error) => return self.ctx.reply().failed(error),
+        };
+        let reply = self.execute_gesture(request);
+        self.bind_pick(reply, PickKind::Lock { path, geometry }, Vec::new(), Vec::new(), Vec::new())
+    }
+
+    fn check_lock_pick(
+        &self,
+        request: &formo_api::Request,
+        geometry: &super::CopiedSelection,
+    ) -> Result<Box<[String]>> {
+        use formo_api::{EditTargets, ElementKind, ObjectEdit, Step, Target};
+        let invalid = || Failure::new("selection", "Select groups with loose edges or faces in one parent.");
+        let [Step::EditObjects {
+            targets: EditTargets::Items(items),
+            edit: ObjectEdit::SetLocked { locked: true },
+        }] = request.steps.as_slice() else {
+            return Err(invalid());
+        };
+        if request.action != formo_api::Action::Apply || request.operation_id.is_some()
+            || self.ctx.editing_group || request.base.as_deref() != Some(self.ctx.revision().as_str())
+        {
+            return fail("conflict", "Select the current groups and loose geometry again.");
+        }
+        if items.len() != geometry.whole.len() || geometry.parts.is_empty()
+            || items.len() + geometry.parts.len() > formo_api::MAX_OBJECT_EDITS
+        {
+            return Err(invalid());
+        }
+        let route: Box<[String]> = match items.first() {
+            Some(Target::Id { .. }) => Box::default(),
+            Some(Target::Member { root_id, path }) if !path.is_empty()
+                && path.len() <= hierarchy::MAX_DEPTH && items.len() <= formo_api::MAX_STEPS =>
+            {
+                std::iter::once(root_id).chain(&path[..path.len() - 1]).cloned().collect()
+            }
+            _ => return Err(invalid()),
+        };
+        let siblings = (!route.is_empty())
+            .then(|| Self::sibling_index(self.pick_siblings(&route)?))
+            .transpose()?;
+        for (target, id) in items.iter().zip(&geometry.whole) {
+            match (target, route.split_first()) {
+                (Target::Id { id: selected }, None) if selected == id => {}
+                (Target::Member { root_id, path }, Some((root, parent)))
+                    if root_id == root && path.split_last() == Some((id, parent)) => {}
+                _ => return Err(invalid()),
+            }
+            let row = self.pick_row(id, siblings.as_ref())?;
+            // check_geometry_pick also accepts a whole loose mesh. A lock
+            // from a mixed pick must never bind such a placement.
+            if row.container.as_ref().map_or(row.source_id().is_none(), |group| {
+                group.text.is_some() || group.terrain.is_some() || group.source.is_some()
+            }) {
+                return Err(invalid());
+            }
+        }
+        self.check_geometry_pick(geometry, None, siblings.as_ref())?;
+        if geometry.parts.values().flatten().any(|e| e.kind == ElementKind::Vertex) {
+            return Err(invalid());
+        }
+        Ok(route)
     }
 
     fn bind_pick(
@@ -1213,20 +1350,37 @@ impl Document {
         );
         let (selection, guides, dimensions, labels) = &mut rows;
         if let Some(pick) = &entry.regroup_pick {
-            let PickKind::Regroup { promoted } = &pick.kind else {
-                return None;
-            };
-            if !path.is_empty() {
-                return None;
-            }
-            if undo {
-                guides.extend_from_slice(&pick.guides);
-                dimensions.extend_from_slice(&pick.dimensions);
-                labels.extend_from_slice(&pick.labels);
-            }
-            if let Some(id) = promoted {
-                selection.whole.push(id.clone());
-                return Some(rows);
+            match &pick.kind {
+                PickKind::Lock { path: parent, geometry } if parent.as_ref() == path => {
+                    if undo {
+                        return Some(pick.rows(geometry));
+                    }
+                    selection.parts.clone_from(&geometry.parts);
+                    return Some(rows);
+                }
+                PickKind::Ungroup(original) => {
+                    let plan = patch.regroup.as_ref()?;
+                    if !plan.native || plan.grouping || plan.path != path
+                        || original.whole.as_slice() != std::slice::from_ref(&plan.root.id)
+                    {
+                        return None;
+                    }
+                    if undo {
+                        return Some(pick.rows(original));
+                    }
+                }
+                PickKind::Regroup { promoted } if path.is_empty() => {
+                    if undo {
+                        guides.extend_from_slice(&pick.guides);
+                        dimensions.extend_from_slice(&pick.dimensions);
+                        labels.extend_from_slice(&pick.labels);
+                    }
+                    if let Some(id) = promoted {
+                        selection.whole.push(id.clone());
+                        return Some(rows);
+                    }
+                }
+                _ => return None,
             }
         }
         if let Some((edit, id)) = patch

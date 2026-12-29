@@ -73,6 +73,10 @@ pub(crate) struct OutlinerGroup {
     pub painted: bool,
     #[serde(default)]
     pub billboard: bool,
+    /// Original definition, even when the picture is outside the current cut.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub picture: bool,
     #[serde(default)]
     pub solid_text: bool,
     /// A modified sign still owns a lettering record, even without an editor.
@@ -203,6 +207,10 @@ fn decode_model<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Strin
     serde_json::from_slice(bytes).map_err(|e| e.to_string())
 }
 
+// The click order and loose hit for each owner, without any mesh buffers.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type SelectionHits = Vec<(String, Option<crate::viewport::PlaneAnchor>)>;
+
 // One native event binds every kind of row to the same revision and
 // editing context. This evidence never crosses the file or wire boundary.
 #[cfg(not(target_arch = "wasm32"))]
@@ -256,6 +264,9 @@ pub(crate) struct Snapshot {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub unique_selection: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub selection_hits: Option<SelectionHits>,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub reference_layer_pick: Option<Vec<String>>,

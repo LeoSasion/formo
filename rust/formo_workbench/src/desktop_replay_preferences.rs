@@ -14691,7 +14691,14 @@ impl Replay {
                         && rows.parents.len()==1 && rows.parents.contains(parent),
                         "find just the picture and retain the outer group path")?;
                 }
+                check(ctx.memory(|m| m.has_focus(egui::Id::new(("outliner-search", &self.app.session)))),
+                    "keep the live picture filter focused until project close")?;
                 capture("picture-filter.png");
+            }
+            39 if suite=="model-picture" => {
+                check(self.app.search.is_empty() && ctx.memory(|m| m.focused())
+                    .is_none_or(|id| egui::TextEdit::load_state(ctx, id).is_none()),
+                    "closing the filtered document releases its search field")?;
             }
             _ => {}
         }
@@ -16872,6 +16879,12 @@ impl Replay {
                 ctx.data_mut(|d| d.insert_temp(saved.with("before"), model));
             }
             8 => right_click(raw, [0.55, 0.55, 0.])?,
+            10 | 15 => {
+                let name = if n == 10 { "texture-face-menu.png" } else { "texture-face-submenu.png" };
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                    self.path.with_file_name(name),
+                )));
+            }
             11..=13 => click(ctx, raw, n - 11, "qa-uv-submenu")?,
             16..=18 => click(ctx, raw, n - 16, "qa-uv-open")?,
             20 => {
@@ -21359,7 +21372,13 @@ impl Replay {
             self.app.error
         );
         match n {
-            0 | 2 | 3 => self.child_values_cycle(ctx, raw, n, file)?,
+            0 | 2 | 3 => {
+                self.child_values_cycle(ctx, raw, n, file)?;
+                if n == 3 {
+                    check(self.app.viewport.standard_view() == Some(crate::viewport::CubeFace::Top),
+                        "Ctrl+1 reaches the grouping viewport after a document change")?;
+                }
+            }
             1 => self.app.replay_recipe(
                 ctx,
                 json!({"version":1,"action":"apply","unit":"m","steps":[
@@ -26968,11 +26987,19 @@ impl Replay {
         }
         if group && (4..=10).contains(&n) {
             if n == 10 {
+                let rows = self.app.part_selection.as_ref().map(|p| p.counts());
+                check(
+                    rows == Some([0, 4, 1]) && self.app.selected.len() == 1,
+                    &format!("double click must select the face and four edges, got {rows:?}"),
+                )?;
                 key(raw, Key::G, ctrl);
             } else {
                 self.pointer(raw, [0.5, 3.5, 0.], button((n - 4) % 3))?;
             }
             return Ok(());
+        }
+        if group && n == 11 {
+            check(self.app.objects.len() == 3, "group the whole panel without loose edges")?;
         }
         let n = if group && n > 10 { n - 7 } else { n };
         if (multi || guide || group) && (7..=9).contains(&n) {

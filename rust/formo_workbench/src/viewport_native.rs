@@ -1093,6 +1093,65 @@ pub(crate) struct DivisionSource {
 }
 
 impl super::Viewport {
+    /// Right-click can restore either a hidden line or a smooth seam.
+    pub(crate) fn hidden_edge_target(&self, pos: super::Pos2) -> Option<(String, usize)> {
+        use super::{CursorProjection, EdgePick};
+        let rect = self.last_rect;
+        let g = &self.geometry;
+        if !self.shows_model()
+            || !self.modeling_aids().show_hidden_geometry
+            || g.restore_edges.is_empty()
+            || !rect.is_positive()
+            || !rect.contains(pos)
+        {
+            return None;
+        }
+        let cursor = CursorProjection {
+            frame: self.camera.frame(rect, g.bounds),
+            rect,
+            pointer: pos,
+        };
+        let edge = g.visible_local_edge(cursor, EdgePick::Restore)?;
+        let owner = edge.object.as_ref()?;
+        let slot = *g.editable_sources.get(owner)?;
+        let source = g.pick_sources.get(slot)?;
+        let index = usize::from(edge.source_edge?);
+        source.edge(index)?;
+        if source.visible_edge_softness(index) == Some(false)
+            || source.edge_attributes(index).is_some_and(|a| a.protected)
+        {
+            return None;
+        }
+        // The eraser considers only restorable edges. Here the actual drawn
+        // stroke must also win against ordinary lines and closed occurrences.
+        let mut hits = g
+            .edge_hits(cursor, EdgePick::Displayed)
+            .into_iter()
+            .filter(|h| g.visible_at(cursor, h.point, h.pixel));
+        let hit = hits.next()?;
+        let (drawn, row) = hit.edge.pick_key.source(g)?;
+        if !hit.edge.decorative
+            || !std::ptr::eq(source, drawn)
+            || row != index
+            // A subpixel tie must not be resolved by display order.
+            || hits
+                .next()
+                .is_some_and(|h| h.distance <= hit.distance + 0.1)
+        {
+            return None;
+        }
+        let ray = cursor.frame.ray(rect, hit.pixel);
+        let depth = (hit.point - ray.origin).dot(ray.direction);
+        if g.front_image(ray, Some(depth), false).is_some()
+            || g.covers(ray, depth, |t| {
+                t.native_face && t.pick_key.source_slot() == Some(slot)
+            })
+        {
+            return None;
+        }
+        Some((owner.clone(), index))
+    }
+
     /// Only complete seams in the current editable occurrence qualify.
     /// Restore picks also include explicitly hidden edges, which must never
     /// be revealed by drawing. Check the actual visible model edges again.
@@ -1480,6 +1539,7 @@ impl RenderScene {
                 .collect::<HashMap<_, _>>()
         });
         let mut selected_owner = None;
+        let mut locked_owner = None;
         let mut definition_layers = HashMap::<usize, std::sync::Arc<[String]>>::new();
         for (at, item) in drawing.items.iter().enumerate().filter(|(_, i)| i.visible) {
             let outside = !focus.rows.contains(&at);
@@ -1503,6 +1563,10 @@ impl RenderScene {
             let direct = !outside && item.depth == focus.depth;
             if direct {
                 selected_owner = item.editable.then_some(item.object.id.as_str());
+                // Descendants share their direct occurrence's context menu.
+                // Neither a locked layer nor a locked child locks its parent.
+                locked_owner = (item.object.locked && focus.family.is_none())
+                    .then(|| std::sync::Arc::<str>::from(item.object.id.as_str()));
                 if item.editable {
                     scene.groups.push(item.object.id.clone());
                     // A mesh with no writable rows is not a closed group.
@@ -1514,7 +1578,10 @@ impl RenderScene {
             }
             let owner = if outside { None } else { selected_owner };
             let selectable = owner.is_some();
-            let owner = owner.unwrap_or(item.root);
+            let locked = locked_owner.as_ref().filter(|_| !outside);
+            let owner = owner
+                .or_else(|| locked.map(AsRef::as_ref))
+                .unwrap_or(item.root);
             let Some(index) = item.definition else {
                 continue;
             };
@@ -1545,6 +1612,9 @@ impl RenderScene {
                 continue;
             }
             let slot = scene.pick_sources.len();
+            if let Some(locked) = locked {
+                scene.locked_sources.insert(slot - 1, locked.clone());
+            }
             let points: Vec<[f32; 3]> = mesh
                 .points()
                 .iter()
@@ -2097,6 +2167,7 @@ impl RenderScene {
                     scene.edges.push(Edge {
                         points: segment,
                         ink: Some([144; 3]),
+                        pick_key: super::rotation::PickKey::new(slot, edge),
                         decorative: true,
                         ..Default::default()
                     });
@@ -2198,6 +2269,10 @@ mod tests {
 
     mod part_tests {
         include!("viewport_part_tests.rs");
+    }
+
+    mod restore_tests {
+        include!("viewport_restore_tests.rs");
     }
 
     // Exercise the actual egui event path, including more than one pointer
@@ -3567,6 +3642,39 @@ mod tests {
                 assert!(matches!(g.linked_pick(cursor, &ids[..1], hit),
                     Some(BoundaryPick::Linked(id, grip)) if id == ids[1] && grip.kind == kind));
                 assert!(g.linked_pick(cursor, &ids[..2], hit).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn locked_face_target_requires_one_front_owner_without_enabling_an_ordinary_pick() {
+        use super::super::{CubeFace, Pos2, Rect, Vec2, Vec3, Viewport};
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(900.));
+        for reversed in [false, true] {
+            for z in [-250, 0, 250] {
+                let mut shapes = [
+                    json!({"op":"rectangle","as":"base","size":[4000,4000]}),
+                    json!({"op":"rectangle","origin":[0,0,z],"size":[1000,1000]}),
+                ];
+                if reversed {
+                    shapes.reverse();
+                }
+                let scene = view(json!([
+                    shapes[0], shapes[1],
+                    {"op":"make_component","target":{"ref":"base"}},
+                    {"op":"edit_objects","targets":[{"ref":"base"}],
+                     "edit":{"op":"set_locked","locked":true}}
+                ]));
+                let id = scene.edges.iter().find_map(|e| e.locked_owner.clone()).unwrap();
+                let mut v = Viewport::empty_in(0, rect);
+                v.set_scene(scene);
+                v.camera.look_at(CubeFace::Top);
+                let frame = v.camera.frame(rect, v.geometry.bounds);
+                let at = |x| frame.screen(rect, Vec3::new(x, x, 0.)).unwrap();
+                // Both triangles of the locked rectangle meet on this diagonal.
+                assert_eq!(v.locked_face_target(at(2.)).as_ref(), Some(&id));
+                assert!(v.geometry.pick(frame.ray(rect, at(2.))).is_none());
+                assert_eq!(v.locked_face_target(at(0.5)), (z < 0).then_some(id));
             }
         }
     }

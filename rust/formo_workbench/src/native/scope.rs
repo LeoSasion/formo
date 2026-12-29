@@ -45,7 +45,10 @@ impl Focus {
             if row.component
                 && level + 1 == path.len()
                 && row.object.child_count == 0
-                && row.definition.is_some()
+                && row
+                    .definition
+                    .and_then(|key| drawing.definitions.get(key))
+                    .is_some_and(|definition| definition.pictures.is_none())
             {
                 let mut count = 0;
                 let mut parents = vec![true];

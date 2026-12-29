@@ -17,6 +17,20 @@ mod transform_context;
 mod member_unique_mixed;
 #[path = "desktop_replay_member_unique_many.rs"]
 mod member_unique_many;
+#[path = "desktop_replay_enter_mixed.rs"]
+mod enter_mixed;
+#[path = "desktop_replay_explode_mixed.rs"]
+mod explode_mixed;
+#[path = "desktop_replay_unlock_context.rs"]
+mod unlock_context;
+#[path = "desktop_replay_lock_mixed.rs"]
+mod lock_mixed;
+#[path = "desktop_replay_align_face.rs"]
+mod align_face;
+#[path = "desktop_replay_soften_faces.rs"]
+mod soften_faces;
+#[path = "desktop_replay_show_edge.rs"]
+mod show_edge;
 #[path = "desktop_replay_inset.rs"]
 mod inset;
 #[path = "desktop_replay_preferences.rs"]
@@ -349,6 +363,13 @@ impl Suites {
                     | "transform-context"
                     | "member-unique-mixed"
                     | "member-unique-many"
+                    | "enter-mixed"
+                    | "explode-mixed"
+                    | "unlock-context"
+                    | "lock-mixed"
+                    | "align-face"
+                    | "soften-faces"
+                    | "show-edge"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -3951,7 +3972,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 19734 {
+        while n == 0 && self.clipboard_phase < 20084 {
             let (name, end) = match self.clipboard_phase {
                 // These selectors jump only to isolated project boundaries.
                 // An unfiltered run or an explicit clipboard request always
@@ -4266,7 +4287,14 @@ impl Replay {
                 19524..=19570 => ("selection-feedback", 19571),
                 19571..=19642 => ("transform-context", 19643),
                 19643..=19689 => ("member-unique-mixed", 19690),
-                _ => ("member-unique-many", 19734),
+                19690..=19733 => ("member-unique-many", 19734),
+                19734..=19783 => ("enter-mixed", 19784),
+                19784..=19824 => ("explode-mixed", 19825),
+                19825..=19874 => ("unlock-context", 19875),
+                19875..=19911 => ("lock-mixed", 19912),
+                19912..=19970 => ("align-face", 19971),
+                19971..=20025 => ("soften-faces", 20026),
+                _ => ("show-edge", 20084),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4425,6 +4453,13 @@ impl Replay {
                 "transform-context" => self.transform_context_cycle(ctx, raw, self.clipboard_phase - 19571)?,
                 "member-unique-mixed" => self.member_unique_mixed_cycle(ctx, raw, self.clipboard_phase - 19643)?,
                 "member-unique-many" => self.member_unique_many_cycle(ctx, raw, self.clipboard_phase - 19690)?,
+                "enter-mixed" => self.enter_mixed_cycle(ctx, raw, self.clipboard_phase - 19734)?,
+                "explode-mixed" => self.explode_mixed_cycle(ctx, raw, self.clipboard_phase - 19784)?,
+                "unlock-context" => self.unlock_context_cycle(ctx, raw, self.clipboard_phase - 19825)?,
+                "lock-mixed" => self.lock_mixed_cycle(ctx, raw, self.clipboard_phase - 19875)?,
+                "align-face" => self.align_face_cycle(ctx, raw, self.clipboard_phase - 19912)?,
+                "soften-faces" => self.soften_faces_cycle(ctx, raw, self.clipboard_phase - 19971)?,
+                "show-edge" => self.show_edge_cycle(ctx, raw, self.clipboard_phase - 20026)?,
                 "weld-history" => self.welded_history_cycle(ctx, raw, self.clipboard_phase - 14922)?,
                 "guide-history-array" | "guide-history-weld" | "guide-history-delete" => {
                     self.guide_history_cycle(ctx, raw, self.clipboard_phase + 34 - end, name)?;
@@ -5074,6 +5109,13 @@ impl Replay {
                     | "transform-context"
                     | "member-unique-mixed"
                     | "member-unique-many"
+                    | "enter-mixed"
+                    | "explode-mixed"
+                    | "unlock-context"
+                    | "lock-mixed"
+                    | "align-face"
+                    | "soften-faces"
+                    | "show-edge"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -5111,7 +5153,7 @@ impl Replay {
                 // clicks with idle frames that can outlast the double-click
                 // interval on a software adapter.
                 let continuous = (name == "line-lock" && raw.modifiers.shift)
-                    || (matches!(name, "weld-scope" | "weld-family" | "move-coordinates" | "selection-nested-boundary"
+                    || (matches!(name, "weld-scope" | "weld-family" | "weld-group" | "move-coordinates" | "selection-nested-boundary"
                         | "mixed-review" | "nested-review" | "child-mixed-history")
                         && raw.events.iter().any(|e| matches!(e, Event::PointerButton { .. })));
                 self.skip = if continuous { 0 } else { 2 };

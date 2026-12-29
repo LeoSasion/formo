@@ -14,6 +14,30 @@ use crate::{
     viewport::{CubeFace, ModelAxis, View},
 };
 
+// Neither target can be selected normally. Keep the right-click independent
+// of both the selection and outliner focus.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+enum DirectAction {
+    UnlockGroup(String),
+    ShowEdge(usize),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+struct DirectPick {
+    session: String,
+    document: String,
+    revision: String,
+    path: Vec<String>,
+    id: String,
+    action: DirectAction,
+    point: egui::Pos2,
+    rect: egui::Rect,
+    slot: usize,
+    camera: crate::viewport::HomeCamera,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Panel {
     #[default]
@@ -423,6 +447,8 @@ pub(super) enum Action {
     ExpandView,
     FitModel,
     FitSelection,
+    #[cfg(not(target_arch = "wasm32"))]
+    AlignFace,
     PreciseScale,
     MoveElement,
     FillLoops,
@@ -540,6 +566,8 @@ const CAMERA: &[Action] = &[
     Tool(super::Tool::Pan),
     FitModel,
     FitSelection,
+    #[cfg(not(target_arch = "wasm32"))]
+    AlignFace,
 ];
 const DRAW: &[Action] = &[
     Tool(super::Tool::Line),
@@ -664,6 +692,8 @@ const CONTEXT: &[Action] = &[
     Tool(super::Tool::ChangeAxes),
     RenameSelection,
     EditSolidText,
+    #[cfg(not(target_arch = "wasm32"))]
+    AlignFace,
     ReverseFaces,
     OrientFaces,
     SoftenEdges,
@@ -777,11 +807,9 @@ impl Action {
             Explode => ("Explode Group", "炸开组"),
             EnterGroup
                 if app.is_native()
-                    && app.selected.len() == 1
-                    && app
-                        .outliner_groups
-                        .iter()
-                        .any(|g| g.component && g.id == app.selected[0]) =>
+                    && app.enter_group_target().is_some_and(|id| {
+                        app.outliner_groups.iter().any(|g| g.component && g.id == id)
+                    }) =>
             {
                 ("Edit Component", "编辑组件")
             }
@@ -823,6 +851,8 @@ impl Action {
             ExpandView => ("Expand Active View", "放大活动视口"),
             FitModel => ("Zoom to Model", "缩放至模型"),
             FitSelection => ("Zoom to Selection", "缩放至选区"),
+            #[cfg(not(target_arch = "wasm32"))]
+            AlignFace => ("Align View", "对齐视图"),
             MoveElement => ("Move Vertex, Edge or Face", "联动移动点、边或面"),
             FillLoops => ("Form Face from Closed Edges", "闭合边线成面"),
             PreciseScale => ("Precise Scale…", "精确缩放…"),
@@ -882,7 +912,7 @@ impl Action {
         // The independent host cannot present service-only commands as
         // available. Menus, keyboard shortcuts and search share this gate.
         #[cfg(not(target_arch = "wasm32"))]
-        if matches!(self, CustomizeRail | ImportFaceMe | InsertFigure | InsertModel) {
+        if matches!(self, CustomizeRail | ImportFaceMe | InsertFigure | InsertModel | AlignFace) {
             return app.is_native();
         }
         if matches!(
@@ -1138,8 +1168,32 @@ impl Workbench {
             .and_then(|id| self.objects.iter().find(|obj| &obj.id == id))
     }
 
-    pub(super) fn enabled(&self, action: Action, _ctx: &Context) -> bool {
+    pub(super) fn enabled(&self, action: Action, ctx: &Context) -> bool {
+        self.enabled_for(action, ctx, false)
+    }
+
+    // The padlock beside an outliner row binds the entire selected rows.
+    // A partial viewport pick must never be promoted to that command.
+    pub(super) fn can_lock_outliner_rows(&self, ctx: &Context) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.needs_lock_rows() || !self.reference_image.selected.is_empty()
+            || self.annotations.selected_plane.is_some()
+        {
+            return false;
+        }
+        self.is_native() && !self.local_selection() && self.enabled_for(Lock, ctx, true)
+    }
+
+    fn enabled_for(&self, action: Action, _ctx: &Context, _outliner_lock: bool) -> bool {
         if !action.visible(self) {
+            return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        // After the first click a transform still owns its selection, even
+        // between pointer events. Regrouping would invalidate its grip.
+        if self.is_native() && matches!(action, MakeGroup | Explode)
+            && (!matches!(self.gesture, Gesture::Idle) || self.transform_preview.is_some())
+        {
             return false;
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -1271,6 +1325,31 @@ impl Workbench {
             && !self.can_retain_project_rows()
         {
             return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if action == Explode && self.is_native() && self.needs_ungroup_rows() {
+            return self.mixed_ungroup_target().is_some();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if action == Lock && self.is_native() && !self.selected.is_empty() && !_outliner_lock {
+            if !self.reference_image.selected.is_empty() {
+                return false;
+            }
+            if self.needs_lock_rows() {
+                return self.mixed_lock_targets().is_some();
+            }
+            // Ctrl+A can provide only owner IDs. Native loose meshes also
+            // have kind "group", but are not closed lock targets in a mix.
+            if self.selected.len() > 1 {
+                let mut loose = None;
+                for id in &self.selected {
+                    let Some(owner) = self.layer_owner(id) else { return false };
+                    let mesh = owner.placement.is_some();
+                    if loose.replace(mesh).is_some_and(|was| was != mesh) {
+                        return false;
+                    }
+                }
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         if action == Explode && (self.has_selected_annotations() || self.geometry_and_guides()) {
@@ -1531,11 +1610,8 @@ impl Workbench {
                     || self.focused_object.is_some()
             }
             ExpandSelection(expansion) => self.can_expand_selection(expansion),
-            EnterGroup if self.is_native() => {
-                matches!(self.selected.as_slice(),[id] if self.can_enter_native(id))
-                    && self.selected_guides.is_empty()
-            }
-            EnterGroup | Rename => self.selected.len() == 1 && group(&self.selected[0]),
+            EnterGroup => self.enter_group_target().is_some(),
+            Rename => self.selected.len() == 1 && group(&self.selected[0]),
             Tool(super::Tool::ChangeAxes) if self.is_native() => self.axes_target().is_some(),
             Tool(super::Tool::ChangeAxes) => self.selected.len() == 1 && group(&self.selected[0]),
             RenameSelection => self.rename_rows().nth(1).is_some(),
@@ -1577,6 +1653,8 @@ impl Workbench {
                     || self.focused_object().is_some_and(|obj| obj.hidden)
             }
             Unlock => self.focused_object().is_some_and(|obj| obj.locked && self.can_unlock_row(&obj.id)),
+            #[cfg(not(target_arch = "wasm32"))]
+            AlignFace => self.align_face_target().is_some(),
             ReverseFaces | OrientFaces => {
                 self.hidden_selection.is_empty()
                     && self.part_selection.as_deref().is_some_and(|p| {
@@ -1594,7 +1672,7 @@ impl Workbench {
                 self.hidden_selection.is_empty()
                     && self
                         .part_selection
-                        .as_deref()
+                        .as_ref()
                         .filter(|p| p.matches(&self.selected))
                         .and_then(|p| self.viewport.edges_to_style(p, action == SoftenEdges))
                         .is_some()
@@ -1618,6 +1696,63 @@ impl Workbench {
             NewScene => self.viewport.has_rect(),
             _ => true,
         }
+    }
+
+    // A double-click also selects the boundary. Use the selected face row,
+    // not the last grip (which can be on a boundary edge or a hole).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn align_face_target(&self) -> Option<(&str, usize)> {
+        let [id] = self.selected.as_slice() else { return None };
+        let pick = self.part_selection.as_deref()?;
+        let [face] = pick.faces.as_slice() else { return None };
+        // A double-click on a one-face loose mesh can cover every row.
+        // It still has an explicit face, unlike a closed instance.
+        if !pick.matches(&self.selected) || pick.closed() || !pick.vertices.is_empty()
+            || !self.hidden_selection.is_empty() || !self.selected_guides.is_empty()
+            || self.has_selected_annotations() || self.annotations.selected_plane.is_some()
+            || !self.reference_image.selected.is_empty() || self.viewport.locked
+            || !self.idle_context_pick() || self.preview_active() || self.scene_transition_active()
+            || self.walkthrough.open() || self.texture_position.open() || self.precise_scale.is_some()
+            || self.solid_tools.is_open() || self.join_segments.open || self.solid_text_placement()
+            || self.terrain_viewport_tool().is_some() || self.dialog.is_some()
+        {
+            return None;
+        }
+        self.editable_context_owner(id)?;
+        self.editable_member_rows(pick).then_some((id.as_str(), *face))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn editable_context_owner(&self, id: &str) -> Option<()> {
+        let owner = self.layer_owner(id)?;
+        let path = &self.python_console.edit_ids;
+        if !owner.editable || owner.hidden || owner.locked || owner.placement.is_none()
+            || path.len() != self.edit_path.len() || self.modeling.revision().is_none()
+            || self.modeling.document_id().is_none()
+        {
+            return None;
+        }
+        // An open component is the selected occurrence itself. In an open
+        // group the selected loose mesh must instead be its direct child.
+        let parents = if self.edit_instances.is_some() {
+            let (leaf, parents) = path.split_last()?;
+            if leaf != id { return None }
+            parents
+        } else {
+            path.as_slice()
+        };
+        let mut rows = self.outliner_groups.iter();
+        for (depth, target) in parents.iter().map(String::as_str).chain(std::iter::once(id)).enumerate() {
+            let row = rows.find(|row| row.id == target)?;
+            if row.depth != depth || row.parent.as_ref() != parents[..depth].last()
+                || row.component != (depth == parents.len() && self.edit_instances.is_some())
+                || row.hidden || row.locked || row.picture || row.billboard
+                || !self.layers.iter().any(|l| l.name == row.layer && l.visible && !l.locked)
+            {
+                return None;
+            }
+        }
+        Some(())
     }
 
     fn view_selection_bounds(&self) -> Option<crate::viewport::Bounds> {
@@ -1794,22 +1929,35 @@ impl Workbench {
         true
     }
 
-    // Only the menus gaining a disabled row need extra room. Keep the
-    // preceding command and popup margins clear of the scrollable rows.
     pub(super) fn member_menu_rows(
         &mut self, ui: &mut Ui, current: bool, rows: impl FnOnce(&mut Self, &mut Ui, bool),
     ) {
+        self.context_rows(ui, current, false, rows);
+    }
+
+    // Keep the preceding command and popup margins clear of the scrollable rows.
+    fn context_rows(
+        &mut self, ui: &mut Ui, current: bool, scroll: bool, rows: impl FnOnce(&mut Self, &mut Ui, bool),
+    ) {
         #[cfg(not(target_arch = "wasm32"))]
-        if current && !self.edit_path.is_empty() && !self.enabled(MakeUnique, ui.ctx())
-            && self.disabled_hint(MakeUnique).is_some()
-        {
-            egui::ScrollArea::vertical()
-                .max_height(chrome::menu_list_height(ui.ctx().content_rect().height() - 96.))
-                .show(ui, |ui| rows(self, ui, true));
+        let explain = current && !self.edit_path.is_empty() && !self.enabled(MakeUnique, ui.ctx())
+            && self.disabled_hint(MakeUnique).is_some();
+        #[cfg(target_arch = "wasm32")]
+        let explain = { let _ = current; false };
+        if explain || scroll {
+            // Locked image actions and Repeat Last can precede these rows.
+            // Setting the height on their parent resets the layout cursor
+            // to the top of the popup and overlaps those buttons.
+            let header = ui.min_rect().height().max(48.);
+            let height = chrome::menu_list_height(ui.ctx().content_rect().height() - header - 48.);
+            ui.scope(|ui| {
+                ui.set_max_height(height);
+                egui::ScrollArea::vertical()
+                    .max_height(height)
+                    .show(ui, |ui| rows(self, ui, explain));
+            });
             return;
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = current;
         rows(self, ui, false);
     }
 
@@ -2134,7 +2282,17 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             MakeGroup if !self.reference_selection().is_empty() => self.group_reference(ctx, None),
             #[cfg(not(target_arch = "wasm32"))]
+            Explode if self.is_native() && self.needs_ungroup_rows() => {
+                let Some(id) = self.mixed_ungroup_target() else { return };
+                self.edit(ctx, json!({"op":"explode", "ids":[id]}));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             Explode if !self.reference_selection().is_empty() => self.review_image_explosion(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Lock if self.is_native() && !self.selected.is_empty() && self.needs_lock_rows() => {
+                let Some(ids) = self.mixed_lock_targets() else { return };
+                self.edit(ctx, json!({"op":"object_lock", "ids":ids}));
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Lock if !self.reference_selection().is_empty() => return self.lock_reference_selection(ctx),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2243,7 +2401,7 @@ impl Workbench {
             }
             #[cfg(not(target_arch = "wasm32"))]
             SoftenEdges | HardenEdges if self.is_native() => {
-                if let Some(part) = self.part_selection.as_deref()
+                if let Some(part) = self.part_selection.as_ref()
                     && let Some(edges) = self.viewport.edges_to_style(part, action == SoftenEdges)
                 {
                     let style = if action == SoftenEdges {
@@ -2253,7 +2411,7 @@ impl Workbench {
                     };
                     self.edit_gesture(
                         ctx,
-                        json!({"op":"style_edges","edges":edges,"style":style}),
+                        json!({"op":"style_edges","edges":edges.as_ref(),"style":style}),
                         super::Gesture::Idle,
                     );
                 }
@@ -2262,7 +2420,11 @@ impl Workbench {
                 ctx,
                 json!({"op":"edge_soften", "ids":self.selected, "soft":action == SoftenEdges}),
             ),
-            EnterGroup => self.edit_group(ctx, self.selected.first().cloned()),
+            EnterGroup => {
+                if let Some(id) = self.enter_group_target() {
+                    self.edit_group(ctx, Some(id.to_owned()));
+                }
+            }
             LeaveGroup => self.edit_group(ctx, None),
             Rename => {
                 if let Some(obj) = self
@@ -2281,6 +2443,15 @@ impl Workbench {
                 )));
             }
             AssignLayer => self.dialog = Some(Dialog::AssignLayer(RowTargets::capture(self))),
+            #[cfg(not(target_arch = "wasm32"))]
+            AlignFace => {
+                if let Some((id, face)) = self.align_face_target() {
+                    let id = id.to_owned();
+                    if self.viewport.align_face(&id, face) {
+                        ctx.request_repaint();
+                    }
+                }
+            }
             Standard(side) => self.viewport.set_view(View::Standard(side)),
             Isometric => self.viewport.set_isometric(),
             ToggleProjection | Perspective | Parallel | TwoPoint => {
@@ -2596,6 +2767,10 @@ impl Workbench {
             return;
         }
         #[cfg(any(test, feature = "qa-benchmark"))]
+        if _geometry_menu && action == EnterGroup && enabled && ui.clip_rect().contains(item.rect.center()) {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-context-enter"), item.rect.center()));
+        }
+        #[cfg(any(test, feature = "qa-benchmark"))]
         if action == MakeUnique && enabled {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-context-unique"), item.rect.center()));
         }
@@ -2604,11 +2779,30 @@ impl Workbench {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-context-group"), item.rect.center()));
         }
         #[cfg(any(test, feature = "qa-benchmark"))]
+        if _geometry_menu && action == Explode && enabled && ui.clip_rect().contains(item.rect.center()) {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-context-explode"), item.rect.center()));
+        }
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        if _geometry_menu && action == Lock && enabled && ui.clip_rect().contains(item.rect.center()) {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-context-lock"), item.rect.center()));
+        }
+        #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "qa-benchmark")))]
+        if _geometry_menu && action == AlignFace && enabled && ui.clip_rect().contains(item.rect.center()) {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-context-align-face"), item.rect.center()));
+        }
+        #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "qa-benchmark")))]
+        if _geometry_menu && matches!(action, SoftenEdges | HardenEdges) && enabled
+            && ui.clip_rect().contains(item.rect.center())
+        {
+            let key = if action == SoftenEdges { "qa-context-soften" } else { "qa-context-harden" };
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(key), item.rect.center()));
+        }
+        #[cfg(any(test, feature = "qa-benchmark"))]
         if action == MakeComponent && enabled {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-context-make-component"), item.rect.center()));
         }
         #[cfg(any(test,feature="qa-benchmark"))]
-        if action == TexturePosition && enabled {
+        if action == TexturePosition && enabled && ui.clip_rect().contains(item.rect.center()) {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-uv-open"), item.rect.center()));
         }
         #[cfg(any(test,feature="qa-benchmark"))]
@@ -2686,6 +2880,165 @@ impl Workbench {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn idle_context_pick(&self) -> bool {
+        // A completed Move-handle turn still accepts angle corrections.
+        matches!(self.gesture, Gesture::Idle) && !self.rotating_from_move
+            && self.array_seed.is_none() && self.transform_preview.is_none()
+            && !self.part_copy_blocked && !self.viewport.has_model_press()
+            && self.viewport.shows_model() && !self.paste_pending
+            && self.confirm.is_none() && !self.document_modal()
+            && self.annotation_viewport_tool().is_none()
+            && !self.component_placement_active() && !self.plugin_tool_active()
+            && !self.reference_image.active() && !self.tracing_path()
+            && self.follow_me.is_none() && !self.north.active
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn can_pick_direct(&self) -> bool {
+        self.is_native() && !self.busy && self.tool == Tool::Select
+            && self.idle_context_pick()
+            && !self.preview_active() && !self.solid_text_placement()
+            && self.terrain_viewport_tool().is_none()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn unlock_group_label(&self, id: &str) -> Option<String> {
+        let path = &self.python_console.edit_ids;
+        let object = self.layer_owner(id)?;
+        if path.len() != self.edit_path.len() || object.kind != "group"
+            || !object.locked || object.hidden || !self.can_unlock_row(id)
+            || !self.layers.iter().any(|l| l.name == object.layer && l.visible && !l.locked)
+        {
+            return None;
+        }
+        let row = self.outliner_groups.iter().find(|g| g.id == id)?;
+        if !row.locked || row.hidden || row.depth != path.len() || row.parent.as_ref() != path.last() {
+            return None;
+        }
+        let name = if !row.name.trim().is_empty() {
+            row.name.as_str()
+        } else if row.component {
+            self.t("Component", "组件")
+        } else {
+            self.t("Group", "组")
+        };
+        Some(format!("{}“{name}”", self.t("Unlock ", "解锁")))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn bind_direct_menu(&self, response: &egui::Response) -> Option<()> {
+        if !self.can_pick_direct()
+            || response.ctx.input(|i| i.pointer.primary_down() || i.pointer.middle_down())
+        {
+            return None;
+        }
+        let point = response.interact_pointer_pos()?;
+        let (id, action) = if self.edit_instances.is_none()
+            && let Some(id) = self.viewport.locked_face_target(point)
+        {
+            let label = self.unlock_group_label(&id)?;
+            (id, DirectAction::UnlockGroup(label))
+        } else {
+            if !self.viewport.modeling_aids().show_hidden_geometry || self.scene_transition_active()
+                || !self.edit_path.is_empty() && self.viewport.context_annotation(response).is_some()
+            {
+                return None;
+            }
+            let (id, edge) = self.viewport.hidden_edge_target(point)?;
+            self.editable_context_owner(&id)?;
+            (id, DirectAction::ShowEdge(edge))
+        };
+        let pick = DirectPick {
+            session: self.session.clone()?,
+            document: self.modeling.document_id()?.to_owned(),
+            revision: self.modeling.revision()?.to_owned(),
+            path: self.python_console.edit_ids.clone(),
+            action,
+            id,
+            point,
+            rect: response.rect,
+            slot: self.viewport.slot(),
+            camera: self.viewport.camera_pose(),
+        };
+        response.ctx.data_mut(|d| d.insert_temp(response.id.with("direct_pick"), pick));
+        Some(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn direct_pick_menu(&mut self, ui: &mut Ui, response: &egui::Response) -> bool {
+        let key = response.id.with("direct_pick");
+        let Some(pick) = ui.data(|d| d.get_temp::<DirectPick>(key)) else {
+            return self.unlock_image_menu(ui, response.id);
+        };
+        // Never replace a stale row with a different command under the pointer.
+        if !self.can_pick_direct() || self.session.as_ref() != Some(&pick.session)
+            || self.modeling.document_id() != Some(pick.document.as_str())
+            || self.modeling.revision() != Some(pick.revision.as_str())
+            || self.python_console.edit_ids != pick.path || self.viewport.slot() != pick.slot
+            || self.viewport.camera_pose() != pick.camera || response.rect != pick.rect
+        {
+            ui.close();
+            return true;
+        }
+        let label = match &pick.action {
+            DirectAction::UnlockGroup(label) => {
+                if self.edit_instances.is_some() {
+                    ui.close();
+                    return true;
+                }
+                if self.unlock_image_menu(ui, response.id) {
+                    return true;
+                }
+                label.as_str()
+            }
+            DirectAction::ShowEdge(_) => {
+                if !self.viewport.modeling_aids().show_hidden_geometry || self.scene_transition_active() {
+                    ui.close();
+                    return true;
+                }
+                self.t("Make Visible", "显示边线")
+            }
+        };
+        let item = chrome::menu_row(ui, label, "", false, true).on_hover_text(label);
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        if ui.clip_rect().contains(item.rect.center()) {
+            let tag = match &pick.action {
+                DirectAction::UnlockGroup(_) => "qa-context-unlock",
+                DirectAction::ShowEdge(_) => "qa-context-show-edge",
+            };
+            ui.data_mut(|d| d.insert_temp(egui::Id::new(tag), item.rect.center()));
+        }
+        if item.clicked() {
+            ui.close();
+            match pick.action {
+                DirectAction::UnlockGroup(label)
+                    if self.unlock_group_label(&pick.id).as_ref() == Some(&label)
+                        && self.viewport.locked_face_target(pick.point).as_ref() == Some(&pick.id) =>
+                {
+                    self.command(
+                        ui.ctx(),
+                        json!({"op":"object_unlock", "id":pick.id}),
+                        Update::Edited { select_result: true, line: false },
+                    );
+                }
+                DirectAction::ShowEdge(edge)
+                    if self.editable_context_owner(&pick.id).is_some()
+                        && self.viewport.hidden_edge_target(pick.point)
+                            .is_some_and(|(id, index)| id == pick.id && index == edge) =>
+                {
+                    self.edit_gesture(
+                        ui.ctx(),
+                        json!({"op":"style_edges", "style":"restore", "edges":{(pick.id):[edge]}}),
+                        Gesture::Idle,
+                    );
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
     pub(super) fn viewport_menu(
         &mut self,
         response: &egui::Response,
@@ -2693,6 +3046,17 @@ impl Workbench {
         texture_context: Option<super::texture_position::TextureContext>,
         _plane_pick: Option<Result<u64, ()>>,
     ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if response.secondary_clicked() {
+            response.ctx.data_mut(|d| d.remove::<DirectPick>(response.id.with("direct_pick")));
+            #[cfg(any(test, feature = "qa-benchmark"))]
+            response.ctx.data_mut(|d| {
+                for key in ["qa-context-align-face", "qa-context-soften", "qa-context-harden",
+                    "qa-context-show-edge", "qa-context-unlock", "qa-uv-open", "qa-uv-submenu"] {
+                    d.remove::<egui::Pos2>(egui::Id::new(key));
+                }
+            });
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if self.walkthrough.open() {
             return;
@@ -2773,16 +3137,7 @@ impl Workbench {
         let motion = false;
         #[cfg(not(target_arch = "wasm32"))]
         let motion_idle = || {
-            // A completed Move-handle turn still accepts angle corrections.
-            matches!(self.gesture, Gesture::Idle) && !self.rotating_from_move
-                && self.array_seed.is_none() && self.transform_preview.is_none()
-                && !self.part_copy_blocked && !self.viewport.has_model_press()
-                && self.viewport.shows_model() && !self.paste_pending
-                && self.confirm.is_none() && !self.document_modal()
-                && self.annotation_viewport_tool().is_none()
-                && !self.component_placement_active() && !self.plugin_tool_active()
-                && !self.reference_image.active() && !self.tracing_path()
-                && self.follow_me.is_none() && !self.north.active
+            self.idle_context_pick()
                 && !response.ctx.input(|i| i.pointer.primary_down() || i.pointer.middle_down())
         };
         #[cfg(target_arch = "wasm32")]
@@ -2836,15 +3191,21 @@ impl Workbench {
             #[cfg(target_arch = "wasm32")]
             let part = None::<crate::viewport::BoundaryPick>;
             #[cfg(not(target_arch = "wasm32"))]
+            let direct = !note
+                && !matches!(&part, Some(crate::viewport::BoundaryPick::Linked(_, grip)) if grip.kind == "guide")
+                && self.bind_direct_menu(response).is_some();
+            #[cfg(target_arch = "wasm32")]
+            let direct = false;
+            #[cfg(not(target_arch = "wasm32"))]
             let image = response.interact_pointer_pos()
-                .filter(|_| !note && pick_parts && self.is_native()
+                .filter(|_| !note && !direct && pick_parts && self.is_native()
                     && (motion || self.edit_path.is_empty()) && !self.reference_image.active()
                     && !matches!(&part, Some(crate::viewport::BoundaryPick::Linked(_, _))))
                 .and_then(|p| self.viewport.reference_at(p));
             #[cfg(target_arch = "wasm32")]
             let image = None::<()>;
-            if note {
-                // Keep a mixed pick when the right-click lands on an already selected annotation.
+            if note || direct {
+                // A direct operation must leave the previous selection intact.
                 self.texture_position.context = None;
             } else if let Some(_image) = image {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -2881,7 +3242,7 @@ impl Workbench {
                 self.select_picked_entity(target, Modifiers::NONE);
             }
             self.group_click = None;
-            if !note {
+            if !note && !direct {
                 self.texture_position.context = texture_context;
             }
         }
@@ -2905,7 +3266,7 @@ impl Workbench {
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
-            if self.unlock_image_menu(ui, response.id) {
+            if self.direct_pick_menu(ui, response) {
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -2925,10 +3286,35 @@ impl Workbench {
                 self.reference_menu(ui);
                 return;
             }
+            // A popup may survive a document refresh. Never substitute a
+            // different face or pane for the one that opened this menu.
+            #[cfg(not(target_arch = "wasm32"))]
+            let align = {
+                let key = response.id.with("align_face");
+                if response.secondary_clicked() {
+                    let pick = self.enabled(AlignFace, ui.ctx())
+                        .then(|| (self.viewport.slot(), RowTargets::capture(self)));
+                    ui.data_mut(|d| d.insert_temp(key, pick));
+                }
+                match ui.data(|d| d.get_temp::<Option<(usize, RowTargets)>>(key)).flatten() {
+                    Some((slot, pick)) if slot == self.viewport.slot() && pick.same_parts(self)
+                        && pick.current(self, ui.ctx(), AlignFace) => true,
+                    Some(_) => {
+                        ui.close();
+                        return;
+                    }
+                    None => false,
+                }
+            };
+            #[cfg(target_arch = "wasm32")]
+            let align = false;
             if self.last_repeatable.is_some() {
                 self.menu_item(ui, RepeatLast);
             }
-            self.member_menu_rows(ui, true, |app, ui, explain_unique| {
+            let scroll = align || self.is_native()
+                && self.part_selection.as_ref().is_some_and(|p| p.parts().any(|p| p.faces.len() > 1))
+                && (self.enabled(SoftenEdges, ui.ctx()) || self.enabled(HardenEdges, ui.ctx()));
+            self.context_rows(ui, true, scroll, |app, ui, explain_unique| {
                 if !app.selected_guides.is_empty()
                     || app.is_native() && app.selected.is_empty() && app.has_selected_annotations()
                 {
@@ -2984,6 +3370,10 @@ impl Workbench {
                     app.menu_item(ui, FitModel);
                 } else {
                     for &action in CONTEXT {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if action == AlignFace && !align {
+                            continue;
+                        }
                         if (action != LeaveGroup || !app.edit_path.is_empty())
                             && (!matches!(action, EnterGroup | Explode | Lock | Rename | RenameSelection | PreciseScale | Tool(super::Tool::ChangeAxes) | ReverseFaces | OrientFaces | SoftenEdges | HardenEdges)
                                 || app.enabled(action, ui.ctx()))
@@ -2993,6 +3383,10 @@ impl Workbench {
                                 || action == MakeUnique && explain_unique)
                         {
                             app.menu_item_in(ui, action, true);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if action == AlignFace {
+                                app.context_texture_submenu(ui);
+                            }
                         }
                     }
                     // Keep the top-level menu the same height after adding Deselect All.
@@ -3007,12 +3401,8 @@ impl Workbench {
                             }
                         });
                     }
-                    if app.texture_target_at_context() {
-                        let _texture = ui.menu_button(app.t("Texture", "纹理"), |ui| {
-                            app.menu_item(ui, TexturePosition);
-                        });
-                        #[cfg(feature = "qa-benchmark")]
-                        ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-uv-submenu"), _texture.response.rect.center()));
+                    if !align {
+                        app.context_texture_submenu(ui);
                     }
                     if app.can_flip_selection() {
                         ui.menu_button(app.t("Flip Along", "沿轴翻转"), |ui| {
@@ -3024,6 +3414,19 @@ impl Workbench {
                 }
             });
         });
+    }
+
+    // Keep texture pins with the face commands, including in short windows.
+    fn context_texture_submenu(&mut self, ui: &mut Ui) {
+        if self.texture_target_at_context() {
+            let _texture = ui.menu_button(self.t("Texture", "纹理"), |ui| {
+                self.menu_item(ui, TexturePosition);
+            });
+            #[cfg(any(test, feature = "qa-benchmark"))]
+            if ui.clip_rect().contains(_texture.response.rect.center()) {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-uv-submenu"), _texture.response.rect.center()));
+            }
+        }
     }
 
     fn can_expand_selection(&self, expansion: SelectionExpansion) -> bool {

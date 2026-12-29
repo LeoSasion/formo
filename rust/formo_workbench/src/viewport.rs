@@ -215,6 +215,9 @@ pub struct RenderScene {
     pick_sources: Vec<formo_core::model::display::PickSource>,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
+    locked_sources: HashMap<usize, Arc<str>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
     editable_sources: HashMap<String, usize>,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
@@ -2172,6 +2175,45 @@ impl Viewport {
             ));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn align_face(&mut self, id: &str, face: usize) -> bool {
+        let scene = &self.geometry;
+        if self.locked || !self.shows_model() || !self.has_rect() {
+            return false;
+        }
+        let Some((target, [x, y, z])) = scene.editable_sources.get(id)
+            .and_then(|&source| scene.pick_sources.get(source))
+            .and_then(|source| source.face_view(face))
+        else {
+            return false;
+        };
+        // A section may remove the entire face. Use surviving triangles
+        // only to check visibility, then frame the original outer loop.
+        let target = Vec3::from_array(target.map(|v| v as f32));
+        if !target.is_finite() || !scene.triangles.iter().any(|tri| {
+            tri.object.as_deref() == Some(id) && tri.source_face.map(usize::from) == Some(face)
+        }) {
+            return false;
+        }
+        let distance = self.camera_pose().distance;
+        if !distance.is_finite() || distance <= 0. {
+            return false;
+        }
+        let camera = &mut self.camera;
+        camera.target = target;
+        camera.home_distance = Some(distance);
+        camera.zoom = 1.;
+        camera.standard = None;
+        camera.lens.two_point = false;
+        let horizontal = x.hypot(y);
+        if horizontal > 1e-9 {
+            camera.yaw = y.atan2(x) as f32;
+        }
+        camera.pitch = z.atan2(horizontal) as f32;
+        self.wheel_focus = None;
+        true
+    }
+
     pub(crate) fn align_section(&mut self, point: [f32; 3], normal: [f32; 3]) {
         let mut pose = self.camera_pose();
         pose.target = point;
@@ -2265,6 +2307,32 @@ impl Viewport {
         }
         let frame = self.camera.frame(rect, self.geometry.bounds);
         self.geometry.reference_under(CursorProjection { frame, rect, pointer })?.source.clone()
+    }
+
+    /// A locked face still occludes geometry but has no ordinary selection ID.
+    /// Resolve the visible hit first, never the first *locked* hit along the ray.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn locked_face_target(&self, pos: Pos2) -> Option<String> {
+        let rect = self.last_rect;
+        let g = &self.geometry;
+        if g.locked_sources.is_empty()
+            || !self.shows_model()
+            || !self.display.draws_filled_faces()
+            || !rect.contains(pos)
+        {
+            return None;
+        }
+        let ray = self.camera.frame(rect, g.bounds).ray(rect, pos);
+        let (depth, face) = g.first_hit(ray)?;
+        let owner = g.locked_face_owner(face)?;
+        // Adjacent triangles of the same placement are harmless. A second
+        // owner, a section cap or geometry outside the edit path is ambiguous.
+        if g.front_image(ray, Some(depth), false).is_some()
+            || g.covers(ray, depth, |other| g.locked_face_owner(other) == Some(owner))
+        {
+            return None;
+        }
+        Some(owner.to_owned())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -5192,7 +5260,11 @@ impl Camera {
         self.target = Vec3::from_array(home.target);
         self.home_distance = Some(home.distance.max(0.002));
         self.yaw = home.yaw;
-        self.pitch = home.pitch.clamp(-1.5706, 1.5706);
+        self.pitch = if home.pitch.abs() == std::f32::consts::FRAC_PI_2 {
+            home.pitch
+        } else {
+            home.pitch.clamp(-1.5706, 1.5706)
+        };
         self.fov = home.fov_deg.clamp(1.0, 170.0).to_radians();
         self.orthographic = !home.perspective;
         self.roll = home.roll_deg.to_radians();
@@ -5204,9 +5276,6 @@ impl Camera {
         {
             // Standard plan views have their own up axis. Preserve an
             // exact pole through scene recall and the next FM capture.
-            if home.pitch.abs() == std::f32::consts::FRAC_PI_2 {
-                self.pitch = home.pitch;
-            }
             self.standard = Some(if home.pitch.is_sign_positive() {
                 CubeFace::Top
             } else {
@@ -5342,6 +5411,13 @@ impl Camera {
 
     fn axes(&self) -> (Vec3, Vec3, Vec3) {
         let (eye, up) = match self.standard {
+            // A horizontal face retains the previous azimuth. At either
+            // pole world Z is parallel to the eye, so derive up from yaw.
+            None if self.pitch.abs() == std::f32::consts::FRAC_PI_2 => {
+                let eye = Vec3::Z * self.pitch.signum();
+                let right = Vec3::new(-self.yaw.sin(), self.yaw.cos(), 0.);
+                (eye, eye.cross(right))
+            }
             None => (
                 Vec3::new(
                     self.yaw.cos() * self.pitch.cos(),
@@ -6743,6 +6819,8 @@ struct Geometry {
     #[cfg(not(target_arch = "wasm32"))]
     pick_sources: Vec<formo_core::model::display::PickSource>,
     #[cfg(not(target_arch = "wasm32"))]
+    locked_sources: HashMap<usize, Arc<str>>,
+    #[cfg(not(target_arch = "wasm32"))]
     editable_sources: HashMap<String, usize>,
     #[cfg(not(target_arch = "wasm32"))]
     loose_layers: Arc<HashMap<String, Arc<[String]>>>,
@@ -6821,6 +6899,7 @@ impl Geometry {
         {
             geometry.edge_controls = scene.edge_controls;
             geometry.pick_sources = scene.pick_sources;
+            geometry.locked_sources = scene.locked_sources;
             geometry.editable_sources = scene.editable_sources;
             // Group splices and placement-only updates preserve row attributes.
             geometry.loose_layers = match cache {
@@ -7079,6 +7158,16 @@ impl Geometry {
             );
         }
         geometry
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn locked_face_owner(&self, face: &Triangle) -> Option<&str> {
+        if !face.native_face || face.outside || face.section_fill != 0 || face.object.is_some() {
+            return None;
+        }
+        self.locked_sources
+            .get(&face.pick_key.source_slot()?)
+            .map(AsRef::as_ref)
     }
 
     fn first_hit(&self, ray: Ray) -> Option<(f32, &Triangle)> {
@@ -7689,6 +7778,12 @@ impl Geometry {
             .flat_map(|(_, chunk)| chunk)
             .chain(borders)
             .filter(move |edge| {
+                #[cfg(not(target_arch = "wasm32"))]
+                if matches!(mode, EdgePick::Displayed) {
+                    // Include the hidden-geometry strokes and competing lines
+                    // outside the editing scope. Soft lines have a stroke too.
+                    return !edge.soft;
+                }
                 (!edge.outside || matches!(mode, EdgePick::Reference(..)))
                     && !edge.decorative
                     && !edge.soft
@@ -8499,6 +8594,8 @@ impl CursorProjection {
 enum EdgePick {
     #[cfg(not(target_arch = "wasm32"))]
     LocalEdge,
+    #[cfg(not(target_arch = "wasm32"))]
+    Displayed,
     // Model selection keeps endpoint and midpoint inference but excludes
     // reference borders, which can coincide with a real traced edge.
     #[cfg(not(target_arch = "wasm32"))]
@@ -10343,6 +10440,32 @@ mod tests {
             assert!(canvas.contains(pixel));
             let picked = Vec3::from_array(frame.ray(canvas, pixel).ground().unwrap());
             assert!((picked - ground).length() < 0.001);
+        }
+    }
+
+    #[test]
+    fn align_face_pole_preserves_azimuth_and_exact_direction_on_recall() {
+        for sign in [-1.0, 1.0] {
+            for perspective in [false, true] {
+                let mut camera = Camera::default();
+                let yaw = 0.42_f32;
+                camera.apply_home(&HomeCamera {
+                    target: [4., 2., 1.],
+                    distance: 8.,
+                    yaw,
+                    pitch: sign * std::f32::consts::FRAC_PI_2,
+                    fov_deg: 45.,
+                    perspective,
+                    roll_deg: 0.,
+                    frame_aspect: None,
+                    lens: CameraLens::default(),
+                });
+                let (eye, right, up) = camera.axes();
+                assert_eq!(eye, Vec3::Z * sign);
+                assert!(right.distance(Vec3::new(-yaw.sin(), yaw.cos(), 0.)) < 1e-6);
+                assert!(up.distance(eye.cross(right)) < 1e-6);
+                assert_eq!(camera.is_perspective(), perspective);
+            }
         }
     }
 

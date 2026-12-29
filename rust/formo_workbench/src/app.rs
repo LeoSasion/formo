@@ -942,6 +942,56 @@ impl Workbench {
                                     rows: self.selected_project_rows(),
                                 })
                             }
+                            Some("object_lock") if command.get("ids").is_some() && self.needs_lock_rows() => {
+                                use formo_api::{EditTargets, ObjectEdit, Step, Target};
+                                let Some(ids) = self.mixed_lock_targets() else { return };
+                                let [Step::EditObjects {
+                                    targets: EditTargets::Items(targets),
+                                    edit: ObjectEdit::SetLocked { locked: true },
+                                }] = request.steps.as_slice() else { return };
+                                let Some(pick) = &self.part_selection else { return };
+                                let (whole, parts) = pick.split_owners();
+                                if parts.is_empty() || parts.len() + whole.len() != self.selected.len()
+                                    || !whole.iter().map(String::as_str).eq(ids)
+                                    || targets.len() != whole.len()
+                                    || !targets.iter().zip(&whole).all(|(t, expected)| {
+                                        matches!(t, Target::Id { id } if id == expected)
+                                    })
+                                {
+                                    return;
+                                }
+                                Some(RetainedRows::Lock {
+                                    path: self.python_console.edit_ids.clone(),
+                                    geometry: formo_core::model::CopiedSelection { whole, parts },
+                                    hits: pick.parts().map(|p| {
+                                        (p.id.clone(), (!p.closed()).then_some(p.grip.anchor))
+                                    }).collect(),
+                                })
+                            }
+                            Some("explode") if self.needs_ungroup_rows() => {
+                                // Only the wrapper is edited. The complete observed pick
+                                // belongs to this undo entry, in this exact parent.
+                                let Some(target) = self.mixed_ungroup_target() else { return };
+                                let [formo_api::Step::Ungroup { id }] = request.steps.as_slice() else { return };
+                                if id.as_str() != target {
+                                    return;
+                                }
+                                let Some(pick) = &self.part_selection else { return };
+                                let (whole, parts) = pick.split_owners();
+                                if !matches!(whole.as_slice(), [wrapper] if wrapper == id)
+                                    || parts.is_empty() || parts.len() + 1 != self.selected.len()
+                                    || parts.contains_key(id)
+                                {
+                                    return;
+                                }
+                                Some(RetainedRows::Ungroup {
+                                    path: self.python_console.edit_ids.clone(),
+                                    geometry: formo_core::model::CopiedSelection { whole, parts },
+                                    hits: pick.parts().map(|p| {
+                                        (p.id.clone(), (!p.closed()).then_some(p.grip.anchor))
+                                    }).collect(),
+                                })
+                            }
                             Some("make_group" | "component_make" | "explode") if self.geometry_with_project_rows() => {
                                 if !self.can_retain_project_rows() {
                                     return;
@@ -1482,6 +1532,14 @@ impl Workbench {
                             }).map(|counts| {
                                 (counts, self.drafting.brick_library_changed(&snapshot.drafting))
                             });
+                            // A successful replacement clears both searches. Release
+                            // only those fields before handling the next viewport key.
+                            if matches!(update, Update::Demo | Update::Replaced | Update::Opened)
+                                || matches!(update, Update::Resynced)
+                                    && self.modeling.document_id() != snapshot.document_id.as_deref()
+                            {
+                                self.release_search_focus(ctx);
+                            }
                             self.apply_snapshot(snapshot, update, render);
                             #[cfg(not(target_arch = "wasm32"))]
                             if let Some(((added, updated), bricks_changed)) = template {
@@ -2381,7 +2439,8 @@ impl Workbench {
             if let Some(materials) = snapshot.reference_layer_pick {
                 self.restore_reference_layer_pick(&materials);
             } else if let Some(rows) = snapshot.history_selection {
-                self.restore_history_selection(*rows, prior_hits.as_deref());
+                let event_hits = snapshot.selection_hits.filter(|_| same_selection);
+                self.restore_history_selection(*rows, prior_hits.as_deref(), event_hits.as_deref());
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -2423,6 +2482,7 @@ impl Workbench {
             self.hidden_selection.clear();
             self.focused_object = None;
             self.search.clear();
+            self.focus_outliner = false;
             self.outliner_filter = Default::default();
             self.layer_search.clear();
             self.layer_filter = Default::default();
@@ -2460,6 +2520,7 @@ impl Workbench {
         &mut self,
         rows: crate::api::HistorySelection,
         prior_hits: Option<&crate::viewport::PartSelection>,
+        event_hits: Option<&[(String, Option<crate::viewport::PlaneAnchor>)]>,
     ) {
         // A welded member's owner can include untouched faces. Never retain
         // the fallback object selection when its exact parts are unavailable.
@@ -2505,7 +2566,8 @@ impl Workbench {
             }
             self.selected = rows.whole;
         } else {
-            // Only a definition-only edit in the same scope can reuse a hit.
+            // Make Unique can reuse the current pick. Lock and explode
+            // use hit positions bound to the original transaction.
             // Always rebuild visibility, source indices and preview outlines.
             let prior_hits = prior_hits.filter(|old| {
                 let (whole, parts) = old.split_owners();
@@ -2513,7 +2575,10 @@ impl Workbench {
             });
             let Some(mut parts) = self.viewport.regroup_parts(rows) else { return };
             if let Some(previous) = prior_hits {
-                parts = parts.with_prior_hits(previous);
+                parts = parts.with_prior_hits(previous.parts()
+                    .map(|p| (p.id.as_str(), (!p.closed()).then_some(p.grip.anchor))));
+            } else if let Some(hits) = event_hits {
+                parts = parts.with_prior_hits(hits.iter().map(|(id, hit)| (id.as_str(), *hit)));
             }
             self.selected = parts.ids();
             self.part_selection = Some(parts);
@@ -2774,6 +2839,206 @@ impl Workbench {
             count += 1;
         }
         Some((id, Some(count)))
+    }
+
+    fn enter_group_target(&self) -> Option<&str> {
+        if !self.is_native() {
+            let [id] = self.selected.as_slice() else { return None; };
+            return self.objects.iter().any(|o| o.id == *id && o.kind == "group")
+                .then_some(id.as_str());
+        }
+        #[cfg(target_arch = "wasm32")]
+        { None }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !self.selected_guides.is_empty() || !self.hidden_selection.is_empty()
+                || self.has_selected_annotations() || self.annotations.selected_plane.is_some()
+                || !self.reference_image.selected.is_empty()
+            {
+                return None;
+            }
+            let id = match self.selected.as_slice() {
+                [] => return None,
+                [id] => id.as_str(),
+                _ => self.mixed_group_target()?,
+            };
+            self.can_enter_native(id).then_some(id)
+        }
+    }
+
+    // Loose rows accompany the pick but never decide the new edit scope.
+    // Count closed occurrences before testing whether the target can open:
+    // a second locked or otherwise unavailable group is still ambiguous.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mixed_group_target(&self) -> Option<&str> {
+        let path = &self.python_console.edit_ids;
+        if self.edit_instances.is_some() || path.len() != self.edit_path.len()
+            || !matches!(self.gesture, Gesture::Idle) || self.rotating_from_move
+            || self.array_seed.is_some() || self.transform_preview.is_some()
+            || self.part_copy_blocked || self.viewport.has_model_press() || self.paste_pending
+            || self.component_placement_active() || self.plugin_tool_active()
+            || self.reference_image.active() || !self.viewport.shows_model()
+        {
+            return None;
+        }
+        let pick = self.part_selection.as_deref();
+        if pick.is_some_and(|p| !p.matches(&self.selected)) {
+            return None;
+        }
+        let mut parts = pick.map(|p| p.parts());
+        let mut target = None;
+        for id in &self.selected {
+            // The native snapshot lists only direct members as objects.
+            let owner = self.layer_owner(id)?;
+            if !owner.editable || owner.locked || owner.hidden {
+                return None;
+            }
+            let part = parts.as_mut().and_then(|rows| rows.next());
+            if owner.placement.is_some() {
+                // A complete loose mesh can be represented by just its ID
+                // after Ctrl+A. Never mistake a blocked mesh for a group.
+                if let Some(p) = part {
+                    if p.closed() || !p.has_geometry() || !p.vertices.is_empty()
+                        || !self.editable_member_rows(p)
+                    {
+                        return None;
+                    }
+                } else if self.viewport.editable_source(std::slice::from_ref(id)).is_none() {
+                    return None;
+                }
+            } else if target.replace(id.as_str()).is_some()
+                || part.is_some_and(|p| !p.closed() || p.has_geometry() || !p.vertices.is_empty())
+            {
+                return None;
+            }
+        }
+        let id = target?;
+        let row = self.outliner_groups.iter().find(|row| row.id == id)?;
+        (row.depth == path.len() && row.parent.as_ref() == path.last()
+            && !row.solid_text && !row.protected_text && !row.billboard
+            && !row.hidden && !row.locked).then_some(id)
+    }
+
+    // A shortened or stale selection must not fall back to dissolving one
+    // owner and losing its companions. The single closed pick stays unchanged.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn needs_ungroup_rows(&self) -> bool {
+        self.selected.len() > 1 || self.part_selection.as_ref().is_some_and(|p| {
+            !p.matches(&self.selected) || !p.closed() || p.has_geometry() || !p.vertices.is_empty()
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn explicit_mixed_pick(&self) -> Option<&crate::viewport::PartSelection> {
+        if !(2..=formo_api::MAX_OBJECT_EDITS).contains(&self.selected.len())
+            || !self.hidden_selection.is_empty() || !self.selected_guides.is_empty()
+            || self.has_selected_annotations() || self.annotations.selected_plane.is_some()
+            || !self.reference_image.selected.is_empty() || self.preview_active()
+        {
+            return None;
+        }
+        let pick = self.part_selection.as_deref()?;
+        let mut remaining = 131_072usize;
+        for p in pick.parts() {
+            // A whole mesh (including an ID-only selection) is not a loose hit.
+            if p.whole && !p.closed() || !p.vertices.is_empty() {
+                return None;
+            }
+            remaining = remaining.checked_sub(p.faces.len() + p.edges.len())?;
+        }
+        Some(pick)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn needs_lock_rows(&self) -> bool {
+        self.part_selection.as_deref().is_some_and(|pick| {
+            !pick.matches(&self.selected) || pick.parts().any(|p| {
+                !p.whole || !p.vertices.is_empty() || p.closed() && p.has_geometry()
+            })
+        })
+    }
+
+    // A lock applies to the selected placements, never to accompanying
+    // loose geometry. Validate every occurrence before splitting the pick.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mixed_lock_targets(&self) -> Option<Vec<&str>> {
+        let path = &self.python_console.edit_ids;
+        let pick = self.explicit_mixed_pick()?;
+        if self.edit_instances.is_some() || path.len() != self.edit_path.len()
+            || self.modeling.revision().is_none() || self.modeling.document_id().is_none()
+            || !pick.matches(&self.selected) || !self.idle_context_pick()
+            || self.terrain_viewport_tool().is_some() || self.solid_text_placement()
+        {
+            return None;
+        }
+        let mut ids = Vec::new();
+        for p in pick.parts() {
+            let owner = self.layer_owner(&p.id)?;
+            if !owner.editable || owner.hidden || owner.locked || owner.kind != "group" {
+                return None;
+            }
+            if p.closed() {
+                if owner.placement.is_some() || p.has_geometry() || self.terrain_group(&p.id) {
+                    return None;
+                }
+                ids.push(p.id.as_str());
+            } else if owner.placement.is_none() || !p.has_geometry() || !self.editable_member_rows(p) {
+                return None;
+            }
+        }
+        if ids.is_empty() || ids.len() == self.selected.len()
+            || !path.is_empty() && ids.len() > formo_api::MAX_STEPS
+        {
+            return None;
+        }
+        // Check the entire open path and the direct rows, not descendants
+        // inside a selected container. Keep original pick order for undo.
+        let mut pending: std::collections::HashSet<_> = path.iter().chain(&self.selected).collect();
+        if pending.len() != path.len() + self.selected.len() {
+            return None;
+        }
+        let writable: std::collections::HashSet<_> = self.layers.iter()
+            .filter(|l| l.visible && !l.locked).map(|l| l.name.as_str()).collect();
+        // The kernel requires the default layer for every loose companion,
+        // even if every individual edge and face has an explicit layer.
+        if !writable.contains(formo_api::DEFAULT_LAYER) {
+            return None;
+        }
+        for row in &self.outliner_groups {
+            if !pending.remove(&row.id) {
+                continue;
+            }
+            if row.depth > path.len() || row.parent.as_ref() != path[..row.depth].last()
+                || row.depth < path.len() && (path[row.depth] != row.id || row.component)
+                || row.hidden || row.locked || row.picture || row.billboard
+                || row.solid_text || row.protected_text || !writable.contains(row.layer.as_str())
+            {
+                return None;
+            }
+            if pending.is_empty() {
+                return Some(ids);
+            }
+        }
+        None
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mixed_ungroup_target(&self) -> Option<&str> {
+        self.explicit_mixed_pick()?;
+        let id = self.mixed_group_target()?;
+        let index = self.outliner_groups.iter().position(|g| g.id == id)?;
+        let row = &self.outliner_groups[index];
+        if row.component || self.terrain_group(id) || self.viewport.contains_picture(id) {
+            return None;
+        }
+        // The outliner snapshot is parent-first, before any UI sorting.
+        let mut children = self.outliner_groups[index + 1..].iter()
+            .take_while(|g| g.depth > row.depth).peekable();
+        children.peek()?;
+        let blocked: std::collections::HashSet<_> = self.layers.iter()
+            .filter(|l| !l.visible || l.locked).map(|l| &l.name).collect();
+        children.all(|g| !g.hidden && !g.locked && !g.picture && !blocked.contains(&g.layer))
+            .then_some(id)
     }
 
     fn can_enter_native(&self, id: &str) -> bool {
@@ -4524,9 +4789,12 @@ impl Workbench {
                         ).into());
                         return None;
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Action::AlignFace => return None,
                     Action::RepeatLast | Action::Cut | Action::Copy | Action::Paste
                     | Action::PasteInPlace | Action::Delete | Action::Hide | Action::Show
                     | Action::Lock | Action::Unlock | Action::MakeComponent | Action::MakeUnique
+                    | Action::EnterGroup
                     | Action::SplitComponent | Action::FlipAlong(_) | Action::ReverseFaces
                     | Action::OrientFaces | Action::SoftenEdges | Action::HardenEdges
                     | Action::FillLoops | Action::Solid(_) => return None,

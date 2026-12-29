@@ -123,6 +123,16 @@ pub(crate) enum RetainedRows {
     Regroup(ReviewedRows),
     Unique { geometry: formo_core::model::CopiedSelection, rows: ReviewedRows },
     UniqueMember { path: Vec<String>, geometry: formo_core::model::CopiedSelection },
+    Ungroup {
+        path: Vec<String>,
+        geometry: formo_core::model::CopiedSelection,
+        hits: crate::api::SelectionHits,
+    },
+    Lock {
+        path: Vec<String>,
+        geometry: formo_core::model::CopiedSelection,
+        hits: crate::api::SelectionHits,
+    },
     Copy { dimensions: Vec<usize>, labels: Vec<usize> },
     Rotation { dimensions: Vec<usize>, labels: Vec<usize> },
 }
@@ -366,6 +376,12 @@ pub(crate) enum Job {
     },
 }
 
+struct StoredHits {
+    revision: String,
+    hits: crate::api::SelectionHits,
+    retain_loose: bool,
+}
+
 struct Project {
     settings: Arc<Mutex<HostSettings>>,
     name: String,
@@ -374,6 +390,9 @@ struct Project {
     home: views::Home,
     // One observed editor result, never a grant or a copy of the mesh.
     last_edit: Option<(String, formo_api::MeshHandle)>,
+    // Pointer locations only. The document supplies the actual restored
+    // selection and validates its parent and the original revision.
+    selection_hits: std::collections::VecDeque<StoredHits>,
     scope: scope::Scope,
     // The document tracks committed definitions. Match pending previews by clip identity.
     pending_starters: Vec<(&'static str, std::sync::Weak<formo_core::model::GeometryClip>)>,
@@ -1609,7 +1628,9 @@ impl Projects {
             }
             Job::EditWithRetainedRows { session, request, rows } => {
                 let path = match &rows {
-                    RetainedRows::UniqueMember { path, .. } => path.clone(),
+                    RetainedRows::UniqueMember { path, .. }
+                    | RetainedRows::Ungroup { path, .. }
+                    | RetainedRows::Lock { path, .. } => path.clone(),
                     _ => Vec::new(),
                 };
                 return self.run_selection_request(session, request, false, &path, Some(rows));
@@ -2093,6 +2114,7 @@ impl Projects {
             document,
             home,
             last_edit: None,
+            selection_hits: Default::default(),
             pending_starters: Vec::new(),
         };
         let mut snapshot = project.snapshot(Vec::new())?;
@@ -2168,6 +2190,32 @@ impl Projects {
                 return Err("编辑范围已改变，请重新选择。".into());
             }
             Some(project.bind_unique_members(&mut request, geometry)?)
+        } else if let Some(RetainedRows::Ungroup { path: observed, geometry, .. }) = &retained {
+            // Only the current ordinary parent can bind this unscoped step.
+            // Never forward a pre-bound member request or a family gesture.
+            if remove || observed.as_slice() != path || project.scope.family.is_some()
+                || request.action != formo_api::Action::Apply
+                || !matches!(request.steps.as_slice(), [formo_api::Step::Ungroup { id }]
+                    if geometry.whole.as_slice() == std::slice::from_ref(id))
+            {
+                return Err("请选择当前编辑范围内的一个普通组。".into());
+            }
+            None
+        } else if let Some(RetainedRows::Lock { path: observed, geometry, .. }) = &retained {
+            use formo_api::{EditTargets, ObjectEdit, Step, Target};
+            if remove || observed.as_slice() != path || project.scope.family.is_some()
+                || request.action != formo_api::Action::Apply
+                || !matches!(request.steps.as_slice(), [Step::EditObjects {
+                    targets: EditTargets::Items(items),
+                    edit: ObjectEdit::SetLocked { locked: true },
+                }] if items.len() == geometry.whole.len()
+                    && items.iter().zip(&geometry.whole).all(|(target, selected)| {
+                        matches!(target, Target::Id { id } if id == selected)
+                    }))
+            {
+                return Err("请重新选择当前编辑范围内要锁定的组或组件。".into());
+            }
+            None
         } else if retained.is_some() && !path.is_empty() {
             return Err("编辑范围已改变，请重新选择。".into());
         } else {
@@ -2235,7 +2283,16 @@ impl Projects {
             project.bind_scoped(&mut request, remove)?
         };
         let scaling = matches!(request.steps.as_slice(), [formo_api::Step::ScaleExact { .. }]);
+        // The context menu selects the object it just unlocked. Return only
+        // the exact updated root. Members use the scoped receipt below.
         let selected_target = match request.steps.as_slice() {
+            [formo_api::Step::EditObjects {
+                edit: formo_api::ObjectEdit::SetLocked { locked: false },
+                targets: formo_api::EditTargets::Items(targets),
+            }] if path.is_empty() => match targets.as_slice() {
+                [formo_api::Target::Id { id }] => Some(id.clone()),
+                _ => None,
+            },
             [
                 formo_api::Step::SolidText {
                     replace: Some(id), ..
@@ -2305,6 +2362,7 @@ impl Projects {
         }] | [formo_api::Step::EditObjects {
             targets: formo_api::EditTargets::Items(items), ..
         }] if matches!(items.first(), Some(formo_api::Target::Member { .. })));
+        let mut original_hits = None;
         let reply = if project.scope.family.is_some() && !history && !aids_edit {
             let reply = project.document.execute_family_gesture(
                 Access {
@@ -2342,6 +2400,14 @@ impl Projects {
                     .execute_make_unique_gesture(request, geometry, rows.guides, rows.dimensions, rows.labels),
                 Some(RetainedRows::UniqueMember { geometry, .. }) => project.document
                     .execute_make_unique_member_gesture(request, geometry),
+                Some(RetainedRows::Ungroup { geometry, hits, .. }) => {
+                    original_hits = Some((hits, false));
+                    project.document.execute_ungroup_gesture(request, geometry)
+                }
+                Some(RetainedRows::Lock { geometry, hits, .. }) => {
+                    original_hits = Some((hits, true));
+                    project.document.execute_lock_gesture(request, geometry)
+                }
                 Some(RetainedRows::Regroup(rows)) => project.document.execute_regroup_gesture_with_annotations(
                     request, rows.guides, rows.dimensions, rows.labels,
                 ),
@@ -2533,6 +2599,32 @@ impl Projects {
                     geometry, guides, dimensions, labels,
                 })
                 .map(Box::new);
+            // Track original pointer hits. Only the document decides which
+            // rows belong in the current selection.
+            let cache = &mut project.selection_hits;
+            if let Some((hits, retain_loose)) = original_hits
+                && !hits.is_empty() && hits.len() <= formo_api::MAX_OBJECT_EDITS
+            {
+                let mut total = hits.len() + cache.iter().map(|row| row.hits.len()).sum::<usize>();
+                while total > formo_api::MAX_OBJECT_EDITS {
+                    let Some(old) = cache.pop_front() else { break };
+                    total -= old.hits.len();
+                }
+                cache.push_back(StoredHits { revision: event.revision.clone(), hits, retain_loose });
+            }
+            if snapshot.history_selection.is_some() {
+                let applied = event.replay_of.as_ref().unwrap_or(&event.revision);
+                if let Some(saved) = cache.iter().rev().find(|row| &row.revision == applied) {
+                    // Undo restores the entire pick. After a mixed lock only
+                    // loose rows remain. Exploded children have new owners.
+                    if event.action == formo_api::Action::Undo {
+                        snapshot.selection_hits = Some(saved.hits.clone());
+                    } else if saved.retain_loose {
+                        snapshot.selection_hits = Some(saved.hits.iter()
+                            .filter(|(_, hit)| hit.is_some()).cloned().collect());
+                    }
+                }
+            }
         }
         if changes.is_some_and(|c| c.guides_changed) {
             snapshot.track_added_guides(&reply.results);
@@ -3122,6 +3214,7 @@ impl Project {
                 locked: obj.locked,
                 component: item.component,
                 painted: obj.material.is_some(),
+                picture: item.definition.is_some_and(|i| drawing.definitions[i].pictures.is_some()),
                 billboard: item.definition.is_some_and(|i| drawing.definitions[i].pictures
                     .is_some_and(|rows| rows.iter().any(|row| row.face_me))),
                 solid_text: text_settings.is_some(),

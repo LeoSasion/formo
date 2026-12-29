@@ -3,6 +3,20 @@
 //! GPU membership and motion grips never become saved model data.
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+type StyleEdges = std::collections::BTreeMap<String, Vec<usize>>;
+
+// The two context commands share one incidence query. Weak identities keep
+// neither an old selection nor an old drawing alive, even across pane changes.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default)]
+struct EdgeStyleCache {
+    drawing: std::sync::Weak<Geometry>,
+    selection: std::sync::Weak<PartSelection>,
+    soften: Option<Arc<StyleEdges>>,
+    harden: Option<Arc<StyleEdges>>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct PartSelection {
     pub id: String,
@@ -25,6 +39,8 @@ pub(crate) struct PartSelection {
     // Mixed picks only. This mask excludes explicitly picked vertices.
     #[cfg(not(target_arch = "wasm32"))]
     copy_vertices: std::sync::OnceLock<Vec<bool>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    edge_styles: std::sync::OnceLock<Arc<std::sync::Mutex<EdgeStyleCache>>>,
     #[cfg(not(target_arch = "wasm32"))]
     pixel: Pos2,
     #[cfg(not(target_arch = "wasm32"))]
@@ -92,12 +108,15 @@ impl PartSelection {
     // History rows have no click position. Reattach the original world hits
     // to freshly resolved rows, retaining the primary owner across UID sorting.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn with_prior_hits(self: Arc<Self>, previous: &Self) -> Arc<Self> {
-        let order: std::collections::HashMap<_, _> = previous.parts().enumerate()
-            .map(|(i, p)| (p.id.as_str(), (i, p)))
+    pub(crate) fn with_prior_hits<'a>(
+        self: Arc<Self>,
+        hits: impl Iterator<Item = (&'a str, Option<PlaneAnchor>)>,
+    ) -> Arc<Self> {
+        let order: std::collections::HashMap<_, _> = hits.enumerate()
+            .map(|(i, (id, hit))| (id, (i, hit)))
             .collect();
         if order.len() != self.others.len() + 1 || self.parts().any(|p| {
-            order.get(p.id.as_str()).is_none_or(|(_, old)| old.closed() != p.closed())
+            order.get(p.id.as_str()).is_none_or(|(_, hit)| hit.is_none() != p.closed())
         }) {
             return self;
         }
@@ -107,8 +126,8 @@ impl PartSelection {
         rows.push(Arc::new(first));
         rows.sort_unstable_by_key(|p| order[p.id.as_str()].0);
         for row in &mut rows {
-            if !row.closed() {
-                Arc::make_mut(row).grip.anchor = order[row.id.as_str()].1.grip.anchor;
+            if let Some(anchor) = order[row.id.as_str()].1 {
+                Arc::make_mut(row).grip.anchor = anchor;
             }
         }
         let mut primary = Arc::unwrap_or_clone(rows.remove(0));
@@ -331,6 +350,7 @@ impl Geometry {
         let mut part = PartSelection {
             dimension_vertices: Default::default(),
             copy_vertices: Default::default(),
+            edge_styles: Default::default(),
             vertices,
             id,
             others: vec![],
@@ -401,6 +421,7 @@ impl Geometry {
             && source.selection_covers_mesh(part.edges.len(), part.faces.len());
         part.dimension_vertices.take();
         part.copy_vertices.take();
+        part.edge_styles.take();
         part.grip.folds = source.selection_folds(&elements);
         part.grip.elements = elements;
         part.grip.connected = false;
@@ -473,6 +494,7 @@ impl Geometry {
                     opening: None,
                     dimension_vertices: Default::default(),
                     copy_vertices: Default::default(),
+                    edge_styles: Default::default(),
                     clicks: 0,
                     additive: false,
                     pixel: Pos2::ZERO,
@@ -857,6 +879,7 @@ impl Geometry {
         let mut part = PartSelection {
             dimension_vertices: Default::default(),
             copy_vertices: Default::default(),
+            edge_styles: Default::default(),
             id: id.to_owned(),
             others: vec![],
             vertices: vertices
@@ -1008,26 +1031,73 @@ impl Viewport {
 
     pub(crate) fn edges_to_style(
         &self,
-        selected: &PartSelection,
+        selected: &Arc<PartSelection>,
         soften: bool,
-    ) -> Option<std::collections::BTreeMap<String, Vec<usize>>> {
-        let mut changes = std::collections::BTreeMap::new();
+    ) -> Option<Arc<StyleEdges>> {
+        if selected.others.is_empty() && selected.edges.is_empty() && selected.faces.len() < 2 {
+            return None;
+        }
+        let mut cache = selected.edge_styles.get_or_init(Default::default).lock().ok()?;
+        let drawing = Arc::downgrade(&self.geometry);
+        let selection = Arc::downgrade(selected);
+        if !cache.drawing.ptr_eq(&drawing) || !cache.selection.ptr_eq(&selection) {
+            *cache = self.edge_style_changes(selected).unwrap_or_default();
+            cache.drawing = drawing;
+            cache.selection = selection;
+        }
+        if soften { cache.soften.clone() } else { cache.harden.clone() }
+    }
+
+    fn edge_style_changes(&self, selected: &PartSelection) -> Option<EdgeStyleCache> {
+        let mut soften = Some(StyleEdges::new());
+        let mut harden = Some(StyleEdges::new());
         for part in selected.parts() {
             let source = self
                 .geometry
                 .pick_sources
                 .get(*self.geometry.editable_sources.get(&part.id)?)?;
-            let edges: Vec<_> = part
-                .edges
-                .iter()
-                .copied()
-                .filter(|&i| source.visible_edge_softness(i) == Some(!soften))
-                .collect();
-            if !edges.is_empty() {
-                changes.insert(part.id.clone(), edges);
+            let mut edges = if part.faces.len() >= 2 {
+                source.internal_face_edges(&part.faces)?
+            } else {
+                Vec::new()
+            };
+            if !part.edges.is_empty() {
+                edges.extend_from_slice(&part.edges);
+                edges.sort_unstable();
+                edges.dedup();
+            }
+            let mut hard = Vec::new();
+            let mut soft = Vec::new();
+            for i in edges {
+                let Some(is_soft) = source.visible_edge_softness(i) else {
+                    // Reject stale indices. A hidden edge is valid, but
+                    // Restore would reveal it as well as hardening it.
+                    source.edge(i)?;
+                    continue;
+                };
+                if source.edge_attributes(i).is_some_and(|a| a.protected) {
+                    // Reject this entire operation across all owners, not
+                    // just the protected seam. The other mode is independent.
+                    if is_soft { harden = None } else { soften = None }
+                } else if is_soft {
+                    soft.push(i);
+                } else {
+                    hard.push(i);
+                }
+            }
+            if !hard.is_empty() && let Some(rows) = &mut soften {
+                rows.insert(part.id.clone(), hard);
+            }
+            if !soft.is_empty() && let Some(rows) = &mut harden {
+                rows.insert(part.id.clone(), soft);
             }
         }
-        (!changes.is_empty()).then_some(changes)
+        let changes = |rows: Option<StyleEdges>| rows.filter(|r| !r.is_empty()).map(Arc::new);
+        Some(EdgeStyleCache {
+            soften: changes(soften),
+            harden: changes(harden),
+            ..Default::default()
+        })
     }
 
     /// The placement handle is the minimum world corner, including hole

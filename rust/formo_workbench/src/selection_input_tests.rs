@@ -17,6 +17,24 @@ mod member_component;
 mod member_unique;
 #[path = "selection_input_tests/member_unique_hint.rs"]
 mod member_unique_hint;
+#[path = "selection_input_tests/enter_mixed.rs"]
+mod enter_mixed;
+#[path = "selection_input_tests/enter_mixed_guards.rs"]
+mod enter_mixed_guards;
+#[path = "selection_input_tests/explode_mixed.rs"]
+mod explode_mixed;
+#[path = "selection_input_tests/explode_mixed_terrain.rs"]
+mod explode_mixed_terrain;
+#[path = "selection_input_tests/unlock_context.rs"]
+mod unlock_context;
+#[path = "selection_input_tests/lock_mixed.rs"]
+mod lock_mixed;
+#[path = "selection_input_tests/align_face.rs"]
+mod align_face;
+#[path = "selection_input_tests/soften_faces.rs"]
+mod soften_faces;
+#[path = "selection_input_tests/show_edge.rs"]
+mod show_edge;
 #[path = "selection_input_tests/selection_feedback.rs"]
 mod selection_feedback;
 
@@ -44800,6 +44818,43 @@ fn regroup_shortcut(t: &mut InputTest, key: Key, shift: bool) {
     });
     t.with_modifiers(events.into(), false, modifiers);
     t.step(vec![]);
+}
+
+#[test]
+fn member_explode_single_does_not_consume_the_move_base_after_release() {
+    let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[2,1]}]));
+    t.app.run(&t.ctx, Action::SelectAll);
+    t.step(vec![]);
+    regroup_shortcut(&mut t, Key::G, false);
+    let before = t.saved_scene();
+    let ids = t.app.selected.clone();
+    assert_eq!(ids.len(), 1);
+    assert!(t.app.enabled(Action::Explode, &t.ctx));
+    t.key(Key::M);
+    t.click(1., 0.5);
+    t.hover([1.25, 0.5, 0.]);
+    let base = |t: &InputTest| match &t.app.gesture {
+        Gesture::Move { anchor, .. } => anchor.position,
+        _ => panic!("move lost its base"),
+    };
+    let anchor = base(&t);
+    assert!(t.app.transform_preview.is_some());
+    regroup_shortcut(&mut t, Key::G, true);
+    assert_eq!(t.saved_scene(), before);
+    assert_eq!(t.app.selected, ids);
+    assert_eq!(base(&t), anchor);
+    assert!(t.app.transform_preview.is_some());
+    assert!(!t.app.enabled(Action::Explode, &t.ctx));
+    t.key(Key::Escape);
+    assert!(matches!(t.app.gesture, Gesture::Idle));
+    assert!(t.app.transform_preview.is_none());
+    assert!(t.app.enabled(Action::Explode, &t.ctx));
+    regroup_shortcut(&mut t, Key::G, true);
+    assert_ne!(t.saved_scene(), before);
+    assert!(!t.app.outliner_groups.iter().any(|g| g.id == ids[0]));
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
 }
 
 fn regroup_mixed_fixture(scoped: bool, x: f32) -> InputTest {

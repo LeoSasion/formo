@@ -459,6 +459,35 @@ impl PickSource {
         Some(maps)
     }
 
+    /// Align a view to one original face, independent of which side was picked.
+    /// The target is the mean of the outer corners, not a triangulated area
+    /// centroid. A void or a display clip must not move the camera target.
+    pub fn face_view(&self, face: usize) -> Option<([f64; 3], [f64; 3])> {
+        use sculta_core::math::Vec3;
+        let outer = self.wire.faces.get(face)?;
+        if outer.len() < 3 {
+            return None;
+        }
+        let points = &self.wire.points;
+        let (origin, normal, _) = crate::model::explicit::plane(points, outer).ok()?;
+        let offset = outer.iter().fold(Vec3::ZERO, |sum, &i| {
+            sum + (Vec3::from_array(points[i]) - origin)
+        });
+        let local = origin + offset / outer.len() as f64;
+        let center = self.placement.transform_point(local.to_array());
+        if !center.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        Some((center, self.world_front(normal.to_array())?))
+    }
+
+    // The inverse transpose includes instance scale and preserves the
+    // definition's front side when the renderer swaps mirrored triangles.
+    fn world_front(&self, normal: [f64; 3]) -> Option<[f64; 3]> {
+        let frame = self.placement.frame.inverse_axes().transposed();
+        Some(geometry::direction(frame.apply(normal))?.to_array())
+    }
+
     /// The definition plane and original rings used by the native texture pins.
     pub fn texture_frame(&self, face: usize) -> Option<(Placement, [f64; 3], Vec<Vec<[f64; 3]>>)> {
         let w = &self.wire;
@@ -677,10 +706,39 @@ impl PickSource {
 
     /// Include internal seams when extracting the union of the selected faces.
     pub fn face_edges(&self, faces: &[usize], include_seams: bool) -> Option<Vec<usize>> {
+        self.edges_by_face_use(faces.iter().copied(), |_, n| include_seams || n == 1)
+    }
+
+    /// Original seams whose entire incident face set is selected. A hidden
+    /// neighbor still counts. Callers check each seam's own visibility.
+    pub fn internal_face_edges(&self, faces: &[usize]) -> Option<Vec<usize>> {
+        let wire = &self.wire;
+        let mut selected = std::collections::HashSet::new();
+        for &face in faces {
+            if face >= wire.faces.len() || self.face_attributes(face).is_some_and(|f| f.hidden) {
+                return None;
+            }
+            selected.insert(face);
+        }
+        if selected.len() < 2 {
+            return Some(Vec::new());
+        }
+        // As in edges::local, only explicit graphs can have more than two
+        // incident faces. The other multi-face primitives are closed shells.
+        self.edges_by_face_use(selected, |edge, n| {
+            n >= 2 && n == wire.explicit.as_ref().map_or(2, |g| g.incidence[edge])
+        })
+    }
+
+    fn edges_by_face_use(
+        &self,
+        faces: impl IntoIterator<Item = usize>,
+        include: impl Fn(usize, usize) -> bool,
+    ) -> Option<Vec<usize>> {
         use crate::model::explicit::{boundary, pair};
         let wire = &self.wire;
         let mut uses = std::collections::HashMap::new();
-        for &f in faces {
+        for f in faces {
             for ring in std::iter::once(wire.faces.get(f)?).chain(wire.holes_at(f)) {
                 for e in boundary(ring) {
                     *uses.entry(pair(e)).or_insert(0usize) += 1;
@@ -693,7 +751,7 @@ impl PickSource {
                 .enumerate()
                 .filter_map(|(i, &e)| {
                     uses.get(&pair(e))
-                        .is_some_and(|&n| include_seams || n == 1)
+                        .is_some_and(|&n| include(i, n))
                         .then_some(i)
                 })
                 .collect(),
@@ -1115,7 +1173,7 @@ impl PickSource {
         let normal = geometry::direction((b - a).cross(c - a).to_array())?;
         Some([
             self.placement.transform_point(a.to_array()),
-            geometry::direction(self.placement.frame.inverse_axes().transposed().apply(normal.to_array()))?.to_array(),
+            self.world_front(normal.to_array())?,
         ])
     }
 }

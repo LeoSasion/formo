@@ -6291,3 +6291,355 @@ fn mixed_layer_rejects_stale_unsorted_duplicate_or_protected_rows_as_a_batch() {
         assert_eq!(saved(&d), before);
     }
 }
+
+#[test]
+fn mixed_ungroup_weld_selects_only_lifted_rows_and_restores_the_measured_peer() {
+    use formo_api::{Element, ElementKind};
+    use formo_core::model::CopiedSelection;
+
+    let (mut d, ids) = annotated_panels();
+    let peer = ids[1].as_str().unwrap();
+    // Force the companion to survive the weld. Its selected face is not a lifted row.
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"add_dimension","target":{"id":peer},
+        "binding":{"kind":"span","axis":"x"},"offset":[0,250,0]}]),
+    );
+    let expected = lines(&mut d);
+    let wrapped = ungroup_gesture(&mut d, group(json!([ids[0]])));
+    let wrapper = &wrapped.events[0].changes.created[0];
+    let original = CopiedSelection {
+        whole: vec![wrapper.clone()],
+        parts: [(
+            peer.to_owned(),
+            vec![Element {
+                kind: ElementKind::Face,
+                index: 0,
+            }],
+        )]
+        .into(),
+    };
+    let before = saved(&d);
+    let request = regroup_request(&d, ungroup(&json!(wrapper)));
+    let made = d.execute_ungroup_gesture(request, original.clone());
+    assert!(made.ok && made.events.len() == 1, "{made:?}");
+    let event = &made.events[0];
+    assert_eq!(
+        json!(event.changes.reparented.as_ref().unwrap().joined),
+        json!([[ids[0], peer]])
+    );
+    let check = |d: &Document, current: &formo_api::Event| {
+        let pick = d.regroup_selection(current, &[]).unwrap();
+        assert!(pick.whole.is_empty());
+        assert_eq!(pick.parts.len(), 1);
+        let rows = &pick.parts[peer];
+        assert_eq!(rows.len(), 5);
+        let indices = |kind| {
+            rows.iter()
+                .filter_map(|e| (e.kind == kind).then_some(e.index))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(indices(ElementKind::Face), [1]);
+        let edges = indices(ElementKind::Edge);
+        assert_eq!(edges.len(), 4);
+        assert_eq!(edges.iter().filter(|&&i| i < 4).count(), 1);
+    };
+    check(&d, event);
+    let after = saved(&d);
+    let mut reopened = Document::from_fm(&after).unwrap();
+    assert_eq!(lines(&mut reopened), expected);
+    assert!(reopened.regroup_selection(event, &[]).is_none());
+
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    assert!(undo.ok && undo.events.len() == 1, "{undo:?}");
+    assert_eq!(undo.events[0].replay_of.as_ref(), Some(&event.revision));
+    assert_eq!(undo.events[0].changes.as_ref(), &event.changes.inverse());
+    assert!(d.regroup_selection(event, &[]).is_none());
+    let prior = d.regroup_selection(&undo.events[0], &[]).unwrap();
+    assert_eq!(prior.whole, original.whole);
+    assert_eq!(prior.parts, original.parts);
+    assert_eq!(saved(&d), before);
+    let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+    assert!(redo.ok && redo.events.len() == 1, "{redo:?}");
+    assert_eq!(redo.events[0].replay_of.as_ref(), Some(&event.revision));
+    assert_eq!(redo.events[0].changes, event.changes);
+    check(&d, &redo.events[0]);
+    assert_eq!(saved(&d), after);
+}
+
+#[test]
+fn mixed_ungroup_member_checks_the_entire_pick_and_restores_it_only_in_its_parent() {
+    use formo_api::{Element, ElementKind};
+    use formo_core::model::CopiedSelection;
+
+    let mut d = Document::default();
+    let built = execute(
+        &mut d,
+        Access::OWNER,
+        "apply",
+        json!([
+            {"op":"rectangle","size":[1000,1000]},
+            {"op":"define_layer","name":"Trim"},
+            {"op":"activate_layer","name":"Trim"},
+            {"op":"rectangle","origin":[2500,0,0],"size":[1000,1000]},
+            {"op":"activate_layer","name":"Layer 0"},
+            {"op":"rectangle","origin":[5000,0,0],"size":[1000,1000]}
+        ]),
+    );
+    assert!(built.ok, "{built:?}");
+    let ids = &built.events[0].changes.created;
+    let wrapped = ungroup_gesture(&mut d, group(json!([ids[0]])));
+    let wrapper = &wrapped.events[0].changes.created[0];
+    let grouped = ungroup_gesture(&mut d, group(json!([wrapper, ids[1]])));
+    let path = grouped.events[0].changes.created.as_slice();
+    assert_eq!(path.len(), 1);
+    let steps = json!([{"op":"ungroup_member","path":path,"id":wrapper}]);
+    let edge = Element {
+        kind: ElementKind::Edge,
+        index: 1,
+    };
+    let pick = |target: &str, peer: &str, elements| CopiedSelection {
+        whole: vec![target.to_owned()],
+        parts: [(peer.to_owned(), elements)].into(),
+    };
+    let original = pick(wrapper, &ids[1], vec![edge]);
+    let request = regroup_request(&d, steps.clone());
+    let reject_pick = |d: &mut Document, request, geometry| {
+        let before = (d.status(), d.export_fm());
+        let reply = d.execute_ungroup_gesture(request, geometry);
+        assert!(
+            !reply.ok && reply.events.is_empty() && reply.results.is_empty(),
+            "{reply:?}"
+        );
+        assert_eq!((d.status(), d.export_fm()), before);
+    };
+    for invalid in [
+        CopiedSelection {
+            whole: vec![wrapper.clone()],
+            ..Default::default()
+        },
+        pick(wrapper, &ids[1], vec![]),
+        pick(wrapper, &ids[1], vec![edge, edge]),
+        pick(
+            wrapper,
+            &ids[1],
+            vec![
+                edge,
+                Element {
+                    kind: ElementKind::Vertex,
+                    index: 1,
+                },
+            ],
+        ),
+        pick(
+            wrapper,
+            &ids[1],
+            vec![Element {
+                kind: ElementKind::Face,
+                index: 1,
+            }],
+        ),
+        pick(&ids[0], &ids[1], vec![edge]),
+        pick(wrapper, &ids[2], vec![edge]),
+    ] {
+        reject_pick(&mut d, request.clone(), invalid);
+    }
+    let unrelated = regroup_request(&d, ungroup(&json!(path[0])));
+    reject_pick(&mut d, unrelated, original.clone());
+    let mut unbound = request.clone();
+    unbound.base = None;
+    reject_pick(&mut d, unbound, original.clone());
+    let mut preview = request.clone();
+    preview.action = formo_api::Action::Preview;
+    reject_pick(&mut d, preview, original.clone());
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"set_layer_state","name":"Trim","locked":true}]),
+    );
+    let locked = regroup_request(&d, steps.clone());
+    reject_pick(&mut d, locked, original.clone());
+    ok(&mut d, "undo", json!([]));
+    reject_pick(&mut d, request, original.clone());
+
+    let before = saved(&d);
+    let made = d.execute_ungroup_gesture(regroup_request(&d, steps), original.clone());
+    assert!(made.ok && made.events.len() == 1, "{made:?}");
+    let check = |d: &Document, event: &formo_api::Event| {
+        assert!(d.regroup_selection(event, &[]).is_none());
+        let lifted = d.regroup_selection(event, path).unwrap();
+        assert_eq!(lifted.whole, &ids[..1]);
+        assert!(lifted.parts.is_empty());
+    };
+    check(&d, &made.events[0]);
+    let after = saved(&d);
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    assert!(undo.ok && undo.events.len() == 1, "{undo:?}");
+    assert!(d.regroup_selection(&undo.events[0], &[]).is_none());
+    let prior = d.regroup_selection(&undo.events[0], path).unwrap();
+    assert_eq!(prior.whole, original.whole);
+    assert_eq!(prior.parts, original.parts);
+    assert_eq!(saved(&d), before);
+    let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+    assert!(redo.ok && redo.events.len() == 1, "{redo:?}");
+    check(&d, &redo.events[0]);
+    assert_eq!(saved(&d), after);
+}
+
+fn lock_steps(parent: Option<&str>, ids: &[String]) -> Value {
+    let targets: Vec<_> = ids
+        .iter()
+        .map(|id| match parent {
+            Some(root) => json!({"root_id":root,"path":[id]}),
+            None => json!({"id":id}),
+        })
+        .collect();
+    json!([{"op":"edit_objects","targets":targets,"edit":{"op":"set_locked","locked":true}}])
+}
+
+#[test]
+fn mixed_lock_group_and_instance_leave_loose_rows_selected_and_undo_restores_the_pick() {
+    for nested in [false, true] {
+        let (mut d, path, pick) = if nested {
+            member_layer_fixture()
+        } else {
+            let (d, _, pick) = painted_panel_selection();
+            (d, vec![], pick)
+        };
+        let before = saved(&d);
+        let request = regroup_request(
+            &d,
+            lock_steps(path.first().map(String::as_str), &pick.whole),
+        );
+        let made = d.execute_lock_gesture(request, pick.clone());
+        assert!(made.ok && made.events.len() == 1, "{made:?}");
+        let event = &made.events[0];
+        let c = &event.changes;
+        let mut updated = if nested {
+            assert_eq!(c.updated, path);
+            let members = c.members.as_ref().unwrap();
+            assert_eq!(members.path, path);
+            members.updated.clone()
+        } else {
+            assert!(c.members.is_none());
+            c.updated.clone()
+        };
+        updated.sort();
+        let mut expected_ids = pick.whole.clone();
+        expected_ids.sort();
+        assert_eq!(updated, expected_ids);
+        let check = |d: &Document, event: &formo_api::Event, restore: bool| {
+            let rows = d.regroup_selection(event, &path).unwrap();
+            assert_eq!(rows.parts, pick.parts);
+            if restore {
+                assert_eq!(rows.whole, pick.whole);
+            } else {
+                assert!(rows.whole.is_empty());
+            }
+            let other = if nested { &[][..] } else { &pick.whole[1..] };
+            assert!(d.regroup_selection(event, other).is_none());
+        };
+        check(&d, event, false);
+        let after = saved(&d);
+        let opened = Document::from_fm(&after).unwrap();
+        assert!(opened.regroup_selection(event, &path).is_none());
+
+        // No lock on a mesh owner, a shared peer or the enclosing parent.
+        let mut expected: Value = serde_json::from_slice(&before).unwrap();
+        let mut rows = expected["scene"]["groups"].as_array_mut().unwrap();
+        if let Some(parent) = path.first() {
+            let outer = rows.iter_mut().find(|g| g["uid"] == *parent).unwrap();
+            rows = outer["children"].as_array_mut().unwrap();
+        }
+        for id in &pick.whole {
+            rows.iter_mut().find(|g| g["uid"] == *id).unwrap()["locked"] = json!(true);
+        }
+        let written: Value = serde_json::from_slice(&after).unwrap();
+        assert_eq!(written["scene"], expected["scene"]);
+        let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+        assert!(undo.ok && undo.events.len() == 1, "{undo:?}");
+        assert_eq!(undo.events[0].changes.as_ref(), &c.inverse());
+        assert!(d.regroup_selection(event, &path).is_none());
+        check(&d, &undo.events[0], true);
+        assert_eq!(saved(&d), before);
+        let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+        assert!(redo.ok && redo.events.len() == 1, "{redo:?}");
+        assert_eq!(redo.events[0].changes, event.changes);
+        check(&d, &redo.events[0], false);
+        assert_eq!(saved(&d), after);
+    }
+}
+
+#[test]
+fn mixed_lock_rejects_wrong_targets_scope_revision_and_layer_without_writes() {
+    let (mut d, ids, pick) = painted_panel_selection();
+    let reject_pick = |d: &mut Document, request, geometry| {
+        let before = (d.status(), d.export_fm());
+        let reply = d.execute_lock_gesture(request, geometry);
+        assert!(
+            !reply.ok && reply.events.is_empty() && reply.results.is_empty(),
+            "{reply:?}"
+        );
+        assert_eq!((d.status(), d.export_fm()), before);
+    };
+    let steps = lock_steps(None, &pick.whole);
+    let request = regroup_request(&d, steps.clone());
+    let mut unbound = request.clone();
+    unbound.base = None;
+    reject_pick(&mut d, unbound, pick.clone());
+    let mut other = steps.clone();
+    other[0]["targets"][1] = json!({"id":ids[2]});
+    let unrelated = regroup_request(&d, other);
+    reject_pick(&mut d, unrelated, pick.clone());
+    let mut wrong = steps.clone();
+    wrong[0]["edit"]["locked"] = json!(false);
+    let unlock = regroup_request(&d, wrong);
+    reject_pick(&mut d, unlock, pick.clone());
+    let mut loose = pick.clone();
+    loose.whole = vec![ids[0].clone()];
+    loose.parts.remove(&ids[0]);
+    let expanded = regroup_request(&d, lock_steps(None, &loose.whole));
+    reject_pick(&mut d, expanded, loose);
+    let mut vertex = pick.clone();
+    vertex
+        .parts
+        .get_mut(&ids[0])
+        .unwrap()
+        .push(formo_api::Element {
+            kind: formo_api::ElementKind::Vertex,
+            index: 0,
+        });
+    reject_pick(&mut d, request.clone(), vertex);
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"set_layer_state","name":"Notes","locked":true}]),
+    );
+    let locked = regroup_request(&d, steps);
+    reject_pick(&mut d, locked, pick.clone());
+    ok(&mut d, "undo", json!([]));
+    reject_pick(&mut d, request, pick);
+
+    let (mut d, path, mut pick) = member_layer_fixture();
+    let added = ok(
+        &mut d,
+        "apply",
+        json!([{"op":"rectangle","origin":[12000,0,0],"size":[1000,1000]}]),
+    );
+    let outside = added["events"][0]["changes"]["created"][0]
+        .as_str()
+        .unwrap();
+    let request = regroup_request(
+        &d,
+        lock_steps(path.first().map(String::as_str), &pick.whole),
+    );
+    pick.parts.insert(
+        outside.to_owned(),
+        vec![formo_api::Element {
+            kind: formo_api::ElementKind::Face,
+            index: 0,
+        }],
+    );
+    reject_pick(&mut d, request, pick);
+}

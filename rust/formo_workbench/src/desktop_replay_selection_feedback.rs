@@ -97,7 +97,15 @@ impl Replay {
         match n {
             // Use only the workbench's private clip. Test Cut first so Copy's
             // refusal must actually clear a known previous selection.
-            0..=3 => self.mixed_preview_cycle(ctx, raw, n, FILE)?,
+            0..=3 => {
+                self.mixed_preview_cycle(ctx, raw, n, FILE)?;
+                if n == 2 {
+                    check(
+                        self.app.viewport.standard_view() == Some(crate::viewport::CubeFace::Top),
+                        "Ctrl+1 reaches the selection viewport after a document change",
+                    )?;
+                }
+            }
             4..=6 => self.pointer(raw, [-1.6, 0.5, 0.], button(n - 4))?,
             7 => {
                 remember("root", state()?);
