@@ -249,6 +249,12 @@ struct LayerChange {
 
 #[derive(Clone, Debug, Default, Serialize)]
 struct Patch {
+    // Only native regroup gestures. The validated element rows are bounded
+    // by the batch topology budget and leave with this undo/redo entry.
+    #[serde(skip)]
+    regroup_parts: Option<Arc<std::collections::BTreeMap<String, Vec<formo_api::Element>>>>,
+    #[serde(skip)]
+    erased_selection: Option<Box<document::ErasedSelection>>,
     // Session-only catalog keys. No recipe, event or FM field is added.
     #[serde(skip)]
     previous_starters: Option<Box<std::collections::HashMap<&'static str, String>>>,
@@ -1149,9 +1155,10 @@ fn dispatch_with<H: Host>(
             );
         }
     }
-    if steps
+    let mut component_from_parts = steps
         .iter()
-        .any(|s| matches!(s, Step::ComponentElements { .. }))
+        .any(|s| matches!(s, Step::ComponentElements { .. }));
+    if component_from_parts
         && (steps.len() != 1
             || source.entry != EventEntry::Workbench
             || source.plugin_command.is_some())
@@ -1189,7 +1196,7 @@ fn dispatch_with<H: Host>(
             }));
         // A component must own the exact copied rows before detaching them.
         // No intervening edits, alternate aliases, or unrelated sources.
-        let component = source.entry == EventEntry::Workbench
+        component_from_parts = source.entry == EventEntry::Workbench
             && source.plugin_command.is_none()
             && matches!(steps.as_slice(),[
                 Step::CopyElements{target:Owner::Id{id},expected:Some(h),elements,alias:Some(alias)},
@@ -1198,7 +1205,7 @@ fn dispatch_with<H: Host>(
                 Step::EditTopology{target:Owner::Id{id:original},expected:Some(handle),scope:None,
                     edit:EraseElements{elements:detached,keep_shared:true}}
             ] if id==original && h==handle && elements==detached && alias==renamed && alias==promoted);
-        if !valid && !component {
+        if !valid && !component_from_parts {
             return fail(
                 "invalid_request",
                 "Detach only into a matching independent group or component.",
@@ -1636,8 +1643,15 @@ fn dispatch_with<H: Host>(
                         Step::PutResources { .. } | Step::ImportResourceBundle { .. }
                     )
             });
+        let erased_selection = if removing && action == Apply && source.entry == EventEntry::Workbench {
+            document::ErasedSelection::capture(&steps)
+        } else {
+            None
+        };
         host.prepare_search(&steps);
         let mut batch = batch::Batch::new(host, unit, action != Apply, control);
+        batch.remember_component_parts =
+            component_from_parts && action == Apply && H::RIGID_PLACEMENTS;
         if let GestureMode::Redraw(previous) = mode {
             batch.redraw_id = document::redraw::created(previous).map(|(id, _)| id.to_owned());
         }
@@ -1710,6 +1724,7 @@ fn dispatch_with<H: Host>(
             batch.writable_layer(layer)?;
         }
         let (mut patch, nested) = batch.finish();
+        patch.erased_selection = erased_selection;
         if action == Apply {
             topology |= after_gesture(host, &mut patch, &mut results)?;
         }

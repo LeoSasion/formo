@@ -95,6 +95,8 @@ impl Panel {
 #[derive(Clone)]
 pub(super) struct RowTargets {
     ids: Vec<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    guides: Vec<usize>,
     hidden: Vec<String>,
     session: Option<String>,
     revision: Option<String>,
@@ -103,9 +105,11 @@ pub(super) struct RowTargets {
 }
 
 impl RowTargets {
-    fn capture(app: &Workbench) -> Self {
+    pub(super) fn capture(app: &Workbench) -> Self {
         Self {
             ids: app.selected.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            guides: app.selected_guides.keys().copied().collect(),
             hidden: app.hidden_selection.clone(),
             session: app.session.clone(),
             revision: app.modeling.revision().map(str::to_owned),
@@ -116,7 +120,10 @@ impl RowTargets {
 
     fn current(&self, app: &Workbench, ctx: &Context, action: Action) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.parent != app.python_console.edit_ids {
+        if self.parent != app.python_console.edit_ids
+            || action == Action::MakeComponent
+                && !self.guides.iter().eq(app.selected_guides.keys())
+        {
             return false;
         }
         self.ids == app.selected
@@ -131,13 +138,13 @@ impl RowTargets {
 pub(super) enum NameTarget {
     NewAssignedLayer(RowTargets),
     Object(RowTargets),
-    Component(Vec<String>),
+    Component(RowTargets),
     #[cfg(not(target_arch = "wasm32"))]
     PictureComponent(Vec<super::reference_image::SelectedReference>),
     #[cfg(not(target_arch = "wasm32"))]
     LocalComponent {
-        session: String,
-        revision: String,
+        rows: RowTargets,
+        from_owners: bool,
         part: std::sync::Arc<crate::viewport::PartSelection>,
     },
     NewLayer,
@@ -1219,6 +1226,15 @@ impl Workbench {
             return self.is_native() && self.hidden_selection.is_empty();
         }
         // Owner commands must never silently promote an edge to its mesh.
+        if action == MakeComponent && self.component_container_hint().is_some() {
+            return false;
+        }
+        if action == MakeUnique && self.is_native()
+            && (!self.hidden_selection.is_empty()
+                || self.part_selection.as_ref().is_some_and(|p| !p.matches(&self.selected)))
+        {
+            return false;
+        }
         if action == MakeComponent && self.component_from_parts() {
             return self.is_native()
                 && self.hidden_selection.is_empty()
@@ -1475,6 +1491,43 @@ impl Workbench {
         )
     }
 
+    // Menus and the shortcut explain the same disabled command. Keep the
+    // per-frame path independent of document queries and mesh evaluation.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn group_block_hint(&self) -> Option<&'static str> {
+        if !self.is_native() || self.busy || self.session.is_none() || self.sheets_active() {
+            return None;
+        }
+        Some(if self.edit_instances.is_some() {
+            self.family_group_hint()
+        } else if !self.hidden_selection.is_empty() {
+            self.t("Deselect hidden items before grouping.", "请先取消选择隐藏项，再建组。")
+        } else if !self.annotations.selected_labels.is_empty()
+            || !self.annotations.selected_dimensions.is_empty()
+            || self.annotations.selected_plane.is_some()
+        {
+            self.t("Select model geometry without annotations or section planes.",
+                "请单独选择模型几何，建组时不要包含标注或剖面。")
+        } else if !self.reference_selection().is_empty() {
+            self.t("Select editable reference images separately.", "请单独选择可编辑的参考图。")
+        } else if self.selected.is_empty() && !self.selected_guides.is_empty() {
+            self.t("A guide alone cannot form a group. Select edges or faces.",
+                "辅助线或辅助点不能单独建组。请选择边或面。")
+        } else if self.part_selection.as_ref().is_some_and(|p|
+            p.parts().any(|row| !row.vertices.is_empty() && !row.has_geometry()))
+        {
+            self.t("A vertex alone cannot form a group. Select an edge or face.",
+                "单独的顶点不能建组。请选择边或面。")
+        } else if self.selected.is_empty() {
+            self.t("Select edges, faces or objects to group.", "请先选择要建组的边、面或对象。")
+        } else if self.selected.len() > formo_api::MAX_GROUP_MEMBERS {
+            self.t("Select fewer objects to group.", "选中的对象过多，请减少选择后再建组。")
+        } else {
+            self.t("Select editable geometry in the current context.",
+                "请选择当前编辑范围内可编辑的几何。")
+        })
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn explain_family_group(&mut self) {
         let (Some(host), Some(session), Some(base), Some(expected), Some(part)) = (
@@ -1494,16 +1547,64 @@ impl Workbench {
         self.error = Some(result.err().unwrap_or_else(|| self.family_group_hint().into()));
     }
 
+    // ComponentElements accepts only loose rows. A GroupObjects container
+    // cannot be promoted either. Explain the same limit for G and the menus.
+    fn component_container_hint(&self) -> Option<&'static str> {
+        if !self.is_native() || self.busy || !self.edit_path.is_empty()
+            || self.selected.is_empty() || self.sheets_active()
+        {
+            return None;
+        }
+        let container = if let Some(part) = &self.part_selection {
+            part.parts().any(|p| p.closed())
+        } else {
+            let ids: std::collections::HashSet<_> = self.selected.iter().collect();
+            self.outliner_groups.iter().any(|row| {
+                row.parent.as_ref().is_some_and(|parent| ids.contains(parent))
+                    || ids.len() > 1 && row.component && ids.contains(&row.id)
+            })
+        };
+        container.then(|| self.t(
+            "This selection would create a nested component. Select loose edges or faces to make a component, or use Make Group.",
+            "当前选区需要嵌套组件，暂不支持。请单独选择散边或面制作组件，或使用建组。",
+        ))
+    }
+
     pub(super) fn run(&mut self, ctx: &Context, action: Action) {
         if !self.enabled(action, ctx) {
             #[cfg(not(target_arch = "wasm32"))]
-            if action == MakeGroup && self.edit_instances.is_some() {
-                self.explain_family_group();
+            if action == MakeGroup && let Some(hint) = self.group_block_hint() {
+                if self.edit_instances.is_some() {
+                    self.error = Some(hint.into());
+                    self.explain_family_group();
+                } else {
+                    self.command_notice = Some((ctx.input(|i| i.time) + 4., hint.into()));
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if action == MakeComponent && let Some(hint) = self.component_container_hint() {
+                self.command_notice = Some((ctx.input(|i| i.time) + 4., hint.into()));
             }
             #[cfg(not(target_arch = "wasm32"))]
             if action == Copy && self.is_native() {
-                self.clip = None;
                 self.paste_pending = false;
+                if !self.selected_guides.is_empty()
+                    || !self.annotations.selected_labels.is_empty()
+                    || !self.annotations.selected_dimensions.is_empty()
+                {
+                    self.command_notice = Some((
+                        ctx.input(|i| i.time) + 4.,
+                        self.t(
+                            "Could not copy this selection. The clipboard is unchanged.",
+                            "无法复制当前选区，剪贴板内容未变。",
+                        )
+                        .into(),
+                    ));
+                } else {
+                    // An invalid geometry pick (for example a lone vertex)
+                    // must not silently paste a previous object.
+                    self.clip = None;
+                }
             }
             return;
         }
@@ -1609,7 +1710,19 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             Cut if self.is_native() => self.request_cut(),
             #[cfg(not(target_arch = "wasm32"))]
-            Copy if self.is_native() => self.copy_native(),
+            Copy if self.is_native() => {
+                self.copy_native();
+                if self.error.is_none() && self.geometry_and_guides() {
+                    self.command_notice = Some((
+                        ctx.input(|i| i.time) + 4.,
+                        self.t(
+                            "Copied geometry only. Guides stayed in place.",
+                            "已复制几何体，辅助对象未复制。",
+                        )
+                        .into(),
+                    ));
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Paste if self.is_native() => self.start_native_paste(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1628,7 +1741,7 @@ impl Workbench {
             SelectAll | InvertSelection => self.select_editable(action == InvertSelection),
             JoinSegments => self.open_join_segments(ctx),
             SelectNone => self.select([], Modifiers::NONE),
-            MakeComponent => self.open_make_component(),
+            MakeComponent => self.open_make_component(ctx),
             MakeUnique => {
                 let ids = self.component_targets();
                 self.edit(ctx, json!({"op":"component_unique", "ids":ids}));
@@ -2112,6 +2225,8 @@ impl Workbench {
             .then(|| self.repeat_label())
             .flatten();
         let title = match action {
+            Cut if self.geometry_and_guides() => self.t("Cut Geometry Only", "仅剪切几何体"),
+            Copy if self.geometry_and_guides() => self.t("Copy Geometry Only", "仅复制几何体"),
             MakeGroup if self.geometry_and_guides() => {
                 self.t("Group Geometry Only", "仅将几何体建组")
             }
@@ -2122,9 +2237,22 @@ impl Workbench {
         };
         let item = chrome::menu_row(ui, title, &shortcut, checked, enabled);
         #[cfg(not(target_arch = "wasm32"))]
-        if action == MakeGroup && !enabled && self.edit_instances.is_some() {
-            item.on_disabled_hover_text(self.family_group_hint());
+        if action == MakeComponent && !enabled && let Some(hint) = self.component_container_hint() {
+            item.on_disabled_hover_text(hint);
             return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if action == MakeGroup && !enabled && let Some(hint) = self.group_block_hint() {
+            item.on_disabled_hover_text(hint);
+            return;
+        }
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        if action == MakeUnique && enabled {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-context-unique"), item.rect.center()));
+        }
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        if action == MakeGroup && enabled {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-context-group"), item.rect.center()));
         }
         #[cfg(any(test,feature="qa-benchmark"))]
         if action == TexturePosition && enabled {
@@ -2381,6 +2509,11 @@ impl Workbench {
             }
             if !self.selected_guides.is_empty() {
                 if self.geometry_and_guides() {
+                    if self.enabled(Copy, ui.ctx()) {
+                        self.menu_item(ui, Cut);
+                        self.menu_item(ui, Copy);
+                        ui.separator();
+                    }
                     self.menu_item(ui, MakeGroup);
                     self.menu_item(ui, MakeComponent);
                     for action in [Tool(super::Tool::Scale), PreciseScale, Tool(super::Tool::Flip)] {
@@ -2416,7 +2549,8 @@ impl Workbench {
                         && (!matches!(action, EnterGroup | Explode | Lock | Rename | RenameSelection | PreciseScale | Tool(super::Tool::ChangeAxes) | ReverseFaces | OrientFaces | SoftenEdges | HardenEdges)
                             || self.enabled(action, ui.ctx()))
                         && (!matches!(action, MakeComponent | MakeUnique | ReplaceComponent | SplitComponent | EditSolidText)
-                            || self.enabled(action, ui.ctx()))
+                            || self.enabled(action, ui.ctx())
+                            || action == MakeComponent && self.component_container_hint().is_some())
                     {
                         self.menu_item(ui, action);
                     }
@@ -2732,23 +2866,18 @@ impl Workbench {
                         NameTarget::Object(rows) => rows.current(self, ctx, Action::Rename),
                         NameTarget::PictureComponent(picks) => self.reference_selection() == picks.as_slice()
                             && self.enabled(Action::MakeComponent, ctx),
-                        NameTarget::LocalComponent {
-                            session,
-                            revision,
-                            part,
-                        } => {
-                            self.session.as_ref() == Some(session)
-                                && self.modeling.revision() == Some(revision.as_str())
-                                && self.enabled(Action::MakeComponent, ctx)
-                                && self
-                                    .part_selection
-                                    .as_ref()
-                                    .is_some_and(|p| std::sync::Arc::ptr_eq(p, part))
+                        NameTarget::LocalComponent { rows, from_owners, part } => {
+                            rows.current(self, ctx, Action::MakeComponent)
+                                && if *from_owners {
+                                    self.part_selection.is_none()
+                                } else {
+                                    self.part_selection.as_ref()
+                                        .is_some_and(|p| std::sync::Arc::ptr_eq(p, part))
+                                }
                         }
-                        NameTarget::Component(ids) => {
+                        NameTarget::Component(rows) => {
                             !self.component_from_parts()
-                                && *ids == self.selected
-                                && self.enabled(Action::MakeComponent, ctx)
+                                && rows.current(self, ctx, Action::MakeComponent)
                         }
                         _ => true,
                     };
@@ -2839,8 +2968,8 @@ impl Workbench {
                             NameTarget::Object(rows) => {
                                 json!({"op":"object_rename", "id":rows.ids.first(), "name":name})
                             }
-                            NameTarget::Component(ids) => {
-                                json!({"op":"component_make", "ids":ids, "name":name})
+                            NameTarget::Component(rows) => {
+                                json!({"op":"component_make", "ids":rows.ids, "name":name})
                             }
                             #[cfg(not(target_arch = "wasm32"))]
                             NameTarget::PictureComponent(_) => {

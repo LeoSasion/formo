@@ -871,7 +871,8 @@ impl Workbench {
                         if command["op"] == "component_unique" {
                             self.name_unique_components(&mut request);
                         }
-                        self.submit_native(ctx, request, update);
+                        let regroup = matches!(command["op"].as_str(), Some("make_group" | "component_make"));
+                        self.submit_native_edit(ctx, request, update, regroup);
                     }
                     Err(error) => {
                         self.error = Some(error);
@@ -893,7 +894,18 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn submit_native(&mut self, ctx: &Context, mut request: formo_api::Request, update: Update) {
+    fn submit_native(&mut self, ctx: &Context, request: formo_api::Request, update: Update) {
+        self.submit_native_edit(ctx, request, update, false);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn submit_native_edit(
+        &mut self,
+        ctx: &Context,
+        mut request: formo_api::Request,
+        update: Update,
+        regroup: bool,
+    ) {
         if self.busy || !self.is_native() {
             return;
         }
@@ -901,7 +913,15 @@ impl Workbench {
             if request.base.is_none() {
                 request.base = Some(revision.to_owned());
             }
-            let job = if self.edit_path.is_empty() {
+            let job = if regroup && self.edit_path.is_empty() && self.geometry_and_guides() {
+                // Guides stay in the document root. They belong to the
+                // pre-gesture selection, never to the new group definition.
+                crate::native::Job::RegroupWithGuides {
+                    session,
+                    request,
+                    guides: self.selected_guides.keys().copied().collect(),
+                }
+            } else if self.edit_path.is_empty() {
                 crate::native::Job::Command { session, request }
             } else {
                 crate::native::Job::ScopedCommand {
@@ -2134,6 +2154,12 @@ impl Workbench {
         self.finish_gesture(line_closed);
         #[cfg(not(target_arch = "wasm32"))]
         if native_edit && !changed_context && !replaced && accept_selection
+            && let Some(rows) = snapshot.history_selection
+        {
+            self.restore_history_selection(*rows);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if native_edit && !changed_context && !replaced && accept_selection
             && let Some(seed) = &self.array_seed
         {
             if let Some(rows) = snapshot.copied_selection
@@ -2200,6 +2226,61 @@ impl Workbench {
         }
         #[cfg(windows)]
         self.refresh_photo_match(replaced);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn restore_history_selection(&mut self, rows: crate::api::HistorySelection) {
+        // A welded member's owner can include untouched faces. Never retain
+        // the fallback object selection when its exact parts are unavailable.
+        self.selected.clear();
+        self.hidden_selection.clear();
+        self.focused_object = None;
+        self.part_selection = None;
+        self.selected_guides.clear();
+        self.annotations.selected_dimensions.clear();
+        self.annotations.selected_labels.clear();
+
+        // Guide indices address the document, not the visible list. Keep
+        // mixed selections atomic if a row is hidden, locked or clipped.
+        let crate::api::HistorySelection {
+            geometry: rows, mut guides, mut dimensions, mut labels,
+        } = rows;
+        for indices in [&mut guides, &mut dimensions, &mut labels] {
+            indices.sort_unstable();
+            if indices.windows(2).any(|w| w[0] == w[1]) {
+                return;
+            }
+        }
+        let picked = if guides.is_empty() {
+            Default::default()
+        } else {
+            self.viewport.select_guide_rows(|i| guides.binary_search(&i).is_ok())
+        };
+        if picked.len() != guides.len()
+            || self.dimension_names(&dimensions).is_none()
+            || self.label_names(&labels).is_none()
+        {
+            return;
+        }
+        if rows.parts.is_empty() {
+            let available = id_membership(
+                self.objects.iter()
+                    .filter(|o| o.editable && !o.hidden && !o.locked)
+                    .map(|o| &o.id),
+                rows.whole.len(),
+            );
+            if !rows.whole.iter().all(available) {
+                return;
+            }
+            self.selected = rows.whole;
+        } else {
+            let Some(parts) = self.viewport.regroup_parts(rows) else { return };
+            self.selected = parts.ids();
+            self.part_selection = Some(parts);
+        }
+        self.selected_guides = picked;
+        self.annotations.selected_dimensions = dimensions;
+        self.annotations.selected_labels = labels;
     }
 
     fn apply_outliner_selection(&mut self, ids: Vec<String>) {

@@ -264,6 +264,34 @@ struct GroupDrag {
     revision: Option<String>,
 }
 
+// The tree highlights one row per owner. A picked face and its edges
+// still count separately, even if all of them belong to one tree row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InspectorSelection {
+    items: usize,
+    objects: usize,
+}
+
+impl InspectorSelection {
+    fn label(self, chinese: bool, show_objects: bool) -> String {
+        let mut text = if chinese {
+            format!("已选 {} 项", self.items)
+        } else {
+            format!("{} selected", self.items)
+        };
+        if show_objects && self.objects > 0 && self.items > self.objects {
+            let n = self.objects;
+            if chinese {
+                text.push_str(&format!(" · 涉及 {n} 个对象"));
+            } else {
+                let unit = if n == 1 { "object" } else { "objects" };
+                text.push_str(&format!(" · {n} {unit}"));
+            }
+        }
+        text
+    }
+}
+
 fn compact_outliner(ui: &Ui) -> bool {
     ui.available_width() < 340.0
 }
@@ -1348,6 +1376,28 @@ impl Workbench {
         })
     }
 
+    fn inspector_selection(&self) -> InspectorSelection {
+        let objects = self.selected.len() + self.hidden_selection.len();
+        let geometry = self
+            .part_selection
+            .as_deref()
+            .filter(|part| part.matches(&self.selected))
+            .map_or(objects, |part| {
+                // Closed groups and component instances have no picked mesh
+                // rows. Count each occurrence once, never its shared definition.
+                part.counts().into_iter().sum::<usize>()
+                    + part.parts().filter(|row| row.closed()).count()
+                    + self.hidden_selection.len()
+            });
+        InspectorSelection {
+            items: geometry
+                + self.selected_guides.len()
+                + self.annotations.selected_labels.len()
+                + self.annotations.selected_dimensions.len(),
+            objects,
+        }
+    }
+
     fn outliner(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
         let compact = compact_outliner(ui);
@@ -1378,36 +1428,35 @@ impl Workbench {
             });
         }
         let (_, title) = ui.allocate_space(egui::vec2(width, if compact { 44.0 } else { 48.0 }));
-        ui.painter().text(
+        let heading = ui.painter().text(
             title.left_center(),
             Align2::LEFT_CENTER,
             self.t("Outliner", "模型结构"),
             chrome::medium(if compact { 18.0 } else { 20.0 }),
             INK,
         );
-        let selected = self.selected.len()
-            + self.hidden_selection.len()
-            + self.selected_guides.len()
-            + self.annotations.selected_labels.len()
-            + self.annotations.selected_dimensions.len();
+        let selected = self.inspector_selection();
         let title = if self.is_native() {
             self.outliner_order_menu(ui, title);
             title.with_max_x(title.right() - 34.)
         } else {
             title
         };
-        if selected > 0 {
-            ui.painter().text(
-                title.right_center(),
-                Align2::RIGHT_CENTER,
-                if self.chinese {
-                    format!("已选 {selected} 项")
-                } else {
-                    format!("{selected} selected")
-                },
-                FontId::proportional(14.0),
-                MUTED,
-            );
+        if selected.items > 0 {
+            let font = FontId::proportional(14.0);
+            let layout = |show_objects| {
+                ui.painter().layout_no_wrap(
+                    selected.label(self.chinese, show_objects),
+                    font.clone(),
+                    MUTED,
+                )
+            };
+            let mut text = layout(!compact);
+            if !compact && text.size().x > title.right() - heading.right() - 8.0 {
+                text = layout(false);
+            }
+            let rect = Align2::RIGHT_CENTER.anchor_size(title.right_center(), text.size());
+            ui.painter().galley(rect.min, text, MUTED);
         }
 
         let hint = self.t("Search objects…", "搜索对象…");
@@ -2484,7 +2533,12 @@ impl Workbench {
             }
         }
         let groups = closed.len();
-        Some(self.selection_counts_text([vertices, edges, faces], groups, placements - groups, 0))
+        Some(self.selection_counts_text(
+            [vertices, edges, faces],
+            groups,
+            placements - groups,
+            self.hidden_selection.len(),
+        ))
     }
 
     pub(super) fn selection_hint_text(&self) -> Option<String> {
@@ -2497,7 +2551,8 @@ impl Workbench {
         {
             return None;
         }
-        Some(self.selection_counts_text([0; 3], 0, 0, self.selected.len()).1)
+        let objects = self.selected.len() + self.hidden_selection.len();
+        Some(self.selection_counts_text([0; 3], 0, 0, objects).1)
     }
 
     fn selection_counts_text(
@@ -2561,49 +2616,30 @@ impl Workbench {
         let labels = self.annotations.selected_labels.len();
         let dimensions = self.annotations.selected_dimensions.len();
         let multi = self.multi_selection_text();
-        let count = if let Some((total, _)) = &multi {
-            Some(if self.chinese {
-                format!("已选 {total} 项")
-            } else {
-                format!("{total} items selected")
-            })
+        let selected = self.inspector_selection();
+        let mixed_aids = [ids.len(), self.selected_guides.len(), dimensions, labels]
+            .into_iter()
+            .filter(|&count| count > 0)
+            .count()
+            > 1;
+        let multiple_properties =
+            ids.len() > 1 || dimensions > 0 || labels > 0 || guides || multi.is_some();
+        let count = if multi.is_some() || mixed_aids {
+            Some(selected.label(self.chinese, false))
         } else if dimensions > 0 || labels > 0 {
-            let items = [
-                (self.t("Objects", "构件"), ids.len()),
-                (self.t("Guides", "辅助对象"), self.selected_guides.len()),
-                (self.t("Dimensions", "尺寸"), dimensions),
-                (self.t("Labels", "引线文字"), labels),
-            ];
-            Some(
-                items
-                    .into_iter()
-                    .filter(|(_, n)| *n > 0)
-                    .map(|(name, n)| format!("{name} · {n}"))
-                    .collect::<Vec<_>>()
-                    .join("   "),
-            )
+            Some(self.selection_counts_text([0; 3], 0, 0, 0).1)
         } else if guides {
             Some(format!(
                 "{} · {}",
                 self.t("Guides", "辅助对象"),
                 self.selected_guides.len().max(1)
             ))
+        } else if selected.items > 1 {
+            Some(selected.label(self.chinese, false))
         } else if curve {
             Some(self.t("1 curve selected", "已选中 1 条曲线").to_owned())
         } else {
-            (ids.len() > 1).then(|| {
-                let all_groups = objects.len() == ids.len()
-                    && objects.iter().all(|object| object.kind == "group");
-                format!(
-                    "{} {}",
-                    ids.len(),
-                    if all_groups {
-                        self.t("groups", "个组")
-                    } else {
-                        self.t("items selected", "项已选中")
-                    }
-                )
-            })
+            None
         };
         let plane = self.annotations.selected_plane_info();
         #[cfg(not(target_arch = "wasm32"))]
@@ -2670,6 +2706,17 @@ impl Workbench {
             field(ui,self.t("Frame","剖面框"),if frame {self.t("Visible","显示")} else {self.t("Hidden","隐藏")},None,false);
             return;
         }
+        // Mixed annotations can be much wider than the narrow heading.
+        // Keep the breakdown in wrapping content, without changing the controls.
+        if mixed_aids && !self.local_selection() {
+            // A triple-click can pick every edge and face of a mesh. Even
+            // though M can move it as one object, keep the picked row count.
+            if let Some((_, text)) = &multi {
+                ui.label(text.as_str());
+            } else {
+                ui.label(self.selection_counts_text([0; 3], 0, 0, ids.len()).1);
+            }
+        }
         if labels > 0 {
             ui.weak(self.t(
                 "M moves text ends with the selection. Anchors stay fixed. Delete reviews all targets.",
@@ -2688,7 +2735,6 @@ impl Workbench {
                 "M 移动选区，Ctrl 切换复制。按 Delete 核对整个选区。",
             ));
             if !self.local_selection() {
-                ui.label(format!("{} · {}", self.t("Objects", "对象"), ids.len()));
                 if matches!(self.gesture, super::Gesture::Move { .. }) {
                     self.move_fields(ui);
                 }
@@ -2751,7 +2797,9 @@ impl Workbench {
             self.curve_properties(ui);
             return;
         }
-        if count.is_some() {
+        // Picking every edge and face of one object may still expose its
+        // single-object properties, regardless of the number in the header.
+        if multiple_properties {
             if objects.len() == ids.len() {
                 ui.scope(|ui| {
                     settings_style(ui);
@@ -3301,6 +3349,131 @@ fn outliner_display_name(name: &str) -> std::borrow::Cow<'_, str> {
         }
     }
     std::borrow::Cow::Borrowed(name)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn inspector_selection_labels_fit_compact_headers_and_distinguish_objects() {
+    let rows = InspectorSelection {
+        items: 15,
+        objects: 4,
+    };
+    assert_eq!(rows.label(true, true), "已选 15 项 · 涉及 4 个对象");
+    assert_eq!(rows.label(false, true), "15 selected · 4 objects");
+    assert_eq!(rows.label(true, false), "已选 15 项");
+    assert_eq!(rows.label(false, false), "15 selected");
+    let one = InspectorSelection {
+        items: 5,
+        objects: 1,
+    };
+    assert_eq!(one.label(false, true), "5 selected · 1 object");
+    for objects in [0, 2] {
+        let selection = InspectorSelection { items: 2, objects };
+        assert_eq!(selection.label(true, true), "已选 2 项");
+        assert_eq!(selection.label(false, true), "2 selected");
+    }
+}
+
+#[cfg(all(
+    test,
+    not(target_arch = "wasm32"),
+    feature = "standalone",
+    feature = "qa-benchmark"
+))]
+#[test]
+fn inspector_selection_counts_real_mesh_rows_instances_and_aids() {
+    use crate::native::{Job, Projects};
+    use formo_api::{Element, ElementKind};
+    use formo_core::model::CopiedSelection;
+
+    let cc = eframe::CreationContext::_new_kittest(Context::default());
+    let mut app = Workbench::build(&cc, "native:".into()).unwrap();
+    let projects = Projects::default();
+    let scene = projects.run(Job::New).unwrap();
+    let request = serde_json::from_value(json!({
+        "version":1,"action":"apply","unit":"m","base":scene.revision,
+        "steps":[
+            {"op":"rectangle","size":[1,1]},
+            {"op":"rectangle","size":[1,1],"origin":[2,0,0]},
+            {"op":"rectangle","size":[1,1],"origin":[4,0,0]},
+            {"op":"rectangle","size":[1,1],"origin":[6,0,0]},
+            {"op":"rectangle","size":[1,1],"origin":[8,0,0],"as":"panel"},
+            {"op":"make_component","target":{"ref":"panel"}},
+            {"op":"instance","target":{"ref":"panel"},"origin":[10,0,0]},
+            {"op":"add_guide","point":[0,1,0]}
+        ]
+    }))
+    .unwrap();
+    let snapshot = projects
+        .run(Job::Command {
+            session: scene.session,
+            request,
+        })
+        .unwrap();
+    app.native = Some(projects);
+    app.apply_snapshot(snapshot, Update::Opened, None);
+    let ids: Vec<_> = app.objects.iter().map(|o| o.id.clone()).collect();
+    assert_eq!(ids.len(), 6);
+    // Four faces with eleven picked edges and four different owners.
+    let mut rows = CopiedSelection::default();
+    for (i, id) in ids[..4].iter().enumerate() {
+        let mut local = vec![Element {
+            kind: ElementKind::Face,
+            index: 0,
+        }];
+        for index in 0..if i == 0 { 2 } else { 3 } {
+            local.push(Element {
+                kind: ElementKind::Edge,
+                index,
+            });
+        }
+        rows.parts.insert(id.clone(), local);
+    }
+    for (expected, whole) in [(15, vec![]), (17, ids[4..].to_vec())] {
+        let parts = app
+            .viewport
+            .copied_parts(CopiedSelection {
+                whole,
+                parts: rows.parts.clone(),
+            })
+            .unwrap();
+        app.selected = parts.ids();
+        app.part_selection = Some(parts);
+        let totals = app.inspector_selection();
+        assert_eq!(totals.objects, app.selected.len());
+        assert_eq!(totals.items, expected);
+        assert_eq!(app.multi_selection_text().unwrap().0, totals.items);
+    }
+    app.selected_guides = app.viewport.select_guide_rows(|_| true);
+    app.annotations.selected_dimensions = vec![0, 1];
+    app.annotations.selected_labels = vec![0];
+    assert_eq!(
+        app.inspector_selection(),
+        InspectorSelection {
+            items: 21,
+            objects: 6
+        }
+    );
+    assert_eq!(app.multi_selection_text().unwrap().0, 21);
+    // A stale partial selection cannot contribute to a new outliner pick.
+    app.selected = ids[..1].to_vec();
+    app.hidden_selection = ids[1..2].to_vec();
+    assert_eq!(
+        app.inspector_selection(),
+        InspectorSelection {
+            items: 6,
+            objects: 2
+        }
+    );
+    app.selected.clear();
+    app.hidden_selection.clear();
+    assert_eq!(
+        app.inspector_selection(),
+        InspectorSelection {
+            items: 4,
+            objects: 0
+        }
+    );
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

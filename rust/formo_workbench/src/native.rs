@@ -92,6 +92,11 @@ pub(crate) struct PullProbe {
     pub levels: Vec<formo_api::PullLevel>,
 }
 
+pub(crate) enum CapturePurpose {
+    Clipboard,
+    MemberCopy,
+}
+
 pub(crate) enum ClipMotion {
     Translate(Vec<[f64; 3]>),
     Rotate {
@@ -99,6 +104,11 @@ pub(crate) enum ClipMotion {
         pivot: [f64; 3],
         degrees: Vec<f64>,
     },
+}
+
+pub(crate) enum ReviewedGuides {
+    Remove(Vec<usize>),
+    KeepForCut(Vec<usize>),
 }
 
 pub(crate) enum Job {
@@ -167,6 +177,11 @@ pub(crate) enum Job {
         path: Vec<String>,
         base: String,
         value: formo_core::model::ProfileValue,
+    },
+    RegroupWithGuides {
+        session: String,
+        request: Request,
+        guides: Vec<usize>,
     },
     ScopedCommand {
         session: String,
@@ -243,7 +258,7 @@ pub(crate) enum Job {
         session: String,
         base: String,
         whole: Vec<String>,
-        guides: Vec<usize>,
+        guides: ReviewedGuides,
         labels: Vec<usize>,
         dimensions: Vec<usize>,
         parts: std::collections::BTreeMap<String, Vec<formo_api::Element>>,
@@ -688,11 +703,11 @@ impl Projects {
         first: &str,
         count: usize,
     ) -> Option<formo_core::model::CopiedSelection> {
-        let projects = self.lock().ok()?;
-        let project = projects.get(session)?;
+        let mut projects = self.lock().ok()?;
+        let project = projects.get_mut(session)?;
         project
             .document
-            .copied_selection(base, first, count, &project.scope.ids)
+            .confirmed_copy_selection(base, first, count, &project.scope.ids)
     }
 
     pub(crate) fn group_removal_review(
@@ -885,13 +900,19 @@ impl Projects {
         base: &str,
         path: &[String],
         selection: Vec<(String, Vec<formo_api::Element>)>,
+        purpose: CapturePurpose,
     ) -> Option<Arc<formo_core::model::GeometryClip>> {
         let projects = self.lock().ok()?;
         let project = projects.get(session)?;
         if project.scope.ids != path {
             return None;
         }
-        let captured = if let Some(expected) = project.scope.family {
+        let captured = if matches!(purpose, CapturePurpose::MemberCopy) {
+            if project.scope.family.is_some() {
+                return None;
+            }
+            project.document.capture_member_copy(base, path, selection)
+        } else if let Some(expected) = project.scope.family {
             let (Some(occurrence), [(id, elements)]) = (path.last(), selection.as_slice()) else {
                 return None;
             };
@@ -1138,6 +1159,9 @@ impl Projects {
                 if let Some(error) = reply.error {
                     return Err(if chinese {
                         match error.code.as_str() {
+                            "legacy_last_component" => {
+                                "旧版文件不能保留未放置的组件定义。请至少保留一个原组件实例。".into()
+                            }
                             "last_component" => {
                                 "组件包含受保护的数据，请保留一个原组件实例。".into()
                             }
@@ -1414,11 +1438,17 @@ impl Projects {
                     .push(formo_api::Step::SetMaterialTexture { name, image: None });
                 return self.run_editor_request(session, request, true, &[]);
             }
+            Job::RegroupWithGuides { session, request, guides } => {
+                return self.run_selection_request(session, request, false, &[], guides);
+            }
             Job::Command { session, request } => {
                 // Only a user history action can reapply a previously
                 // confirmed removal. Recipes and guest grants remain separate.
                 let remove = request.action == formo_api::Action::Redo;
-                return self.run_editor_request(session, request, remove, &[]);
+                let detach = Self::detaches_components_only(&request);
+                let mut snapshot = self.run_editor_request(session, request, remove, &[])?;
+                snapshot.preserves_parts |= detach;
+                return Ok(snapshot);
             }
             Job::Dimension {
                 session,
@@ -1627,10 +1657,33 @@ impl Projects {
                         },
                     });
                 }
-                if !guides.is_empty() {
-                    request
-                        .steps
-                        .push(formo_api::Step::RemoveGuides { indices: guides });
+                match guides {
+                    ReviewedGuides::KeepForCut(retained) => {
+                        let mut projects = self.lock()?;
+                        let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                        let local = !matches!(request.steps.as_slice(), [formo_api::Step::RemoveObjects { .. }]);
+                        let instances = reviewed.ok_or("请重新核对剪切范围。")?;
+                        if !path.is_empty() || !project.scope.ids.is_empty() || !labels.is_empty()
+                            || local && !commands::bind_local(project, &mut request)?
+                        {
+                            return Err("编辑范围已改变，请重新核对剪切范围。".into());
+                        }
+                        let reply = project.document.cut_reviewed_geometry(
+                            Access { remove: true, ..Access::OWNER },
+                            request,
+                            &instances,
+                            retained,
+                        );
+                        if let Some(error) = reply.error {
+                            return Err(removal_failure(error));
+                        }
+                        project.last_edit = None;
+                        return project.snapshot(Vec::new());
+                    }
+                    ReviewedGuides::Remove(indices) if !indices.is_empty() => {
+                        request.steps.push(formo_api::Step::RemoveGuides { indices });
+                    }
+                    ReviewedGuides::Remove(_) => {}
                 }
                 if !labels.is_empty() {
                     request.steps.push(formo_api::Step::EditLeader {
@@ -1870,12 +1923,45 @@ impl Projects {
         Ok(snapshot)
     }
 
+    // Make Unique forks definitions but keeps root occurrence IDs and all
+    // loose mesh rows. Its optional final rename covers only detached roots.
+    // Never infer index stability for history or a batch with any other edit.
+    fn detaches_components_only(request: &Request) -> bool {
+        use formo_api::{Action, EditTargets, ObjectEdit, Step, Target};
+        if request.action != Action::Apply || request.base.is_none() || request.operation_id.is_some() {
+            return false;
+        }
+        let (steps, renamed) = match request.steps.as_slice() {
+            [steps @ .., Step::EditObjects {
+                targets: EditTargets::Items(items),
+                edit: ObjectEdit::Rename { names },
+            }] if !items.is_empty() && names.len() == items.len() => (steps, items.as_slice()),
+            steps => (steps, &[][..]),
+        };
+        !steps.is_empty()
+            && steps.iter().all(|s| matches!(s, Step::MakeUnique { target: Target::Id { .. } }))
+            && renamed.iter().all(|id| {
+                steps.iter().any(|s| matches!(s, Step::MakeUnique { target } if target == id))
+            })
+    }
+
     fn run_editor_request(
+        &self,
+        session: String,
+        request: Request,
+        remove: bool,
+        path: &[String],
+    ) -> Result<Snapshot, String> {
+        self.run_selection_request(session, request, remove, path, Vec::new())
+    }
+
+    fn run_selection_request(
         &self,
         session: String,
         mut request: Request,
         remove: bool,
         path: &[String],
+        regroup_guides: Vec<usize>,
     ) -> Result<Snapshot, String> {
         let mut projects = self.lock()?;
         let project = projects.get_mut(&session).ok_or("文档已关闭")?;
@@ -2022,7 +2108,11 @@ impl Projects {
                 &RequestControl::default(),
             )
         } else {
-            let reply = project.document.execute_gesture(request);
+            let reply = if regroup_guides.is_empty() {
+                project.document.execute_gesture(request)
+            } else {
+                project.document.execute_regroup_gesture(request, regroup_guides)
+            };
             if !reply.events.is_empty() {
                 project.last_edit = None;
             }
@@ -2176,6 +2266,25 @@ impl Projects {
                 .and_then(|p| p.members.first()).cloned();
         }
         snapshot.hid_elements = hid_elements;
+        // The snapshot can leave a deleted editing scope during history.
+        // Resolve against the resulting scope while the project is locked.
+        if !relocating && let [event] = reply.events.as_slice() {
+            let document = &project.document;
+            let scope = &project.scope.ids;
+            use crate::api::HistorySelection;
+            snapshot.history_selection = document
+                .regroup_rows(event, scope)
+                .map(|(geometry, guides)| HistorySelection { geometry, guides, ..Default::default() })
+                .or_else(|| document.erased_rows(event, scope).map(
+                    |(geometry, guides, dimensions, labels)| HistorySelection {
+                        geometry, guides, dimensions, labels,
+                    },
+                ))
+                .or_else(|| document.history_copy_rows(event, scope).map(
+                    |(geometry, guides)| HistorySelection { geometry, guides, ..Default::default() },
+                ))
+                .map(Box::new);
+        }
         if changes.is_some_and(|c| c.guides_changed) {
             snapshot.track_added_guides(&reply.results);
         }

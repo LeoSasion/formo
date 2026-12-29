@@ -206,9 +206,13 @@ impl Dimension {
         self.endpoints().flat_map(|(_, a)| &a.path)
     }
 
-    pub(super) fn references(&self, id: &str) -> bool {
+    pub(super) fn anchor_leaf_ids(&self) -> impl Iterator<Item = &str> {
         self.endpoints()
-            .any(|(_, a)| a.path.last().is_some_and(|leaf| leaf == id))
+            .filter_map(|(_, anchor)| anchor.path.last().map(String::as_str))
+    }
+
+    pub(super) fn references(&self, id: &str) -> bool {
+        self.anchor_leaf_ids().any(|leaf| leaf == id)
     }
 }
 
@@ -647,11 +651,7 @@ struct Layout<'a> {
 
 impl<'a> Layout<'a> {
     fn for_rows(rows: &[Dimension], tree: &FileTree<'a>) -> Result<Self> {
-        let wanted: HashSet<_> = rows
-            .iter()
-            .flat_map(Dimension::endpoints)
-            .filter_map(|(_, a)| a.path.last().map(String::as_str))
-            .collect();
+        let wanted: HashSet<_> = rows.iter().flat_map(Dimension::anchor_leaf_ids).collect();
         let mut layout = Self::default();
         if !wanted.is_empty() {
             let mut path = Vec::new();

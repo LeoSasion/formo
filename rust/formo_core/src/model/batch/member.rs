@@ -761,9 +761,12 @@ impl<'a, H: Host> Batch<'a, H> {
             })?;
             let mut full = path.clone();
             full.push(part.id.clone());
-            let Some((mesh, slots)) =
-                self.selection_subset(&object, mesh, Some(full), &handle, &part.elements)?
-            else {
+            let subset = self.selection_subset(&object, mesh, Some(full), &handle, &part.elements)?;
+            if self.regroup_containers {
+                std::sync::Arc::make_mut(self.patch.regroup_parts.get_or_insert_with(Default::default))
+                    .insert(part.id.clone(), part.elements.clone());
+            }
+            let Some((mesh, slots)) = subset else {
                 whole.push(part.id);
                 continue;
             };

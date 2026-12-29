@@ -33,7 +33,16 @@ impl StarterModel {
     }
 }
 
+// A direct M/Q copy and a clipboard paste can stamp identical geometry.
+// Only the gesture has an observed selection to restore on its first undo.
+struct MemberCopy {
+    revision: String,
+    parent: Vec<String>,
+    selection: Arc<super::CopiedSelection>,
+}
+
 pub struct GeometryClip {
+    member_copy: Option<Box<MemberCopy>>,
     resources: Option<Box<crate::model::ModelResources>>,
     id: uuid::Uuid,
     document: String,
@@ -75,8 +84,8 @@ impl Paste<'_> {
         }
     }
 
-    pub(super) fn series(&self) -> super::array::Series {
-        super::array::Series::paste(self.clip.id, self.path, self.placements)
+    pub(super) fn series(&self, source: Option<Arc<super::CopiedSelection>>) -> super::array::Series {
+        super::array::Series::paste(self.clip.id, self.path, self.placements, source)
     }
 }
 
@@ -396,6 +405,30 @@ impl Document {
         path: &[String],
         selection: Vec<(String, Vec<Element>)>,
     ) -> Result<GeometryClip> {
+        self.capture_rows(base, path, selection, false)
+    }
+
+    /// Capture a direct move-copy or rotate-copy in an open ordinary group.
+    /// Retain the validated rows separately from the frozen placement mesh.
+    pub fn capture_member_copy(
+        &self,
+        base: &str,
+        path: &[String],
+        selection: Vec<(String, Vec<Element>)>,
+    ) -> Result<GeometryClip> {
+        if path.is_empty() {
+            return fail("scope", "Select direct children in an open group.");
+        }
+        self.capture_rows(base, path, selection, true)
+    }
+
+    fn capture_rows(
+        &self,
+        base: &str,
+        path: &[String],
+        selection: Vec<(String, Vec<Element>)>,
+        member_copy: bool,
+    ) -> Result<GeometryClip> {
         if self.ctx.revision() != base || path.len() > hierarchy::MAX_DEPTH {
             return fail("conflict", "Select geometry in the current revision.");
         }
@@ -419,13 +452,33 @@ impl Document {
         let mut batch = Batch::new(self, Unit::M, true, &control);
         let mut seen = HashSet::new();
         let mut rows = Vec::with_capacity(selection.len());
+        let mut picked = member_copy.then(super::CopiedSelection::default);
         for (id, elements) in selection {
             if !seen.insert(id.clone()) {
                 return fail("selection", "Select each source only once.");
             }
-            rows.push(batch.capture_row(path, id, &elements, inherited)?);
+            let row = batch.capture_row(path, id, &elements, inherited)?;
+            if let Some(pick) = &mut picked {
+                if elements.is_empty() {
+                    pick.whole.push(row.object.id.clone());
+                } else {
+                    pick.parts.insert(row.object.id.clone(), elements);
+                }
+            }
+            rows.push(row);
         }
-        self.freeze_geometry(rows)
+        let mut clip = self.freeze_geometry(rows)?;
+        if let Some(selection) = picked {
+            if !clip.includes_group() {
+                return fail("scope", "Select a subgroup or component instance.");
+            }
+            clip.member_copy = Some(Box::new(MemberCopy {
+                revision: base.to_owned(),
+                parent: path.to_vec(),
+                selection: Arc::new(selection),
+            }));
+        }
+        Ok(clip)
     }
 
     /// Copy selected elements out of an open leaf component. Read local
@@ -762,6 +815,7 @@ impl Document {
             paints.push((name.clone(), *rgb, images.get(name).map(|t| Arc::clone(t))));
         }
         Ok(GeometryClip {
+            member_copy: None,
             resources: None,
             id: uuid::Uuid::new_v4(),
             document: self.ctx.document_id.clone(),
@@ -1014,7 +1068,12 @@ impl Document {
         }
         // Only an immediately continued paste series can reuse destination
         // owners. Relayout above withdraws all old placements and starts fresh.
-        let series = plan.series();
+        // Extensions have a new revision. Their undo selects the prior
+        // copies through the confirmed array prefix, never the old source.
+        let source = clip.member_copy.as_ref()
+            .filter(|m| family.is_none() && m.parent == path && m.revision == base)
+            .map(|m| Arc::clone(&m.selection));
+        let series = plan.series(source);
         let prior = if clip.definitions.is_empty() {
             None
         } else {

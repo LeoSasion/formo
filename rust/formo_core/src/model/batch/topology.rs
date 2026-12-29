@@ -269,6 +269,11 @@ impl<H: Host> Batch<'_, H> {
         Ok(mesh)
     }
 
+    fn remember_root_parts(&mut self, id: String, elements: Vec<Element>) {
+        std::sync::Arc::make_mut(self.patch.regroup_parts.get_or_insert_with(Default::default))
+            .insert(id, elements);
+    }
+
     pub(super) fn copy_elements(
         &mut self,
         target: Target,
@@ -277,6 +282,9 @@ impl<H: Host> Batch<'_, H> {
         alias: Option<String>,
     ) -> Result<Outcome> {
         let (mut object, mesh, _, _) = self.selected_mesh(target, expected, &elements, false)?;
+        if self.remember_component_parts {
+            self.remember_root_parts(object.id.clone(), elements);
+        }
         object.id = self.new_root_id(alias)?;
         Ok(self.insert_placement(object, Some(mesh))?.outcome())
     }
@@ -323,9 +331,17 @@ impl<H: Host> Batch<'_, H> {
             for i in 0..3 {
                 corner[i] = corner[i].min(bounds[0][i]);
             }
+            // Even an absorbed root was picked as rows. Undo must not
+            // promote it to an object selection or add implicit face edges.
             if complete {
+                if self.remember_component_parts {
+                    self.remember_root_parts(part.id.clone(), part.elements);
+                }
                 whole.push(part.id);
             } else {
+                if self.remember_component_parts {
+                    self.remember_root_parts(part.id, part.elements.clone());
+                }
                 self.step(
                     Step::EditTopology {
                         target,
@@ -402,6 +418,9 @@ impl<H: Host> Batch<'_, H> {
                 &part.elements,
                 false,
             )?;
+            if self.regroup_containers {
+                self.remember_root_parts(object.id.clone(), part.elements);
+            }
             let child = self.child_id()?;
             if H::CURVE_BINDINGS && !slots.is_empty() {
                 self.patch

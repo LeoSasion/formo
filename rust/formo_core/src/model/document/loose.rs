@@ -462,7 +462,11 @@ impl Document {
             return Ok(false);
         }
         let created = !patch.created.is_empty();
-        let lifted = matches!(results.as_slice(), [Outcome::Reparented { .. }]);
+        let mut lifted_rows = match results.as_slice() {
+            [Outcome::Reparented { ids, .. }] => Some(super::array::LiftedRows::new(ids)),
+            _ => None,
+        };
+        let lifted = lifted_rows.is_some();
         let mut placements: std::collections::HashMap<_, _> = patch
             .edited
             .iter()
@@ -635,6 +639,7 @@ impl Document {
                 let Some(mut plan) = plan else {
                     continue;
                 };
+                let incoming_owner = (lifted && first).then(|| owner.id.clone());
                 if first {
                     if restore_arc || stationary_arc {
                         if let [Outcome::Reparented { parent, ids }] = results.as_mut_slice() {
@@ -671,7 +676,7 @@ impl Document {
                 }
                 // A previously edited source needs composition of its own
                 // changes. Leave the selection unresolved in that case.
-                let incoming = if created && !first && !patch.geometry.contains_key(id) {
+                let incoming = if lifted || created && !first && !patch.geometry.contains_key(id) {
                     plan.incoming.take()
                 } else {
                     None
@@ -691,7 +696,14 @@ impl Document {
                         &change,
                     )?;
                 }
-                if let Some(rows) = incoming {
+                if lifted {
+                    let source = incoming_owner.as_deref().unwrap_or(id);
+                    if lifted_rows.as_mut().is_some_and(|rows| {
+                        rows.join(&owner.id, source, &change, incoming.as_ref()).is_none()
+                    }) {
+                        lifted_rows = None;
+                    }
+                } else if let Some(rows) = incoming {
                     contacts.push(Contact {
                         owner: owner.id.clone(),
                         source: id.clone(),
@@ -768,6 +780,9 @@ impl Document {
             plan.contacts = contacts;
             patch.attribute_topics.include(plan.topics);
             patch.joined = Some(Box::new(plan));
+        }
+        if let Some(rows) = lifted_rows {
+            rows.remember(patch);
         }
         if !lifted {
             changed.extend(patch.created.iter().map(|c| Outcome::Object {

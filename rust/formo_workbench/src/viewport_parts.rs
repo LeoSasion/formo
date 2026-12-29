@@ -315,6 +315,36 @@ impl Geometry {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Geometry {
+    // Right-clicking an endpoint of a selected edge keeps the same command
+    // target. A face alone does not select its rim. Compare vertex ordinals
+    // in this occurrence rather than positions shared by different objects.
+    fn selected_endpoint(&self, part: &PartSelection, vertex: usize) -> bool {
+        if part.whole || part.vertices.iter().any(|&(i, _)| i == vertex) {
+            return true;
+        }
+        if part.edges.is_empty() {
+            return false;
+        }
+        let Some(source) = self
+            .editable_sources
+            .get(&part.id)
+            .and_then(|&i| self.pick_sources.get(i))
+        else {
+            return false;
+        };
+        let edges: Vec<_> = part
+            .edges
+            .iter()
+            .map(|&index| formo_api::Element {
+                kind: formo_api::ElementKind::Edge,
+                index,
+            })
+            .collect();
+        source
+            .selection_vertices(&edges)
+            .is_some_and(|mask| mask.get(vertex) == Some(&true))
+    }
+
     fn update_parts(&self, part: &mut PartSelection) -> bool {
         let Some(source) = self
             .editable_sources
@@ -1043,7 +1073,8 @@ impl Viewport {
             && match p.grip.kind {
                 "face" => prev.faces.contains(&p.grip.index),
                 "edge" => prev.edges.contains(&p.grip.index),
-                _ => prev.vertices.iter().any(|&(v, _)| v == p.grip.index),
+                "vertex" => self.geometry.selected_endpoint(prev, p.grip.index),
+                _ => false,
             }
         {
             return Some(BoundaryPick::Selected(Arc::clone(group)));
@@ -1145,10 +1176,52 @@ impl Viewport {
         &self,
         rows: formo_core::model::CopiedSelection,
     ) -> Option<Arc<PartSelection>> {
-        let mut ids = rows.whole;
-        ids.extend(rows.parts.keys().cloned());
+        self.visible_parts(rows.whole, &rows.parts)
+    }
+
+    // A copy may intentionally select just its visible rows. Restoring a
+    // regroup instead requires every original row in this exact edit scope.
+    // Never let an incomplete match become a move of the entire owner.
+    pub(crate) fn regroup_parts(
+        &self,
+        rows: formo_core::model::CopiedSelection,
+    ) -> Option<Arc<PartSelection>> {
+        if rows.parts.is_empty() {
+            return None;
+        }
+        let count = rows.whole.len() + rows.parts.len();
+        let selected = self.visible_parts(rows.whole, &rows.parts)?;
+        if selected.parts().count() != count {
+            return None;
+        }
+        for owner in selected.parts() {
+            if let Some(expected) = rows.parts.get(&owner.id) {
+                // select_rows intersects the input with visible original
+                // indices and deduplicates them. Any missing row changes
+                // the count, including inaccessible edges and stale faces.
+                if expected.len() != owner.edges.len() + owner.faces.len() {
+                    return None;
+                }
+            } else if !owner.closed() {
+                // A complete leaf in an open group is still a local row.
+                let g = &self.geometry;
+                let source = g.pick_sources.get(*g.editable_sources.get(&owner.id)?)?;
+                if !source.selection_covers_mesh(owner.edges.len(), owner.faces.len()) {
+                    return None;
+                }
+            }
+        }
+        Some(selected)
+    }
+
+    fn visible_parts(
+        &self,
+        mut ids: Vec<String>,
+        parts: &std::collections::BTreeMap<String, Vec<formo_api::Element>>,
+    ) -> Option<Arc<PartSelection>> {
+        ids.extend(parts.keys().cloned());
         let BoundaryPick::Selected(parts) =
-            self.geometry.select_rows(&ids, false, &[], None, Some(&rows.parts))?
+            self.geometry.select_rows(&ids, false, &[], None, Some(parts))?
         else {
             return None;
         };

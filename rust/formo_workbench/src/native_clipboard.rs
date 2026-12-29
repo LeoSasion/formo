@@ -41,7 +41,14 @@ impl Workbench {
     pub(super) fn can_copy_native(&self) -> bool {
         !self.selected.is_empty()
             && self.hidden_selection.is_empty()
-            && self.selected_guides.is_empty()
+            // At the root the clipboard represents the geometry only. A
+            // guide must never imply permission to copy across edit scopes.
+            && (self.selected_guides.is_empty()
+                || self.edit_path.is_empty()
+                    && self.python_console.edit_ids.is_empty()
+                    && self.edit_instances.is_none()
+                    && self.annotations.selected_plane.is_none()
+                    && self.reference_selection().is_empty())
             && self.annotations.selected_labels.is_empty()
             && self.annotations.selected_dimensions.is_empty()
             && self.part_selection.as_ref().map_or_else(
@@ -247,7 +254,10 @@ impl Workbench {
             })
     }
 
-    fn freeze_selection(&self) -> Option<std::sync::Arc<formo_core::model::GeometryClip>> {
+    fn freeze_selection(
+        &self,
+        purpose: crate::native::CapturePurpose,
+    ) -> Option<std::sync::Arc<formo_core::model::GeometryClip>> {
         let selection = if let Some(p) = self.part_selection.as_ref().filter(|p| p.partial()) {
             if p.others.is_empty() {
                 vec![(p.id.clone(), p.elements())]
@@ -276,10 +286,16 @@ impl Workbench {
             self.modeling.revision()?,
             &self.python_console.edit_ids,
             selection,
+            purpose,
         )
     }
 
     pub(super) fn capture_clip(&self) -> Option<Clip> {
+        if !self.can_copy_native() {
+            return None;
+        }
+        // Only picked model rows contribute to the reference corner,
+        // preview, paste recipe and subsequent array placements.
         let part = self.part_selection.as_deref().filter(|p| p.partial());
         let (reference, mesh) = self.viewport.clip_preview(&self.selected, part)?;
         let command = match part {
@@ -295,10 +311,13 @@ impl Workbench {
                 cmd
             }
         };
-        let frozen = self.freeze_selection();
-        if !self.edit_path.is_empty()
-            && part.is_some_and(|p| p.parts().any(|p| p.closed()))
-            && frozen.is_none()
+        let frozen = self.freeze_selection(crate::native::CapturePurpose::Clipboard);
+        // Mixed picks must pass the complete geometry capture. Do not
+        // fall back to a live recipe for a protected or incomplete source.
+        if frozen.is_none()
+            && (!self.selected_guides.is_empty()
+                || !self.edit_path.is_empty()
+                    && part.is_some_and(|p| p.parts().any(|p| p.closed())))
         {
             return None;
         }
@@ -315,14 +334,18 @@ impl Workbench {
 
     pub(super) fn copy_native(&mut self) {
         self.paste_pending = false;
-        self.clip = self.capture_clip();
-        self.error = self.clip.is_none().then(|| {
-            self.t(
-                "Select visible edges, faces or whole objects to copy.",
-                "请选择可见的边、面或完整对象进行复制。",
-            )
-            .to_owned()
-        });
+        let Some(clip) = self.capture_clip() else {
+            self.error = Some(
+                self.t(
+                    "Could not copy this selection. The clipboard is unchanged.",
+                    "无法复制当前选区，剪贴板内容未变。",
+                )
+                .to_owned(),
+            );
+            return;
+        };
+        self.clip = Some(clip);
+        self.error = None;
     }
 
     pub(super) fn start_native_paste(&mut self) {
@@ -367,6 +390,7 @@ impl Workbench {
         let rotate = command["op"] == "rotate";
         if (!rotate && command["op"] != "move")
             || command["copy"] != true
+            || !self.selected_guides.is_empty()
             || !self.can_copy_native()
         {
             self.error = Some(
@@ -378,7 +402,7 @@ impl Workbench {
             );
             return;
         }
-        let Some(frozen) = self.freeze_selection().filter(|clip| {
+        let Some(frozen) = self.freeze_selection(crate::native::CapturePurpose::MemberCopy).filter(|clip| {
             clip.includes_group() && clip.permits_path(&self.python_console.edit_ids)
         }) else {
             self.error = Some(

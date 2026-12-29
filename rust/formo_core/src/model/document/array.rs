@@ -102,6 +102,9 @@ pub(super) struct Series {
     sources: Vec<Source>,
     positions: usize,
     rotate: bool,
+    // Only the first placement of a native member copy knows the original
+    // picks. They are undo evidence, not part of the array's source identity.
+    source_pick: Option<Arc<CopiedSelection>>,
 }
 
 impl Series {
@@ -109,6 +112,7 @@ impl Series {
         id: uuid::Uuid,
         path: &[String],
         placements: crate::model::ClipPlacements<'_>,
+        source_pick: Option<Arc<CopiedSelection>>,
     ) -> Self {
         let frame = match placements {
             crate::model::ClipPlacements::Translate(_) => None,
@@ -118,6 +122,7 @@ impl Series {
             sources: vec![Source::Clipboard(id, path.to_vec(), frame)],
             positions: placements.len(),
             rotate: frame.is_some(),
+            source_pick,
         }
     }
 }
@@ -187,6 +192,7 @@ pub(super) fn sources(steps: &[Step]) -> Option<Series> {
             sources,
             positions: positions?,
             rotate: rotation?,
+            source_pick: None,
         });
     }
     if steps.len() > formo_api::MAX_STEPS {
@@ -269,12 +275,13 @@ pub(super) fn sources(steps: &[Step]) -> Option<Series> {
         sources: first,
         positions,
         rotate: rotate?,
+        source_pick: None,
     })
 }
 
 /// A native copy may append to an existing mesh. Whole placements and
 /// original element indices are separate so an empty hit never selects an owner.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct CopiedSelection {
     pub whole: Vec<String>,
     pub parts: std::collections::BTreeMap<String, Vec<Element>>,
@@ -381,7 +388,80 @@ impl CopyRows {
     }
 }
 
+/// During an explode, mark *stationary* rows. CopyRows::absorb keeps a
+/// mark on a shared interval only if both sides are marked. Inverting the
+/// result therefore includes a seam whenever either side was lifted.
+pub(super) struct LiftedRows {
+    members: BTreeSet<String>,
+    stationary: std::collections::BTreeMap<String, CopyRows>,
+}
+
+impl LiftedRows {
+    pub(super) fn new(ids: &[String]) -> Self {
+        Self {
+            members: ids.iter().cloned().collect(),
+            stationary: Default::default(),
+        }
+    }
+
+    // Consume join evidence immediately, in application order. A survivor
+    // may itself be absorbed by a later neighbour in this same transaction.
+    pub(super) fn join(
+        &mut self,
+        owner: &str,
+        source: &str,
+        change: &formo_api::TopologyChange,
+        incoming: Option<&crate::model::topology::join::Incoming>,
+    ) -> Option<()> {
+        let rows = incoming?;
+        let prior = self.stationary.remove(source);
+        let mask = self
+            .stationary
+            .entry(owner.to_owned())
+            .or_insert_with(|| CopyRows::new(change.input, !self.members.contains(owner)));
+        mask.append(change)?;
+        if self.members.contains(source) || prior.is_some() {
+            mask.absorb(rows, prior)?;
+        }
+        Some(())
+    }
+
+    pub(super) fn remember(self, patch: &mut Patch) {
+        if self.stationary.is_empty() {
+            return;
+        }
+        let mut parts = std::collections::BTreeMap::new();
+        for (owner, mut mask) in self.stationary {
+            for mark in mask.edges.iter_mut().chain(&mut mask.faces) {
+                *mark = !*mark;
+            }
+            let selected = mask.elements();
+            if selected.is_empty() {
+                return;
+            }
+            parts.insert(owner, selected);
+        }
+        patch.regroup_parts = Some(Arc::new(parts));
+    }
+}
+
 impl Series {
+    // Guide transforms may refer to a row appended earlier in a recipe.
+    // Such a row was not picked in the pre-copy document.
+    fn guide_sources(&self, before: usize) -> Option<Vec<usize>> {
+        let mut seen = BTreeSet::new();
+        let mut rows = Vec::new();
+        for source in &self.sources {
+            if let Source::Guide(index) = source {
+                if *index >= before || !seen.insert(*index) {
+                    return None;
+                }
+                rows.push(*index);
+            }
+        }
+        Some(rows)
+    }
+
     fn accepts(&self, batch: &Self) -> bool {
         batch.sources.len() == self.sources.len()
             && batch.rotate == self.rotate
@@ -437,6 +517,35 @@ impl Document {
         (positions == count).then_some(start)
     }
 
+    /// Bind an appended batch to the exact first confirmation supplied by
+    /// the live tool. Two independent copies from the same source must not
+    /// be treated as a series just because their revisions are consecutive.
+    pub fn confirmed_copy_selection(
+        &mut self,
+        base: &str,
+        first: &str,
+        count: usize,
+        path: &[String],
+    ) -> Option<CopiedSelection> {
+        if base != self.ctx.revision() {
+            return None;
+        }
+        let start = self.copy_start(first, count)?;
+        let prefix = self.undo.len() - start - 1;
+        if prefix > 0 {
+            let batch = self.undo.back_mut()?.copies.as_mut()?;
+            // A stale pane must not join independent pastes before the
+            // geometry query below rejects its unrelated destination.
+            if matches!(batch.series.sources.as_slice(),
+                [Source::Clipboard(_, target, _)] if target != path)
+            {
+                return None;
+            }
+            batch.prefix.get_or_insert_with(|| (first.to_owned(), prefix));
+        }
+        self.copied_selection(base, first, count, path)
+    }
+
     /// Recover only rows authored by the current native copy series. A join
     /// appends edges and faces, but splitting an old edge also appends rows.
     /// Carry those descendants with the old mesh, including on later appends.
@@ -451,20 +560,205 @@ impl Document {
             return None;
         }
         let start = self.copy_start(first, count)?;
+        self.copy_result(
+            self.undo
+                .range(start..)
+                .map(|e| (&e.patch, e.output().as_ref())),
+            &self.undo[start].copies.as_ref()?.series,
+            path,
+            false,
+        )
+    }
+
+    /// Geometry-only callers cannot restore mixed selections.
+    pub fn history_copy_selection(
+        &self,
+        event: &formo_api::Event,
+        path: &[String],
+    ) -> Option<CopiedSelection> {
+        let (selection, guides) = self.history_copy_rows(event, path)?;
+        guides.is_empty().then_some(selection)
+    }
+
+    /// Resolve the live side of a replayed copy in its original edit context.
+    /// Guide indices address stored document rows, never visible display order.
+    /// Clear the entire selection if either part cannot be proven.
+    pub fn history_copy_rows(
+        &self,
+        event: &formo_api::Event,
+        path: &[String],
+    ) -> Option<(CopiedSelection, Vec<usize>)> {
+        let entry = self.live_history_entry(event)?;
+        let batch = entry.copies.as_ref()?;
+        let series = &batch.series;
+        for source in &series.sources {
+            match source {
+                Source::Mesh(..) | Source::Guide(_) if path.is_empty() => {}
+                Source::Scoped(h, None, _) if h.path.split_last()?.1 == path => {}
+                Source::Scoped(h, Some(formo_api::ComponentScope::Definition { .. }), _)
+                    if h.path == path => {}
+                Source::Clipboard(_, target, _) if target == path => {}
+                _ => return None,
+            }
+        }
+        if let Some((first, prefix)) = &batch.prefix {
+            // The original receipts survive history replay. Their revisions
+            // need not equal the new generation after undo/redo.
+            let n = prefix + usize::from(event.action == Action::Redo);
+            if !matches!(event.action, Action::Undo | Action::Redo) {
+                return None;
+            }
+            let preceding = self.undo.len().checked_sub(n).and_then(|i| {
+                let original = self.undo.get(i)?;
+                if original.receipt.applied != *first {
+                    return None;
+                }
+                self.history_copy_result(
+                    self.undo.range(i..).map(|e| (&e.patch, e.output().as_ref())),
+                    &original.copies.as_ref()?.series,
+                    path,
+                )
+            });
+            return Some(preceding.unwrap_or_default());
+        }
+        let selection = match event.action {
+            Action::Undo if batch.previous.is_empty() => self.original_copy_selection(series),
+            // Undo of a changed count restores the displaced array, not its
+            // source. These patches are forward again, including definition swaps.
+            Action::Undo => self.history_copy_result(
+                batch
+                    .previous
+                    .iter()
+                    .map(|(p, output)| (p, output.as_ref())),
+                series,
+                path,
+            ),
+            Action::Redo => self.history_copy_result(
+                std::iter::once((&entry.patch, entry.output().as_ref())),
+                series,
+                path,
+            ),
+            _ => return None,
+        };
+        Some(selection.unwrap_or_default())
+    }
+
+    // Every guide-copy step appends one stored row. Forward patches keep
+    // their original guide_start, including displaced arrays restored on undo.
+    fn history_copy_result<'a>(
+        &self,
+        patches: impl Iterator<Item = (&'a Patch, &'a Changes)> + Clone,
+        series: &Series,
+        path: &[String],
+    ) -> Option<(CopiedSelection, Vec<usize>)> {
+        let mut guides = Vec::new();
+        if series.sources.iter().any(|s| matches!(s, Source::Guide(_))) {
+            let first = patches.clone().next()?.0.guide_start?;
+            let width = series.guide_sources(first)?.len();
+            let mut start = first;
+            for (i, (patch, output)) in patches.clone().enumerate() {
+                let next = patch.guide_start?;
+                if !output.guides_changed
+                    || patch.guide_removal.is_some()
+                    || !patch.guide_moves.is_empty()
+                    || (i > 0 && next <= start)
+                    || !(next - start).is_multiple_of(width)
+                {
+                    return None;
+                }
+                start = next;
+            }
+            let end = self.guides.len();
+            if end <= start || !(end - start).is_multiple_of(width) || (end - first) / width > 129 {
+                return None;
+            }
+            guides.extend(first..end);
+            if width == series.sources.len() {
+                return Some((CopiedSelection::default(), guides));
+            }
+        }
+        Some((self.copy_result(patches, series, path, true)?, guides))
+    }
+
+    fn original_copy_selection(&self, series: &Series) -> Option<(CopiedSelection, Vec<usize>)> {
+        // The live receipt and parent path were checked by history_copy_rows.
+        // Never infer a source from the pasted IDs, even after a local weld.
+        if let [Source::Clipboard(_, parent, _)] = series.sources.as_slice() {
+            if parent.is_empty() {
+                return None;
+            }
+            return Some((series.source_pick.as_deref()?.clone(), Vec::new()));
+        }
         let mut selection = CopiedSelection::default();
-        let initial = &self.undo[start];
-        if !initial.patch.definitions.is_empty() {
+        let mut seen = BTreeSet::new();
+        for source in &series.sources {
+            let (h, elements) = match source {
+                Source::Mesh(id, None) => {
+                    if !self.index.contains_key(id) || !seen.insert(id) {
+                        return None;
+                    }
+                    selection.whole.push(id.clone());
+                    continue;
+                }
+                Source::Mesh(id, Some((h, elements))) if h.path == std::slice::from_ref(id) => {
+                    (h, elements)
+                }
+                Source::Scoped(h, _, elements) => (h, elements),
+                Source::Guide(_) => continue,
+                _ => return None,
+            };
+            // Only the exact pre-copy handle can interpret source row indices.
+            let (root, children) = h.path.split_first()?;
+            let mut row = self.objects.get(*self.index.get(root)?)?;
+            for child in children {
+                row = row.children().iter().find(|c| &c.object.id == child)?;
+            }
+            let id = &row.object.id;
+            if row.container.is_some() || elements.is_empty() || !seen.insert(id) {
+                return None;
+            }
+            let mesh = if children.is_empty() {
+                self.local_mesh(row.source_id().unwrap_or(id)).ok()?
+            } else if let Some(owner) = row.source_id() {
+                &self.nested.get(owner)?.mesh
+            } else {
+                row.mesh.as_ref()?
+            };
+            let stamp = crate::model::topology::Snapshot::new(mesh).ok()?.stamp();
+            let actual = crate::model::topology::handle(
+                &self.ctx.namespace,
+                &row.object,
+                Some(h.path.clone()),
+                stamp,
+            );
+            if actual != *h {
+                return None;
+            }
+            selection.parts.insert(id.clone(), elements.clone());
+        }
+        Some((selection, series.guide_sources(self.guides.len())?))
+    }
+
+    fn copy_result<'a>(
+        &self,
+        patches: impl Iterator<Item = (&'a Patch, &'a Changes)> + Clone,
+        series: &Series,
+        path: &[String],
+        include_whole: bool,
+    ) -> Option<CopiedSelection> {
+        let mut selection = CopiedSelection::default();
+        let (initial, _) = patches.clone().next()?;
+        if !initial.definitions.is_empty() {
             // A definition is swapped on publication. Its undo slot holds
             // the input mesh, and the live mesh covers the entire series.
-            match initial.copies.as_ref()?.series.sources.as_slice() {
+            match series.sources.as_slice() {
                 [Source::Scoped(h, Some(formo_api::ComponentScope::Definition { .. }), _)]
                     if h.path == path => {}
                 [Source::Clipboard(_, target, _)] if target == path => {}
                 _ => return None,
             }
-            let (owner, before) = initial.patch.definitions.iter().next()?;
-            for entry in self.undo.range(start..) {
-                let patch = &entry.patch;
+            let (owner, before) = initial.definitions.iter().next()?;
+            for (patch, _) in patches.clone() {
                 if patch.definitions.len() != 1
                     || !patch.definitions.contains_key(owner)
                     || !patch.geometry.is_empty()
@@ -473,7 +767,7 @@ impl Document {
                     return None;
                 }
             }
-            let after = match &initial.patch.family {
+            let after = match &initial.family {
                 Some(link) => &self.nested.get(&link.embedded)?.mesh,
                 None => self.local_mesh(owner).ok()?,
             };
@@ -491,8 +785,7 @@ impl Document {
         }
         let mut original = std::collections::BTreeMap::new();
         let mut pasted = BTreeSet::new();
-        for entry in self.undo.range(start..) {
-            let patch = &entry.patch;
+        for (patch, output) in patches {
             if patch.family.is_some() {
                 return None;
             }
@@ -517,9 +810,7 @@ impl Document {
                 }
             }
             if path.is_empty() {
-                selection
-                    .whole
-                    .extend(entry.output().created.iter().cloned());
+                selection.whole.extend(output.created.iter().cloned());
             }
             for (id, edit) in &patch.geometry {
                 match patch.member_paths.get(id) {
@@ -553,7 +844,7 @@ impl Document {
                     return None;
                 }
                 if !members.ids.is_empty() {
-                    match entry.copies.as_ref()?.series.sources.as_slice() {
+                    match series.sources.as_slice() {
                         [Source::Clipboard(_, target, _)] if target == path => {}
                         _ => return None,
                     }
@@ -585,7 +876,10 @@ impl Document {
             }
             selection.parts.insert(id.clone(), rows);
         }
-        if pasted.is_empty() && selection.parts.is_empty() {
+        if pasted.is_empty()
+            && selection.parts.is_empty()
+            && (!include_whole || selection.whole.is_empty())
+        {
             return None;
         }
         selection.whole.extend(pasted.into_iter().cloned());
@@ -596,13 +890,14 @@ impl Document {
 pub(super) struct Copies {
     series: Series,
     original_bound: usize,
+    prefix: Option<(String, usize)>,
     // Only the active forward patches, never their displaced history.
-    previous: Vec<(Patch, usize)>,
+    previous: Vec<(Patch, Arc<Changes>)>,
 }
 impl Copies {
     pub(super) fn withdraw_previous(&mut self, doc: &mut Document) {
-        for (patch, count) in self.previous.iter_mut().rev() {
-            doc.backward(patch, *count);
+        for (patch, output) in self.previous.iter_mut().rev() {
+            doc.backward(patch, output.created.len());
         }
     }
     pub(super) fn restore_previous(&mut self, doc: &mut Document) {
@@ -639,6 +934,7 @@ impl Document {
             entry.copies = Some(Box::new(Copies {
                 series,
                 original_bound: entry.alternate_bound,
+                prefix: None,
                 previous: vec![],
             }));
         }
@@ -730,7 +1026,7 @@ impl Document {
             }
         }
         let series = match &paste {
-            Some(plan) => plan.series(),
+            Some(plan) => plan.series(None),
             None => sources(&request.steps).ok_or_else(conflict)?,
         };
         if series.sources != initial.series.sources || series.rotate != initial.series.rotate {
@@ -740,11 +1036,12 @@ impl Document {
         let mut previous = vec![];
         for entry in self.undo.range(start..) {
             old.push(Arc::clone(entry.output()));
-            previous.push((entry.patch.clone(), entry.output().created.len()));
+            previous.push((entry.patch.clone(), Arc::clone(entry.output())));
         }
         let mut batch = Box::new(Copies {
             series,
             original_bound: initial.original_bound,
+            prefix: None,
             previous,
         });
         let bound = self.fm_bound;

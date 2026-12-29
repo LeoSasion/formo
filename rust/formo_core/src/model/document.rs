@@ -37,7 +37,7 @@ use super::{batch::layer_label, fail, Context, Creation, Host, Patch, Result};
 use formo_api::{Action, Changes, Failure, Layer, Material, Measurement, Object, DEFAULT_LAYER};
 use output::Encoding;
 pub(super) use regroup::Regroup;
-pub(super) use removal::{Removal, SolidPlan};
+pub(super) use removal::{ErasedSelection, Removal, SolidPlan};
 pub(super) use slots::Slots;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -49,6 +49,7 @@ pub use visibility::HiddenSelection;
 struct HistoryEntry {
     drawing: Option<Box<redraw::Drawing>>,
     copies: Option<Box<array::Copies>>,
+    regroup_pick: Option<Box<regroup::RegroupPick>>,
     patch: Patch,
     receipt: super::Receipt,
     alternate_state: u64,
@@ -264,6 +265,30 @@ impl Document {
 
     pub fn can_unhide_last(&self) -> bool {
         !self.last_hidden_objects().is_empty()
+    }
+
+    // Only an event from this live receipt can resolve session-local
+    // subelement indices. A matching revision by itself is insufficient.
+    fn live_history_entry(&self, event: &formo_api::Event) -> Option<&HistoryEntry> {
+        if event.revision != self.ctx.revision() {
+            return None;
+        }
+        let entry = match event.action {
+            Action::Undo => self.redo.last()?,
+            Action::Apply | Action::Redo => self.undo.back()?,
+            _ => return None,
+        };
+        let receipt = &entry.receipt;
+        let matches = match event.action {
+            Action::Apply => receipt.applied == event.revision && event.replay_of.is_none(),
+            _ => event.replay_of.as_ref() == Some(&receipt.applied),
+        };
+        let original = if event.action == Action::Undo {
+            receipt.reverse.upgrade()?
+        } else {
+            Arc::clone(&receipt.forward)
+        };
+        (matches && Arc::ptr_eq(&original, &event.changes)).then_some(entry)
     }
 
     /// Resolve the pane side of a just-committed workbench event while the
@@ -1705,6 +1730,7 @@ impl Host for Document {
         let entry = HistoryEntry {
             drawing: None,
             copies: None,
+            regroup_pick: None,
             patch,
             receipt,
             alternate_state: self.history_state,

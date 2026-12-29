@@ -23,12 +23,16 @@ fn copies(doc: &Document, id: &str, offsets: &[f64]) -> Request {
     request(doc, json!(steps))
 }
 fn history(doc: &mut Document, action: Action, expected: &[u8]) {
+    replay_event(doc, action, expected);
+}
+fn replay_event(doc: &mut Document, action: Action, expected: &[u8]) -> formo_api::Event {
     let mut r = Request::new(action);
     r.base = Some(doc.status().revision);
     let reply = doc.execute(CONFIRMED, r);
     assert!(reply.ok, "{:?}", reply.error);
     assert_eq!(reply.events.len(), 1);
     assert_eq!(doc.export_fm(), expected);
+    reply.events.into_iter().next().unwrap()
 }
 #[test]
 fn copying_nested_independent_geometry_notifies_geometry_and_topology_observers() {
@@ -84,11 +88,55 @@ fn copy_rows_follow_the_current_array_and_never_include_a_stationary_split() {
     assert!(d.copied_selection(base, base, 2, &[]).is_none());
     assert!(d.copied_selection(base, base, 1, &ids[..1]).is_none());
     let after = d.export_fm();
-    history(&mut d, Action::Undo, &before);
+    assert!(d.history_copy_selection(&copied.events[0], &[]).is_none());
+    let undo = replay_event(&mut d, Action::Undo, &before);
     assert!(query(&d).is_none());
-    history(&mut d, Action::Redo, &after);
+    let original = d.history_copy_selection(&undo, &[]).unwrap();
+    assert_eq!(original.whole, ids[..1]);
+    assert!(original.parts.is_empty());
+    assert!(d.history_copy_selection(&undo, &ids[..1]).is_none());
+    let redo = replay_event(&mut d, Action::Redo, &after);
     assert!(query(&d).is_none());
+    assert!(d.history_copy_selection(&undo, &[]).is_none());
+    let copied_rows = d.history_copy_selection(&redo, &[]).unwrap();
+    assert!(copied_rows.whole.is_empty());
+    assert_eq!(copied_rows.parts, selection.parts);
+    assert!(Document::from_fm(&after)
+        .unwrap()
+        .history_copy_selection(&redo, &[])
+        .is_none());
     assert!(query(&Document::from_fm(&after).unwrap()).is_none());
+}
+
+#[test]
+fn appended_history_is_bound_to_the_confirmed_prefix_only() {
+    let mut d = Document::default();
+    let start = d.execute_gesture(request(&d, json!([{"op":"rectangle","size":[1.,1.]}])));
+    let id = &start.events[0].changes.created[0];
+    let other = d.execute_gesture(copies(&d, id, &[2.]));
+    let unrelated = d.export_fm();
+    let first = d.execute_gesture(copies(&d, id, &[4.]));
+    let before = d.export_fm();
+    let more = d.execute_gesture(copies(&d, id, &[8., 12.]));
+    let after = d.export_fm();
+    assert!(other.ok && first.ok && more.ok);
+    // Independent copies from the same root are not proof of an array.
+    assert!(d.confirmed_copy_selection(&first.revision, &other.revision, 4, &[]).is_none());
+    d.confirmed_copy_selection(&more.revision, &first.revision, 3, &[]);
+    let undo = replay_event(&mut d, Action::Undo, &before);
+    let prior = d.history_copy_selection(&undo, &[]).unwrap();
+    assert_eq!(prior.whole, first.events[0].changes.created);
+    let undo = replay_event(&mut d, Action::Undo, &unrelated);
+    assert_eq!(d.history_copy_selection(&undo, &[]).unwrap().whole, [id.clone()]);
+    history(&mut d, Action::Redo, &before);
+    let redo = replay_event(&mut d, Action::Redo, &after);
+    let mut expected = first.events[0].changes.created.clone();
+    expected.extend(more.events[0].changes.created.iter().cloned());
+    assert_eq!(d.history_copy_selection(&redo, &[]).unwrap().whole, expected);
+    d.set_undo_limit(1);
+    let undo = replay_event(&mut d, Action::Undo, &before);
+    let missing = d.history_copy_selection(&undo, &[]).unwrap();
+    assert!(missing.whole.is_empty() && missing.parts.is_empty());
 }
 
 #[test]
@@ -103,7 +151,10 @@ fn changing_undo_depth_keeps_redo_and_a_measured_array_as_whole_transactions() {
     let replaced = d.replace_copy_array(CONFIRMED, &first.revision, 3, copies(&d, id, &[6., 12.]));
     assert!(replaced.ok);
     let after = d.export_fm();
-    history(&mut d, Action::Undo, &before);
+    let undo = replay_event(&mut d, Action::Undo, &before);
+    let restored = d.history_copy_selection(&undo, &[]).unwrap();
+    assert_eq!(restored.whole, first.events[0].changes.created);
+    assert!(restored.parts.is_empty());
     let rev = d.status().revision;
     d.set_undo_limit(1);
     assert_eq!(d.status().revision, rev);
@@ -264,6 +315,142 @@ fn rotation_copies_bind_the_frozen_group_parent_and_world_axis() {
 }
 
 #[test]
+fn member_copy_history_restores_the_picked_instance_and_original_face_only_for_direct_copies() {
+    use formo_api::{Element, ElementKind::Face};
+    let mut d = Document::default();
+    let made = d.execute(
+        Access::OWNER,
+        request(&d, json!([
+            {"op":"rectangle","as":"pad","size":[1,1]},
+            {"op":"add_dimension","target":{"ref":"pad"},"binding":{"kind":"span","axis":"x"},"offset":[0,0.25,0]},
+            {"op":"rectangle","as":"panel","origin":[3,0,0],"size":[1,1]},
+            {"op":"make_component","target":{"ref":"panel"}}
+        ])),
+    );
+    assert!(made.ok, "{made:?}");
+    let ids = &made.events[0].changes.created;
+    let group = d.execute(
+        Access::OWNER,
+        request(
+            &d,
+            json!([{"op":"group_objects","name":"Room","ids":[ids[0]]}]),
+        ),
+    );
+    let path = group.events[0].changes.created.clone();
+    let panel = d
+        .capture_geometry(&d.status().revision, &[], vec![(ids[1].clone(), vec![])])
+        .unwrap();
+    let seed = d.paste_geometry(&d.status().revision, &path, &panel, [0.; 3]);
+    assert!(seed.ok, "{seed:?}");
+    let child = &seed.events[0].changes.members.as_ref().unwrap().created[0];
+    let before = d.export_fm();
+    let face = Element {
+        kind: Face,
+        index: 0,
+    };
+
+    // Each trial starts in the same open room, without the history that
+    // created it. M and Q both place the pad flush against one original edge.
+    for (direct, turn, mixed) in [
+        (true, false, false),
+        (true, true, false),
+        (true, false, true),
+        (true, true, true),
+        (false, false, true),
+    ] {
+        let mut doc = Document::from_fm(&before).unwrap();
+        let base = doc.status().revision;
+        let mut picked = vec![(child.clone(), vec![])];
+        if mixed {
+            picked.insert(0, (ids[0].clone(), vec![face]));
+        }
+        let clip = if direct {
+            doc.capture_member_copy(&base, &path, picked)
+        } else {
+            doc.capture_geometry(&base, &path, picked)
+        }
+        .unwrap();
+        assert_eq!(
+            clip.linked_instances().collect::<Vec<_>>(),
+            [child.as_str()]
+        );
+        let placed = if turn {
+            doc.paste_rotation_array(&base, &path, &clip, [0., 0., 1.], [0.; 3], &[90.], None)
+        } else {
+            doc.paste_geometry_array(&base, &path, &clip, &[[0., 1., 0.]])
+        };
+        assert!(placed.ok, "turn={turn}, mixed={mixed}: {placed:?}");
+        assert_eq!(placed.events.len(), 1);
+        let after = doc.export_fm();
+        let rows = doc
+            .confirmed_copy_selection(&placed.revision, &placed.revision, 1, &path)
+            .unwrap();
+        assert_eq!(rows.whole.len(), 1);
+        let copy = &rows.whole[0];
+        assert_ne!(copy, child);
+        assert_eq!(rows.parts.len(), usize::from(mixed));
+        if mixed {
+            let added = &rows.parts[&ids[0]];
+            assert_eq!(added.len(), 4);
+            assert!(added.contains(&Element {
+                kind: Face,
+                index: 1
+            }));
+            assert!(!added.contains(&face));
+        }
+        let undo = replay_event(&mut doc, Action::Undo, &before);
+        assert!(doc.history_copy_rows(&undo, &[]).is_none());
+        assert!(doc.history_copy_rows(&undo, &ids[1..]).is_none());
+        let (source, guides) = doc.history_copy_rows(&undo, &path).unwrap();
+        assert!(guides.is_empty());
+        if direct {
+            assert_eq!(source.whole.as_slice(), std::slice::from_ref(child));
+            assert_eq!(source.parts.len(), usize::from(mixed));
+            if mixed {
+                assert_eq!(source.parts[&ids[0]], [face]);
+            }
+        } else {
+            // A Ctrl+V clip supplies no evidence that its source is selected.
+            assert!(source.whole.is_empty() && source.parts.is_empty());
+        }
+        let redo = replay_event(&mut doc, Action::Redo, &after);
+        assert!(doc.history_copy_rows(&undo, &path).is_none());
+        let (restored, guides) = doc.history_copy_rows(&redo, &path).unwrap();
+        assert!(guides.is_empty());
+        assert_eq!(restored.whole, rows.whole);
+        assert_eq!(restored.parts, rows.parts);
+
+        let reopened = Document::from_fm(&after).unwrap();
+        assert_eq!(reopened.export_fm(), after);
+        assert!(reopened.history_copy_rows(&redo, &path).is_none());
+        assert_eq!(reopened.dimension_bindings(0), Some([true; 2]));
+        // The root, the original child and the new child still share one
+        // definition after reopening. Check the exact copied occurrence.
+        reopened
+            .capture_family_geometry(
+                &reopened.status().revision,
+                &[path[0].clone(), copy.clone()],
+                3,
+                &[face],
+            )
+            .unwrap();
+
+        // Undo returns to identical content, but the old gesture cannot
+        // vouch for what the operator has selected in the new revision.
+        if direct && !mixed && !turn {
+            replay_event(&mut doc, Action::Undo, &before);
+            let current = doc.status().revision;
+            assert_ne!(base, current);
+            let reused = doc.paste_geometry(&current, &path, &clip, [0., 2., 0.]);
+            assert!(reused.ok, "{reused:?}");
+            let undo = replay_event(&mut doc, Action::Undo, &before);
+            let rows = doc.history_copy_selection(&undo, &path).unwrap();
+            assert!(rows.whole.is_empty() && rows.parts.is_empty());
+        }
+    }
+}
+
+#[test]
 fn pasted_array_requires_the_original_clip_scope_and_confirmation_and_reports_net_members() {
     for anchored in [false, true] {
         let mut d = Document::default();
@@ -329,6 +516,10 @@ fn pasted_array_requires_the_original_clip_scope_and_confirmation_and_reports_ne
         assert_eq!(faces, if anchored { [1, 2, 3] } else { [0, 1, 2] });
         assert!(d
             .copied_selection(&revision, &first.revision, 3, &[])
+            .is_none());
+        // A callback from the wrong edit context must not bind a prefix.
+        assert!(d
+            .confirmed_copy_selection(&revision, &first.revision, 3, &[])
             .is_none());
         let reduced = [[1., 0., 0.]];
         for (grant, base, count, destination, selection, positions) in [
@@ -407,8 +598,12 @@ fn pasted_array_requires_the_original_clip_scope_and_confirmation_and_reports_ne
         assert!(!d.execute(Access::OWNER, redo).ok);
         history(&mut d, Action::Redo, &after);
         history(&mut d, Action::Undo, &joined);
-        history(&mut d, Action::Undo, &one);
-        history(&mut d, Action::Undo, &before);
+        // Both independent pastes had no proven source pick in this group.
+        for bytes in [&one, &before] {
+            let undo = replay_event(&mut d, Action::Undo, bytes);
+            let rows = d.history_copy_selection(&undo, &path).unwrap();
+            assert!(rows.whole.is_empty() && rows.parts.is_empty());
+        }
     }
 }
 
@@ -1230,10 +1425,21 @@ fn copied_selection_is_bound_to_the_picked_occurrence_and_live_revision() {
     assert_eq!(selection.parts.len(), 1);
     assert_eq!(selection.parts[&ids[1]].len(), 8);
     assert_eq!(d.export_fm(), after);
-    history(&mut d, Action::Undo, &before);
+    let undo = replay_event(&mut d, Action::Undo, &before);
     assert!(read(&d, &ids[1..]).is_none());
-    history(&mut d, Action::Redo, &after);
+    assert!(d.history_copy_selection(&undo, &ids[..1]).is_none());
+    let source = d.history_copy_selection(&undo, &ids[1..]).unwrap();
+    assert!(source.whole.is_empty());
+    assert_eq!(
+        json!(source.parts[&ids[1]]),
+        json!([{"kind":"face","index":0}])
+    );
+    let redo = replay_event(&mut d, Action::Redo, &after);
     assert!(read(&d, &ids[1..]).is_none());
+    assert!(d.history_copy_selection(&redo, &ids[..1]).is_none());
+    let restored = d.history_copy_selection(&redo, &ids[1..]).unwrap();
+    assert!(restored.whole.is_empty());
+    assert_eq!(restored.parts, selection.parts);
 }
 
 #[test]
@@ -1426,7 +1632,15 @@ fn scoped_copies_validate_siblings_paths_and_the_entire_array_before_commit() {
     assert!(!refused.ok && refused.events.is_empty());
     assert_eq!(d.status().revision, done.revision);
     assert_eq!(d.export_fm(), after);
-    history(&mut d, Action::Undo, &before);
+    let undo = replay_event(&mut d, Action::Undo, &before);
+    let parent = std::slice::from_ref(root);
+    let original = d.history_copy_selection(&undo, parent).unwrap();
+    assert!(original.whole.is_empty());
+    assert_eq!(
+        json!(original.parts[&ids[0]]),
+        json!([{"kind":"face","index":0}])
+    );
+    assert!(d.history_copy_selection(&undo, &[]).is_none());
     history(&mut d, Action::Redo, &after);
     history(&mut d, Action::Undo, &before);
     let touching = copy(json!([[1, 0, 0], [2, 0, 0], [3, 0, 0]]));
@@ -1440,7 +1654,6 @@ fn scoped_copies_validate_siblings_paths_and_the_entire_array_before_commit() {
     let read = |doc: &Document, scope: &[String]| {
         doc.copied_selection(&joined.revision, &joined.revision, 3, scope)
     };
-    let parent = std::slice::from_ref(root);
     assert!(read(&d, &[]).is_none());
     assert!(read(&d, &ids[..1]).is_none());
     let selected = read(&d, parent).unwrap();
@@ -1469,8 +1682,16 @@ fn scoped_copies_validate_siblings_paths_and_the_entire_array_before_commit() {
         .unwrap();
     assert_eq!(smaller.parts[&ids[0]].len(), 8);
     assert_eq!(d.export_fm(), after);
-    history(&mut d, Action::Undo, &welded);
-    history(&mut d, Action::Redo, &after);
+    let undo = replay_event(&mut d, Action::Undo, &welded);
+    assert!(d.history_copy_selection(&undo, &[]).is_none());
+    let previous = d.history_copy_selection(&undo, parent).unwrap();
+    assert_eq!(previous.parts, selected.parts);
+    assert!(previous.whole.is_empty());
+    let redo = replay_event(&mut d, Action::Redo, &after);
+    let restored = d.history_copy_selection(&redo, parent).unwrap();
+    assert_eq!(restored.parts, smaller.parts);
+    // The resurrected sibling is not one of the copies.
+    assert!(restored.whole.is_empty());
 }
 
 #[test]
@@ -1589,8 +1810,19 @@ fn relayout_restores_absorbed_neighbors_and_reports_only_net_root_changes() {
         history(&mut d, Action::Undo, bytes);
     }
     for bytes in [&all, &one, &apart] {
-        history(&mut d, Action::Redo, bytes);
+        let redo = replay_event(&mut d, Action::Redo, bytes);
         assert_eq!(Document::from_fm(bytes).unwrap().export_fm(), *bytes);
+        let selection = d.history_copy_selection(&redo, &[]).unwrap();
+        if bytes == &apart {
+            // The net event also creates a previously absorbed neighbour.
+            assert!(selection.parts.is_empty());
+            assert_eq!(selection.whole.len(), 1);
+            assert!(!ids.contains(&selection.whole[0]));
+            assert!(c.created.contains(&selection.whole[0]));
+        } else {
+            assert!(selection.whole.is_empty());
+            assert_eq!(selection.parts[id].len(), if bytes == &all { 6 } else { 3 });
+        }
     }
 }
 
@@ -1654,10 +1886,166 @@ fn replace_copies_is_one_reversible_event_even_across_welds() {
     assert_eq!(again.events[0].changes.removed, changes.created);
     assert_eq!(d.export_fm(), one);
     for bytes in [&after, &before, &one, &base] {
-        history(&mut d, Action::Undo, bytes);
+        let undo = replay_event(&mut d, Action::Undo, bytes);
+        let picked = d.history_copy_selection(&undo, &[]).unwrap();
+        if bytes == &before {
+            // Both displaced patches contribute to the original welded array.
+            assert!(picked.whole.is_empty());
+            assert_eq!(
+                picked.parts[id]
+                    .iter()
+                    .filter(|e| e.kind == formo_api::ElementKind::Face)
+                    .map(|e| e.index)
+                    .collect::<Vec<_>>(),
+                [1, 2, 3]
+            );
+        } else if bytes == &one {
+            assert!(picked.whole.is_empty());
+            assert_eq!(json!(picked.parts[id]), json!([{"kind":"face","index":0}]));
+        }
     }
     for bytes in [&one, &before, &after, &one] {
         history(&mut d, Action::Redo, bytes);
     }
     assert_eq!(Document::from_fm(&one).unwrap().export_fm(), one);
+}
+
+#[test]
+fn history_copy_rows_restore_guide_sources_welds_and_displaced_arrays() {
+    for (mixed, rotate) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut d = Document::default();
+        let made = d.execute(
+            Access::OWNER,
+            request(
+                &d,
+                json!([
+                    {"op":"rectangle","size":[1,1]},
+                    {"op":"add_guide","point":[0,0,3]},
+                    {"op":"add_guide","point":[1,1,0],"parallel_to":[[0,0,0],[0,1,0]]},
+                    {"op":"add_guide","point":[1,2,3]},
+                    {"op":"add_guide","point":[3,1,0]},
+                    {"op":"add_guide_circle","center":[2,0,0],"normal":[0,0,1],"radius":0.25}
+                ]),
+            ),
+        );
+        assert!(made.ok, "{made:?}");
+        let id = &made.events[0].changes.created[0];
+        let target = json!({"id":id});
+        let elements = if rotate {
+            json!([{"kind":"edge","index":0}])
+        } else {
+            json!([{"kind":"face","index":0}])
+        };
+        let original = fold_read(&mut d, &target)["instances"][0]["handle"].clone();
+        let batch = |d: &Document, handle: &Value, positions: &[i32]| {
+            let mut steps = vec![];
+            for &x in positions {
+                let alias = format!("p{x}");
+                if mixed {
+                    steps.push(json!({"op":"copy_elements","target":target,"as":alias,
+                        "expected":handle,"elements":elements}));
+                }
+                let edit = if rotate {
+                    json!({"op":"rotate","axis":[0,0,1],"pivot":[-2,0,0],"degrees":90*x})
+                } else {
+                    json!({"op":"translate","delta":[x,0,0]})
+                };
+                for index in [1, 3, 4] {
+                    let mut guide = edit.clone();
+                    guide["op"] = json!(if rotate {
+                        "rotate_guide"
+                    } else {
+                        "translate_guide"
+                    });
+                    guide["index"] = json!(index);
+                    guide["copy"] = json!(true);
+                    steps.push(guide);
+                }
+                if mixed {
+                    steps.push(json!({"op":"edit_objects","targets":[{"ref":alias}],"edit":edit}));
+                }
+            }
+            request(d, json!(steps))
+        };
+        let before = d.export_fm();
+        let first = d.execute_gesture(batch(&d, &original, &[1]));
+        assert!(first.ok, "{first:?}");
+        assert!(d.history_copy_rows(&first.events[0], &[]).is_none());
+        let one = d.export_fm();
+        let current = fold_read(&mut d, &target)["instances"][0]["handle"].clone();
+        let more = d.execute_gesture(batch(&d, &current, &[2, 3]));
+        assert!(more.ok, "{more:?}");
+        let three = d.export_fm();
+        let _ = d.confirmed_copy_selection(&more.revision, &first.revision, 3, &[]);
+        let replace =
+            d.replace_copy_array(CONFIRMED, &first.revision, 3, batch(&d, &original, &[1, 2]));
+        assert!(replace.ok, "{replace:?}");
+        let two = d.export_fm();
+        assert_eq!(Document::from_fm(&two).unwrap().export_fm(), two);
+        for (action, bytes, count) in [
+            (Action::Undo, &three, 3),
+            (Action::Undo, &one, 1),
+            (Action::Undo, &before, 0),
+            (Action::Redo, &one, 1),
+            (Action::Redo, &three, 3),
+            (Action::Redo, &two, 2),
+        ] {
+            let event = replay_event(&mut d, action, bytes);
+            assert!(d
+                .history_copy_rows(&event, std::slice::from_ref(id))
+                .is_none());
+            let (rows, guides) = d.history_copy_rows(&event, &[]).unwrap();
+            if count == 0 {
+                assert_eq!(guides, [1, 3, 4]);
+            } else {
+                assert_eq!(guides, (5..5 + 3 * count).collect::<Vec<_>>());
+            }
+            if !mixed {
+                assert!(rows.whole.is_empty() && rows.parts.is_empty());
+            } else if count == 0 {
+                assert!(rows.whole.is_empty());
+                assert_eq!(json!(rows.parts[id]), elements);
+            } else if rotate {
+                assert!(rows.parts.is_empty());
+                assert_eq!(rows.whole.len(), count);
+                assert!(!rows.whole.contains(id));
+            } else {
+                assert!(rows.whole.is_empty());
+                let faces = rows.parts[id]
+                    .iter()
+                    .filter(|e| e.kind == formo_api::ElementKind::Face)
+                    .map(|e| e.index)
+                    .collect::<Vec<_>>();
+                assert_eq!(faces, (1..=count).collect::<Vec<_>>());
+            }
+        }
+    }
+}
+
+#[test]
+fn history_copy_rows_never_guess_missing_guide_prefix_or_staged_source() {
+    let mut d = Document::default();
+    let start = d.execute(
+        Access::OWNER,
+        request(&d, json!([{"op":"add_guide","point":[0,0,0]}])),
+    );
+    assert!(start.ok);
+    let before = d.export_fm();
+    let copy = |index| json!({"op":"translate_guide","delta":[1,0,0],"index":index,"copy":true});
+    // A recipe can copy from a guide it just appended. No such original exists.
+    let staged = d.execute_gesture(request(&d, json!([copy(0), copy(1)])));
+    assert!(staged.ok, "{staged:?}");
+    let after = d.export_fm();
+    let undo = replay_event(&mut d, Action::Undo, &before);
+    let redo = replay_event(&mut d, Action::Redo, &after);
+    assert!(d.history_copy_rows(&undo, &[]).is_none());
+    assert!(d.history_copy_rows(&redo, &[]).unwrap().1.is_empty());
+    let first = d.execute_gesture(request(&d, json!([copy(0)])));
+    let prior = d.export_fm();
+    let last = d.execute_gesture(request(&d, json!([copy(0)])));
+    assert!(first.ok && last.ok);
+    let _ = d.confirmed_copy_selection(&last.revision, &first.revision, 2, &[]);
+    d.set_undo_limit(1);
+    let undo = replay_event(&mut d, Action::Undo, &prior);
+    assert!(d.history_copy_rows(&undo, &[]).unwrap().1.is_empty());
 }

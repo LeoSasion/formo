@@ -115,18 +115,35 @@ impl<H: Host> Batch<'_, H> {
         if poses.len() > formo_api::MAX_CREATED / (2 + usize::from(remaining.is_some())) {
             return fail("limit", "Group fewer component placements.");
         }
-        for part in std::iter::once(&selected).chain(remaining.as_ref()) {
+        for (part, grouped) in [(Some(&selected), true), (remaining.as_ref(), false)] {
+            let Some(part) = part else { continue };
             let extent = part.extent();
             let vertices = part.local().vertices;
             for pose in poses {
                 self.control.check()?;
-                if !pose.orientation.aligned() || pose.exact_origin.is_some() {
+                // Preview the actual child paths. The selected mesh would
+                // live under a new group, the remaining mesh directly under
+                // the component. Both keep the same definition coordinates.
+                let child = pose.child(Default::default())?;
+                let candidate = if grouped {
+                    child.child(Default::default())?
+                } else {
+                    child
+                };
+                if candidate.origin != pose.origin
+                    || candidate.orientation != pose.orientation
+                    || candidate.exact_origin.unwrap_or(candidate.origin)
+                        != pose.exact_origin.unwrap_or(pose.origin)
+                {
+                    return fail("precision", "Keep each instance in its original position.");
+                }
+                if !candidate.orientation.aligned() || candidate.exact_origin.is_some() {
                     self.topology_left = self
                         .topology_left
                         .checked_sub(vertices)
                         .ok_or_else(|| Failure::new("limit", GEOMETRY_LIMIT))?;
                 }
-                pose.placed(extent.clone())?;
+                candidate.placed(extent.clone())?;
             }
         }
         Ok((selected, remaining))

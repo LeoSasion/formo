@@ -16,12 +16,16 @@ pub(in crate::model) struct Regroup {
     pub root: Object,
     pub members: Vec<String>,
     pub grouping: bool,
+    native: bool,
     pub(super) nested: bool,
     pub(super) bind_curves: bool,
     pub(super) transfers: Vec<families::Transfer>,
     // Extracted children travel with the wrapper, never with the old root slots.
     pub extracted: Vec<Creation>,
     slots: Slots,
+    // While the members are lifted, retain their original empty container.
+    // Text and terrain records must survive preview, rejected joins and undo.
+    wrapper: Option<Box<Container>>,
     pub(super) weld: super::member_join::Weld,
     // For dissolution these are the checked world poses, exchanged with
     // the local ones on each history traversal. No rounding a second time.
@@ -124,6 +128,161 @@ pub(super) fn measure_branch(
         }
     })?;
     Ok(())
+}
+
+pub(super) struct RegroupPick {
+    guides: Box<[usize]>,
+    // Rename + MakeComponent promotes a root in place. There is no created ID.
+    promoted: Option<String>,
+}
+
+impl Document {
+    /// Top-level workbench gesture. Guides stay outside the new wrapper.
+    /// Their storage indices are meaningful only in this transaction's history.
+    pub fn execute_regroup_gesture(
+        &mut self,
+        request: formo_api::Request,
+        guides: Vec<usize>,
+    ) -> formo_api::Reply {
+        let promoted = match self.check_regroup_pick(&request, &guides) {
+            Ok(id) => id,
+            Err(error) => return self.ctx.reply().failed(error),
+        };
+        let reply = self.execute_gesture(request);
+        if let [event] = reply.events.as_slice() {
+            if self.live_history_entry(event).is_some() {
+                self.undo.back_mut().expect("committed regroup").regroup_pick =
+                    Some(Box::new(RegroupPick {
+                        guides: guides.into_boxed_slice(),
+                        promoted,
+                    }));
+            }
+        }
+        reply
+    }
+
+    fn check_regroup_pick(
+        &self,
+        request: &formo_api::Request,
+        guides: &[usize],
+    ) -> Result<Option<String>> {
+        use formo_api::{Action, Step, Target, TopologyEdit::EraseElements};
+        if request.action != Action::Apply || self.ctx.editing_group {
+            return fail("scope", "Group a top-level workbench selection.");
+        }
+        // The normal dispatch gate additionally checks the exact aliases,
+        // handles and detached rows before any component or group write.
+        let promoted = match request.steps.as_slice() {
+            [Step::GroupObjects { .. } | Step::ComponentElements { .. }] => None,
+            [Step::GroupElements { .. }, rest @ ..]
+                if rest.iter().all(|s| matches!(s, Step::EditTopology {
+                    edit: EraseElements { keep_shared: true, .. }, ..
+                })) => None,
+            [Step::CopyElements { .. }, Step::Rename { .. }, Step::MakeComponent { .. },
+                Step::EditTopology { edit: EraseElements { keep_shared: true, .. }, .. }] => None,
+            [Step::Rename { target: Target::Id { id }, .. },
+                Step::MakeComponent { target: Target::Id { id: owner } }] if id == owner => {
+                Some(id.clone())
+            }
+            _ => return fail(
+                "invalid_request",
+                "Group or make a component from the current selection.",
+            ),
+        };
+        self.check_retained_guides(guides)?;
+        Ok(promoted)
+    }
+
+    pub(super) fn check_retained_guides(&self, guides: &[usize]) -> Result<()> {
+        if guides.len() > self.guides.len() {
+            return fail("guide", "Select current guides only once.");
+        }
+        let mut seen = HashSet::new();
+        for &index in guides {
+            let Some(guide) = self.guides.get(index).filter(|_| seen.insert(index)) else {
+                return fail("guide", "Select current guides only once.");
+            };
+            let layer = guide.layer.as_deref().unwrap_or(formo_api::DEFAULT_LAYER);
+            if self.ctx.blocked_layers.contains(layer) {
+                return fail("layer", "Select guides on visible, unlocked layers.");
+            }
+        }
+        Ok(())
+    }
+
+    /// Geometry-only callers cannot restore half of a mixed selection.
+    pub fn regroup_selection(
+        &self,
+        event: &formo_api::Event,
+        path: &[String],
+    ) -> Option<super::CopiedSelection> {
+        let (geometry, guides) = self.regroup_rows(event, path)?;
+        guides.is_empty().then_some(geometry)
+    }
+
+    /// Selection for the live native regroup event, in its immediate parent.
+    /// An unprovable weld clears selection instead of selecting the survivor.
+    pub fn regroup_rows(
+        &self,
+        event: &formo_api::Event,
+        path: &[String],
+    ) -> Option<(super::CopiedSelection, Vec<usize>)> {
+        let entry = self.live_history_entry(event)?;
+        let undo = event.action == formo_api::Action::Undo;
+        let receipt = &entry.receipt;
+        let patch = &entry.patch;
+        let mut selection = super::CopiedSelection::default();
+        let mut guides = Vec::new();
+        if let Some(pick) = &entry.regroup_pick {
+            if !path.is_empty() {
+                return None;
+            }
+            if undo {
+                guides.extend_from_slice(&pick.guides);
+            }
+            if let Some(id) = &pick.promoted {
+                selection.whole.push(id.clone());
+                return Some((selection, guides));
+            }
+        }
+        if let Some(plan) = &patch.regroup {
+            if !plan.native || plan.path != path {
+                return None;
+            }
+            if plan.grouping != undo {
+                selection.whole.push(plan.root.id.clone());
+                return Some((selection, guides));
+            }
+            let joined = patch.joined.as_ref();
+            if patch.regroup_parts.is_none()
+                && (joined.is_some() || !plan.weld.pairs.is_empty())
+            {
+                return Some(Default::default());
+            }
+            let absorbed: HashSet<_> = plan.weld.pairs.iter().map(|p| &p[0])
+                .chain(joined.into_iter().flat_map(|j| &j.ids)).collect();
+            selection.whole.extend(plan.members.iter()
+                .filter(|id| !absorbed.contains(*id)
+                    && !patch.regroup_parts.as_ref().is_some_and(|parts| parts.contains_key(*id)))
+                .cloned());
+        } else {
+            // A selection made entirely of loose elements creates a new
+            // root directly. There is no reparenting event in this case.
+            patch.regroup_parts.as_ref()?;
+            if !path.is_empty() {
+                return None;
+            }
+            if !undo {
+                let [wrapper] = receipt.forward.created.as_slice() else { return None; };
+                selection.whole.push(wrapper.clone());
+                return Some((selection, guides));
+            }
+        }
+        if let Some(parts) = &patch.regroup_parts {
+            selection.parts.clone_from(parts);
+        }
+        Some((selection, guides))
+    }
 }
 
 impl Regroup {
@@ -387,9 +546,11 @@ impl Regroup {
             root,
             members,
             grouping,
+            native: allow_groups,
             nested,
             extracted: Vec::new(),
             slots,
+            wrapper: None,
             weld: Default::default(),
             lifted,
         })
@@ -449,6 +610,34 @@ impl Regroup {
         }
     }
 
+    fn wrap(&mut self, mut children: Vec<Creation>) -> Creation {
+        self.swap_placements(&mut children, false);
+        children.append(&mut self.extracted);
+        let mut wrapper = self.wrapper.take().unwrap_or_else(|| {
+            Box::new(Container {
+                source: None,
+                terrain: None,
+                text: None,
+                children: Vec::new(),
+            })
+        });
+        wrapper.children = children;
+        Creation {
+            object: self.root.clone(),
+            mesh: None,
+            container: Some(wrapper),
+        }
+    }
+
+    fn lift(&mut self, group: Creation) -> Vec<Creation> {
+        let mut wrapper = group.container.expect("validated group");
+        let mut children = std::mem::take(&mut wrapper.children);
+        self.wrapper = Some(wrapper);
+        self.extracted = children.split_off(self.members.len());
+        self.swap_placements(&mut children, true);
+        children
+    }
+
     pub(super) fn apply(&mut self, doc: &mut Document, forward: bool) {
         if let Some((root, tail)) = self.path.split_first() {
             let mut parent = &mut doc.objects[doc.index[root]];
@@ -471,32 +660,12 @@ impl Regroup {
                 self.weld.apply(rows, false);
             }
             if forward == self.grouping {
-                let mut children = self.slots.take_rows(rows);
-                self.swap_placements(&mut children, false);
-                children.append(&mut self.extracted);
+                let children = self.slots.take_rows(rows);
                 let first = self.slots.0.first().copied().unwrap_or(rows.len());
-                rows.insert(
-                    first,
-                    Creation {
-                        object: self.root.clone(),
-                        mesh: None,
-                        container: Some(Box::new(Container {
-                            terrain: None,
-                            text: None,
-                            source: None,
-                            children,
-                        })),
-                    },
-                );
+                rows.insert(first, self.wrap(children));
             } else {
                 let first = self.slots.0.first().copied().unwrap_or(rows.len() - 1);
-                let mut children = rows
-                    .remove(first)
-                    .container
-                    .expect("validated wrapper")
-                    .children;
-                self.extracted = children.split_off(self.members.len());
-                self.swap_placements(&mut children, true);
+                let mut children = self.lift(rows.remove(first));
                 self.slots.restore_rows(rows, &mut children);
             }
             if forward {
@@ -508,28 +677,12 @@ impl Regroup {
         }
         let first = self.slots.0[0];
         if forward == self.grouping {
-            let mut children = self.slots.take(doc);
-            self.swap_placements(&mut children, false);
-            children.append(&mut self.extracted);
-            doc.objects.insert(
-                first,
-                Creation {
-                    object: self.root.clone(),
-                    mesh: None,
-                    container: Some(Box::new(Container {
-                        terrain: None,
-                        text: None,
-                        source: None,
-                        children,
-                    })),
-                },
-            );
+            let children = self.slots.take(doc);
+            doc.objects.insert(first, self.wrap(children));
         } else {
             let node = doc.objects.remove(first);
             doc.index.remove(&node.object.id);
-            let mut children = node.container.expect("validated group").children;
-            self.extracted = children.split_off(self.members.len());
-            self.swap_placements(&mut children, true);
+            let children = self.lift(node);
             self.slots.restore(doc, children);
         }
         self.slots.reindex(doc);

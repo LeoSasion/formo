@@ -991,10 +991,23 @@ fn scoped_reviewed_subgroup_needs_each_embedded_instance_once() {
             }],
         )
         .unwrap();
-    ok(&mut d, "undo", json!([]));
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    assert!(undo.ok && undo.events.len() == 1);
     assert_eq!(saved(&d), before);
-    assert!(execute(&mut d, grant, "redo", json!([])).ok);
+    let restored = d.erased_selection(&undo.events[0], &path).unwrap();
+    assert_eq!(restored.whole, selected);
+    assert!(restored.parts.is_empty());
+    // Neither the enclosing root nor descendants are part of the review.
+    for other in [vec![], vec![id(hall), id(room)]] {
+        let rows = d.erased_selection(&undo.events[0], &other).unwrap();
+        assert!(rows.whole.is_empty() && rows.parts.is_empty());
+    }
+    let redo = execute(&mut d, grant, "redo", json!([]));
+    assert!(redo.ok && redo.events.len() == 1);
     assert_eq!(saved(&d), after);
+    assert!(d.erased_rows(&undo.events[0], &path).is_none());
+    let cleared = d.erased_selection(&redo.events[0], &path).unwrap();
+    assert!(cleared.whole.is_empty() && cleared.parts.is_empty());
 }
 
 #[test]
@@ -3161,4 +3174,667 @@ fn family_group_preflight_checks_hidden_peer_parent_after_reopen() {
         .unwrap();
     assert_eq!(reopened.status(), status);
     assert_eq!(saved(&reopened), embedded);
+}
+
+#[test]
+fn family_group_preflight_distinguishes_sibling_anchors_from_definition_anchors() {
+    use formo_api::{Element, ElementKind};
+    let mut d = Document::default();
+    ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","as":"a","size":[900,800]},
+            {"op":"make_component","target":{"ref":"a"}},
+            {"op":"rectangle","as":"b","size":[900,800],"origin":[1500,0,0]},
+            {"op":"make_component","target":{"ref":"b"}},
+            {"op":"place_assembly","name":"Room","children":[
+                {"op":"group","name":"Bay","children":[
+                    {"op":"instance","target":{"ref":"a"},"origin":[3000,0,0]},
+                    {"op":"instance","target":{"ref":"b"},"origin":[4500,0,0]}
+                ]},
+                {"op":"instance","target":{"ref":"a"},"origin":[6000,0,0]}
+            ]}
+        ]),
+    );
+    let scene: Value = serde_json::from_slice(&saved(&d)).unwrap();
+    let rows = &scene["scene"]["groups"];
+    let room = &rows[2];
+    let bay = &room["children"][0];
+    let root = json!({"id":rows[0]["uid"]});
+    let member =
+        |i: usize| json!({"root_id":room["uid"],"path":[bay["uid"],bay["children"][i]["uid"]]});
+    let peer = json!({"root_id":room["uid"],"path":[room["children"][1]["uid"]]});
+    let dimension = |target: Value| {
+        json!({"op":"add_dimension","target":target,
+        "binding":{"kind":"span","axis":"x"},"offset":[0,250,0]})
+    };
+    ok(&mut d, "apply", json!([dimension(member(1))]));
+    let sibling = saved(&d);
+    let mut d = Document::from_fm(&sibling).unwrap();
+    let face = [Element {
+        kind: ElementKind::Face,
+        index: 0,
+    }];
+    let owner = family_group_handle(&mut d, root.clone());
+    let picked = family_group_handle(&mut d, peer.clone());
+    let check = |d: &Document, required: Option<&str>| {
+        let status = d.status();
+        let before = d.export_fm();
+        for h in [&owner, &picked] {
+            let result = d.check_family_group(&status.revision, &h.path, 3, h, &face);
+            assert_eq!(
+                result.as_ref().err().map(|e| e.code.as_str()),
+                required,
+                "{result:?}"
+            );
+        }
+        assert_eq!(d.status(), status);
+        assert_eq!(d.export_fm(), before);
+    };
+    check(&d, None);
+    for (change, code) in [
+        (dimension(member(0)), "dimension_in_use"),
+        (dimension(peer.clone()), "dimension_in_use"),
+        (dimension(root.clone()), "dimension_in_use"),
+        (
+            json!({"op":"set_document_data","plugin":"org.room","value":{"cost":8},
+            "schema":{"to":{"version":1,"objects":[{"id":room["uid"]}]}}}),
+            "object_in_use",
+        ),
+    ] {
+        ok(&mut d, "apply", json!([change]));
+        check(&d, Some(code));
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), sibling);
+        check(&d, None);
+        ok(&mut d, "redo", json!([]));
+        check(&d, Some(code));
+        ok(&mut d, "undo", json!([]));
+    }
+    // Once the remaining family is entirely nested, a dimension on a
+    // same-shaped sibling is still unrelated. The other nested peer is not.
+    ok(&mut d, "apply", json!([{"op":"make_unique","target":root}]));
+    let bytes = saved(&d);
+    let mut d = Document::from_fm(&bytes).unwrap();
+    let h = family_group_handle(&mut d, peer);
+    d.check_family_group(&d.status().revision, &h.path, 2, &h, &face)
+        .unwrap();
+    ok(&mut d, "apply", json!([dimension(member(0))]));
+    let status = d.status();
+    assert_eq!(
+        d.check_family_group(&status.revision, &h.path, 2, &h, &face)
+            .unwrap_err()
+            .code,
+        "dimension_in_use"
+    );
+    assert_eq!(d.status(), status);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), bytes);
+}
+
+fn ungroup_gesture(d: &mut Document, steps: Value) -> formo_api::Reply {
+    d.execute_gesture(
+        serde_json::from_value(json!({
+            "version":1,"unit":"mm","action":"apply","base":d.status().revision,"steps":steps
+        }))
+        .unwrap(),
+    )
+}
+
+fn special_group(text: bool) -> Value {
+    if text {
+        json!({"op":"solid_text","settings":{"text":"I","font":"Sample","height":500,
+            "thickness":50,"bold":false,"italic":false},
+            "glyphs":[{"character":0,"contours":[[[0,0],[1,0],[1,4],[0,4]]]}]})
+    } else {
+        json!({"op":"terrain","edit":{"kind":"grid","start":[4000,3000,1000],
+            "end":[0,0,6500],"cell":1000}})
+    }
+}
+
+#[test]
+fn ungroup_preserves_special_records_on_preview_undo_redo_and_reopen() {
+    use formo_core::model::display::DrawingLimits;
+    for text in [true, false] {
+        let mut d = Document::default();
+        let made = ungroup_gesture(&mut d, json!([special_group(text)]));
+        assert!(made.ok, "{made:?}");
+        let id = &made.events[0].changes.created[0];
+        let explode = ungroup(&json!(id));
+        let before = saved(&d);
+        let check = |doc: &Document| {
+            if text {
+                assert_eq!(doc.text_settings(id).unwrap().thickness, 0.05);
+            } else {
+                let fm: Value = serde_json::from_slice(&doc.export_fm()).unwrap();
+                assert!(fm["scene"]["groups"][0]["terrain"].is_object());
+            }
+            assert_eq!(saved(doc), before);
+        };
+        let mut d = Document::from_fm(&before).unwrap();
+        d.bind_drawing(DrawingLimits {
+            placements: 16,
+            triangles: 4096,
+            edges: 4096,
+        })
+        .unwrap();
+        let status = d.status();
+        for action in ["preview", "validate"] {
+            let r = execute(&mut d, Access::OWNER, action, explode.clone());
+            assert!(r.ok && r.events.is_empty(), "{r:?}");
+            assert_eq!(d.status(), status);
+            check(&d);
+        }
+        let applied = ungroup_gesture(&mut d, explode.clone());
+        assert!(applied.ok && applied.events.len() == 1, "{applied:?}");
+        let after = saved(&d);
+        assert_ne!(after, before);
+        for _ in 0..2 {
+            ok(&mut d, "undo", json!([]));
+            check(&d);
+            ok(&mut d, "redo", json!([]));
+            assert_eq!(saved(&d), after);
+        }
+        ok(&mut d, "undo", json!([]));
+        let mut restored = Document::from_fm(&saved(&d)).unwrap();
+        check(&restored);
+        let mut edit = special_group(text);
+        if text {
+            edit["replace"] = json!(id);
+            edit["settings"]["thickness"] = json!(70);
+        } else {
+            edit["edit"] = json!({"kind":"deform","target":id,"start":[2000,2000,1000],"radius":2000,"height":700});
+        }
+        let req=serde_json::from_value(json!({"version":1,"unit":"mm","action":"apply","base":restored.status().revision,"steps":[edit]})).unwrap();
+        let edited = restored.execute_from(
+            Access {
+                remove: text,
+                ..Access::OWNER
+            },
+            req,
+            &Default::default(),
+            &formo_api::EventSource {
+                entry: formo_api::EventEntry::Workbench,
+                ..Default::default()
+            },
+        );
+        assert!(edited.ok && edited.events.len() == 1, "{edited:?}");
+        assert_ne!(saved(&restored), before);
+        ok(&mut restored, "undo", json!([]));
+        check(&restored);
+    }
+}
+
+#[test]
+fn ungroup_conflict_restores_the_original_lettering_and_history() {
+    let mut d = Document::default();
+    let create = json!([special_group(true)]);
+    let a = ungroup_gesture(&mut d, create.clone());
+    let b = ungroup_gesture(&mut d, create);
+    assert!(a.ok && b.ok, "{a:?} {b:?}");
+    let root = |reply: &formo_api::Reply| reply.events[0].changes.created[0].clone();
+    let first = root(&a);
+    let other = root(&b);
+    let grouped = saved(&d);
+    let one = ungroup_gesture(&mut d, ungroup(&json!(first)));
+    assert!(one.ok, "{one:?}");
+    let before = saved(&d);
+    let status = d.status();
+    // The temporary lift must be rolled back when its faces exactly
+    // overlap the already exploded copy.
+    let denied = ungroup_gesture(&mut d, ungroup(&json!(other)));
+    assert!(!denied.ok && denied.events.is_empty(), "{denied:?}");
+    assert_eq!(d.status(), status);
+    assert!(d.text_settings(&other).is_some());
+    assert_eq!(saved(&d), before);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), grouped);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), before);
+}
+
+#[test]
+fn regroup_selection_restores_native_element_rows_and_whole_peers_only() {
+    for (nested, mixed) in [(false, false), (false, true), (true, true)] {
+        let mut d = Document::default();
+        let made = ok(
+            &mut d,
+            "apply",
+            json!([
+                {"op":"rectangle","size":[1000,1000]},
+                {"op":"rectangle","origin":[3000,0,0],"size":[1000,1000],"as":"peer"},
+                {"op":"make_component","target":{"ref":"peer"}}
+            ]),
+        );
+        let ids = &made["events"][0]["changes"]["created"];
+        let a = ids[0].as_str().unwrap();
+        let peer = ids[1].as_str().unwrap();
+        let mut path = Vec::<String>::new();
+        if nested {
+            let outer = ungroup_gesture(&mut d, group(ids.clone()));
+            assert!(outer.ok, "{outer:?}");
+            path.push(outer.events[0].changes.created[0].clone());
+        }
+        let target = if nested {
+            json!({"root_id":path[0],"path":[a]})
+        } else {
+            json!({"id":a})
+        };
+        let h = family_group_handle(&mut d, target.clone());
+        let elements = json!([{"kind":"face","index":0},{"kind":"edge","index":1}]);
+        let selected = json!({"id":a,"expected":h,"elements":elements});
+        let whole = if mixed { vec![peer.to_owned()] } else { vec![] };
+        let request = if nested {
+            json!([{"op":"group_members","path":path,"name":"Subset","selections":[selected,{"id":peer,"elements":[]}]}])
+        } else {
+            json!([
+                {"op":"group_elements","name":"Subset","whole":whole,"selections":[selected]},
+                {"op":"edit_topology","target":target,"expected":h,
+                  "edit":{"kind":"erase_elements","elements":elements,"keep_shared":true}}
+            ])
+        };
+        let before = saved(&d);
+        let grouped = ungroup_gesture(&mut d, request);
+        assert!(grouped.ok, "{grouped:?}");
+        let event = &grouped.events[0];
+        let wrapper = if nested {
+            event
+                .changes
+                .reparented
+                .as_ref()
+                .unwrap()
+                .after
+                .clone()
+                .unwrap()
+        } else {
+            event.changes.created[0].clone()
+        };
+        let rows = d.regroup_selection(event, &path).unwrap();
+        assert_eq!(rows.whole, [wrapper.clone()]);
+        assert!(rows.parts.is_empty());
+        assert!(d.regroup_selection(event, &["wrong".into()]).is_none());
+        let after = saved(&d);
+        let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+        assert!(d.regroup_selection(event, &path).is_none());
+        let rows = d.regroup_selection(&undo.events[0], &path).unwrap();
+        assert_eq!(rows.whole, whole);
+        assert_eq!(rows.parts.len(), 1);
+        assert_eq!(json!(rows.parts[a]), elements);
+        assert_eq!(saved(&d), before);
+        let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+        let rows = d.regroup_selection(&redo.events[0], &path).unwrap();
+        assert_eq!(rows.whole, [wrapper]);
+        assert!(rows.parts.is_empty());
+        assert_eq!(saved(&d), after);
+        let mut stale = event.clone();
+        stale.revision = redo.events[0].revision.clone();
+        assert!(d.regroup_selection(&stale, &path).is_none());
+        assert!(Document::from_fm(&after)
+            .unwrap()
+            .regroup_selection(&redo.events[0], &path)
+            .is_none());
+    }
+}
+
+#[test]
+fn regroup_selection_maps_lifted_face_and_seam_in_both_weld_directions() {
+    use formo_api::ElementKind;
+    for (nested, split) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut d = Document::default();
+        let mut steps = json!([
+            {"op":"rectangle","size":[1000,1000]},
+            {"op":"rectangle","origin":[1000,0,0],"size":[1000,1000],"as":"fixed"}
+        ]);
+        if split {
+            // Two T junctions divide one selected edge into three intervals.
+            steps[1]["origin"] = json!([1000,250,0]);
+            steps[1]["size"] = json!([1000,500]);
+        }
+        if nested {
+            // This anchor forces the stationary peer to own the weld.
+            steps
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"op":"add_dimension","target":{"ref":"fixed"},
+                "binding":{"kind":"span","axis":"x"},"offset":[0,250,0]}));
+        }
+        let made = execute(&mut d, Access::OWNER, "apply", steps);
+        assert!(d.regroup_selection(&made.events[0], &[]).is_none());
+        let ids = &made.events[0].changes.created;
+        let mut path = Vec::new();
+        let (root, explode) = if nested {
+            let outer =
+                ok(&mut d, "apply", group(json!(ids)))["results"][0]["parent"]["after"].clone();
+            path.push(outer.as_str().unwrap().to_owned());
+            let full = member_selection(&mut d, &outer, &json!(ids[0]), true);
+            let inner = ungroup_gesture(
+                &mut d,
+                json!([{"op":"group_members","path":path,"name":"Inside","selections":[full]}]),
+            );
+            assert!(inner.ok, "{inner:?}");
+            let root = inner.events[0]
+                .changes
+                .reparented
+                .as_ref()
+                .unwrap()
+                .after
+                .clone()
+                .unwrap();
+            let explode = json!([{"op":"ungroup_member","path":path,"id":root}]);
+            (root, explode)
+        } else {
+            let root = ungroup_gesture(&mut d, group(json!([ids[0]]))).events[0]
+                .changes
+                .created[0]
+                .clone();
+            let explode = ungroup(&json!(root));
+            (root, explode)
+        };
+        let before = saved(&d);
+        let mut d = Document::from_fm(&before).unwrap();
+        let applied = ungroup_gesture(&mut d, explode);
+        assert!(applied.ok, "{applied:?}");
+        let owner = &ids[usize::from(nested)];
+        let rows = d.regroup_selection(&applied.events[0], &path).unwrap();
+        assert!(rows.whole.is_empty());
+        assert_eq!(rows.parts.len(), 1);
+        let part = &rows.parts[owner];
+        let indices = |kind| {
+            part.iter()
+                .filter_map(|e| (e.kind == kind).then_some(e.index))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(indices(ElementKind::Face), [usize::from(nested)]);
+        let edges = indices(ElementKind::Edge);
+        assert_eq!(edges.len(), if split { 6 } else { 4 });
+        // The stationary face contributes no outer edges. Its one reused
+        // edge is selected together with the newly lifted edges.
+        assert_eq!(
+            edges.iter().filter(|&&i| i < 4).count(),
+            if nested { 1 } else { 4 }
+        );
+        let after = saved(&d);
+        let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+        let prior = d.regroup_selection(&undo.events[0], &path).unwrap();
+        assert_eq!(prior.whole, [root]);
+        assert!(prior.parts.is_empty());
+        assert_eq!(saved(&d), before);
+        let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+        let next = d.regroup_selection(&redo.events[0], &path).unwrap();
+        assert_eq!(next.parts, rows.parts);
+        assert_eq!(next.whole, rows.whole);
+        assert_eq!(saved(&d), after);
+    }
+}
+
+#[test]
+fn component_selection_restores_original_rows_for_detached_and_absorbed_meshes() {
+    let partial = json!([{"kind":"face","index":0},{"kind":"edge","index":2}]);
+    let mut full = partial.clone();
+    for index in [0, 1, 3] {
+        full.as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"edge","index":index}));
+    }
+    for (first, second) in [
+        (&partial, None),
+        (&partial, Some(&partial)),
+        (&full, Some(&partial)),
+        (&full, Some(&full)),
+    ] {
+        let mut d = Document::default();
+        let made = ok(
+            &mut d,
+            "apply",
+            json!([
+                {"op":"rectangle","size":[1000,1000]},
+                {"op":"rectangle","origin":[1000,0,0],"size":[1000,1000]}
+            ]),
+        );
+        let ids = &made["events"][0]["changes"]["created"];
+        let a = ids[0].as_str().unwrap();
+        let b = ids[1].as_str().unwrap();
+        let target = json!({"id":a});
+        let h = family_group_handle(&mut d, target.clone());
+        let steps = if let Some(other) = second {
+            let peer = family_group_handle(&mut d, json!({"id":b}));
+            json!([{"op":"component_elements","name":"Pair","selections":[
+                {"id":a,"expected":h,"elements":first},
+                {"id":b,"expected":peer,"elements":other}
+            ]}])
+        } else {
+            json!([
+                {"op":"copy_elements","target":target,"as":"panel","expected":h,"elements":first},
+                {"op":"rename","target":{"ref":"panel"},"name":"Panel"},
+                {"op":"make_component","target":{"ref":"panel"}},
+                {"op":"edit_topology","target":target,"expected":h,
+                  "edit":{"kind":"erase_elements","elements":first,"keep_shared":true}}
+            ])
+        };
+        let before = saved(&d);
+        reject(
+            &mut d,
+            "apply",
+            steps.clone(),
+            if second.is_some() { "permission" } else { "invalid_request" },
+        );
+        let made = ungroup_gesture(&mut d, steps);
+        assert!(made.ok, "{made:?}");
+        assert_eq!(made.events.len(), 1);
+        let event = &made.events[0];
+        let wrapper = event.changes.created[0].clone();
+        let rows = d.regroup_selection(event, &[]).unwrap();
+        assert_eq!(rows.whole, [wrapper.clone()]);
+        assert!(rows.parts.is_empty());
+        assert!(d.regroup_selection(event, &["wrong".into()]).is_none());
+        let after = saved(&d);
+        let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+        assert!(d.regroup_selection(event, &[]).is_none());
+        let rows = d.regroup_selection(&undo.events[0], &[]).unwrap();
+        assert!(rows.whole.is_empty());
+        assert_eq!(rows.parts.len(), if second.is_some() { 2 } else { 1 });
+        assert_eq!(&json!(rows.parts[a]), first);
+        if let Some(other) = second {
+            assert_eq!(&json!(rows.parts[b]), other);
+        }
+        assert_eq!(saved(&d), before);
+        let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+        let rows = d.regroup_selection(&redo.events[0], &[]).unwrap();
+        assert_eq!(rows.whole, [wrapper]);
+        assert!(rows.parts.is_empty());
+        assert_eq!(saved(&d), after);
+    }
+}
+
+#[test]
+fn component_selection_ignores_copy_without_detachment() {
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([{"op":"rectangle","size":[1000,1000]}]),
+    );
+    let target = json!({"id":made["events"][0]["changes"]["created"][0]});
+    let h = family_group_handle(&mut d, target.clone());
+    let reply = ungroup_gesture(
+        &mut d,
+        json!([
+            {"op":"copy_elements","target":target,"as":"panel","expected":h,"elements":[{"kind":"face","index":0}]},
+            {"op":"rename","target":{"ref":"panel"},"name":"Panel"},
+            {"op":"make_component","target":{"ref":"panel"}}
+        ]),
+    );
+    assert!(reply.ok, "{reply:?}");
+    assert!(d.regroup_selection(&reply.events[0], &[]).is_none());
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    assert!(d.regroup_selection(&undo.events[0], &[]).is_none());
+}
+
+fn regroup_request(d: &Document, steps: Value) -> formo_api::Request {
+    serde_json::from_value(json!({
+        "version":1,"unit":"mm","action":"apply","base":d.status().revision,"steps":steps
+    }))
+    .unwrap()
+}
+
+#[test]
+fn regroup_rows_keep_companion_guides_outside_the_new_group_or_component() {
+    for kind in ["group", "mixed", "promote", "local", "pair"] {
+        let mut d = Document::default();
+        let made = ok(
+            &mut d,
+            "apply",
+            json!([
+                {"op":"rectangle","size":[1000,1000]},
+                {"op":"rectangle","origin":[1000,0,0],"size":[1000,1000]},
+                {"op":"add_guide","point":[100,0,0]},
+                {"op":"add_guide","point":[200,0,0]},
+                {"op":"add_guide","point":[300,0,0],"parallel_to":[[0,0,0],[0,100,0]]},
+                {"op":"add_guide_circle","center":[250,500,0],"normal":[0,0,1],"radius":150}
+            ]),
+        );
+        let ids = &made["events"][0]["changes"]["created"];
+        let a = ids[0].as_str().unwrap();
+        let b = ids[1].as_str().unwrap();
+        let target = json!({"id":a});
+        let h = family_group_handle(&mut d, target.clone());
+        let peer = family_group_handle(&mut d, json!({"id":b}));
+        let elems = json!([{"kind":"face","index":0}]);
+        let part = json!({"id":a,"expected":h,"elements":elems});
+        let detach = json!({"op":"edit_topology","target":target,"expected":h,
+            "edit":{"kind":"erase_elements","elements":elems,"keep_shared":true}});
+        let steps = match kind {
+            "group" => group(ids.clone()),
+            "mixed" => {
+                json!([{"op":"group_elements","name":"Mixed","whole":[b],"selections":[part]},detach])
+            }
+            "promote" => {
+                json!([{"op":"rename","target":target,"name":"Single"},{"op":"make_component","target":target}])
+            }
+            "local" => json!([
+                {"op":"copy_elements","target":target,"as":"panel","expected":h,"elements":elems},
+                {"op":"rename","target":{"ref":"panel"},"name":"Panel"},
+                {"op":"make_component","target":{"ref":"panel"}}, detach
+            ]),
+            "pair" => json!([{"op":"component_elements","name":"Pair","selections":[part,
+                {"id":b,"expected":peer,"elements":elems}]}]),
+            _ => unreachable!(),
+        };
+        let before = saved(&d);
+        let made = d.execute_regroup_gesture(regroup_request(&d, steps), vec![0, 2, 3]);
+        assert!(made.ok, "{kind}: {made:?}");
+        assert_eq!(made.events.len(), 1);
+        let event = &made.events[0];
+        assert!(!event.changes.guides_changed);
+        let (picked, guides) = d.regroup_rows(event, &[]).unwrap();
+        assert!(guides.is_empty() && picked.parts.is_empty());
+        assert_eq!(picked.whole.len(), 1);
+        if kind == "promote" {
+            assert_eq!(picked.whole, [a]);
+        } else {
+            assert!(![a, b].contains(&picked.whole[0].as_str()));
+        }
+        let after = saved(&d);
+        let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+        let undone = &undo.events[0];
+        assert!(d.regroup_rows(event, &[]).is_none());
+        assert!(d.regroup_rows(undone, &picked.whole).is_none());
+        assert!(d.regroup_selection(undone, &[]).is_none());
+        let (rows, guides) = d.regroup_rows(undone, &[]).unwrap();
+        assert_eq!(guides, [0, 2, 3]);
+        match kind {
+            "group" => assert_eq!(rows.whole, [a, b]),
+            "mixed" => assert_eq!(rows.whole, [b]),
+            "promote" => assert_eq!(rows.whole, [a]),
+            _ => assert!(rows.whole.is_empty()),
+        }
+        if matches!(kind, "mixed" | "local" | "pair") {
+            assert_eq!(json!(rows.parts[a]), elems);
+            assert_eq!(rows.parts.len(), if kind == "pair" { 2 } else { 1 });
+            if kind == "pair" {
+                assert_eq!(json!(rows.parts[b]), elems);
+            }
+        } else {
+            assert!(rows.parts.is_empty());
+        }
+        assert_eq!(saved(&d), before);
+        let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+        let (rows, guides) = d.regroup_rows(&redo.events[0], &[]).unwrap();
+        assert!(guides.is_empty() && rows.parts.is_empty());
+        assert_eq!(rows.whole, picked.whole);
+        assert_eq!(saved(&d), after);
+        assert!(Document::from_fm(&after)
+            .unwrap()
+            .regroup_rows(&redo.events[0], &[])
+            .is_none());
+    }
+}
+
+#[test]
+fn regroup_rows_reject_invalid_guides_or_unrelated_commands_before_writes() {
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([
+            {"op":"rectangle","size":[1000,1000]},
+            {"op":"add_guide","point":[0,0,0]},
+            {"op":"define_layer","name":"Aids"},{"op":"activate_layer","name":"Aids"},
+            {"op":"add_guide","point":[100,100,0]}
+        ]),
+    );
+    let ids = &made["events"][0]["changes"]["created"];
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"activate_layer","name":"Layer 0"},{"op":"set_layer_state","name":"Aids","locked":true}]),
+    );
+    let before = saved(&d);
+    let revision = d.status().revision;
+    for (steps, guides) in [
+        (group(ids.clone()), vec![0, 0]),
+        (group(ids.clone()), vec![2]),
+        (group(ids.clone()), vec![1]),
+        (
+            json!([{"op":"rename","target":{"id":ids[0]},"name":"Wrong"}]),
+            vec![0],
+        ),
+        (json!([{"op":"rectangle","size":[100,100]}]), vec![0]),
+    ] {
+        let failed = d.execute_regroup_gesture(regroup_request(&d, steps), guides);
+        assert!(!failed.ok && failed.events.is_empty(), "{failed:?}");
+        assert_eq!(d.status().revision, revision);
+        assert_eq!(saved(&d), before);
+    }
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    assert!(d.regroup_rows(&undo.events[0], &[]).is_none());
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"activate_layer","name":"Layer 0"},{"op":"set_layer_state","name":"Aids","visible":false}]),
+    );
+    let failed = d.execute_regroup_gesture(regroup_request(&d, group(ids.clone())), vec![1]);
+    assert!(!failed.ok && failed.events.is_empty());
+    assert_eq!(failed.error.unwrap().code, "layer");
+}
+
+#[test]
+fn regroup_rows_do_not_charge_unchanged_guides_as_edit_steps() {
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([{"op":"rectangle","size":[1000,1000]}, {"op":"add_guide","point":[0,0,0]}]),
+    );
+    let steps = (1..=formo_api::MAX_STEPS)
+        .map(|i| json!({"op":"add_guide","point":[i,0,0]}))
+        .collect();
+    ok(&mut d, "apply", Value::Array(steps));
+    let ids = &made["events"][0]["changes"]["created"];
+    let guides: Vec<_> = (0..=formo_api::MAX_STEPS).collect();
+    let reply = d.execute_regroup_gesture(regroup_request(&d, group(ids.clone())), guides.clone());
+    assert!(reply.ok, "{reply:?}");
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    assert_eq!(d.regroup_rows(&undo.events[0], &[]).unwrap().1, guides);
 }

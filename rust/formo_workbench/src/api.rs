@@ -173,6 +173,17 @@ fn decode_model<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Strin
     serde_json::from_slice(bytes).map_err(|e| e.to_string())
 }
 
+// One native event binds every kind of row to the same revision and
+// editing context. This evidence never crosses the file or wire boundary.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub(crate) struct HistorySelection {
+    pub geometry: formo_core::model::CopiedSelection,
+    pub guides: Vec<usize>,
+    pub dimensions: Vec<usize>,
+    pub labels: Vec<usize>,
+}
+
 #[derive(Default, Deserialize)]
 pub(crate) struct Snapshot {
     pub revision: Option<String>,
@@ -208,6 +219,9 @@ pub(crate) struct Snapshot {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub copied_selection: Option<formo_core::model::CopiedSelection>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub history_selection: Option<Box<HistorySelection>>,
     #[serde(skip)]
     pub pane_style: Option<(usize, formo_api::SceneStyle)>,
     #[cfg(not(target_arch = "wasm32"))]

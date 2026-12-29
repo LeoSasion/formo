@@ -340,6 +340,7 @@ impl Document {
         let mut touched = BTreeMap::<usize, Creation>::new();
         let mut absorbed = BTreeMap::<usize, usize>::new();
         let mut copy_joins = Vec::new();
+        let mut lifted = (kind == JoinKind::Dissolve).then(|| super::array::LiftedRows::new(moved));
         let eligible = |row: &Creation| {
             row.mesh
                 .as_ref()
@@ -462,7 +463,7 @@ impl Document {
                 object.translation = Some(pose.origin);
                 pose.orientation.write(&mut object);
                 let mesh = item.mesh.as_mut().unwrap();
-                let incoming = if matches!(kind, JoinKind::Copy | JoinKind::Paste) {
+                let incoming = if matches!(kind, JoinKind::Copy | JoinKind::Paste | JoinKind::Dissolve) {
                     plan.incoming.take()
                 } else {
                     None
@@ -477,7 +478,13 @@ impl Document {
                     (&mut topology_left, &mut bytes),
                 )?;
                 pose.placed(mesh.extent())?;
-                if let Some(rows) = incoming {
+                if kind == JoinKind::Dissolve {
+                    if lifted.as_mut().is_some_and(|rows| {
+                        rows.join(&item.object.id, &take.object.id, &change, incoming.as_ref()).is_none()
+                    }) {
+                        lifted = None;
+                    }
+                } else if let Some(rows) = incoming {
                     copy_joins.push(std::sync::Arc::new(CopyJoin {
                         owner: item.object.id.clone(),
                         source: take.object.id.clone(),
@@ -529,6 +536,9 @@ impl Document {
                 &self.plugin_data,
                 &HashSet::from([path[0].as_str()]),
             )?;
+        }
+        if let Some(rows) = lifted {
+            rows.remember(patch);
         }
         Ok(Weld {
             copy_joins,

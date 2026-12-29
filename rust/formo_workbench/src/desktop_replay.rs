@@ -61,6 +61,8 @@ impl Suites {
             !matches!(
                 name.as_str(),
                 "clipboard"
+                    | "clipboard-root-paste"
+                    | "clipboard-child-wrap"
                     | "scenes"
                     | "qt-scenes"
                     | "group-display"
@@ -247,12 +249,36 @@ impl Suites {
                     | "library-kept"
                     | "library-rims"
                     | "library-nested"
+                    | "library-replace-selection"
+                    | "mixed-unique"
+                    | "group-undo-move"
+                    | "group-explode-selection"
+                    | "component-undo-selection"
+                    | "delete-undo-face"
+                    | "delete-undo-edge"
+                    | "weld-history"
+                    | "guide-history-array"
+                    | "guide-history-weld"
+                    | "guide-history-delete"
+                    | "guide-group-history"
+                    | "guide-component-history"
+                    | "guide-clipboard-copy"
+                    | "guide-clipboard-cut"
+                    | "group-delete-history"
+                    | "instance-cut-history"
+                    | "child-copy-history"
+                    | "child-turn-history"
+                    | "child-mixed-history"
+                    | "terrain-explode"
+                    | "solid-explode"
                     | "library-starter"
                     | "library-bench"
                     | "library-bench-unique"
                     | "library-bench-nested"
                     | "selection-boundary"
                     | "selection-nested-boundary"
+                    | "group-feedback"
+                    | "selection-endpoint"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -1520,6 +1546,15 @@ impl Replay {
             self.app.objects.len(),
             self.app.edit_path.len()
         );
+        if phase == 976 {
+            check(
+                self.app.edit_path.len() == 1
+                    && self.app.selected.len() == 1
+                    && self.app.outliner_groups.iter().any(|r|
+                        r.depth == 1 && r.name == "Room" && r.id == self.app.selected[0]),
+                "pick Room alone before adding the direct instance with Ctrl",
+            )?;
+        }
         if matches!(phase, 119 | 123 | 127..=130 | 976 | 979) {
             eprintln!(
                 "clipboard selection={} local={} has_clip={} definitions={:?}",
@@ -2138,7 +2173,17 @@ impl Replay {
             }
             119 => self.app.run(ctx,Action::MakeUnique),
             123 => self.app.run(ctx,Action::EnterGroup),
-            127 => key(raw,Key::C,ctrl),
+            127 => {
+                check(
+                    self.app.edit_path.len() == 1
+                        && self.app.selected.len() == 1
+                        && self.app.outliner_groups.get(3).is_some_and(|r|
+                            r.depth == 1 && r.component && r.id == self.app.selected[0])
+                        && self.app.enabled(Action::Copy, ctx),
+                    "pick the second inner instance before copying it to the root",
+                )?;
+                key(raw,Key::C,ctrl);
+            }
             128 => self.app.run(ctx,Action::LeaveGroup),
             129 => key(raw,Key::V,ctrl | Modifiers::ALT),
             130 | 132 | 136 => {
@@ -2150,6 +2195,9 @@ impl Replay {
                 match phase {
                     130 =>key(raw,Key::Z,ctrl),
                     132 =>key(raw,Key::S,ctrl),
+                    // This selector ends at the first reopen. The full
+                    // suite continues cutting and pasting in this project.
+                    136 if !self.suites.includes("clipboard") => self.app.run(ctx, Action::CloseProject),
                     _ => {}
                 }
             }
@@ -2161,6 +2209,12 @@ impl Replay {
                 check(!self.app.dirty && self.app.document_path.as_ref()==Some(&path),"save reconnected instance")?;
                 self.app.run(ctx,Action::CloseProject);
             }
+            137 if !self.suites.includes("clipboard") => check(
+                self.app.document_path.as_ref() == Some(&self.path)
+                    && self.app.objects.is_empty()
+                    && self.app.current_clip().is_none(),
+                "root paste diagnosis returned to the empty seed",
+            )?,
             137 => key(raw, Key::Num1, ctrl),
             138 => key(raw, Key::Z, Modifiers::SHIFT),
             139..=141 => self.pointer(
@@ -3726,6 +3780,12 @@ impl Replay {
                 && self.path_phase == 15
                 && self.path_retry == 5
                 && error.starts_with("折线端点"))
+            // Only the shared-component refusal raises an error. Empty
+            // selections must use a transient status message instead.
+            && !(self.stage == 0
+                && matches!(self.clipboard_phase.checked_sub(14452), Some(48 | 49))
+                && (error.starts_with("暂不支持在组件内部建组")
+                    || error.starts_with("Grouping inside a component is unavailable")))
             && !(self.stage == 0 && self.clipboard_phase == 10366 + 43
                 && Some(error.as_str()) == self.app.hidden_motion_hint())
             && !(self.stage == 0 && self.clipboard_phase == 9706 + 31
@@ -3805,8 +3865,19 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 14452 {
+        while n == 0 && self.clipboard_phase < 15477 {
             let (name, end) = match self.clipboard_phase {
+                // These selectors jump only to isolated project boundaries.
+                // An unfiltered run or an explicit clipboard request always
+                // drives the complete original sequence, without duplicates.
+                0..=137 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-root-paste") => {
+                    self.clipboard_phase = self.clipboard_phase.max(112);
+                    ("clipboard-root-paste", 138)
+                }
+                0..=985 if !self.suites.includes("clipboard") && self.suites.includes("clipboard-child-wrap") => {
+                    self.clipboard_phase = self.clipboard_phase.max(963);
+                    ("clipboard-child-wrap", 986)
+                }
                 0..=1129 => ("clipboard", 1130),
                 1130..=1162 => ("scenes", 1163),
                 1163..=1198 => ("visibility", 1199),
@@ -4031,7 +4102,31 @@ impl Replay {
                 14243..=14282 => ("model-legacy-paint", 14283),
                 14283..=14339 => ("selection-boundary", 14340),
                 14340..=14411 => ("library-bench-nested", 14412),
-                _ => ("selection-nested-boundary", 14452),
+                14412..=14451 => ("selection-nested-boundary", 14452),
+                14452..=14508 => ("group-feedback", 14509),
+                14509..=14540 => ("selection-endpoint", 14541),
+                14541..=14620 => ("library-replace-selection", 14621),
+                14621..=14650 => ("mixed-unique", 14651),
+                14651..=14712 => ("terrain-explode", 14713),
+                14713..=14781 => ("solid-explode", 14782),
+                14782..=14809 => ("group-undo-move", 14810),
+                14810..=14837 => ("group-explode-selection", 14838),
+                14838..=14871 => ("component-undo-selection", 14872),
+                14872..=14896 => ("delete-undo-face", 14897),
+                14897..=14921 => ("delete-undo-edge", 14922),
+                14922..=14961 => ("weld-history", 14962),
+                14962..=14995 => ("guide-history-array", 14996),
+                14996..=15029 => ("guide-history-weld", 15030),
+                15030..=15063 => ("guide-history-delete", 15064),
+                15064..=15095 => ("guide-group-history", 15096),
+                15096..=15127 => ("guide-component-history", 15128),
+                15128..=15161 => ("guide-clipboard-copy", 15162),
+                15162..=15206 => ("guide-clipboard-cut", 15207),
+                15207..=15266 => ("group-delete-history", 15267),
+                15267..=15326 => ("instance-cut-history", 15327),
+                15327..=15373 => ("child-copy-history", 15374),
+                15374..=15420 => ("child-turn-history", 15421),
+                _ => ("child-mixed-history", 15477),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4106,7 +4201,21 @@ impl Replay {
                 "weld-group" => self.weld_values_cycle(ctx, raw, self.clipboard_phase - 9798, name)?,
                 "weld-multi" => self.weld_values_cycle(ctx, raw, self.clipboard_phase - 9537, name)?,
                 "guide-weld" => self.weld_values_cycle(ctx, raw, self.clipboard_phase - 9573, name)?,
-                "guide-group" => self.guide_group_cycle(ctx, raw, self.clipboard_phase - 9609)?,
+                "guide-group" => self.guide_group_cycle(ctx, raw, self.clipboard_phase - 9609, "guide-group.fm")?,
+                "child-copy-history" | "child-turn-history" | "child-mixed-history" => {
+                    let length = if name == "child-mixed-history" { 56 } else { 47 };
+                    self.child_copy_history_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "group-delete-history" | "instance-cut-history" => {
+                    self.whole_removal_cycle(ctx, raw, self.clipboard_phase + 60 - end, name)?;
+                }
+                "guide-clipboard-copy" | "guide-clipboard-cut" => {
+                    let length = if name == "guide-clipboard-copy" { 34 } else { 45 };
+                    self.guide_clipboard_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "guide-group-history" | "guide-component-history" => {
+                    self.guide_container_cycle(ctx, raw, self.clipboard_phase + 32 - end, name)?;
+                }
                 "motion-values" | "motion-coordinates" => {
                     self.motion_values_cycle(ctx, raw, name, self.clipboard_phase + 58 - end)?
                 }
@@ -4141,9 +4250,24 @@ impl Replay {
                         return Ok(false);
                     }
                 }
+                "selection-endpoint" => self.selection_endpoint_cycle(ctx, raw, self.clipboard_phase - 14509)?,
+                "weld-history" => self.welded_history_cycle(ctx, raw, self.clipboard_phase - 14922)?,
+                "guide-history-array" | "guide-history-weld" | "guide-history-delete" => {
+                    self.guide_history_cycle(ctx, raw, self.clipboard_phase + 34 - end, name)?;
+                }
+                "component-undo-selection" | "delete-undo-face" | "delete-undo-edge" => {
+                    let length = if name == "component-undo-selection" { 34 } else { 25 };
+                    self.local_history_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
+                }
+                "group-undo-move" | "group-explode-selection" => self.mixed_group_history_cycle(
+                    ctx, raw, self.clipboard_phase + 28 - end, name == "group-explode-selection",
+                )?,
+                "mixed-unique" => self.mixed_unique_cycle(ctx, raw, self.clipboard_phase - 14621)?,
+                "group-feedback" => self.group_feedback_cycle(ctx, raw, self.clipboard_phase - 14452, "group-feedback.fm")?,
                 "selection-nested-boundary" => self.selection_nested_boundary_cycle(ctx, raw, self.clipboard_phase - 14412)?,
                 "selection-boundary" => self.selection_boundary_cycle(ctx, raw, self.clipboard_phase - 14283)?,
                 "library-starter" => self.library_starter_cycle(ctx, raw, self.clipboard_phase - 11458)?,
+                "library-replace-selection" => self.library_replace_selection_cycle(ctx, raw, self.clipboard_phase - 14541)?,
                 "library-nested" => self.library_nested_cycle(ctx, raw, self.clipboard_phase - 11410)?,
                 "library-hidden" => self.library_hidden_cycle(ctx, raw, self.clipboard_phase - 11269)?,
                 "library-unique" => self.library_unique_cycle(ctx, raw, self.clipboard_phase - 11242)?,
@@ -4208,15 +4332,22 @@ impl Replay {
                 "terrain-build" => self.terrain_build_cycle(ctx, raw, self.clipboard_phase - 12063)?,
                 "terrain-contour" => self.terrain_contour_cycle(ctx, raw, self.clipboard_phase - 11959)?,
                 "site-trace" => self.site_trace_cycle(ctx, raw, self.clipboard_phase - 11897)?,
+                "terrain-explode" | "solid-explode" => {
+                    let terrain = name == "terrain-explode";
+                    let start = if terrain { 14651 } else { 14713 };
+                    if !self.special_explode_cycle(ctx, raw, self.clipboard_phase - start, terrain)? {
+                        return Ok(false);
+                    }
+                }
                 "terrain-brush" => {
-                    if !self.terrain_cycle(ctx, raw, self.clipboard_phase - 11810)? {
+                    if !self.terrain_cycle(ctx, raw, self.clipboard_phase - 11810, false)? {
                         return Ok(false);
                     }
                 }
                 "solid-text" | "solid-mixed" => {
                     let mixed = name == "solid-mixed";
                     let start = if mixed { 12338 } else { 11758 };
-                    if !self.solid_text_cycle(ctx, raw, self.clipboard_phase - start, mixed)? {
+                    if !self.solid_text_cycle(ctx, raw, self.clipboard_phase - start, name)? {
                         return Ok(false);
                     }
                 }
@@ -4233,7 +4364,7 @@ impl Replay {
                 }
                 "scale-instance" => self.scale_values_cycle(ctx, raw, self.clipboard_phase - 7576, name)?,
                 "nested-review" => self.nested_review_cycle(ctx, raw, self.clipboard_phase - 9706, "nested-review.fm")?,
-                "mixed-review" => self.mixed_review_cycle(ctx, raw, self.clipboard_phase - 9753)?,
+                "mixed-review" => self.mixed_review_cycle(ctx, raw, self.clipboard_phase - 9753, "mixed-review.fm")?,
                 "guide-scale" => self.scale_values_cycle(ctx, raw, self.clipboard_phase - 9651, name)?,
                 "line-continue" => {
                     self.line_continue_cycle(ctx, raw, self.clipboard_phase - 5653)?
@@ -4620,12 +4751,36 @@ impl Replay {
                     | "library-kept"
                     | "library-rims"
                     | "library-nested"
+                    | "library-replace-selection"
+                    | "mixed-unique"
+                    | "group-undo-move"
+                    | "group-explode-selection"
+                    | "component-undo-selection"
+                    | "delete-undo-face"
+                    | "delete-undo-edge"
+                    | "weld-history"
+                    | "guide-history-array"
+                    | "guide-history-weld"
+                    | "guide-history-delete"
+                    | "guide-group-history"
+                    | "guide-component-history"
+                    | "guide-clipboard-copy"
+                    | "guide-clipboard-cut"
+                    | "group-delete-history"
+                    | "instance-cut-history"
+                    | "child-copy-history"
+                    | "child-turn-history"
+                    | "child-mixed-history"
+                    | "terrain-explode"
+                    | "solid-explode"
                     | "library-starter"
                     | "library-bench"
                     | "library-bench-unique"
                     | "library-bench-nested"
                     | "selection-boundary"
                     | "selection-nested-boundary"
+                    | "group-feedback"
+                    | "selection-endpoint"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -4663,7 +4818,8 @@ impl Replay {
                 // clicks with idle frames that can outlast the double-click
                 // interval on a software adapter.
                 let continuous = (name == "line-lock" && raw.modifiers.shift)
-                    || (matches!(name, "weld-scope" | "weld-family" | "move-coordinates" | "selection-nested-boundary")
+                    || (matches!(name, "weld-scope" | "weld-family" | "move-coordinates" | "selection-nested-boundary"
+                        | "mixed-review" | "nested-review" | "child-mixed-history")
                         && raw.events.iter().any(|e| matches!(e, Event::PointerButton { .. })));
                 self.skip = if continuous { 0 } else { 2 };
             }

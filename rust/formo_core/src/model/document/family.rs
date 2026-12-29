@@ -171,6 +171,7 @@ impl Document {
         let control = RequestControl::default();
         let mut batch = Batch::new(self, formo_api::Unit::M, true, &control);
         let picked = self.root_group(&path[0])?;
+        let mut nested_members = Vec::new();
         let (object, mesh, roots, poses, painted) = if path.len() == 1
             && !picked
                 .source_id()
@@ -193,6 +194,7 @@ impl Document {
             if family.max_depth + 2 > MAX_DEPTH {
                 return fail("limit", "Reduce the group nesting depth.");
             }
+            nested_members = family.link.members;
             (
                 family.picked,
                 family.mesh,
@@ -201,18 +203,28 @@ impl Document {
                 family.has_owner_paint,
             )
         };
-        let affected = roots.iter().map(String::as_str).collect();
-        data::check_relocation(self, &self.plugin_data, &affected)?;
-        if self
-            .dimensions
-            .iter()
-            .flat_map(|d| d.path_ids())
-            .any(|id| affected.contains(id.as_str()))
-        {
-            return fail(
-                "dimension_in_use",
-                "Keep dimensioned component geometry in place.",
-            );
+        if !self.plugin_data.is_empty() || !self.dimensions.is_empty() {
+            let mut affected = roots.iter().map(String::as_str).collect();
+            data::check_relocation(self, &self.plugin_data, &affected)?;
+            if !self.dimensions.is_empty() {
+                // Each dimension endpoint identifies one mesh. Keep the
+                // affected roots and all nested peers, including families
+                // with no top-level instance. A sibling can share a parent
+                // path while binding a different mesh. visit_family has
+                // already ruled out ancestors with geometry of their own.
+                affected.extend(nested_members.iter().map(String::as_str));
+                if self
+                    .dimensions
+                    .iter()
+                    .flat_map(|d| d.anchor_leaf_ids())
+                    .any(|id| affected.contains(id))
+                {
+                    return fail(
+                        "dimension_in_use",
+                        "Keep dimensioned component geometry in place.",
+                    );
+                }
+            }
         }
         batch
             .split_family_group(&object, mesh, &poses, painted, handle, elements)

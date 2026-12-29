@@ -3,7 +3,7 @@
 mod bundled;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     io::Cursor,
     sync::mpsc::{self, Receiver, Sender},
 };
@@ -14,7 +14,7 @@ use eframe::egui::{
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Action, Panel, Tool, Workbench, actions::NameTarget};
+use super::{Action, Panel, Tool, Workbench, actions::{NameTarget, RowTargets}};
 use crate::{
     api,
     chrome::{self, INK, LINE, MUTED, PAPER},
@@ -293,7 +293,16 @@ impl PartsReport {
 
 struct Replacement {
     ids: Vec<String>,
+    targets: HashSet<String>,
     keep: bool,
+}
+
+impl Replacement {
+    // The chooser offers a new definition for the entire selection.
+    // A direct card context action can intentionally unify a mixed family.
+    fn offers(&self, entry: &Component) -> bool {
+        !entry.instances.iter().any(|id| self.targets.contains(id))
+    }
 }
 
 pub(super) struct Components {
@@ -465,6 +474,17 @@ impl Workbench {
     }
 
     pub(super) fn can_make_component(&self) -> bool {
+        if self.is_native() && !self.hidden_selection.is_empty() {
+            return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && self.selected.len() > 1 {
+            return self.selected.len() <= formo_api::MAX_GROUP_MEMBERS
+                && self.part_selection.is_none()
+                && self.selected.iter().all(|id| {
+                    self.viewport.editable_source(std::slice::from_ref(id)).is_some()
+                });
+        }
         (self.can_group || self.is_native() && self.selected.len() == 1)
             && !self.selected.is_empty()
             && !self.outliner_groups.iter().any(|group| {
@@ -473,7 +493,7 @@ impl Workbench {
             })
     }
 
-    pub(super) fn open_make_component(&mut self) {
+    pub(super) fn open_make_component(&mut self, _ctx: &Context) {
         let group = self.outliner_groups.iter().find(|group| {
             !self.local_selection() && self.selected.len() == 1 && self.selected[0] == group.id
         });
@@ -490,30 +510,44 @@ impl Workbench {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.is_native() && self.component_from_parts() {
-            if let (Some(session), Some(revision), Some(part)) = (
-                &self.session,
-                self.modeling.revision(),
-                &self.part_selection,
-            ) {
-                self.name_dialog(
-                    NameTarget::LocalComponent {
-                        session: session.clone(),
-                        revision: revision.to_owned(),
-                        part: part.clone(),
-                    },
-                    name,
-                );
-            }
+        if self.is_native() && (self.component_from_parts() || self.selected.len() > 1) {
+            let part = if let Some(part) = &self.part_selection {
+                part.clone()
+            } else {
+                // Ctrl+A, window selection and the outliner can store just
+                // IDs. Resolve them once, without changing the user's pick.
+                match self.viewport.select_rows(&self.selected, false, &[], None) {
+                    Some(crate::viewport::BoundaryPick::Selected(p))
+                        if p.parts().count() == self.selected.len()
+                            && p.parts().all(|row| row.whole && row.has_geometry()) => p,
+                    _ => {
+                        self.command_notice = Some((_ctx.input(|i| i.time) + 4., self.t(
+                            "Select complete, visible meshes to make one component.",
+                            "请先确保所选网格完整可见，再制作组件。",
+                        ).into()));
+                        return;
+                    }
+                }
+            };
+            self.name_dialog(
+                NameTarget::LocalComponent {
+                    rows: RowTargets::capture(self),
+                    from_owners: self.part_selection.is_none(),
+                    part,
+                },
+                name,
+            );
             return;
         }
-        self.name_dialog(NameTarget::Component(self.selected.clone()), name);
+        self.name_dialog(NameTarget::Component(RowTargets::capture(self)), name);
     }
 
     pub(super) fn open_component_replacement(&mut self, ctx: &Context) {
         self.cancel_component_placement();
+        let ids = self.component_targets();
         self.components.replacement = Some(Replacement {
-            ids: self.component_targets(),
+            targets: ids.iter().cloned().collect(),
+            ids,
             keep: true,
         });
         self.components.source = Source::Document;
@@ -1272,7 +1306,7 @@ impl Workbench {
                 .components
                 .replacement
                 .as_ref()
-                .is_none_or(|draft| draft.ids == self.component_targets())
+                .is_none_or(|draft| draft.offers(entry) && draft.ids == self.component_targets())
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1728,7 +1762,11 @@ impl Workbench {
                 (self.components.category.is_empty() || entry.category == self.components.category)
                     && entry.matches(&query)
                     && self.components.replacement.as_ref().is_none_or(|draft| {
-                        draft.ids.iter().any(|id| !entry.instances.contains(id))
+                        if self.is_native() {
+                            draft.offers(entry)
+                        } else {
+                            draft.ids.iter().any(|id| !entry.instances.contains(id))
+                        }
                     })
             })
             .collect::<Vec<_>>();
@@ -1774,7 +1812,11 @@ impl Workbench {
                             && query.is_empty()
                             && categories.is_empty()
                         {
-                            self.t("No components in this file.", "此文件还没有组件。")
+                            if self.is_native() && self.components.replacement.is_some() {
+                                self.t("No other component to replace with.", "本文件中没有其他可供替换的组件。")
+                            } else {
+                                self.t("No components in this file.", "此文件还没有组件。")
+                            }
                         } else {
                             self.t("No components match.", "没有匹配的组件。")
                         };
@@ -1933,10 +1975,19 @@ impl Workbench {
             let apply_label = self.t("Replace Selected", "替换所选组件");
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() {
-                ui.label(self.t(
-                    "Keep previous definitions in this file.",
-                    "原组件定义会保留在本文件中。",
-                ));
+                let stale = !self.busy && (!self.can_replace_components()
+                    || self.components.replacement.as_ref().is_some_and(|draft| {
+                        draft.ids != self.component_targets()
+                    }));
+                let message = if stale {
+                    self.t(
+                        "Selection changed. Reselect the original components or cancel.",
+                        "选区已改变。请重新选中原组件，或取消替换。",
+                    )
+                } else {
+                    self.t("Keep previous definitions in this file.", "原组件定义会保留在本文件中。")
+                };
+                ui.label(message);
                 ui.horizontal(|ui| {
                     let apply = ui.add_enabled(
                         selected.is_some_and(|e| self.can_replace_with(e)),
@@ -1944,6 +1995,7 @@ impl Workbench {
                     );
                     #[cfg(any(test, feature = "qa-benchmark"))]
                     ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::new("qa-library-stale"), stale);
                         d.insert_temp(egui::Id::new("qa-library-apply"), apply.rect.center())
                     });
                     if apply.clicked()

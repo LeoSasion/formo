@@ -5,6 +5,203 @@ use super::super::{attributes::Topics, data, dimensions, Mesh};
 use super::{fail, slots::Slots, Creation, Document, Result};
 use std::collections::{HashMap, HashSet};
 
+/// The original review identifies which rows the user picked, even when
+/// erasing a single seam heals both incident faces. Retain no mesh data.
+#[derive(Clone, Debug, Default)]
+pub(in crate::model) struct ErasedSelection {
+    path: Vec<String>,
+    whole: Vec<String>,
+    parts: std::collections::BTreeMap<String, Vec<formo_api::Element>>,
+    guides: Vec<usize>,
+    dimensions: Vec<usize>,
+    labels: Vec<usize>,
+}
+
+impl ErasedSelection {
+    const MAX_ROWS: usize = 131_072;
+
+    // Only direct picks count. Descendants reviewed for safety are not selected.
+    fn whole_objects(path: &[String], ids: &[String]) -> Box<Self> {
+        Box::new(Self {
+            path: path.to_vec(),
+            whole: ids.to_vec(),
+            ..Default::default()
+        })
+    }
+
+    pub(in crate::model) fn capture(steps: &[formo_api::Step]) -> Option<Box<Self>> {
+        use formo_api::{ComponentScope, DimensionEdit, LeaderEdit, Step, TopologyEdit};
+        // Only remove_reviewed_selection binds a standalone root review.
+        if matches!(steps, [Step::RemoveObjects { .. }]) {
+            return None;
+        }
+        let mut picked = Self::default();
+        let mut left = Self::MAX_ROWS;
+        for step in steps {
+            match step {
+                Step::RemoveSelectedRoots { ids } | Step::RemoveObjects { ids } => {
+                    picked.whole.clone_from(ids);
+                }
+                Step::RemoveGuides { indices } if indices.len() <= formo_api::MAX_REMOVALS => {
+                    picked.guides.clone_from(indices);
+                }
+                Step::EditDimension {
+                    edit: DimensionEdit::Remove { indices },
+                } if indices.len() <= formo_api::MAX_REMOVALS => {
+                    picked.dimensions.clone_from(indices);
+                }
+                Step::EditLeader {
+                    edit: LeaderEdit::RemoveMany { indices },
+                } if indices.len() <= formo_api::MAX_REMOVALS => {
+                    picked.labels.clone_from(indices);
+                }
+                Step::EditLeader {
+                    edit: LeaderEdit::Remove { index },
+                } => picked.labels.push(*index),
+                Step::EditTopology {
+                    expected: Some(handle),
+                    scope,
+                    edit: TopologyEdit::EraseElements { elements, keep_shared: false },
+                    ..
+                } => {
+                    left = left.checked_sub(elements.len())?;
+                    let (id, parent) = handle.path.split_last()?;
+                    let path = match scope {
+                        None => parent,
+                        Some(ComponentScope::Definition { .. }) => handle.path.as_slice(),
+                        _ => return None,
+                    };
+                    if picked.parts.is_empty() {
+                        picked.path = path.to_vec();
+                    }
+                    if picked.path != path || elements.is_empty() || picked.parts.contains_key(id) {
+                        return None;
+                    }
+                    picked.parts.insert(id.clone(), elements.clone());
+                }
+                // Never restore a partial review of an unsupported operation.
+                _ => return None,
+            }
+        }
+        let global =
+            !picked.guides.is_empty() || !picked.dimensions.is_empty() || !picked.labels.is_empty();
+        // Global rows have no member occurrence. Never infer a scoped pick.
+        if global && !picked.path.is_empty() {
+            return None;
+        }
+        (global || !picked.parts.is_empty()).then(|| Box::new(picked))
+    }
+}
+
+impl Document {
+    /// A reviewed top-level Cut moves only geometry to the clipboard.
+    /// Companion guides stay in the document and rejoin the selection on undo.
+    pub fn cut_reviewed_geometry(
+        &mut self,
+        access: crate::model::Access,
+        request: formo_api::Request,
+        instances: &[String],
+        retained_guides: Vec<usize>,
+    ) -> formo_api::Reply {
+        use formo_api::{Action, EventEntry, EventSource, Failure, Step, Target, TopologyEdit};
+        if !access.read || !access.write || !access.remove {
+            return self.ctx.reply().failed(Failure::new(
+                "permission", "Confirm the selected geometry before cutting.",
+            ));
+        }
+        let invalid = || self.ctx.reply().failed(Failure::new(
+            "invalid_request", "Review only top-level geometry and its companion guides.",
+        ));
+        if request.action != Action::Apply || request.base.is_none() || self.ctx.editing_group
+            || retained_guides.is_empty() || request.steps.len() > formo_api::MAX_REMOVALS
+        {
+            return invalid();
+        }
+        let (has_roots, parts) = match request.steps.as_slice() {
+            [Step::RemoveObjects { ids }] if ids.len() <= formo_api::MAX_REMOVALS => {
+                (true, &[][..])
+            }
+            [Step::RemoveSelectedRoots { .. }, rest @ ..] if !rest.is_empty() => (true, rest),
+            steps if !steps.is_empty() && instances.is_empty() => (false, steps),
+            _ => return invalid(),
+        };
+        let mut count = 0usize;
+        for step in parts {
+            let Step::EditTopology {
+                target: Target::Id { id }, expected: Some(handle), scope: None,
+                edit: TopologyEdit::EraseElements { elements, keep_shared: false },
+            } = step else {
+                return invalid();
+            };
+            count = count.saturating_add(elements.len());
+            if elements.is_empty() || count > ErasedSelection::MAX_ROWS
+                || handle.path != std::slice::from_ref(id)
+            {
+                return invalid();
+            }
+        }
+        if let Err(error) = self.check_retained_guides(&retained_guides) {
+            return self.ctx.reply().failed(error);
+        }
+        let reply = if has_roots {
+            self.remove_reviewed_selection(access, request, instances)
+        } else {
+            self.execute_from(
+                access, request, &crate::model::RequestControl::default(),
+                &EventSource { entry: EventEntry::Workbench, plugin_command: None },
+            )
+        };
+        if let [event] = reply.events.as_slice() {
+            if self.live_history_entry(event).is_some() {
+                let patch = &mut self.undo.back_mut().expect("committed cut").patch;
+                if let Some(pick) = &mut patch.erased_selection {
+                    pick.guides = retained_guides;
+                    pick.guides.shrink_to_fit();
+                }
+            }
+        }
+        reply
+    }
+
+    /// Undo restores the pre-edit rows in the very same occurrence.
+    /// Apply and redo must not select whatever now occupies those indices.
+    pub fn erased_selection(
+        &self,
+        event: &formo_api::Event,
+        path: &[String],
+    ) -> Option<super::CopiedSelection> {
+        // A geometry-only caller cannot safely restore half of a review.
+        let (geometry, guides, dimensions, labels) = self.erased_rows(event, path)?;
+        (guides.is_empty() && dimensions.is_empty() && labels.is_empty()).then_some(geometry)
+    }
+
+    /// Geometry, guides (lines and points), dimensions and leader labels
+    /// from one review. Only undo has restored the original row numbering.
+    pub fn erased_rows(
+        &self,
+        event: &formo_api::Event,
+        path: &[String],
+    ) -> Option<(super::CopiedSelection, Vec<usize>, Vec<usize>, Vec<usize>)> {
+        let erased = self
+            .live_history_entry(event)?
+            .patch
+            .erased_selection
+            .as_ref()?;
+        if event.action != formo_api::Action::Undo || erased.path != path {
+            return Some(Default::default());
+        }
+        Some((
+            super::CopiedSelection {
+                whole: erased.whole.clone(),
+                parts: erased.parts.clone(),
+            },
+            erased.guides.clone(),
+            erased.dimensions.clone(),
+            erased.labels.clone(),
+        ))
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(in crate::model) struct Removal {
     pub ids: Vec<String>,
@@ -285,7 +482,8 @@ impl Document {
         let invalid = || {
             formo_api::Failure::new("selection", "Review the direct children of one open group.")
         };
-        let mode = if request.steps.is_empty() {
+        let whole_only = request.steps.is_empty();
+        let mode = if whole_only {
             crate::model::GestureMode::ConfirmedChildren(route)
         } else {
             crate::model::GestureMode::Normal
@@ -367,6 +565,11 @@ impl Document {
                 plan.affected_definitions =
                     review.definitions.into_iter().map(|(id, _)| id).collect();
                 plan.reviewed_children = groups.len();
+                if whole_only {
+                    patch.erased_selection = Some(ErasedSelection::whole_objects(route, &groups));
+                } else if let Some(erased) = &mut patch.erased_selection {
+                    erased.whole.clone_from(&groups);
+                }
                 plan.removed.extend(groups);
                 Ok(true)
             },
@@ -405,9 +608,10 @@ impl Document {
             }, rest @ ..] => rest,
             steps => steps,
         };
+        let whole_only = matches!(request.steps.as_slice(), [Step::RemoveObjects { .. }]);
         if request.action != Action::Apply
             || request.base.is_none()
-            || !(matches!(request.steps.as_slice(), [Step::RemoveObjects { .. }])
+            || !(whole_only
                 || matches!(
                     roots,
                     [
@@ -445,7 +649,17 @@ impl Document {
                 plugin_command: None,
             },
             crate::model::GestureMode::ConfirmedRemoval(instances),
-            |_, _, _| Ok(false),
+            |_, patch, _| {
+                if whole_only {
+                    // The validated roots retain review order. Storage slots are
+                    // sorted and reviewed descendants are not separate picks.
+                    let Some(removal) = &patch.removal else {
+                        return fail("selection", "Review the selected objects again.");
+                    };
+                    patch.erased_selection = Some(ErasedSelection::whole_objects(&[], &removal.ids));
+                }
+                Ok(false)
+            },
         )
         .unwrap_or_else(|error| self.ctx.reply().failed(error))
     }

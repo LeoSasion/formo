@@ -1402,7 +1402,11 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         .collect::<Result<Vec<_>>>()?;
     let mut kept = Vec::new();
     for group in scene.kept_components {
-        if !group.children.is_empty() || !group.component || group.proto != reader.owners.len() {
+        // A retained mesh can carry the same baked factors as a live one.
+        // Require the scale-aware base format and the normal group checks.
+        if !group.children.is_empty() || !group.component || group.proto != reader.owners.len()
+            || (group.scale_factors.is_some() && igz_format < super::fm::SCALE_FORMAT)
+        {
             return Err(unsupported());
         }
         let row = reader.group(group, None, 0)?;

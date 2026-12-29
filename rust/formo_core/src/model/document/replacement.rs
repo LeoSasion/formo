@@ -10,6 +10,7 @@ struct Slot {
     previous: usize,
     name: String,
     axes: Option<Box<formo_api::Placement>>,
+    baked_scale: Option<Box<[f64; 3]>>,
 }
 
 #[derive(Clone, Debug)]
@@ -28,11 +29,10 @@ impl Replacement {
         if ids.is_empty()
             || ids.len() > formo_api::MAX_STEPS
             || doc.ctx.editing_group
-            || doc.workbench.is_some()
         {
             return fail(
                 "scope",
-                "Select top-level component instances in a native document.",
+                "Select top-level component instances outside group editing.",
             );
         }
         let component = |id: &str| -> Result<(&Creation, &str)> {
@@ -59,6 +59,7 @@ impl Replacement {
                 row.mesh.as_ref().ok_or_else(hierarchy::missing)?,
             )
         } else {
+            doc.check_library_format()?;
             let (row, owner) = component(source)?;
             (row, owner, doc.local_mesh(owner)?)
         };
@@ -98,6 +99,14 @@ impl Replacement {
         }
         let mut protected = HashSet::new();
         let transfers = families::replace(doc, &linked, &selected, owner, &mut protected)?;
+        // Legacy envelopes cannot persist the native zero-instance table.
+        // Check the actual transfers, including any remaining embedded uses.
+        if doc.workbench.is_some() && transfers.iter().any(|t| t.unplaced()) {
+            return fail(
+                "legacy_last_component",
+                "This older file format cannot store unplaced component definitions. Keep at least one instance of the original component.",
+            );
+        }
         data::check_relocation(doc, &doc.plugin_data, &protected)?;
         let indices: HashMap<_, _> = transfers
             .iter()
@@ -131,6 +140,7 @@ impl Replacement {
                         previous: indices[row.source_id().ok_or_else(hierarchy::missing)?],
                         name: template.object.name.clone(),
                         axes: template.object.drawing_axes.clone(),
+                        baked_scale: template.object.scale_factors.clone(),
                     },
                 );
             }
@@ -180,6 +190,7 @@ impl Replacement {
             let o = &mut doc.objects[doc.index[id]].object;
             std::mem::swap(&mut o.name, &mut slot.name);
             std::mem::swap(&mut o.drawing_axes, &mut slot.axes);
+            std::mem::swap(&mut o.scale_factors, &mut slot.baked_scale);
         }
         families::apply_with(doc, &self.transfers, forward, |id| {
             self.slots
@@ -202,7 +213,6 @@ pub(in crate::model) fn valid_template(row: &Creation) -> bool {
         && o.rotation_z == 0
         && !o.mirrored
         && o.instance_scale.is_none()
-        && o.scale_factors.is_none()
         && row.mesh.as_ref().is_some_and(|m| {
             m.attributes().is_none_or(|a| {
                 !a.edges.iter().any(|e| e.protected)
@@ -226,8 +236,9 @@ fn normalized(mut row: Creation) -> Result<Creation> {
     o.translation = Some([0.; 3]);
     o.rotation_z = 0;
     o.mirrored = false;
+    // The mesh is already scaled. Keep its absolute factors with its axes,
+    // dropping only the additional transform of this one occurrence.
     o.instance_scale = None;
-    o.scale_factors = None;
     if !valid_template(&row) {
         return fail(
             "last_component",
@@ -270,15 +281,56 @@ impl Document {
             || self.kept.iter().any(|row| row.object.id == id)
     }
 
+    // In older Qt projects only allow plain geometry that can stay in the
+    // original FM 1 envelope. Never renumber legacy curves or promote file
+    // versions to support a library operation. This also gates previews.
+    fn check_library_format(&self) -> Result<()> {
+        let Some(meta) = &self.workbench else { return Ok(()) };
+        if !meta.rims.is_empty()
+            || !self.curves.is_empty()
+            || !self.kept.is_empty()
+            || !self.plugin_data.is_empty()
+            || !self.dimensions.is_empty()
+            || !self.labels.is_empty()
+            || !self.sections.is_empty()
+            || !self.textures.is_empty()
+            || !self.reference_images.is_empty()
+            || !self.site.empty()
+            || !self.scenes.empty()
+            || super::super::fm::style_format(&self.scenes, self.view.views.as_deref()).is_some()
+            || !self.patterns.is_empty()
+            || self.lines.has_colors()
+            || !self.lines.custom.is_empty()
+            || self.layers.iter().any(|l| l.hatch.is_some() || !l.linetype.continuous())
+            || hierarchy::walk(&self.objects).any(|row| {
+                row.object.drawing_axes.is_some()
+                    || row.object.instance_scale.is_some()
+                    || row.object.scale_factors.is_some()
+                    || !row.pose().orientation.aligned()
+                    || row.container.as_ref().is_some_and(|c| {
+                        c.source.is_some() || c.terrain.is_some() || c.text.is_some()
+                    })
+                    || row.mesh.as_ref().is_some_and(|mesh| {
+                        mesh.has_rims() || mesh.pictures().is_some()
+                            || mesh.history().is_some_and(|h| !h.is_empty())
+                    })
+            })
+        {
+            return fail("scope", "Use plain components without protected data in this older file.");
+        }
+        Ok(())
+    }
+
     // A nested-only definition has no root placement to copy. Re-resolve
     // its complete family and take the local origin, never a parent's pose.
     fn library_row(&self, id: &str) -> Result<(Option<hierarchy::Embedded>, Creation)> {
         if !self.nested.contains_key(id) {
             return self.kept_row(id).map(|(_, row)| (None, row.clone()));
         }
-        if self.ctx.editing_group || self.workbench.is_some() {
+        if self.ctx.editing_group {
             return Err(hierarchy::missing());
         }
+        self.check_library_format()?;
         let link = self
             .embedded_copy_link(id, &std::cell::Cell::new(65_536))?
             .filter(|l| l.visible.is_none() && l.anchor.id == id)
@@ -465,9 +517,7 @@ impl Document {
         {
             return fail("locked", "Check the component and its layers.");
         }
-        let mut template = normalized(row.clone())?;
-        template.object.scale_factors = row.object.scale_factors.clone();
-        Ok((None, template))
+        Ok((None, normalized(row.clone())?))
     }
 
     pub fn starter_instance_preview(&self, id: &str) -> Result<Vec<[[f32; 3]; 2]>> {

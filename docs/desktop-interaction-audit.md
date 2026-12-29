@@ -6,6 +6,60 @@
 
 下表中的路径相对 `rust/formo_workbench/src`。输入指无窗口 egui 事件。离屏指独立 GPU 像素验证。窗口回放在 Windows 原生窗口注入 egui 事件。普通窗口键鼠、窗口回放、离屏和无窗口结果分别记录。均为本地开发版。
 
+## M329 · 撤销组内移动复制和旋转复制后恢复原选区
+
+- M43a。双击进入普通组，选择直属子组或组件实例，也可以 Ctrl 加选散面。按 M 或 Q，轻按 Ctrl 复制，输入 2x，再确认改回 1x。逐次撤销会先恢复前一次的副本，再选回原件和原先的局部行。重做后可按 M 续移。普通粘贴不推测来源。见[桌面指南](rust-standalone.md)。
+- 内核 12 组 253 项、工作台筛选 499 项通过，默认跳过 5 项，其中 3 项另跑 DX12 离屏通过，两项计时未跑。增量后台 3 项新增、24 项关联通过，24 份既有 FM 相符。选区历史大类全量 `qa-20261226-230838` 通过 253 个具名套件及最后 75 步建模，400 张 PNG 已核对文件记录，338 份 FM 在统一随机标识及校验值映射后与此前结果一致。两轮均为 DX12 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，单客户端未获系统焦点。剪贴板 130、979 此次通过，偶发失败根因待查。另以只读 CLI 核对 86 份样例，哈希未变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M329-20261226-231100/formo_workbench.exe`。检查点 `checkpoint/formo-M329-20261226-231100`。先核对期间改动，接续 M13 的原生立体字复制及重开后独立改字。保留引用与组边界，D13d 的旧 Qt 文字另验。单客户端后台增量，大类结束后全量。普通鼠标、干净系统待验，未发布。
+
+## M328 · 整件剪切和删除后撤销，直接按 M 续移
+
+- M16a、M16b。三击完整相连网格，或单击组、实例，Ctrl 加选另一件。Delete 或 Ctrl+X 核对并确认，Ctrl+Z 后按 M 直接移动。恢复的是原先选择的对象，组外同定义实例保持原位。普通组内只在原父路径恢复直属选择。重做删除清空选区。见[桌面指南](rust-standalone.md)。
+- 内核 252 项、工作台 485 项、离屏图形 3 项通过。Dx12 NVIDIA RTX PRO 6000 上 27 套增量回放均通过，全程无系统焦点。剪贴板长回放第 130、979 步本次通过，偶发原因待查。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M328-20261226-225808/formo_workbench.exe`。检查点 `checkpoint/formo-M328-20261226-225808`。先核对期间改动。接续 M43、M47、M48，检查组内 M 和 Q 复制子组或实例并续排，撤销到首件前能否选回原件和混选的局部行。保持单客户端后台增量，功能大类结束后全量。普通鼠标和干净系统待验，未发布。
+
+## M327 · 混选辅助对象时的复制和剪切
+
+- M15a、M15b。顶层选边、面、组或可剪切的组件实例，再加选辅助点。Ctrl+C 和 Ctrl+X 只取几何，辅助对象不改变粘贴基点，也不参与阵列。要一起复制，用 M 加 Ctrl。见[桌面指南](rust-standalone.md)。
+- 剪切前列明留下的辅助对象，逐次核对删除范围。取消、换选或失败不会替换原有内部剪贴板。撤销恢复几何和辅助选区，可接着按 M。Delete 仍核对整个选区。仅辅助对象、含标注或单独顶点不适用。内核 251 项、工作台 392 项、离屏图形 3 项通过。27 个增量套件均在 Dx12 NVIDIA RTX PRO 6000 后台回放通过，未获取焦点。新增两项首轮为软件渲染，单列记录。剪贴板 1,130 步本次通过，M64i 偶发原因未明。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M327-20261226-224459/formo_workbench.exe`。检查点 `checkpoint/formo-M327-20261226-224459`。先核对期间改动，接续 M16、M24、M26，检查无辅助对象的整件剪切和删除在撤销后的选区及 M。保持单客户端后台增量，功能大类结束后全量。普通鼠标和干净系统待验，未发布。
+
+## M326 · 混选辅助点时封组、创建组件与恢复选择
+
+- S11g。选面或共边阵列并加选辅助点。Ctrl+G 封组或 G 制作组件后，辅助点留在外面。撤销可选回原来的几何和辅助点，直接按 M 继续移动。重做只选容器。命名期间换选辅助点会取消旧确认。详见[桌面指南](rust-standalone.md)。
+- S11h。大纲和实体信息按选中的元素合计，宽栏同时列出涉及对象数。共边阵列实例中，两处均显示 15 项，包括 9 条边、3 个面和 3 个辅助点。内核 249 项、工作台 364 项、独立离屏 1 项和后台增量 28 个场景通过。29 份既有 FM 归一随机标识后与基线一致，另核对两份新模型。既有 CLI 只读检查调试目录 79 份 FM，哈希未变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M326-20261226-223050/formo_workbench.exe`。检查点 `checkpoint/formo-M326-20261226-223050`。先核对期间改动，接续 M15 中几何与辅助对象混选时的 Ctrl+C、Ctrl+X、粘贴和撤销。保持删除逐次确认、单客户端后台增量和大类结束全量。普通鼠标与干净系统待验，未发布。
+
+## M325 · 撤销和重做时保留一起选中的几何与辅助对象
+
+- M7e。M 复制和 Q 旋转复制后，撤销改数选回上一批副本及相应辅助对象。继续撤销到起点会选回原始几何和辅助对象。重做只选该步生成的部分，共边时不会选到原件的邻面。
+- S4b。顶层混选边、辅助点、尺寸和引线，确认删除再撤销，可恢复整套原选区。重做删除清空选择。编辑范围改变或选区无法完整核实时不恢复局部。见[桌面指南](rust-standalone.md)。内核 246 项、工作台 262 项、后台增量 27 场景通过。共边回放改为按四角唯一匹配，复测确认只选 9 边、3 面和 3 个辅助点。25 份已有 FM 统一随机标识后与基线一致。既有 CLI 只读核对调试目录 77 份 FM，哈希未变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M325-20261226-221945/formo_workbench.exe`。检查点 `checkpoint/formo-M325-20261226-221945`。先核对期间改动，接续 M7c、S11e 中混选辅助对象后 Ctrl+G 封组、G 创建组件的撤销和重做。日常仅后台单客户端增量验证，功能大类完成再全量。普通鼠标与干净系统待验，未发布。
+
+## M324 · 复制、阵列、删除和创建组件后的选择
+
+- S11f。用 Ctrl+A 或大纲选中多个完整散网格后，按 G 可直接命名为一个组件。撤销局部建组件或已确认的几何删除后，原来的边面可用 M 继续移动。S4a。恢复的是确认时的几何，不把受牵连的邻面一起选中。含辅助对象、尺寸或引线的混合删除尚未恢复整套选区。
+- M2a。复制一面后输入 `3x`，撤销一次选回首副本，再撤销选回原面。重做按每次实际复制范围选取。重排后重新出现的旧邻件不会误入选区。见[桌面指南](rust-standalone.md)。内核 236 项、工作台 160 项、后台增量 30 组通过。首次移动比对未考虑合法的新拓扑记录，拆分校验后复测通过。DX12，RTX PRO 6000，未获取系统焦点。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M324-20261226-220351/formo_workbench.exe`。检查点 `checkpoint/formo-M324-20261226-220351`。先核对期间改动，接续辅助线和几何混选时的复制、阵列、删除与撤销重做。共享组件内封组、创建嵌套组件仍受限。单客户端后台增量，大类结束再全量。普通鼠标及干净系统待验，未发布。
+
+## M323 · 撤销封组和解组后继续编辑
+
+- S11e。选边或面并加选组件，Ctrl+G 封组后按 Ctrl+Z，直接按 M 可以接着移动原选区。重做选中组。解组时若面与相邻几何重新共边，选中释放的面、边和原组件，邻面不会整片入选。无法确定局部范围时清空选择。单独顶点不能封组，带冗余顶点的选择也可能清空。
+- U4s。旧版 FM 1 的组件面板已覆盖预览取消、放置、替换、保存数据重开及最后一个实例的中英文保护提示。详见[桌面指南](rust-standalone.md)。M64i。剪贴板两段可独立回放，长流程偶发问题仍在跟踪。内核 259 项、工作台 65 项、后台增量 26 组通过。首次解组回放误按旧网格编号查找，修正测试后两组重测通过。DX12，RTX PRO 6000，未获取前台焦点。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M323-20261226-214713/formo_workbench.exe`。检查点 `checkpoint/formo-M323-20261226-214713`。先核对期间变更，接续 G 创建组件和局部复制、阵列、删除后的历史选区。共享组件内建组、创建嵌套组件仍受限。日常只做单客户端后台增量，功能大类完成再全量。普通鼠标及干净系统待验，未发布。
+
+## M322 · 混选独立化、组件替换与解组撤销
+
+- S11c。散边或面和组件混选，右键独立化组件后原局部选区保留，接着按 M 可移动。G 需要嵌套组件时提示当前限制，Ctrl+G 仍可建普通组。S11d。解组预览、冲突回滚及撤销恢复地形和立体字的编辑设置。
+- U4q。替换菜单排除全部已选定义，切换选区时停用应用。直接右击卡片仍能统一定义。U4r。普通旧版 FM 1 中可复用组内共享定义，原定义仍须有实例。见[桌面指南](rust-standalone.md)。内核 257 项、工作台 89 项、桌面后台增量 22 项通过（含修正回放后复测的两项）。21 份关联模型比对一致，CLI 查询 68 份 FM 未改变文件。旧版读取器离线核对 4 份样本。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M322-20261226-213149/formo_workbench.exe`。检查点 `checkpoint/formo-M322-20261226-213149`。先核对期间变更，继续核对局部混选在编组、解组与历史操作后的选区。共享组件内建组、创建嵌套组件仍受限。普通鼠标和干净系统待验。单客户端后台增量，大类完成再全量。禁止抢焦点，未发布。
+
+## M321 · 端点右键、建组反馈与缩放记录
+
+- S1c。右击已选边端点可用原选区建组，左键仍可单独选点。S11b。空选、只选顶点或只选辅助线时按 Ctrl+G，状态栏给出原因。单个组件可以整体装入普通组。共享组件内建组仍限只读预检，已修复同父组无关尺寸误挡。
+- U4p。替换、保留及重新放置组件时，保留定义缩放和绘图轴。重放新件不带原实例的额外缩放。详见[桌面指南](rust-standalone.md)。内核 242 项、工作台 66 项、后台桌面新增 2 项和关联 19 项通过。23 份模型归一化比对一致，64 份 FM 命令行只读查询哈希不变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M321-20261226-211310/formo_workbench.exe`。检查点 `checkpoint/formo-M321-20261226-211310`。先核对期间改动，继续查局部选区与组件库命令的作用范围。S11a 共享容器属内核扩展。普通鼠标和干净系统待验。单客户端后台增量，大类结束全量。禁止抢焦点，未发布。
+
 ## M320 · 组内混选与嵌套组件复用
 
 - S3d。组内框选一条散边和一个可见子组，即使子组边线全部隐藏，仍可整体复制该子组。也可单击散面、Ctrl 加选子组后右击建组。U4o。两张长椅一起封组后再放第三张，三件仍共享定义。
@@ -302,6 +356,7 @@
 |---|---|---|---|
 |S1|空格单击点边面，空白清空，双击面含孔边，三击跨共点但不过缝|tools/select.py 和用户要求|viewport_parts.rs，selection_input_tests.rs 和 viewport_part_tests.rs 已测。点选顶点为用户偏好|
 |S1b|点圆边，W 或 M 后取消，快速再点同一边。另试 W 点截面后松开|启用工具时结束此前的连击，按下已确认的手势不应在松开时另选一次|M127。原先取消后单击会多选面，W 松开会误选新壳体。app.rs 仅清连击计数，follow_me.rs 通过 viewport.rs 消耗本次松开。见 new_tool_starts、circle_turn_selection 和两组窗口回放。|
+|S1c|单击边，右击该边端点，菜单中建组。再试左击、右击无关点及只选面|按已有选区执行右键命令。仅已选边拥有原始端点，单独的面不占用边界点|M321。viewport_parts.rs 先按原始顶点身份核对已选边。原先改选成孤点。context_endpoint_ 和 selection-endpoint 验证保留断开分面、辅助线、撤销重做和 FM 重开。|
 |S2|双击边选邻面，Ctrl 加、Shift 切换、两键减|tools/select.py selection_mode、on_double_click|已修修饰键绕过局部拾取和双击漏邻面。输入测试 double_edge、modifiers_preserve 先失败后通过。Ctrl 加选原先每次清零连击数，导致第二个网格三击后只选到面。ctrl_multi_click 和 scope_input_copy_without 验证双击邻面、三击连通、间隔单击幂等和换修饰键重计。跨独立网格混选见 S6|
 |S2a|在视口单击一条散边，Ctrl 点大纲中的组件行来回切换，再用 M、Ctrl 复制阵列，或按 Delete 查看并取消。Ctrl+Shift 点未选行不加选|S2、S6、M1。大纲原有 Ctrl 按行切换。改变一行不得把其他局部变成整件|M240。inspector.rs、viewport_parts.rs 复用现有选区合并，保留原始行、基点、辅助点和标注选区。outliner_toggle、outliner_partial、outliner_subtract、tree-move 测普通组、组件、跨网格移除主选项、辅助点、确认取消、历史和重开。隐藏行不能直接加进局部选区。|
 |S2b|大纲选中完整对象再加选隐藏行，按 M 点击或输入 XYZ。另测只聚焦锁定行|不得默默缩小选区，已有隐藏项删除保护同理|M240。修正 XYZ 仅移动可见部分。inspector.rs、modeling_tools.rs 和 units.rs 对含隐藏项的移动提供双语提示，在字段、指针和提交路径检查。锁定行仅供查看。outliner_hidden_mixed、outliner_locked_focus 和 tree-move 验证拒绝时没有模型修改。|
@@ -312,6 +367,8 @@
 |S3c|向右框住有隐藏或柔化边的面，框外留一条同网格散边。M 加 Ctrl 复制，再到组内续排|S3、S17。按原外环全包选面，独立选边只收可见原边。向左交叉仍要求碰到可见原边|M319。viewport_parts.rs 先前由所选边反推面，会漏选。改为核对可见面的原始顶点，剖切三角形不算新边。box_hidden_boundary_、selection-boundary 检查局部范围、历史与重开。|
 |S3d|打开普通组，向右框住散边和轮廓全隐藏的子组，M 加 Ctrl 复制。或点散面再 Ctrl 加选子组，右键建组|沿用 S3c、S11。可见子组按整件，散几何保持局部。不能让隐藏轮廓缩小选区范围|M320。viewport_parts.rs 的 closed_rows 以前只读线段。现在合入可见面范围，不增加隐藏线。scope_input_mixed_hidden_rim_ 和 selection-nested-boundary 覆盖位置、历史与重开。|
 |S4|右键扩选、组和组件、删除保护|core/select_ops.py、tests/test_select_ops.py|右键已按局部拾取。actions.rs 恢复相连实体、轮廓边。context_select 测两相邻面排除内缝。外部点组和组件选整件，局部删除只提交确认时的原始行号，未操作用户模型|
+|S4a|选面、共边，或边和组件，Delete 后取消再确认。撤销后用 M 继续，另试重做|400d6bda^ 的 EraseSelectionCommand 清理被删行。本版按 S11e 恢复原选区，仍需确认删除|M324。document/removal.rs 记录本次核对的原始几何行，不按结果中消失的邻面反推。重做清空，进入同定义的另一实例也不套用。local_history_erase_、confirmed_definition_erase 覆盖顶层、组内及共享组件。含标注或辅助对象的混合删除见 S4b。|
+|S4b|混选边、辅助点、尺寸和引线，按 Delete，取消再确认。撤销、重做、重开。另试删除首行后原来的第二行占用同一编号|延续 S4a 的逐次确认和原选择恢复，不从删除后的压缩列表倒推|M325。document/removal.rs 仅保留审核过的原始行。native.rs 核对当前历史事件，app.rs 同时检查可编辑几何、辅助对象和标注，缺失或重复则全部清空。顶层混选适用，重做仍需原有权限。native_erase_replays_、mixed_history_delete_、guide-history-delete。|
 |M1|先选或空选按 M、轴锁、复制、取消|tools/move.py gather_targets 和 MoveTool|修复混选和面板 XYZ 误移整件。modeling_tools.rs、units.rs 共用联动提交。inspector_move_fields、fit_and_axis、ctrl_move、m_cancel 覆盖。用户偏好沿用预选点作基点，局部和整件均可 Ctrl 复制|
 |M1b|有无预选时 M 沿轴移动或复制点边面及整件，检查抬高、阵列间距和精确吸附|400d6bda^ 的 tools/move.py 中 MoveTool 的 prefers_vertical_drag、magnetic_axis_deg 和 screen_axis_px|M90。修复前视图抬高无效、俯视沿轴多偏 70 毫米。viewport_axis.rs 和 viewport.rs 按旧版 views/viewport/projection.py 及 tests/test_axis_inference_is_magnetic.py 区分离竖直方向 15° 的平面切换和移动的 15° 或 9 像素吸轴。m_magnet_ 覆盖俯视、前视、透视、等轴、Shift、Alt、方向键、精确点、复制间距、同帧拖面联动、尺寸绑定及组件隔离。连续建筑从后视图抬高线端点。见[指南](rust-standalone.md)。|
 |M1c|单击面选中，按 M、Ctrl，从角点拖至对角或相邻端点。松开后输入 3x，再封组|[SketchUp 移动](https://help.sketchup.com/en/sketchup/moving-entities-around)和旧 Qt tools/move.py 的 on_click 在预选后允许选择基点。FORMO 仍保留 M1 直接点落点|M202。此前拖动沿用预选时的点，导致副本错位。viewport.rs 和 modeling_tools.rs 在越过拖动阈值后使用按下点，只换基点，保留原选区。preselected_drag 测同帧释放、从边外取点、轴锁、途中 Ctrl、Esc、历史与重开。受约束洞边与分界另走原路径。|
@@ -323,6 +380,7 @@
 |M1i|两个矩形相接，选共边端点或空选按 M 拾取，沿蓝轴抬高。改值，撤销、重做、重开再抬。检查两侧折线和涂装|400d6bda^ 的 core/history.py、core/topology.py 中 fold_nonplanar_faces、_strip_triangles。用户要求联动原顶点|M213。原先拒绝非平面终态，空选 M 点单条分界的端点还会被拦截。viewport_native.rs 复核原始顶点。MoveWithFolds 用 topology/edit/fold.rs、linked/sweep.rs 和 display.rs 计算真实分割、连续扫掠与候选折线。fold_move、fold-move 和 continuous_room 覆盖改值、双面涂装、层、标注、穿越拒绝、共享实例和 FM。保留交叉分界及洞口歧义保护。不能折带孔面、解析曲线或受保护内容。旋转见 M10。|
 |M1j|等轴视图选长方体可见顶角，M 按上箭头，向上拖。先 Esc，再拖高 400 mm 并改 375 mm，重开单击新折边|M1b 和 M1i。鼠标离开起点后，应能沿锁定轴拉开|M214。原顶面在光标后方时，轴与支承面的交点使移动长度始终为零。viewport_axis.rs 保留有效吸附，零位且沿轴已超过端点半径时按屏幕投影取距离。fold_move_box 和 fold-box 测预览、取消、提交、历史、存储和单边拾取。|
 |M2|单边、单面、连通区用 M 和 Ctrl 复制，输入 3x 或 3/|tools/move.py 的 on_array_value、tools/rotate.py、[SketchUp 数值框](https://help.sketchup.com/pl/using-measurements-box)|local_copy、local_ctrl_before、local_array、rotation_array、array_between 测预选和直接拾取、角度、外排、等分及相接共边。首副本独立提交，其余一起撤销。array_after_an_adjoining、adjoining_arrays_verify 和 one_split_requires 验证单件和多件首批副本共边后可继续按原选区阵列。任一来源的行、环或属性发生歧义时整批停止|
+|M2a|M、Ctrl 复制一面，输入 3x，撤销两次后重做两次。另试副本接触、改数量、切换实例和连续独立复制|沿用 M2 首件和追加分步确认。分别选回首副本和原面，重做只选实际副本|M324。document/array.rs 只连接工作台已确认的连续批次。重排读取被替换批次的原始输出，排除复活的邻件。local_history_copy_、array_relayout 测来源、重排、共边、过期和历史裁剪。剪贴板本身不能证明原选区，普通粘贴撤销清空。|
 |S5|Delete 删除局部，E 单击或拖划边，Ctrl+G 局部封组|tools/eraser.py、用户指定和删除确认要求|local_delete、native_eraser、local_group、subset_paint、subset_group 测取消、换选、合并平面内缝、共边隔离、双面材质、层锁和尺寸锚点。Delete、Ctrl+G 和 E 支持多个独立网格。native_eraser_crosses 测跨网格、角点歧义、确认及历史|
 |S6|跨网格加减选、轮廓、同图层、同材质和同定义|core/select_ops.py、用户反馈|multiple_loose_owners、separate_mesh_faces、same_material_and_outline、expand_selection_uses 走选取和批量提交。相同面号隔离见 viewport_part_tests 的 selected_parts_on_multiple_meshes，DX12 离屏验证。顶层混选与扩选见 M37、M41|
 |M3|Ctrl 复制预览中输入数量与间距|tools/move.py 的 on_array_value|explicit_spacing_uses 通过，方向键锁轴后输入 3x1000mm。retyped_array 和 array_extensions 验证外排增加数量、等分倍增、跳过已有位置、共享边、撤销与重开。缩减、改间距、切换模式和重新分布见 M6|
@@ -344,6 +402,7 @@
 |M7c|选面或贴边阵列，Ctrl 加选辅助点，右击或 Ctrl+G 建组，另试 G 制作组件。完整组选中时加选辅助点，S 缩放、精确缩放或翻转|400d6bda^ 的 views/main_window.py 中 _on_make_group、_on_make_component 过滤几何，tools/scale.py 从几何取边界。[SketchUp 实体菜单](https://help.sketchup.com/en/context-menu-items-entities)及[辅助对象](https://help.sketchup.com/en/using-guides)仅作入口与推断参考。保留辅助对象在组外是 FORMO 约定|M221–222。actions.rs 显示仅用几何体的菜单项，app.rs 在建组成功后提示，制作组件对话框可取消。整件可使用手柄、精确缩放和翻转，辅助对象留在原位。局部选区不能扩大为整件变换。仅有辅助对象或混有标注时不开放建组。见 mixed_guide_group_only、mixed_guide_whole_scale、guide-group、guide-scale。|
 |M7b|选辅助点、线或圆，也可加选散面。M 或 Q 复制后续排、改数量，再按 M|400d6bda^ 的 tools/move.py 中 _MoveCopiesCommand 选中副本。M6h 只恢复了独立网格的选中状态|M192。native.rs 按本次 GuideAdded 和文档总行数定位新增辅助对象，app.rs 续排时累积相连区间，确认替换时重新取行。modeling_tools.rs 保持第一次复制的来源。隐藏行不占可见顺序，已焊接的主体不随辅助对象入选。见 guide_array、mixed_guide、preselected_guides、guide-array 和 mixed-preview。|
 |M7d|框入一面、四边和辅助点，M 轻按 Ctrl，输入 0,1m,0，快速键入 2x 和回车|M7 混选复制和 M7b 的连续阵列。快捷键 X 不应抢走数量后缀|M277。app.rs 让测量框接收同帧后缀。tool_values.rs 检查回车顺序。mixed_guide_array_keyboard 和 mixed_guide_array_earlier 验证三种分帧、逆序、共享边、历史和重开。copy-values 在一帧内传入按键与文字并检查无需第二次回车。|
+|M7e|选面或边并加选辅助点、线或圆，M 或 Q 复制，输入 3x 或 3/，改数量后连续撤销重做。另测隐藏前一行、单选辅助对象及进入另一组件|旧版 400d6bda^ 的 tools/move.py::_MoveCopiesCommand 只在同一编辑范围恢复原选择。沿用 M2a 首件与追加分步撤销|M325。document/array.rs 对应原始辅助行和每批追加范围，包含替换前的阵列。app.rs 在同一视口快照中核验所有行，不能把已焊接副本选成整件。history_copy_rows_、mixed_history_、guide-history-array、guide-history-weld。|
 |M7|混选辅助对象和面，M 同步移动、Ctrl 复制及阵列|tools/move.py 的 gather_guides、_MoveCopiesCommand，tools/rotate.py 的 RotateGuidesCommand|viewport.rs、modeling_tools.rs 和 native/commands.rs 支持点选两种顺序及方向框选。mixed_guide 系列覆盖共边、洞边、整件、Q 旋转复制、调整数量、FM 重开与失败回滚。移动时排除所选辅助点和圆的吸附，复制时恢复。辅助对象与几何共用一次事务。独立片可直接旋转，见 M10，混选建组、缩放和翻转见 M7c。M136。光标显示 0.25 米时位移框仍显示示例 1.00 米。tool_values 和 linked_delta 已改用实际位移。mixed-preview 覆盖移动和复制的原生窗口截图、历史和重开。普通窗口混选复制和阵列见 M7d。|
 |S7|辅助对象与几何一起按 Delete 或用 E 划过|tools/select.py 的 DeleteGuidesCommand 和 CompoundCommand|native_removal.rs 在同一确认框列出对象与辅助行。mixed_guide_deletion 和 mixed_guide_eraser 覆盖仅更换辅助对象时旧确认失效、释放、撤销和重开。内核 mixed_guides_require 验证单事件、锁层原子拒绝及配方与插件权限|
 |S8|选择局部后按 G 制作组件|views/main_window.py 和 core/history.py 的 MakeGroupCommand(component=True)|已接入现有命名框。local_component 系列验证单面、散边、双击面、取消与换选失效、共享边保留、复制共享定义及 FM 重开。subset_paint 和 subset_group 测双面材质、锁层和尺寸保护。内核 local_component_only 验证不同来源、不同元素和额外步骤均被拒绝。单网格保留原放置坐标系。跨网格见 S18|
@@ -351,6 +410,13 @@
 |S10|组内选边面，M、Ctrl 复制，输入 3x、4/，确认后缩排|同一范围内编辑，组外不产生副本。复用 M2、M6|已接入 native/scope.rs 和 topology/join.rs。scope_input_copy 覆盖先选与空选、跨成员、贴边共边、阵列重排、共享定义、重开再移边。另测旋转父组、双面材质、尺寸路径。array_relayout 检验同一原边分两处、超限和冲突整体回滚。独立组内副本可接到同层其他成员。缩排不再接触时恢复原成员 ID。包围盒候选无法证明共边或共点时保守拒绝。曲线和隐藏边仍受保护。定位贴图见 S14 和 S16，柔化边见 S15|
 |S11|组内再编组，空白处新画几何，跨成员接触|同一范围内编辑，组外不产生新对象|独立组内已接入 native/scope.rs、batch/member.rs 和 document/member_join.rs。scope_input_regroup、scope_input_draw、scope_input_line_attaches 和 scope_input_move_flush 验证局部再封组、解组、画矩形连接两片、续线闭合、移边与整片贴合后共用边，退出后外层隔离。regroup 验证顺序、尺寸、曲线编号、插件引用、层级与失败回滚。嵌套叶组件见 M22，组件内再封组仍受限|
 |S11a|双击进入共享组件，单击一个面，按 Ctrl+G。检查中英文提示和原选区|400d6bda^ 的 views/main_window.py `_can_make_here` 和 core/history.py `GroupInContextCommand` 明确拒绝组件内建组。应解释限制并保留所有实例|M320。补齐 actions.rs 的快捷键反馈及禁用菜单说明。document/family.rs 和 batch/definition.rs 只读预检共享实例、原始元素、尺寸引用和分离后的两份网格。family_group_split、family_group_preflight、scope_input_group_inside_shared。仅验证分割，尚不能在共享定义中提交子组。|
+|S11b|根层或普通组内空选，按 Ctrl+G。改选顶点、辅助线、单面、单个组或组件再试|沿用 S11。解释禁用原因，不改历史。封组一个对象时保留子件。共享组件只预检|M321。actions.rs 让菜单和快捷键共用原因，空选时状态栏提示。family.rs 不再因同父组下无关零件的尺寸误拒，相关实例的尺寸和插件引用仍受保护。group_feedback_、regroup 和 group-feedback。|
+|S11c|散边或单面加选一个组件，右键独立化，再按 M。另试 G 和 Ctrl+G|旧版 400d6bda^ 的 _on_make_unique 只处理组件。不得把散边升级为整件。嵌套组件旧版可建立，原生内核暂不支持|M322。native.rs 只在绑定当前版本且仅独立化并可选同步改名的命令中保留局部行。actions.rs 提示 G 限制，普通建组仍可用。mixed_component_command_、mixed-unique。|
+|S11d|对可编辑立体字、地形解组并撤销。检查预览、重合冲突、重做、重开和继续编辑|沿用 D13、D14 的编辑能力。拒绝或撤销必须恢复原始子项及附加信息|M322。原先 Regroup::apply 只保留子件，恢复时遗漏地形和文字设置。document/regroup.rs 用原容器重新接入子件。regroup 的 ungroup_preserves_special_records 和 ungroup_conflict 已复现后通过。窗口结果见本轮记录。|
+|S11e|在顶层和普通组内，点一条边或单面并加选组件，Ctrl+G、Ctrl+Z、M 移动 125 毫米。另试 Ctrl+Y 后直接解组|400d6bda^ 的 MakeNestedGroupCommand 撤销后清空选区。本次按局部编辑偏好恢复原选区，重做选中外壳。解组只选释放的范围|M323。regroup.rs 对照当前事件、历史条目和编辑路径，array.rs 复用共边映射，viewport_parts.rs 核对每个元素。过期、隐藏或缺失的行不能退成整件。regroup_selection_、regroup_parts_ 覆盖两种焊接顺序、分段共边、历史与继续移动。|
+|S11g|选面或相接阵列并加选辅助点。Ctrl+G 封组或 G 创建组件，再按 Ctrl+Z、Ctrl+Y。另试三击完整网格、取消命名和换选辅助点|400d6bda^ 的 views/main_window.py::_on_make_group 和 _on_make_component 只提取几何。沿用 M7c 辅助对象留在组外的约定，按 S11e 恢复原选择|M326。actions.rs 核对命名框打开时的辅助行，document/regroup.rs 将其绑定到同一次建组历史。撤销恢复原几何和辅助对象，可用 M 继续移动。重做只选组或组件。仅顶层混选。regroup_rows_、mixed_regroup_history_、guide-group-history、guide-component-history。|
+|S11h|选共边阵列的 9 条边、3 个面和 3 个辅助点，对照大纲、实体信息和状态提示。再试多组件实例、尺寸与引线|M325 截图里一个网格和三个辅助点在大纲显示 4 项，实体信息显示 15 项。大纲行数与所选元素总数应可区分|M326。inspector.rs 两处均按选择的元素和辅助对象计数，宽度足够时大纲另列涉及对象数。组和组件实例按未打开的各个实例计，保留单件属性。inspector_selection_。|
+|S11f|在顶层选边、面或跨散网格混选，按 G 命名。另试 Ctrl+A、从大纲多选，改选再确认|400d6bda^ 的 views/main_window.py::_on_make_component 接收边面集合。延续 S11e 的局部撤销规则，恢复时不能多选隐边|M324。components.rs、actions.rs 用同一命名框核对会话、版本、编辑路径和选区。完整散网格多选只在所有行可取时进入 ComponentElements。原位转换保留原 ID。component_selection_、component_regroup_ 覆盖取消、过期、撤销重做、移动和重开。|
 |S12|组内框选整片按 M 复制，三击后加选邻边按 Delete|沿用 S9 的编辑层级与具体删除确认|viewport_parts.rs、native_removal.rs。scope_input_window_selects 和 scope_input_delete_connected 验证整片保留元素选择、混删一次确认、撤销重做及重开。scoped_member_erasure 测尺寸保护、重复元素、事件及重做授权。清空整个组需退出后单独选组确认|
 |D5|独立组内空白位置画旋转矩形、圆、多边形、弧线、扇形和自由线|复用 D4 和下表原有轮廓工具|scope_input_new_profiles 走八种工具，核对组内成员数、历史及 FM 重开。圆和多边形重开后分别正反推拉，复用 profile::extrude 保留曲线。与原曲线相交、会改变已有曲线编号的操作受保护|
 |S13|组内重叠拾取与扩展编辑|按用户要求隔离，无法确定原始元素时不得移动整件|已修组外共面面片使组内边无法选中的问题。viewport_native.rs 用原始边两端及外部面的支承平面复核。scope_input_move_flush 覆盖共面，scope_input_nearer_exterior 验证前方遮挡仍阻止选取。嵌套叶组件见 M22。最后一个普通成员的删除见 M30|
@@ -370,7 +436,11 @@
 |M12|选边、面或整件，Ctrl+C，改选后 Ctrl+V，移动并单击，Esc 取消|views/viewport/clipboard.py 和 tools/paste.py 以最小角点放置。原生动作原先被禁用|actions.rs、native_clipboard.rs、viewport_parts.rs 复用工作台粘贴光标和 M 的复制事务。native_clipboard、continuous_room 测边、跨网格、组内接合、第二实例、重复放置、立面深度、阵列、取消、撤销重做和重开。共享实例同范围可直接复制，跨组见 M20。独立散几何见 M14，普通组见 M16|
 |M13|选普通组，M 加 Ctrl 或 Ctrl+C、Ctrl+V 复制整组，再续排和缩排|core/group.py 的 copy_group 保留独立组。原生 duplicate 只接受叶件|batch/assembly.rs 只在已识别的工作台复制手势中为独立成员重新分配 ID。independent_group_array、native_clipboard_whole_group、continuous_room 测层锁、成员编号、涂装、定位图片、原尺寸、一步历史、重排授权和重开后单独推拉。带顶层组件引用的普通组见 M20。含地形、立体字或受保护成员的组仍拒绝。普通配方与插件授权不变|
 |M14|复制面和另一网格的边，进入独立组按 Ctrl+Alt+V。组内复制后退出，Ctrl+V 在别处落下|Qt views/viewport/clipboard.py 保存所选几何，tools/paste.py 支持原位放置。原生 M12 换层或接合后丢失来源|native_clipboard.rs 和 formo_core 的 document/clipboard.rs 保存同一文档内的独立几何。目标按世界坐标转换，重新检查图层、涂装、精度和接合。native_clipboard、clipboard_keeps、continuous_room 和窗口回放 clipboard 覆盖改选、失效下标、双面贴图、孔洞、锁层、历史和重开。旋转父组内同时贴入两件，仅接触的一件合并，两种顺序均保持原有尺寸。同窗口跨项目见 M27。组件内的局部复制见 M19，整件跨组见 M20|
-|M15|选独立面或边，Ctrl+X 后取消或核对并确认，Ctrl+V 放到新位置或 Ctrl+Alt+V 贴回原位|Qt views/viewport/clipboard.py 的 cut_selection 先复制再擦除。FORMO 需针对具体删除确认|native_removal.rs 使用已有确认框与删除事务。app.rs 在收到对应成功回复后更新剪贴板。native_clipboard_cut 测中英文按钮、取消、换选、尺寸拦截、留边、原位复面、撤销重做和重开。单独的点、混选标注和辅助对象不提供剪切。普通组见 M16，组件见 M24 至 M26|
+|M15|选独立面或边，Ctrl+X 后取消或核对并确认，Ctrl+V 放到新位置或 Ctrl+Alt+V 贴回原位|Qt views/viewport/clipboard.py 的 cut_selection 先复制再擦除。FORMO 需针对具体删除确认|native_removal.rs 使用已有确认框与删除事务。app.rs 在收到对应成功回复后更新剪贴板。native_clipboard_cut 测中英文按钮、取消、换选、尺寸拦截、留边、原位复面、撤销重做和重开。单独的顶点、仅辅助对象或含标注的选区不提供剪切。顶层几何与辅助对象混选见 M15a、M15b。普通组见 M16，组件见 M24 至 M26|
+|M15a|顶层选左面，Ctrl 加选辅助点，按 Ctrl+C 再 Ctrl+V 贴边放下，输入 3x 再改为 2x。另试加选组件以及在所选几何范围外的辅助点|400d6bda^ 的 views/viewport/clipboard.py::copy_selection 只取面、边、组及其范围。要让辅助对象一同复制可用 M 加 Ctrl，见 M7|M327。native_clipboard.rs 只冻结可用几何，辅助行不参与基点、预览、粘贴或续排。actions.rs 的右键菜单和状态栏说明范围。仅辅助对象或混选标注仍不开放，失败保留旧剪贴板并提示。见 mixed_clipboard_guides_、guide-clipboard-copy。|
+|M15b|同一选区按 Ctrl+X，取消后再剪切，另试换选辅助点再确认。撤销，按 M 继续移动，或重做并 Ctrl+Alt+V 贴回原位|旧版 cut_selection 只剪几何，保留现版逐次删除确认。按 Delete 仍核对包含辅助对象的整个选区|M327。native_removal.rs 分开保留行和删除清单。document/removal.rs 核对顶层原始行、权限、引用和实例，复用一条历史。确认成功才更新内部剪贴板，撤销恢复几何和辅助对象选择。见 cut_reviewed_geometry_、mixed_clipboard_guides_、guide-clipboard-cut。|
+|M16a|三击整块相连网格，或单击普通组、组件实例，可 Ctrl 加选。Delete 或 Ctrl+X 核对确认，Ctrl+Z 后紧接 M。重做后另试 Ctrl+Alt+V|400d6bda^ 的 core/history.py::DeleteGroupCommand 撤销恢复原位置，未见自动重选。按 S11e 的偏好延伸至整件，不能选中未勾选的同定义实例|M328。document/removal.rs 在已确认删除的事务中记下顶层原顺序，撤销按原 ID 恢复，重做清空。兼容同位且带关联尺寸的实例，复核旧版 FM 的材质、图层和定义转移。见 reviewed_root_history_、whole_erase_history_、loose_reviewed_whole_instance_history、group-delete-history、instance-cut-history。|
+|M16b|进入普通组，选择直属子组或组件实例，Delete 或 Ctrl+X 后取消再确认，仍在父组中撤销、重做、重开|沿用 M16a。核对后代是为了保护共享引用，不能把后代加入选择，也不能扩大为整个父组|M328。remove_member_set 绑定原父组路径和直属选项。另一个编辑范围不恢复。含局部行时仍须完整恢复，删除最后成员继续单独核对整个组。见 scoped_reviewed_subgroup_、scope_input_mixed_closed_child_alone_、scope_input_last_member_。|
 |M16|复制普通组，进入另一组粘贴，重开后双击两次再推拉。选顶层普通组，按 Ctrl+X 或 Delete，逐项核对后确认|Qt core/group.py 保留组层级，views/viewport/clipboard.py 支持剪切。M13 依赖原编辑范围，删除限单件|batch/assembly.rs 和 batch/member.rs 逐层赋予新身份并检查位置。native_removal.rs 和 document/removal.rs 仅为已确认的桌面顶层选择检查全部成员。native_clipboard、continuous_room、confirmed_group_removal 覆盖两层组、贴图、图层、绑定尺寸、失效确认、撤销重做及重开。含受保护成员时拒绝整组剪切和删除。共享实例见 M24。常规配方授权不变|
 |M17|同层选普通组，Ctrl+C 再 Ctrl+Alt+V，直接按 M 移开副本|tools/paste.py 的 in_place 允许零位移。原生原先一律禁用同层原位粘贴|native_clipboard.rs 对仅含独立普通组的剪贴板开放同层原位粘贴。native_clipboard_in_place_group 检查新组和成员 ID、仅选中副本、移动后原件不变、撤销重做和重开。原位置仍有相同散几何时不提供同修订原位粘贴|
 |M18|复制组内面，退出后单击放置并输入 3x，或依次输入 2/、4/。反向贴入组，确认缩排。剪切后粘贴并重排|Qt tools/paste.py 每次粘贴放置一次。按 tools/move.py 的阵列规则和 M12 扩展，跨层后原先没有阵列起点|native_clipboard.rs、tool_values.rs 按首次位移和复制时的几何排布。document/array.rs 复用历史，按来源、路径、修订及数量核对重排。native_clipboard_array、pasted_array、continuous_room 验证双向跨组、普通组、共边、贴图、尺寸、剪切后再次复制、取消、权限、失败重试、恢复邻面、撤销重做和重开。原位粘贴没有方向，不启动阵列。更改选区或离开当前范围后结束输入|
@@ -408,6 +478,7 @@
 |M40|散面和组，M 后 Ctrl，沿面宽复制，输入 2x，确认改成 1x，重开后点共边|首个副本贴边后散面合并，整组没有局部行，原先丢失阵列记录|app.rs 保留闭合组的原始 ID，tool_values.rs 重排恢复原输入。mixed_closed_face_array 覆盖面加组和 Ctrl+A，两种顺序的历史恢复、重开再拾取。mixed_closed_failed 检查重叠和塌边整批回滚|
 |M41|混选后选择相连几何、轮廓、同图层、同材质或同定义。Ctrl 连点面之间点组，Ctrl+Shift 从全选减面|core/select_ops.py 按实体类别匹配。原生扩选会把组当作可编辑面，或漏掉整组|viewport_parts.rs 和 actions.rs 按可见行与组自身属性匹配。相连和轮廓不穿入组，同定义只取对应组件。mixed_closed_expansion、mixed_closed_click 覆盖多击重计、全选后减面和混选扩选|
 |M42|散面加选普通组或叶组件，Q 点中心、参考方向，直接旋转或 Ctrl 复制，输入 90°、2x|M10 的独立旋转与 M37 的整组放置，原先混选时禁用 Q|modeling_tools.rs 使用同一份选区、会话和修订。native/commands.rs 分开绑定局部网格与整件，document/loose.rs 对副本执行接合检查。mixed_closed_rotation 验证预览、原地旋转、共边副本、组件共享、撤销重做和重开。固定邻面仍受 M10 限制|
+|M43a|在普通组内点直属子组或组件实例，也可 Ctrl 加选散面。M 轻按 Ctrl 复制或 Q 绕角点复制，输入 2x，再核对确认改回 1x。逐步撤销、重做后按 M|400d6bda^ 的 tools/move.py::_MoveCopiesCommand 在原编辑范围撤销选回来源。按相同交互处理 Q。普通粘贴可能来自其他文件，不能用剪贴板推测来源|M329。native_clipboard.rs 区分直接复制与粘贴。document/clipboard.rs 只给原版本、原父组下的直接复制首件保留原选区。document/array.rs 按批次恢复各次追加及改量前的副本，跨路径的回调不绑定剪贴板阵列。贴边复制不带入原有边或面。member_copy_history_、scope_child_history_、child-copy-history、child-turn-history、child-mixed-history。|
 |M43|双击进入普通组。选散面，Ctrl 加选未打开的直属子组。Ctrl+C、Ctrl+V，或反向选取后按 M、Ctrl 复制，贴边放置，2x，确认改回 1x|S11 和 M37。原先只要打开父组便拒绝同时选子组|viewport_native.rs 从当前层级标记实际可选组。native_clipboard.rs 复用绑定编辑路径的几何快照。scope_input_mixed_closed_children 验证点选、Ctrl+A、贴边、续排、缩排、历史与重开后拾取。M 复制不覆盖原剪贴板。直接移动和旋转见 M46|
 |M44|在普通组内选择散面及直属独立组，Ctrl+G。重开后单独炸开新增的一层|S11、M39。原先 GroupMembers 仅收可编辑叶网格|native/scope.rs 绑定父路径，batch/member.rs 和 document/regroup.rs 将原子组连同后代按原序放入新组，检查深度、世界位置、图层和引用。scope_input_mixed_closed_regroup、native_wrapper 验证子组身份、旋转父组、尺寸路径、撤销重做、重开、普通配方拒绝。直属组件实例见 M49|
 |M45|在父组内混选局部散面和直属普通组，Delete 或 Ctrl+X。取消再确认，原位粘贴、撤销重做、重开|M38 删除授权和 S11 作用范围。原先没有核对完整子组的入口|native_removal.rs 列出子组与直属数量。Document::remove_reviewed_members 要求同一修订、逐件确认、绑定局部句柄、同一父路径。scope_input_mixed_closed_cut、scoped_reviewed_children 和 continuous_room 验证取消、过期、权限、尺寸保护、拒绝重复或越界、单事件和重开拾取。局部确认不移除父组，受保护数据仍拒绝。另行确认整组见 M30a。共享成员见 M59|
@@ -438,6 +509,7 @@
 |M64f|两根高柱共用定义，中间插入另一种柱子，给右边高柱标高度。剪走左边原件，原位粘回或续排|M63。仍有同伴时应保持联动，右边的实例和尺寸不动|M236。regroup/families.rs 的顶层交接由 removal.rs 记录。curve_ids.rs 随原网格交接完整曲线编号。reviewed_top_curve_owner 和 owner-rims 验证反向定义顺序、同序、原位、阵列、授权、历史和重开。嵌套同伴见 M64g。|
 |M64g|剪走顶层原件或含首个嵌套实例的组，其他实例只在组内或分布在多层。粘回、撤销重做、重开。另在旋转父组剪一根柱子|M24、M31、M64f。每个存留实例和尺寸保持原位，粘回的实例仍与同伴共享|M237。document/curve_ids.rs 在修改前后按 FM 的 FileTree 找到首个写入者，整行编号随同一网格移交。removal.rs 仍核对实例清单、父层和引用。reviewed_curve_owners、continuous_room、nested-rims、mixed-rims。|
 |M64h|Ctrl+G 只封一根共享柱，解组后 Ctrl+C，双击较早建立的普通组，Ctrl+Alt+V。另测组内跨过首个实例封组，混合整套与部分组件剪切后在较早的组内续排|M54、M55、M64a。层级顺序改变不能改变存留曲线编号。混合剪切中整套另建定义，部分保留链接|M238。regroup/families.rs 记录原网格的两个位置。curve_ids.rs 处理首次插入、替换先前组内实例与封组换序。clipboard.rs 保留嵌套深度及自身子树约束。editor_groups_one_curved、scoped_regroup_moves、paste_curved_peer、clipboard_curved_cut、earlier-rims。|
+|M64i|选组内第二个实例，复制后返回顶层粘贴。另试选 Room 和相邻整件后封组|定位剪贴板长回放 130 和 979 步偶发差异。分段仍从原场景入口走实际工作台输入|M323。desktop_replay.rs 增加 clipboard-root-paste、clipboard-child-wrap，核对复制前选区、缓存状态、粘贴后共享实例数量和两件整选。两段后台单跑通过。M327 和 M328 整套剪贴板回放的 130 和 979 步均通过，偶发原因仍待定位。|
 |M65|选面封组，改选另一面后按 Shift+R。空格回到选择，切换平移或环绕，查看右键和状态栏|Qt tests/test_repeat_last_command.py、views/main_window.py。重复命令使用当前选择，不复用上次输入|actions.rs、app.rs。原生过滤曾隐藏入口。native_repeat_last 两项验证重新启动工具、菜单和状态、导航不覆盖、未选时禁用、Enter 不触发、历史与重开清空|
 |M66|单选、双击或 Ctrl 多选面，右键反转面。换面重复，检查洞环、邻面和双面取色|Qt views/main_window.py 的 _on_reverse_faces 和 core/history.py 的 FlipFacesCommand|actions.rs、native/commands.rs、model/topology.rs。接入 reverse_faces。native_reverse_faces 三项验证边和尺寸不变、材质正反取色、普通组隔离、组件联动、历史和重开。混入带洞参数墙时整批拒绝，避免失去参数编辑|
 |M67|只选一个参考面，右键统一面方向。用相反的面作参考，核对共点、洞边、三面共边、隐藏面与实例|Qt core/orient_faces.py 和 views/main_window.py 的 _on_orient_faces。保留参考面，不推断外侧|actions.rs、Projects::faces_to_orient、MeshTopology::orient_faces。按原始边和洞环传播，分叉停止。沿用 M66 提交。无变化显示提示，不记历史。官方 solids 插件保留遇分叉报错的规则。native_orient_faces 和 face_orientation_tests 核对共享定义、重开、方向冲突与隐藏面拒绝|
@@ -653,7 +725,11 @@
 |U4m|查找皮卡和 SUV，检查孔洞、图像附件和每面的贴图坐标|原包及 textures::validate、fm_input。贴图投影应有两条独立方向|M318。分别 9 和 4 个带洞面。原始 476 和 478 个贴图面中，52 和 8 个未通过方向独立性检查。已更正提示，保留只读预览。未通过整包放置。|
 |U4n|放两张长椅，将首件设为唯一、编组或换成别的组件。撤销重做，再从内置卡片放置|U4l。新件应继续共用原定义，禁止同名或复用 ID 误绑。关联仅在本次打开期间有效|M319。先复现设为唯一后误跟首件。document/replacement.rs 依据共享定义的移交记录跟随顶层实例，历史同步。无顶层继任者就解绑。首次解码移出项目锁，绑定时复核范围和版本。starter_binding、library_starter、library-bench-unique。|
 |U4o|把两张长椅一起封组，从内置卡片再放一张，撤销、重做和重开。另测原件独立化、父级保护与剩余实例接替|U4j、U4n。原定义仅剩组内实例时继续关联，父组或实例受限时拒绝，不能另起定义|M320。replacement.rs 根据原始实例的交接记录跟随嵌套定义，再放置后关联新顶层实例。starter_、library_starter_nested_only 和 library-bench-nested。FM 保留共享关系，卡片绑定仍限会话。|
+|U4p|替换缩放后的组件，保留最后的定义，重开 FM 后从本文件放置。另测仅有嵌套实例的定义|U4n、U4o。保留定义的缩放记录与绘图轴，新增实例不继承原件的单件缩放|M321。replacement.rs 在替换和历史中交换缩放记录。fm_input.rs 检查保留定义的格式。assembly 验证倍率、撤销重做、重开和旧版 assembly.fm 的共享、隐藏与锁定。该缩放组合为内核验证。|
+|U4q|选两种同名组件，在菜单选替换。改为混选一条边、单面或另一实例，点应用，再重新选择原件|旧版 _replacement_choices 排除所有已选定义，直接右击卡片仍可指定其中一种。切换选区后不得替换错误实例|M322。components.rs 按实例排除原定义，候选为空和选区变化分别提示。library_replace_dialog_、library-replace-selection。|
 |U4j|顶层组件被换掉，原定义只在组内有副本。重开后从卡片放回顶层或替换，锁定父组再试|旧版 _document_definitions 遍历嵌套组件，沿用内核 embedded_copy_link 的全部实例和上级检查|M268。按原定义局部坐标放置，使用活动层。首个新顶层实例挂接原共享定义。替换目标仍限顶层。组及原有成员保留原位，父组隐藏或锁定则拒绝。见 replace_from_nested_only、library_nested_only 和 library-nested。|
+|U4r|旧版普通 FM 1 中的共享柱只在组内，放回顶层，或替换另一个仍有副本的定义|沿用 U4j。保留旧版可读性和各层身份。旧格式不能保留零实例定义|M322。document/replacement.rs 限普通数据，拒绝曲线、图像、受保护内容或最后一件被换走。assembly 和旧版 formats.igz.load_into 离线重读 4 个样本。未做旧版窗口验收。|
+|U4s|旧版 FM 1 打开组件面板，先预览取消，再放置或直接替换。试替换最后一个实例|U4r。复用原定义、保留原有 UID 和材质，旧文件不能存放零实例定义|M323。library_legacy_plain_fm_ 用工作台读取、生成缩略图、卡片和视口操作、撤销重做、捕获保存字节、重开并继续放置。最后一件给出中英文原因，原状态不变。未使用系统保存对话框。|
 |U5a|选父组，查看直属零件、长度、宽度、厚度和材质。合并相同规格，复制中英文下料清单|core/parts.py、scripts/workbench_components.py 的 parts、tests/test_workbench_components.py 双梁用例|M269。Panel::Parts 经 Drawing::parts 读取直接成员的子树。沿用旧版体积减少超过 20% 时采用主轴包围盒、按毫米和主材质合并、按数字自然排序。按定义坐标计算正面净面积，未涂装时采用上级涂装。低于 0.5 mm 单列为表面，避免与 0.5 mm 板件混合。面板用毫米，复制沿用文档单位。见 parts_panel_twin_beams、parts_panel_bilingual、parts_tilted_beam。双梁使用已有组，拆分另见 U5c。|
 |U5b|从零件行进入所在组，选中一个成员，单独或全部隐藏、显示、撤销和重开|component_parts_visible、outliner_pick_group|M269。PartAction 重查版本和父组路径。选取只改变编辑范围和选择，显隐走一次 SetMemberVisibility。拒绝受保护的父级或成员、过期版本和错误的同名实例。见 parts-panel、parts_panel_locked_member、parts_panel_picks_one。|
 |U5c|右键拆开同一网格中的两根梁，再试共边、共角、相贴的柜板与带孔片。检查重开和重复拆分|core/pieces.py 的 solid_parts、SplitIntoPiecesCommand、tests/test_split_pieces.py|M271–272。actions、components、native 接入 document/split_parts。topology/pieces 按有向面环在多面共边处相互配对，保留各件自身边界。开放片只在归属唯一时附着。独立顶层整件变为原位父组，子件获得新身份。选点边面不升级。见 pieces_、split_parts、parts_panel_split_component、窗口 split-parts。|
