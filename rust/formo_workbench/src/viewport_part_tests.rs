@@ -190,6 +190,76 @@ fn select_click_chain_uses_original_topology_and_stops_at_an_island() {
 }
 
 #[test]
+fn copy_parts_requires_selected_edges_or_face_rings_to_cover_every_vertex() {
+    let v = top(view(json!([{"op":"build_mesh","mesh":{
+        "points":[[0,0,0],[2000,0,0],[2000,1000,0],[0,1000,0],
+            [500,250,0],[500,750,0],[1500,750,0],[1500,250,0]],
+        "edges":[[1,2]],"faces":[[[0,1,2,3],[4,5,6,7]]]
+    }}])));
+    let hit = |x, y| v.geometry.part_pick(at(&v, x, y), None, 0., 0.3, 5.);
+    let add = |p: &PartSelection, x, y| {
+        selected(
+            v.geometry
+                .combine_parts(Some(p), &p.ids(), hit(x, y), Modifiers::CTRL),
+        )
+    };
+    let edge = selected(hit(2., 0.5));
+    assert!(v.can_copy_parts(&edge));
+    assert!(!v.can_copy_parts(&selected(hit(2., 1.))));
+    let ends = add(&add(&edge, 2., 1.), 2., 0.);
+    assert_eq!(ends.counts(), [2, 1, 0]);
+    assert!(v.can_copy_parts(&ends));
+    assert!(!v.can_copy_parts(&add(&ends, 0.5, 0.75)));
+    let face = selected(hit(0.2, 0.5));
+    let corners = add(&add(&face, 0., 1.), 0.5, 0.75);
+    assert_eq!(corners.counts(), [2, 0, 1]);
+    assert!(v.can_copy_parts(&corners));
+    let removed = selected(v.geometry.combine_parts(
+        Some(&corners),
+        &corners.ids(),
+        hit(0.2, 0.5),
+        Modifiers::CTRL | Modifiers::SHIFT,
+    ));
+    assert_eq!(removed.counts(), [2, 0, 0]);
+    assert!(!v.can_copy_parts(&removed));
+}
+
+#[test]
+fn copy_parts_coincident_endpoints_must_belong_to_the_selected_original_rows() {
+    use formo_api::{
+        Element,
+        ElementKind::{Edge, Vertex},
+    };
+    let v = top(view(json!([
+        {"op":"build_mesh","mesh":{"points":[[0,0,0],[1000,0,0]],"edges":[[0,1]],"faces":[]}},
+        {"op":"build_mesh","mesh":{"points":[[1000,0,0],[1000,1000,0],[2000,1000,0]],
+                                    "edges":[[0,1],[1,2]],"faces":[]}}
+    ])));
+    let edge = |x, y| selected(v.geometry.part_pick(at(&v, x, y), None, 0., 0.3, 5.));
+    let a = edge(0.5, 0.);
+    let b = edge(1.5, 1.);
+    assert_ne!(a.id, b.id);
+    let row = |kind, index| Element { kind, index };
+    let both = |second| {
+        v.regroup_parts(formo_core::model::CopiedSelection {
+            whole: vec![],
+            parts: [
+                (a.id.clone(), vec![row(Edge, 0), row(Vertex, 1)]),
+                (b.id.clone(), vec![row(Edge, second), row(Vertex, 0)]),
+            ]
+            .into(),
+        })
+        .unwrap()
+    };
+    let wrong = both(1);
+    let points: Vec<_> = wrong.parts().map(|p| p.vertices[0]).collect();
+    assert_eq!(points[0].1, points[1].1);
+    assert_ne!(points[0].0, points[1].0);
+    assert!(!v.can_copy_parts(&wrong));
+    assert!(v.can_copy_parts(&both(0)));
+}
+
+#[test]
 fn select_hole_rims_are_part_of_the_face_and_groups_are_not_loose() {
     let v = top(view(json!([{"op":"build_mesh","mesh":{
         "points":[[0,0,0],[2000,0,0],[2000,1000,0],[0,1000,0],

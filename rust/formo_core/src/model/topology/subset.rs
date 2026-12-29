@@ -193,6 +193,7 @@ pub(in crate::model) fn filter(
         .map(|(i, &e)| (pair(e), i))
         .collect();
     let mut uses = vec![Vec::new(); edges.len()];
+    let mut covered = vec![false; vertices.len()];
     for (face, rings) in graph.faces.iter().enumerate() {
         for edge in rings.iter().flat_map(|ring| boundary(ring)) {
             let i = *lookup
@@ -201,10 +202,14 @@ pub(in crate::model) fn filter(
             uses[i].push(face);
             if mode == Mode::Copy && faces[face] {
                 edges[i] = true
+            } else if mode == Mode::Detach && faces[face] {
+                // An explicit corner can travel with its face, including a hole
+                // rim. Leave the source edge unless it was selected separately.
+                covered[edge[0]] = true;
+                covered[edge[1]] = true;
             }
         }
     }
-    let mut covered = vec![false; vertices.len()];
     for (i, &[a, b]) in graph.edges.iter().enumerate() {
         if mode == Mode::Erase && (vertices[a] || vertices[b]) {
             edges[i] = true

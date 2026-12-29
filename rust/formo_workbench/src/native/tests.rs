@@ -1631,6 +1631,424 @@ fn regroup_selects_the_new_root_then_the_lifted_walls_and_restores_history_selec
     );
 }
 
+fn member_component_pick(host: &Projects) -> (Snapshot, Request) {
+    use serde_json::json;
+    let blank = host.run(Job::New).unwrap();
+    let mesh = serde_json::from_value(json!({
+        "version":1, "action":"apply", "unit":"m",
+        "steps":[{"op":"build_mesh","mesh":{
+            "points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0]],
+            "edges":[[1,4]], "faces":[[[0,1,4,3]],[[1,2,5,4]]]
+        }}]
+    })).unwrap();
+    let panel = host.run(job(&blank, mesh)).unwrap();
+    let group = ui_command(host, &panel, json!({
+        "op":"make_group", "name":"Wall", "ids":[id(&panel)]
+    })).unwrap();
+    let opened = host.run(Job::ChangeScope {
+        session: group.session.clone(),
+        base: group.revision.clone().unwrap(),
+        from: vec![],
+        to: vec![id(&group)],
+    }).unwrap();
+    let mut pick = command(&json!({
+        "op":"component_make", "name":"Brick",
+        "parts":{(id(&opened)):[{"kind":"face","index":0}]}
+    }), opened.objects.as_deref().unwrap()).unwrap();
+    pick.base = opened.revision.clone();
+    (opened, pick)
+}
+
+fn bind_member_component(host: &Projects, s: &Snapshot, mut pick: Request) -> Request {
+    let mut lock = host.lock().unwrap();
+    let project = lock.get_mut(&s.session).unwrap();
+    assert!(project.bind_scoped(&mut pick, false).unwrap());
+    let [Step::ComponentMembers { path, name, selections }] = pick.steps.as_slice() else {
+        panic!("missing scoped component step")
+    };
+    assert_eq!(path, &s.edit_ids);
+    assert_eq!(name, "Brick");
+    let [part] = selections.as_slice() else { panic!("expected one direct mesh") };
+    assert_eq!(part.id, id(s));
+    assert_eq!(part.expected.as_ref().unwrap().path, [path[0].clone(), id(s)]);
+    assert_eq!(part.elements, [formo_api::Element { kind: formo_api::ElementKind::Face, index: 0 }]);
+    pick
+}
+
+#[test]
+fn member_component_entry_recipe_plugin_and_root_command_reject_bound_and_mixed_steps() {
+    let host = Projects::default();
+    let (opened, pick) = member_component_pick(&host);
+    let bound = bind_member_component(&host, &opened, pick);
+    assert_bound_member_rejected_at_root(&host, &opened, bound);
+}
+
+fn assert_bound_member_rejected_at_root(host: &Projects, opened: &Snapshot, bound: Request) {
+    // Exit without changing the revision. Even a real current handle does
+    // not entitle a document recipe or plugin to perform an editor gesture.
+    let root = host.run(Job::ChangeScope {
+        session: opened.session.clone(),
+        base: opened.revision.clone().unwrap(),
+        from: opened.edit_ids.clone(),
+        to: vec![],
+    }).unwrap();
+    assert_eq!(root.revision, bound.base);
+    let before = save(host, &root).unwrap();
+    let mut mixed = bound.clone();
+    mixed.steps.insert(0, Step::Rename {
+        target: Target::Id { id: id(&root) },
+        name: "Must not commit".into(),
+    });
+    for request in [bound, mixed] {
+        for command in [None, Some("example.component")] {
+            let mut authorized = false;
+            let result = host.execute(&root.session, request.clone(), command,
+                &RequestControl::default(), || {
+                    authorized = true;
+                    Ok((Access::OWNER, ()))
+                });
+            assert!(!authorized, "{command:?}");
+            assert_eq!(result.err().unwrap().code, "permission");
+        }
+        assert!(host.run(job(&root, request)).is_err());
+        let fresh = host.run(Job::Refresh(root.session.clone())).unwrap();
+        assert_eq!(fresh.revision, root.revision);
+        assert_eq!(fresh.history_state, root.history_state);
+        assert_eq!((fresh.can_undo, fresh.can_redo), (root.can_undo, root.can_redo));
+        assert_eq!(fresh.edit_ids, root.edit_ids);
+        assert_eq!(fresh.selection, root.selection);
+        assert_eq!(save(host, &fresh).unwrap(), before);
+    }
+}
+
+#[test]
+fn member_component_entry_scope_binds_once_and_rejection_preserves_the_undo_pick() {
+    let host = Projects::default();
+    let (opened, mut pick) = member_component_pick(&host);
+    let before = save(&host, &opened).unwrap();
+    let scoped = |s: &Snapshot, mut request: Request| {
+        request.base = s.revision.clone();
+        host.run(Job::ScopedCommand {
+            session: s.session.clone(),
+            path: s.edit_ids.clone(),
+            request,
+        })
+    };
+    let made = scoped(&opened, pick.clone()).unwrap();
+    let child = made.outliner_groups.as_ref().unwrap().iter().find(|g| {
+        g.component && g.name == "Brick" && g.parent.as_ref() == opened.edit_ids.last()
+    }).unwrap();
+    assert_ne!(child.id, id(&opened));
+    assert_eq!(made.selection, [child.id.clone()]);
+    let after = save(&host, &made).unwrap();
+    let undo = scoped(&made, Request::new(Action::Undo)).unwrap();
+    assert_eq!(undo.history_state, opened.history_state);
+    assert!(undo.can_redo);
+    assert_eq!(save(&host, &undo).unwrap(), before);
+    let original = &undo.history_selection.as_ref().unwrap().geometry;
+    assert!(original.whole.is_empty());
+    assert_eq!(original.parts.len(), 1);
+    assert_eq!(original.parts[&id(&opened)], [formo_api::Element {
+        kind: formo_api::ElementKind::Face, index: 0,
+    }]);
+
+    pick.base = undo.revision.clone();
+    let bound = bind_member_component(&host, &undo, pick.clone());
+    assert!(scoped(&undo, bound.clone()).is_err());
+    let [Step::ComponentElements { selections, .. }] = pick.steps.as_mut_slice() else {
+        panic!("unexpected editor payload")
+    };
+    let [Step::ComponentMembers { selections: issued, .. }] = bound.steps.as_slice() else {
+        unreachable!()
+    };
+    selections[0].expected = issued[0].expected.clone();
+    assert!(scoped(&undo, pick).is_err());
+    assert!(host.run(Job::ConfirmedArray {
+        session: undo.session.clone(),
+        path: undo.edit_ids.clone(),
+        first: made.revision.clone().unwrap(),
+        count: 1,
+        request: bound,
+    }).is_err());
+    let fresh = host.run(Job::Refresh(undo.session.clone())).unwrap();
+    assert_eq!(fresh.edit_ids, opened.edit_ids);
+    assert_eq!(fresh.revision, undo.revision);
+    assert_eq!(fresh.history_state, undo.history_state);
+    assert!(fresh.can_undo && fresh.can_redo);
+    assert_eq!(save(&host, &fresh).unwrap(), before);
+
+    // Refresh does not own the user's pick. Resolve the live Undo event
+    // again and check the original face rows against the same open parent.
+    {
+        let mut lock = host.lock().unwrap();
+        let doc = &mut lock.get_mut(&undo.session).unwrap().document;
+        let mut query = Request::new(Action::Query);
+        query.steps.push(Step::ChangesSince {
+            since: made.revision.clone().unwrap(), filter: None, limit: 2,
+        });
+        let reply = doc.execute(Access::READ, query);
+        let [formo_api::Outcome::Changes { items, more: false, .. }] = reply.results.as_slice() else {
+            panic!("missing undo journal")
+        };
+        let [event] = items.as_slice() else { panic!("expected only one undo") };
+        assert_eq!(event.action, Action::Undo);
+        let (current, ..) = doc.regroup_rows_with_annotations(event, &fresh.edit_ids).unwrap();
+        assert_eq!(current.parts, original.parts);
+        assert_eq!(current.whole, original.whole);
+    }
+    let redo = scoped(&fresh, Request::new(Action::Redo)).unwrap();
+    assert_eq!(redo.history_state, made.history_state);
+    assert_eq!(redo.history_selection.as_ref().unwrap().geometry.whole, made.selection);
+    assert_eq!(save(&host, &redo).unwrap(), after);
+}
+
+fn member_unique_pair(host: &Projects) -> (Snapshot, Request) {
+    use serde_json::json;
+    let blank = host.run(Job::New).unwrap();
+    let panel = ui_command(host, &blank, json!({
+        "op":"rectangle", "start":[0,0,0], "end":[2,1,0], "normal":[0,0,1]
+    })).unwrap();
+    let owner = id(&panel);
+    let component = ui_command(host, &panel, json!({
+        "op":"component_make", "ids":[owner], "name":"Panel"
+    })).unwrap();
+    let pair = ui_command(host, &component, json!({
+        "op":"move", "ids":[owner], "copy":true, "delta":[3,0,0]
+    })).unwrap();
+    let peer = &pair.selection[0];
+    let group = ui_command(host, &pair, json!({
+        "op":"make_group", "ids":[owner,peer], "name":"Wall"
+    })).unwrap();
+    let opened = host.run(Job::ChangeScope {
+        session: group.session.clone(),
+        base: group.revision.clone().unwrap(),
+        from: vec![],
+        to: vec![id(&group)],
+    }).unwrap();
+    assert_eq!(id(&opened), owner);
+    let mut pick = command(&json!({
+        "op":"component_unique", "ids":[peer]
+    }), opened.objects.as_deref().unwrap()).unwrap();
+    pick.base = opened.revision.clone();
+    (opened, pick)
+}
+
+#[test]
+fn member_unique_entry_only_scope_can_issue_the_bound_step() {
+    let host = Projects::default();
+    let (opened, pick) = member_unique_pair(&host);
+    let mut bound = pick.clone();
+    let before = save(&host, &opened).unwrap();
+    {
+        let mut lock = host.lock().unwrap();
+        let project = lock.get_mut(&opened.session).unwrap();
+        assert!(project.bind_scoped(&mut bound, false).unwrap());
+    }
+    let [Step::MakeUniqueMember { path, id, expected, name: None }] = bound.steps.as_slice() else {
+        panic!("expected one bound detach without a rename")
+    };
+    assert_eq!(path, &opened.edit_ids);
+    assert_eq!(id, &opened.objects.as_ref().unwrap()[1].id);
+    assert_eq!(expected.path, [path[0].clone(), id.clone()]);
+    assert!(host.run(Job::ScopedCommand {
+        session: opened.session.clone(),
+        path: path.clone(),
+        request: bound.clone(),
+    }).is_err());
+    assert_eq!(save(&host, &opened).unwrap(), before);
+    assert_bound_member_rejected_at_root(&host, &opened, bound);
+    // The helper returned to the root without advancing the revision.
+    // The old ordinary menu request no longer has the right parent.
+    assert!(host.run(Job::ScopedCommand {
+        session: opened.session.clone(),
+        path: opened.edit_ids.clone(),
+        request: pick,
+    }).is_err());
+    assert_eq!(save(&host, &opened).unwrap(), before);
+}
+
+#[test]
+fn member_unique_entry_rejects_other_targets_and_stale_menu_without_losing_redo() {
+    use formo_api::{EditTargets, ObjectEdit};
+    let host = Projects::default();
+    let (opened, pick) = member_unique_pair(&host);
+    let before = save(&host, &opened).unwrap();
+    let scoped = |request| host.run(Job::ScopedCommand {
+        session: opened.session.clone(),
+        path: opened.edit_ids.clone(),
+        request,
+    });
+    let owner = Target::Id { id: id(&opened) };
+    let peer = &opened.objects.as_ref().unwrap()[1].id;
+    let target = Target::Id { id: peer.clone() };
+    let rename = |targets, names| Step::EditObjects {
+        targets: EditTargets::Items(targets),
+        edit: ObjectEdit::Rename { names },
+    };
+    let names = vec!["Panel #2".to_owned()];
+    for extra in [
+        Step::MakeUnique { target: owner.clone() },
+        Step::Rename { target: owner.clone(), name: "Wrong row".into() },
+        rename(vec![owner.clone()], names.clone()),
+        rename(vec![target.clone(), owner], vec!["Panel #2".into(), "Wrong row".into()]),
+        rename(vec![target.clone()], vec!["Panel #2".into(), "Extra".into()]),
+    ] {
+        let mut mixed = pick.clone();
+        mixed.steps.push(extra);
+        assert!(scoped(mixed).is_err());
+    }
+    let unchanged = host.run(Job::Refresh(opened.session.clone())).unwrap();
+    assert_eq!(unchanged.revision, opened.revision);
+    assert_eq!(unchanged.history_state, opened.history_state);
+    assert_eq!(save(&host, &unchanged).unwrap(), before);
+    let mut menu = pick;
+    menu.steps.push(rename(vec![target], names));
+    let detached = scoped(menu.clone()).unwrap();
+    assert_eq!(detached.selection, [peer.clone()]);
+    assert_eq!(detached.objects.as_ref().unwrap()[1].name, "Panel #2");
+    let after = save(&host, &detached).unwrap();
+    let mut undo = Request::new(Action::Undo);
+    undo.base = detached.revision.clone();
+    let restored = scoped(undo).unwrap();
+    assert_eq!(restored.history_state, opened.history_state);
+    assert_eq!(restored.history_selection.as_ref().unwrap().geometry.whole, [peer.clone()]);
+    assert_eq!(save(&host, &restored).unwrap(), before);
+    // Same pair, parent and names, but a menu opened before Undo is stale.
+    assert_ne!(restored.revision, menu.base);
+    assert!(scoped(menu).is_err());
+    let fresh = host.run(Job::Refresh(opened.session.clone())).unwrap();
+    assert_eq!(fresh.edit_ids, opened.edit_ids);
+    assert_eq!(fresh.revision, restored.revision);
+    assert_eq!(fresh.history_state, restored.history_state);
+    assert!(fresh.can_redo);
+    let mut redo = Request::new(Action::Redo);
+    redo.base = fresh.revision;
+    let repeated = scoped(redo).unwrap();
+    assert_eq!(repeated.history_state, detached.history_state);
+    assert_eq!(repeated.history_selection.as_ref().unwrap().geometry.whole, [peer.clone()]);
+    assert_eq!(save(&host, &repeated).unwrap(), after);
+}
+
+#[test]
+fn member_unique_mixed_job_cannot_switch_scope_reuse_a_bound_step_or_consume_redo() {
+    let host = Projects::default();
+    let (opened, pick) = member_unique_pair(&host);
+    let peer = opened.objects.as_ref().unwrap()[1].id.clone();
+    let before = save(&host, &opened).unwrap();
+    let mut bound = pick.clone();
+    {
+        let mut lock = host.lock().unwrap();
+        let project = lock.get_mut(&opened.session).unwrap();
+        assert!(project.bind_scoped(&mut bound, false).unwrap());
+    }
+    let scoped = |request| host.run(Job::ScopedCommand {
+        session: opened.session.clone(),
+        path: opened.edit_ids.clone(),
+        request,
+    });
+    let mixed = |path, request| host.run(Job::EditWithRetainedRows {
+        session: opened.session.clone(),
+        request,
+        rows: RetainedRows::UniqueMember {
+            path,
+            geometry: formo_core::model::CopiedSelection {
+                whole: vec![peer.clone(), id(&opened)],
+                ..Default::default()
+            },
+        },
+    });
+    // All selected components must be named targets. A partial request or
+    // a pre-bound step cannot enter the selection-aware route.
+    assert!(mixed(opened.edit_ids.clone(), pick.clone()).is_err());
+    assert!(mixed(opened.edit_ids.clone(), bound).is_err());
+    assert!(mixed(vec![], pick.clone()).is_err());
+    assert!(mixed(vec![peer.clone()], pick.clone()).is_err());
+    assert_eq!(save(&host, &opened).unwrap(), before);
+    let detached = scoped(pick.clone()).unwrap();
+    let after = save(&host, &detached).unwrap();
+    let mut undo = Request::new(Action::Undo);
+    undo.base = detached.revision;
+    let restored = scoped(undo).unwrap();
+    assert_ne!(restored.revision, pick.base);
+    assert!(mixed(opened.edit_ids.clone(), pick).is_err());
+    // A history request must not slip through the retained rows route.
+    let mut redo = Request::new(Action::Redo);
+    redo.base = restored.revision.clone();
+    assert!(mixed(opened.edit_ids.clone(), redo.clone()).is_err());
+    let fresh = host.run(Job::Refresh(opened.session.clone())).unwrap();
+    assert!(fresh.can_redo);
+    assert_eq!(fresh.revision, restored.revision);
+    assert_eq!(fresh.history_state, opened.history_state);
+    assert_eq!(fresh.edit_ids, opened.edit_ids);
+    assert_eq!(save(&host, &fresh).unwrap(), before);
+    let repeated = scoped(redo).unwrap();
+    assert_eq!(save(&host, &repeated).unwrap(), after);
+}
+
+#[test]
+fn member_unique_many_worker_preserves_pick_order_but_binds_only_model_order() {
+    use formo_api::{EditTargets, ObjectEdit};
+    let host = Projects::default();
+    let (opened, mut batch) = member_unique_pair(&host);
+    let original = id(&opened);
+    let peer = opened.objects.as_ref().unwrap()[1].id.clone();
+    let in_model_order = vec![original.clone(), peer.clone()];
+    let reversed = vec![peer.clone(), original.clone()];
+    let before = save(&host, &opened).unwrap();
+    let target = |id: &String| Target::Id { id: id.clone() };
+    batch.steps.insert(0, Step::MakeUnique { target: target(&original) });
+    let retained = |request, whole| host.run(Job::EditWithRetainedRows {
+        session: opened.session.clone(),
+        request,
+        rows: RetainedRows::UniqueMember {
+            path: opened.edit_ids.clone(),
+            geometry: formo_core::model::CopiedSelection { whole, ..Default::default() },
+        },
+    });
+    let scoped = |request| host.run(Job::ScopedCommand {
+        session: opened.session.clone(),
+        path: opened.edit_ids.clone(),
+        request,
+    });
+    let rename = |ids: &[String]| Step::EditObjects {
+        targets: EditTargets::Items(ids.iter().map(target).collect()),
+        edit: ObjectEdit::Rename {
+            names: (2..).zip(ids).map(|(n, _)| format!("Panel #{n}")).collect(),
+        },
+    };
+    assert!(scoped(batch.clone()).is_err());
+    let mut wrong_order = batch.clone();
+    wrong_order.steps.reverse();
+    assert!(retained(wrong_order, reversed.clone()).is_err());
+    assert!(retained(batch.clone(), vec![original.clone()]).is_err());
+    for invalid in [&reversed[..], &[peer.clone(), peer.clone()], &opened.edit_ids[..]] {
+        let mut wrong = batch.clone();
+        wrong.steps.push(rename(invalid));
+        assert!(retained(wrong, reversed.clone()).is_err());
+    }
+    let unchanged = host.run(Job::Refresh(opened.session.clone())).unwrap();
+    assert_eq!(unchanged.revision, opened.revision);
+    assert_eq!(save(&host, &unchanged).unwrap(), before);
+    batch.steps.push(rename(&in_model_order[..1]));
+    let detached = retained(batch.clone(), reversed.clone()).unwrap();
+    assert_eq!(detached.selection, in_model_order);
+    assert_eq!(detached.history_selection.as_ref().unwrap().geometry.whole, reversed);
+    assert_eq!(detached.objects.as_ref().unwrap()[0].name, "Panel #2");
+    let after = save(&host, &detached).unwrap();
+    assert_ne!(before, after);
+    let mut undo = Request::new(Action::Undo);
+    undo.base = detached.revision;
+    let restored = scoped(undo).unwrap();
+    assert_eq!(restored.history_selection.as_ref().unwrap().geometry.whole, reversed);
+    assert_eq!(save(&host, &restored).unwrap(), before);
+    assert!(retained(batch, reversed.clone()).is_err());
+    let mut redo = Request::new(Action::Redo);
+    redo.base = restored.revision;
+    let again = scoped(redo).unwrap();
+    assert_eq!(again.history_selection.as_ref().unwrap().geometry.whole, reversed);
+    assert_eq!(save(&host, &again).unwrap(), after);
+}
+
 #[test]
 fn scope_input_preserves_measured_and_painted_profile_inside_group() {
     use serde_json::json;

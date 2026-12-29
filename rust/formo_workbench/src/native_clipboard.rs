@@ -44,13 +44,61 @@ impl Workbench {
             && (!self.geometry_with_project_rows() || self.can_retain_project_rows())
             && self.part_selection.as_ref().map_or_else(
                 || !self.local_selection(),
-                |part| {
-                    part.matches(&self.selected)
-                        && part
-                            .parts()
-                            .all(|p| p.closed() || p.has_geometry() && p.vertices.is_empty())
-                },
+                |pick| pick.matches(&self.selected) && self.viewport.can_copy_parts(pick),
             )
+    }
+
+    pub(super) fn vertex_clipboard_hint(&self, cut: bool) -> Option<&'static str> {
+        let pick = self.part_selection.as_deref()?;
+        if !self.is_native()
+            || self.busy
+            || self.session.is_none()
+            || self.modeling.revision().is_none()
+            || self.sheets_active()
+            || self.dialog.is_some()
+            || self.confirm.is_some()
+            || self.document_modal()
+            || !self.hidden_selection.is_empty()
+            || self.geometry_with_project_rows()
+            || self.annotations.selected_plane.is_some()
+            || !self.reference_image.selected.is_empty()
+            || self.python_console.edit_ids.len() != self.edit_path.len()
+            || !pick.matches(&self.selected)
+            || !pick.parts().any(|p| !p.vertices.is_empty())
+            || cut && self.selected.len() > formo_api::MAX_REMOVALS
+            || !cut && self.viewport.can_copy_parts(pick)
+        {
+            return None;
+        }
+        // Only diagnose current loose rows. A missing source, a closed
+        // placement or another blocked row can disable the command itself.
+        if self.edit_instances.is_some()
+            && (self.selected.len() != 1
+                || self.selected.first() != self.python_console.edit_ids.last())
+        {
+            return None;
+        }
+        if pick.parts().any(|p| {
+            p.closed()
+                || p.vertices.is_empty() && !p.has_geometry()
+                || !self.editable_member_rows(p)
+                || !self
+                    .layer_owner(&p.id)
+                    .is_some_and(|o| o.editable && !o.hidden && !o.locked)
+        }) {
+            return None;
+        }
+        Some(if cut {
+            self.t(
+                "Cut cannot include explicitly selected vertices. Select only edges or faces.",
+                "剪切不能包含单独选中的顶点。请只选择边或面。",
+            )
+        } else {
+            self.t(
+                "A vertex cannot be copied alone. Select an adjoining edge or face, or deselect the vertex.",
+                "顶点不能单独复制。请选中它所在的边或面，或取消选择该顶点。",
+            )
+        })
     }
 
     // Explain a scope restriction from the same frozen selection used at paste.
@@ -207,17 +255,23 @@ impl Workbench {
     }
 
     pub(super) fn can_cut_native(&self) -> bool {
+        // Copy verifies that a point belongs to a picked edge or face. Erasing
+        // that same point would also remove its unpicked incident edges.
+        if self
+            .part_selection
+            .as_ref()
+            .is_some_and(|pick| pick.parts().any(|row| !row.vertices.is_empty()))
+            || !self.can_copy_native()
+        {
+            return false;
+        }
         if self.edit_instances.is_some() {
-            return self.can_copy_native()
-                && self.selected.len() == 1
+            return self.selected.len() == 1
                 && self.selected.first() == self.python_console.edit_ids.last()
                 && self
                     .part_selection
                     .as_ref()
                     .is_some_and(|p| p.partial() && !p.whole && p.others.is_empty());
-        }
-        if !self.can_copy_native() {
-            return false;
         }
         if !self.edit_path.is_empty() && !self.local_selection() {
             return self.editable_child_selection(formo_api::MAX_REMOVALS);

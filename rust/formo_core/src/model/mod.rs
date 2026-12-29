@@ -1041,6 +1041,8 @@ struct ModelResources {
 enum GestureMode<'a> {
     Normal,
     GroupCopies,
+    // Issued only after verifying an ordered, complete pick in one group.
+    UniqueMembers,
     Redraw(&'a Changes),
     RedrawWeld(&'a Arc<Changes>),
     RedrawMotion(&'a Changes),
@@ -1273,17 +1275,43 @@ fn dispatch_with<H: Host>(
             );
         }
     }
-    let mut component_from_parts = steps
+    let member_component = steps
         .iter()
-        .any(|s| matches!(s, Step::ComponentElements { .. }));
-    if component_from_parts
-        && (steps.len() != 1
+        .any(|s| matches!(s, Step::ComponentMembers { .. }));
+    let unique_member = steps
+        .iter()
+        .any(|s| matches!(s, Step::MakeUniqueMember { .. }));
+    let mut component_from_parts = member_component
+        || steps
+            .iter()
+            .any(|s| matches!(s, Step::ComponentElements { .. }));
+    // A normal request, even one labelled Workbench, cannot batch bound
+    // child steps. Only the selection-aware native gesture has this mode.
+    let member_batch = matches!(mode, GestureMode::UniqueMembers);
+    if member_batch
+        && (action != Apply
+            || steps.len() < 2
+            || !steps.iter().all(|s| matches!(s, Step::MakeUniqueMember { .. })))
+    {
+        return fail("permission", "Select only component instances in this group.");
+    }
+    if (component_from_parts || unique_member)
+        && ((!member_batch && steps.len() != 1)
             || source.entry != EventEntry::Workbench
+            || (member_component || unique_member)
+                && (!H::RIGID_PLACEMENTS
+                    || !matches!(mode, GestureMode::Normal | GestureMode::UniqueMembers)
+                    || base.is_none()
+                    || !access.write)
             || source.plugin_command.is_some())
     {
         return fail(
             "permission",
-            "Make one component from the current workbench selection.",
+            if unique_member {
+                "Make one component instance unique inside the current group."
+            } else {
+                "Make one component from the current workbench selection."
+            },
         );
     }
     // Detaching is only non-destructive when the exact same original
@@ -1840,6 +1868,7 @@ fn dispatch_with<H: Host>(
             topology |= matches!(
                 &step,
                 Step::EditTopology { .. } | Step::Extrude { .. } | Step::FillProfile { .. }
+                    | Step::ComponentMembers { .. }
                     | Step::Terrain{edit:formo_api::TerrainEdit::Grid{..}|formo_api::TerrainEdit::ImportSurvey{..}|formo_api::TerrainEdit::Points{..}|formo_api::TerrainEdit::PointsWithRim{..}|formo_api::TerrainEdit::Contours{..}|formo_api::TerrainEdit::Drape{..}|formo_api::TerrainEdit::Stamp{..}|formo_api::TerrainEdit::Deform{..}|formo_api::TerrainEdit::EdgeHeight{..}} | Step::SolidText{..} | Step::SolidTools { .. } | Step::PlaceMember{..} | Step::CopyElements{..} | Step::GroupElements{..} | Step::ComponentElements{..} | Step::GroupMembers{..} | Step::UngroupMember{..}
             );
             if let Some(owner) = step.data_owner().filter(|_| step.writes()) {

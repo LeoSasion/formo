@@ -168,6 +168,7 @@ impl RowTargets {
     pub(super) fn current(&self, app: &Workbench, ctx: &Context, action: Action) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if self.parent != app.python_console.edit_ids
+            || action == Action::MakeComponent && self.parent.len() != app.edit_path.len()
             || action == Action::AssignLayer
                 && (self.plane != app.annotations.selected_plane || !self.same_parts(app)
                     || self.pictures.as_slice() != app.reference_selection())
@@ -671,7 +672,7 @@ const CONTEXT: &[Action] = &[
     Copy,
     Paste,
     PasteInPlace,
-    InvertSelection,
+    SelectNone,
     JoinSegments,
     Delete,
     FitSelection,
@@ -1191,6 +1192,12 @@ impl Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && !self.edit_path.is_empty() {
             use super::Tool as T;
+            if action == MakeComponent {
+                return self.member_component_hint().is_none();
+            }
+            if action == MakeUnique {
+                return self.member_unique_targets().is_some();
+            }
             if matches!(action, Delete | Cut)
                 && self.part_selection.as_ref().is_some_and(|p| {
                     p.parts()
@@ -1201,9 +1208,7 @@ impl Workbench {
             }
             if matches!(
                 action,
-                MakeComponent
-                    | MakeUnique
-                    | ReplaceComponent
+                ReplaceComponent
                     | Show
                     | PreciseScale
                     | FlipAlong(_)
@@ -1331,6 +1336,9 @@ impl Workbench {
             return self.is_native() && self.hidden_selection.is_empty();
         }
         // Owner commands must never silently promote an edge to its mesh.
+        if matches!(action, MakeComponent | MakeGroup) && self.group_vertex_hint().is_some() {
+            return false;
+        }
         if action == MakeComponent && self.component_container_hint().is_some() {
             return false;
         }
@@ -1630,6 +1638,17 @@ impl Workbench {
         )
     }
 
+    fn group_vertex_hint(&self) -> Option<&'static str> {
+        let pick = self.part_selection.as_ref()?;
+        (self.is_native()
+            && pick.parts().any(|p| !p.vertices.is_empty())
+            && !self.viewport.can_copy_parts(pick))
+        .then(|| self.t(
+            "Select an edge or face containing each vertex, or deselect the extra vertices.",
+            "请选中每个顶点所在的边或面，或取消选择多余的顶点。",
+        ))
+    }
+
     // Menus and the shortcut explain the same disabled command. Keep the
     // per-frame path independent of document queries and mesh evaluation.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1656,6 +1675,8 @@ impl Workbench {
         {
             self.t("A vertex alone cannot form a group. Select an edge or face.",
                 "单独的顶点不能建组。请选择边或面。")
+        } else if let Some(hint) = self.group_vertex_hint() {
+            hint
         } else if self.selected.is_empty() {
             self.t("Select edges, faces or objects to group.", "请先选择要建组的边、面或对象。")
         } else if self.selected.len() > formo_api::MAX_GROUP_MEMBERS {
@@ -1685,13 +1706,53 @@ impl Workbench {
         self.error = Some(result.err().unwrap_or_else(|| self.family_group_hint().into()));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn member_component_hint(&self) -> Option<&'static str> {
+        if self.edit_instances.is_some() {
+            return Some(self.t(
+                "Exit component editing before making another component.",
+                "请先退出组件编辑，再制作其他组件。",
+            ));
+        }
+        if let Some(hint) = self.group_vertex_hint() {
+            return Some(hint);
+        }
+        // Only a writable, direct, loose occurrence has an editable source
+        // in this ordinary group's drawing. Closed children have no such slot.
+        let valid = self.python_console.edit_ids.len() == self.edit_path.len()
+            && self.hidden_selection.is_empty()
+            && self.selected_guides.is_empty()
+            && !self.has_selected_annotations()
+            && self.annotations.selected_plane.is_none()
+            && self.reference_image.selected.is_empty()
+            && matches!(self.selected.as_slice(), [id] if self.layer_owner(id)
+                .is_some_and(|o| o.placement.is_some() && o.editable && !o.locked && !o.hidden))
+            && self.viewport.editable_source(&self.selected).is_some()
+            && self.layers.iter().any(|l| l.name == formo_api::DEFAULT_LAYER && l.visible && !l.locked)
+            && match &self.part_selection {
+                Some(p) => p.matches(&self.selected) && !p.closed() && p.has_geometry(),
+                None => !self.local_selection(),
+            };
+        (!valid).then(|| self.t(
+            "Select loose edges or faces from one editable mesh in this group.",
+            "请只选择当前组内同一个可编辑散网格的边或面。",
+        ))
+    }
+
     // ComponentElements accepts only loose rows. A GroupObjects container
     // cannot be promoted either. Explain the same limit for G and the menus.
     fn component_container_hint(&self) -> Option<&'static str> {
-        if !self.is_native() || self.busy || !self.edit_path.is_empty()
+        if !self.is_native() || self.busy
             || self.selected.is_empty() || self.sheets_active()
         {
             return None;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.edit_path.is_empty() {
+            return self.member_component_hint();
+        }
+        if let Some(hint) = self.group_vertex_hint() {
+            return Some(hint);
         }
         let container = if let Some(part) = &self.part_selection {
             part.parts().any(|p| p.closed())
@@ -1713,9 +1774,43 @@ impl Workbench {
         match action {
             MakeGroup => self.group_block_hint(),
             MakeComponent => self.component_container_hint(),
+            MakeUnique => self.member_unique_hint(),
+            Copy | Cut => self.vertex_clipboard_hint(action == Cut),
             Paste | PasteInPlace => self.paste_scope_hint(),
             _ => None,
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn explain_disabled(&self, action: Action, item: &egui::Response) -> bool {
+        let Some(hint) = self.disabled_hint(action) else { return false; };
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        if action == MakeUnique {
+            item.ctx.data_mut(|d| d.insert_temp(
+                egui::Id::new("qa-unique-disabled"), (item.rect.center(), hint.to_owned()),
+            ));
+        }
+        item.clone().on_disabled_hover_text(hint);
+        true
+    }
+
+    // Only the menus gaining a disabled row need extra room. Keep the
+    // preceding command and popup margins clear of the scrollable rows.
+    pub(super) fn member_menu_rows(
+        &mut self, ui: &mut Ui, current: bool, rows: impl FnOnce(&mut Self, &mut Ui, bool),
+    ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if current && !self.edit_path.is_empty() && !self.enabled(MakeUnique, ui.ctx())
+            && self.disabled_hint(MakeUnique).is_some()
+        {
+            egui::ScrollArea::vertical()
+                .max_height(chrome::menu_list_height(ui.ctx().content_rect().height() - 96.))
+                .show(ui, |ui| rows(self, ui, true));
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = current;
+        rows(self, ui, false);
     }
 
     pub(super) fn run(&mut self, ctx: &Context, action: Action) {
@@ -1725,6 +1820,15 @@ impl Workbench {
                 if action == MakeGroup && self.edit_instances.is_some() {
                     self.error = Some(hint.into());
                     self.explain_family_group();
+                } else if matches!(action, Copy | Cut) {
+                    // A disabled menu row only explains the selection. An
+                    // attempted shortcut also reports what happened to Paste.
+                    let state = if action == Copy {
+                        self.t("The internal geometry clipboard was cleared.", "已清空内部几何剪贴板。")
+                    } else {
+                        self.t("The internal geometry clipboard is unchanged.", "内部几何剪贴板内容未变。")
+                    };
+                    self.command_notice = Some((ctx.input(|i| i.time) + 4., format!("{hint} {state}")));
                 } else {
                     self.command_notice = Some((ctx.input(|i| i.time) + 4., hint.into()));
                 }
@@ -2411,17 +2515,22 @@ impl Workbench {
                     && (!self.viewport.contains_picture(&p.id)
                         || self.outliner_groups.iter().any(|g| g.parent.as_ref() == Some(&p.id)));
             }
-            // copy_source resolves only editable loose geometry, after layer filtering.
-            let Some(source) = self.viewport.copy_source(&p.id) else {
-                return false;
-            };
-            p.edges.iter().all(|&i| {
-                source.visible_edge_softness(i).is_some()
-                    && !source.edge_attributes(i).is_some_and(|a| a.protected)
-            }) && p.faces.iter().all(|&i| {
-                source.face_corners(i).next().is_some()
-                    && !source.face_attributes(i).is_some_and(|a| a.hidden || a.protected)
-            })
+            self.editable_member_rows(p)
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn editable_member_rows(&self, p: &crate::viewport::PartSelection) -> bool {
+        // copy_source resolves only editable loose geometry, after layer filtering.
+        let Some(source) = self.viewport.copy_source(&p.id) else {
+            return false;
+        };
+        p.edges.iter().all(|&i| {
+            source.visible_edge_softness(i).is_some()
+                && !source.edge_attributes(i).is_some_and(|a| a.protected)
+        }) && p.faces.iter().all(|&i| {
+            source.face_corners(i).next().is_some()
+                && !source.face_attributes(i).is_some_and(|a| a.hidden || a.protected)
         })
     }
 
@@ -2435,6 +2544,10 @@ impl Workbench {
     }
 
     pub(super) fn menu_item(&mut self, ui: &mut Ui, action: Action) {
+        self.menu_item_in(ui, action, false);
+    }
+
+    fn menu_item_in(&mut self, ui: &mut Ui, action: Action, _geometry_menu: bool) {
         if !action.visible(self) {
             return;
         }
@@ -2479,8 +2592,7 @@ impl Workbench {
         };
         let item = chrome::menu_row(ui, title, &shortcut, checked, enabled);
         #[cfg(not(target_arch = "wasm32"))]
-        if !enabled && let Some(hint) = self.disabled_hint(action) {
-            item.on_disabled_hover_text(hint);
+        if !enabled && self.explain_disabled(action, &item) {
             return;
         }
         #[cfg(any(test, feature = "qa-benchmark"))]
@@ -2490,6 +2602,10 @@ impl Workbench {
         #[cfg(any(test, feature = "qa-benchmark"))]
         if action == MakeGroup && enabled {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-context-group"), item.rect.center()));
+        }
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        if action == MakeComponent && enabled {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-context-make-component"), item.rect.center()));
         }
         #[cfg(any(test,feature="qa-benchmark"))]
         if action == TexturePosition && enabled {
@@ -2502,6 +2618,10 @@ impl Workbench {
         #[cfg(any(test,feature="qa-benchmark"))]
         if action == AssignLayer && enabled {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-assign-command"),item.rect.center()));
+        }
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        if _geometry_menu && action == SelectNone && enabled && ui.clip_rect().contains(item.rect.center()) {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-context-clear-selection"), item.rect.center()));
         }
         if item.clicked() {
             ui.close();
@@ -2645,16 +2765,42 @@ impl Workbench {
                 return;
             }
         }
+        // A transform owns its selection from the first grip through any
+        // repeat/array. Keep the menu available without retargeting it.
+        #[cfg(not(target_arch = "wasm32"))]
+        let motion = self.is_native() && matches!(self.tool, Tool::Move | Tool::Rotate);
+        #[cfg(target_arch = "wasm32")]
+        let motion = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        let motion_idle = || {
+            // A completed Move-handle turn still accepts angle corrections.
+            matches!(self.gesture, Gesture::Idle) && !self.rotating_from_move
+                && self.array_seed.is_none() && self.transform_preview.is_none()
+                && !self.part_copy_blocked && !self.viewport.has_model_press()
+                && self.viewport.shows_model() && !self.paste_pending
+                && self.confirm.is_none() && !self.document_modal()
+                && self.annotation_viewport_tool().is_none()
+                && !self.component_placement_active() && !self.plugin_tool_active()
+                && !self.reference_image.active() && !self.tracing_path()
+                && self.follow_me.is_none() && !self.north.active
+                && !response.ctx.input(|i| i.pointer.primary_down() || i.pointer.middle_down())
+        };
+        #[cfg(target_arch = "wasm32")]
+        let motion_idle = || true;
         if !cube_menu
             && response.secondary_clicked()
             && !self.busy
             && !self.tools_open
             && self.dialog.is_none()
+            && (!motion || motion_idle())
         {
             #[cfg(not(target_arch = "wasm32"))]
-            let note = if self.tool == super::Tool::Select && self.is_native() && self.edit_path.is_empty() {
+            let pick_parts = self.tool == Tool::Select || motion;
+            #[cfg(not(target_arch = "wasm32"))]
+            let note = if pick_parts && self.is_native() && (motion || self.edit_path.is_empty()) {
                 use crate::viewport::LeaderAction;
                 match self.viewport.context_annotation(response) {
+                    Some(_) if !self.edit_path.is_empty() => return,
                     Some(LeaderAction::SelectDimension(i)) => {
                         if !self.annotations.selected_dimensions.contains(&i) {
                             self.select([], Modifiers::NONE);
@@ -2682,7 +2828,7 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             let part = response
                 .interact_pointer_pos()
-                .filter(|_| !note && self.tool == super::Tool::Select)
+                .filter(|_| !note && pick_parts)
                 .and_then(|p| {
                     self.viewport
                         .context_part(p, self.part_selection.as_ref(), target.as_deref())
@@ -2691,8 +2837,8 @@ impl Workbench {
             let part = None::<crate::viewport::BoundaryPick>;
             #[cfg(not(target_arch = "wasm32"))]
             let image = response.interact_pointer_pos()
-                .filter(|_| !note && self.tool == super::Tool::Select && self.is_native()
-                    && self.edit_path.is_empty() && !self.reference_image.active()
+                .filter(|_| !note && pick_parts && self.is_native()
+                    && (motion || self.edit_path.is_empty()) && !self.reference_image.active()
                     && !matches!(&part, Some(crate::viewport::BoundaryPick::Linked(_, _))))
                 .and_then(|p| self.viewport.reference_at(p));
             #[cfg(target_arch = "wasm32")]
@@ -2703,6 +2849,12 @@ impl Workbench {
             } else if let Some(_image) = image {
                 #[cfg(not(target_arch = "wasm32"))]
                 if !self.reference_selection().iter().any(|p| p.material == _image.material) {
+                    if !self.edit_path.is_empty() {
+                        return;
+                    }
+                    if motion {
+                        self.select(None, Modifiers::NONE);
+                    }
                     self.select_reference(&_image, Modifiers::NONE);
                 }
             } else if let Some(crate::viewport::BoundaryPick::Selected(part)) = part {
@@ -2723,7 +2875,7 @@ impl Workbench {
                     self.select(None, Modifiers::NONE);
                     self.selected_guides.insert(grip.index, (0, grip.anchor));
                 }
-            } else if part.is_some() {
+            } else if part.is_some() || (motion && self.viewport.editable_source(target.as_slice()).is_some()) {
                 self.select(None, Modifiers::NONE);
             } else if target.as_ref().is_none_or(|id| !self.selected.contains(id)) {
                 self.select_picked_entity(target, Modifiers::NONE);
@@ -2776,97 +2928,101 @@ impl Workbench {
             if self.last_repeatable.is_some() {
                 self.menu_item(ui, RepeatLast);
             }
-            if !self.selected_guides.is_empty()
-                || self.is_native() && self.selected.is_empty() && self.has_selected_annotations()
-            {
-                if self.geometry_and_guides() {
-                    if self.enabled(Copy, ui.ctx()) {
-                        self.menu_item(ui, Cut);
-                        self.menu_item(ui, Copy);
+            self.member_menu_rows(ui, true, |app, ui, explain_unique| {
+                if !app.selected_guides.is_empty()
+                    || app.is_native() && app.selected.is_empty() && app.has_selected_annotations()
+                {
+                    if app.geometry_and_guides() {
+                        if app.enabled(Copy, ui.ctx()) {
+                            app.menu_item(ui, Cut);
+                            app.menu_item(ui, Copy);
+                            ui.separator();
+                        }
+                        app.menu_item(ui, MakeGroup);
+                        app.menu_item(ui, MakeComponent);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if app.picture_to_release().is_none() && app.enabled(Explode, ui.ctx()) {
+                            app.menu_item(ui, Explode);
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if explain_unique || app.enabled(MakeUnique, ui.ctx()) {
+                            app.menu_item(ui, MakeUnique);
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if app.enabled(ReplaceComponent, ui.ctx()) {
+                            app.menu_item(ui, ReplaceComponent);
+                        }
+                        for action in [Tool(super::Tool::Scale), PreciseScale, Tool(super::Tool::Flip)] {
+                            if app.enabled(action, ui.ctx()) {
+                                app.menu_item(ui, action);
+                            }
+                        }
                         ui.separator();
                     }
-                    self.menu_item(ui, MakeGroup);
-                    self.menu_item(ui, MakeComponent);
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if self.picture_to_release().is_none() && self.enabled(Explode, ui.ctx()) {
-                        self.menu_item(ui, Explode);
+                    if app.enabled(AssignLayer, ui.ctx()) {
+                        app.menu_item(ui, AssignLayer);
                     }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if self.enabled(MakeUnique, ui.ctx()) {
-                        self.menu_item(ui, MakeUnique);
+                    for action in [
+                        Tool(super::Tool::Move),
+                        Tool(super::Tool::Rotate),
+                        FitSelection,
+                        Delete,
+                        SelectNone,
+                    ] {
+                        app.menu_item(ui, action);
                     }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if self.enabled(ReplaceComponent, ui.ctx()) {
-                        self.menu_item(ui, ReplaceComponent);
+                } else if app.selected.is_empty() {
+                    if !app.edit_path.is_empty() {
+                        app.menu_item(ui, LeaveGroup);
                     }
-                    for action in [Tool(super::Tool::Scale), PreciseScale, Tool(super::Tool::Flip)] {
-                        if self.enabled(action, ui.ctx()) {
-                            self.menu_item(ui, action);
+                    app.menu_item(ui, Paste);
+                    app.menu_item(ui, PasteInPlace);
+                    app.menu_item(ui, SelectAll);
+                    if app.can_join_segments() {
+                        app.menu_item(ui, JoinSegments);
+                    }
+                    app.menu_item(ui, FitModel);
+                } else {
+                    for &action in CONTEXT {
+                        if (action != LeaveGroup || !app.edit_path.is_empty())
+                            && (!matches!(action, EnterGroup | Explode | Lock | Rename | RenameSelection | PreciseScale | Tool(super::Tool::ChangeAxes) | ReverseFaces | OrientFaces | SoftenEdges | HardenEdges)
+                                || app.enabled(action, ui.ctx()))
+                            && (!matches!(action, MakeComponent | MakeUnique | ReplaceComponent | SplitComponent | EditSolidText)
+                                || app.enabled(action, ui.ctx())
+                                || action == MakeComponent && app.component_container_hint().is_some()
+                                || action == MakeUnique && explain_unique)
+                        {
+                            app.menu_item_in(ui, action, true);
                         }
                     }
-                    ui.separator();
-                }
-                if self.enabled(AssignLayer, ui.ctx()) {
-                    self.menu_item(ui, AssignLayer);
-                }
-                for action in [
-                    Tool(super::Tool::Move),
-                    Tool(super::Tool::Rotate),
-                    FitSelection,
-                    Delete,
-                    SelectNone,
-                ] {
-                    self.menu_item(ui, action);
-                }
-            } else if self.selected.is_empty() {
-                if !self.edit_path.is_empty() {
-                    self.menu_item(ui, LeaveGroup);
-                }
-                self.menu_item(ui, Paste);
-                self.menu_item(ui, PasteInPlace);
-                self.menu_item(ui, SelectAll);
-                if self.can_join_segments() {
-                    self.menu_item(ui, JoinSegments);
-                }
-                self.menu_item(ui, FitModel);
-            } else {
-                for &action in CONTEXT {
-                    if (action != LeaveGroup || !self.edit_path.is_empty())
-                        && (!matches!(action, EnterGroup | Explode | Lock | Rename | RenameSelection | PreciseScale | Tool(super::Tool::ChangeAxes) | ReverseFaces | OrientFaces | SoftenEdges | HardenEdges)
-                            || self.enabled(action, ui.ctx()))
-                        && (!matches!(action, MakeComponent | MakeUnique | ReplaceComponent | SplitComponent | EditSolidText)
-                            || self.enabled(action, ui.ctx())
-                            || action == MakeComponent && self.component_container_hint().is_some())
+                    // Keep the top-level menu the same height after adding Deselect All.
+                    app.selection_submenu(ui, true, true);
+                    if app.is_native()
+                        && app.enabled(SolidTools, ui.ctx())
+                        && app.solid_preselection()
                     {
-                        self.menu_item(ui, action);
+                        ui.menu_button(app.t("Solid Tools", "实体工具"), |ui| {
+                            for op in SolidOperation::ALL {
+                                app.menu_item(ui, Solid(op));
+                            }
+                        });
+                    }
+                    if app.texture_target_at_context() {
+                        let _texture = ui.menu_button(app.t("Texture", "纹理"), |ui| {
+                            app.menu_item(ui, TexturePosition);
+                        });
+                        #[cfg(feature = "qa-benchmark")]
+                        ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-uv-submenu"), _texture.response.rect.center()));
+                    }
+                    if app.can_flip_selection() {
+                        ui.menu_button(app.t("Flip Along", "沿轴翻转"), |ui| {
+                            for axis in [ModelAxis::X, ModelAxis::Y, ModelAxis::Z] {
+                                app.menu_item(ui, FlipAlong(axis));
+                            }
+                        });
                     }
                 }
-                self.selection_menu(ui, true);
-                if self.is_native()
-                    && self.enabled(SolidTools, ui.ctx())
-                    && self.solid_preselection()
-                {
-                    ui.menu_button(self.t("Solid Tools", "实体工具"), |ui| {
-                        for op in SolidOperation::ALL {
-                            self.menu_item(ui, Solid(op));
-                        }
-                    });
-                }
-                if self.texture_target_at_context() {
-                    let _texture = ui.menu_button(self.t("Texture", "纹理"), |ui| {
-                        self.menu_item(ui, TexturePosition);
-                    });
-                    #[cfg(feature = "qa-benchmark")]
-                    ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-uv-submenu"), _texture.response.rect.center()));
-                }
-                if self.can_flip_selection() {
-                    ui.menu_button(self.t("Flip Along", "沿轴翻转"), |ui| {
-                        for axis in [ModelAxis::X, ModelAxis::Y, ModelAxis::Z] {
-                            self.menu_item(ui, FlipAlong(axis));
-                        }
-                    });
-                }
-            }
+            });
         });
     }
 
@@ -2944,16 +3100,18 @@ impl Workbench {
     }
 
     pub(super) fn selection_menu(&mut self, ui: &mut Ui, only_enabled: bool) {
-        if only_enabled
-            && !SELECTION_EXPANSIONS
-                .iter()
-                .any(|&action| self.enabled(action, ui.ctx()))
-        {
+        self.selection_submenu(ui, only_enabled, false);
+    }
+
+    fn selection_submenu(&mut self, ui: &mut Ui, only_enabled: bool, include_invert: bool) {
+        let actions = include_invert.then_some(InvertSelection).into_iter()
+            .chain(SELECTION_EXPANSIONS.iter().copied());
+        if only_enabled && !actions.clone().any(|action| self.enabled(action, ui.ctx())) {
             return;
         }
         ui.menu_button(self.t("Select", "选择"), |ui| {
             ui.set_width(256.0);
-            for &action in SELECTION_EXPANSIONS {
+            for action in actions {
                 if !only_enabled || self.enabled(action, ui.ctx()) {
                     self.menu_item(ui, action);
                 }
@@ -3097,6 +3255,10 @@ impl Workbench {
                     for (action, label, shortcut, enabled) in candidates {
                         let cursor = typing && choice == Some(action);
                         let row = chrome::menu_row(ui, label, &shortcut, false, enabled);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if !enabled && action == MakeUnique {
+                            self.explain_disabled(action, &row);
+                        }
                         if cursor {
                             ui.painter().rect_stroke(
                                 row.rect.shrink(1.0),
@@ -3254,7 +3416,11 @@ impl Workbench {
                 let unchanged = matches!(target, NameTarget::Layer(current) if current == name)
                     || matches!(target, NameTarget::Object(rows)
                         if self.objects.iter().any(|o| rows.ids.first() == Some(&o.id) && o.name == name));
-                let invalid_name = self.is_native() && matches!(target, NameTarget::Object(_))
+                let limited_name = matches!(target, NameTarget::Object(_));
+                #[cfg(not(target_arch = "wasm32"))]
+                let limited_name = limited_name
+                    || matches!(target, NameTarget::LocalComponent { rows, .. } if !rows.parent.is_empty());
+                let invalid_name = self.is_native() && limited_name
                     && (name.chars().count() > 120 || name.chars().any(char::is_control));
                 let valid = !name.is_empty() && !duplicate && !unchanged && !invalid_name;
                 if !valid && !just_opened && !unchanged {
@@ -3292,8 +3458,10 @@ impl Workbench {
                                 return;
                             }
                             #[cfg(not(target_arch = "wasm32"))]
-                            NameTarget::LocalComponent { part, .. } => {
-                                if part.others.is_empty() {
+                            NameTarget::LocalComponent { rows, part, .. } => {
+                                // Scoped edits keep every picked row in one step.
+                                // The root's alias sequence cannot address a member.
+                                if rows.parent.is_empty() && part.others.is_empty() {
                                     json!({"op":"component_make","id":part.id,"elements":part.elements(),"name":name})
                                 } else {
                                     json!({"op":"component_make","parts":part.by_owner(),"name":name})

@@ -1050,6 +1050,9 @@ enum BoundaryKind {
 pub struct BoundaryGrip {
     pub(crate) edge: usize,
     anchor: ConstructionPoint,
+    // Preserve the resolved point through Ctrl toggles. Only the viewport
+    // projection needs a display-space position and the original normal.
+    base: Option<PlaneAnchor>,
     line: SlidingLine,
     kind: BoundaryKind,
     #[cfg(not(target_arch = "wasm32"))]
@@ -1058,6 +1061,23 @@ pub struct BoundaryGrip {
 }
 
 impl BoundaryGrip {
+    // Rebase only the distance measurement. The actual boundary lines and
+    // constrained motion direction remain tied to the original picked edge.
+    pub(crate) fn rebase(&mut self, base: PlaneAnchor) {
+        self.base = Some(base);
+    }
+
+    pub(crate) fn measurement_base(self) -> Option<PlaneAnchor> {
+        self.base
+    }
+
+    fn slide_origin(self) -> ConstructionPoint {
+        self.base.map_or(self.anchor, |base| ConstructionPoint {
+            position: base.display().position,
+            ..self.anchor
+        })
+    }
+
     pub(crate) fn divider(self) -> bool {
         matches!(self.kind, BoundaryKind::Divider)
     }
@@ -1068,7 +1088,7 @@ impl BoundaryGrip {
     }
 
     pub(crate) fn distance(self, point: Vec3) -> f32 {
-        (point - Vec3::from(self.anchor.position)).dot(self.outward)
+        (point - Vec3::from(self.slide_origin().position)).dot(self.outward)
     }
 
     fn preview(self, painter:&egui::Painter, frame:Frame, rect:Rect, target:Option<ConstructionPoint>) {
@@ -3180,7 +3200,11 @@ impl Viewport {
                     }));
         #[cfg(target_arch = "wasm32")]
         let moving_label = false;
-        let can_pick_boundary = !grabbing_image && !moving_label
+        // A right-click can preselect a local target while M still awaits
+        // its first base point. Do not grab a different edge under that base.
+        let local_move = !picking_link && matches!(tool, ViewportTool::Move(None))
+            && (part.is_some_and(|p| p.partial()) || !selected_guides.is_empty() && selection.is_empty());
+        let can_pick_boundary = !grabbing_image && !moving_label && !local_move
             && !picking_link
             && matches!(tool, ViewportTool::Move(None))
             && (!copy || selection.is_empty());
@@ -3361,7 +3385,7 @@ impl Viewport {
                 ) if self.line_locks.direction().is_some() => None,
                 (_, ViewportTool::MoveBoundary(grip)) => Some(self.geometry.direction_point_with(
                     cursor,
-                    grip.anchor,
+                    grip.slide_origin(),
                     None,
                     grip.outward,
                     snapping,
@@ -3557,7 +3581,7 @@ impl Viewport {
         let mut dial_degrees = None;
         let mut anchor = construction
             .filter(|_| {
-                linked.is_some()
+                linked.is_some() || local_move
                     || tool.placing_origin()
                     || matches!(
                         tool,
@@ -3789,7 +3813,7 @@ impl Viewport {
         #[cfg(not(target_arch = "wasm32"))]
         let mut turn = None;
         let mut matrix = match (tool, point) {
-            (ViewportTool::Move(Some(start)), Some(target)) if linked.is_none() => Some(Mat4::from_translation(
+            (ViewportTool::Move(Some(start)), Some(target)) if linked.is_none() && !local_move => Some(Mat4::from_translation(
                 Vec3::from(target.position) - Vec3::from(start.position),
             )),
             (

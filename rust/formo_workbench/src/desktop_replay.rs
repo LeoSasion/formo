@@ -1,6 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Exercise real desktop frames. Input is synthetic and is confined to this
 //! test process. Only new FM fixtures in a private directory are opened.
+#[path = "desktop_replay_endpoint.rs"]
+mod endpoint;
+#[path = "desktop_replay_endpoint_group.rs"]
+mod endpoint_group;
+#[path = "desktop_replay_member_component.rs"]
+mod member_component;
+#[path = "desktop_replay_member_unique.rs"]
+mod member_unique;
+#[path = "desktop_replay_selection_feedback.rs"]
+mod selection_feedback;
+#[path = "desktop_replay_transform_context.rs"]
+mod transform_context;
+#[path = "desktop_replay_member_unique_mixed.rs"]
+mod member_unique_mixed;
+#[path = "desktop_replay_member_unique_many.rs"]
+mod member_unique_many;
 #[path = "desktop_replay_inset.rs"]
 mod inset;
 #[path = "desktop_replay_preferences.rs"]
@@ -325,6 +341,14 @@ impl Suites {
                     | "selection-nested-boundary"
                     | "group-feedback"
                     | "selection-endpoint"
+                    | "selection-copy-endpoint"
+                    | "endpoint-group"
+                    | "member-component"
+                    | "member-unique"
+                    | "selection-feedback"
+                    | "transform-context"
+                    | "member-unique-mixed"
+                    | "member-unique-many"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -382,6 +406,7 @@ struct Replay {
     done: mpsc::Sender<Result<(), String>>,
     suite_start: Instant,
     clipboard_checkpoint: Option<Instant>,
+    software_adapter: bool,
     last_input_time: Option<f64>,
     // Renderer replies can arrive during a skipped frame. Keep shared image
     // handles until the next scripted step without sending the event twice.
@@ -2680,20 +2705,28 @@ impl Replay {
                 check(!self.app.dirty && self.app.document_path.as_ref()==Some(&path),"save the pasted family")?;
                 self.app.run(ctx,Action::CloseProject);
             }
-            34 | 37 | 56 | 59 | 83 | 108 | 111 | 134 | 151 | 178 | 181 | 197 | 200 | 217 | 220 | 233 | 236 | 251 | 254 | 272 | 275 | 288 | 291 | 307 | 310 | 331 | 334 | 364 | 380 | 399 | 426 | 429 | 464 | 482 | 485 | 526 | 529 | 563 | 566 | 653 | 656 | 673 | 685 | 688 | 711 | 714 | 735 | 762 | 765 | 779 | 791 | 794 | 817 | 820 | 838 | 841 | 859 | 862 | 880 | 883 | 912 | 915 | 949 | 959 | 962 | 982 | 985 | 1018 | 1021 | 1042 | 1045 | 1068 | 1071 | 1090 | 1093 | 1110 | 1113 | 1126 | 1129 | 1148 | 1162 | 1182 | 1198 => check(
-                self.app.document_path.as_ref() == Some(&self.path)
-                    && self.app.objects.is_empty()
-                    && self.app.current_clip().is_none(),
-                "paste must not leak between projects",
-            )?,
+            34 | 37 | 56 | 59 | 83 | 108 | 111 | 134 | 151 | 178 | 181 | 197 | 200 | 217 | 220 | 233 | 236 | 251 | 254 | 272 | 275 | 288 | 291 | 307 | 310 | 331 | 334 | 364 | 380 | 399 | 426 | 429 | 464 | 482 | 485 | 526 | 529 | 563 | 566 | 653 | 656 | 673 | 685 | 688 | 711 | 714 | 735 | 762 | 765 | 779 | 791 | 794 | 817 | 820 | 838 | 841 | 859 | 862 | 880 | 883 | 912 | 915 | 949 | 959 | 962 | 982 | 985 | 1018 | 1021 | 1042 | 1045 | 1068 | 1071 | 1090 | 1093 | 1110 | 1113 | 1126 | 1129 | 1148 | 1162 | 1182 | 1198 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&self.path)
+                        && self.app.objects.is_empty()
+                        && self.app.current_clip().is_none(),
+                    "paste must not leak between projects",
+                )?;
+                // Only completed file groups followed by a new fixture may
+                // renew the 90 s watchdog. Keep suite_start for total time.
+                if phase == 566
+                    || self.software_adapter
+                        && matches!(phase, 111 | 220 | 334 | 429 | 485 | 656 | 765 | 862 | 962 | 1045)
+                {
+                    eprintln!(
+                        "clipboard checkpoint after {} steps in {:?}",
+                        phase + 1,
+                        self.suite_start.elapsed()
+                    );
+                    self.clipboard_checkpoint = Some(Instant::now());
+                }
+            }
             _ => unreachable!(),
-        }
-        // The 1,130-step clipboard suite spans independent files. Only
-        // renew the watchdog after checking the return to the empty
-        // project with no clipboard. Keep the total suite time intact.
-        if phase == 566 {
-            eprintln!("clipboard checkpoint after 567 steps in {:?}", self.suite_start.elapsed());
-            self.clipboard_checkpoint = Some(Instant::now());
         }
         self.clipboard_phase += 1;
         // Keep press and release on consecutive frames for the subgroup
@@ -3918,7 +3951,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 19289 {
+        while n == 0 && self.clipboard_phase < 19734 {
             let (name, end) = match self.clipboard_phase {
                 // These selectors jump only to isolated project boundaries.
                 // An unfiltered run or an explicit clipboard request always
@@ -4225,7 +4258,15 @@ impl Replay {
                 18898..=18992 => ("layer-brick-project", 18993),
                 18993..=19063 => ("layer-opacity", 19064),
                 19064..=19183 => ("layer-pens", 19184),
-                _ => ("layer-legend", 19289),
+                19184..=19288 => ("layer-legend", 19289),
+                19289..=19345 => ("selection-copy-endpoint", 19346),
+                19346..=19385 => ("endpoint-group", 19386),
+                19386..=19447 => ("member-component", 19448),
+                19448..=19523 => ("member-unique", 19524),
+                19524..=19570 => ("selection-feedback", 19571),
+                19571..=19642 => ("transform-context", 19643),
+                19643..=19689 => ("member-unique-mixed", 19690),
+                _ => ("member-unique-many", 19734),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4376,6 +4417,14 @@ impl Replay {
                     }
                 }
                 "selection-endpoint" => self.selection_endpoint_cycle(ctx, raw, self.clipboard_phase - 14509)?,
+                "selection-copy-endpoint" => self.endpoint_copy_cycle(ctx, raw, self.clipboard_phase - 19289)?,
+                "endpoint-group" => self.endpoint_group_cycle(ctx, raw, self.clipboard_phase - 19346)?,
+                "member-component" => self.member_component_cycle(ctx, raw, self.clipboard_phase - 19386)?,
+                "member-unique" => self.member_unique_cycle(ctx, raw, self.clipboard_phase - 19448)?,
+                "selection-feedback" => self.selection_feedback_cycle(ctx, raw, self.clipboard_phase - 19524)?,
+                "transform-context" => self.transform_context_cycle(ctx, raw, self.clipboard_phase - 19571)?,
+                "member-unique-mixed" => self.member_unique_mixed_cycle(ctx, raw, self.clipboard_phase - 19643)?,
+                "member-unique-many" => self.member_unique_many_cycle(ctx, raw, self.clipboard_phase - 19690)?,
                 "weld-history" => self.welded_history_cycle(ctx, raw, self.clipboard_phase - 14922)?,
                 "guide-history-array" | "guide-history-weld" | "guide-history-delete" => {
                     self.guide_history_cycle(ctx, raw, self.clipboard_phase + 34 - end, name)?;
@@ -4421,7 +4470,23 @@ impl Replay {
                 "layer-brick-project" => self.layer_brick_project_cycle(ctx, raw, self.clipboard_phase - 18898)?,
                 "layer-opacity" => self.layer_opacity_cycle(ctx, raw, self.clipboard_phase - 18993)?,
                 "layer-pens" => self.layer_pens_cycle(ctx, raw, self.clipboard_phase - 19064)?,
-                "layer-legend" => self.layer_legend_cycle(ctx, raw, self.clipboard_phase - 19184)?,
+                "layer-legend" => {
+                    let step = self.clipboard_phase - 19184;
+                    // egui fades the popup over UI time. Two spare frames can
+                    // still be translucent on a fast adapter. Keep checking the
+                    // original colors and let the existing wall-clock guard run.
+                    if matches!(step, 23 | 81 | 99) {
+                        let key = egui::Id::new(("legend-capture-start", step));
+                        let now = ctx.input(|i| i.time);
+                        let start = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(key, || now));
+                        if now - start < f64::from(ctx.style().animation_time) {
+                            ctx.request_repaint();
+                            return Ok(false);
+                        }
+                        eprintln!("layer-legend {step} settled after {:.3}s of UI time", now - start);
+                    }
+                    self.layer_legend_cycle(ctx, raw, step)?;
+                }
                 "tree-paint" => self.tree_paint_cycle(ctx, raw, self.clipboard_phase - 10972)?,
                 "tree-instances" => self.tree_instances_cycle(ctx, raw, self.clipboard_phase - 10929)?,
                 "tree-drop" => self.tree_drop_cycle(ctx, raw, self.clipboard_phase - 10865)?,
@@ -5001,6 +5066,14 @@ impl Replay {
                     | "selection-nested-boundary"
                     | "group-feedback"
                     | "selection-endpoint"
+                    | "selection-copy-endpoint"
+                    | "endpoint-group"
+                    | "member-component"
+                    | "member-unique"
+                    | "selection-feedback"
+                    | "transform-context"
+                    | "member-unique-mixed"
+                    | "member-unique-many"
                     | "parts-panel"
                     | "split-parts"
                     | "part-skins"
@@ -6016,7 +6089,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     #[cfg(windows)]
-    let options = if std::env::var("FORMO_QA_WARP").as_deref() == Ok("1") {
+    let options = if let Ok(name) = std::env::var("FORMO_TRACE_NATIVE_ADAPTER") {
+        if name.trim().is_empty() || std::env::var("FORMO_QA_WARP").as_deref() == Ok("1") {
+            return Err(Error::other("Select one named hardware adapter or WARP.").into());
+        }
+        // Fail before creating a window if the requested adapter is missing.
+        // Full hardware timings must never silently include a software run.
+        let mut options = options;
+        let eframe::egui_wgpu::WgpuSetup::CreateNew(config) = &options.wgpu_options.wgpu_setup
+        else {
+            return Err(Error::other("expected a new QA graphics context").into());
+        };
+        let gpu = crate::windows_gpu::open(config, Some(&name)).map_err(Error::other)?;
+        options.wgpu_options.wgpu_setup = gpu.into();
+        options
+    } else if std::env::var("FORMO_QA_WARP").as_deref() == Ok("1") {
         let mut options = options;
         let eframe::egui_wgpu::WgpuSetup::CreateNew(config) = &mut options.wgpu_options.wgpu_setup
         else {
@@ -6061,6 +6148,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 done: tx,
                 suite_start: Instant::now(),
                 clipboard_checkpoint: None,
+                software_adapter: cc.wgpu_render_state.as_ref().is_some_and(|gpu| {
+                    gpu.adapter.get_info().device_type == wgpu::DeviceType::Cpu
+                }),
                 last_input_time: None,
                 step_screenshots: Vec::new(),
                 old_save: None,

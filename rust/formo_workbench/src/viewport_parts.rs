@@ -22,6 +22,9 @@ pub(crate) struct PartSelection {
     pub opening: Option<BoundaryGrip>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) dimension_vertices: std::sync::OnceLock<Vec<bool>>,
+    // Mixed picks only. This mask excludes explicitly picked vertices.
+    #[cfg(not(target_arch = "wasm32"))]
+    copy_vertices: std::sync::OnceLock<Vec<bool>>,
     #[cfg(not(target_arch = "wasm32"))]
     pixel: Pos2,
     #[cfg(not(target_arch = "wasm32"))]
@@ -86,6 +89,34 @@ impl PartSelection {
         BoundaryPick::Selected(Arc::new(combined))
     }
 
+    // History rows have no click position. Reattach the original world hits
+    // to freshly resolved rows, retaining the primary owner across UID sorting.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn with_prior_hits(self: Arc<Self>, previous: &Self) -> Arc<Self> {
+        let order: std::collections::HashMap<_, _> = previous.parts().enumerate()
+            .map(|(i, p)| (p.id.as_str(), (i, p)))
+            .collect();
+        if order.len() != self.others.len() + 1 || self.parts().any(|p| {
+            order.get(p.id.as_str()).is_none_or(|(_, old)| old.closed() != p.closed())
+        }) {
+            return self;
+        }
+        let mut first = Arc::unwrap_or_clone(self);
+        let center = first.center;
+        let mut rows = std::mem::take(&mut first.others);
+        rows.push(Arc::new(first));
+        rows.sort_unstable_by_key(|p| order[p.id.as_str()].0);
+        for row in &mut rows {
+            if !row.closed() {
+                Arc::make_mut(row).grip.anchor = order[row.id.as_str()].1.grip.anchor;
+            }
+        }
+        let mut primary = Arc::unwrap_or_clone(rows.remove(0));
+        primary.center = center;
+        primary.others = rows;
+        Arc::new(primary)
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn split_owners(
         &self,
@@ -137,15 +168,23 @@ impl PartSelection {
                 index,
                 kind: ElementKind::Vertex,
             })
-            .chain(self.edges.iter().map(|&index| Element {
+            .chain(self.edge_face_elements())
+            .collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn edge_face_elements(&self) -> impl Iterator<Item = formo_api::Element> {
+        use formo_api::{Element, ElementKind};
+        self.edges
+            .iter()
+            .map(|&index| Element {
                 index,
                 kind: ElementKind::Edge,
-            }))
+            })
             .chain(self.faces.iter().map(|&index| Element {
                 index,
                 kind: ElementKind::Face,
             }))
-            .collect()
     }
 
     pub(crate) fn has_geometry(&self) -> bool {
@@ -291,6 +330,7 @@ impl Geometry {
         };
         let mut part = PartSelection {
             dimension_vertices: Default::default(),
+            copy_vertices: Default::default(),
             vertices,
             id,
             others: vec![],
@@ -360,6 +400,7 @@ impl Geometry {
         part.whole = self.drawing_frame.is_none()
             && source.selection_covers_mesh(part.edges.len(), part.faces.len());
         part.dimension_vertices.take();
+        part.copy_vertices.take();
         part.grip.folds = source.selection_folds(&elements);
         part.grip.elements = elements;
         part.grip.connected = false;
@@ -431,6 +472,7 @@ impl Geometry {
                     faces: vec![],
                     opening: None,
                     dimension_vertices: Default::default(),
+                    copy_vertices: Default::default(),
                     clicks: 0,
                     additive: false,
                     pixel: Pos2::ZERO,
@@ -814,6 +856,7 @@ impl Geometry {
         };
         let mut part = PartSelection {
             dimension_vertices: Default::default(),
+            copy_vertices: Default::default(),
             id: id.to_owned(),
             others: vec![],
             vertices: vertices
@@ -848,6 +891,41 @@ impl Geometry {
             return Some(BoundaryPick::Blocked);
         }
         Some(BoundaryPick::Selected(Arc::new(part)))
+    }
+}
+
+impl Viewport {
+    pub(crate) fn can_copy_parts(&self, pick: &PartSelection) -> bool {
+        pick.parts().all(|p| self.can_copy_part(p))
+    }
+
+    pub(crate) fn can_copy_part(&self, part: &PartSelection) -> bool {
+        if part.vertices.is_empty() {
+            return part.closed() || part.has_geometry();
+        }
+        #[cfg(target_arch = "wasm32")]
+        return part.closed();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !part.has_geometry() || part.closed() {
+                return false;
+            }
+            let Some(source) = self
+                .geometry
+                .editable_sources
+                .get(&part.id)
+                .and_then(|&slot| self.geometry.pick_sources.get(slot))
+            else {
+                return false;
+            };
+            // Exclude the explicit vertices themselves from the mask. Only
+            // original edge ends and face rings in this occurrence count.
+            let mask = part.copy_vertices.get_or_init(|| {
+                let rows: Vec<_> = part.edge_face_elements().collect();
+                source.selection_vertices(&rows).unwrap_or_default()
+            });
+            part.vertices.iter().all(|&(i, _)| mask.get(i) == Some(&true))
+        }
     }
 }
 

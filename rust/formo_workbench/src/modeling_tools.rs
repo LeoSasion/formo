@@ -689,7 +689,7 @@ impl Workbench {
         if self.walkthrough.open() {
             return;
         }
-        if self.join_segments.open {
+        if self.join_segments.open || self.part_copy_blocked {
             return;
         }
         if self.confirm.is_some() || self.tools_open || self.dialog.is_some() {
@@ -1406,7 +1406,7 @@ impl Workbench {
                 if let Some(point) = point {
                     self.transform_click(ctx, object, response.anchor.unwrap_or_else(|| point.into()), response.dial_degrees);
                 }
-                if response.transform_released && !self.busy {
+                if response.transform_released && !self.busy && !self.part_copy_blocked {
                     self.cancel_transform();
                 }
             }
@@ -1726,6 +1726,73 @@ impl Workbench {
         selected
     }
 
+    fn part_copy_warning(&self) -> &'static str {
+        self.t(
+            "Each vertex must belong to a selected edge or face. Press Ctrl to stop copying.",
+            "复制时，每个顶点都须属于已选边或面。按 Ctrl 切回原件。",
+        )
+    }
+
+    pub(super) fn clear_part_copy_warning(&mut self) {
+        if std::mem::take(&mut self.part_copy_blocked)
+            && self.error.as_deref() == Some(self.part_copy_warning())
+        {
+            self.error = None;
+        }
+    }
+
+    // Resolve topology on Ctrl and again at submission, never in the per-frame hint.
+    fn check_part_copy(&mut self) -> bool {
+        let valid = match self.part_selection.as_deref() {
+            Some(parts) => parts.matches(&self.selected) && self.viewport.can_copy_parts(parts),
+            None => !matches!(&self.gesture, Gesture::MoveLinked { grip, .. } if grip.kind == "vertex"),
+        };
+        if self.part_copy_blocked || !valid {
+            self.part_copy_blocked = true;
+            self.transform_preview = None;
+            self.error = Some(self.part_copy_warning().into());
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn toggle_part_copy(&mut self, linked: bool) {
+        if !self.alternate_mode && self.part_copy_blocked {
+            // The rejected toggle left the original grip and its anchor intact.
+            self.clear_part_copy_warning();
+            return;
+        }
+        if self.alternate_mode && self.array_seed.is_none() && !self.check_part_copy() {
+            return;
+        }
+        if !linked || self.part_selection.is_none() {
+            return;
+        }
+        let (source, anchor) = match &self.gesture {
+            Gesture::MoveLinked { source, grip } => (source, Some(grip.anchor)),
+            Gesture::MoveBoundary { source, grip } => (source, grip.measurement_base()),
+            _ => return,
+        };
+        if self.session.as_ref() != Some(&source.session)
+            || self.modeling.revision() != Some(source.revision.as_str())
+            || !self.hidden_selection.is_empty()
+            || !self.part_selection.as_ref().is_some_and(|p| p.id == source.id && p.matches(&self.selected))
+        {
+            self.cancel_transform();
+            self.error = Some(self.t("Model changed. Pick the target again.",
+                "模型已更改，请重新选择操作目标。").into());
+            return;
+        }
+        self.start_selected_move();
+        if let Some(anchor) = anchor {
+            match &mut self.gesture {
+                Gesture::MoveLinked { grip, .. } => grip.anchor = anchor,
+                Gesture::MoveBoundary { grip, .. } => grip.rebase(anchor),
+                _ => {}
+            }
+        }
+    }
+
     pub(super) fn start_selected_move(&mut self) {
         if let Some((&index, &(_, anchor))) = self
             .selected_guides
@@ -1865,6 +1932,15 @@ impl Workbench {
                     "Selection changed. Pick the target again.",
                     "选择已更改，请重新选择操作目标。",
                 ).to_owned());
+                return;
+            }
+            // Later array edits repeat the validated seed, not the new selection.
+            if self.is_native() && command["copy"] == true
+                && matches!(self.gesture,
+                    Gesture::MoveLinked { .. } | Gesture::Move { .. } | Gesture::Rotate { .. })
+                && matches!(command["op"].as_str(), Some("move" | "rotate"))
+                && !self.check_part_copy()
+            {
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -2846,6 +2922,10 @@ impl Workbench {
         }
         if let Gesture::MoveBoundary { source, grip } = &self.gesture {
             if self.alternate_mode {
+                if self.part_copy_blocked {
+                    self.error = Some(self.part_copy_warning().into());
+                    return;
+                }
                 self.cancel_transform();
                 self.error = Some(self.t("A shared boundary cannot be copied.", "共用边界不能单独复制。").into());
                 return;
@@ -3036,13 +3116,6 @@ impl Workbench {
                     );
                     return;
                 };
-                if copy && bound.part.parts().any(|p| !p.vertices.is_empty()) {
-                    self.error = Some(self.t(
-                        "Select edges or faces to rotate a copy. A vertex stays attached to its edges.",
-                        "旋转副本请选边或面。单独的顶点需要与相邻边保持连接。",
-                    ).to_owned());
-                    return;
-                }
                 let mut targets = bound.part.motion_targets();
                 command["parts"] = targets["parts"].take();
                 if let Some(placements) = targets.get_mut("placements") {
@@ -3074,6 +3147,30 @@ impl Workbench {
         self.array_seed = None;
         self.last_drawing = None;
         let point = pick.display();
+        // A context pick made after entering M selects the target only.
+        // Bind it exactly like a preselection, using this first left click
+        // as the base. A failed local binding must never move its owner.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && self.tool == Tool::Move && matches!(self.gesture, Gesture::Idle)
+            && (self.part_selection.as_ref().is_some_and(|p| p.partial())
+                || self.selected.is_empty() && !self.selected_guides.is_empty())
+        {
+            if self.alternate_mode && !self.check_part_copy() {
+                return;
+            }
+            if self.part_selection.as_ref().is_none_or(|p| p.matches(&self.selected)) {
+                self.start_selected_move();
+            }
+            match &mut self.gesture {
+                Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } => grip.anchor = pick,
+                Gesture::MoveBoundary { grip, .. } => grip.rebase(pick),
+                _ => {
+                    self.error = Some(self.t("Model changed. Pick the target again.",
+                        "模型已更改，请重新选择操作目标。").into());
+                }
+            }
+            return;
+        }
         match &mut self.gesture {
             Gesture::PickLinked => {}
             Gesture::MoveLinked { grip, .. } | Gesture::MoveGuide { grip, .. } | Gesture::MoveSection { grip, .. } | Gesture::MoveReference { grip, .. } => {
@@ -3576,6 +3673,9 @@ impl Workbench {
     pub(super) fn tool_hint(&self, narrow: bool) -> String {
         if let Some(hint) = self.hidden_motion_hint() {
             return hint.into();
+        }
+        if self.part_copy_blocked {
+            return self.part_copy_warning().into();
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(hint) = self.starter_hint() {
@@ -4237,7 +4337,7 @@ impl Workbench {
                 "单击落点复制，或从新基点拖动。可输入 X,Y,Z 位移，Ctrl 切回移动。",
             ),
             (Tool::Move, Gesture::MoveLinked { .. } | Gesture::Move { .. })
-                if self.part_selection.as_ref().is_some_and(|p| p.parts().all(|row| row.vertices.is_empty())) => (
+                if self.part_selection.as_ref().is_some_and(|p| p.parts().all(|row| row.closed() || row.has_geometry())) => (
                 "Move to a point, drag from a new base or enter X,Y,Z. Ctrl copies.",
                 "单击落点移动，或从新基点拖动。可输入 X,Y,Z 位移，Ctrl 复制。",
             ),
@@ -4279,6 +4379,10 @@ impl Workbench {
                 "Drag an object, or click its start and destination.",
                 "拖动对象，或依次单击基点和目标点。",
             ),
+            (Tool::Rotate, Gesture::Idle) if self.part_selection.is_some() && self.alternate_mode => (
+                "Pick a center to rotate a copy. Ctrl switches to the original.",
+                "点选旋转中心以旋转副本。Ctrl 切回原件。",
+            ),
             (Tool::Rotate, Gesture::Idle) if self.local_selection() && !self.alternate_mode => (
                 "Pick a center and reference. Rotate an island or fold along a shared axis edge. Ctrl copies.",
                 "点中心和基准方向，旋转连通片或沿平行坐标轴的共边折起。Ctrl 复制。",
@@ -4297,6 +4401,10 @@ impl Workbench {
                     ("Click to rotate. Ctrl toggles copy.", "单击确定角度，Ctrl 切换复制。")
                 }
             }
+            (Tool::Rotate, Gesture::Rotate { .. }) if self.part_selection.is_some() && self.alternate_mode => (
+                "Pick a reference direction for the copy. Ctrl switches to the original.",
+                "指定副本的基准方向。Ctrl 切回原件。",
+            ),
             (Tool::Rotate, Gesture::Rotate { .. }) => (
                 "Drag from the reference direction to the final angle, or click the reference.",
                 "从参考方向拖动到目标角度，或先单击设定参考方向。",

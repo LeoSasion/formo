@@ -309,6 +309,86 @@ impl Document {
         )
     }
 
+    /// Give each selected direct component a private definition. Other
+    /// siblings stay in the history selection and out of the edit.
+    pub fn execute_make_unique_member_gesture(
+        &mut self,
+        request: formo_api::Request,
+        geometry: super::CopiedSelection,
+    ) -> formo_api::Reply {
+        use crate::model::{dispatch_with, Access, GestureMode, RequestControl};
+        use formo_api::{EventEntry, EventOrigin, EventSource};
+
+        if let Err(error) = self.check_unique_member_pick(&request, &geometry) {
+            return self.ctx.reply().failed(error);
+        }
+        let reply = if request.steps.len() == 1 {
+            self.execute_gesture(request)
+        } else {
+            dispatch_with(
+                self,
+                Access::OWNER,
+                request,
+                EventOrigin::Model,
+                &RequestControl::default(),
+                &EventSource {
+                    entry: EventEntry::Workbench,
+                    plugin_command: None,
+                },
+                GestureMode::UniqueMembers,
+                |_, _, _| Ok(false),
+            )
+            .unwrap_or_else(|error| self.ctx.reply().failed(error))
+        };
+        self.bind_pick(
+            reply,
+            PickKind::MakeUnique(geometry),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+    }
+
+    fn check_unique_member_pick(
+        &self,
+        request: &formo_api::Request,
+        geometry: &super::CopiedSelection,
+    ) -> Result<()> {
+        use formo_api::Step::MakeUniqueMember;
+        let Some(MakeUniqueMember { path, .. }) = request.steps.first() else {
+            return fail("selection", "Select shared components in this group.");
+        };
+        if request.action != formo_api::Action::Apply
+            || request.operation_id.is_some()
+            || request.steps.len() > formo_api::MAX_STEPS
+            || self.ctx.editing_group
+            || path.is_empty()
+            || path.len() > hierarchy::MAX_DEPTH
+        {
+            return fail("scope", "Open an ordinary group.");
+        }
+        if request.base.as_deref() != Some(self.ctx.revision().as_str()) {
+            return fail("conflict", "Select the current component instances again.");
+        }
+        let children = self.pick_siblings(path)?;
+        let mut rows = children.iter();
+        let mut targets = HashSet::with_capacity(request.steps.len());
+        // Name suffixes depend on the model order. Walk the original children
+        // once in that order, independently of the order of pointer clicks.
+        for step in &request.steps {
+            let MakeUniqueMember { path: parent, id, expected, .. } = step else {
+                return fail("selection", "Select only component instances to detach.");
+            };
+            if parent != path || expected.path.split_last() != Some((id, path.as_slice())) {
+                return fail("conflict", "Select the current component instances again.");
+            }
+            if !targets.insert(id) || !rows.any(|row| row.object.id == *id) {
+                return fail("selection", "Select the current group members again.");
+            }
+        }
+        self.check_geometry_pick(geometry, Some(targets), Some(&Self::sibling_index(children)?))
+    }
+
     /// Replace only the selected component definitions. Keep companion
     /// occurrences, individual rows and annotations out of the model edit.
     #[allow(clippy::too_many_arguments)]
@@ -449,6 +529,24 @@ impl Document {
         self.check_geometry_pick(geometry, Some(targets), None)
     }
 
+    fn pick_siblings(&self, path: &[String]) -> Result<&[Creation]> {
+        let (children, family) = self.visibility_scope(path)?;
+        if family {
+            return fail("scope", "Open an ordinary group outside component editing.");
+        }
+        Ok(children)
+    }
+
+    fn sibling_index(children: &[Creation]) -> Result<HashMap<&str, &Creation>> {
+        let mut rows = HashMap::with_capacity(children.len());
+        for child in children {
+            if rows.insert(child.object.id.as_str(), child).is_some() {
+                return Err(hierarchy::ambiguous());
+            }
+        }
+        Ok(rows)
+    }
+
     // A missing sibling never falls back to another occurrence or a root
     // with the same local key.
     fn pick_row<'a>(
@@ -481,6 +579,7 @@ impl Document {
         if geometry.whole.len() + geometry.parts.len() > formo_api::MAX_OBJECT_EDITS {
             return fail("limit", "Select fewer objects together.");
         }
+        let member_definition = siblings.is_some() && component_targets.is_some();
         let mut whole = HashSet::new();
         for id in &geometry.whole {
             let row = self.pick_row(id, siblings)?;
@@ -521,7 +620,13 @@ impl Document {
                 {
                     return Err(invalid());
                 }
-            } else if row.children().is_empty() {
+            } else if row.children().is_empty()
+                || member_definition
+                    && row
+                        .container
+                        .as_ref()
+                        .is_some_and(|c| c.text.is_some() || c.terrain.is_some())
+            {
                 return Err(invalid());
             }
         }
@@ -561,6 +666,9 @@ impl Document {
             let mut order = Vec::new();
             let mut endpoints = Vec::new();
             if elements.iter().any(|e| e.kind == ElementKind::Vertex) {
+                if member_definition {
+                    return Err(invalid());
+                }
                 order = crate::model::profile::first_use(&wire).ok_or_else(invalid)?;
                 endpoints.resize(wire.points.len(), false);
                 for (i, &[a, b]) in wire.edges.iter().enumerate() {
@@ -855,21 +963,9 @@ impl Document {
         if !with_annotations && geometry.parts.is_empty() && (path.is_empty() || geometry.whole.is_empty()) {
             return fail("scope", "Select loose edges or faces in the current context.");
         }
-        let siblings = if path.is_empty() {
-            None
-        } else {
-            let (children, family) = self.visibility_scope(path)?;
-            if family {
-                return fail("scope", "Open an ordinary group outside component editing.");
-            }
-            let mut rows = HashMap::new();
-            for child in children {
-                if rows.insert(child.object.id.as_str(), child).is_some() {
-                    return Err(hierarchy::ambiguous());
-                }
-            }
-            Some(rows)
-        };
+        let siblings = (!path.is_empty())
+            .then(|| Self::sibling_index(self.pick_siblings(path)?))
+            .transpose()?;
         let siblings = siblings.as_ref();
         self.check_geometry_pick(geometry, None, siblings)?;
         let target = |id: &String| match path.split_first() {
@@ -970,10 +1066,26 @@ impl Document {
         event: &formo_api::Event,
         path: &[String],
     ) -> Option<(super::CopiedSelection, Vec<usize>, Vec<usize>, Vec<usize>)> {
-        if !path.is_empty() {
+        let entry = self.live_history_entry(event)?;
+        if let Some(property) = &entry.patch.member_property {
+            if property.path != path {
+                return None;
+            }
+            let target = property.unique_id()?;
+            if entry.regroup_pick.is_none() {
+                // A legacy single detach has no retained pick. Never invent
+                // a partial selection for a multiple detach.
+                if property.values.len() != 1 {
+                    return None;
+                }
+                let mut selected = super::CopiedSelection::default();
+                selected.whole.push(target.clone());
+                return Some((selected, Vec::new(), Vec::new(), Vec::new()));
+            }
+        } else if !path.is_empty() {
             return None;
         }
-        let pick = self.live_history_entry(event)?.regroup_pick.as_ref()?;
+        let pick = entry.regroup_pick.as_ref()?;
         let PickKind::MakeUnique(geometry) = &pick.kind else {
             return None;
         };
@@ -1116,6 +1228,21 @@ impl Document {
                 selection.whole.push(id.clone());
                 return Some(rows);
             }
+        }
+        if let Some((edit, id)) = patch
+            .member_edit
+            .as_ref()
+            .and_then(|edit| edit.component_id().map(|id| (edit, id)))
+        {
+            if edit.path != path {
+                return None;
+            }
+            if undo {
+                selection.parts.clone_from(patch.regroup_parts.as_deref()?);
+            } else {
+                selection.whole.push(id.clone());
+            }
+            return Some(rows);
         }
         if let Some(plan) = &patch.regroup {
             if !plan.native || plan.path != path {

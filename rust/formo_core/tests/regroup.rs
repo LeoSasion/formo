@@ -3478,6 +3478,153 @@ fn regroup_selection_restores_native_element_rows_and_whole_peers_only() {
 }
 
 #[test]
+fn detach_corner_keeps_the_original_seam_and_all_unselected_edges() {
+    for nested in [false, true] {
+        let mut d = Document::default();
+        let made = ok(
+            &mut d,
+            "apply",
+            json!([
+                {"op":"define_material","name":"Front","rgb":[220,160,30]},
+                {"op":"define_material","name":"Back","rgb":[40,90,160]},
+                {"op":"build_mesh","mesh":{
+                    "points":[[0,0,0],[1000,0,0],[1000,1000,0],[0,1000,0]],
+                    "edges":[[0,1],[1,2],[2,3],[3,0],[0,2]],
+                    "faces":[[[0,1,2]],[[0,2,3]]]},
+                 "attributes":{"edges":[{"edge":4,"material":"Front"}],"faces":[
+                    {"face":0,"material":"Front","back_material":"Back"},
+                    {"face":1,"material":"Back","back_material":"Front"}]}}
+            ]),
+        );
+        let ids = &made["events"][0]["changes"]["created"];
+        let id = ids[0].as_str().unwrap();
+        let original: Value = serde_json::from_slice(&saved(&d)).unwrap();
+        let panel = &original["scene"]["protos"][0];
+        let mut path = Vec::new();
+        let target = if nested {
+            let outer = ungroup_gesture(&mut d, group(ids.clone()));
+            path.push(outer.events[0].changes.created[0].clone());
+            json!({"root_id":path[0],"path":[id]})
+        } else {
+            json!({"id":id})
+        };
+        let h = family_group_handle(&mut d, target.clone());
+        let steps = |elements: &Value| {
+            let part = json!({"id":id,"expected":h,"elements":elements});
+            if nested {
+                json!([{"op":"group_members","path":path,"name":"Panel","selections":[part]}])
+            } else {
+                json!([
+                    {"op":"group_elements","name":"Panel","selections":[part]},
+                    {"op":"edit_topology","target":target,"expected":h,
+                     "edit":{"kind":"erase_elements","elements":elements,"keep_shared":true}}
+                ])
+            }
+        };
+        let before = saved(&d);
+        let status = d.status();
+        // The opposite corner belongs only to the stationary triangle.
+        let mut elements = json!([{"kind":"vertex","index":3},{"kind":"face","index":0}]);
+        let rejected = ungroup_gesture(&mut d, steps(&elements));
+        assert!(!rejected.ok && rejected.events.is_empty(), "{rejected:?}");
+        assert_eq!(rejected.error.unwrap().code, "isolated_vertex");
+        assert_eq!(d.status(), status);
+        assert_eq!(saved(&d), before);
+        elements[0]["index"] = json!(0);
+        let made = ungroup_gesture(&mut d, steps(&elements));
+        assert!(made.ok && made.events.len() == 1, "{made:?}");
+        let rows = d.regroup_selection(&made.events[0], &path).unwrap();
+        assert_eq!(rows.whole.len(), 1);
+        let after = saved(&d);
+        let file: Value = serde_json::from_slice(&after).unwrap();
+        let scene = &file["scene"];
+        let roots = &scene["groups"];
+        let siblings = if nested { &roots[0]["children"] } else { roots };
+        let find = |name: &str| {
+            siblings
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["uid"] == name)
+                .unwrap()
+        };
+        let outside = &scene["protos"][find(id)["proto"].as_u64().unwrap() as usize];
+        let child = &find(&rows.whole[0])["children"][0];
+        let inside = &scene["protos"][child["proto"].as_u64().unwrap() as usize];
+        // Neither the explicit point nor its face selects an edge for removal.
+        // The painted diagonal must appear exactly once on each side.
+        assert_eq!(outside["edges"], panel["edges"]);
+        assert_eq!(outside["faces"], json!([panel["faces"][1]]));
+        let edges = &panel["edges"];
+        assert_eq!(inside["edges"], json!([edges[0], edges[1], edges[4]]));
+        assert_eq!(inside["faces"], json!([panel["faces"][0]]));
+        let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+        assert!(undo.ok && undo.events.len() == 1);
+        let restored = d.regroup_selection(&undo.events[0], &path).unwrap();
+        assert_eq!(json!(restored.parts[id]), elements);
+        assert_eq!(saved(&d), before);
+        let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+        assert!(redo.ok && redo.events.len() == 1);
+        assert_eq!(saved(&d), after);
+    }
+}
+
+#[test]
+fn detach_corner_component_keeps_the_hole_and_leaves_both_rims_outside() {
+    let mut d = Document::default();
+    let made = ok(
+        &mut d,
+        "apply",
+        json!([{"op":"build_mesh","mesh":{
+            "points":[[0,0,0],[2000,0,0],[2000,1000,0],[0,1000,0],
+                [500,250,0],[500,750,0],[1500,750,0],[1500,250,0]],
+            "edges":[[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4]],
+            "faces":[[[0,1,2,3],[4,5,6,7]]]
+        }}]),
+    );
+    let id = made["events"][0]["changes"]["created"][0].as_str().unwrap();
+    let target = json!({"id":id});
+    let h = family_group_handle(&mut d, target.clone());
+    let elements = json!([{"kind":"vertex","index":5},{"kind":"face","index":0}]);
+    let steps = json!([
+        {"op":"copy_elements","target":target,"as":"panel","expected":h,"elements":elements},
+        {"op":"rename","target":{"ref":"panel"},"name":"Panel"},
+        {"op":"make_component","target":{"ref":"panel"}},
+        {"op":"edit_topology","target":target,"expected":h,
+         "edit":{"kind":"erase_elements","elements":elements,"keep_shared":true}}
+    ]);
+    let before = saved(&d);
+    reject(&mut d, "apply", steps.clone(), "invalid_request");
+    let made = ungroup_gesture(&mut d, steps);
+    assert!(made.ok && made.events.len() == 1, "{made:?}");
+    let after = saved(&d);
+    let old: Value = serde_json::from_slice(&before).unwrap();
+    let panel = &old["scene"]["protos"][0];
+    assert_eq!(panel["faces"][0]["holes"].as_array().unwrap().len(), 1);
+    let file: Value = serde_json::from_slice(&after).unwrap();
+    let scene = &file["scene"];
+    let roots = scene["groups"].as_array().unwrap();
+    assert_eq!(roots.len(), 2);
+    for root in roots {
+        let mesh = &scene["protos"][root["proto"].as_u64().unwrap() as usize];
+        if root["uid"] == id {
+            assert_eq!(mesh["edges"], panel["edges"]);
+            assert_eq!(mesh["faces"], json!([]));
+        } else {
+            assert_eq!(mesh, panel);
+        }
+    }
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    assert!(undo.ok && undo.events.len() == 1);
+    let restored = d.regroup_selection(&undo.events[0], &[]).unwrap();
+    assert_eq!(json!(restored.parts[id]), elements);
+    assert_eq!(saved(&d), before);
+    let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+    assert!(redo.ok && redo.events.len() == 1);
+    assert_eq!(saved(&d), after);
+}
+
+#[test]
 fn regroup_selection_maps_lifted_face_and_seam_in_both_weld_directions() {
     use formo_api::ElementKind;
     for (nested, split) in [(false, false), (true, false), (false, true), (true, true)] {

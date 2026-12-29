@@ -122,6 +122,7 @@ pub(crate) enum LayerSelection {
 pub(crate) enum RetainedRows {
     Regroup(ReviewedRows),
     Unique { geometry: formo_core::model::CopiedSelection, rows: ReviewedRows },
+    UniqueMember { path: Vec<String>, geometry: formo_core::model::CopiedSelection },
     Copy { dimensions: Vec<usize>, labels: Vec<usize> },
     Rotation { dimensions: Vec<usize>, labels: Vec<usize> },
 }
@@ -1607,7 +1608,11 @@ impl Projects {
                 return self.run_editor_request(session, request, true, &[]);
             }
             Job::EditWithRetainedRows { session, request, rows } => {
-                return self.run_selection_request(session, request, false, &[], Some(rows));
+                let path = match &rows {
+                    RetainedRows::UniqueMember { path, .. } => path.clone(),
+                    _ => Vec::new(),
+                };
+                return self.run_selection_request(session, request, false, &path, Some(rows));
             }
             Job::Command { session, request } => {
                 // Only a user history action can reapply a previously
@@ -1680,7 +1685,7 @@ impl Projects {
             } => {
                 let mut projects = self.lock()?;
                 let project = projects.get_mut(&session).ok_or("文档已关闭")?;
-                if project.scope.ids != path {
+                if project.scope.ids != path || Project::has_bound_member_component(&request) {
                     return Err("编辑范围已改变，请重新选择。".into());
                 }
                 if !path.is_empty() {
@@ -2153,13 +2158,27 @@ impl Projects {
     ) -> Result<Snapshot, String> {
         let mut projects = self.lock()?;
         let project = projects.get_mut(&session).ok_or("文档已关闭")?;
-        if project.scope.ids != path {
+        if project.scope.ids != path || Project::has_bound_member_component(&request) {
             return Err("编辑范围已改变，请重新选择。".into());
         }
+        // Do not let a stale retained selection become a root edit, a family
+        // edit or a generic scoped command which drops its companion rows.
+        let unique_members = if let Some(RetainedRows::UniqueMember { path: observed, geometry }) = &retained {
+            if remove || observed.as_slice() != path {
+                return Err("编辑范围已改变，请重新选择。".into());
+            }
+            Some(project.bind_unique_members(&mut request, geometry)?)
+        } else if retained.is_some() && !path.is_empty() {
+            return Err("编辑范围已改变，请重新选择。".into());
+        } else {
+            None
+        };
         if project.needs_layer_review(&request) {
             return Err("请在图层面板确认源图层和目标图层。".into());
         }
-        commands::prepare_visibility(project, &mut request)?;
+        if unique_members.is_none() {
+            commands::prepare_visibility(project, &mut request)?;
+        }
         let hid_elements = request.steps.iter().any(|s| {
             matches!(
                 s,
@@ -2197,7 +2216,15 @@ impl Projects {
                 }]
             );
         let relocating = matches!(request.steps.as_slice(), [formo_api::Step::ReparentObjects { .. }]);
-        let local = if let [formo_api::Step::ReparentObjects { path: source, .. }] = request.steps.as_slice() {
+        let local = if let Some(ids) = &unique_members {
+            if ids.len() != request.steps.len() || !request.steps.iter().zip(ids).all(|(step, target)| {
+                matches!(step, formo_api::Step::MakeUniqueMember { path: scope, id, .. }
+                    if scope.as_slice() == path && id == target)
+            }) {
+                return Err("请重新选择当前组内的共享组件。".into());
+            }
+            true
+        } else if let [formo_api::Step::ReparentObjects { path: source, .. }] = request.steps.as_slice() {
             if project.scope.family.is_some() || (!path.is_empty() && source != path) {
                 return Err("请从当前编辑组内选择要移动的对象。".into());
             }
@@ -2252,7 +2279,8 @@ impl Projects {
                 ..
             })
         );
-        let member_regroup = matches!(
+        let member_component = request.steps.len() == 1 && Project::has_bound_member_component(&request);
+        let member_regroup = unique_members.is_some() || member_component || matches!(
             request.steps.as_slice(),
             [formo_api::Step::GroupMembers { .. } | formo_api::Step::UngroupMember { .. }]
         );
@@ -2312,6 +2340,8 @@ impl Projects {
             let reply = match retained {
                 Some(RetainedRows::Unique { geometry, rows }) => project.document
                     .execute_make_unique_gesture(request, geometry, rows.guides, rows.dimensions, rows.labels),
+                Some(RetainedRows::UniqueMember { geometry, .. }) => project.document
+                    .execute_make_unique_member_gesture(request, geometry),
                 Some(RetainedRows::Regroup(rows)) => project.document.execute_regroup_gesture_with_annotations(
                     request, rows.guides, rows.dimensions, rows.labels,
                 ),
@@ -2413,6 +2443,14 @@ impl Projects {
             if let Some(members) = &c.members
                 && members.path == path
             {
+                if let Some(ids) = unique_members {
+                    return ids;
+                }
+                // Keep only the selected occurrence, including when a
+                // partial conversion updates a source and creates a sibling.
+                if member_component && let [formo_api::Outcome::Object { object }] = reply.results.as_slice() {
+                    return vec![object.id.clone()];
+                }
                 return members
                     .created
                     .iter()
@@ -2482,9 +2520,10 @@ impl Projects {
             use crate::api::HistorySelection;
             snapshot.section_layer_pick = document.section_layer_pick(event, scope);
             snapshot.reference_layer_pick = document.reference_layer_materials(event, scope);
-            snapshot.history_selection = document
-                .regroup_rows_with_annotations(event, scope)
-                .or_else(|| document.make_unique_rows_with_annotations(event, scope))
+            let detached = document.make_unique_rows_with_annotations(event, scope);
+            snapshot.unique_selection = detached.is_some();
+            snapshot.history_selection = detached
+                .or_else(|| document.regroup_rows_with_annotations(event, scope))
                 .or_else(|| document.replacement_rows_with_annotations(event, scope))
                 .or_else(|| document.selection_layer_rows_with_annotations(event, scope))
                 .or_else(|| document.erased_rows(event, scope))
@@ -2577,6 +2616,12 @@ impl Projects {
         }
         if project.needs_layer_review(&request) {
             return Err(Failure::new("permission", "Review the transfer in the Layers panel."));
+        }
+        if Project::has_bound_member_component(&request) {
+            return Err(Failure::new(
+                "permission",
+                "Use Make Component or Make Unique on a selection in the open group.",
+            ));
         }
         let (access, _permit) = authorize()?;
         Ok(project.execute(request, access, command, control))
@@ -2687,6 +2732,14 @@ impl Projects {
 mod tests;
 
 impl Project {
+    // Only bind_scoped can issue these internal steps after checking the live
+    // path and resolving the selection against the current document revision.
+    fn has_bound_member_component(request: &Request) -> bool {
+        request.steps.iter().any(|s| matches!(s,
+            formo_api::Step::ComponentMembers { .. } | formo_api::Step::MakeUniqueMember { .. }
+        ))
+    }
+
     fn needs_layer_review(&self, request: &Request) -> bool {
         request.steps.iter().any(|s| matches!(s, formo_api::Step::RemoveLayer { .. }))
             || request.action == formo_api::Action::Redo
@@ -2979,9 +3032,35 @@ impl Project {
         let hidden_layers: std::collections::HashSet<_> = drawing.layers.iter()
             .filter(|l| !l.visible).map(|l| l.name.as_str()).collect();
         let mut previewable = HashMap::new();
+        // A definition can span several groups and the root. Count the
+        // occurrences while building the tree, including invisible peers.
+        // Item::editable already accounts for the complete ancestor chain.
+        let member_layers = (focus.depth > 0 && focus.family.is_none()).then(|| {
+            drawing.layers.iter().filter(|l| l.writable())
+                .map(|l| l.name.as_str()).collect::<std::collections::HashSet<_>>()
+        });
+        let mut families = HashMap::new();
+        let mut direct_components = Vec::new();
         for (at, item) in drawing.items.iter().enumerate() {
             let obj = item.object;
             let layer = obj.layer.as_deref().unwrap_or(DEFAULT_LAYER);
+            if let Some(writable) = &member_layers
+                && let Some(index) = item.definition.filter(|_| item.component)
+            {
+                let (count, editable, checked) = families.entry(index).or_insert((0usize, true, false));
+                *count += 1;
+                *editable &= item.editable && item.terrain.is_none() && obj.child_count == 0;
+                if *editable && item.depth == focus.depth && focus.rows.contains(&at) {
+                    // Check mesh layers once, and only for definitions in scope.
+                    if !*checked {
+                        let mesh = &drawing.definitions[index];
+                        *editable = mesh.pictures.is_none() && writable.contains(DEFAULT_LAYER)
+                            && mesh.editable_layers(|name| writable.contains(name));
+                        *checked = true;
+                    }
+                    direct_components.push((at, index));
+                }
+            }
             if item.depth == 0
                 && let Some(display) = item.terrain
             {
@@ -3007,6 +3086,7 @@ impl Project {
                 };
             groups.push(OutlinerGroup {
                 definition: item.definition.filter(|_| item.component),
+                member_unique: false,
                 // RenderSelection renders the complete definition. Never
                 // reveal hidden subelements in a thumbnail. Test each
                 // definition once, irrespective of its occurrence count.
@@ -3094,6 +3174,10 @@ impl Project {
                     editable: item.editable,
                 });
             }
+        }
+        for (row, definition) in direct_components {
+            let (count, editable, _) = families[&definition];
+            groups[row].member_unique = editable && count > 1;
         }
         let (mut scene, annotations) =
             self.render_drawing(&drawing, self.document.sections(), &dimensions, &focus);

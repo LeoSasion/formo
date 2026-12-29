@@ -704,7 +704,6 @@ impl<'a, H: Host> Batch<'a, H> {
         name: String,
         selections: Vec<formo_api::ElementSelection>,
     ) -> Result<Outcome> {
-        use formo_api::{Step, TopologyEdit};
         let Some((root, tail)) = path.split_first() else {
             return Err(hierarchy::missing());
         };
@@ -750,66 +749,223 @@ impl<'a, H: Host> Batch<'a, H> {
                 whole.push(part.id);
                 continue;
             }
-            if found.node.count()? != 0 {
-                return fail("placement", "Select an independent leaf inside this group.");
+            let (object, mesh) = self.detach_member(&path, route, found, part)?;
+            if let Some(mesh) = mesh {
+                extracted.push(super::Creation {
+                    object,
+                    mesh: Some(mesh),
+                    container: None,
+                });
+            } else {
+                whole.push(object.id);
             }
-            let mut object = Self::member_object(&found)?;
-            let source = self.host.member_source(&found.node)?;
-            if source.embedded != part.id || source.visible.is_some() {
-                return fail("definition_conflict", "Keep shared members in place.");
-            }
-            let mesh = source.mesh.ok_or_else(hierarchy::missing)?;
-            let handle = part.expected.ok_or_else(|| {
-                formo_api::Failure::new("conflict", "Read the original group member.")
-            })?;
-            let mut full = path.clone();
-            full.push(part.id.clone());
-            let subset = self.selection_subset(&object, mesh, Some(full), &handle, &part.elements)?;
-            if self.regroup_containers {
-                std::sync::Arc::make_mut(self.patch.regroup_parts.get_or_insert_with(Default::default))
-                    .insert(part.id.clone(), part.elements.clone());
-            }
-            let Some((mesh, slots)) = subset else {
-                whole.push(part.id);
-                continue;
-            };
-            object.id = self.child_id()?;
-            if self.dry_run {
-                object.id = preview_member_id(&object.id);
-            }
-            if H::CURVE_BINDINGS && !slots.is_empty() {
-                self.patch
-                    .curve_groups
-                    .push((part.id, object.id.clone(), slots));
-            }
-            object.translation = Some(found.local.origin);
-            found.local.orientation.write(&mut object);
-            object.editable = true;
-            found.world.placed(mesh.extent())?;
-            extracted.push(super::super::Creation {
-                object,
-                mesh: Some(mesh),
-                container: None,
-            });
-            self.step(
-                Step::EditTopology {
-                    target: Target::Member {
-                        root_id: root.clone(),
-                        path: route,
-                    },
-                    scope: None,
-                    expected: Some(handle),
-                    edit: TopologyEdit::EraseElements {
-                        elements: part.elements,
-                        keep_shared: true,
-                    },
-                },
-                None,
-            )?;
         }
         let original = self.raw_object(root)?;
         self.update(original.clone(), original, false);
         self.regroup(path, wrapper, Some(whole), extracted)
+    }
+
+    // A complete selection stays in its original slot with its original
+    // geometry. A partial one produces a new leaf in the same local frame.
+    fn detach_member(
+        &mut self,
+        path: &[String],
+        route: Vec<String>,
+        found: hierarchy::Resolved<H::Group<'a>>,
+        part: formo_api::ElementSelection,
+    ) -> Result<(Object, Option<super::Mesh>)> {
+        use formo_api::{Step, TopologyEdit};
+        if found.node.count()? != 0 {
+            return fail("placement", "Select an independent leaf inside this group.");
+        }
+        let mut object = Self::member_object(&found)?;
+        let source = self.host.member_source(&found.node)?;
+        if source.embedded != part.id || source.visible.is_some() {
+            return fail("definition_conflict", "Keep shared members in place.");
+        }
+        let mesh = source.mesh.ok_or_else(hierarchy::missing)?;
+        let handle = part.expected.ok_or_else(|| {
+            formo_api::Failure::new("conflict", "Read the original group member.")
+        })?;
+        let mut full = path.to_vec();
+        full.push(part.id.clone());
+        let subset = self.selection_subset(&object, mesh, Some(full), &handle, &part.elements)?;
+        if self.regroup_containers || self.remember_component_parts {
+            std::sync::Arc::make_mut(
+                self.patch
+                    .regroup_parts
+                    .get_or_insert_with(Default::default),
+            )
+            .insert(part.id.clone(), part.elements.clone());
+        }
+        let Some((mesh, slots)) = subset else {
+            return Ok((object, None));
+        };
+        object.id = self.child_id()?;
+        if self.dry_run {
+            object.id = preview_member_id(&object.id);
+        }
+        if H::CURVE_BINDINGS && !slots.is_empty() {
+            self.patch
+                .curve_groups
+                .push((part.id, object.id.clone(), slots));
+        }
+        object.translation = Some(found.local.origin);
+        found.local.orientation.write(&mut object);
+        object.editable = true;
+        found.world.placed(mesh.extent())?;
+        self.step(
+            Step::EditTopology {
+                target: Target::Member {
+                    root_id: path[0].clone(),
+                    path: route,
+                },
+                scope: None,
+                expected: Some(handle),
+                edit: TopologyEdit::EraseElements {
+                    elements: part.elements,
+                    keep_shared: true,
+                },
+            },
+            None,
+        )?;
+        Ok((object, Some(mesh)))
+    }
+
+    pub(super) fn component_members(
+        &mut self,
+        path: Vec<String>,
+        name: String,
+        mut selections: Vec<formo_api::ElementSelection>,
+    ) -> Result<Outcome> {
+        use crate::model::document::MemberEdit;
+        if selections.len() != 1 {
+            return fail(
+                "selection",
+                "Select geometry in one independent group member.",
+            );
+        }
+        let name = super::name(name)?;
+        let (root, tail) = path.split_first().ok_or_else(hierarchy::missing)?;
+        let part = selections.pop().unwrap();
+        let source = part.id.clone();
+        let mut route = tail.to_vec();
+        route.push(source.clone());
+        let found = self.resolve_member(root.clone(), &route, MemberUse::Independent)?;
+        let local = found.local;
+        let (mut object, mesh) = self.detach_member(&path, route, found, part)?;
+        object.name = name;
+        object.prototype_id = Some(object.id.clone());
+        object.translation = Some(local.origin);
+        local.orientation.write(&mut object);
+        object.editable = true;
+        let original = self.raw_object(root)?;
+        self.update(original.clone(), original, false);
+        if mesh.is_some() {
+            self.patch.attribute_topics.layers |= object.layer.is_some();
+            self.patch.attribute_topics.materials |= object.material.is_some();
+        }
+        self.patch.member_edit = Some(Box::new(MemberEdit::component(path, source, &object, mesh)));
+        Ok(Outcome::Object { object })
+    }
+
+    pub(super) fn make_unique_member(
+        &mut self,
+        path: Vec<String>,
+        id: String,
+        expected: formo_api::MeshHandle,
+        name: Option<String>,
+    ) -> Result<Outcome> {
+        use crate::model::{
+            attributes,
+            document::{MemberProperty, MemberValue},
+            topology, GeometryChange,
+        };
+        self.reserve_edits(1)?;
+        let (root, tail) = path.split_first().ok_or_else(hierarchy::missing)?;
+        if expected.path.split_last() != Some((&id, path.as_slice())) {
+            return fail("conflict", "Read the handle on this exact child path.");
+        }
+        if self.patch.member_property.as_ref().is_some_and(|prior| {
+            prior.path != path || prior.unique_id().is_none() || prior.values.contains_key(&id)
+        }) {
+            return fail("scope", "Select distinct components in one ordinary group.");
+        }
+        let mut route = tail.to_vec();
+        route.push(id.clone());
+        let found = self.resolve_member(root.clone(), &route, MemberUse::PrivateComponent)?;
+        let mut object = Self::member_object(&found)?;
+        if object.child_count != 0 || object.id != id {
+            return fail("placement", "Choose one shared leaf in an ordinary group.");
+        }
+        let source = self.host.member_source(&found.node)?;
+        let mesh = source.mesh.ok_or_else(hierarchy::missing)?;
+        if mesh.pictures().is_some() {
+            return fail("reference_image", "Choose a component without pictures.");
+        }
+        // An anchor split would leave the old writer's curve IDs on the
+        // detached occurrence. Only non-owners may acquire fresh IDs here.
+        if source.embedded == id && mesh.has_rims() {
+            return fail(
+                "protected_curve",
+                "Keep the original curve definition in place.",
+            );
+        }
+        self.check_mesh_labels(&mesh)?;
+        let local = mesh.local();
+        self.charge_copies(&local, 1)?;
+        if let Some(attrs) = mesh.attributes() {
+            if attrs.faces.iter().any(|face| face.hidden) {
+                return fail("hidden", "Keep hidden component faces in place.");
+            }
+            let cost = attributes::check_mapped(attrs, local.edges, local.faces)?;
+            attributes::charge(&mut self.attribute_bytes, cost)?;
+        }
+        let snapshot = topology::Snapshot::new(&mesh)?;
+        topology::charge(&snapshot.graph, &mut self.topology_left)?;
+        let handle = topology::handle(
+            &self.host.context().namespace,
+            &object,
+            Some(expected.path.clone()),
+            snapshot.stamp(),
+        );
+        if handle != expected {
+            return fail("conflict", "Select the current component instance again.");
+        }
+        let name = name.map(super::name).transpose()?;
+        if let Some(value) = &name {
+            object.name.clone_from(value);
+        }
+        object.prototype_id = Some(id.clone());
+        object.translation = Some(found.local.origin);
+        found.local.orientation.write(&mut object);
+        object.editable = true;
+        // The normal private-fork planner needs both sides of the binding.
+        // Share the immutable snapshot, including its exact topology history.
+        self.patch.member_paths.insert(id.clone(), expected.path);
+        self.patch.member_forks.insert(
+            id.clone(),
+            hierarchy::MemberFork {
+                embedded: source.embedded,
+                visible: source.visible,
+            },
+        );
+        self.patch.geometry.insert(
+            id.clone(),
+            GeometryChange {
+                before: mesh.clone(),
+                after: mesh,
+            },
+        );
+        let property = self.patch.member_property.get_or_insert_with(|| {
+            Box::new(MemberProperty {
+                path,
+                values: Default::default(),
+                definitions: Default::default(),
+            })
+        });
+        property.values.insert(id, MemberValue::Unique(name));
+        Ok(Outcome::Object { object })
     }
 
     pub(super) fn ungroup_member(&mut self, path: Vec<String>, id: String) -> Result<Outcome> {

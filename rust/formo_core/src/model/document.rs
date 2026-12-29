@@ -1077,7 +1077,11 @@ impl Document {
             }
         }
         if let Some(plan) = &mut patch.member_edit {
+            plan.check_component(self)?;
             plan.prepare_removal(self)?;
+        }
+        if let Some(property) = &patch.member_property {
+            property.check_unique(self)?;
         }
         self.prepare_assemblies(&mut patch)?;
         self.prepare_members(&mut patch);

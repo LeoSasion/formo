@@ -48,6 +48,10 @@ impl Object {
 pub(crate) struct OutlinerGroup {
     #[serde(skip)]
     pub definition: Option<usize>,
+    /// A shared leaf that can be detached in this snapshot's open group.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub member_unique: bool,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub component_preview: bool,
@@ -248,6 +252,10 @@ pub(crate) struct Snapshot {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub history_selection: Option<Box<HistorySelection>>,
+    // The native event detached definitions without moving any companion rows.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub unique_selection: bool,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub reference_layer_pick: Option<Vec<String>>,

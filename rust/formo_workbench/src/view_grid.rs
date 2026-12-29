@@ -1288,7 +1288,7 @@ impl Workbench {
             tool
         } else if !self.busy && self.tool == Tool::Flip {
             ViewportTool::Flip(self.viewport.axis_lock)
-        } else if !interactive {
+        } else if !interactive || self.part_copy_blocked {
             ViewportTool::Select
         } else if self.busy {
             match self.tool {

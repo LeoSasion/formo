@@ -11,6 +11,11 @@ pub(super) fn click(ctx: &Context, raw: &mut RawInput, step: u16, id: &str) -> R
     let pos = ctx
         .data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(id)))
         .ok_or(id)?;
+    click_at(raw, step, pos);
+    Ok(())
+}
+
+fn click_at(raw: &mut RawInput, step: u16, pos: egui::Pos2) {
     raw.events.push(Event::PointerMoved(pos));
     if step % 3 != 0 {
         raw.events.push(Event::PointerButton {
@@ -20,7 +25,6 @@ pub(super) fn click(ctx: &Context, raw: &mut RawInput, step: u16, id: &str) -> R
             modifiers: Modifiers::NONE,
         });
     }
-    Ok(())
 }
 
 fn clear_replacement_controls(ctx: &Context) {
@@ -10085,6 +10089,15 @@ impl Replay {
             || ctx.data(|d| d.get_temp::<[f64; 5]>(egui::Id::new("brick-editor-dimensions")));
         let chile = [290., 140., 71., 10., 10.];
         let builtin = [215., 102.5, 65., 10., 10.];
+        let draft = || format!(
+            "step {n} modal={} popup={} automatic={:?} dimensions={:?} project={:?} double={:?} mortar={:?}",
+            self.app.drafting.modal(), egui::Popup::is_any_open(ctx),
+            flag("brick-editor-automatic"), dims(), flag("brick-project-enabled"),
+            flag("brick-double-joints"), flag("brick-mortar-checked"),
+        );
+        if matches!(n, 11 | 19 | 27 | 31 | 39 | 66 | 74) {
+            eprintln!("brick draft {}", draft());
+        }
         eprintln!(
             "layer-brick-project {n} history={} error={:?}",
             history(),
@@ -10140,21 +10153,62 @@ impl Replay {
                     20..=26 => (20, "brick-joints", "brick-joints-2"),
                     _ => (67, "brick-presets", "brick-preset-0"),
                 };
+                let hit = egui::Id::new(("brick-hit", item));
+                let point = id.with(("click", start));
                 match n - start {
                     i @ 0..=2 => click(ctx, raw, i, menu)?,
-                    3 => {}
-                    i => click(ctx, raw, i - 4, item)?,
+                    // Require this popup to mark a visible row again.
+                    3 => ctx.data_mut(|d| d.remove::<(egui::Rect, bool, bool, f32)>(hit)),
+                    i => {
+                        let (rect, enabled, hovered, row_height) = ctx.data(|d| {
+                            d.get_temp::<(egui::Rect, bool, bool, f32)>(hit)
+                        }).ok_or_else(|| format!("missing {item} at step {n}"))?;
+                        // The scrollbar can change row width between frames.
+                        // Keep the pointer still from hover through release.
+                        let pos = ctx.data_mut(|d| {
+                            *d.get_temp_mut_or_insert_with(point, || rect.center())
+                        });
+                        eprintln!("brick click {n} {item} {rect:?} pos={pos:?} enabled={enabled} hovered={hovered}");
+                        check(
+                            egui::Popup::is_any_open(ctx) && enabled && rect.is_positive()
+                                && rect.contains(pos) && (i == 4 || hovered)
+                                && rect.height() == row_height,
+                            &format!("cannot hit {item} at {pos:?}: {}", draft()),
+                        )?;
+                        click_at(raw, i - 4, pos);
+                    }
                 }
             }
-            19 | 27 | 53 | 88 => {}
+            19 | 27 => {
+                check(
+                    self.app.drafting.modal() && !egui::Popup::is_any_open(ctx)
+                        && dims() == Some(chile)
+                        && flag("brick-editor-automatic") == Some(false),
+                    &format!("select explicit Chile preset: {}", draft()),
+                )?;
+                if n == 27 {
+                    check(
+                        flag("brick-double-joints") == Some(true)
+                            && flag("brick-mortar-checked") == Some(false),
+                        &format!("double joints enable unchecked mortar: {}", draft()),
+                    )?;
+                }
+            }
+            53 | 88 => {}
             28..=30 => click(ctx, raw, n - 28, "brick-mortar")?,
             31 | 39 | 74 => {
                 check(
                     self.app.drafting.modal()
                         && flag("brick-project-enabled") == Some(true)
                         && dims() == Some(if n == 74 { builtin } else { chile }),
-                    "enable project action for selected size",
+                    &format!("enable project action for selected size: {}", draft()),
                 )?;
+                if n == 31 {
+                    check(
+                        flag("brick-mortar-checked") == Some(true),
+                        &format!("toggle mortar before project review: {}", draft()),
+                    )?;
+                }
                 if n == 39 {
                     verify(false, true)?;
                     check(
@@ -14438,7 +14492,7 @@ impl Replay {
         Ok(())
     }
 
-    fn stored_view_scene(&self) -> Result<serde_json::Value, String> {
+    pub(super) fn stored_view_scene(&self) -> Result<serde_json::Value, String> {
         let bytes = self.app.native.as_ref().unwrap().save(
             self.app.session.as_deref().unwrap(),
             self.app.modeling.revision().unwrap(),

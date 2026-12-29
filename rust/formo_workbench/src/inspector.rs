@@ -2400,31 +2400,34 @@ impl Workbench {
                                 }
                                 if !in_context { return; }
                             }
-                            if self.is_native() && self.enabled(Action::MakeGroup, ui.ctx()) {
-                                self.menu_item(ui, Action::MakeGroup);
-                            }
-                            for action in [
-                                Action::EnterGroup,
-                                Action::Rename,
-                                Action::RenameSelection,
-                                Action::EditSolidText,
-                                Action::MakeComponent,
-                                Action::MakeUnique,
-                                Action::ReplaceComponent,
-                                Action::SplitComponent,
-                                Action::AssignLayer,
-                                Action::Hide,
-                                Action::Show,
-                                Action::Lock,
-                                Action::Unlock,
-                                Action::Explode,
-                                Action::Delete,
-                            ] {
-                                if self.enabled(action, ui.ctx()) {
-                                    self.menu_item(ui, action);
+                            let current = in_context && (self.selected.contains(&id) || self.hidden_selection.contains(&id));
+                            self.member_menu_rows(ui, current, |app, ui, explain_unique| {
+                                if app.is_native() && app.enabled(Action::MakeGroup, ui.ctx()) {
+                                    app.menu_item(ui, Action::MakeGroup);
                                 }
-                            }
-                            self.selection_menu(ui, true);
+                                for action in [
+                                    Action::EnterGroup,
+                                    Action::Rename,
+                                    Action::RenameSelection,
+                                    Action::EditSolidText,
+                                    Action::MakeComponent,
+                                    Action::MakeUnique,
+                                    Action::ReplaceComponent,
+                                    Action::SplitComponent,
+                                    Action::AssignLayer,
+                                    Action::Hide,
+                                    Action::Show,
+                                    Action::Lock,
+                                    Action::Unlock,
+                                    Action::Explode,
+                                    Action::Delete,
+                                ] {
+                                    if app.enabled(action, ui.ctx()) || action == Action::MakeUnique && explain_unique {
+                                        app.menu_item(ui, action);
+                                    }
+                                }
+                                app.selection_menu(ui, true);
+                            });
                         });
                     });
                 }

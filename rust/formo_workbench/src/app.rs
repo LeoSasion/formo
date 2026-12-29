@@ -436,6 +436,8 @@ pub struct Workbench {
     #[cfg(not(target_arch = "wasm32"))]
     rotating_from_move: bool,
     alternate_mode: bool,
+    // Keep an unavailable copy armed until Ctrl or Esc, never fall back to moving originals.
+    part_copy_blocked: bool,
     plane: modeling_tools::DrawingPlane,
     scale_uniform: bool,
     shift_down: bool,
@@ -742,6 +744,7 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             rotating_from_move: false,
             alternate_mode: false,
+            part_copy_blocked: false,
             plane: Default::default(),
             scale_uniform: false,
             shift_down: false,
@@ -899,11 +902,32 @@ impl Workbench {
                 }
                 match crate::native::command(&command, &self.objects) {
                     Ok(mut request) => {
-                        if command["op"] == "component_unique" {
-                            self.name_unique_components(&mut request);
-                        }
                         use crate::native::RetainedRows;
                         let retained = match command["op"].as_str() {
+                            Some("component_unique") if !self.edit_path.is_empty() => {
+                                use formo_api::{Step, Target};
+                                let Some(targets) = self.member_unique_targets() else { return };
+                                if request.steps.len() != targets.len()
+                                    || !request.steps.iter().zip(targets).all(|(step, expected)| {
+                                        matches!(step, Step::MakeUnique { target: Target::Id { id } }
+                                            if id.as_str() == expected)
+                                    })
+                                {
+                                    return;
+                                }
+                                // The commands follow model order. Keep the full selection
+                                // separately in pick order, including unchanged companions.
+                                (self.selected.len() > 1).then(|| {
+                                    let (whole, parts) = self.part_selection.as_ref().map_or_else(
+                                        || (self.selected.clone(), Default::default()),
+                                        |p| p.split_owners(),
+                                    );
+                                    RetainedRows::UniqueMember {
+                                        path: self.python_console.edit_ids.clone(),
+                                        geometry: formo_core::model::CopiedSelection { whole, parts },
+                                    }
+                                })
+                            }
                             Some("component_unique") if self.geometry_with_project_rows() => {
                                 if !self.can_retain_project_rows() || !self.hidden_selection.is_empty() {
                                     return;
@@ -947,6 +971,9 @@ impl Workbench {
                             }
                             _ => None,
                         };
+                        if command["op"] == "component_unique" {
+                            self.name_unique_components(&mut request);
+                        }
                         self.submit_native_edit(ctx, request, update, retained);
                     }
                     Err(error) => {
@@ -1665,6 +1692,12 @@ impl Workbench {
         #[cfg(not(target_arch = "wasm32"))]
         let same_selection = accept_selection && self.session.as_ref() == Some(&snapshot.session);
         #[cfg(not(target_arch = "wasm32"))]
+        let prior_hits = if same_selection && snapshot.unique_selection {
+            self.part_selection.as_ref().filter(|p| p.partial() && p.matches(&self.selected)).cloned()
+        } else {
+            None
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let keep_picture_pick = snapshot.layer_controls_only && same_selection
             && snapshot.edit_path.is_empty()
             && !self.reference_selection().is_empty();
@@ -1698,6 +1731,9 @@ impl Workbench {
             self.array_seed = None;
             self.last_drawing = None;
             self.confirmed_value = None;
+            if self.part_copy_blocked {
+                self.clear_single_use_mode();
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         let mut independent_paste = false;
@@ -2345,7 +2381,7 @@ impl Workbench {
             if let Some(materials) = snapshot.reference_layer_pick {
                 self.restore_reference_layer_pick(&materials);
             } else if let Some(rows) = snapshot.history_selection {
-                self.restore_history_selection(*rows);
+                self.restore_history_selection(*rows, prior_hits.as_deref());
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -2420,7 +2456,11 @@ impl Workbench {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn restore_history_selection(&mut self, rows: crate::api::HistorySelection) {
+    fn restore_history_selection(
+        &mut self,
+        rows: crate::api::HistorySelection,
+        prior_hits: Option<&crate::viewport::PartSelection>,
+    ) {
         // A welded member's owner can include untouched faces. Never retain
         // the fallback object selection when its exact parts are unavailable.
         self.selected.clear();
@@ -2465,7 +2505,16 @@ impl Workbench {
             }
             self.selected = rows.whole;
         } else {
-            let Some(parts) = self.viewport.regroup_parts(rows) else { return };
+            // Only a definition-only edit in the same scope can reuse a hit.
+            // Always rebuild visibility, source indices and preview outlines.
+            let prior_hits = prior_hits.filter(|old| {
+                let (whole, parts) = old.split_owners();
+                whole == rows.whole && parts == rows.parts
+            });
+            let Some(mut parts) = self.viewport.regroup_parts(rows) else { return };
+            if let Some(previous) = prior_hits {
+                parts = parts.with_prior_hits(previous);
+            }
             self.selected = parts.ids();
             self.part_selection = Some(parts);
         }
@@ -2495,6 +2544,7 @@ impl Workbench {
     fn clear_single_use_mode(&mut self) {
         if matches!(self.tool, Tool::Move | Tool::Rotate | Tool::Extrude | Tool::Line) {
             self.alternate_mode = false;
+            self.clear_part_copy_warning();
         }
     }
 
@@ -2650,6 +2700,7 @@ impl Workbench {
         self.error = None;
         self.control_tap = Default::default();
         self.alternate_mode = self.is_native() && tool == Tool::Protractor;
+        self.part_copy_blocked = false;
         self.scale_uniform = false;
         self.shift_down = false;
         self.value_text.clear();
@@ -2904,6 +2955,9 @@ impl Workbench {
     }
 
     fn begin_selection_change(&mut self) {
+        if self.part_copy_blocked {
+            self.clear_single_use_mode();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         { self.reference_image.selected.clear(); }
         #[cfg(not(target_arch = "wasm32"))]
@@ -4160,19 +4214,11 @@ impl Workbench {
                 } else {
                     self.control_tap.press_changed(control_press, input.modifiers, &input.events)
                 };
-                let can_copy = self.is_native()
-                    && match &self.gesture {
-                        Gesture::MoveLinked { grip, .. } => self
-                            .part_selection
-                            .as_ref()
-                            .map_or(grip.kind != "vertex", |p| {
-                                p.parts().all(|p| p.closed() || p.has_geometry() && p.vertices.is_empty())
-                            }),
-                        Gesture::MoveBoundary { .. } => self.part_selection.is_some(),
-                        _ => false,
-                    };
+                let linked_toggle = self.is_native()
+                    && (matches!(self.gesture, Gesture::MoveLinked { .. })
+                        || matches!(self.gesture, Gesture::MoveBoundary { .. }) && self.part_selection.is_some());
                 if toggled && self.gesture.section_motion().is_none()
-                    && (can_copy
+                    && (linked_toggle
                         || !self.gesture.linked()
                             && !matches!(self.gesture, Gesture::MoveBoundary { .. }))
                 {
@@ -4191,8 +4237,13 @@ impl Workbench {
                         ) {
                             self.last_drawing = None;
                         }
-                        if can_copy && self.part_selection.is_some() {
-                            self.start_selected_move();
+                        if self.is_native() && matches!(self.tool, Tool::Move | Tool::Rotate) {
+                            self.toggle_part_copy(linked_toggle);
+                            if self.part_copy_blocked {
+                                // A shortcut in this same Ctrl hold must not
+                                // turn a rejected copy into a move on release.
+                                self.control_tap.consume_hold(input.modifiers.ctrl);
+                            }
                         }
                     }
                 }

@@ -26,6 +26,9 @@ pub(super) struct Confirmation {
     dimensions: Vec<(usize, String)>,
     path: Vec<String>,
     parts: Option<Arc<PartSelection>>,
+    // Keep the actual pick for identity checks. Only these complete loose
+    // members use an edge/face-only projection throughout this review.
+    complete_members: std::collections::HashSet<String>,
     split_members: Option<Vec<(String, String)>>,
     remove_group: bool,
     hover: Option<(HoverTarget, egui::Pos2)>,
@@ -76,6 +79,7 @@ impl Confirmation {
             path: vec![],
             instances: vec![],
             parts: None,
+            complete_members: Default::default(),
             split_members: None,
             remove_group: false,
             hover: None,
@@ -101,12 +105,35 @@ impl Confirmation {
         }
     }
 
-    fn same_parts(&self, current: Option<&Arc<PartSelection>>) -> bool {
-        match (&self.parts, current.filter(|p| p.partial())) {
+    fn same_parts(&self, app: &Workbench) -> bool {
+        if !self.complete_members.is_empty()
+            && (app.edit_instances.is_some() || app.edit_path.len() != self.path.len())
+        {
+            return false;
+        }
+        match (&self.parts, app.part_selection.as_ref().filter(|p| p.partial())) {
             (None, None) => true,
             (Some(before), Some(now)) => Arc::ptr_eq(before, now),
             _ => false,
         }
+    }
+
+    fn reviewed_owners(
+        &self,
+    ) -> (
+        Vec<String>,
+        std::collections::BTreeMap<String, Vec<formo_api::Element>>,
+    ) {
+        let Some(pick) = &self.parts else {
+            return (self.ids.clone(), Default::default());
+        };
+        let (whole, mut parts) = pick.split_owners();
+        for (id, rows) in &mut parts {
+            if self.complete_members.contains(id) {
+                rows.retain(|e| e.kind != formo_api::ElementKind::Vertex);
+            }
+        }
+        (whole, parts)
     }
 
     fn still_current(
@@ -652,6 +679,40 @@ impl Workbench {
         self.review_removal(None);
     }
 
+    fn review_complete_members(&self, review: &mut Confirmation, delete: bool) {
+        let Some(pick) = &review.parts else { return };
+        for p in pick.parts().filter(|p| !p.whole) {
+            let Some(source) = self.viewport.copy_source(&p.id) else {
+                continue;
+            };
+            if !source.selection_covers_mesh(p.edges.len(), p.faces.len()) {
+                continue;
+            }
+            if !p.vertices.is_empty() {
+                // Additive picks are ordered by original row index. Require
+                // every row exactly once, not a count padded by stale hits.
+                if !delete
+                    || !p.edges.iter().copied().eq(0..p.edges.len())
+                    || !p.faces.iter().copied().eq(0..p.faces.len())
+                    || !self
+                        .layer_owner(&p.id)
+                        .is_some_and(|o| o.editable && !o.hidden && !o.locked)
+                    || p.edges.iter().any(|&i| {
+                        source.visible_edge_softness(i).is_none()
+                            || source.edge_attributes(i).is_some_and(|a| a.protected)
+                    })
+                    || p.faces.iter().any(|&i| {
+                        source.face_attributes(i).is_some_and(|a| a.hidden || a.protected)
+                    })
+                    || !self.viewport.can_copy_part(p)
+                {
+                    continue;
+                }
+            }
+            review.complete_members.insert(p.id.clone());
+        }
+    }
+
     fn review_removal(&mut self, cut: Option<Box<super::native_clipboard::Clip>>) {
         if self.dialog.is_some() || self.confirm.is_some() || self.busy || !self.is_native() {
             return;
@@ -815,24 +876,23 @@ impl Workbench {
             );
             return;
         }
+        if !confirmation.path.is_empty() && self.edit_instances.is_none() {
+            self.review_complete_members(
+                &mut confirmation,
+                cut.is_none() && self.tool != super::Tool::Erase,
+            );
+        }
         if !confirmation.path.is_empty()
             && self.edit_instances.is_none()
             && confirmation.parts.as_ref().is_none_or(|parts| {
                 parts.parts().all(|p| {
-                    p.closed()
-                        || p.vertices.is_empty()
-                            && self.viewport.copy_source(&p.id).is_some_and(|s| {
-                                s.selection_covers_mesh(p.edges.len(), p.faces.len())
-                            })
+                    p.closed() || confirmation.complete_members.contains(&p.id)
                 })
             })
             && let Some(host) = &self.native
         {
             use formo_core::model::GroupRemovalReview::*;
-            let (whole, parts) = confirmation.parts.as_ref().map_or_else(
-                || (confirmation.ids.clone(), Default::default()),
-                |p| p.split_owners(),
-            );
+            let (whole, parts) = confirmation.reviewed_owners();
             let instances: Vec<_> = confirmation
                 .instances
                 .iter()
@@ -965,7 +1025,7 @@ impl Workbench {
                 &self.hidden_selection,
             )
             || self.python_console.edit_ids != state.path
-            || !state.same_parts(self.part_selection.as_ref())
+            || !state.same_parts(self)
             || !state.same_rows(self)
             || state.hover.is_some()
                 && (!self.same_hover_target(state) || !self.hover_scope_available())
@@ -982,10 +1042,7 @@ impl Workbench {
             return;
         }
         let job = if state.remove_group {
-            let (whole, parts) = state.parts.as_ref().map_or_else(
-                || (state.ids.clone(), Default::default()),
-                |p| p.split_owners(),
-            );
+            let (whole, parts) = state.reviewed_owners();
             Job::ConfirmedEmptyGroup {
                 whole,
                 instances: state.instances.iter().map(|(_, id)| id.clone()).collect(),
@@ -1007,9 +1064,12 @@ impl Workbench {
                 .is_some_and(|p| p.parts().any(|part| part.closed()))
                 || !state.path.is_empty() && state.parts.is_none())
             .then(|| state.instances.iter().map(|(_, id)| id.clone()).collect());
-            let (whole, parts) = match state.parts.take() {
-                Some(parts) => parts.split_owners(),
-                None => (std::mem::take(&mut state.ids), Default::default()),
+            let (whole, parts) = if state.parts.is_some() {
+                let rows = state.reviewed_owners();
+                state.parts = None;
+                rows
+            } else {
+                (std::mem::take(&mut state.ids), Default::default())
             };
             Job::ConfirmedErase {
                 reviewed,
@@ -1052,7 +1112,7 @@ impl Workbench {
             || self.confirm.is_some()
             || !self.is_native()
             || self.python_console.edit_ids != state.path
-            || !state.same_parts(self.part_selection.as_ref())
+            || !state.same_parts(self)
             || !state.same_rows(self)
             || state.hover.is_some()
                 && (!self.same_hover_target(state) || !self.hover_scope_available())
@@ -1211,7 +1271,12 @@ impl Workbench {
             }
         }
         if let Some(parts) = &state.parts {
-            let [points, edges, faces] = parts.counts();
+            let [_, edges, faces] = parts.counts();
+            let points: usize = parts
+                .parts()
+                .filter(|p| !state.complete_members.contains(&p.id))
+                .map(|p| p.vertices.len())
+                .sum();
             ui.label(format!(
                 "{} {} · {} {} · {} {}",
                 points,
@@ -1361,14 +1426,7 @@ impl Workbench {
                 ui.label(format!("{name} · {label}"));
             } else if let Some(parts) = &state.parts {
                 let part = parts.parts().find(|p| &p.id == id);
-                let member = !state.path.is_empty()
-                    && self.edit_instances.is_none()
-                    && part.is_some_and(|p| {
-                        p.vertices.is_empty()
-                            && self.viewport.copy_source(id).is_some_and(|s| {
-                                s.selection_covers_mesh(p.edges.len(), p.faces.len())
-                            })
-                    });
+                let member = state.complete_members.contains(id);
                 let scope = if member {
                     self.t("Entire group member", "删除整个组内成员")
                 } else if part.is_some_and(|p| p.whole) {

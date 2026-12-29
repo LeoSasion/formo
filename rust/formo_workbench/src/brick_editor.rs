@@ -41,6 +41,15 @@ fn mark(_response: &egui::Response, _name: &str) {
         _response
             .ctx
             .data_mut(|d| d.insert_temp(egui::Id::new(_name), _response.rect.center()));
+        if matches!(_name, "brick-preset-2" | "brick-preset-0" | "brick-joints-2") {
+            let hit = (
+                _response.interact_rect,
+                _response.enabled(),
+                _response.contains_pointer(),
+                _response.rect.height(),
+            );
+            _response.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("brick-hit", _name)), hit));
+        }
     }
 }
 
@@ -507,7 +516,9 @@ impl Workbench {
                     .map_or(self.t("Custom", "自定义"), |p| p.0)
             };
             field_row(ui, self.t("Preset", "规格"), |ui| {
-                let combo = chrome::combo_box("brick-presets")
+                // egui remembers popup size and scroll state by ID. A three-row
+                // concrete list must not clip the fourth row of a longer list.
+                let combo = chrome::combo_box(("brick-presets", presets.len()))
                     .width(ui.available_width())
                     .selected_text(label)
                     .show_ui(ui, |ui| {
@@ -646,6 +657,11 @@ impl Workbench {
                     self.t("Fill joints with grey mortar", "用浅灰色填充双线间的砂浆"),
                 );
                 mark(&option, "brick-mortar");
+                #[cfg(feature = "qa-benchmark")]
+                ctx.data_mut(|d| {
+                    d.insert_temp(egui::Id::new("brick-double-joints"), option.enabled());
+                    d.insert_temp(egui::Id::new("brick-mortar-checked"), editor.mortar);
+                });
             });
             chrome::dialog_footer(ui, |ui| {
                 let ready = size.is_some() && !self.busy && !choosing

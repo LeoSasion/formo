@@ -876,6 +876,16 @@ pub enum Step {
     MakeUnique {
         target: Target,
     },
+    /// Workbench only. Detach one shared leaf under an ordinary open group.
+    /// The path ends at the parent. The handle includes the selected child.
+    MakeUniqueMember {
+        #[schemars(length(min = 1, max = 32))]
+        path: Vec<String>,
+        id: String,
+        expected: MeshHandle,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// Extract the selected faces (including their rings) and loose edges.
     CopyElements {
         target: Target,
@@ -915,6 +925,15 @@ pub enum Step {
     GroupMembers {
         path: Vec<String>,
         name: String,
+        selections: Vec<ElementSelection>,
+    },
+    /// Workbench only. Make a leaf component from original rows of one
+    /// independent child. The path ends at its open, independent parent.
+    ComponentMembers {
+        #[schemars(length(min = 1, max = 32))]
+        path: Vec<String>,
+        name: String,
+        #[schemars(length(min = 1, max = 1))]
         selections: Vec<ElementSelection>,
     },
     /// Place the immediately preceding profile or stroke inside

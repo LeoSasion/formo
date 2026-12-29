@@ -533,6 +533,7 @@ impl super::Geometry {
             id.clone(),
             BoundaryGrip {
                 edge,
+                base: None,
                 line: motion.line,
                 kind: motion.kind,
                 direction: motion.direction,

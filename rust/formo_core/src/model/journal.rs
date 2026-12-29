@@ -143,6 +143,10 @@ impl super::Patch {
     /// occurrences still contributes just one hint per topic.
     pub(super) fn topics(&self, changes: &Changes, topology: bool) -> Vec<EventTopic> {
         use EventTopic::*;
+        let unique_member = self
+            .member_property
+            .as_ref()
+            .is_some_and(|p| p.unique_id().is_some());
         let new_geometry = self.member_edit.is_some()
             || self.piece_swap.is_some()
             || super::hierarchy::walk(&self.created).any(|row| row.mesh.is_some())
@@ -150,7 +154,7 @@ impl super::Patch {
         let geometry = new_geometry
             || self.replacement.is_some()
             || self.replaced_group.is_some()
-            || !self.geometry.is_empty()
+            || !self.geometry.is_empty() && !unique_member
             || !self.definitions.is_empty()
             || changes
                 .reparented
@@ -159,10 +163,16 @@ impl super::Patch {
         let definitions = changes
             .definitions
             .iter()
-            .any(|d| d.geometry || d.membership);
+            .any(|d| d.geometry || d.membership)
+            || unique_member
+            || self
+                .member_edit
+                .as_ref()
+                .is_some_and(|edit| edit.component_id().is_some());
         use super::document::MemberValue;
         let property = self.member_property.as_ref().and_then(|p| p.values.values().next());
-        let mut placements = matches!(property, Some(MemberValue::Locked(_)))
+        let mut placements = unique_member
+            || matches!(property, Some(MemberValue::Locked(_)))
             || !self.scene_visibility.roots.is_empty()
             || self.member_frame.is_some()
             || !self.created.is_empty()

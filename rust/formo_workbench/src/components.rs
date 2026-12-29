@@ -394,13 +394,177 @@ impl Components {
 
 impl Workbench {
     pub(super) fn component_targets(&self) -> Vec<String> {
+        let selected = super::id_membership(self.selected.iter(), self.outliner_groups.len());
         self.outliner_groups
             .iter()
             .filter(|group| {
-                group.component && !group.billboard && self.selected.contains(&group.id)
+                group.component && !group.billboard && selected(&group.id)
             })
             .map(|group| group.id.clone())
             .collect()
+    }
+
+    // Called only for a disabled command. A selected closed group does not
+    // count as selecting its nested components.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn member_unique_hint(&self) -> Option<&'static str> {
+        if !self.is_native() || self.busy || self.session.is_none() || self.sheets_active()
+            || self.edit_path.is_empty() || self.selected.is_empty() && self.hidden_selection.is_empty()
+        {
+            return None;
+        }
+        let path = &self.python_console.edit_ids;
+        let selected = super::id_membership(
+            self.selected.iter().chain(&self.hidden_selection), self.outliner_groups.len(),
+        );
+        let mut count = 0;
+        let mut blocked = false;
+        let mut outside = path.len() != self.edit_path.len();
+        for row in self.outliner_groups.iter().filter(|r| r.component && selected(&r.id)) {
+            count += 1;
+            blocked |= !row.member_unique;
+            outside |= row.depth != path.len() || row.parent.as_ref() != path.last();
+        }
+        if count == 0 {
+            return None;
+        }
+        if self.edit_instances.is_some() {
+            return Some(self.t(
+                "Exit component editing and select instances in their parent group.",
+                "请先退出组件编辑，再在所属组中选择实例。",
+            ));
+        }
+        if count >= formo_api::MAX_STEPS {
+            return Some(self.t(
+                "Make up to 255 components unique at once. Select fewer instances.",
+                "每次最多独立化 255 个组件，请减少选中的实例。",
+            ));
+        }
+        if let Some(pick) = self.part_selection.as_ref().filter(|p| p.matches(&self.selected)) {
+            let [vertices, edges, faces] = pick.counts();
+            if vertices != 0 {
+                return Some(self.t(
+                    "Deselect explicit vertices before making components unique.",
+                    "请先取消单独选中的顶点，再独立化组件。",
+                ));
+            }
+            if edges + faces > 131_072 {
+                return Some(self.t(
+                    "Select at most 131,072 edges and faces in total.",
+                    "选中的边和面合计不能超过 131,072 个。",
+                ));
+            }
+        }
+        if self.selected.len() > formo_api::MAX_OBJECT_EDITS {
+            return Some(self.t(
+                "Select at most 8,192 objects in total.",
+                "选中的对象合计不能超过 8,192 个。",
+            ));
+        }
+        if !self.hidden_selection.is_empty() || !self.selected_guides.is_empty()
+            || self.has_selected_annotations() || self.annotations.selected_plane.is_some()
+            || !self.reference_image.selected.is_empty()
+        {
+            return Some(self.t(
+                "Keep only visible geometry and instances selected in the open group.",
+                "请只保留当前组内可见的几何体和实例。",
+            ));
+        }
+        if !matches!(self.gesture, super::Gesture::Idle) && self.selected.len() > 1 {
+            return Some(self.t(
+                "Finish or cancel the current operation first.",
+                "请先完成或取消当前操作。",
+            ));
+        }
+        // The snapshot stores a joint eligibility bit, not a failure reason.
+        // A singleton and an unavailable peer must not be confused.
+        Some(if blocked && !outside {
+            self.t(
+                "Select shared components without children. Check that all instances, parent groups and layers are visible and unlocked.",
+                "仅支持没有子件的共享组件。请检查全部实例、父组及相关图层是否可见且未锁定。",
+            )
+        } else {
+            self.t(
+                "Reselect editable members directly inside the same open group.",
+                "请重新选择同一打开组内可编辑的直属成员。",
+            )
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn member_unique_targets(&self) -> Option<Vec<&str>> {
+        let path = &self.python_console.edit_ids;
+        if self.edit_instances.is_some() || path.is_empty() || path.len() != self.edit_path.len()
+            || !(1..=formo_api::MAX_OBJECT_EDITS).contains(&self.selected.len())
+            || !self.hidden_selection.is_empty() || !self.selected_guides.is_empty()
+            || self.has_selected_annotations() || self.annotations.selected_plane.is_some()
+            || !self.reference_image.selected.is_empty()
+            || (self.selected.len() == 1 && self.local_selection())
+            || (self.selected.len() > 1 && !matches!(self.gesture, super::Gesture::Idle))
+        {
+            return None;
+        }
+        // A closed sibling is retained by its placement. Its own descendants
+        // are outside this edit scope and are never additional detach targets.
+        let mut pending: HashSet<_> = self.selected.iter().collect();
+        if pending.len() != self.selected.len() {
+            return None;
+        }
+        // Resolve every selected component, including ineligible ones, in
+        // model order. Reserve the final step for collision-free renames.
+        let mut targets = Vec::new();
+        for row in &self.outliner_groups {
+            if !pending.remove(&row.id) {
+                continue;
+            }
+            let owner = self.layer_owner(&row.id)?;
+            if row.depth != path.len() || row.parent.as_ref() != path.last()
+                || row.billboard || row.solid_text || row.protected_text
+                || !owner.editable || owner.hidden || owner.locked
+            {
+                return None;
+            }
+            if row.component {
+                if !row.member_unique || targets.len() >= formo_api::MAX_STEPS - 1 {
+                    return None;
+                }
+                targets.push(row.id.as_str());
+            } else if owner.placement.is_some()
+                && self.viewport.editable_source(std::slice::from_ref(&row.id)).is_none()
+            {
+                return None;
+            }
+            if pending.is_empty() {
+                break;
+            }
+        }
+        if targets.is_empty() || !pending.is_empty() {
+            return None;
+        }
+        if let Some(pick) = &self.part_selection {
+            if !pick.matches(&self.selected) {
+                return None;
+            }
+            let mut remaining = 131_072usize;
+            for p in pick.parts() {
+                if !p.vertices.is_empty() {
+                    return None;
+                }
+                if p.closed() {
+                    if p.has_geometry() || self.layer_owner(&p.id)?.placement.is_some() {
+                        return None;
+                    }
+                } else {
+                    remaining = remaining.checked_sub(p.edges.len() + p.faces.len())?;
+                    if self.layer_owner(&p.id)?.placement.is_none() || p.whole
+                        || !p.has_geometry() || !self.editable_member_rows(p)
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(targets)
     }
 
     // Model order matches the Make Unique targets. Consume names as if the
@@ -412,11 +576,14 @@ impl Workbench {
             return;
         }
         let mut taken = HashMap::<String, usize>::new();
-        let mut roots = HashMap::new();
+        let mut candidates = HashMap::new();
         for row in &self.outliner_groups {
             *taken.entry(row.name.clone()).or_default() += 1;
-            if row.depth == 0 && row.component {
-                roots.insert(row.id.as_str(), row.name.as_str());
+            if row.component && row.depth == self.edit_path.len()
+                && (row.depth == 0
+                    || row.member_unique && row.parent.as_ref() == self.python_console.edit_ids.last())
+            {
+                candidates.insert(row.id.as_str(), row.name.as_str());
             }
         }
         let mut targets = Vec::new();
@@ -428,7 +595,7 @@ impl Workbench {
             else {
                 return;
             };
-            let Some(&name) = roots.get(id.as_str()) else {
+            let Some(&name) = candidates.get(id.as_str()) else {
                 return;
             };
             if taken[name] <= 1 {
@@ -516,7 +683,9 @@ impl Workbench {
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.is_native() && (self.component_from_parts() || self.selected.len() > 1) {
+        if self.is_native()
+            && (!self.edit_path.is_empty() || self.component_from_parts() || self.selected.len() > 1)
+        {
             let part = if let Some(part) = &self.part_selection {
                 part.clone()
             } else {
@@ -525,7 +694,18 @@ impl Workbench {
                 match self.viewport.select_rows(&self.selected, false, &[], None) {
                     Some(crate::viewport::BoundaryPick::Selected(p))
                         if p.parts().count() == self.selected.len()
-                            && p.parts().all(|row| row.whole && row.has_geometry()) => p,
+                            && p.parts().all(|row| {
+                                // Group edits deliberately keep even a full pick
+                                // as loose rows. Never infer a whole mesh from
+                                // just the visible subset of a hidden boundary.
+                                row.has_geometry() && if self.edit_path.is_empty() {
+                                    row.whole
+                                } else {
+                                    self.viewport.copy_source(&row.id).is_some_and(|source| {
+                                        source.selection_covers_mesh(row.edges.len(), row.faces.len())
+                                    })
+                                }
+                            }) => p,
                     _ => {
                         self.command_notice = Some((_ctx.input(|i| i.time) + 4., self.t(
                             "Select complete, visible meshes to make one component.",
@@ -535,6 +715,13 @@ impl Workbench {
                     }
                 }
             };
+            if !self.edit_path.is_empty() && !self.editable_member_rows(&part) {
+                self.command_notice = Some((_ctx.input(|i| i.time) + 4., self.t(
+                    "Select visible, unprotected edges or faces in this group.",
+                    "请在当前组内选择可见且未受保护的边或面。",
+                ).into()));
+                return;
+            }
             self.name_dialog(
                 NameTarget::LocalComponent {
                     rows: RowTargets::capture(self),

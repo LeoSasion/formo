@@ -2408,6 +2408,12 @@ impl<'a, H: Host> Batch<'a, H> {
                 height,
             } => self.set_component_height(target, expected, height * scale),
             Step::MakeUnique { target } => self.make_unique(target),
+            Step::MakeUniqueMember {
+                path,
+                id,
+                expected,
+                name,
+            } => self.make_unique_member(path, id, expected, name),
             Step::CopyElements {
                 target,
                 expected,
@@ -2496,6 +2502,11 @@ impl<'a, H: Host> Batch<'a, H> {
                 name,
                 selections,
             } => self.group_members(path, name, selections),
+            Step::ComponentMembers {
+                path,
+                name,
+                selections,
+            } => self.component_members(path, name, selections),
             Step::UngroupMember { path, id } => self.ungroup_member(path, id),
             Step::Terrain { edit } => self.terrain(edit),
             Step::SolidText {
