@@ -13,6 +13,8 @@ pub(super) use family::{Family, FamilyLink};
 pub mod display;
 mod layer_rename;
 pub(super) use layer_rename::{ResourceKind, ResourceRename};
+mod layer_usage;
+pub use layer_usage::LayerUsage;
 mod loose;
 mod member_join;
 mod member_motion;
@@ -86,6 +88,7 @@ pub struct Document {
     index: HashMap<String, usize>,
     materials: super::Palette,
     layers: Vec<Layer>,
+    layer_folders: Vec<formo_api::LayerFolder>,
     plugin_data: super::data::Records,
     // The cursor changes monotonically, but undo can return to a save point.
     history_state: u64,
@@ -138,6 +141,7 @@ impl Default for Document {
             index: HashMap::new(),
             materials: super::Palette::new(),
             layers: vec![Layer::new(DEFAULT_LAYER.into())],
+            layer_folders: Vec::new(),
             plugin_data: Default::default(),
             undo_limit: Self::DEFAULT_UNDO_LIMIT,
             undo: VecDeque::new(),
@@ -329,6 +333,21 @@ impl Document {
         &self.sections
     }
 
+    pub fn layer_folders(&self) -> &[formo_api::LayerFolder] {
+        &self.layer_folders
+    }
+
+    /// Source and destination of the next redo, if it removes a layer.
+    /// Bind a new confirmation to the current revision before replay.
+    pub fn pending_layer_removal(&self) -> Option<(&str, &str)> {
+        self.redo.last()?.patch.resource_rename.as_ref()?.layer_merge()
+    }
+
+    /// Export the current layer standard without changing document history.
+    pub fn export_layer_template(&self) -> Result<String> {
+        super::layer_template::export(&self.layers, &self.layer_folders, &self.lines)
+    }
+
     /// Export project line types in paper millimetres without changing history.
     pub fn export_lin(&self) -> Result<String> {
         super::lin::export(&self.lines.custom)
@@ -378,7 +397,10 @@ impl Document {
         super::execute_controlled(self, access, request, control, source)
     }
 
-    fn publish_resources(&mut self, patch: &Patch, forward: bool) {
+    fn publish_resources(&mut self, patch: &mut Patch, forward: bool) {
+        if let Some(folders) = &mut patch.layer_folders {
+            std::mem::swap(&mut self.layer_folders, folders);
+        }
         if let Some(rename) = &patch.resource_rename {
             rename.apply(self, forward);
         }
@@ -394,6 +416,8 @@ impl Document {
                 };
                 layer.visible = state.visible;
                 layer.locked = state.locked;
+                layer.printable = state.printable;
+                layer.folder.clone_from(&state.folder);
                 layer.hatch = state.hatch;
                 layer.linetype = state.linetype;
                 layer.lin.clone_from(&state.lin);
@@ -757,6 +781,7 @@ impl Document {
             dimensions: scene.dimensions,
             materials: scene.materials,
             layers: scene.layers,
+            layer_folders: scene.layer_folders,
             plugin_data: scene.plugin_data,
             objects: scene.objects,
             kept: scene.kept,
@@ -835,7 +860,16 @@ impl Document {
         }
         // Prove every field against the Qt encoding before switching to the
         // native scene table. Its IDs and derived render fields can grow the file.
+        let upgrade_print = doc
+            .workbench
+            .as_mut()
+            .is_some_and(|w| std::mem::take(&mut w.legacy_print));
         let upgrade_hatches = doc.workbench.as_mut().is_some_and(|w| std::mem::take(&mut w.legacy_hatch_options));
+        let legacy_folders = doc.workbench.as_mut().and_then(|w| w.legacy_layer_folders.take());
+        let upgrade_folders = legacy_folders.is_some();
+        if let Some(raw) = legacy_folders {
+            doc.layer_folders = raw.convert(&doc.layers)?;
+        }
         let legacy = doc.workbench.as_mut().and_then(|w| w.legacy_scenes.take());
         let upgrade_scenes = legacy.is_some();
         if let Some(mut legacy) = legacy {
@@ -858,7 +892,7 @@ impl Document {
             }
             doc.scenes = book;
         }
-        let size = if upgrade_hatches || upgrade_scenes {
+        let size = if upgrade_print || upgrade_hatches || upgrade_scenes || upgrade_folders {
             drop(encoded);
             doc.write_fm_limited(std::io::sink(), super::MAX_NATIVE_FILE_BYTES)
                 .map_err(|_| output::too_large())?
@@ -939,6 +973,7 @@ impl Document {
             &tree,
             &self.materials,
             &self.layers,
+            &self.layer_folders,
             &dimensions,
             &self.plugin_data,
             super::fm::Presentation {
@@ -1308,9 +1343,14 @@ impl Host for Document {
         entry.is_some_and(|entry| entry.receipt.writes_resources)
     }
 
+    fn redo_removes_layer(&self) -> bool {
+        self.pending_layer_removal().is_some()
+    }
+
     fn redo_removes(&self) -> bool {
         self.redo.last().is_some_and(|e| {
-            e.patch.removal.is_some()
+            self.redo_removes_layer()
+                || e.patch.removal.is_some()
                 || e.patch.guide_removal.is_some()
                 || e.patch
                     .group_change
@@ -1323,6 +1363,9 @@ impl Host for Document {
                 || e.patch.reference_images.as_ref().is_some_and(|rows| rows.len() < self.reference_images.len())
                 || e.patch.removes_section
                 || e.patch.removes_scene
+                || e.patch.layer_folders.as_ref().is_some_and(|next| {
+                    next.len() < self.layer_folders.len()
+                })
                 || e.patch.texture_changes.iter().any(|c| c.removing)
                 || e.patch.lines.as_ref().is_some_and(|next| {
                     next.custom.len() < self.lines.custom.len()
@@ -1377,6 +1420,9 @@ impl Host for Document {
     }
     fn plan_resource_rename(&self, kind: ResourceKind, old: &str, new: &str) -> Result<ResourceRename> {
         ResourceRename::plan(self, kind, old, new)
+    }
+    fn plan_layer_merge(&self, old: &str, new: &str) -> Result<ResourceRename> {
+        ResourceRename::plan_layer_merge(self, old, new)
     }
     fn scene_roots(&self) -> Option<&[Creation]> {
         Some(&self.objects)
@@ -1555,6 +1601,10 @@ impl Host for Document {
         Ok(self.layers.iter().find(|layer| layer.name == name).cloned())
     }
 
+    fn layer_tree(&self) -> Option<(&[formo_api::LayerFolder], &[Layer])> {
+        Some((&self.layer_folders, &self.layers))
+    }
+
     fn layers(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Layer>)> {
         Ok((
             self.layers.len(),
@@ -1722,6 +1772,7 @@ impl Host for Document {
             && patch.plugin_data.is_empty()
             && patch.north_deg.is_none()
             && patch.scenes.is_none()
+            && patch.layer_folders.is_none()
         {
             return Ok(());
         }

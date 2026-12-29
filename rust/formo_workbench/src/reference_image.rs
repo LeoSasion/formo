@@ -159,14 +159,14 @@ impl Workbench {
         self.reference_image.selected = picks;
     }
 
-    pub(super) fn refresh_reference_selection(&mut self, keep_unchanged: bool) {
+    pub(super) fn refresh_reference_selection(&mut self, layer_controls_only: bool) {
         let previous = std::mem::take(&mut self.reference_image.selected);
         let mut refreshed = Vec::with_capacity(previous.len());
         let mut changed = false;
         for pick in previous {
             let Some((key, row)) = self.viewport.visible_reference(&pick.material) else { return };
             if self.session.as_ref() != Some(&pick.session) || row.locked || key != pick.texture
-                || row.layer != pick.layer
+                || (!layer_controls_only && row.layer != pick.layer)
             {
                 return;
             }
@@ -177,7 +177,7 @@ impl Workbench {
         }
         // Recheck every member before restoring the click order. Hiding or
         // locking a selected layer cannot leave a partial transform target.
-        if changed || keep_unchanged && refreshed.iter().all(|p| self.can_edit_reference(p)) {
+        if (changed || layer_controls_only) && refreshed.iter().all(|p| self.can_edit_reference(p)) {
             self.reference_image.selected = refreshed;
         }
     }

@@ -3,6 +3,7 @@ use eframe::egui::{
 };
 use serde_json::json;
 
+use super::layer_filter::{LayerFilter, LayerQuery, LayerState};
 use super::{Action, Panel, Tool, Workbench, actions::NameTarget, units::ValueTarget};
 use crate::{
     api::{Material, Update},
@@ -12,6 +13,9 @@ use crate::{
 const FIELD_EDGE: Color32 = Color32::from_rgb(184, 181, 175);
 const SEARCH_PAPER: Color32 = Color32::from_rgb(250, 249, 247);
 const SPLITTER: Color32 = Color32::from_rgb(212, 209, 203);
+
+#[path = "inspector/layer_folders.rs"]
+mod layer_folders;
 
 // A modifier can change again between a button event and the end of the frame.
 fn tree_pointer_modifiers(input: &egui::InputState, pressed: bool) -> egui::Modifiers {
@@ -33,6 +37,7 @@ fn tree_pointer_modifiers(input: &egui::InputState, pressed: bool) -> egui::Modi
 
 #[derive(Default)]
 pub(super) struct LayerRows {
+    folders: layer_folders::FolderRows,
     // Model membership never participates in row selection or batch actions.
     marked: std::collections::HashSet<String>,
     assignment: Option<(String, super::actions::RowTargets)>,
@@ -73,6 +78,7 @@ impl LayerRows {
     }
 
     fn single(&mut self, name: &str) {
+        self.folders.clear_selection();
         self.names.clear();
         self.names.insert(name.to_owned());
         self.anchor = Some(name.to_owned());
@@ -172,14 +178,21 @@ impl Workbench {
             return;
         }
         let next: Vec<bool> = if let Some(name) = target {
-            let multi = self.layer_rows.names.contains(name);
-            let keep = |n: &str| {
-                if multi {
-                    self.layer_rows.names.contains(n)
-                } else {
-                    n == name
+            // Isolation can also be invoked independently of the panel. Never
+            // use a cached row list after an edit or a model selection change.
+            let rows = if self.filtering_layers() {
+                let search = self.layer_search.clone();
+                let rows = self.layer_tree_rows(&search);
+                if !rows.iter().any(|r| r.layer.is_some() && r.name == name) {
+                    return;
                 }
+                rows
+            } else {
+                Vec::new()
             };
+            let selected = self.layer_rows.names.contains(name)
+                .then(|| self.selected_layer_tree_names(&rows));
+            let keep = |n: &str| selected.as_ref().map_or(n == name, |set| set.contains(n));
             if !self
                 .layers
                 .iter()
@@ -211,6 +224,12 @@ impl Workbench {
                 LayerSwitch::Isolate(next) => (Some(next[index]), None),
                 LayerSwitch::Visible(on) => (Some(*on), None),
                 LayerSwitch::Locked(on) => (None, Some(*on)),
+                LayerSwitch::Selection(names, visible, locked) => {
+                    if !names.contains(&l.name) {
+                        continue;
+                    }
+                    (*visible, *locked)
+                }
             };
             if visible.is_some_and(|on| on != l.visible) || locked.is_some_and(|on| on != l.locked)
             {
@@ -259,6 +278,7 @@ enum LayerSwitch {
     Isolate(Vec<bool>),
     Visible(bool),
     Locked(bool),
+    Selection(std::collections::BTreeSet<String>, Option<bool>, Option<bool>),
 }
 
 struct GroupDrag {
@@ -779,14 +799,16 @@ impl Workbench {
             self.layer_rows.keyboard_row = None;
             return false;
         }
-        if self.layer_rows.names.len() != 1
+        if self.layer_rows.names.len() + self.layer_rows.folders.selected.len() != 1
             || !ctx.input_mut(|i| {
                 i.modifiers.is_none() && i.consume_key(egui::Modifiers::NONE, egui::Key::F2)
             })
         {
             return false;
         }
-        if let Some(layer) = self.layers.iter().find(|l| {
+        if let Some(name) = self.layer_rows.folders.selected.first().cloned() {
+            self.start_folder_editor(Some(name), None);
+        } else if let Some(layer) = self.layers.iter().find(|l| {
             self.layer_rows.names.contains(&l.name)
                 && l.name != formo_api::DEFAULT_LAYER
                 && l.visible
@@ -805,26 +827,127 @@ impl Workbench {
         self.name_dialog(NameTarget::Layer(name.clone()), name);
     }
 
+    fn layer_filter_menu(&mut self, ui: &mut Ui, width: f32) -> bool {
+        let mut filter = self.layer_filter;
+        let title = |state| match state {
+            LayerState::All => self.t("All", "全部"),
+            LayerState::Visible => self.t("Visible", "可见"),
+            LayerState::Hidden => self.t("Hidden", "隐藏"),
+            LayerState::Locked => self.t("Locked", "锁定"),
+            LayerState::Unprinted => self.t("Unprinted", "不打印"),
+            LayerState::Selection => self.t("Selection", "选区"),
+            LayerState::Used => self.t("In use", "已使用"),
+            LayerState::Unused => self.t("Unused", "未使用"),
+        };
+        let mut label = title(filter.state).to_owned();
+        if filter.inverted {
+            label.insert_str(0, "≠ ");
+        }
+        let mut reset = false;
+        let button = chrome::combo_box("layer-filter")
+            .width(width)
+            .height(chrome::menu_list_height(430.))
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                ui.set_min_width(182.);
+                for state in [
+                    LayerState::All,
+                    LayerState::Visible,
+                    LayerState::Hidden,
+                    LayerState::Locked,
+                    LayerState::Unprinted,
+                    LayerState::Selection,
+                    LayerState::Used,
+                    LayerState::Unused,
+                ] {
+                    let option = chrome::combo_option(ui, &mut filter.state, state, title(state));
+                    #[cfg(any(test, feature = "qa-benchmark"))]
+                    layer_folders::qa(ui, &format!("qa-layer-filter-{state:?}").to_ascii_lowercase(), &option);
+                    if option.clicked() {
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                let invert = chrome::menu_row(
+                    ui, self.t("Invert filter", "反向筛选"), "", filter.inverted, true,
+                );
+                layer_folders::qa(ui, "qa-layer-filter-invert", &invert);
+                if invert.clicked() {
+                    filter.inverted = !filter.inverted;
+                    ui.close();
+                }
+                let clear = chrome::menu_row(
+                    ui, self.t("Reset filters", "清空筛选"), "", false, true,
+                );
+                layer_folders::qa(ui, "qa-layer-filter-reset", &clear);
+                if clear.clicked() {
+                    filter = LayerFilter::default();
+                    reset = true;
+                    ui.close();
+                }
+            })
+            .response;
+        layer_folders::qa(ui, "qa-layer-filter", &button);
+        button.on_hover_text(self.t(
+            "Filter the list without changing model visibility or selection.",
+            "仅筛选列表，保留模型可见性和选区。",
+        ));
+        if reset {
+            self.layer_search.clear();
+        }
+        let changed = reset || self.layer_filter != filter;
+        self.layer_filter = filter;
+        changed
+    }
+
+    fn layer_search_bar(&mut self, ui: &mut Ui, controls: f32) {
+        let hint = self.t("Search…", "搜索…");
+        let native = self.is_native();
+        let filter_width = if self.chinese { 96. } else { 124. };
+        let menu = if native {
+            filter_width + ui.spacing().item_spacing.x
+        } else {
+            0.
+        };
+        let input = ui.add_sized(
+            [(ui.available_width() - controls - menu).max(42.), 29.0],
+            egui::TextEdit::singleline(&mut self.layer_search)
+                .id_salt("layer-search")
+                .hint_text(hint)
+                .background_color(SEARCH_PAPER),
+        );
+        layer_folders::qa(ui, "qa-layer-search", &input);
+        let changed = input.changed();
+        input.on_hover_text(self.t(
+            "Search layer and folder names. * matches any text and ? matches one character.",
+            "按图层或目录名搜索。* 匹配任意文字，? 匹配一个字符。",
+        ));
+        if (native && self.layer_filter_menu(ui, filter_width)) || changed {
+            self.layer_rows = LayerRows {
+                marked: std::mem::take(&mut self.layer_rows.marked),
+                folders: self.layer_rows.folders.filtered(),
+                ..Default::default()
+            };
+        }
+    }
+
     fn layers_panel(&mut self, ui: &mut Ui) {
-        self.panel_heading(ui, self.t("Layers", "图层"));
+        self.layer_folder_heading(ui);
+        let native = self.is_native() && self.edit_path.is_empty();
+        let controls = if native { 158.0 } else { 41.0 };
+        let compact = native && ui.available_width() < 350.;
+        if compact {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.;
+                self.layer_search_bar(ui, 0.);
+            });
+        }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
-            let hint = self.t("Filter layers…", "筛选图层…");
-            let native = self.is_native() && self.edit_path.is_empty();
-            let controls = if native { 158.0 } else { 41.0 };
-            if ui
-                .add_sized(
-                    [(ui.available_width() - controls).max(42.), 29.0],
-                    egui::TextEdit::singleline(&mut self.layer_search)
-                        .hint_text(hint)
-                        .background_color(SEARCH_PAPER),
-                )
-                .changed()
-            {
-                self.layer_rows = LayerRows {
-                    marked: std::mem::take(&mut self.layer_rows.marked),
-                    ..Default::default()
-                };
+            if compact {
+                ui.add_space((ui.available_width() - controls).max(0.));
+            } else {
+                self.layer_search_bar(ui, controls);
             }
             if native {
                 let all_visible = self.layers.iter().all(|l| l.visible);
@@ -886,27 +1009,20 @@ impl Workbench {
                 self.layer_order_menu(ui);
             }
             let action = Action::NewLayer;
-            if self
-                .icon_button(
-                    ui,
-                    "plus",
-                    action.label(self),
-                    self.enabled(action, ui.ctx()),
-                )
-                .clicked()
-            {
+            let add = self.icon_button(
+                ui,
+                "plus",
+                action.label(self),
+                self.enabled(action, ui.ctx()),
+            );
+            layer_folders::qa(ui, "qa-layer-new", &add);
+            if add.clicked() {
                 self.run(ui.ctx(), action);
             }
         });
         ui.add_space(7.0);
-        let search = self.layer_search.trim().to_lowercase();
-        let visible_rows: Vec<_> = self.layer_order.indices(&self.layers)
-            .iter()
-            .map(|&i| &self.layers[i])
-            .filter(|ly| search.is_empty() || ly.name.to_lowercase().contains(&search))
-            .cloned()
-            .collect();
-        let names: Vec<_> = visible_rows.iter().map(|l| l.name.as_str()).collect();
+        self.layer_folder_editor(ui);
+        let search = self.layer_search.trim().to_owned();
         let mut reveal = false;
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() {
@@ -915,6 +1031,7 @@ impl Workbench {
             // frame must not pull the list back to an unchanged selection.
             reveal = !marked.is_empty()
                 && marked != self.layer_rows.marked
+                && !self.filtering_layers()
                 && self.tool == Tool::Select
                 && !self.busy
                 && !self.document_modal()
@@ -927,13 +1044,40 @@ impl Workbench {
                     .is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
             self.layer_rows.marked = marked;
         }
-        for layer in &visible_rows {
+        let rows = self.layer_tree_rows(&search);
+        #[cfg(any(test, feature = "qa-benchmark"))]
+        ui.ctx().data_mut(|d| {
+            let shown: Vec<_> = rows.iter().map(|r| {
+                let kind = if r.layer.is_some() { "layer" } else { "folder" };
+                format!("{kind}:{}", r.name)
+            }).collect();
+            d.insert_temp(egui::Id::new("qa-layer-filter-rows"), shown);
+        });
+        if self.layer_usage_unavailable() {
+            ui.weak(self.t("Updating layer usage…", "正在更新图层用量…"));
+            if !self.busy {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
+            return;
+        }
+        let names: Vec<_> = rows.iter().filter(|r| r.layer.is_some()).map(|r| r.name.as_str()).collect();
+        for item in &rows {
+            let Some(index) = item.layer else {
+                self.layer_folder_row(ui, item, &rows, &mut reveal);
+                continue;
+            };
+            let layer = &self.layers[index].clone();
             ui.push_id(&layer.name, |ui| {
                 let current = self.active_layer == layer.name;
                 let selected = self.layer_rows.names.contains(&layer.name)
-                    || (self.layer_rows.anchor.is_none() && current);
+                    || (self.layer_rows.anchor.is_none() && self.layer_rows.folders.anchor.is_none() && current);
                 let native = self.is_native();
-                let (row, rect) = panel_row(ui, &layer.name, selected, native);
+                let tree = !self.layer_folders.is_empty();
+                let draggable = tree && self.folder_writable() && layer.name != formo_api::DEFAULT_LAYER;
+                let (row, rect) = panel_row(ui, &layer.name, selected, native, draggable);
+                if tree {
+                    self.layer_folder_drag(ui, &row, item, layer.folder.as_deref());
+                }
                 let marked = native && self.layer_rows.marked.contains(&layer.name);
                 let marker = row.rect.right_center() - Vec2::new(8., 0.);
                 if marked && reveal {
@@ -948,13 +1092,14 @@ impl Workbench {
                 );
                 let can_set_current = !self.busy
                     && (!native || self.edit_path.is_empty() && layer.visible && !layer.locked);
-                #[cfg(feature = "qa-benchmark")]
+                #[cfg(any(test, feature = "qa-benchmark"))]
                 ui.ctx().data_mut(|d| {
                     for (control, pos) in [
                         ("row", row.rect.center()),
                         ("pencil", pencil.center()),
                         ("eye", row_control(rect, 2).center()),
                         ("lock", row_control(rect, 1).center()),
+                        ("options", row_control(rect, 0).center()),
                         ("marker", marker),
                     ] {
                         d.insert_temp(
@@ -963,6 +1108,7 @@ impl Workbench {
                         );
                     }
                     d.insert_temp(egui::Id::new(format!("qa-layer-marked-{}", layer.name)), marked);
+                    d.insert_temp(egui::Id::new(format!("qa-layer-printable-{}", layer.name)), layer.printable);
                 });
                 if native {
                     let button = self.row_icon(
@@ -987,23 +1133,38 @@ impl Workbench {
                 }
                 // Reserve space inside the name column. Hit targets and the
                 // drawing pencil stay fixed when the model selection changes.
-                let label_rect = if marked {
-                    ui.painter().circle_filled(marker, 4., chrome::MARKER);
+                if marked || native && !layer.printable {
                     egui::Tooltip::for_enabled(&row).show(|ui| {
                         ui.label(&layer.name);
-                        ui.label(self.t("Contains selected items", "包含选中项"));
+                        if marked {
+                            ui.label(self.t("Contains selected items", "包含选中项"));
+                        }
+                        if !layer.printable {
+                            ui.label(self.t("Marked unprinted", "已标记为不打印"));
+                            ui.weak(self.print_flag_hint());
+                        }
                     });
+                }
+                let mut label_rect = if marked {
+                    ui.painter().circle_filled(marker, 4., chrome::MARKER);
                     row.rect.with_max_x(row.rect.right() - 15.)
                 } else {
                     row.rect
                 };
-                row_text(
-                    ui,
-                    label_rect,
-                    &layer.name,
-                    if native { 8. } else { 28. },
-                    INK,
-                );
+                let offset = if native { 8. + item.indent(row.rect.width()) } else { 28. };
+                if native && !layer.printable {
+                    let status = ui.painter().layout_no_wrap(
+                        self.t("Unprinted", "不打印").into(),
+                        FontId::proportional(13.),
+                        MUTED,
+                    );
+                    if label_rect.width() - offset >= status.size().x + 56. {
+                        let pos = label_rect.right_center() - Vec2::new(status.size().x + 4., status.size().y * 0.5);
+                        ui.painter().galley(pos, status, MUTED);
+                        label_rect = label_rect.with_max_x(pos.x - 5.);
+                    }
+                }
+                row_text(ui, label_rect, &layer.name, offset, INK);
                 if !selected {
                     ui.painter().hline(
                         (rect.left() + 28.0)..=rect.right(),
@@ -1033,10 +1194,7 @@ impl Workbench {
                     if !selected {
                         self.layer_rows.single(&layer.name);
                     }
-                    self.edit_layer_rows(
-                        ui.ctx(),
-                        json!({"op":"layer_visible", "layer":layer.name, "visible":!layer.visible}),
-                    );
+                    self.layer_tree_switch(ui.ctx(), item, &rows, Some(!layer.visible), None);
                 }
                 let lock = if layer.locked {
                     self.t("Unlock Layer", "解锁图层")
@@ -1060,10 +1218,7 @@ impl Workbench {
                     if !selected {
                         self.layer_rows.single(&layer.name);
                     }
-                    self.edit_layer_rows(
-                        ui.ctx(),
-                        json!({"op":"layer_lock", "layer":layer.name, "locked":!layer.locked}),
-                    );
+                    self.layer_tree_switch(ui.ctx(), item, &rows, None, Some(!layer.locked));
                 }
                 let options = self.row_icon(
                     ui,
@@ -1100,17 +1255,22 @@ impl Workbench {
                     }
                     if native
                         && self.layer_rows.anchor.is_none()
+                        && self.layer_rows.folders.anchor.is_none()
                         && (mods.command || mods.ctrl || mods.shift)
                         && names.contains(&self.active_layer.as_str())
                     {
                         self.layer_rows.single(&self.active_layer);
                     }
-                    self.layer_rows.pick(
-                        &layer.name,
-                        &names,
-                        native && (mods.command || mods.ctrl),
-                        native && mods.shift,
-                    );
+                    if native && tree {
+                        self.layer_rows.pick_tree(item, &rows, mods);
+                    } else {
+                        self.layer_rows.pick(
+                            &layer.name,
+                            &names,
+                            native && (mods.command || mods.ctrl),
+                            native && mods.shift,
+                        );
+                    }
                 }
                 if options.clicked() || row.secondary_clicked() {
                     self.layer_rows.assignment = Some((
@@ -1119,7 +1279,8 @@ impl Workbench {
                 }
                 let mut menu = |ui: &mut Ui| {
                     if self.is_native() && self.edit_path.is_empty() {
-                        let multi = selected && self.layer_rows.names.len() > 1;
+                        let multi = selected && (self.layer_rows.names.len() > 1
+                            || !self.layer_rows.folders.selected.is_empty());
                         let can_isolate = multi || layer.name != formo_api::DEFAULT_LAYER;
                         let isolate = ui.add_enabled(
                             can_isolate && !self.busy,
@@ -1154,6 +1315,7 @@ impl Workbench {
                                 ui.close();
                             }
                         }
+                        self.layer_print_menu_item(ui, item, &rows);
                         ui.separator();
                     }
                     if ui
@@ -1198,6 +1360,13 @@ impl Workbench {
                         self.rename_layer_dialog(layer.name.clone());
                         ui.close();
                     }
+                    if native && tree && layer.name != formo_api::DEFAULT_LAYER {
+                        self.layer_folder_move_menu(ui, item);
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if native {
+                        self.layer_removal_menu(ui, &layer.name);
+                    }
                 };
                 let toolbar = chrome::menu(&options).show(&mut menu);
                 let context = chrome::context_menu(&row).show(menu);
@@ -1208,18 +1377,19 @@ impl Workbench {
                 }
             });
         }
-        if self.layers.is_empty()
-            || !self
-                .layers
-                .iter()
-                .any(|ly| ly.name.to_lowercase().contains(&search))
-        {
+        if rows.is_empty() {
             ui.label(RichText::new(self.t("No matching layers.", "没有匹配的图层。")).color(MUTED));
         }
-        self.layer_properties(ui);
+        let target = self.layer_rows.focus.as_ref().unwrap_or(&self.active_layer);
+        if !self.filtering_layers() || names.contains(&target.as_str()) {
+            self.layer_properties(ui);
+        }
     }
 
     fn layer_properties(&mut self, ui: &mut Ui) {
+        if !self.layer_rows.folders.selected.is_empty() {
+            return;
+        }
         if self.layer_rows.focus.is_none() && self.layer_rows.anchor.is_some() {
             return;
         }
@@ -1285,6 +1455,29 @@ impl Workbench {
                 None,
                 false,
             );
+        } else if self.edit_path.is_empty() {
+            field_row(ui, self.t("Print flag", "打印标记"), |ui| {
+                let multi = count > 1 && self.layer_rows.names.contains(&layer.name);
+                let mixed = multi && self.layers.iter().any(|l| {
+                    l.printable != layer.printable && self.layer_rows.names.contains(&l.name)
+                });
+                let mut printable = layer.printable;
+                let toggle = ui.add_enabled(
+                    self.folder_writable(),
+                    egui::Checkbox::new(&mut printable, self.t("Printable", "可打印"))
+                        .indeterminate(mixed),
+                );
+                layer_folders::qa(ui, "qa-layer-print-property", &toggle);
+                if toggle.changed() {
+                    let names = if multi {
+                        self.layer_rows.names.clone()
+                    } else {
+                        std::collections::BTreeSet::from([layer.name.clone()])
+                    };
+                    self.set_layer_printable(ui.ctx(), names, printable);
+                }
+                toggle.on_hover_text(self.print_flag_hint());
+            });
         }
         if automatic {
             self.edit_layer_rows(
@@ -3511,14 +3704,14 @@ impl Workbench {
     }
 }
 
-fn panel_row(ui: &mut Ui, label: &str, selected: bool, pencil: bool) -> (egui::Response, Rect) {
+fn panel_row(ui: &mut Ui, label: &str, selected: bool, pencil: bool, draggable: bool) -> (egui::Response, Rect) {
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 35.0));
     let name_area = if pencil {
         rect.with_min_x(rect.left() + 28.)
     } else {
         rect
     };
-    (row_response(ui, name_area, label, selected, 84.0, false), rect)
+    (row_response(ui, name_area, label, selected, 84.0, draggable), rect)
 }
 
 pub(super) fn collection_row(

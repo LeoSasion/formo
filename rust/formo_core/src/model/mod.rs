@@ -6,6 +6,7 @@
 mod analysis;
 mod attributes;
 mod batch;
+use batch::layer_folders;
 #[cfg(feature = "python")]
 pub(crate) mod bridge;
 mod control;
@@ -19,6 +20,7 @@ mod fm_input;
 mod geometry;
 mod guides;
 pub mod cuts;
+mod layer_template;
 pub mod lin;
 pub mod pat;
 pub mod scenes;
@@ -43,8 +45,8 @@ mod topology;
 pub use control::RequestControl;
 pub use document::display;
 pub use document::{
-    CopiedSelection, Document, GeometryClip, GroupRemovalReview, HiddenSelection, ProfileValue,
-    StarterModel,
+    CopiedSelection, Document, GeometryClip, GroupRemovalReview, HiddenSelection, LayerUsage,
+    ProfileValue, StarterModel,
 };
 
 /// Resolve sketch axes with the same conventions used to create a profile.
@@ -356,6 +358,8 @@ struct Patch {
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     colors: std::collections::BTreeMap<String, ColorChange>,
     pub layers: Vec<Layer>,
+    #[serde(skip)]
+    layer_folders: Option<Vec<formo_api::LayerFolder>>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     layer_changes: std::collections::BTreeMap<String, LayerChange>,
     #[serde(skip)]
@@ -497,6 +501,13 @@ impl Patch {
         if let Some(target) = &self.piece_swap {
             updated.push(target.object.id.clone());
         }
+        // Imported locked or hidden layers can occur in both tables. Index
+        // the intersection once and keep the update list in document key order.
+        let added_layers: std::collections::HashSet<_> = if self.layer_changes.is_empty() {
+            Default::default()
+        } else {
+            self.layers.iter().map(|layer| &layer.name).collect()
+        };
         let mut changes = Changes {
             definitions: self.definition_changes(nested),
             members: self.member_edit.as_ref().map(|d| {
@@ -531,10 +542,17 @@ impl Patch {
                 .cloned()
                 .collect(),
             layers_added: self.layers.iter().map(|layer| layer.name.clone()).collect(),
+            layer_folders_changed: self.layer_folders.is_some()
+                || self.layers.iter().any(|l| l.folder.is_some())
+                || self.layer_changes.values().any(|c| c.before.folder != c.after.folder),
+            layer_print_changed: self
+                .layer_changes
+                .values()
+                .any(|c| c.before.printable != c.after.printable),
             layers_updated: self
                 .layer_changes
                 .keys()
-                .filter(|key| !self.layers.iter().any(|l| &l.name == *key))
+                .filter(|key| !added_layers.contains(*key))
                 .cloned()
                 .collect(),
             sections_changed: self.sections.is_some(),
@@ -682,6 +700,9 @@ trait Host {
     fn plan_resource_rename(&self, _kind: document::ResourceKind, _old: &str, _new: &str) -> Result<document::ResourceRename> {
         fail("unsupported_host", "Rename layers and materials in a native document.")
     }
+    fn plan_layer_merge(&self, _old: &str, _new: &str) -> Result<document::ResourceRename> {
+        fail("unsupported_host", "Merge layers in a native document.")
+    }
     fn pictures(&self, _owner: &str) -> Option<&[textures::Reference]> {
         None
     }
@@ -763,6 +784,9 @@ trait Host {
     fn redo_removes(&self) -> bool {
         false
     }
+    fn redo_removes_layer(&self) -> bool {
+        false
+    }
     // Hosts unable to inspect the next entry before replay need the grant.
     fn history_writes_resources(&self, _action: Action) -> bool {
         true
@@ -826,6 +850,9 @@ trait Host {
     fn document_data(&self, key: &str) -> Result<Option<serde_json::Value>>;
     fn document_data_count(&self) -> Result<usize>;
     fn layer(&self, name: &str) -> Result<Option<Layer>>;
+    fn layer_tree(&self) -> Option<(&[formo_api::LayerFolder], &[Layer])> {
+        None
+    }
     fn layers(&self, offset: usize, limit: usize) -> Result<(usize, Vec<Layer>)>;
     fn material(&self, name: &str) -> Result<Option<Material>>;
     fn supports_color_edit(&self, _name: &str) -> Result<bool> {
@@ -1040,6 +1067,26 @@ fn dispatch_with<H: Host>(
 ) -> Result<Reply> {
     use Action::*;
     control.check()?;
+    let importing_layers = request.steps.iter().any(|s| matches!(s, Step::ImportLayerTemplate { .. }));
+    if importing_layers
+        && (request.steps.len() != 1
+            || source.entry != EventEntry::Workbench
+            || source.plugin_command.is_some()
+            || !matches!(mode, GestureMode::Normal)
+            || !access.resources
+            || request.base.is_none())
+    {
+        return fail("permission", "Import a layer template in one step at the project root.");
+    }
+    if request.steps.iter().any(|s| matches!(s, Step::SetLayerPrint { .. }))
+        && (request.steps.len() != 1
+            || source.entry != EventEntry::Workbench
+            || source.plugin_command.is_some()
+            || !access.resources
+            || request.base.is_none())
+    {
+        return fail("permission", "Set layer printing in one step in the current workbench document.");
+    }
     if request.steps.iter().any(|s| matches!(s,
         Step::PlaceReferenceImage { .. } | Step::PlaceFaceMeImage { .. } | Step::SetReferenceOpacity { .. }
         | Step::MoveReferenceImage { .. } | Step::MoveReferenceImages { .. }
@@ -1056,6 +1103,23 @@ fn dispatch_with<H: Host>(
             || source.plugin_command.is_some() || !access.resources || request.base.is_none())
     {
         return fail("permission", "Edit reference images in one step in the current workbench document.");
+    }
+    if request.steps.iter().any(|s| matches!(s, Step::EditLayerFolder { .. }))
+        && (request.steps.len() != 1
+            || source.entry != EventEntry::Workbench
+            || source.plugin_command.is_some()
+            || !access.resources)
+    {
+        return fail("permission", "Edit layer folders in one workbench step.");
+    }
+    if matches!(
+        request.steps.as_slice(),
+        [Step::EditLayerFolder {
+            edit: formo_api::LayerFolderEdit::CreateLayerHiddenInScenes { .. },
+        }]
+    ) && (request.base.is_none() || !matches!(mode, GestureMode::Normal))
+    {
+        return fail("permission", "Create the layer against the current saved scenes.");
     }
     let requires_write_grant = request.requires_write_grant();
     let Request {
@@ -1109,6 +1173,21 @@ fn dispatch_with<H: Host>(
             && (writes_resources || history && host.history_writes_resources(action)))
     {
         return fail("permission", "The host has not granted this operation.");
+    }
+    // A history request has no steps. Check the current redo entry as well
+    // as the original command, before accepting a preview or publishing it.
+    let removing_layer = steps.iter().any(|s| matches!(s, Step::RemoveLayer { .. }));
+    if (removing_layer || action == Redo && host.redo_removes_layer())
+        && (source.entry != EventEntry::Workbench
+            || source.plugin_command.is_some()
+            || !matches!(mode, GestureMode::Normal)
+            || removing_layer && steps.len() != 1
+            || base.is_none()
+            || !access.write
+            || !access.resources
+            || !access.remove)
+    {
+        return fail("permission", "Confirm the layer and its destination in the current workbench document.");
     }
     if steps.len() != 1
         && steps.iter().any(|s| {
@@ -1368,6 +1447,8 @@ fn dispatch_with<H: Host>(
                             edit: formo_api::WatermarkEdit::Remove { .. },
                             ..
                         }
+                } | Step::EditLayerFolder {
+                    edit: formo_api::LayerFolderEdit::Remove { .. }
                 } | Step::EditSection {
                     edit: formo_api::SectionEdit::Remove { .. }
                 } | Step::EditDimension {
@@ -1389,6 +1470,7 @@ fn dispatch_with<H: Host>(
                     }
                     | Step::SolidTools { .. }
                     | Step::RemoveLin { .. }
+                    | Step::RemoveLayer { .. }
                     | Step::RemoveGuides { .. }
                     | Step::RemoveObjects { .. }
                     | Step::RemoveSelectedRoots { .. }
@@ -1486,6 +1568,8 @@ fn dispatch_with<H: Host>(
                         edit: formo_api::WatermarkEdit::Remove { .. },
                         ..
                     }
+            } | Step::EditLayerFolder {
+                edit: formo_api::LayerFolderEdit::Remove { .. }
             } | Step::EditSection {
                 edit: formo_api::SectionEdit::Remove { .. }
             } | Step::EditDimension {
@@ -1508,6 +1592,7 @@ fn dispatch_with<H: Host>(
                 | Step::SolidTools { .. }
                 | Step::RemoveObjects { .. }
                 | Step::RemoveLin { .. }
+                | Step::RemoveLayer { .. }
                 | Step::RemoveGuides { .. }]
         )
     {
@@ -1568,6 +1653,11 @@ fn dispatch_with<H: Host>(
             "invalid_request",
             "Undo and redo are standalone operations.",
         );
+    }
+    if (steps.len() != 1 || action != Query)
+        && steps.iter().any(|s| matches!(s, Step::LayerFolders))
+    {
+        return fail("invalid_request", "Read layer folders in a standalone query.");
     }
     if (steps.len() != 1 || write)
         && steps
@@ -1651,12 +1741,17 @@ fn dispatch_with<H: Host>(
     } else {
         // A fully skipped import is a successful no-op. It must not clear redo
         // or publish a synthetic document revision. Other writes keep their contract.
-        // Camera motion and assigning a plane to its current layer preserve redo.
+        // Camera motion and unchanged layer assignments or folders preserve redo.
         let allow_unchanged = matches!(
             steps.as_slice(),
-            [Step::EditScene { .. } | Step::UnhideObjects { .. } | Step::EditSection {
-                edit: formo_api::SectionEdit::AssignLayer { .. },
-            }]
+            [Step::EditScene { .. }
+                | Step::UnhideObjects { .. }
+                | Step::EditLayerFolder { .. }
+                | Step::SetLayerPrint { .. }
+                | Step::ImportLayerTemplate { .. }
+                | Step::EditSection {
+                    edit: formo_api::SectionEdit::AssignLayer { .. },
+                }]
         );
         let only_imports = action == Apply
             && !steps.is_empty()
@@ -1769,12 +1864,15 @@ fn dispatch_with<H: Host>(
                 || drawing_layer && !patch.affects_drawing()
                 || allow_unchanged
                     && patch.scenes.is_none()
+                    && patch.layer_folders.is_none()
                     && patch.pane_style.is_none()
                     && !patch.affects_drawing()
             {
                 None
             } else {
-                let mut changes = Arc::new(patch.changes(topology, &nested));
+                let mut delta = patch.changes(topology, &nested);
+                delta.layer_template_changed = importing_layers;
+                let mut changes = Arc::new(delta);
                 let ctx = host.context();
                 let mut receipt = Receipt::new(
                     &changes,

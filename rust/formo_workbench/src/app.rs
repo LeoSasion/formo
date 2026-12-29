@@ -79,6 +79,8 @@ mod extensions;
 mod imports;
 #[path = "inspector.rs"]
 mod inspector;
+#[path = "layer_filter.rs"]
+mod layer_filter;
 #[path = "outliner_filter.rs"]
 mod outliner_filter;
 #[cfg(not(target_arch = "wasm32"))]
@@ -90,6 +92,9 @@ mod outliner_order;
 mod object_isolation;
 #[path = "layer_order.rs"]
 mod layer_order;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "layer_template.rs"]
+mod layer_template;
 #[path = "join_segments.rs"]
 pub(crate) mod join_segments;
 #[path = "materials.rs"]
@@ -314,6 +319,8 @@ pub struct Workbench {
     can_unhide_last: bool,
     can_unhide_all: bool,
     can_redo: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pending_layer_removal: Option<(String, String)>,
     can_group: bool,
     can_paste: bool,
     last_repeatable: Option<Action>,
@@ -378,10 +385,16 @@ pub struct Workbench {
     tree_order: outliner_order::TreeOrder,
     object_isolation: object_isolation::Isolation,
     layer_search: String,
+    layer_filter: layer_filter::LayerFilter,
+    #[cfg(not(target_arch = "wasm32"))]
+    layer_usage: formo_core::model::LayerUsage,
     layer_rows: inspector::LayerRows,
     layer_order: layer_order::LayerOrder,
+    #[cfg(not(target_arch = "wasm32"))]
+    layer_template: Option<layer_template::Pending>,
     layer_isolation: inspector::LayerIsolation,
     layers: Vec<Layer>,
+    layer_folders: Vec<formo_api::LayerFolder>,
     active_layer: String,
     views: Vec<SavedView>,
     scene_browser: scene_browser::SceneBrowser,
@@ -612,6 +625,8 @@ impl Workbench {
             can_unhide_last: false,
             can_unhide_all: false,
             can_redo: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_layer_removal: None,
             can_group: true,
             can_paste: false,
             last_repeatable: None,
@@ -676,10 +691,16 @@ impl Workbench {
             tree_order: Default::default(),
             object_isolation: Default::default(),
             layer_search: String::new(),
+            layer_filter: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            layer_usage: Default::default(),
             layer_rows: Default::default(),
             layer_order: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            layer_template: None,
             layer_isolation: Default::default(),
             layers: Vec::new(),
+            layer_folders: Vec::new(),
             active_layer: String::new(),
             views: Vec::new(),
             scene_browser: scene_browser::SceneBrowser::default(),
@@ -750,6 +771,10 @@ impl Workbench {
     fn begin(&mut self) {
         self.command_notice = None;
         // A newer operation owns the busy state and any follow-up action.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.layer_template = None;
+        }
         self.interrupt_save();
         self.selected_while_busy = false;
         self.busy = true;
@@ -1337,6 +1362,10 @@ impl Workbench {
             .applied(Some(ack.revision), Some(ack.document_id));
         self.can_undo = ack.can_undo;
         self.can_redo = ack.can_redo;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.pending_layer_removal = None;
+        }
         self.transform_preview = None;
         self.invalidate_components(false);
         self.sheets.invalidate_preview();
@@ -1419,7 +1448,16 @@ impl Workbench {
                             } else {
                                 None
                             };
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let template = snapshot.layer_template_import.filter(|_| {
+                                self.session.as_ref() == Some(&snapshot.session)
+                                    && self.modeling.same_document(&snapshot.document_id)
+                            });
                             self.apply_snapshot(snapshot, update, render);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some((added, updated)) = template {
+                                self.layer_template_imported(ctx, added, updated);
+                            }
                             #[cfg(not(target_arch = "wasm32"))]
                             if let Some(id) = sign
                                 && self.edit_path.is_empty()
@@ -1619,9 +1657,13 @@ impl Workbench {
         let native_edit = self.is_native() && self.modeling.revision() != snapshot.revision.as_deref();
         if native_edit {self.solid_text.close();}
         #[cfg(not(target_arch = "wasm32"))]
-        let keep_picture_pick = snapshot.layer_controls_only
-            && accept_selection
-            && self.session.as_ref() == Some(&snapshot.session)
+        if native_edit || self.session.as_ref() != Some(&snapshot.session) {
+            self.layer_usage = Default::default();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let same_selection = accept_selection && self.session.as_ref() == Some(&snapshot.session);
+        #[cfg(not(target_arch = "wasm32"))]
+        let keep_picture_pick = snapshot.layer_controls_only && same_selection
             && snapshot.edit_path.is_empty()
             && !self.reference_selection().is_empty();
         let new_document = self
@@ -1808,6 +1850,10 @@ impl Workbench {
         self.can_unhide_last = snapshot.can_unhide_last;
         self.can_unhide_all = snapshot.can_unhide_all;
         self.can_redo = snapshot.can_redo;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.pending_layer_removal = snapshot.pending_layer_removal;
+        }
         self.can_group = snapshot.can_group;
         self.solid_tools.available = snapshot.solid_tools_available;
         self.can_paste = snapshot.can_paste;
@@ -1823,19 +1869,25 @@ impl Workbench {
         if snapshot.mesh.is_some() {
             self.invalidate_components(replaced);
         }
-        // A same-layer assignment has no event to restore the pick from. Keep
-        // the current rows only if the document, scope and revision stay put.
+        let keep_row = !replaced && matches!(update, Update::Edited { select_result: false, .. });
+        // Filing a layer and replaying that edit never renumber note rows.
+        // Visibility and lock changes must still invalidate unavailable picks.
         #[cfg(not(target_arch = "wasm32"))]
-        let unchanged_notes = (self.is_native() && snapshot.preserves_parts
-            && !native_edit && !new_document && !replaced && self.has_selected_annotations()
-            && matches!(update, Update::Edited { select_result: false, .. }))
+        let filing = snapshot.preserves_parts && snapshot.layer_controls_only
+            && !new_document && !replaced && same_selection
+            && (keep_row || matches!(update, Update::OutlinerHistory));
+        #[cfg(not(target_arch = "wasm32"))]
+        let unchanged_notes = (self.is_native() && self.has_selected_annotations()
+            && (filing || (keep_row && snapshot.preserves_parts && !native_edit && !new_document)))
             .then(|| (
                 std::mem::take(&mut self.annotations.selected_dimensions),
                 std::mem::take(&mut self.annotations.selected_labels),
             ));
-        let cuts_changed = self
-            .annotations
-            .apply(snapshot.annotations, self.is_native(), !replaced && matches!(update, Update::Edited {select_result:false,..}));
+        #[cfg(not(target_arch = "wasm32"))]
+        let keep_row = keep_row || filing;
+        #[cfg(target_arch = "wasm32")]
+        let filing = false;
+        let cuts_changed = self.annotations.apply(snapshot.annotations, self.is_native(), keep_row, filing);
         self.load_sheets(snapshot.sheets, replaced);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1883,6 +1935,10 @@ impl Workbench {
             update,
             replaced,
         );
+        if !replaced {
+            self.layer_rows.refresh_folders(&self.layer_folders, &snapshot.layer_folders);
+        }
+        self.layer_folders = snapshot.layer_folders;
         self.layers = snapshot.layers;
         self.layer_order.invalidate();
         self.tree_order.invalidate();
@@ -2108,13 +2164,10 @@ impl Workbench {
                 .selection
                 .iter()
                 .any(|id| !self.selected.contains(id)));
-        if native_edit && !retain_parts
+        if (native_edit || matches!(update, Update::OutlinerHistory)) && !retain_parts
             || replaced
             || changed_context
-            || matches!(
-                update,
-                Update::Selection | Update::OutlinerHistory | Update::Resynced
-            )
+            || matches!(update, Update::Selection | Update::Resynced)
         {
             self.part_selection = None;
             self.selected_guides.clear();
@@ -2334,6 +2387,7 @@ impl Workbench {
             self.search.clear();
             self.outliner_filter = Default::default();
             self.layer_search.clear();
+            self.layer_filter = Default::default();
             self.layer_rows = Default::default();
             self.paint_material = None;
             self.paint_default = false;
@@ -2751,6 +2805,33 @@ impl Workbench {
             self.objects.iter().enumerate().map(|(i, o)| (o.id.clone(), i)).collect()
         });
         self.objects.get(*rows.get(id)?).filter(|o| o.id == id)
+    }
+
+    fn layer_usage_unavailable(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        { false }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use layer_filter::LayerState::{Unused, Used};
+            // A complete tally always contains the default layer.
+            self.session.is_some() && self.is_native()
+                && matches!(self.layer_filter.state, Used | Unused)
+                && self.layer_usage.used.is_empty()
+        }
+    }
+
+    // The tally is document-wide. Changing the pick, scope, search text or
+    // list order never requires another scan of the same revision.
+    fn prepare_layer_usage(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.layer_usage_unavailable() {
+            let (Some(host), Some(session), Some(revision)) =
+                (&self.native, &self.session, self.modeling.revision())
+            else { return false };
+            let Some(usage) = host.layer_usage(session, revision) else { return false };
+            self.layer_usage = usage;
+        }
+        true
     }
 
     /// Layer membership of the actual selection. Hierarchy, active layer and
@@ -4615,6 +4696,8 @@ impl eframe::App for Workbench {
         self.poll_walkthrough();
         self.poll_imports(ctx);
         self.poll_drafting(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_layer_template(ctx);
         self.poll_entity_properties(ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.poll_solid_inspector(ctx);

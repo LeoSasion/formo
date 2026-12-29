@@ -174,6 +174,10 @@ impl Document {
             bound = bound.saturating_add(count.saturating_mul(each));
         };
         add(patch.created.len() + patch.edited.len(), 4096);
+        if let Some(folders) = &patch.layer_folders {
+            // A rename can change each direct child's parent spelling.
+            add(folders.len() + 1, 2048);
+        }
         add(
             patch.materials.len()
                 + patch.layers.len()

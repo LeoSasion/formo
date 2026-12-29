@@ -70,6 +70,10 @@ struct Cut {
 }
 
 impl View {
+    pub(super) fn hidden_layers(&self) -> &[String] {
+        &self.hidden_layers
+    }
+
     pub(super) fn layer_visible(&self, layer: &Layer) -> bool {
         self.hidden_layers.binary_search(&layer.name).is_err()
     }
@@ -252,6 +256,32 @@ fn valid_camera(c: &SceneCamera) -> bool {
 }
 
 impl Book {
+    // A new name is absent from every validated mask. Preserve each scene's
+    // own captured controls, including Qt display and section references.
+    pub(super) fn hide_new_layer(
+        &self,
+        name: &str,
+        control: &super::RequestControl,
+    ) -> Result<Option<Self>> {
+        if self.views.is_empty() {
+            return Ok(None);
+        }
+        let mut next = self.clone();
+        for row in &mut next.views {
+            control.check()?;
+            let view = Arc::make_mut(row);
+            let Err(at) = view.hidden_layers.binary_search_by(|key| key.as_str().cmp(name)) else {
+                return Err(missing());
+            };
+            let mut hidden = Vec::with_capacity(view.hidden_layers.len() + 1);
+            hidden.extend_from_slice(&view.hidden_layers[..at]);
+            hidden.push(name.to_owned());
+            hidden.extend_from_slice(&view.hidden_layers[at..]);
+            view.hidden_layers = hidden.into();
+        }
+        Ok(Some(next))
+    }
+
     pub(super) fn rename_layer(&self, old: &str, new: &str) -> Option<Self> {
         let mut result = None;
         for (i, view) in self.views.iter().enumerate() {
@@ -264,6 +294,27 @@ impl Book {
             }
         }
         result
+    }
+
+    // A merge is not a rename: the target already has its own visibility
+    // in every saved view. Only forget the retiring name.
+    pub(super) fn without_layer(
+        &self,
+        old: &str,
+        control: &super::RequestControl,
+    ) -> Result<Option<Self>> {
+        let mut result = None;
+        for (i, view) in self.views.iter().enumerate() {
+            control.check()?;
+            if let Ok(at) = view.hidden_layers.binary_search_by(|name| name.as_str().cmp(old)) {
+                let book = result.get_or_insert_with(|| self.clone());
+                let mut hidden = Vec::with_capacity(view.hidden_layers.len() - 1);
+                hidden.extend_from_slice(&view.hidden_layers[..at]);
+                hidden.extend_from_slice(&view.hidden_layers[at + 1..]);
+                Arc::make_mut(&mut book.views[i]).hidden_layers = hidden.into();
+            }
+        }
+        Ok(result)
     }
 
     // Enabling an existing cut or frame can change just its global switch.

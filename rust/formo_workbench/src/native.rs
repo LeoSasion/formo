@@ -152,6 +152,12 @@ pub(crate) enum Job {
         id: String,
         chinese: bool,
     },
+    ImportLayerTemplate {
+        session: String,
+        base: String,
+        text: String,
+        chinese: bool,
+    },
     AssignSelectionLayer {
         session: String,
         base: String,
@@ -320,6 +326,20 @@ pub(crate) enum Job {
         path: Vec<String>,
         pane: usize,
         id: String,
+    },
+    ConfirmedLayerRemoval {
+        session: String,
+        document: String,
+        base: String,
+        name: String,
+        into: String,
+        redo: bool,
+        chinese: bool,
+    },
+    ConfirmedLayerFolder {
+        session: String,
+        base: String,
+        name: String,
     },
     ConfirmedScene {
         session: String,
@@ -589,6 +609,18 @@ impl Projects {
             Ok(crate::api::SavedRender { mesh, camera })
         })
         .map_err(failure)?
+    }
+
+    // Never wait on an import or show a different revision's rows under
+    // the current filter. The panel retries when the document is ready.
+    pub(crate) fn layer_usage(
+        &self,
+        session: &str,
+        revision: &str,
+    ) -> Option<formo_core::model::LayerUsage> {
+        let projects = self.documents.try_lock().ok()?;
+        let project = projects.get(session)?;
+        (project.document.status().revision == revision).then(|| project.document.layer_usage())
     }
 
     /// A card shows one occurrence in the current editing context. The
@@ -1172,6 +1204,18 @@ impl Projects {
                 }
                 project.last_edit = None;
                 return project.snapshot(vec![id]);
+            }
+            Job::ImportLayerTemplate { session, base, text, chinese } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.steps.push(formo_api::Step::ImportLayerTemplate { text });
+                return self.run_editor_request(session, request, false, &[]).map_err(|error| {
+                    if chinese {
+                        format!("图层模板未导入。{error}")
+                    } else {
+                        format!("Layer template not imported. {error}")
+                    }
+                });
             }
             Job::AssignSelectionLayer { session, base, path, selection, layer, create, chinese } => {
                 let mut projects = self.lock()?;
@@ -1949,6 +1993,23 @@ impl Projects {
                 });
                 return self.run_editor_request(session, request, true, &path);
             }
+            Job::ConfirmedLayerRemoval { session, document, base, name, into, redo, chinese } => {
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or(if chinese {
+                    "文档已关闭。"
+                } else {
+                    "Project closed."
+                })?;
+                return project.confirmed_layer_removal(&document, base, name, into, redo, chinese);
+            }
+            Job::ConfirmedLayerFolder { session, base, name } => {
+                let mut request = Request::new(formo_api::Action::Apply);
+                request.base = Some(base);
+                request.steps.push(formo_api::Step::EditLayerFolder {
+                    edit: formo_api::LayerFolderEdit::Remove { name },
+                });
+                return self.run_editor_request(session, request, true, &[]);
+            }
             Job::ConfirmedScene {
                 session,
                 base,
@@ -2092,6 +2153,9 @@ impl Projects {
         if project.scope.ids != path {
             return Err("编辑范围已改变，请重新选择。".into());
         }
+        if project.needs_layer_review(&request) {
+            return Err("请在图层面板确认源图层和目标图层。".into());
+        }
         commands::prepare_visibility(project, &mut request)?;
         let hid_elements = request.steps.iter().any(|s| {
             matches!(
@@ -2102,6 +2166,13 @@ impl Projects {
                 }
             )
         });
+        // Reapplying a template or print setting emits no event.
+        let flags_or_template = path.is_empty()
+            && request.action == formo_api::Action::Apply
+            && matches!(
+                request.steps.as_slice(),
+                [formo_api::Step::SetLayerPrint { .. } | formo_api::Step::ImportLayerTemplate { .. }]
+            );
         // Display changes belong to the project, even inside a shared definition.
         let layer_labels_only = path.is_empty()
             && request.action == formo_api::Action::Apply
@@ -2421,6 +2492,9 @@ impl Projects {
         if changes.is_some_and(|c| c.guides_changed) {
             snapshot.track_added_guides(&reply.results);
         }
+        if let [formo_api::Outcome::LayerTemplateImported { added, updated }] = reply.results.as_slice() {
+            snapshot.layer_template_import = Some((*added, *updated));
+        }
         if let [formo_api::Outcome::LinImported { names, skipped }] = reply.results.as_slice() {
             snapshot.drafting_import = Some(crate::app::drafting::ImportSummary {
                 kind: "lin".into(), count: names.len(), skipped: skipped.clone(),
@@ -2430,16 +2504,36 @@ impl Projects {
             .events
             .last()
             .and_then(|event| project.document.committed_pane_style(event));
-        snapshot.preserves_parts = layer_labels_only || aids_edit || snapshot.pane_style.is_some();
+        // Creating one layer can change the saved scene masks, never the live
+        // visibility of existing layers. Keep the same picks on undo and redo.
+        // Exclude renames, member assignments and other document changes.
+        let layer_metadata_only = flags_or_template || matches!(reply.events.as_slice(), [event] if {
+            use formo_api::EventTopic::{Dimensions, DocumentData, Layers};
+            let c = &event.changes;
+            let creation = c.layers_updated.is_empty()
+                && c.active_layer.is_none()
+                && match event.action {
+                    formo_api::Action::Undo => c.layers_removed.len() == 1 && c.layers_added.is_empty(),
+                    _ => c.layers_added.len() == 1 && c.layers_removed.is_empty(),
+                }
+                && (c.scenes_changed || !c.topics.contains(&DocumentData));
+            (creation || c.layer_folders_changed || c.layer_print_changed || c.layer_template_changed)
+                && c.topics.iter().all(|topic| matches!(topic, Layers | Dimensions | DocumentData))
+        });
+        // Undoing a transfer restores layer references without reindexing geometry.
+        let restored_layer = snapshot.pending_layer_removal.is_some()
+            && matches!(reply.events.as_slice(), [event] if event.action == formo_api::Action::Undo);
+        snapshot.preserves_parts = restored_layer
+            || layer_labels_only || layer_metadata_only || aids_edit || snapshot.pane_style.is_some();
         // The journal includes dimension invalidations for layer switches.
         // Keep this narrower than preserves_parts: a layer lock may invalidate
         // geometry picks while leaving an independent image fully editable.
-        snapshot.layer_controls_only = matches!(reply.events.as_slice(), [event] if {
+        snapshot.layer_controls_only = restored_layer || flags_or_template || matches!(reply.events.as_slice(), [event] if {
             use formo_api::EventTopic::{Dimensions, Layers};
             let c = &event.changes;
-            (c.active_layer.is_some() || !c.layers_updated.is_empty())
-                && !c.reference_images_changed
-                && c.topics.iter().all(|topic| matches!(topic, Layers | Dimensions))
+            !c.reference_images_changed
+                && (layer_metadata_only || (c.active_layer.is_some() || !c.layers_updated.is_empty())
+                    && c.topics.iter().all(|topic| matches!(topic, Layers | Dimensions)))
         });
         if let [formo_api::Outcome::SceneEdited { id }] = reply.results.as_slice() {
             snapshot.current_view = id.clone();
@@ -2474,8 +2568,49 @@ impl Projects {
                 "Exit the group or component before running a document command.",
             ));
         }
+        if project.needs_layer_review(&request) {
+            return Err(Failure::new("permission", "Review the transfer in the Layers panel."));
+        }
         let (access, _permit) = authorize()?;
         Ok(project.execute(request, access, command, control))
+    }
+
+    fn with_template_document<T>(
+        &self,
+        session: &str,
+        revision: &str,
+        read: impl FnOnce(&Document) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let projects = self.lock()?;
+        let project = projects.get(session).ok_or("Document closed.")?;
+        if !project.scope.ids.is_empty() || project.scope.family.is_some() {
+            return Err("Leave group editing before exporting a layer template.".into());
+        }
+        if project.document.status().revision != revision {
+            return Err("Project changed. Export the layer template again.".into());
+        }
+        read(&project.document)
+    }
+
+    pub(crate) fn export_layer_template(
+        &self,
+        session: &str,
+        revision: &str,
+    ) -> Result<String, String> {
+        self.with_template_document(session, revision, |doc| {
+            doc.export_layer_template().map_err(|error| error.message)
+        })
+    }
+
+    // The staged file is already closed for writing. Recheck the actual model
+    // under the same lock as a commit, including writes not yet seen by the UI.
+    pub(crate) fn with_current_layer_template(
+        &self,
+        session: &str,
+        revision: &str,
+        publish: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.with_template_document(session, revision, |_| publish())
     }
 
     pub(crate) fn export_patterns(
@@ -2545,6 +2680,69 @@ impl Projects {
 mod tests;
 
 impl Project {
+    fn needs_layer_review(&self, request: &Request) -> bool {
+        request.steps.iter().any(|s| matches!(s, formo_api::Step::RemoveLayer { .. }))
+            || request.action == formo_api::Action::Redo
+                && self.document.pending_layer_removal().is_some()
+    }
+
+    // Keep the approved endpoints, project, edit scope and revision under
+    // the same lock through publication. Redo must match the actual top entry.
+    fn confirmed_layer_removal(
+        &mut self,
+        document: &str,
+        base: String,
+        name: String,
+        into: String,
+        redo: bool,
+        chinese: bool,
+    ) -> Result<Snapshot, String> {
+        let current = self.document.status();
+        if current.document_id != document || current.revision != base
+            || !self.scope.ids.is_empty() || self.scope.family.is_some()
+            || redo && self.document.pending_layer_removal() != Some((name.as_str(), into.as_str()))
+        {
+            return Err(if chinese {
+                "项目、编辑范围或重做记录已变化，请重新确认图层。"
+            } else {
+                "Project, edit scope or redo history changed. Review the layers again."
+            }.into());
+        }
+        let mut request = if redo {
+            Request::new(formo_api::Action::Redo)
+        } else {
+            let mut request = Request::new(formo_api::Action::Apply);
+            request.steps.push(formo_api::Step::RemoveLayer { name, into });
+            request
+        };
+        request.base = Some(base);
+        let reply = self.execute(
+            request,
+            Access { remove: true, ..Access::OWNER },
+            None,
+            &RequestControl::default(),
+        );
+        if let Some(error) = reply.error {
+            return Err(if !chinese {
+                error.message
+            } else {
+                match error.code.as_str() {
+                    "locked" | "layer" | "hidden" =>
+                        "请先显示并解锁源图层、目标图层和受影响的对象及其父级。".into(),
+                    "protected" | "protected_mesh" | "definition_conflict" =>
+                        "受保护的图元或共享定义无法安全转移，图层保持不变。".into(),
+                    "default_layer" | "layer_merge" | "missing_layer" =>
+                        "请从非默认图层转移到另一个已有图层。".into(),
+                    _ => failure(error),
+                }
+            });
+        }
+        let mut snapshot = self.snapshot(vec![])?;
+        snapshot.preserves_parts = true;
+        snapshot.layer_controls_only = true;
+        Ok(snapshot)
+    }
+
     fn execute(
         &mut self,
         request: Request,
@@ -2727,14 +2925,19 @@ impl Project {
             history_state: drawing.history.state,
             can_undo: drawing.history.can_undo,
             can_redo: drawing.history.can_redo,
+            pending_layer_removal: self.document.pending_layer_removal()
+                .map(|(name, into)| (name.to_owned(), into.to_owned())),
             selected: selection.first().cloned(),
             selection,
             instance_counts,
+            layer_folders: drawing.layer_folders.to_vec(),
             layers: drawing
                 .layers
                 .iter()
                 .map(|l| Layer {
                     name: l.name.clone(),
+                    folder: l.folder.clone(),
+                    printable: l.printable,
                     visible: l.visible,
                     locked: l.locked,
                     rgba: Some(crate::viewport::layer_color(l)),

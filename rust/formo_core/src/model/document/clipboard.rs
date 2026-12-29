@@ -50,6 +50,75 @@ enum ClipScope {
     ProjectRoot,
 }
 
+// Preserve only the named layers referenced by this clip and their ancestor
+// links. Two leaves with matching names and immediate parents can still sit
+// in different branches. Unfiled layers must not acquire a folder on transfer.
+#[derive(Clone, Default)]
+struct LayerPaths {
+    layers: HashMap<String, (Option<String>, bool)>,
+    folders: HashMap<String, Option<String>>,
+    // Untagged owners, edges and faces use Layer 0. This is not a request
+    // to import its other style settings or replace the destination layer.
+    default_printable: Option<bool>,
+}
+
+impl LayerPaths {
+    fn capture(&mut self, doc: &Document, names: &HashSet<&String>) -> Result<()> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        for layer in doc.layers.iter().filter(|l| names.contains(&l.name)) {
+            self.layers.insert(layer.name.clone(), (layer.folder.clone(), layer.printable));
+            let mut key = layer.folder.as_ref();
+            while let Some(name) = key {
+                if self.folders.contains_key(name) {
+                    break;
+                }
+                let folder = doc.layer_folders.iter().find(|f| &f.name == name)
+                    .ok_or_else(hierarchy::missing)?;
+                self.folders.insert(name.clone(), folder.parent.clone());
+                key = folder.parent.as_ref();
+            }
+        }
+        Ok(())
+    }
+
+    fn check(&self, doc: &Document, pending: &[formo_api::Layer], allow_missing: bool) -> Result<()> {
+        if self.default_printable.is_some_and(|print| print != doc.layers[0].printable) {
+            return fail("layer_print", "Match default layer printing in both projects.");
+        }
+        if self.layers.is_empty() {
+            return Ok(());
+        }
+        let matches = self.folders.iter().all(|(name, parent)| {
+            doc.layer_folders.iter().any(|row| &row.name == name && &row.parent == parent)
+        });
+        let mut found = 0;
+        let mut filed = 0;
+        for layer in doc.layers.iter().chain(pending) {
+            if let Some((expected, printable)) = self.layers.get(&layer.name) {
+                if expected != &layer.folder {
+                    return fail("layer_folder", "Match the layer folder in both projects.");
+                }
+                if *printable != layer.printable {
+                    return fail("layer_print", "Match layer printing in both projects.");
+                }
+                found += 1;
+                filed += usize::from(expected.is_some());
+            }
+        }
+        // A destination may lack an unfiled layer at clipboard binding,
+        // but every reference must resolve before any placement.
+        if !matches || filed != self.layers.values().filter(|(path, _)| path.is_some()).count() {
+            return fail("layer_folder", "Match the layer folder path in both projects.");
+        }
+        if !allow_missing && found != self.layers.len() {
+            return fail("missing_layer", "Restore the referenced layers before pasting.");
+        }
+        Ok(())
+    }
+}
+
 pub struct GeometryClip {
     member_copy: Option<Box<MemberCopy>>,
     resources: Option<Box<crate::model::ModelResources>>,
@@ -74,6 +143,7 @@ pub struct GeometryClip {
     // Undoing a survey import can free a slot for an unrelated import.
     // A clip may reuse that slot only while it denotes the very same record.
     surveys: Vec<(usize, std::sync::Weak<crate::model::survey::Survey>)>,
+    layer_paths: Arc<LayerPaths>,
     rows: Vec<Creation>,
     paints: Vec<(String, [f64; 3], Option<Arc<Tile>>)>,
 }
@@ -298,6 +368,9 @@ impl Document {
             let mut object = target.placement_record(
                 uuid::Uuid::new_v4().simple().to_string(), Some(name), [0.; 3], "", None,
             )?;
+            // Its destination layer is bound below, never against a source
+            // layer with a coincidentally matching name.
+            object.layer = None;
             object.child_count = children.len();
             vec![Creation {
                 object,
@@ -310,7 +383,8 @@ impl Document {
                 })),
             }]
         };
-        let clip = source.freeze_geometry(roots)?;
+        let rebind_root = starter || !single;
+        let clip = source.freeze_rows(roots, None, rebind_root)?;
         if clip.local_only() {
             return fail(
                 "model_terrain",
@@ -333,37 +407,28 @@ impl Document {
         local.fresh_import = true;
         local.document = self.ctx.document_id.clone();
         local.state = self.history_state;
-        self.bind_model_resources(source, &mut local, base, single)?;
-        if starter {
+        self.bind_model_resources(source, &mut local, base)?;
+        if rebind_root {
             local.rows[0].object.layer = self.ctx.active_layer.clone();
+            let paths = Arc::make_mut(&mut local.layer_paths);
+            if let Some(name) = &self.ctx.active_layer {
+                paths.capture(self, &HashSet::from([name]))?;
+            } else {
+                paths.default_printable = Some(self.layers[0].printable);
+            }
         }
         Ok(local)
     }
 
     fn bind_model_resources(
-        &self, source: &Document, clip: &mut GeometryClip, base: &str, source_root: bool,
+        &self, source: &Document, clip: &mut GeometryClip, base: &str,
     ) -> Result<()> {
-        let mut layers = HashSet::new();
-        // Only synthetic wrappers belong to the destination active layer.
-        let rows = if source_root { &clip.rows[..] } else { clip.rows[0].children() };
-        for row in hierarchy::walk(rows) {
-            layers.extend(row.object.layer.iter());
-            if let Some(mesh) = &row.mesh {
-                if let Some(images) = mesh.pictures() {
-                    layers.extend(images.iter().map(|image| &image.layer));
-                }
-                if let Some(attrs) = mesh.attributes() {
-                    layers.extend(attrs.edges.iter().filter_map(|e| e.layer.as_ref()));
-                    layers.extend(attrs.faces.iter().filter_map(|f| f.layer.as_ref()));
-                }
-            }
-        }
         let mut additions = crate::model::ModelResources {
             base: base.to_owned(), layers: Vec::new(), paints: Vec::new(),
         };
         let existing: std::collections::HashMap<_,_> =
             self.layers.iter().map(|l| (&l.name,l)).collect();
-        for layer in source.layers.iter().filter(|l| layers.contains(&l.name)) {
+        for layer in source.layers.iter().filter(|l| clip.layer_paths.layers.contains_key(&l.name)) {
             if !layer.writable() || layer.pat.is_some() || layer.lin.is_some() {
                 return fail("layer", "Check locked layers and external pattern definitions.");
             }
@@ -375,6 +440,8 @@ impl Document {
                 additions.layers.push(layer.clone());
             }
         }
+        // Insertion may supply a missing layer, but never create a directory.
+        clip.layer_paths.check(self, &additions.layers, false)?;
         let tiles: std::collections::HashMap<_,_> = self.textures.iter().collect();
         clip.paints.sort_by_key(|(name,_,_)| source.materials.get_index_of(name));
         // Reserve even later source keys. An incoming "Brick (2)" must
@@ -569,6 +636,16 @@ impl Document {
             && (clip.scope != ClipScope::Root || self.ctx.document_id != source.ctx.document_id)
     }
 
+    // Unlike model insertion, ordinary paste cannot add missing resources.
+    // Same-project copies continue to follow the original layers after moves.
+    fn check_transfer_paths(&self, source: &Document, clip: &GeometryClip) -> Result<()> {
+        if self.ctx.document_id != source.ctx.document_id {
+            clip.layer_paths.check(source, &[], false)?;
+            clip.layer_paths.check(self, &[], true)?;
+        }
+        Ok(())
+    }
+
     /// Explicit transfer between two open native projects. The ordinary
     /// paste methods still reject foreign handles. Resolve paint by content
     /// before minting a destination-local clip, never by name alone.
@@ -583,9 +660,10 @@ impl Document {
                 "Copy independent geometry from an open project.",
             );
         }
+        self.check_transfer_paths(source, clip)?;
         self.check_clip_paints(clip)?;
-        let mut local = self.freeze_rows(clip.rows.clone(), Some(clip))?;
-        local.fresh_import = self.ctx.document_id != source.ctx.document_id;
+        let mut local = self.freeze_rows(clip.rows.clone(), Some(clip), false)?;
+        local.fresh_import = clip.fresh_import || self.ctx.document_id != source.ctx.document_id;
         Ok(local)
     }
 
@@ -773,6 +851,7 @@ impl Document {
                 "Copy whole components again from the open source project.",
             );
         }
+        self.check_transfer_paths(source, clip)?;
         self.check_clip_paints(clip)?;
         self.map_definitions(source, clip, &std::collections::HashMap::new())
     }
@@ -820,9 +899,9 @@ impl Document {
             row.object.prototype_id = None;
             Ok(())
         })?;
-        let mut local = self.freeze_rows(rows, Some(clip))?;
+        let mut local = self.freeze_rows(rows, Some(clip), false)?;
         local.groups_only = clip.groups_only;
-        local.fresh_import = fresh_import;
+        local.fresh_import = clip.fresh_import || fresh_import;
         if !first.is_empty() || !clip.definitions.is_empty() {
             local.definitions = keys
                 .into_iter()
@@ -854,7 +933,7 @@ impl Document {
     }
 
     pub(super) fn freeze_geometry(&self, rows: Vec<Creation>) -> Result<GeometryClip> {
-        self.freeze_rows(rows, None)
+        self.freeze_rows(rows, None, false)
     }
 
     // Retargeting component owners or importing a clip never changes the
@@ -864,8 +943,11 @@ impl Document {
         &self,
         rows: Vec<Creation>,
         original: Option<&GeometryClip>,
+        rebind_root: bool,
     ) -> Result<GeometryClip> {
         let mut names = std::collections::BTreeSet::new();
+        let mut layers = HashSet::new();
+        let mut uses_default = false;
         let mut owners = HashSet::new();
         let mut depth = 0;
         let mut scope = original.map_or(ClipScope::Anywhere, |clip| clip.scope);
@@ -907,10 +989,35 @@ impl Document {
                 owners.insert(id.to_owned());
             }
             names.extend(row.object.material.iter());
+            if original.is_none() && !(rebind_root && level == 0) {
+                layers.extend(row.object.layer.iter());
+                uses_default |= row.object.layer.is_none();
+            }
+            if let Some(mesh) = row.mesh.as_ref().filter(|_| original.is_none() && !uses_default) {
+                // Attributes are sparse. Missing rows and rows containing
+                // only paint both depend on the default layer.
+                let count = mesh.local();
+                uses_default = match mesh.attributes() {
+                    None => count.edges > 0 || count.faces > 0,
+                    Some(attrs) => {
+                        attrs.edges.len() < count.edges
+                            || attrs.faces.len() < count.faces
+                            || attrs.edges.iter().any(|e| e.layer.is_none())
+                            || attrs.faces.iter().any(|f| f.layer.is_none())
+                    }
+                };
+            }
             if let Some(images) = row.mesh.as_ref().and_then(|mesh| mesh.pictures()) {
                 names.extend(images.iter().map(|image| &image.material));
+                if original.is_none() {
+                    layers.extend(images.iter().map(|image| &image.layer));
+                }
             }
             if let Some(attrs) = row.mesh.as_ref().and_then(|mesh| mesh.attributes()) {
+                if original.is_none() {
+                    layers.extend(attrs.edges.iter().filter_map(|e| e.layer.as_ref()));
+                    layers.extend(attrs.faces.iter().filter_map(|f| f.layer.as_ref()));
+                }
                 names.extend(attrs.edges.iter().filter_map(|e| e.material.as_ref()));
                 for face in &attrs.faces {
                     names.extend(face.material.iter().chain(&face.back_material));
@@ -939,6 +1046,14 @@ impl Document {
             };
             paints.push((name.clone(), *rgb, images.get(name).map(|t| Arc::clone(t))));
         }
+        let layer_paths = if let Some(clip) = original {
+            Arc::clone(&clip.layer_paths)
+        } else {
+            let mut paths = LayerPaths::default();
+            paths.capture(self, &layers)?;
+            paths.default_printable = uses_default.then_some(self.layers[0].printable);
+            Arc::new(paths)
+        };
         Ok(GeometryClip {
             member_copy: None,
             resources: None,
@@ -952,6 +1067,7 @@ impl Document {
             depth,
             scope,
             surveys,
+            layer_paths,
             groups_only: rows
                 .iter()
                 .all(|r| r.container.is_some() || r.source_id().is_some()),
@@ -1176,6 +1292,12 @@ impl Document {
             ));
         }
         let initial = clip.resources.as_ref().filter(|r| r.base == self.ctx.revision());
+        if clip.fresh_import {
+            let pending = initial.map_or(&[][..], |r| r.layers.as_slice());
+            if let Err(error) = clip.layer_paths.check(self, pending, false) {
+                return self.ctx.reply().failed(error);
+            }
+        }
         if clip.resources.as_ref().is_some_and(|r| {
             !path.is_empty() || family.is_some() || (initial.is_none() &&
                 r.layers.iter().any(|l| !self.layers.contains(l)))

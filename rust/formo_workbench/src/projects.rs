@@ -726,6 +726,17 @@ impl Workbench {
             self.layer_owner_rows.take();
             self.materials.clear();
             self.layers.clear();
+            self.active_layer.clear();
+            self.layer_folders.clear();
+            self.layer_search.clear();
+            self.layer_filter = Default::default();
+            self.layer_rows = Default::default();
+            self.layer_order.invalidate();
+            self.layer_isolation = Default::default();
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.layer_usage = Default::default();
+            }
             self.selected.clear();
             self.edit_path.clear();
             self.edit_instances = None;

@@ -9069,6 +9069,1947 @@ impl Replay {
         Ok(())
     }
 
+    fn qt_layer_fixture() -> Result<serde_json::Value, String> {
+        let mut qt: serde_json::Value = serde_json::from_slice(include_bytes!(
+            "../../formo_core/tests/fixtures/qt-scenes.fm"
+        ))
+        .map_err(|e| e.to_string())?;
+        let scene = &mut qt["scene"];
+        scene["layer_folders"] = json!(["Roof", "Detail", "Empty"]);
+        scene["layer_folder_parents"] = json!({"Detail":"Roof"});
+        scene["layers"][1]["folder"] = json!("Detail");
+        scene["groups"][0]["layer"] = json!("Roof");
+        Ok(qt)
+    }
+
+    pub(super) fn layer_merge_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        use crate::app::actions::Dialog;
+        let id = egui::Id::new("layer-merge");
+        let source = self.path.with_file_name("layer-merge-source.fm");
+        let merged = self.path.with_file_name("layer-merge.fm");
+        let edited = self.path.with_file_name("layer-merge-edited.fm");
+        let default = formo_api::DEFAULT_LAYER;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let flag = |k: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(k)));
+        let capture = |label: &str| {
+            let path = merged.with_file_name(format!("layer-merge-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let recall = |label: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing merge checkpoint")
+        };
+        let history = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ])
+        };
+        let original = || {
+            ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("source")))
+                .ok_or("missing synthetic source")
+        };
+        let before = || {
+            check(
+                self.app.document_path.as_ref() == Some(&source)
+                    && original()? == read(&source)?
+                    && self.app.selected.is_empty()
+                    && self.app.active_layer == "Roof"
+                    && self.app.layers.len() == 3
+                    && self.stored_view_scene()? == recall("before")?,
+                &format!("only the unchanged synthetic Roof sample can be confirmed at {n}"),
+            )
+        };
+        let review = |merge: bool, redo: bool, target: Option<&str>| {
+            before()?;
+            check(
+                matches!(&self.app.dialog,Some(Dialog::RemoveLayer{name,into,merge:m,redo:r,..})
+                if name=="Roof" && *m==merge && *r==redo && into.as_deref()==target)
+                    && flag("qa-layer-removal-enabled") == Some(target.is_some()),
+                &format!(
+                    "check the exact layer review at {n}: target {target:?}, merge {merge}, redo {redo}"
+                ),
+            )
+        };
+        let verify = |target: &str| {
+            let scene = self.stored_view_scene()?;
+            let initial = recall("before")?;
+            let mut views = initial["named_scenes"]["views"].clone();
+            views[0]["hidden_layers"] = json!([]);
+            let first = &scene["groups"][0];
+            check(
+                self.app.dialog.is_none()
+                    && self.app.active_layer == target
+                    && self.app.objects.len() == 2
+                    && self.app.objects[0].layer == target
+                    && self.app.objects[1].layer == "Grid"
+                    && self.app.objects.iter().all(|o| !o.hidden && o.editable)
+                    && self.app.layers.len() == 2
+                    && self
+                        .app
+                        .layers
+                        .iter()
+                        .all(|l| l.name == default || l.name == "Grid")
+                    && scene["named_scenes"]["views"] == views
+                    && scene["native_layer_folders"] == initial["native_layer_folders"]
+                    && scene["protos"] == initial["protos"]
+                    && scene["groups"][1] == initial["groups"][1]
+                    && ["uid", "proto", "name", "component", "xform"]
+                        .into_iter()
+                        .all(|k| first[k] == initial["groups"][0][k])
+                    && first["layer"].as_str().unwrap_or(default) == target
+                    && scene["layers"][0] == initial["layers"][0]
+                    && scene["layers"][1] == initial["layers"][2],
+                &format!(
+                    "only transfer the reviewed placement, pencil and Roof scene references at {n}"
+                ),
+            )
+        };
+        eprintln!(
+            "layer-merge {n} history={} active={} layers={:?} error={:?}",
+            history(),
+            self.app.active_layer,
+            self.app.layers.iter().map(|l| &l.name).collect::<Vec<_>>(),
+            self.app.error
+        );
+        match n {
+            0 | 87 | 103 => {
+                if n == 0 {
+                    let mut qt = Self::qt_layer_fixture()?;
+                    let scene = &mut qt["scene"];
+                    scene["active_layer"] = json!("Roof");
+                    scene["groups"][1]["layer"] = json!("Grid");
+                    scene["layers"]
+                        .as_array_mut()
+                        .ok_or("fixture layers")?
+                        .push(json!({"name":"Grid","printable":false,"color":[0.25,0.5,0.75]}));
+                    scene["saved_views"][0]["hidden_objects"] = json!([]);
+                    scene["saved_views"][1]["hidden_layers"] = json!(["Grid"]);
+                    let bytes = serde_json::to_vec(&qt).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source)
+                        .and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("source"), bytes));
+                }
+                let path = match n {
+                    0 => &source,
+                    87 => &merged,
+                    _ => &edited,
+                };
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes: read(path)?,
+                    },
+                );
+            }
+            1 => key(raw, Key::Num1, ctrl),
+            2 | 90 => self
+                .app
+                .run(ctx, Action::ShowPanel(crate::app::Panel::Layers)),
+            3 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    !self.app.can_undo
+                        && !self.app.dirty
+                        && scene["groups"][0]["proto"].is_number()
+                        && scene["groups"][0]["proto"] == scene["groups"][1]["proto"]
+                        && scene["groups"][0]["layer"] == "Roof"
+                        && scene["groups"][1]["layer"] == "Grid"
+                        && scene["named_scenes"]["views"][0]["hidden_layers"] == json!(["Roof"])
+                        && scene["named_scenes"]["views"][1]["hidden_layers"] == json!(["Grid"]),
+                    "two separate instances, existing target and independent scene masks",
+                )?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), scene);
+                    d.insert_temp(id.with("history"), history());
+                });
+                before()?;
+            }
+            4..=6 => click(ctx, raw, n - 4, "qa-layer-options-Layer 0")?,
+            7 => {
+                check(
+                    flag("qa-layer-delete-enabled-Layer 0") == Some(false)
+                        && flag("qa-layer-merge-enabled-Layer 0") == Some(false),
+                    "Layer 0 must not be a source",
+                )?;
+                key(raw, Key::Escape, Modifiers::NONE);
+            }
+            8..=14 | 21..=27 | 35..=41 | 43..=49 | 52..=58 | 60..=66 | 91..=97 => {
+                let (start, button, item, right) = match n {
+                    8..=14 => (8, "qa-layer-row-Roof", "qa-layer-delete-Roof", true),
+                    21..=27 => (21, "qa-layer-options-Roof", "qa-layer-delete-Roof", false),
+                    35..=41 => (35, "qa-layer-options-Roof", "qa-layer-merge-Roof", false),
+                    43..=49 => (
+                        43,
+                        "qa-layer-merge-target",
+                        "qa-layer-merge-into-Grid",
+                        false,
+                    ),
+                    52..=58 => (52, "qa-layer-row-Roof", "qa-layer-merge-Roof", true),
+                    60..=66 => (
+                        60,
+                        "qa-layer-merge-target",
+                        "qa-layer-merge-into-Grid",
+                        false,
+                    ),
+                    _ => (91, "qa-layer-row-Grid", "qa-layer-print-Grid", true),
+                };
+                match n - start {
+                    i @ 0..=2 => {
+                        click(ctx, raw, i, button)?;
+                        if right
+                            && let Some(Event::PointerButton { button, .. }) = raw.events.last_mut()
+                        {
+                            *button = PointerButton::Secondary;
+                        }
+                    }
+                    3 => {
+                        if start == 8 {
+                            capture("menu");
+                        }
+                    }
+                    i => click(ctx, raw, i - 4, item)?,
+                }
+            }
+            15 => {
+                review(false, false, Some(default))?;
+                key(raw, Key::Enter, Modifiers::NONE);
+            }
+            16 | 28 => {
+                review(false, false, Some(default))?;
+                if n == 16 {
+                    capture("default");
+                }
+            }
+            17..=19 => click(ctx, raw, n - 17, "qa-layer-removal-cancel")?,
+            20 | 51 | 76 => {
+                before()?;
+                check(
+                    self.app.dialog.is_none() && history() == recall("history")?,
+                    "cancel, Escape and declined redo must not commit or consume history",
+                )?;
+            }
+            29..=31 | 68..=70 | 79..=81 => {
+                let start = if n < 32 {
+                    29
+                } else if n < 71 {
+                    68
+                } else {
+                    79
+                };
+                review(
+                    start != 29,
+                    start == 79,
+                    Some(if start == 29 { default } else { "Grid" }),
+                )?;
+                click(ctx, raw, n - start, "qa-layer-removal-confirm")?;
+            }
+            32 => verify(default)?,
+            33 | 72 => key(raw, Key::Z, ctrl),
+            34 | 73 => {
+                before()?;
+                check(
+                    !self.app.can_undo && self.app.can_redo,
+                    "one undo restores the entire reviewed transfer",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("history"), history()));
+            }
+            42 | 59 => review(true, false, None)?,
+            50 | 75 => {
+                review(true, n == 75, Some("Grid"))?;
+                key(raw, Key::Escape, Modifiers::NONE);
+            }
+            67 | 78 => {
+                review(true, n == 78, Some("Grid"))?;
+                capture(if n == 78 { "redo" } else { "target" });
+            }
+            71 | 82 => {
+                verify("Grid")?;
+                check(
+                    self.app.can_undo && !self.app.can_redo,
+                    "one committed merge",
+                )?;
+                if n == 71 {
+                    let snapshot = self.stored_view_scene()?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("merged"), snapshot));
+                } else {
+                    check(
+                        self.stored_view_scene()? == recall("merged")?,
+                        "explicitly confirmed redo restores the same drawing",
+                    )?;
+                    capture("merged");
+                }
+            }
+            74 | 77 => key(raw, Key::Y, ctrl),
+            83 | 99 => {
+                let path = if n == 83 { &merged } else { &edited };
+                check(
+                    !path.try_exists().map_err(|e| e.to_string())?,
+                    "save only to a new QA copy",
+                )?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(path.clone()),
+                    reply,
+                );
+            }
+            84 | 100 => {}
+            85 | 101 | 105 => {
+                let path = if n == 85 { &merged } else { &edited };
+                check(
+                    self.app.document_path.as_ref() == Some(path)
+                        && !self.app.dirty
+                        && read(&source)? == original()?,
+                    "clean QA copy and untouched synthetic source",
+                )?;
+                if n == 85 {
+                    let bytes = read(&merged)?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("saved"), bytes));
+                } else {
+                    check(
+                        ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("saved")))
+                            == Some(read(&merged)?),
+                        "keep the first merge copy intact",
+                    )?;
+                }
+                self.app.run(ctx, Action::CloseProject);
+            }
+            86 | 102 | 106 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after merge",
+            )?,
+            88 => {
+                verify("Grid")?;
+                let plan = self.app.views.first().ok_or("missing Plan")?.id.clone();
+                self.app.show_scene(ctx, &plan);
+            }
+            89 => verify("Grid")?,
+            98 | 104 => {
+                let scene = self.stored_view_scene()?;
+                let prior = recall("merged")?;
+                check(
+                    self.app.layers.len() == 2
+                        && self.app.layers[1].name == "Grid"
+                        && self.app.layers[1].printable
+                        && scene["groups"] == prior["groups"]
+                        && scene["protos"] == prior["protos"]
+                        && scene["named_scenes"]["views"] == prior["named_scenes"]["views"],
+                    "reopen, recall Plan and continue editing the surviving layer",
+                )?;
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_new_hidden_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        use crate::app::actions::{Dialog, NameTarget};
+        let id = egui::Id::new("layer-new-hidden");
+        let source = self.path.with_file_name("layer-new-hidden-source.fm");
+        let copy = self.path.with_file_name("layer-new-hidden.fm");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let capture = |label: &str| {
+            let path = copy.with_file_name(format!("layer-new-hidden-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let history = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ])
+        };
+        let recall = |label: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(label)))
+                .ok_or("missing scene checkpoint")
+        };
+        let verify = |count: usize, shown: &str| {
+            let scene = self.stored_view_scene()?;
+            let before = recall("before")?;
+            let rows = scene["named_scenes"]["views"]
+                .as_array()
+                .ok_or("missing stored views")?;
+            let mut old = before["named_scenes"]["views"].clone();
+            if count >= 3 {
+                old[0]["hidden_layers"] = json!(["Rails", "Roof"]);
+                old[1]["hidden_layers"] = json!(["Rails"]);
+            }
+            if count >= 4 {
+                old[0]["hidden_layers"] = json!(["Glass", "Rails", "Roof"]);
+                old[1]["hidden_layers"] = json!(["Glass", "Rails"]);
+            }
+            check(
+                rows.len() == if n >= 44 { 3 } else { 2 }
+                    && rows[0] == old[0]
+                    && rows[1] == old[1]
+                    && (rows.len() == 2
+                        || rows[2]["name"] == "Later" && rows[2]["hidden_layers"] == json!([])),
+                &format!(
+                    "only manual layers created with the option enabled enter old scene masks at {n}"
+                ),
+            )?;
+            let names = ["Layer 0", "Roof", "Rails", "Glass", "Imported", "After"];
+            let old_view = matches!(shown, "Plan" | "Street");
+            check(
+                self.app.layers.len() == count
+                    && names[..count].iter().all(|name| {
+                        self.app.layers.iter().any(|l| {
+                            let hidden = match *name {
+                                "Roof" => shown == "Plan",
+                                "Rails" | "Glass" => old_view,
+                                _ => false,
+                            };
+                            l.name == *name
+                                && l.visible != hidden
+                                && !l.locked
+                                && match *name {
+                                    "Glass" | "Roof" => l.folder.as_deref() == Some("Detail"),
+                                    "Rails" => l.folder.is_none(),
+                                    _ => true,
+                                }
+                        })
+                    })
+                    && self.app.active_layer == formo_api::DEFAULT_LAYER
+                    && self.app.objects.len() == 2
+                    && self.app.objects[0].hidden == (shown == "Plan")
+                    && !self.app.objects[1].hidden
+                    && scene["protos"] == before["protos"],
+                &format!(
+                    "layer visibility, folders, active pencil and shared panels in {shown} at {n}"
+                ),
+            )
+        };
+        eprintln!(
+            "layer-new-hidden {n} option={} layers={:?} error={:?}",
+            self.app.layer_order.hide_in_existing_scenes,
+            self.app
+                .layers
+                .iter()
+                .map(|l| (&l.name, l.visible))
+                .collect::<Vec<_>>(),
+            self.app.error
+        );
+        match n {
+            0 | 53 | 77 => {
+                if n == 0 {
+                    check(
+                        !self.app.layer_order.hide_in_existing_scenes,
+                        "fresh isolated preference defaults to off",
+                    )?;
+                    let bytes = serde_json::to_vec(&Self::qt_layer_fixture()?)
+                        .map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source)
+                        .and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("source"), bytes));
+                }
+                let path = if n == 0 { &source } else { &copy };
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes: read(path)?,
+                    },
+                );
+            }
+            1 => key(raw, Key::Num1, ctrl),
+            2 | 54 => self
+                .app
+                .run(ctx, Action::ShowPanel(crate::app::Panel::Layers)),
+            3 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    self.app.document_path.as_ref() == Some(&source)
+                        && !self.app.can_undo
+                        && !self.app.dirty
+                        && scene["named_scenes"]["views"][0]["name"] == "Plan"
+                        && scene["named_scenes"]["views"][0]["hidden_layers"] == json!(["Roof"])
+                        && scene["named_scenes"]["views"][1]["name"] == "Street"
+                        && scene["named_scenes"]["views"][1]["hidden_layers"] == json!([]),
+                    "open two independent Qt masks",
+                )?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), scene);
+                    d.insert_temp(id.with("history"), history());
+                });
+                verify(2, "current")?;
+            }
+            4..=10 | 23..=29 | 34..=40 | 58..=64 => {
+                let start = match n {
+                    4..=10 => 4,
+                    23..=29 => 23,
+                    34..=40 => 34,
+                    _ => 58,
+                };
+                match n - start {
+                    i @ 0..=2 => {
+                        click(
+                            ctx,
+                            raw,
+                            i,
+                            if start == 23 {
+                                "qa-folder-row-Detail"
+                            } else {
+                                "qa-layer-more"
+                            },
+                        )?;
+                        if start == 23
+                            && let Some(Event::PointerButton { button, .. }) = raw.events.last_mut()
+                        {
+                            *button = PointerButton::Secondary;
+                        }
+                    }
+                    3 => match start {
+                        34 => {
+                            let bytes=serde_json::to_vec(&json!({"ingetrazo_layers":1,"folders":[],"folder_parents":{},"layers":[{"name":"Imported"}]})).map_err(|e|e.to_string())?;
+                            ctx.data_mut(|d| {
+                                d.insert_temp(egui::Id::new("qa-layer-template-file"), bytes)
+                            });
+                        }
+                        58 => capture("checked"),
+                        _ => {}
+                    },
+                    i => click(
+                        ctx,
+                        raw,
+                        i - 4,
+                        match start {
+                            23 => "qa-folder-new-layer-Detail",
+                            34 => "qa-import-layer-template",
+                            _ => "qa-layer-new-hidden",
+                        },
+                    )?,
+                }
+            }
+            11 | 65 => {
+                let enabled = n == 11;
+                check(
+                    self.app.layer_order.hide_in_existing_scenes == enabled
+                        && history() == recall("history")?,
+                    "the menu toggles a preference without writing history",
+                )?;
+                self.app.layer_order.hide_in_existing_scenes = !enabled;
+                self.app.layer_order.load();
+                check(
+                    self.app.layer_order.hide_in_existing_scenes == enabled,
+                    "reload the isolated preference from disk",
+                )?;
+            }
+            12..=14 | 66..=68 => click(
+                ctx,
+                raw,
+                if n < 15 { n - 12 } else { n - 66 },
+                "qa-layer-new",
+            )?,
+            16 | 31 | 70 => {
+                check(
+                    matches!(
+                        self.app.dialog,
+                        Some(Dialog::Name {
+                            target: NameTarget::NewLayer,
+                            ..
+                        })
+                    ),
+                    "manual layer name dialog",
+                )?;
+                raw.events.push(Event::Text(
+                    match n {
+                        16 => "Rails",
+                        31 => "Glass",
+                        _ => "After",
+                    }
+                    .into(),
+                ));
+            }
+            17 | 32 | 43 | 71 => key(raw, Key::Enter, Modifiers::NONE),
+            18 | 22 => verify(3, "current")?,
+            19 => key(raw, Key::Z, ctrl),
+            20 => {
+                verify(2, "current")?;
+                check(
+                    !self.app.can_undo
+                        && self.app.can_redo
+                        && self.stored_view_scene()? == recall("before")?,
+                    "one undo removes the layer and both mask edits together",
+                )?;
+            }
+            21 => key(raw, Key::Y, ctrl),
+            33 => verify(4, "current")?,
+            41 => {
+                verify(5, "current")?;
+                self.app.run(ctx, Action::NewScene);
+            }
+            42 => raw.events.push(Event::Text("Later".into())),
+            45 => {
+                verify(5, "Plan")?;
+                capture("plan");
+            }
+            44 | 46 | 47 | 55 | 56 => {
+                let (current, next) = match n {
+                    44 | 55 => ("Later", "Plan"),
+                    46 => ("Plan", "Street"),
+                    47 => ("Street", "Later"),
+                    _ => ("Plan", "Later"),
+                };
+                verify(5, current)?;
+                check(
+                    self.app.layer_order.hide_in_existing_scenes,
+                    "keep the preference through save and reopen",
+                )?;
+                let target = self
+                    .app
+                    .views
+                    .iter()
+                    .find(|v| v.name == next)
+                    .ok_or("scene to recall")?
+                    .id
+                    .clone();
+                self.app.show_scene(ctx, &target);
+            }
+            48 | 57 => {
+                verify(5, "Later")?;
+                if n == 57 {
+                    ctx.data_mut(|d| d.insert_temp(id.with("history"), history()));
+                } else {
+                    capture("later");
+                }
+            }
+            49 => {
+                check(
+                    !copy.try_exists().map_err(|e| e.to_string())?,
+                    "fresh copy for scene visibility",
+                )?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(copy.clone()),
+                    reply,
+                );
+            }
+            72 | 78 => {
+                verify(6, "Later")?;
+                check(
+                    !self.app.layer_order.hide_in_existing_scenes,
+                    "default restored for later suites",
+                )?;
+            }
+            73 => key(raw, Key::S, ctrl),
+            51 | 75 | 79 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&copy)
+                        && !self.app.dirty
+                        && ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("source")))
+                            == Some(read(&source)?),
+                    "clean native copy and intact Qt source",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            52 | 76 | 80 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to replay seed",
+            )?,
+            15 | 30 | 50 | 69 | 74 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_template_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-template");
+        let input = egui::Id::new("qa-layer-template-file");
+        let output = egui::Id::new("qa-layer-template-destination");
+        let counts = egui::Id::new("qa-layer-template-counts");
+        let source = self.path.with_file_name("layer-template-source.fm");
+        let template = self.path.with_file_name("layer-template-qt.json");
+        let export = self.path.with_file_name("layer-template-export.json");
+        let copy = self.path.with_file_name(if n < 58 {
+            "layer-template.fm"
+        } else {
+            "layer-template-reused.fm"
+        });
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let create = |p: &std::path::Path, value: &serde_json::Value| -> Result<(), String> {
+            let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+            fs::File::create_new(p)
+                .and_then(|mut f| f.write_all(&bytes))
+                .map_err(|e| e.to_string())
+        };
+        let capture = |name: &str| {
+            let path = copy.with_file_name(format!("layer-template-{name}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let recall = |name: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(name)))
+                .ok_or("missing layer template checkpoint")
+        };
+        if n == 31 {
+            check(
+                self.app.error.take().is_some_and(|e| {
+                    e.starts_with("图层模板未导入") || e.starts_with("Layer template not imported")
+                }),
+                "duplicate layer rejected with a template error",
+            )?;
+        }
+        let history = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ])
+        };
+        let verify = |merged: bool| {
+            let scene = self.stored_view_scene()?;
+            let before = recall("before")?;
+            check(
+                self.app.objects.len() == 2
+                    && self.app.objects.iter().all(|o| !o.hidden && o.editable)
+                    && self.app.active_layer == formo_api::DEFAULT_LAYER
+                    && scene["groups"] == before["groups"]
+                    && scene["protos"] == before["protos"]
+                    && scene["named_scenes"]["views"].is_array()
+                    && scene["named_scenes"] == before["named_scenes"]
+                    && scene["layers"][0] == before["layers"][0]
+                    && scene["layers"][2] == before["layers"][2],
+                &format!(
+                    "template must preserve placements, definitions, scenes and unrelated layers at {n}"
+                ),
+            )?;
+            if n < 53 {
+                check(
+                    self.app.selected == [self.app.objects[0].id.clone()]
+                        && self.app.hidden_selection.is_empty(),
+                    "template must preserve the picked Roof panel",
+                )?;
+            }
+            if !merged {
+                return check(
+                    scene == before,
+                    "cancellation, refusal and undo restore the original drawing",
+                );
+            }
+            let roof = self
+                .app
+                .layers
+                .iter()
+                .find(|l| l.name == "Roof")
+                .ok_or("missing existing layer")?;
+            let added = self
+                .app
+                .layers
+                .iter()
+                .find(|l| l.name == "Footing")
+                .ok_or("missing imported layer")?;
+            check(
+                self.app.layers.len() == 4
+                    && roof.visible
+                    && !roof.locked
+                    && !roof.printable
+                    && roof.folder.as_deref() == Some("Band")
+                    && roof.custom_color
+                    && scene["layers"][1]["color"] == json!([0.25, 0.5, 0.75])
+                    && scene["layers"][1]["linetype"] == "dashed"
+                    && scene["layers"][1]["hatch"] == "brick"
+                    && !added.visible
+                    && added.locked
+                    && !added.printable
+                    && added.folder.as_deref() == Some("Band")
+                    && self.app.layer_folders.len() == 6
+                    && self
+                        .app
+                        .layer_folders
+                        .iter()
+                        .any(|f| f.name == "Band" && f.parent.as_deref() == Some("Exterior"))
+                    && self
+                        .app
+                        .layer_folders
+                        .iter()
+                        .any(|f| f.name == "Spare" && f.parent.is_none()),
+                "merge styles and nested folders while preserving the existing display, lock and sheet flags",
+            )?;
+            if n == 39 {
+                ctx.data_mut(|d| d.insert_temp(id.with("merged"), scene));
+            } else {
+                let expected = recall("merged")?;
+                check(
+                    scene["layers"] == expected["layers"]
+                        && scene["native_layer_folders"] == expected["native_layer_folders"],
+                    "history, FM and exported template must reproduce the same layers and folders",
+                )?;
+            }
+            Ok::<(), String>(())
+        };
+        eprintln!(
+            "layer-template {n} selected={:?} history={} error={:?}",
+            self.app.selected,
+            history(),
+            self.app.error
+        );
+        match n {
+            0 | 55 | 58 => {
+                if n == 0 {
+                    let mut qt = Self::qt_layer_fixture()?;
+                    qt["scene"]["layers"][1]["printable"] = json!(false);
+                    qt["scene"]["layers"]
+                        .as_array_mut()
+                        .ok_or("Qt layers")?
+                        .push(json!({"name":"Rails","visible":false,"locked":true}));
+                    create(&source, &qt)?;
+                    create(
+                        &template,
+                        &json!({
+                            "ingetrazo_layers":1,
+                            "folders":["Exterior","Band","Spare"],
+                            "folder_parents":{"Band":"Exterior"},
+                            "layers":[
+                                {"name":"Roof","folder":"Band","visible":false,"locked":true,
+                                "color":[0.25,0.5,0.75],"linetype":"dashed","hatch":"brick"},
+                                {"name":"Footing","folder":"Band","visible":false,"locked":true,"printable":false}
+                            ]
+                        }),
+                    )?;
+                    let bytes = (read(&source)?, read(&template)?);
+                    ctx.data_mut(|d| d.insert_temp(id.with("files"), bytes));
+                    check(
+                        !export.try_exists().map_err(|e| e.to_string())?,
+                        "template destination must be unused",
+                    )?;
+                }
+                let path = if n == 55 { &copy } else { &source };
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes: read(path)?,
+                    },
+                );
+            }
+            1 => key(raw, Key::Num1, ctrl),
+            2 | 59 => {
+                self.app
+                    .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 => key(raw, Key::Space, Modifiers::NONE),
+            4..=6 => self.pointer(
+                raw,
+                [2., 1.5, 0.],
+                [None, Some(true), Some(false)][usize::from(n - 4)],
+            )?,
+            7 => {
+                let original = self.stored_view_scene()?;
+                check(
+                    self.app.document_path.as_ref() == Some(&source)
+                        && original["groups"][0]["proto"].is_number()
+                        && original["groups"][0]["proto"] == original["groups"][1]["proto"]
+                        && !self.app.can_undo
+                        && !self.app.dirty,
+                    "open the isolated shared Qt drawing",
+                )?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), original);
+                    d.insert_temp(id.with("history"), history());
+                });
+                verify(false)?;
+            }
+            8..=14 | 16..=22 | 24..=30 | 32..=38 | 44..=50 | 60..=66 => {
+                let start = match n {
+                    8..=14 => 8,
+                    16..=22 => 16,
+                    24..=30 => 24,
+                    32..=38 => 32,
+                    44..=50 => 44,
+                    _ => 60,
+                };
+                let exporting = matches!(start, 16 | 44);
+                match n - start {
+                    i @ 0..=2 => click(ctx, raw, i, "qa-layer-sort")?,
+                    3 => match start {
+                        8 | 16 => check(
+                            ctx.data(|d| {
+                                d.get_temp::<Vec<u8>>(input).is_none()
+                                    && d.get_temp::<std::path::PathBuf>(output).is_none()
+                            }),
+                            "cancel with no injected files",
+                        )?,
+                        24 | 32 | 60 => {
+                            let mut bytes = read(if start == 60 { &export } else { &template })?;
+                            if start == 24 {
+                                let mut bad: serde_json::Value =
+                                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                                bad["layers"]
+                                    .as_array_mut()
+                                    .ok_or("template layers")?
+                                    .push(json!({"name":"Footing"}));
+                                bytes = serde_json::to_vec(&bad).map_err(|e| e.to_string())?;
+                            }
+                            if start == 32 {
+                                capture("menu");
+                            }
+                            ctx.data_mut(|d| d.insert_temp(input, bytes));
+                        }
+                        44 => ctx.data_mut(|d| d.insert_temp(output, export.clone())),
+                        _ => unreachable!(),
+                    },
+                    i => click(
+                        ctx,
+                        raw,
+                        i - 4,
+                        if exporting {
+                            "qa-export-layer-template"
+                        } else {
+                            "qa-import-layer-template"
+                        },
+                    )?,
+                }
+            }
+            15 | 23 | 31 => {
+                verify(false)?;
+                check(
+                    self.app.dialog.is_none()
+                        && history() == recall("history")?
+                        && !export.try_exists().map_err(|e| e.to_string())?
+                        && ctx.data(|d| d.get_temp::<Vec<u8>>(input).is_none()),
+                    "cancel and duplicate layer rejection must not write a file or commit",
+                )?;
+            }
+            39 | 43 => {
+                verify(true)?;
+                check(
+                    self.app.dirty && self.app.can_undo && !self.app.can_redo,
+                    "one committed template batch",
+                )?;
+                if n == 39 {
+                    check(
+                        ctx.data(|d| d.get_temp::<(usize, usize)>(counts)) == Some((1, 1)),
+                        "one added and one updated layer",
+                    )?;
+                    capture("merged");
+                } else {
+                    ctx.data_mut(|d| d.insert_temp(id.with("export-history"), history()));
+                }
+            }
+            40 => key(raw, Key::Z, ctrl),
+            41 => {
+                verify(false)?;
+                check(
+                    !self.app.can_undo && self.app.can_redo,
+                    "one undo restores all folders and styles",
+                )?;
+            }
+            42 => key(raw, Key::Y, ctrl),
+            51 | 67 => {
+                verify(true)?;
+                if n == 51 {
+                    let value: serde_json::Value =
+                        serde_json::from_slice(&read(&export)?).map_err(|e| e.to_string())?;
+                    let layers = value["layers"].as_array().ok_or("exported layers")?;
+                    let roof = layers
+                        .iter()
+                        .find(|l| l["name"] == "Roof")
+                        .ok_or("exported Roof")?;
+                    check(
+                        history() == recall("export-history")?
+                            && value["ingetrazo_layers"] == 1
+                            && layers.len() == 4
+                            && layers.iter().any(|l| l["name"] == "Layer 0")
+                            && roof["folder"] == "Band"
+                            && roof["color"] == json!([0.25, 0.5, 0.75])
+                            && roof["linetype"] == "dashed"
+                            && roof["hatch"] == "brick"
+                            && roof["printable"] == false
+                            && value["folder_parents"]["Band"] == "Exterior"
+                            && value["folders"].as_array().is_some_and(|f| {
+                                f.contains(&json!("Spare")) && f.contains(&json!("Empty"))
+                            }),
+                        "export all Qt layer styles and empty folders without a history entry",
+                    )?;
+                    capture("exported");
+                }
+                check(
+                    !copy.try_exists().map_err(|e| e.to_string())?,
+                    "save only to a new replay file",
+                )?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(copy.clone()),
+                    reply,
+                );
+            }
+            52 | 68 => {}
+            53 | 56 | 69 => {
+                verify(true)?;
+                check(
+                    self.app.document_path.as_ref() == Some(&copy)
+                        && !self.app.dirty
+                        && ctx.data(|d| d.get_temp::<(Vec<u8>, Vec<u8>)>(id.with("files")))
+                            == Some((read(&source)?, read(&template)?)),
+                    "clean FM copy and unmodified source files",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            54 | 57 | 70 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after templates",
+            )?,
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_print_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-print");
+        let source = self.path.with_file_name("layer-print-source.fm");
+        let copy = self.path.with_file_name("layer-print.fm");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let capture = |label: &str| {
+            let path = copy.with_file_name(format!("layer-print-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let rows = |names: &[&str]| {
+            let actual = ctx
+                .data(|d| d.get_temp::<Vec<String>>(egui::Id::new("qa-layer-filter-rows")))
+                .ok_or("missing layer list")?;
+            check(
+                actual.iter().map(String::as_str).eq(names.iter().copied()),
+                &format!("print filter {n} expected {names:?}, got {actual:?}"),
+            )
+        };
+        let verify = |off: &[&str]| {
+            let mut expected = ctx
+                .data(|d| d.get_temp::<serde_json::Value>(id.with("original")))
+                .ok_or("missing original drawing")?;
+            for layer in expected["layers"]
+                .as_array_mut()
+                .ok_or("missing layer table")?
+            {
+                let enabled = !off.contains(&layer["name"].as_str().ok_or("missing layer name")?);
+                if enabled {
+                    layer
+                        .as_object_mut()
+                        .ok_or("invalid layer")?
+                        .remove("printable");
+                } else {
+                    layer["printable"] = json!(false);
+                }
+            }
+            check(
+                self.app.layers.len() == 4
+                    && self
+                        .app
+                        .layers
+                        .iter()
+                        .all(|l| l.printable != off.contains(&l.name.as_str()))
+                    && self.app.active_layer == formo_api::DEFAULT_LAYER
+                    && self.app.objects.len() == 2
+                    && self.app.objects.iter().all(|o| !o.hidden && o.editable)
+                    && self.app.objects[0].layer == "Roof"
+                    && self.app.objects[1].layer == formo_api::DEFAULT_LAYER
+                    && self.stored_view_scene()? == expected,
+                &format!("only print metadata may change at {n}, expected unprinted {off:?}"),
+            )?;
+            if n != 103 {
+                check(
+                    self.app.selected == [self.app.objects[0].id.clone()]
+                        && self.app.hidden_selection.is_empty(),
+                    "the visible Panel instance must remain picked",
+                )?;
+            }
+            if matches!(n, 7 | 15 | 29 | 33 | 41 | 75 | 85 | 93 | 95 | 97) {
+                let flag = |key: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(key)));
+                check(
+                    flag("qa-layer-printable-Roof") == Some(!off.contains(&"Roof"))
+                        && flag("qa-folder-printable-Roof")
+                            == Some(!off.contains(&"Roof") || !off.contains(&"Rails"))
+                        && flag("qa-layer-marked-Roof") == Some(true),
+                    "distinguish the layer and folder print flags from the selection dot",
+                )?;
+            }
+            Ok::<(), String>(())
+        };
+        eprintln!(
+            "layer-print {n} selected={:?} flags={:?} error={:?}",
+            self.app.selected,
+            self.app
+                .layers
+                .iter()
+                .map(|l| (&l.name, l.printable))
+                .collect::<Vec<_>>(),
+            self.app.error
+        );
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let initial = path.ends_with("layer-print-off.png");
+            if !initial && !path.ends_with("layer-print-on.png") {
+                continue;
+            }
+            // The selected edge and the same area of its unselected peer stay
+            // painted. Compare local contrast, not a particular UI palette.
+            let mut samples = Vec::new();
+            for x in [2., 8.] {
+                let p = self
+                    .app
+                    .viewport
+                    .replay_position([x, 3., 0.])
+                    .ok_or("missing panel rim")?
+                    * ctx.pixels_per_point();
+                let (u, v) = (p.x as usize, p.y as usize);
+                check(
+                    u >= 4 && v >= 4 && u + 4 < image.size[0] && v + 4 < image.size[1],
+                    "panel rim outside screenshot",
+                )?;
+                let mut low = u16::MAX;
+                let mut high = 0;
+                for y in v - 4..=v + 4 {
+                    for x in u - 4..=u + 4 {
+                        let c = image[(x, y)];
+                        let sum = u16::from(c.r()) + u16::from(c.g()) + u16::from(c.b());
+                        low = low.min(sum);
+                        high = high.max(sum);
+                        samples.push(sum);
+                    }
+                }
+                check(high - low > 36, "both instances remain visible on screen")?;
+            }
+            if initial {
+                ctx.data_mut(|d| d.insert_temp(id.with("rim"), samples));
+            } else {
+                let before = ctx
+                    .data(|d| d.get_temp::<Vec<u16>>(id.with("rim")))
+                    .ok_or("missing unprinted screenshot")?;
+                check(
+                    before.iter().zip(samples).all(|(a, b)| a.abs_diff(b) <= 6),
+                    "changing the print flag must not repaint either panel rim",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("pixels"), true));
+            }
+        }
+        let batch = ["Roof", "Glass"];
+        let off = ["Roof", "Rails", "Glass"];
+        let filtered = [
+            "folder:Roof",
+            "folder:Detail",
+            "layer:Roof",
+            "layer:Rails",
+            "layer:Glass",
+        ];
+        match n {
+            0 | 79 | 102 => {
+                if n == 0 {
+                    let mut qt = Self::qt_layer_fixture()?;
+                    let layers = qt["scene"]["layers"]
+                        .as_array_mut()
+                        .ok_or("missing Qt layers")?;
+                    layers[1]["printable"] = json!(false);
+                    layers.extend([
+                        json!({"name":"Rails","folder":"Roof","visible":false}),
+                        json!({"name":"Glass","locked":true}),
+                    ]);
+                    let bytes = serde_json::to_vec(&qt).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source)
+                        .and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("source"), bytes));
+                }
+                let path = if n == 0 { &source } else { &copy };
+                let bytes = read(path)?;
+                if n != 0 {
+                    let fm: serde_json::Value =
+                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                    check(
+                        fm["igz_format"] == 44
+                            && fm["print_content_format"] == 43
+                            && fm["scene"]["layers"][3]["printable"] == false,
+                        "retain FM43 folders in the FM44 print wrapper",
+                    )?;
+                }
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes,
+                    },
+                );
+            }
+            1 => key(raw, Key::Num1, ctrl),
+            2 | 80 => {
+                self.app
+                    .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+                if n == 2 {
+                    self.app.run(ctx, Action::Parallel);
+                    self.app.run(ctx, Action::FitModel);
+                }
+            }
+            3 | 81 => key(raw, Key::Space, Modifiers::NONE),
+            4..=6 | 82..=84 => self.pointer(
+                raw,
+                [2., 1.5, 0.],
+                [None, Some(true), Some(false)][usize::from((n - 4) % 78)],
+            )?,
+            7 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    self.app.document_path.as_ref() == Some(&source)
+                        && scene["groups"][0]["proto"] == scene["groups"][1]["proto"]
+                        && scene["layers"][1]["folder"] == "Detail"
+                        && !self.app.layers[2].visible
+                        && self.app.layers[3].locked,
+                    "open the shared Qt panels with nested and hidden layers",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("original"), scene));
+                verify(&["Roof"])?;
+                click(ctx, raw, 0, "qa-layer-row-Roof")?;
+                capture("off");
+            }
+            8..=14 | 22..=28 | 34..=40 | 42..=48 | 50..=56 | 58..=64 | 68..=74 | 86..=92 => {
+                let (start, button, item, secondary) = match n {
+                    8..=14 => (8, "qa-layer-row-Roof", "qa-layer-print-Roof", true),
+                    22..=28 => (22, "qa-layer-row-Roof", "qa-layer-print-Roof", true),
+                    34..=40 | 86..=92 => (
+                        if n < 41 { 34 } else { 86 },
+                        "qa-folder-row-Roof",
+                        "qa-folder-print-Roof",
+                        true,
+                    ),
+                    42..=48 => (42, "qa-layer-filter", "qa-layer-filter-unprinted", false),
+                    50..=56 => (50, "qa-layer-filter", "qa-layer-filter-invert", false),
+                    58..=64 => (58, "qa-layer-print-menu", "qa-layer-all-print", false),
+                    _ => (68, "qa-layer-filter", "qa-layer-filter-reset", false),
+                };
+                match n - start {
+                    i @ 0..=2 => {
+                        click(ctx, raw, i, button)?;
+                        if secondary
+                            && let Some(Event::PointerButton { button, .. }) = raw.events.last_mut()
+                        {
+                            *button = PointerButton::Secondary;
+                        }
+                    }
+                    3 => {
+                        if start == 58 {
+                            capture("global-menu");
+                        }
+                    }
+                    i => click(ctx, raw, i - 4, item)?,
+                }
+            }
+            15 => {
+                verify(&[])?;
+                click(ctx, raw, 0, "qa-layer-row-Roof")?;
+                capture("on");
+            }
+            16..=21 => {
+                let add = n >= 19;
+                click(
+                    ctx,
+                    raw,
+                    (n - 16) % 3,
+                    if add {
+                        "qa-layer-row-Glass"
+                    } else {
+                        "qa-layer-row-Roof"
+                    },
+                )?;
+                if add {
+                    raw.modifiers = ctrl;
+                    if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                        *modifiers = ctrl;
+                    }
+                }
+            }
+            29 | 33 => {
+                check(
+                    self.app.layer_rows.names.len() == 2
+                        && batch
+                            .iter()
+                            .all(|name| self.app.layer_rows.names.contains(*name)),
+                    "print action targets both selected rows",
+                )?;
+                verify(&batch)?;
+            }
+            30 | 66 | 94 => key(raw, Key::Z, ctrl),
+            31 => verify(&[])?,
+            32 | 96 => key(raw, Key::Y, ctrl),
+            41 | 49 | 57 | 67 | 75 | 85 | 95 => {
+                verify(&off)?;
+                if n == 49 {
+                    rows(&filtered)?;
+                    capture("unprinted");
+                } else if n == 57 || n == 67 {
+                    rows(&["layer:Layer 0"])?;
+                } else if n == 75 {
+                    check(
+                        ctx.data(|d| d.get_temp::<bool>(id.with("pixels"))) == Some(true)
+                            && !copy.try_exists().map_err(|e| e.to_string())?,
+                        "verify both panel captures before Save As",
+                    )?;
+                    let reply = self.app.begin_save(ctx);
+                    crate::api::native_download(
+                        self.app.native.clone().unwrap(),
+                        self.app.session.clone().unwrap(),
+                        self.app.modeling.revision().unwrap().into(),
+                        self.app.capture_native_view(),
+                        Some(copy.clone()),
+                        reply,
+                    );
+                }
+            }
+            65 => {
+                verify(&[])?;
+                rows(&[
+                    "layer:Layer 0",
+                    "folder:Roof",
+                    "folder:Detail",
+                    "layer:Roof",
+                    "layer:Rails",
+                    "layer:Glass",
+                ])?;
+            }
+            77 | 100 | 104 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&copy)
+                        && !self.app.dirty
+                        && ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("source")))
+                            == Some(read(&source)?),
+                    "close a clean FM copy without writing the Qt source",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            78 | 101 | 105 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after print metadata checks",
+            )?,
+            93 | 97 | 103 => verify(&["Glass"])?,
+            98 => key(raw, Key::S, ctrl),
+            76 | 99 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_filter_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-filter");
+        let source = self.path.with_file_name("layer-filter-source.fm");
+        let copy = self.path.with_file_name("layer-filter.fm");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let capture = |label: &str| {
+            let path = copy.with_file_name(format!("layer-filter-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let state = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty,
+                self.app.active_layer
+            ])
+        };
+        let unchanged = || {
+            check(
+                self.app.document_path.as_ref() == Some(&copy)
+                    && !self.app.dirty
+                    && ctx.data(|d| d.get_temp::<serde_json::Value>(id.with("history")))
+                        == Some(state())
+                    && ctx.data(|d| d.get_temp::<serde_json::Value>(id.with("model")))
+                        == Some(self.stored_view_scene()?),
+                &format!("filtering must not change the model, revision, pencil or history at {n}"),
+            )
+        };
+        let rows = |expected: &[&str]| {
+            let actual = ctx
+                .data(|d| d.get_temp::<Vec<String>>(egui::Id::new("qa-layer-filter-rows")))
+                .ok_or("missing drawn layer rows")?;
+            check(
+                actual
+                    .iter()
+                    .map(String::as_str)
+                    .eq(expected.iter().copied()),
+                &format!("filter step {n} expected {expected:?}, got {actual:?}"),
+            )?;
+            unchanged()
+        };
+        let base = "layer:Layer 0";
+        let root = "folder:Roof";
+        let detail = "folder:Detail";
+        let empty = "folder:Empty";
+        let roof = "layer:Roof";
+        let rails = "layer:Rails";
+        let glass = "layer:Glass";
+        let expanded = [base, root, detail, roof, rails, empty, glass];
+        let folded = [base, root, empty, glass];
+        let menu = |raw: &mut RawInput, step: u16, name: &str| -> Result<(), String> {
+            match step {
+                0..=2 => click(ctx, raw, step, "qa-layer-filter")?,
+                3 => {
+                    if name == "used" {
+                        capture("menu");
+                    }
+                }
+                4..=6 => click(ctx, raw, step - 4, &format!("qa-layer-filter-{name}"))?,
+                _ => unreachable!(),
+            }
+            Ok(())
+        };
+        eprintln!(
+            "layer-filter {n} search={:?} selected={:?} error={:?}",
+            self.app.layer_search, self.app.selected, self.app.error
+        );
+        match n {
+            0 | 111 => {
+                if n == 0 {
+                    let mut qt = Self::qt_layer_fixture()?;
+                    qt["scene"]["layers"]
+                        .as_array_mut()
+                        .ok_or("missing Qt layers")?
+                        .extend([
+                            json!({"name":"Rails","folder":"Roof","visible":false}),
+                            json!({"name":"Glass","locked":true}),
+                        ]);
+                    let bytes = serde_json::to_vec(&qt).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source)
+                        .and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("source"), bytes));
+                }
+                let path = if n == 0 { &source } else { &copy };
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes: read(path)?,
+                    },
+                );
+            }
+            1 => key(raw, Key::Num1, ctrl),
+            2 => {
+                self.app
+                    .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&source)
+                        && !copy.try_exists().map_err(|e| e.to_string())?,
+                    "save to a fresh native file before filtering",
+                )?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(copy.clone()),
+                    reply,
+                );
+            }
+            4 | 113 => {
+                check(
+                    self.app.objects.len() == 2
+                        && self.app.layers.len() == 4
+                        && self.app.layer_search.is_empty(),
+                    "open unfiltered project with two shared placements",
+                )?;
+                let model = self.stored_view_scene()?;
+                if n == 4 {
+                    let bytes = read(&copy)?;
+                    ctx.data_mut(|d| {
+                        d.insert_temp(id.with("disk"), bytes);
+                        d.insert_temp(id.with("model"), model);
+                    });
+                }
+                let history = state();
+                ctx.data_mut(|d| d.insert_temp(id.with("history"), history));
+                rows(&expanded)?;
+                if n == 4 {
+                    click(ctx, raw, 0, "qa-folder-toggle-Roof")?;
+                }
+            }
+            5..=6 => click(ctx, raw, n - 4, "qa-folder-toggle-Roof")?,
+            7 => rows(&folded)?,
+            8..=10 => click(ctx, raw, n - 8, "qa-layer-search")?,
+            11 => raw.events.push(Event::Text("Ra?l*".into())),
+            12 => {
+                rows(&[root, rails])?;
+                capture("wildcard");
+            }
+            13..=84 => {
+                let index = usize::from((n - 13) / 8);
+                let step = (n - 13) % 8;
+                let name = [
+                    "locked",
+                    "invert",
+                    "reset",
+                    "visible",
+                    "hidden",
+                    "locked",
+                    "used",
+                    "unused",
+                    "selection",
+                ][index];
+                if step != 7 {
+                    return menu(raw, step, name);
+                }
+                // A hidden, unlocked layer matches the wildcard. Intersecting
+                // with Locked is empty, so inverting the whole query shows all layers.
+                match index {
+                    0 | 8 => rows(&[])?,
+                    1 => {
+                        rows(&[base, root, detail, roof, rails, glass])?;
+                        capture("inverted");
+                    }
+                    2 => rows(&folded)?,
+                    3 => rows(&[base, root, detail, roof, glass])?,
+                    4 => rows(&[root, rails])?,
+                    5 => rows(&[glass])?,
+                    6 => rows(&[base, root, detail, roof])?,
+                    7 => {
+                        rows(&[root, rails, glass])?;
+                        capture("unused");
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            85..=87 | 89..=91 | 93..=95 => {
+                // Pick Panel, Ctrl-add Peer, then Ctrl+Shift-remove Panel.
+                let x = if (89..=91).contains(&n) { 8. } else { 2. };
+                self.pointer(
+                    raw,
+                    [x, 1.5, 0.],
+                    [None, Some(true), Some(false)][usize::from((n - 85) % 4)],
+                )?;
+                if n >= 89 {
+                    raw.modifiers = if n < 93 {
+                        ctrl
+                    } else {
+                        ctrl | Modifiers::SHIFT
+                    };
+                    if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                        *modifiers = raw.modifiers;
+                    }
+                }
+            }
+            88 => {
+                check(
+                    self.app.selected == [self.app.objects[0].id.clone()],
+                    "pick Panel on Roof",
+                )?;
+                rows(&[root, detail, roof])?;
+            }
+            92 => {
+                check(
+                    self.app.selected.len() == 2,
+                    "add Peer without clearing Panel",
+                )?;
+                rows(&[base, root, detail, roof])?;
+                capture("selected");
+            }
+            96 => {
+                check(
+                    self.app.selected == [self.app.objects[1].id.clone()],
+                    "leave only Peer on the default layer",
+                )?;
+                rows(&[base])?;
+            }
+            97 => key(raw, Key::T, ctrl),
+            98 => rows(&[])?,
+            99..=105 => menu(raw, n - 99, "reset")?,
+            106 => {
+                rows(&folded)?;
+                check(
+                    self.app.layer_search.is_empty()
+                        && ctx.data(|d| d.get_temp::<bool>(egui::Id::new("qa-folder-open-Roof")))
+                            == Some(false),
+                    "clear the filter without changing the collapsed folder",
+                )?;
+                capture("reset");
+            }
+            109 | 122 => {
+                unchanged()?;
+                check(
+                    ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("source"))) == Some(read(&source)?)
+                        && ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("disk")))
+                            == Some(read(&copy)?),
+                    "both the Qt source and the native file remain byte-identical while filtering",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            110 | 123 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after filtering",
+            )?,
+            112 => self
+                .app
+                .run(ctx, Action::ShowPanel(crate::app::Panel::Layers)),
+            114..=120 => menu(raw, n - 114, "hidden")?,
+            121 => rows(&[root, rails])?,
+            107 | 108 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_folders_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let source = self.path.with_file_name("layer-folders-source.fm");
+        let copy = self.path.with_file_name("layer-folders.fm");
+        let id = egui::Id::new("layer-folders");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let flag = |key: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(key)));
+        let capture = |label: &str| {
+            let path = copy.with_file_name(format!("layer-folders-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let verify = |extra: Option<&str>, parent: &str, owner: &str, shown: bool, locked: bool| {
+            let folders = &self.app.layer_folders;
+            let has = |name: &str, parent: Option<&str>| {
+                folders
+                    .iter()
+                    .any(|f| f.name == name && f.parent.as_deref() == parent)
+            };
+            check(
+                folders.len() == 3 + usize::from(extra.is_some())
+                    && has("Roof", None)
+                    && has("Empty", None)
+                    && has("Detail", Some(parent))
+                    && extra.is_none_or(|name| has(name, None))
+                    && self.app.layers.len() == 2
+                    && self.app.active_layer == formo_api::DEFAULT_LAYER
+                    && self.app.layers[0].folder.is_none()
+                    && self.app.layers[0].visible
+                    && !self.app.layers[0].locked
+                    && self.app.layers[1].name == "Roof"
+                    && self.app.layers[1].folder.as_deref() == Some(owner)
+                    && self.app.layers[1].visible == shown
+                    && self.app.layers[1].locked == locked,
+                &format!("folder hierarchy and independent layer state at {n}"),
+            )?;
+            let scene = self.stored_view_scene()?;
+            let rows = scene["native_layer_folders"]
+                .as_array()
+                .ok_or("missing native folder table")?;
+            check(
+                rows.len() == folders.len()
+                    && rows.iter().zip(folders).all(|(row, f)| {
+                        row["name"] == f.name && row["parent"].as_str() == f.parent.as_deref()
+                    })
+                    && scene["layers"][1]["folder"] == owner,
+                "ordered native folders and explicit layer membership match the panel",
+            )?;
+            if n == 1 {
+                check(
+                    folders
+                        .iter()
+                        .map(|f| f.name.as_str())
+                        .eq(["Roof", "Detail", "Empty"])
+                        && self.app.objects.len() == 2
+                        && self.app.objects[0].layer == "Roof"
+                        && self.app.objects[1].layer == formo_api::DEFAULT_LAYER
+                        && scene["groups"][0]["proto"] == scene["groups"][1]["proto"]
+                        && self.app.views.len() == 2,
+                    "import ordered Qt folders, empty folder and two shared placements",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("original"), scene));
+            } else {
+                let before = ctx
+                    .data(|d| d.get_temp::<serde_json::Value>(id.with("original")))
+                    .ok_or("missing Qt geometry snapshot")?;
+                check(
+                    ["groups", "protos"].iter().all(|&k| scene[k] == before[k])
+                        && ["views", "folders"]
+                            .iter()
+                            .all(|&k| scene["named_scenes"][k] == before["named_scenes"][k]),
+                    "folder edits leave shared geometry, placements and scene folders untouched",
+                )?;
+            }
+            Ok::<(), String>(())
+        };
+        eprintln!(
+            "layer-folders {n} folders={} error={:?}",
+            self.app.layer_folders.len(),
+            self.app.error
+        );
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let kind = match path.file_name().and_then(|s| s.to_str()) {
+                Some("layer-folders-expanded.png") => "layer",
+                Some("layer-folders-collapsed.png") => "folder",
+                _ => continue,
+            };
+            let key = egui::Id::new(format!("qa-{kind}-marker-Roof"));
+            let p = ctx
+                .data(|d| d.get_temp::<egui::Pos2>(key))
+                .ok_or("missing Roof marker center")?
+                * ctx.pixels_per_point();
+            let (x, y) = (p.x as usize, p.y as usize);
+            check(
+                x < image.size[0] && y < image.size[1],
+                "Roof marker outside the frame",
+            )?;
+            let c = image[(x, y)];
+            check(
+                c.r().abs_diff(183) <= 4 && c.g().abs_diff(46) <= 4 && c.b().abs_diff(7) <= 4,
+                &format!("visible Roof {kind} marker at {x},{y}: {c:?}"),
+            )?;
+            ctx.data_mut(|d| d.insert_temp(id.with(kind), true));
+        }
+        match n {
+            0 | 78 | 85 => {
+                if n == 0 {
+                    let qt = Self::qt_layer_fixture()?;
+                    let bytes = serde_json::to_vec(&qt).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source)
+                        .and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("source"), bytes));
+                }
+                let path = if n == 0 { &source } else { &copy };
+                let bytes = read(path)?;
+                if n != 0 {
+                    let fm: serde_json::Value =
+                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                    let expected = ctx
+                        .data(|d| d.get_temp::<serde_json::Value>(id.with("saved")))
+                        .ok_or("missing native folder snapshot")?;
+                    check(
+                        fm["igz_format"] == 43
+                            && fm["layer_content_format"] == 20
+                            && fm["scene"]["native_layer_folders"]
+                                == expected["native_layer_folders"]
+                            && fm["scene"]["layers"] == expected["layers"],
+                        "save ordered folders and membership in the native FM43 wrapper",
+                    )?;
+                }
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes,
+                    },
+                );
+            }
+            1 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&source),
+                    "open isolated Qt fixture",
+                )?;
+                verify(None, "Roof", "Detail", true, false)?;
+                key(raw, Key::Num1, ctrl);
+            }
+            2 => {
+                self.app
+                    .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 => key(raw, Key::Space, Modifiers::NONE),
+            4..=6 => self.pointer(
+                raw,
+                [2., 1.5, 0.],
+                [None, Some(true), Some(false)][usize::from(n - 4)],
+            )?,
+            7 | 11 | 16 => {
+                let open = n != 11;
+                check(
+                    self.app.selected == [self.app.objects[0].id.clone()]
+                        && !self.app.dirty
+                        && flag("qa-folder-open-Roof") == Some(open)
+                        && flag("qa-folder-marked-Roof") == Some(!open)
+                        && (!open
+                            || (flag("qa-layer-marked-Roof") == Some(true)
+                                && flag("qa-folder-marked-Detail") == Some(false))),
+                    "selection marker follows the visible layer or its collapsed ancestor",
+                )?;
+                if n == 16 {
+                    key(raw, Key::T, ctrl);
+                } else {
+                    capture(if open { "expanded" } else { "collapsed" });
+                }
+            }
+            8..=10 | 13..=15 => click(ctx, raw, (n - 8) % 5, "qa-folder-toggle-Roof")?,
+            17..=19 => click(ctx, raw, n - 17, "qa-folder-new")?,
+            21 | 32 => raw
+                .events
+                .push(Event::Text(if n == 21 { "Study" } else { "Parts" }.into())),
+            22 | 33 => key(raw, Key::Enter, Modifiers::NONE),
+            23 | 36 => verify(Some("Study"), "Roof", "Detail", true, false)?,
+            24..=26 => {
+                click(ctx, raw, n - 24, "qa-folder-row-Study")?;
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            28..=30 => click(ctx, raw, n - 28, "qa-folder-rename-Study")?,
+            34 | 38 => verify(Some("Parts"), "Roof", "Detail", true, false)?,
+            35 | 59 | 67 => key(raw, Key::Z, ctrl),
+            37 | 61 | 69 => key(raw, Key::Y, ctrl),
+            39..=43 | 53..=57 => {
+                let (step, src) = if n < 44 {
+                    (n - 39, "qa-folder-row-Detail")
+                } else {
+                    (n - 53, "qa-layer-row-Roof")
+                };
+                match step {
+                    0 | 1 => click(ctx, raw, step, src)?,
+                    2 => {
+                        click(ctx, raw, 0, src)?;
+                        if let Some(Event::PointerMoved(pos)) = raw.events.last_mut() {
+                            pos.x += 15.;
+                        }
+                    }
+                    3 => click(ctx, raw, 0, "qa-folder-row-Parts")?,
+                    _ => click(ctx, raw, 2, "qa-folder-row-Parts")?,
+                }
+            }
+            44 | 48 | 52 | 60 => verify(Some("Parts"), "Parts", "Detail", n != 48, false)?,
+            45..=47 | 49..=51 => click(ctx, raw, (n - 45) % 4, "qa-folder-eye-Parts")?,
+            58 | 62 | 66 | 68 | 70 | 74 | 79 => {
+                verify(Some("Parts"), "Parts", "Parts", true, matches!(n, 66 | 70))?;
+                if n == 74 {
+                    check(
+                        ["layer", "folder"]
+                            .into_iter()
+                            .all(|k| ctx.data(|d| d.get_temp::<bool>(id.with(k))) == Some(true)),
+                        "read both expanded and collapsed marker pixels",
+                    )?;
+                    capture("moved");
+                    let scene = self.stored_view_scene()?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("saved"), scene));
+                    check(
+                        !copy.try_exists().map_err(|e| e.to_string())?,
+                        "fresh layer-folder migration destination",
+                    )?;
+                    let reply = self.app.begin_save(ctx);
+                    crate::api::native_download(
+                        self.app.native.clone().unwrap(),
+                        self.app.session.clone().unwrap(),
+                        self.app.modeling.revision().unwrap().into(),
+                        self.app.capture_native_view(),
+                        Some(copy.clone()),
+                        reply,
+                    );
+                }
+            }
+            63..=65 | 71..=73 => click(ctx, raw, (n - 63) % 8, "qa-folder-lock-Parts")?,
+            76 | 83 | 87 => {
+                let original = ctx
+                    .data(|d| d.get_temp::<Vec<u8>>(id.with("source")))
+                    .ok_or("missing source bytes")?;
+                check(
+                    self.app.document_path.as_ref() == Some(&copy)
+                        && !self.app.dirty
+                        && read(&source)? == original,
+                    "close only the saved copy and preserve every Qt source byte",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            77 | 84 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after migration",
+            )?,
+            80 => self.app.edit(
+                ctx,
+                json!({"op":"edit_layer_folder","edit":{
+                    "kind":"move","folders":[],"layers":["Roof"],"parent":"Detail"
+                }}),
+            ),
+            81 | 86 => {
+                verify(Some("Parts"), "Parts", "Detail", true, false)?;
+                if n == 81 {
+                    let scene = self.stored_view_scene()?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("saved"), scene));
+                    key(raw, Key::S, ctrl);
+                }
+            }
+            12 | 20 | 27 | 31 | 75 | 82 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
     pub(super) fn layer_membership_cycle(
         &mut self,
         ctx: &Context,
@@ -10648,6 +12589,19 @@ impl Replay {
                 }
             }
             _=>unreachable!()
+        }
+        // The print row can put the second swatch below the inspector clip.
+        // Wheel over the hatch picker before looking up visible swatches.
+        if matches!(n, 58 | 118 | 172) {
+            click(ctx, raw, 0, "qa-hatch-type")?;
+            let (steps, dy) = if n == 172 { (24, 7.) } else { (12, -7.) };
+            for _ in 0..steps {
+                raw.events.push(Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., dy),
+                    modifiers: Modifiers::NONE,
+                });
+            }
         }
         Ok(())
     }

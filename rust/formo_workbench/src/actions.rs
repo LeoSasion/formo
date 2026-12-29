@@ -5,6 +5,9 @@ use super::{DocumentAction, Gesture, Tool, Update, Workbench, batch_rename::Batc
 use super::solid_tools::Operation as SolidOperation;
 #[cfg(not(target_arch = "wasm32"))]
 use super::walkthrough::Mode as WalkMode;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "layer_removal.rs"]
+mod layer_removal;
 use crate::{
     api::SaveMode,
     chrome,
@@ -240,6 +243,23 @@ pub(super) enum Dialog {
         focus: bool,
     },
     AssignLayer(RowTargets),
+    #[cfg(not(target_arch = "wasm32"))]
+    RemoveLayer {
+        session: String,
+        document: String,
+        base: String,
+        name: String,
+        into: Option<String>,
+        merge: bool,
+        redo: bool,
+        armed: bool,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    RemoveLayerFolder {
+        session: String,
+        base: String,
+        name: String,
+    },
     #[cfg(not(target_arch = "wasm32"))]
     RemoveScene {
         session: String,
@@ -1151,6 +1171,13 @@ impl Workbench {
         if action == Present {
             return self.viewport.has_rect();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if action == Redo
+            && let Some((name, into)) = &self.pending_layer_removal
+            && !self.can_remove_layer(name, Some(into))
+        {
+            return false;
+        }
         if self.sheets_active() {
             return match action {
                 Delete => self.sheet_item_deletable(),
@@ -1818,6 +1845,8 @@ impl Workbench {
                     self.undo(ctx);
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Redo if self.pending_layer_removal.is_some() => self.confirm_layer_removal_redo(),
             Redo => self.edit_gesture(ctx, json!({"op":"redo"}), Gesture::Idle),
             RepeatLast => {
                 if let Some(last) = self.last_repeatable {
@@ -3096,6 +3125,22 @@ impl Workbench {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn confirm_layer_folder_removal(&mut self, _ctx: &Context, name: String) {
+        if self.is_native()
+            && !self.busy
+            && self.edit_path.is_empty()
+            && self.layer_folders.iter().any(|f| f.name == name)
+            && let (Some(session), Some(base)) = (&self.session, self.modeling.revision())
+        {
+            self.dialog = Some(Dialog::RemoveLayerFolder {
+                session: session.clone(),
+                base: base.to_owned(),
+                name,
+            });
+        }
+    }
+
     pub(super) fn name_dialog(&mut self, target: NameTarget, text: String) {
         self.dialog = Some(Dialog::Name {
             target,
@@ -3254,7 +3299,17 @@ impl Workbench {
                                     json!({"op":"component_make","parts":part.by_owner(),"name":name})
                                 }
                             }
-                            NameTarget::NewLayer => json!({"op":"layer_add", "name":name}),
+                            NameTarget::NewLayer => {
+                                let mut command = json!({"op":"layer_add", "name":name});
+                                if let Some(folder) = self.new_layer_parent() {
+                                    command["folder"] = json!(folder);
+                                }
+                                #[cfg(not(target_arch = "wasm32"))]
+                                if self.is_native() && self.layer_order.hide_in_existing_scenes {
+                                    command["hide_in_existing_scenes"] = json!(true);
+                                }
+                                command
+                            }
                             NameTarget::NewAssignedLayer(rows) =>
                                 json!({"op":"object_layer","ids":rows.ids,"layer":name,"create":true}),
                             NameTarget::Layer(layer) => {
@@ -3328,6 +3383,43 @@ impl Workbench {
                     finished |= ui
                         .add(chrome::dialog_secondary(self.t("Cancel", "取消")))
                         .clicked();
+                });
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            state @ Dialog::RemoveLayer { .. } => {
+                finished = self.layer_removal_form(ui, state);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::RemoveLayerFolder { session, base, name } => {
+                let current = self.session.as_deref() == Some(session.as_str())
+                    && self.modeling.revision() == Some(base.as_str())
+                    && self.edit_path.is_empty()
+                    && !self.busy;
+                ui.set_width(chrome::dialog_width(ctx, 368.0));
+                chrome::dialog_title(ui, self.t("Delete this layer folder?", "删除这个图层文件夹？"));
+                ui.label(name.as_str());
+                ui.label(if current {
+                    self.t(
+                        "Layers and subfolders move up one level. All geometry is kept.",
+                        "其中的图层和子文件夹会上移一级，所有几何体都会保留。",
+                    )
+                } else {
+                    self.t("The document changed. Review the folder again.", "文档已更改，请重新选择文件夹。")
+                });
+                chrome::dialog_actions(ui, |ui| {
+                    if ui.add_enabled(current, chrome::dialog_primary(self.t("Delete Folder", "删除文件夹"))).clicked() {
+                        self.native_snapshot(
+                            ui.ctx(),
+                            crate::native::Job::ConfirmedLayerFolder {
+                                session: session.clone(),
+                                base: base.clone(),
+                                name: name.clone(),
+                            },
+                            Update::Edited { select_result: false, line: false },
+                        );
+                        finished = true;
+                    }
+                    finished |= ui.add(chrome::dialog_secondary(self.t("Cancel", "取消"))).clicked();
                 });
             }
             #[cfg(not(target_arch = "wasm32"))]

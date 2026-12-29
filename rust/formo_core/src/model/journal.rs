@@ -220,11 +220,19 @@ impl super::Patch {
             (Materials, materials),
             (
                 Layers,
-                layers || changes.patterns_changed || changes.line_types_changed,
+                layers
+                    || changes.layer_folders_changed
+                    || changes.layer_print_changed
+                    || changes.layer_template_changed
+                    || changes.patterns_changed
+                    || changes.line_types_changed,
             ),
             (
                 DocumentData,
                 changes.guides_changed
+                    || changes.layer_folders_changed
+                    || changes.layer_print_changed
+                    || changes.layer_template_changed
                     || changes.sections_changed
                     || changes.patterns_changed
                     || changes.line_types_changed

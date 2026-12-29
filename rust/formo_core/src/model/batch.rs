@@ -3,6 +3,8 @@ mod assembly;
 mod definition;
 pub(super) mod dependencies;
 mod edits;
+pub(super) mod layer_folders;
+mod layer_template;
 mod member;
 mod records;
 pub(super) mod scaling;
@@ -1040,6 +1042,10 @@ impl<'a, H: Host> Batch<'a, H> {
     }
 
     fn define_layer(&mut self, label: String) -> Result<Layer> {
+        self.define_layer_in(label, None)
+    }
+
+    fn define_layer_in(&mut self, label: String, folder: Option<String>) -> Result<Layer> {
         let key = name(label)?;
         if key == DEFAULT_LAYER || self.layer(&key)?.is_some() {
             return fail(
@@ -1047,7 +1053,8 @@ impl<'a, H: Host> Batch<'a, H> {
                 "This document already has a layer with that name.",
             );
         }
-        let layer = Layer::new(key);
+        let mut layer = Layer::new(key);
+        layer.folder = folder;
         self.patch.layers.push(layer.clone());
         Ok(layer)
     }
@@ -1074,9 +1081,18 @@ impl<'a, H: Host> Batch<'a, H> {
         if visible.is_none() && locked.is_none() {
             return fail("layer_state", "Specify visible, locked or both.");
         }
-        let Some(mut layer) = self.layer(&name)? else {
+        let Some(layer) = self.layer(&name)? else {
             return fail("missing_layer", "Use an existing document layer.");
         };
+        self.change_layer_state(layer, visible, locked)
+    }
+
+    fn change_layer_state(
+        &mut self,
+        mut layer: Layer,
+        visible: Option<bool>,
+        locked: Option<bool>,
+    ) -> Result<Outcome> {
         let before = layer.clone();
         if let Some(on) = visible {
             layer.visible = on;
@@ -1084,10 +1100,42 @@ impl<'a, H: Host> Batch<'a, H> {
         if let Some(on) = locked {
             layer.locked = on;
         }
-        if !layer.writable() && self.active_layer() == name {
+        if !layer.writable() && self.active_layer() == layer.name {
             self.switch_layer(DEFAULT_LAYER.into());
         }
         self.record_layer(before, layer)
+    }
+
+    // Printing is a sheet property, independent of editability, screen
+    // visibility and the active drawing layer. The step always runs alone.
+    fn set_layer_print(&mut self, names: Vec<String>, printable: bool) -> Result<Outcome> {
+        if names.len() > formo_api::MAX_OBJECT_EDITS {
+            return fail("limit", "Set printing for at most 8192 layers at a time.");
+        }
+        let mut pending: std::collections::HashSet<_> = names.iter().map(String::as_str).collect();
+        if pending.is_empty() || pending.len() != names.len() {
+            return fail("layer_print", "Choose at least one layer and each layer only once.");
+        }
+        let host = self.host;
+        let Some((_, layers)) = host.layer_tree() else {
+            return fail("unsupported", "Set printing in a native document.");
+        };
+        let mut changed = 0;
+        for layer in layers {
+            if pending.remove(layer.name.as_str()) {
+                self.control.check()?;
+                if layer.printable != printable {
+                    let mut next = layer.clone();
+                    next.printable = printable;
+                    self.record_layer(layer.clone(), next)?;
+                    changed += 1;
+                }
+                if pending.is_empty() {
+                    return Ok(Outcome::LayerPrint { changed });
+                }
+            }
+        }
+        fail("missing_layer", "Use existing document layers.")
     }
 
     fn set_layer_color(
@@ -2513,6 +2561,40 @@ impl<'a, H: Host> Batch<'a, H> {
                 &ObjectEdit::Rename { names: vec![name] },
                 0,
             ),
+            Step::LayerFolders => self.list_layer_folders(),
+            Step::EditLayerFolder { edit } => self.edit_layer_folder(edit),
+            Step::SetLayerPrint { layers, printable } => self.set_layer_print(layers, printable),
+            Step::ImportLayerTemplate { text } => self.import_layer_template(&text),
+            Step::RemoveLayer { name, into } => {
+                if name == DEFAULT_LAYER {
+                    return fail("default_layer", "Keep the default layer.");
+                }
+                if name == into {
+                    return fail("layer_merge", "Choose a different destination layer.");
+                }
+                self.writable_layer(&name)?;
+                let layer = self.writable_layer(&into)?;
+                let host = self.host;
+                let (Some(book), Some(cuts)) = (host.scenes(), host.cuts()) else {
+                    return fail("unsupported", "Merge layers in a native document.");
+                };
+                let merge = host.plan_layer_merge(&name, &into)?;
+                self.control.check()?;
+                self.patch.resource_rename = Some(Box::new(merge));
+                self.patch.scenes = book.without_layer(&name, self.control)?;
+                if cuts.iter().any(|s| s.layer.as_ref() == Some(&name)) {
+                    let mut rows = cuts.to_vec();
+                    for cut in rows.iter_mut().filter(|s| s.layer.as_ref() == Some(&name)) {
+                        cut.layer = layer_label(&into);
+                    }
+                    super::cuts::validate(&rows)?;
+                    self.patch.sections = Some(rows);
+                }
+                if self.active_layer() == name {
+                    self.switch_layer(into.clone());
+                }
+                Ok(Outcome::Layer { layer, active: self.active_layer() == into })
+            }
             Step::RenameLayer { name: old, new_name } => {
                 let new = name(new_name)?;
                 let mut layer = self.writable_layer(&old)?;

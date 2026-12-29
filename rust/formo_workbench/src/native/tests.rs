@@ -17,6 +17,40 @@ fn job(snapshot: &Snapshot, mut request: Request) -> Job {
     }
 }
 
+#[test]
+fn layer_template_rechecks_closed_and_stale_exports_and_imports_before_writing() {
+    let host = Projects::default();
+    let old = host.run(Job::New).unwrap();
+    let base = old.revision.as_deref().unwrap();
+    let import = |chinese| Job::ImportLayerTemplate {
+        session: old.session.clone(),
+        base: base.to_owned(),
+        text: serde_json::json!({"ingetrazo_layers":1,"layers":[{"name":"Art"}]}).to_string(),
+        chinese,
+    };
+    let original = host.export_layer_template(&old.session, base).unwrap();
+    let changed = host.run(import(true)).unwrap();
+    assert_eq!(changed.layer_template_import, Some((1, 0)));
+    let after = save(&host, &changed).unwrap();
+    assert!(host.export_layer_template(&old.session, base).is_err());
+    for session in [old.session.as_str(), "closed-session"] {
+        assert!(host.with_current_layer_template(session, base, || panic!("stale export")).is_err());
+    }
+    assert!(host.run(import(true)).err().unwrap().starts_with("图层模板未导入"));
+    assert!(host.run(import(false)).err().unwrap().starts_with("Layer template not imported"));
+    assert_eq!(save(&host, &changed).unwrap(), after);
+    let current = changed.revision.as_deref().unwrap();
+    let mut published = false;
+    host.with_current_layer_template(&old.session, current, || {
+        published = true;
+        Ok(())
+    }).unwrap();
+    assert!(published);
+    let updated = host.export_layer_template(&old.session, current).unwrap();
+    assert_ne!(original, updated);
+    assert_eq!(save(&host, &changed).unwrap(), after);
+}
+
 fn save(projects: &Projects, snapshot: &Snapshot) -> Result<Vec<u8>, String> {
     projects.save(
         &snapshot.session,
@@ -340,6 +374,121 @@ fn ui_command(
 ) -> Result<Snapshot, String> {
     let request = command(&payload, snapshot.objects.as_deref().unwrap())?;
     host.run(job(snapshot, request))
+}
+
+fn layer_transfer(snapshot: &Snapshot, name: &str, into: &str, redo: bool) -> Job {
+    Job::ConfirmedLayerRemoval {
+        session: snapshot.session.clone(),
+        document: snapshot.document_id.clone().unwrap(),
+        base: snapshot.revision.clone().unwrap(),
+        name: name.into(),
+        into: into.into(),
+        redo,
+        chinese: false,
+    }
+}
+
+#[test]
+fn layer_merge_review_rejects_unbound_writes_and_rechecks_the_redo_pair() {
+    use serde_json::json;
+    let host = Projects::default();
+    let blank = host.run(Job::New).unwrap();
+    let src = ui_command(&host, &blank, json!({"op":"layer_add","name":"Roof"})).unwrap();
+    let pair = ui_command(&host, &src, json!({"op":"layer_add","name":"Grid"})).unwrap();
+    let prior = save(&host, &pair).unwrap();
+    let payload = json!({"op":"remove_layer","name":"Roof","into":"Grid"});
+    assert!(command(&payload, &[]).is_err());
+    let mut direct = Request::new(Action::Apply);
+    direct.base = pair.revision.clone();
+    direct.steps.push(serde_json::from_value(payload).unwrap());
+    let guest = |req: Request| {
+        for command in [None, Some("example.layers")] {
+            let result = host.execute(&pair.session, req.clone(), command, &RequestControl::default(),
+                || Ok((Access { remove: true, ..Access::OWNER }, ())));
+            assert!(result.is_err());
+        }
+    };
+    guest(direct.clone());
+    assert!(host.run(job(&pair, direct)).is_err());
+    assert!(host.run(layer_transfer(&src, "Roof", "Grid", false)).is_err());
+    let mut wrong = layer_transfer(&pair, "Roof", "Grid", false);
+    if let Job::ConfirmedLayerRemoval { document, .. } = &mut wrong {
+        *document = host.run(Job::New).unwrap().session;
+    }
+    assert!(host.run(wrong).is_err());
+    assert!(host.run(layer_transfer(&pair, "Roof", "Grid", true)).is_err());
+    assert_eq!(save(&host, &pair).unwrap(), prior);
+    let after = host.run(layer_transfer(&pair, "Roof", "Grid", false)).unwrap();
+    assert_eq!(after.layers.len(), pair.layers.len() - 1);
+    assert!(after.pending_layer_removal.is_none());
+    let merged = save(&host, &after).unwrap();
+    let undo = host.run(job(&after, Request::new(Action::Undo))).unwrap();
+    assert_eq!(save(&host, &undo).unwrap(), prior);
+    assert_eq!(undo.pending_layer_removal, Some(("Roof".into(), "Grid".into())));
+    let mut redo = Request::new(Action::Redo);
+    redo.base = undo.revision.clone();
+    guest(redo.clone());
+    assert!(host.run(job(&undo, redo)).is_err());
+    assert!(host.run(layer_transfer(&undo, "Roof", formo_api::DEFAULT_LAYER, true)).is_err());
+    assert!(host.run(layer_transfer(&undo, "Grid", "Roof", true)).is_err());
+    assert!(host.run(layer_transfer(&pair, "Roof", "Grid", true)).is_err());
+    assert_eq!(save(&host, &undo).unwrap(), prior);
+    let again = host.run(layer_transfer(&undo, "Roof", "Grid", true)).unwrap();
+    assert_eq!(save(&host, &again).unwrap(), merged);
+    assert!(again.pending_layer_removal.is_none());
+    assert!(!again.can_redo);
+}
+
+#[test]
+fn layer_merge_review_expires_when_entering_a_group_without_a_revision_change() {
+    use serde_json::json;
+    let host = Projects::default();
+    let blank = host.run(Job::New).unwrap();
+    let layer = ui_command(&host, &blank, json!({"op":"layer_add","name":"Roof"})).unwrap();
+    let sheet = ui_command(&host, &layer, json!({
+        "op":"rectangle","start":[0,0,0],"end":[2,3,0],"normal":[0,0,1]
+    })).unwrap();
+    let group = ui_command(&host, &sheet, json!({
+        "op":"make_group","ids":[id(&sheet)],"name":"Assembly"
+    })).unwrap();
+    let request = layer_transfer(&group, "Roof", formo_api::DEFAULT_LAYER, false);
+    let prior = save(&host, &group).unwrap();
+    let scoped = host.run(Job::ChangeScope {
+        session: group.session.clone(),
+        base: group.revision.clone().unwrap(),
+        from: vec![],
+        to: vec![id(&group)],
+    }).unwrap();
+    assert_eq!(scoped.revision, group.revision);
+    assert!(host.run(request).is_err());
+    assert_eq!(save(&host, &scoped).unwrap(), prior);
+}
+
+#[test]
+fn layer_folder_delete_needs_review_and_is_bound_to_the_observed_document() {
+    use serde_json::json;
+    let host = Projects::default();
+    let blank = host.run(Job::New).unwrap();
+    let folder = ui_command(&host, &blank, json!({
+        "op":"edit_layer_folder","edit":{"kind":"create","name":"Structure"}
+    })).unwrap();
+    let layer = ui_command(&host, &folder, json!({
+        "op":"layer_add","name":"Structure","folder":"Structure"
+    })).unwrap();
+    assert_eq!(layer.layers.last().unwrap().folder.as_deref(), Some("Structure"));
+    let original = save(&host, &layer).unwrap();
+    let raw = json!({"op":"edit_layer_folder","edit":{"kind":"remove","name":"Structure"}});
+    assert!(command(&raw, &[]).is_err());
+    let mut request = Request::new(Action::Apply);
+    request.steps.push(serde_json::from_value(raw).unwrap());
+    assert!(host.run(job(&layer, request)).is_err());
+    let stale = Job::ConfirmedLayerFolder {
+        session: folder.session.clone(),
+        base: folder.revision.unwrap(),
+        name: "Structure".to_owned(),
+    };
+    assert!(host.run(stale).is_err());
+    assert_eq!(save(&host, &layer).unwrap(), original);
 }
 
 #[test]

@@ -82,9 +82,17 @@ pub(crate) struct OutlinerGroup {
     pub material: Option<String>,
 }
 
+fn default_printable() -> bool {
+    true
+}
+
 #[derive(Clone, Deserialize)]
 pub(crate) struct Layer {
     pub name: String,
+    #[serde(default)]
+    pub folder: Option<String>,
+    #[serde(default = "default_printable")]
+    pub printable: bool,
     pub visible: bool,
     pub locked: bool,
     #[serde(default)]
@@ -249,6 +257,9 @@ pub(crate) struct Snapshot {
     pub mesh: Option<RenderScene>,
     pub can_undo: bool,
     pub can_redo: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub pending_layer_removal: Option<(String, String)>,
     pub selected: Option<String>,
     pub selection: Vec<String>,
     pub outliner_selection: Option<Vec<String>>,
@@ -262,9 +273,14 @@ pub(crate) struct Snapshot {
     pub solid_tools_available: bool,
     pub layers: Vec<Layer>,
     #[serde(default)]
+    pub layer_folders: Vec<formo_api::LayerFolder>,
+    #[serde(default)]
     pub drafting: crate::app::drafting::Library,
     #[serde(default)]
     pub drafting_import: Option<crate::app::drafting::ImportSummary>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub layer_template_import: Option<(usize, usize)>,
     pub active_layer: String,
     pub views: Vec<SavedView>,
     #[serde(default)]
@@ -779,7 +795,10 @@ pub(crate) fn pick_assets(
     receive: impl FnOnce(Result<Vec<PickedFile>, String>) + Send + 'static,
 ) {
     dispatch(async move {
-        let dialog = desktop_file_dialog().add_filter(label, extensions);
+        let Some(dialog) = desktop_file_dialog() else {
+            return receive(Ok(Vec::new()));
+        };
+        let dialog = dialog.add_filter(label, extensions);
         let files = if multiple {
             dialog.pick_files().await.unwrap_or_default()
         } else {
@@ -802,7 +821,9 @@ pub(crate) fn pick_assets(
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn pick_blender_path(receive: impl FnOnce(Option<PathBuf>) + Send + 'static) {
     dispatch(async move {
-        let mut dialog = desktop_file_dialog();
+        let Some(mut dialog) = desktop_file_dialog() else {
+            return receive(None);
+        };
         if cfg!(windows) {
             dialog = dialog.add_filter("Blender executable", &["exe"]);
         }
@@ -831,13 +852,20 @@ fn remember_directory(path: &std::path::Path) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn desktop_file_dialog() -> rfd::AsyncFileDialog {
+fn desktop_file_dialog() -> Option<rfd::AsyncFileDialog> {
+    // A missing injected path in a passive replay is a cancellation. The
+    // application's focus guard cannot control a separate OS file chooser.
+    if cfg!(test) || (cfg!(feature = "qa-benchmark")
+        && std::env::var_os("FORMO_QA_BACKGROUND").is_some())
+    {
+        return None;
+    }
     let dialog = rfd::AsyncFileDialog::new();
-    if let Some(directory) = FILE_DIRECTORY.lock().unwrap().as_ref() {
+    Some(if let Some(directory) = FILE_DIRECTORY.lock().unwrap().as_ref() {
         dialog.set_directory(directory)
     } else {
         dialog
-    }
+    })
 }
 
 pub(crate) fn read_dropped_assets(
@@ -1048,7 +1076,10 @@ pub(crate) fn pick_local_path(
     receive: impl FnOnce(Option<PathBuf>) + Send + 'static,
 ) {
     dispatch(async move {
-        let selected = desktop_file_dialog().set_title(title).add_filter(label, extensions)
+        let Some(dialog) = desktop_file_dialog() else {
+            return receive(None);
+        };
+        let selected = dialog.set_title(title).add_filter(label, extensions)
             .pick_file().await.map(|file| file.path().to_owned());
         receive(selected);
     });
@@ -1066,6 +1097,87 @@ pub(crate) fn save_artifact(
 ) {
     save_desktop_artifact(name, path, label, extension, bytes, open_paths, false, None,
         move |result, _| receive(result.map(|saved| saved.map(|(path, _)| path))));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct LayerTemplateExport {
+    target: PathBuf,
+    temp: tempfile::NamedTempFile,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl LayerTemplateExport {
+    fn check_target(target: &std::path::Path, protected: &[PathBuf]) -> std::io::Result<()> {
+        use std::io::{Error, ErrorKind};
+        if protected.iter().any(|open| same_file(target, open)) {
+            return Err(Error::new(ErrorKind::PermissionDenied, "Open project path."));
+        }
+        // Also reject dangling links. persist_noclobber closes the race with
+        // another writer after these early checks.
+        match std::fs::symlink_metadata(target) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+            Ok(_) => Err(Error::new(ErrorKind::AlreadyExists, "File exists.")),
+        }
+    }
+
+    fn stage(mut path: PathBuf, text: &str, protected: &[PathBuf]) -> std::io::Result<Self> {
+        use std::io::{Error, ErrorKind, Write};
+        if text.is_empty() || text.len() > formo_api::MAX_LAYER_TEMPLATE_BYTES {
+            return Err(Error::new(ErrorKind::InvalidData, "Invalid template size."));
+        }
+        if path.extension().is_none() {
+            path.set_extension("json");
+        }
+        if path.file_name().is_some_and(|name| name.to_string_lossy().contains(':'))
+            || !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
+            return Err(Error::new(ErrorKind::InvalidInput, "Choose a .json destination."));
+        }
+        Self::check_target(&path, protected)?;
+        let temp = stage_model(&path, |file| file.write_all(text.as_bytes()))?;
+        Ok(Self { target: path, temp })
+    }
+
+    /// Publish only after the workbench rechecks the request binding.
+    pub(crate) fn publish(self, protected: &[PathBuf]) -> std::io::Result<()> {
+        Self::check_target(&self.target, protected)?;
+        #[cfg(windows)]
+        let _lease = lease(&self.target)?;
+        self.temp.persist_noclobber(&self.target).map_err(|err| err.error)?;
+        #[cfg(not(any(test, feature = "qa-benchmark")))]
+        remember_directory(&self.target);
+        Ok(())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn stage_layer_template(
+    title: &'static str,
+    path: Option<PathBuf>,
+    text: String,
+    protected: Vec<PathBuf>,
+    receive: impl FnOnce(std::io::Result<Option<LayerTemplateExport>>) + Send + 'static,
+) {
+    dispatch(async move {
+        let path = match path {
+            Some(path) => Some(path),
+            #[cfg(any(test, feature = "qa-benchmark"))]
+            None => {
+                let _ = title;
+                None
+            }
+            #[cfg(not(any(test, feature = "qa-benchmark")))]
+            None => match desktop_file_dialog() {
+                Some(dialog) => dialog
+                    .set_title(title)
+                    .set_file_name("layers.json")
+                    .add_filter("JSON", &["json"])
+                    .save_file().await.map(|file| file.path().to_owned()),
+                None => None,
+            },
+        };
+        receive(path.map(|path| LayerTemplateExport::stage(path, &text, &protected)).transpose());
+    });
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1109,12 +1221,15 @@ fn save_desktop_artifact(
         let from_dialog = path.is_none();
         let path = match path {
             Some(path) => Some(path),
-            None => desktop_file_dialog()
-                .add_filter(label, &[extension])
-                .set_file_name(name)
-                .save_file()
-                .await
-                .map(|file| file.path().to_owned()),
+            None => match desktop_file_dialog() {
+                Some(dialog) => dialog
+                    .add_filter(label, &[extension])
+                    .set_file_name(name)
+                    .save_file()
+                    .await
+                    .map(|file| file.path().to_owned()),
+                None => None,
+            },
         };
         let result = path
             .map(|path| {
@@ -1524,6 +1639,48 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn layer_template_no_system_dialog_in_passive_tests() {
+        assert!(desktop_file_dialog().is_none());
+    }
+
+    #[test]
+    fn layer_template_export_never_replaces_a_file_or_an_open_project() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("layers.json");
+        let other = root.path().join("other.JSON");
+        let data = r#"{"ingetrazo_layers":1,"layers":[]}"#;
+        let stage = |path: &PathBuf, protected: &[PathBuf]| {
+            LayerTemplateExport::stage(path.clone(), data, protected)
+        };
+        assert!(stage(&root.path().join("layers"), std::slice::from_ref(&path)).is_err());
+        let pending = stage(&other, &[]).unwrap();
+        assert!(pending.publish(std::slice::from_ref(&other)).is_err());
+        assert!(!other.exists());
+        let first = stage(&root.path().join("layers"), &[]).unwrap();
+        let second = LayerTemplateExport::stage(path.clone(), "{}", &[]).unwrap();
+        first.publish(&[]).unwrap();
+        assert!(second.publish(&[]).is_err());
+        assert!(stage(&path, &[]).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), data);
+        stage(&other, &[]).unwrap().publish(&[]).unwrap();
+        assert_eq!(std::fs::read_to_string(other).unwrap(), data);
+    }
+
+    #[test]
+    fn layer_template_export_rejects_invalid_names_and_sizes_before_staging() {
+        let root = tempfile::tempdir().unwrap();
+        let stage = |name: &str, data: &str| {
+            LayerTemplateExport::stage(root.path().join(name), data, &[])
+        };
+        for name in ["model.fm", "model.fm.bak", "template.json.txt", "template.", "model.fm:extra.json"] {
+            assert!(stage(name, "{}").is_err());
+        }
+        assert!(stage("empty.json", "").is_err());
+        assert!(stage("large.json", &"a".repeat(formo_api::MAX_LAYER_TEMPLATE_BYTES + 1)).is_err());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
 
     #[test]
     fn desktop_exports_check_the_final_extension_before_replacement() {

@@ -1483,9 +1483,30 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
             name: read(body, "layer")?,
             new_name: read(body, "name")?,
         }],
-        "layer_add" => vec![Step::DefineLayer {
-            name: read(body, "name")?,
-        }],
+        "edit_layer_folder" => {
+            let edit = read(body, "edit")?;
+            // A confirmed removal has its own job bound to this revision.
+            if matches!(edit, formo_api::LayerFolderEdit::Remove { .. }) {
+                return Err("请先确认要删除的图层文件夹。".into());
+            }
+            vec![Step::EditLayerFolder { edit }]
+        }
+        "layer_add" => {
+            use formo_api::LayerFolderEdit;
+            let name = read(body, "name")?;
+            let folder = read(body, "folder")?;
+            let hidden = body.get("hide_in_existing_scenes").is_some()
+                && read::<bool>(body, "hide_in_existing_scenes")?;
+            vec![match (hidden, folder) {
+                (true, parent) => Step::EditLayerFolder {
+                    edit: LayerFolderEdit::CreateLayerHiddenInScenes { name, parent },
+                },
+                (false, Some(parent)) => Step::EditLayerFolder {
+                    edit: LayerFolderEdit::CreateLayer { name, parent },
+                },
+                (false, None) => Step::DefineLayer { name },
+            }]
+        }
         "draw_curve" => {
             let mut steps = Vec::new();
             if body.get("surface").is_some() {
@@ -1650,6 +1671,10 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
         }],
         "layer_active" => vec![Step::ActivateLayer {
             name: read(body, "layer")?,
+        }],
+        "layer_print" => vec![Step::SetLayerPrint {
+            layers: read(body, "layers")?,
+            printable: read(body, "printable")?,
         }],
         "layer_visible" => vec![Step::SetLayerState {
             name: read(body, "layer")?,
@@ -2011,6 +2036,31 @@ mod tests {
     fn measurement(kind: &str, text: &str) -> Option<f64> {
         crate::app::units::UnitsSnapshot::default().parse_native(kind, text)
     }
+    #[test]
+    fn layer_new_hidden_is_explicit_and_keeps_the_destination() {
+        use formo_api::{LayerFolderEdit, Step};
+        use serde_json::json;
+        let mut body = json!({"op":"layer_add","name":"New"});
+        let steps = |b: &serde_json::Value| super::command(b, &[]).unwrap().steps;
+        assert!(matches!(steps(&body).as_slice(), [Step::DefineLayer { .. }]));
+        body["hide_in_existing_scenes"] = json!(true);
+        assert!(matches!(steps(&body).as_slice(), [Step::EditLayerFolder {
+            edit: LayerFolderEdit::CreateLayerHiddenInScenes { name, parent: None }
+        }] if name == "New"));
+        body["folder"] = json!("Roof");
+        assert!(matches!(steps(&body).as_slice(), [Step::EditLayerFolder {
+            edit: LayerFolderEdit::CreateLayerHiddenInScenes { parent: Some(p), .. }
+        }] if p == "Roof"));
+        body["hide_in_existing_scenes"] = json!(false);
+        assert!(matches!(steps(&body).as_slice(), [Step::EditLayerFolder {
+            edit: LayerFolderEdit::CreateLayer { parent, .. }
+        }] if parent == "Roof"));
+        for bad in [json!("true"), json!(1), json!(null)] {
+            body["hide_in_existing_scenes"] = bad;
+            assert!(super::command(&body, &[]).is_err());
+        }
+    }
+
     #[test]
     fn array_extensions_skip_existing_positions_and_reject_replacement() {
         let steps = |from: i64, to: i64, cost| {

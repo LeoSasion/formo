@@ -1781,6 +1781,26 @@ FM 15 用 `scene.named_scenes.views[].style` 和 `scene.views.panes[].style` 分
 
 更改单位或用自定义默认值初始化的文档采用 FM 21，在 `scene.units` 写一次。切换命名场景保留工程单位。导入的尺寸样式随文档单位命令更新单位和精度，撤销可恢复原来的独立设置。模型坐标、尺寸绑定和请求的 `unit` 保持原义。本机默认值只影响新建工程，不写入其他文件。工作台走一次修订和事件，未向插件或外部请求开放修改权限。
 
+M358 新增 `Step::RemoveLayer { name, into }`，仅供原生工作台在根上下文单步使用。`into` 必须是另一个可写的已有层。删除转默认层时明确传入 `DEFAULT_LAYER`。工作台确认绑定当前会话、文档、修订和这对名称。`Document::pending_layer_removal()` 暴露下一条待重做的源层和目标层，供用户重新核对。普通命令、配方、插件和缺少删除授权的请求无法借道执行。只读查询不授予编辑权限。
+
+转移保留目标层已有成员与原场景显隐，按源层原位置、对象标识、成员槽位和网格快照生成可逆变更。辅助线、尺寸、文字、剖切和局部边面使用可选图层，默认时省略。参考图始终保留明确层名。活动层随源层转移，图层目录本身不删除。涉及受保护的成员或共享定义实例时整笔拒绝。一次确认只写一笔历史并产生一个模型事件，撤销和再次确认的重做各自产生一个事件。
+
+M357 的原生工作台在手动新建图层且启用“在已有场景中隐藏新建图层”时，将 `{"op":"layer_add","name":"Notes","folder":"Detail","hide_in_existing_scenes":true}` 转换为 `{"op":"edit_layer_folder","edit":{"kind":"create_layer_hidden_in_scenes","name":"Notes","parent":"Detail"}}`。新层在根目录时省略目录字段。仅允许有资源写权限的原生工作台按当前 `base` 单步执行。未指定开关或值为 false 时仍走普通建层命令。偏好保存在独立的 `standalone-layer-defaults-v1.json`，不随 FM 分发。
+
+新层在当前模型可见，不切换绘制层。已有场景的 `hidden_layers` 各增加一次新名称，保持有序。无场景时不创建场景记录。层及场景变动合为一次提交、一次事件和一次撤销。事件的 `scenes_changed` 只在确实更新场景时为真。场景回放仍使用原有图层可见性规则。模板、批处理和将选区移到新图层不读取本机偏好。
+
+M356 提供原生 `Document::export_layer_template()` 和工作台独立步骤 `{"op":"import_layer_template","text":"…"}`。`text` 是旧 Qt 的 `ingetrazo_layers: 1` JSON 对象编码成的 UTF-8 字符串，最多 4 MiB、8192 层，目录合并后仍限制 128 个目录和 32 级祖先。`layers` 取稀疏图层字段，`folders`、`folder_parents` 保存空目录与父链，`line_types` 只带使用的自定义线型，`linetype_colors` 保存线型颜色。解析采用与 FM 共用的图层编解码及回写比对，拒绝重复、非规范字段和无法无损表达的选项。导出仅返回文本，写入新文件前要复核会话、修订、编辑范围及受保护路径。
+
+导入要求工作台根层级、资源写权限和当前 `base`。同名层只更新外观与目录。锁定层的样式或目录不能改变。默认层仍在根。新层继承全部受支持属性。`LayerTemplateImported` 的 `added` 和 `updated` 只计新增或实际改变的图层行。仅新增空目录或线型颜色时两个数字可以都是零。成功修改只记一次历史，事件及其逆向均设置 `layer_template_changed`。同一模板再次导入且无差异时不记事件，不丢失重做。模板不能替换冲突资源或改动无关层的线色。独立透明度、笔宽、全局砖目录、外部 PAT 和不能按旧格式复原的线型文字均拒绝。
+
+M355 的原生工作台在文档根层级发送单步 `{"op":"set_layer_print","layers":["Layer 0","Roof"],"printable":false}`。要求当前 `base` 和资源写权限。层名必须已存在且互异，数量为 1 至 8192。`LayerPrint.changed` 仅计实际变动的行。一次变更产生一次历史和事件，`layers_updated` 与 `layer_print_changed` 在撤销和重做时同样可用。同值操作不产生修订或事件。可见、锁定、当前层和几何写权限独立。缺省 `printable` 为真，FM 仅对假值写字段。只要有一个假值，文件采用 `igz_format=44`，`print_content_format` 指向原内容版本（1 至 43），可能继续包裹目录和剖切版本。旧 Qt 1 需先通过完整内容回写比对。无有效外层声明的原生旧版、显式真、空值、重复键及未知字段均拒绝。此命令仅供工作台使用，未开放插件、CLI 写入或图纸打印。
+
+M354 的 Rust 只读查询 `Document::layer_usage()` 返回 `LayerUsage`。集合 `used` 含默认层和实体实际引用的层，包括隐藏、锁定、组内与保留定义。集合 `held` 是保存场景中明确隐藏的层，可与 `used` 重叠。仅当名称不在这两个集合内时，面板才将该层列为未使用。活动绘制层不自动计入使用。此查询不产生模型事件。
+
+M353 的 `layer_folders` 查询按文档顺序返回 `items`。目录有 `name` 和可选的 `parent`，图层通过 `folder` 引用目录。名称与图层名分开管理。工作台以单独的 `edit_layer_folder` 提交 `edit.kind`，支持 `create`、`create_layer`、`rename`、`move`、`state` 和 `remove`。例如 `{"op":"edit_layer_folder","edit":{"kind":"move","layers":["Glass"],"parent":"Facade"}}` 将 Glass 移入已有的 Facade。省略父目录表示根部。移除需另有移除权限和当前确认。结构或归属变化会置 `layer_folders_changed`，仅显隐或锁定沿用图层事件。
+
+旧 Qt 格式 1 纯 JSON 的 `layer_folders` 和 `layer_folder_parents` 与图层归属一起核验，缺省的成员目录按图层次序补入。最多 128 个目录、32 个祖先。拒绝重复、孤立、循环和默认层归档。非空目录表以 FM 43 保存（存在不打印层时作为 FM 44 的内层），`scene.native_layer_folders` 保留原序，`layer_content_format` 保留内层版本。无目录时沿用原版本规则。
+
 M352 读取旧 Qt 格式 1 纯 JSON 的 `section_planes`、`section_boxes` 和 `section_view`。先证明原始字段可等价回写，再按原 UID 合并为按编号排列的 `scene.sections`。平面和盒共用一套正整数编号，各最多激活一项，共计最多 128 项。坐标与填充间距使用米。未写活动开关时平面关闭、盒开启。框线隐藏独立于切割。旧 Qt 默认剖面色为 `[0.35,0.37,0.41]`，先裁平面再裁盒。若盒编号排在平面之前，用盒的 `after_plane` 保存顺序。原生项目保留原顺序，避免重合切片的颜色发生改变。
 
 当 `qt_display.section.active` 或 `qt_display.section.box` 引用具体编号，或需记录 `after_plane` 时，写入外层 **FM 42**，`content_format` 记录原生内部版本，包含非默认平面层时仍用同一外层。缺少整个 `section` 时保留当前状态，显式 `active: null` 关闭平面，缺少 `box` 关闭盒。调用时只匹配对应类型和编号，保留单项当前框线。移除剖切项时在同一事务内清理引用。保留的 Qt 场景不允许另有原生 `cuts` 记录。两种条件均不满足时按原生内容决定格式。

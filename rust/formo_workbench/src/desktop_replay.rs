@@ -284,6 +284,12 @@ impl Suites {
                     | "layer-membership"
                     | "member-layer"
                     | "qt-sections"
+                    | "layer-folders"
+                    | "layer-filter"
+                    | "layer-print"
+                    | "layer-template"
+                    | "layer-new-hidden"
+                    | "layer-merge"
                     | "group-delete-history"
                     | "instance-cut-history"
                     | "child-copy-history"
@@ -3814,6 +3820,9 @@ impl Replay {
             return Err("replay suite timed out".into());
         }
         if let Some(error) = &self.app.error
+            && !(self.stage == 0 && self.clipboard_phase == 18548 + 31
+                && (error.starts_with("图层模板未导入")
+                    || error.starts_with("Layer template not imported")))
             && !(self.stage == 0
                 && self.path_phase == 15
                 && self.path_retry == 5
@@ -3903,7 +3912,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 18230 {
+        while n == 0 && self.clipboard_phase < 18807 {
             let (name, end) = match self.clipboard_phase {
                 // These selectors jump only to isolated project boundaries.
                 // An unfiltered run or an explicit clipboard request always
@@ -4199,7 +4208,13 @@ impl Replay {
                 17948..=18039 => ("section-layer", 18040),
                 18040..=18128 => ("layer-membership", 18129),
                 18129..=18202 => ("member-layer", 18203),
-                _ => ("qt-sections", 18230),
+                18203..=18229 => ("qt-sections", 18230),
+                18230..=18317 => ("layer-folders", 18318),
+                18318..=18441 => ("layer-filter", 18442),
+                18442..=18547 => ("layer-print", 18548),
+                18548..=18618 => ("layer-template", 18619),
+                18619..=18699 => ("layer-new-hidden", 18700),
+                _ => ("layer-merge", 18807),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4385,6 +4400,12 @@ impl Replay {
                 "layer-membership" => self.layer_membership_cycle(ctx, raw, self.clipboard_phase - 18040)?,
                 "member-layer" => self.member_layer_cycle(ctx, raw, self.clipboard_phase - 18129)?,
                 "qt-sections" => self.qt_sections_cycle(ctx, raw, self.clipboard_phase - 18203)?,
+                "layer-folders" => self.layer_folders_cycle(ctx, raw, self.clipboard_phase - 18230)?,
+                "layer-filter" => self.layer_filter_cycle(ctx, raw, self.clipboard_phase - 18318)?,
+                "layer-print" => self.layer_print_cycle(ctx, raw, self.clipboard_phase - 18442)?,
+                "layer-template" => self.layer_template_cycle(ctx, raw, self.clipboard_phase - 18548)?,
+                "layer-new-hidden" => self.layer_new_hidden_cycle(ctx, raw, self.clipboard_phase - 18619)?,
+                "layer-merge" => self.layer_merge_cycle(ctx, raw, self.clipboard_phase - 18700)?,
                 "tree-paint" => self.tree_paint_cycle(ctx, raw, self.clipboard_phase - 10972)?,
                 "tree-instances" => self.tree_instances_cycle(ctx, raw, self.clipboard_phase - 10929)?,
                 "tree-drop" => self.tree_drop_cycle(ctx, raw, self.clipboard_phase - 10865)?,
@@ -4923,6 +4944,12 @@ impl Replay {
                     | "layer-membership"
                     | "member-layer"
                     | "qt-sections"
+                    | "layer-folders"
+                    | "layer-filter"
+                    | "layer-print"
+                    | "layer-template"
+                    | "layer-new-hidden"
+                    | "layer-merge"
                     | "group-delete-history"
                     | "instance-cut-history"
                     | "child-copy-history"

@@ -2261,3 +2261,170 @@ fn qt_sections_reject_missing_mistyped_dangling_and_wrong_kind_view_references()
     bad["scene"]["saved_views"][0]["section"] = Value::Null;
     assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
 }
+
+fn qt_hidden_layer(name: &str, parent: Option<&str>) -> Value {
+    let edit = formo_api::LayerFolderEdit::CreateLayerHiddenInScenes {
+        name: name.into(),
+        parent: parent.map(str::to_owned),
+    };
+    json!({"op":"edit_layer_folder","edit":edit})
+}
+
+fn qt_layer_views() -> Value {
+    let mut input = qt_plane_input();
+    let model = &mut input["scene"];
+    model["layer_folders"] = json!(["Building", "Details"]);
+    model["layer_folder_parents"] = json!({"Details":"Building"});
+    model["layers"][1]["folder"] = json!("Building");
+    model["groups"][0]["layer"] = json!("Roof");
+    model["section_planes"][0]["layer"] = json!("Roof");
+    // Plan records a cut and an existing layer mask. Street has style only.
+    let views = model["saved_views"].as_array_mut().unwrap();
+    views[1].as_object_mut().unwrap().remove("section");
+    views.push(json!({"name":"Camera","target":[0,1,2],"distance":20.0,"pitch":0.2,"yaw":1.0}));
+    views.push(
+        json!({"name":"Section","target":[0,1,2],"distance":20.0,"pitch":0.2,"yaw":1.0,
+        "hidden_layers":[],"section":{"active":null,"planes_shown":false,"cuts_shown":true}}),
+    );
+    input
+}
+
+#[test]
+fn qt_scene_layer_creation_extends_only_existing_masks_including_sparse_views() {
+    let mut input = qt_layer_views();
+    input["scene"]["active_layer"] = json!("Roof");
+    let mut d = qt_reopened(&input);
+    let before = d.export_fm();
+    let mut expected = file(&d);
+    assert_eq!(expected["igz_format"], 43);
+    assert_eq!(expected["layer_content_format"], 42);
+    assert_eq!(expected["content_format"], 20);
+    let model = &mut expected["scene"];
+    let views = model["named_scenes"]["views"].as_array_mut().unwrap();
+    assert_eq!(views[0]["hidden_layers"], json!(["Roof"]));
+    views[0]["hidden_layers"] = json!(["Detail", "Roof"]);
+    for view in &mut views[1..] {
+        assert_eq!(view["hidden_layers"], json!([]));
+        view["hidden_layers"] = json!(["Detail"]);
+    }
+    model["layers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"Detail","folder":"Details"}));
+    apply(&mut d, qt_hidden_layer("Detail", Some("Details")));
+    // This also checks the live layer state, active pencil, cameras, scene IDs,
+    // section UIDs, folder order and the original shared occurrences.
+    assert_eq!(file(&d), expected);
+    assert!(d.layer_usage().held.contains("Detail"));
+    assert!(!d.layer_usage().used.contains("Detail"));
+    let saved = d.export_fm();
+    assert!(run(&mut d, "undo", Value::Null, false).ok);
+    assert_eq!(d.export_fm(), before);
+    assert!(run(&mut d, "redo", Value::Null, false).ok);
+    assert_eq!(d.export_fm(), saved);
+    assert_eq!(Document::from_fm(&saved).unwrap().export_fm(), saved);
+}
+
+#[test]
+fn qt_scene_layer_reopen_rename_and_recall_keep_instance_and_cut_targets() {
+    let mut d = qt_reopened(&qt_layer_views());
+    apply(&mut d, qt_hidden_layer("Detail", None));
+    let saved = d.export_fm();
+    let mut d = Document::from_fm(&saved).unwrap();
+    let original = file(&d);
+    let groups = &original["scene"]["groups"];
+    assert!(groups[0]["component"].as_bool().unwrap());
+    assert_eq!(groups[0]["layer"], "Roof");
+    assert_eq!(groups[0]["proto"], groups[1]["proto"]);
+    apply(
+        &mut d,
+        json!({"op":"rename_layer","name":"Detail","new_name":"Windows"}),
+    );
+    apply(
+        &mut d,
+        json!({"op":"assign_layer","target":{"id":groups[1]["uid"]},"layer":"Windows"}),
+    );
+    let mut expected_groups = (*groups).clone();
+    expected_groups[1]["layer"] = json!("Windows");
+    let earlier = file(&d)["scene"]["named_scenes"]["views"].clone();
+    assert_eq!(earlier[0]["hidden_layers"], json!(["Roof", "Windows"]));
+    for view in &earlier.as_array().unwrap()[1..] {
+        assert_eq!(view["hidden_layers"], json!(["Windows"]));
+    }
+
+    // Ordinary creation, folder creation and template import never opt into
+    // this per-command behavior. A later scene captures the live view.
+    apply(&mut d, json!({"op":"define_layer","name":"Ordinary"}));
+    apply(
+        &mut d,
+        json!({"op":"edit_layer_folder","edit":{"kind":"create_layer","name":"Nested","parent":"Details"}}),
+    );
+    let template = json!({"ingetrazo_layers":1,"layers":[{"name":"Office"}]});
+    apply(
+        &mut d,
+        json!({"op":"import_layer_template","text":template.to_string()}),
+    );
+    assert_eq!(file(&d)["scene"]["named_scenes"]["views"], earlier);
+    apply(
+        &mut d,
+        scene(json!({"kind":"add","name":"Later","camera":camera()})),
+    );
+    let saved = d.export_fm();
+    let mut d = Document::from_fm(&saved).unwrap();
+    assert_eq!(d.export_fm(), saved);
+    let views = file(&d)["scene"]["named_scenes"]["views"].clone();
+    assert_eq!(views[4]["hidden_layers"], json!([]));
+    let show = |i: usize| scene(json!({"kind":"show","id":views[i]["id"]}));
+    apply(&mut d, show(0));
+    let plan = file(&d);
+    assert_eq!(plan["scene"]["groups"][0]["hidden"], true);
+    assert_eq!(plan["scene"]["layers"][1]["visible"], false);
+    assert_eq!(plan["scene"]["layers"][2]["visible"], false);
+    assert!(d.sections()[0].active);
+    assert_eq!(d.sections()[0].id, 43);
+    apply(&mut d, show(1));
+    let street = file(&d);
+    assert!(street["scene"]["layers"][1].get("visible").is_none());
+    assert_eq!(street["scene"]["layers"][2]["visible"], false);
+    assert!(d.sections()[0].active);
+    apply(
+        &mut d,
+        json!({"op":"set_layer_state","name":"Windows","visible":true}),
+    );
+    apply(&mut d, show(2));
+    assert_eq!(file(&d)["scene"]["layers"][2]["visible"], false);
+    assert!(d.sections()[0].active);
+    apply(&mut d, show(3));
+    assert!(!d.sections()[0].active);
+    apply(&mut d, show(4));
+    let final_model = file(&d);
+    assert!(final_model["scene"]["layers"][2].get("visible").is_none());
+    assert_eq!(final_model["scene"]["named_scenes"]["views"], views);
+    assert_eq!(final_model["scene"]["groups"], expected_groups);
+    assert_eq!(final_model["scene"]["protos"], original["scene"]["protos"]);
+    let bytes = d.export_fm();
+    assert_eq!(Document::from_fm(&bytes).unwrap().export_fm(), bytes);
+}
+
+#[test]
+fn qt_scene_layer_creation_without_saved_views_matches_ordinary_creation() {
+    let mut input: Value = serde_json::from_slice(QT_SCENES).unwrap();
+    let model = input["scene"].as_object_mut().unwrap();
+    for key in [
+        "saved_views",
+        "display_style",
+        "scene_folders",
+        "scene_folder_parents",
+        "scene_animation",
+    ] {
+        model.remove(key);
+    }
+    let mut special = qt_reopened(&input);
+    let mut normal = qt_reopened(&input);
+    apply(&mut special, qt_hidden_layer("Later", None));
+    apply(&mut normal, json!({"op":"define_layer","name":"Later"}));
+    assert_eq!(special.export_fm(), normal.export_fm());
+    assert!(special.scenes().views.is_empty());
+    assert!(special.layer_usage().held.is_empty());
+    assert_eq!(file(&special)["igz_format"], 1);
+}

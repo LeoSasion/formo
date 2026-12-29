@@ -519,7 +519,7 @@ impl Annotations {
         Some((&plane.name, &plane.symbol, plane.active, plane.frame))
     }
 
-    pub(super) fn apply(&mut self, next: AnnotationSnapshot, _native: bool, _keep_row: bool) -> bool {
+    pub(super) fn apply(&mut self, next: AnnotationSnapshot, _native: bool, _keep_row: bool, _filing: bool) -> bool {
         let active = |snapshot: &AnnotationSnapshot| {
             snapshot
                 .sections
@@ -565,7 +565,9 @@ impl Annotations {
         self.grip = None;
         #[cfg(not(target_arch = "wasm32"))]
         if _native {
-            if !_keep_row || self.plane_row.is_none()
+            // Viewport picks have a UID but no outliner row. Layer-only edits
+            // keep that identity, subject to the same editability check.
+            if !_keep_row || (self.plane_row.is_none() && !_filing)
                 || !next.sections.iter().any(|s|Some(s.uid)==self.selected_plane && s.editable) {
                 self.selected_plane = None;
                 self.plane_row = None;

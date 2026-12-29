@@ -11526,6 +11526,423 @@ fn native_named_scenes_tab_reply_returns_to_the_requesting_pane() {
 }
 
 #[test]
+fn layer_filter_last_project_close_clears_the_folder_and_usage_without_polling() {
+    use layer_filter::LayerState::Used;
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_layer","name":"Wall"},
+        {"op":"rectangle","size":[1,1],"as":"wall"},
+        {"op":"assign_layer","target":{"ref":"wall"},"layer":"Wall"}
+    ]));
+    t.app.edit(&t.ctx, json!({"op":"edit_layer_folder","edit":{"kind":"create","name":"Plans"}}));
+    t.step(vec![]);
+    t.reopen();
+    t.app.layer_search = "W*".into();
+    assert_eq!(filtered_layer_names(&mut t, Used), ["Wall"]);
+    assert!(t.app.layer_usage.used.contains("Wall"));
+    assert_eq!(t.app.layer_folders.len(), 1);
+    t.app.run(&t.ctx, Action::CloseProject);
+    t.step(vec![]);
+    assert!(t.app.session.is_none());
+    assert!(t.app.layer_folders.is_empty() && t.app.layers.is_empty());
+    assert!(t.app.layer_search.is_empty() && t.app.layer_usage.used.is_empty());
+    assert_eq!(t.app.layer_filter, Default::default());
+    assert!(filtered_layer_names(&mut t, Used).is_empty());
+    assert!(!t.app.layer_usage_unavailable());
+}
+
+fn filtered_layer_names(t: &mut InputTest, state: layer_filter::LayerState) -> Vec<String> {
+    t.app.layer_filter.state = state;
+    let search = t.app.layer_search.clone();
+    let mut rows: Vec<_> = t.app.layer_tree_rows(&search).into_iter()
+        .filter(|row| row.layer.is_some()).map(|row| row.name).collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn layer_filter_partial_edge_updates_after_assignment_history_and_reopening() {
+    use layer_filter::LayerState::*;
+    let mut t = painted_layer_panels();
+    t.click(1., 0.5);
+    let picked = t.app.part_selection.as_ref().unwrap().split_owners();
+    assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 1, 0]);
+    let original = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    assert_eq!(filtered_layer_names(&mut t, All), ["Layer 0", "Trim"]);
+    assert!(t.app.layer_usage.used.is_empty(), "no usage scan for a normal list");
+    assert_eq!(filtered_layer_names(&mut t, Unused), ["Trim"]);
+    assert_eq!(filtered_layer_names(&mut t, Used), ["Layer 0"]);
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.saved_scene(), original);
+
+    assign_existing_layer(&mut t, "Trim");
+    let tagged = t.saved_scene();
+    assert_eq!(tagged["protos"][0]["edges"][0]["layer"], "Trim");
+    assert_eq!(tagged["protos"][0]["faces"], original["protos"][0]["faces"]);
+    assert_eq!(filtered_layer_names(&mut t, Used), ["Layer 0", "Trim"]);
+    assert!(filtered_layer_names(&mut t, Unused).is_empty());
+    let session = t.app.session.as_deref().unwrap();
+    let host = t.app.native.as_ref().unwrap();
+    assert!(host.layer_usage(session, &revision).is_none());
+    assert!(host.layer_usage("missing-session", t.app.modeling.revision().unwrap()).is_none());
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(filtered_layer_names(&mut t, Unused), ["Trim"]);
+    assert_eq!(t.saved_scene(), original);
+    regroup_shortcut(&mut t, Key::Y, false);
+    assert!(filtered_layer_names(&mut t, Unused).is_empty());
+    assert_eq!(t.app.part_selection.as_ref().unwrap().split_owners(), picked);
+    assert_eq!(t.saved_scene(), tagged);
+    t.app.layer_filter.inverted = true;
+    t.app.layer_search = "T*".into();
+    t.reopen();
+    assert_eq!(t.app.layer_filter, Default::default());
+    assert!(t.app.layer_search.is_empty());
+    assert_eq!(filtered_layer_names(&mut t, Used), ["Layer 0", "Trim"]);
+    assert_eq!(t.saved_scene(), tagged);
+}
+
+#[test]
+fn layer_filter_scene_only_is_neither_used_nor_unused_and_inverse_is_the_whole_complement() {
+    use layer_filter::LayerState::*;
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_layer","name":"A-Held"},
+        {"op":"define_layer","name":"A-Free"},
+        {"op":"define_layer","name":"B-Free"},
+        {"op":"set_layer_state","name":"A-Held","visible":false},
+        {"op":"rectangle","size":[2,1]}
+    ]));
+    assert_eq!(filtered_layer_names(&mut t, Unused), ["A-Free", "A-Held", "B-Free"]);
+    t.app.run(&t.ctx, Action::NewScene);
+    t.component_dialog(Key::Enter);
+    assert_eq!(filtered_layer_names(&mut t, Used), ["Layer 0"]);
+    assert_eq!(filtered_layer_names(&mut t, Unused), ["A-Free", "B-Free"]);
+    let saved = t.saved_scene();
+    t.app.layer_search = "a-*".into();
+    assert_eq!(filtered_layer_names(&mut t, Unused), ["A-Free"]);
+    t.app.layer_filter.inverted = true;
+    assert_eq!(filtered_layer_names(&mut t, Unused), ["A-Held", "B-Free", "Layer 0"]);
+    assert_eq!(t.saved_scene(), saved);
+    t.app.layer_filter.inverted = false;
+    t.app.layer_search.clear();
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(filtered_layer_names(&mut t, Unused), ["A-Free", "A-Held", "B-Free"]);
+    regroup_shortcut(&mut t, Key::Y, false);
+    t.reopen();
+    assert_eq!(filtered_layer_names(&mut t, Unused), ["A-Free", "B-Free"]);
+    assert_eq!(t.saved_scene(), saved);
+}
+
+#[test]
+fn layer_filter_selection_follows_local_picks_without_changing_the_move_target() {
+    use layer_filter::LayerState::Selection;
+    let mut t = painted_layer_panels();
+    t.click(1., 0.5);
+    assign_existing_layer(&mut t, "Trim");
+    let saved = t.saved_scene();
+    let edge = t.app.part_selection.as_ref().unwrap().split_owners();
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    t.app.layer_filter.state = Selection;
+    let rows = |t: &mut InputTest| {
+        tree_frame(t, vec![], Modifiers::NONE);
+        tree_frame(t, vec![], Modifiers::NONE);
+        let names = filtered_layer_names(t, Selection);
+        // tree_frame only lays out the inspector. Register the modeling pane
+        // again before sending it the next pointer press.
+        t.step(vec![]);
+        names
+    };
+    assert_eq!(rows(&mut t), ["Trim"]);
+    t.key(Key::M);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().split_owners(), edge);
+    t.key(Key::Escape);
+    t.key(Key::Space);
+    assert_eq!(t.app.tool, Tool::Select);
+    t.app.run(&t.ctx, Action::SelectNone);
+    assert!(rows(&mut t).is_empty());
+    t.click(0.5, 0.5);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 0, 1]);
+    assert_eq!(rows(&mut t), ["Layer 0"]);
+    t.modified(1., 0.5, Modifiers::CTRL);
+    assert_eq!(rows(&mut t), ["Layer 0", "Trim"]);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().counts(), [0, 1, 1]);
+    assert_eq!(t.saved_scene(), saved);
+}
+
+fn import_test_template(t: &mut InputTest, template: &Value) {
+    let session = t.app.session.clone().unwrap();
+    let base = t.app.modeling.revision().unwrap().to_owned();
+    t.app.native_snapshot(
+        &t.ctx,
+        Job::ImportLayerTemplate { session, base, text: template.to_string(), chinese: false },
+        Update::Edited { select_result: false, line: false },
+    );
+    t.step(vec![]);
+    assert!(t.app.error.is_none(), "{:?}", t.app.error);
+}
+
+#[test]
+fn layer_template_style_only_history_keeps_mixed_picks_and_reapplying_keeps_redo() {
+    let mut t = clipboard_annotated_panels();
+    t.click(2., 1.);
+    pick_clipboard_annotations(&mut t, true);
+    let parts = t.app.part_selection.as_ref().unwrap().split_owners();
+    let picked = |t: &InputTest| {
+        assert_eq!(t.app.part_selection.as_ref().unwrap().split_owners(), parts);
+        assert_eq!(t.app.annotations.selected_labels, [0]);
+        assert_eq!(t.app.annotations.selected_dimensions, [0]);
+        assert!(t.app.selected_guides.contains_key(&0));
+    };
+    let before = t.saved_scene();
+    let reset = t.app.native.as_ref().unwrap().export_layer_template(
+        t.app.session.as_deref().unwrap(), t.app.modeling.revision().unwrap(),
+    ).unwrap();
+    let template = json!({"ingetrazo_layers":1,"folders":[],"layers":[
+        {"name":formo_api::DEFAULT_LAYER,"color":[0.75,0.125,0.25],"linetype":"dashed"}
+    ]});
+    import_test_template(&mut t, &template);
+    picked(&t);
+    let styled = t.saved_scene();
+    assert_eq!(styled["layers"][0]["linetype"], "dashed");
+    for table in ["protos","groups","dimensions","guides","text_labels"] {
+        assert_eq!(styled[table], before[table]);
+    }
+    regroup_shortcut(&mut t, Key::Z, false);
+    picked(&t);
+    assert_eq!(t.saved_scene(), before);
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    import_test_template(&mut t, &serde_json::from_str(&reset).unwrap());
+    picked(&t);
+    assert_eq!(t.app.modeling.revision().unwrap(), revision);
+    regroup_shortcut(&mut t, Key::Y, false);
+    picked(&t);
+    assert_eq!(t.saved_scene(), styled);
+    t.reopen();
+    assert_eq!(t.saved_scene(), styled);
+    import_test_template(&mut t, &serde_json::from_str(&reset).unwrap());
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn layer_template_add_only_history_keeps_reference_order() {
+    let mut t = layered_reference_fixture();
+    t.click(1.75, 1.);
+    t.modified(0.5, 1., Modifiers::CTRL);
+    assign_existing_layer(&mut t, "Scans");
+    let both = [("East", "Scans"), ("West", "Scans")];
+    check_reference_layers(&t, &both);
+    let before = t.saved_scene();
+    let template = json!({"ingetrazo_layers":1,"layers":[{"name":"Unrelated","locked":true}]});
+    import_test_template(&mut t, &template);
+    check_reference_layers(&t, &both);
+    let after = t.saved_scene();
+    assert_ne!(before["layers"], after["layers"]);
+    regroup_shortcut(&mut t, Key::Z, false);
+    check_reference_layers(&t, &both);
+    assert_eq!(t.saved_scene(), before);
+    regroup_shortcut(&mut t, Key::Y, false);
+    check_reference_layers(&t, &both);
+    assert_eq!(t.saved_scene(), after);
+}
+
+#[test]
+fn layer_new_hidden_exempts_assigning_a_new_layer_to_a_painted_face() {
+    let mut t = painted_layer_panels();
+    t.app.edit(&t.ctx, json!({
+        "op":"scene_add","name":"Existing","camera":t.app.viewport.camera_pose()
+    }));
+    t.step(vec![]);
+    let id = t.app.views[0].id.clone();
+    t.app.layer_order.hide_in_existing_scenes = true;
+    let before = t.saved_scene();
+    t.app.run(&t.ctx, Action::NewLayer);
+    t.dialog_key(Key::Escape, Some("Never"));
+    assert_eq!(t.saved_scene(), before);
+    t.click(0.5, 0.5);
+    let picked = t.app.part_selection.as_ref().unwrap().split_owners();
+    t.app.run(&t.ctx, Action::AssignLayer);
+    t.click_modal_button("New Layer…");
+    t.dialog_key(Key::Enter, Some("Assigned"));
+    let after = t.saved_scene();
+    let mut protos = before["protos"].clone();
+    protos[0]["faces"][0]["layer"] = json!("Assigned");
+    assert_eq!(after["protos"], protos);
+    let mut expected = before.clone();
+    check_layer_lineage(&mut expected, &after, 1);
+    assert_eq!(after["groups"], expected["groups"]);
+    assert_eq!(after["named_scenes"], before["named_scenes"]);
+    assert_eq!(t.app.part_selection.as_ref().unwrap().split_owners(), picked);
+    t.reopen();
+    t.app.show_scene(&t.ctx, &id);
+    t.step(vec![]);
+    assert!(t.app.layers.iter().any(|l| l.name == "Assigned" && l.visible));
+    assert_eq!(t.saved_scene()["protos"], protos);
+}
+
+#[test]
+fn layer_new_hidden_updates_the_saved_view_without_dropping_the_pick() {
+    let mut t = clipboard_annotated_panels();
+    t.app.edit(&t.ctx, json!({
+        "op":"scene_add","name":"Existing","camera":t.app.viewport.camera_pose()
+    }));
+    t.step(vec![]);
+    t.click(2., 1.);
+    pick_clipboard_annotations(&mut t, true);
+    let picked = t.app.part_selection.as_ref().unwrap().split_owners();
+    let check_pick = |t: &InputTest| {
+        assert_eq!(t.app.part_selection.as_ref().map(|p| p.split_owners()).as_ref(), Some(&picked));
+        assert_eq!(t.app.annotations.selected_labels, [0]);
+        assert_eq!(t.app.annotations.selected_dimensions, [0]);
+        assert!(t.app.selected_guides.contains_key(&0));
+    };
+    check_pick(&t);
+    let before = t.saved_scene();
+    t.app.edit(&t.ctx, json!({
+        "op":"layer_add","name":"Detail","hide_in_existing_scenes":true
+    }));
+    t.step(vec![]);
+    let after = t.saved_scene();
+    assert_eq!(after["named_scenes"]["views"][0]["hidden_layers"], json!(["Detail"]));
+    assert!(t.app.layers.iter().any(|row| row.name == "Detail" && row.visible));
+    check_clipboard_annotation_rows(&before, &after);
+    for table in ["protos", "groups"] {
+        assert_eq!(before[table], after[table]);
+    }
+    check_pick(&t);
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), before);
+    check_pick(&t);
+    regroup_shortcut(&mut t, Key::Y, false);
+    assert_eq!(t.saved_scene(), after);
+    check_pick(&t);
+    t.reopen();
+    assert_eq!(t.saved_scene(), after);
+}
+
+#[test]
+fn layer_print_retains_edge_and_annotations_through_history_and_reopen() {
+    let mut t = clipboard_annotated_panels();
+    t.click(2., 1.);
+    pick_clipboard_annotations(&mut t, true);
+    let picked = t.app.part_selection.as_ref().unwrap().split_owners();
+    let check_pick = |t: &InputTest| {
+        assert_eq!(t.app.part_selection.as_ref().unwrap().split_owners(), picked);
+        assert_eq!(t.app.annotations.selected_labels, [0]);
+        assert_eq!(t.app.annotations.selected_dimensions, [0]);
+        assert!(t.app.selected_guides.contains_key(&0));
+    };
+    let before = t.saved_scene();
+    let change = |t: &mut InputTest, printable: bool| {
+        t.app.edit(&t.ctx, json!({
+            "op":"layer_print","layers":[formo_api::DEFAULT_LAYER],"printable":printable
+        }));
+        t.step(vec![]);
+    };
+    change(&mut t, false);
+    check_pick(&t);
+    let after = t.saved_scene();
+    assert_eq!(after["layers"][0]["printable"], false);
+    check_clipboard_annotation_rows(&before, &after);
+    for table in ["protos", "groups"] {
+        assert_eq!(before[table], after[table]);
+    }
+    regroup_shortcut(&mut t, Key::Z, false);
+    check_pick(&t);
+    assert_eq!(t.saved_scene(), before);
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    change(&mut t, true);
+    assert_eq!(t.app.modeling.revision().unwrap(), revision);
+    check_pick(&t);
+    regroup_shortcut(&mut t, Key::Y, false);
+    check_pick(&t);
+    assert_eq!(t.saved_scene(), after);
+    t.reopen();
+    assert_eq!(t.saved_scene(), after);
+    change(&mut t, true);
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn layer_print_preserves_reverse_picture_selection_even_on_an_unchanged_request() {
+    let mut t = layered_reference_fixture();
+    t.click(1.75, 1.);
+    t.modified(0.5, 1., Modifiers::CTRL);
+    assign_existing_layer(&mut t, "Scans");
+    let both = [("East", "Scans"), ("West", "Scans")];
+    check_reference_layers(&t, &both);
+    let original = t.saved_scene();
+    for _ in 0..2 {
+        t.app.edit(&t.ctx, json!({
+            "op":"layer_print","layers":["Scans",formo_api::DEFAULT_LAYER],"printable":false
+        }));
+        t.step(vec![]);
+        check_reference_layers(&t, &both);
+    }
+    let after = t.saved_scene();
+    assert_eq!(after["layers"][1]["printable"], false);
+    regroup_shortcut(&mut t, Key::Z, false);
+    check_reference_layers(&t, &both);
+    assert_eq!(t.saved_scene(), original);
+    regroup_shortcut(&mut t, Key::Y, false);
+    check_reference_layers(&t, &both);
+    assert_eq!(t.saved_scene(), after);
+    t.reopen();
+    assert_eq!(t.saved_scene(), after);
+}
+
+#[test]
+fn layer_folder_reorganization_retains_the_edge_and_text_pick_across_history() {
+    let mut t = clipboard_annotated_panels();
+    t.app.chinese = false;
+    t.app.edit(&t.ctx, json!({"op":"layer_add","name":"Details"}));
+    t.step(vec![]);
+    t.click(2., 1.);
+    t.modified(0.25, 1., Modifiers::CTRL);
+    let note = t.text_block(0);
+    t.modified_block(note, note, Modifiers::CTRL);
+    let picked = t.app.part_selection.as_ref().unwrap().split_owners();
+    let check_pick = |t: &InputTest| {
+        assert_eq!(t.app.annotations.selected_labels, [0]);
+        assert!(t.app.selected_guides.contains_key(&0));
+        assert_eq!(t.app.part_selection.as_ref().unwrap().split_owners(), picked);
+    };
+    check_pick(&t);
+    let original = t.saved_scene();
+    for edit in [
+        json!({"kind":"create","name":"Details"}),
+        json!({"kind":"move","layers":["Details"],"parent":"Details"}),
+        json!({"kind":"rename","name":"Details","new_name":"Assembly"}),
+    ] {
+        t.app.edit(&t.ctx, json!({"op":"edit_layer_folder","edit":edit}));
+        t.step(vec![]);
+        check_pick(&t);
+    }
+    let after = t.saved_scene();
+    assert_eq!(after["layers"][1]["folder"], "Assembly");
+    for table in ["protos", "groups", "guides", "text_labels", "dimensions"] {
+        assert_eq!(after[table], original[table]);
+    }
+    t.app.confirm_layer_folder_removal(&t.ctx, "Assembly".into());
+    t.modal_button("Cancel");
+    assert_eq!(t.saved_scene(), after);
+    for _ in 0..3 {
+        regroup_shortcut(&mut t, Key::Z, false);
+        check_pick(&t);
+    }
+    assert_eq!(t.saved_scene(), original);
+    for _ in 0..3 {
+        regroup_shortcut(&mut t, Key::Y, false);
+        check_pick(&t);
+    }
+    assert_eq!(t.saved_scene(), after);
+    t.key(Key::M);
+    check_pick(&t);
+    t.key(Key::Escape);
+    t.reopen();
+    assert_eq!(t.saved_scene(), after);
+}
+
+#[test]
 fn native_named_scenes_folders_update_and_review_before_removal() {
     let mut t = InputTest::new();
     let edit = |t: &mut InputTest, command| {
@@ -48371,7 +48788,54 @@ fn layer_membership_mixed_hidden_outliner_and_visible_component_keep_each_owner(
     assert_eq!(t.saved_scene(), before);
 }
 
+#[test]
+fn layer_filter_isolate_mixed_folder_and_layer_keeps_excluded_children_hidden() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_layer","name":"A-Wall"},
+        {"op":"define_layer","name":"B-Window"},
+        {"op":"define_layer","name":"C-Trim"},
+        {"op":"define_layer","name":"D-Roof"},
+        {"op":"rectangle","size":[1,1]}
+    ]));
+    t.app.chinese = false;
+    for command in [
+        json!({"op":"edit_layer_folder","edit":{"kind":"create","name":"Facade"}}),
+        json!({"op":"edit_layer_folder","edit":{"kind":"move","parent":"Facade",
+            "layers":["A-Wall","B-Window"]}}),
+        json!({"op":"layer_visible","layer":"B-Window","visible":false}),
+    ] {
+        t.app.edit(&t.ctx, command);
+        t.step(vec![]);
+    }
+    let before = t.saved_scene();
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    t.app.layer_filter.state = layer_filter::LayerState::Visible;
+    click_layer_control(&mut t, "Facade", PointerButton::Primary);
+    click_layer_with_modifiers(&mut t, "C-Trim", PointerButton::Primary, Modifiers::CTRL);
+    click_layer_control(&mut t, "C-Trim", PointerButton::Secondary);
+    click_layer_control(&mut t, "Isolate Selected Layers", PointerButton::Primary);
+    t.step(vec![]);
+    assert!(t.app.layer_isolation.active);
+    let visibility = |t: &InputTest| t.app.layers.iter().map(|l| l.visible).collect::<Vec<_>>();
+    assert_eq!(visibility(&t), [true, true, false, true, false]);
+    let isolated = t.saved_scene();
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), before);
+    regroup_shortcut(&mut t, Key::Y, false);
+    assert_eq!(t.saved_scene(), isolated);
+    t.app.isolate_layer_rows(&t.ctx, None);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+}
+
 fn click_layer_control(t: &mut InputTest, label: &str, button: PointerButton) {
+    click_layer_with_modifiers(t, label, button, Modifiers::NONE);
+}
+
+fn click_layer_with_modifiers(
+    t: &mut InputTest, label: &str, button: PointerButton, modifiers: Modifiers,
+) {
     tree_frame(t, vec![], Modifiers::NONE);
     let output = tree_frame(t, vec![], Modifiers::NONE);
     let labels: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
@@ -48382,11 +48846,11 @@ fn click_layer_control(t: &mut InputTest, label: &str, button: PointerButton) {
     }).collect();
     let pos = labels.iter().rev().find(|(name, _)| *name == label)
         .unwrap_or_else(|| panic!("missing {label} in {labels:?}")).1;
-    tree_frame(t, vec![Input::PointerMoved(pos)], Modifiers::NONE);
+    tree_frame(t, vec![Input::PointerMoved(pos)], modifiers);
     for pressed in [true, false] {
         tree_frame(t, vec![Input::PointerButton {
-            pos, pressed, button, modifiers: Modifiers::NONE,
-        }], Modifiers::NONE);
+            pos, pressed, button, modifiers,
+        }], modifiers);
     }
 }
 
@@ -48889,6 +49353,34 @@ fn mixed_layer_invalid_note_reference_image_and_section_cannot_target_an_owner()
 }
 
 #[test]
+fn layer_merge_keeps_viewport_plane_pick_across_transfer_and_history() {
+    let mut t = section_motion_fixture();
+    t.app.chinese = false;
+    t.app.edit(&t.ctx, json!({"op":"section_place","point":[1.5,1.,1.],"normal":[1.,0.,0.]}));
+    t.step(vec![]);
+    t.key(Key::Space);
+    let original = t.saved_scene();
+    t.context_item([1., 1., 1.], "Move to Layer…");
+    t.click_modal_button("New Layer…");
+    t.dialog_key(Key::Enter, Some("Cuts"));
+    let before = t.saved_scene();
+    assert_eq!(t.app.annotations.selected_plane, Some(1));
+    t.app.confirm_layer_removal("Cuts".into(), false);
+    t.modal_button("Delete Layer");
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), original);
+    assert_eq!(t.app.annotations.selected_plane, Some(1));
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), before);
+    assert_eq!(t.app.annotations.selected_plane, Some(1));
+    regroup_shortcut(&mut t, Key::Y, false);
+    t.modal_button("Redo Delete");
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), original);
+    assert_eq!(t.app.annotations.selected_plane, Some(1));
+}
+
+#[test]
 fn section_layer_menu_creates_one_edit_and_restores_the_original_plane() {
     let mut t = section_motion_fixture();
     t.app.chinese = false;
@@ -49037,6 +49529,132 @@ fn check_reference_layers(t: &InputTest, expected: &[(&str, &str)]) {
             .collect::<Vec<_>>().as_slice(),
         expected,
     );
+}
+
+#[test]
+fn layer_merge_default_and_redo_review_keep_mixed_picks_and_restore_exact_membership() {
+    let mut t = clipboard_annotated_panels();
+    t.app.chinese = false;
+    let original = t.saved_scene();
+    t.app.edit(&t.ctx, json!({"op":"layer_add","name":"Details"}));
+    t.step(vec![]);
+    t.click(2., 1.);
+    pick_clipboard_annotations(&mut t, true);
+    assign_existing_layer(&mut t, "Details");
+    let before = t.saved_scene();
+    // The preceding edge assignment already recorded its topology history.
+    // Returning to Layer 0 uses an absent optional dimension label.
+    let mut original = original;
+    assert!(before["groups"][0]["ext"]["formo.topology.v1"].is_array());
+    original["groups"][0]["ext"] = before["groups"][0]["ext"].clone();
+    assert_eq!(original["dimensions"][0].as_object_mut().unwrap().remove("layer"), Some(json!(formo_api::DEFAULT_LAYER)));
+    let picks = |t: &InputTest| {
+        let part = t.app.part_selection.as_ref().unwrap();
+        assert!(part.partial() && part.matches(&t.app.selected));
+        assert_eq!(part.counts(), [0, 1, 0]);
+        assert_eq!(t.app.annotations.selected_dimensions, [0]);
+        assert_eq!(t.app.annotations.selected_labels, [0]);
+        assert!(t.app.selected_guides.keys().copied().eq([0]));
+        (part.id.clone(), part.edges[0], part.center)
+    };
+    let selected = picks(&t);
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    t.app.confirm_layer_removal("Details".into(), false);
+    t.dialog_input(Key::Enter, None);
+    assert!(t.app.dialog.is_some());
+    t.modal_button("Cancel");
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.saved_scene(), before);
+    t.app.confirm_layer_removal("Details".into(), false);
+    t.modal_button("Delete Layer");
+    t.step(vec![]);
+    assert_eq!(picks(&t), selected);
+    assert_eq!(t.saved_scene(), original);
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), before);
+    assert_eq!(picks(&t), selected);
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    regroup_shortcut(&mut t, Key::Y, false);
+    assert!(t.app.dialog.is_some());
+    t.dialog_key(Key::Escape, None);
+    assert!(t.app.dialog.is_none());
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.saved_scene(), before);
+    regroup_shortcut(&mut t, Key::Y, false);
+    t.modal_button("Redo Delete");
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), original);
+    assert_eq!(picks(&t), selected);
+    t.key(Key::M);
+    t.enter("125mm,0,0");
+    let moved = t.saved_scene();
+    assert_eq!(moved["guides"][0]["point"][0], 0.375);
+    assert_eq!(moved["dimensions"][0]["b"][0], 2.125);
+    assert_note_moved(&original, &moved, 0.125);
+}
+
+#[test]
+fn layer_merge_keeps_reversed_picture_picks_and_refuses_blocked_sources() {
+    let mut t = layered_reference_fixture();
+    t.click(1.75, 1.);
+    t.modified(0.5, 1., Modifiers::CTRL);
+    assign_existing_layer(&mut t, "Scans");
+    let before = t.saved_scene();
+    t.app.confirm_layer_removal("Scans".into(), false);
+    t.modal_button("Delete Layer");
+    t.step(vec![]);
+    let merged = [("East", formo_api::DEFAULT_LAYER), ("West", formo_api::DEFAULT_LAYER)];
+    check_reference_layers(&t, &merged);
+    regroup_shortcut(&mut t, Key::Z, false);
+    check_reference_layers(&t, &[("East", "Scans"), ("West", "Scans")]);
+    assert_eq!(t.saved_scene(), before);
+    regroup_shortcut(&mut t, Key::Y, false);
+    t.modal_button("Redo Delete");
+    t.step(vec![]);
+    check_reference_layers(&t, &merged);
+    regroup_shortcut(&mut t, Key::Z, false);
+    for command in [
+        json!({"op":"layer_lock","layer":"Scans","locked":true}),
+        json!({"op":"layer_add","name":"Hidden"}),
+        json!({"op":"layer_visible","layer":"Hidden","visible":false}),
+    ] {
+        t.app.edit(&t.ctx, command);
+        t.step(vec![]);
+    }
+    for source in [formo_api::DEFAULT_LAYER, "Hidden", "Scans", "Missing"] {
+        for merge in [true, false] {
+            t.app.confirm_layer_removal(source.into(), merge);
+            assert!(t.app.dialog.is_none());
+        }
+    }
+}
+
+#[test]
+fn layer_folder_moves_keep_picture_order_but_hiding_the_branch_invalidates_the_pick() {
+    let mut t = layered_reference_fixture();
+    t.click(1.75, 1.);
+    t.modified(0.5, 1., Modifiers::CTRL);
+    assign_existing_layer(&mut t, "Scans");
+    let both = [("East", "Scans"), ("West", "Scans")];
+    check_reference_layers(&t, &both);
+    for edit in [
+        json!({"kind":"create","name":"Scans"}),
+        json!({"kind":"move","layers":["Scans"],"parent":"Scans"}),
+        json!({"kind":"rename","name":"Scans","new_name":"Reference"}),
+    ] {
+        t.app.edit(&t.ctx, json!({"op":"edit_layer_folder","edit":edit}));
+        t.step(vec![]);
+        check_reference_layers(&t, &both);
+    }
+    regroup_shortcut(&mut t, Key::Z, false);
+    check_reference_layers(&t, &both);
+    regroup_shortcut(&mut t, Key::Y, false);
+    check_reference_layers(&t, &both);
+    t.app.edit(&t.ctx, json!({"op":"edit_layer_folder","edit":{
+        "kind":"state","name":"Reference","visible":false
+    }}));
+    t.step(vec![]);
+    assert!(t.app.reference_selection().is_empty());
 }
 
 #[test]

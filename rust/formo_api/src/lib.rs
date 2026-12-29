@@ -36,6 +36,8 @@ pub const MAX_STEPS: usize = 256;
 pub const MAX_CREATED: usize = 8192;
 /// Total targets across compact edit_objects steps within a single request.
 pub const MAX_OBJECT_EDITS: usize = 8192;
+/// Maximum UTF-8 payload of a standalone layer template.
+pub const MAX_LAYER_TEMPLATE_BYTES: usize = 4 * 1024 * 1024;
 /// Explicit, separately confirmed top-level IDs. No filters or aliases.
 pub const MAX_REMOVALS: usize = 255;
 /// One wrapper and up to 255 existing members in a structural command.
@@ -1137,11 +1139,22 @@ pub enum Step {
     DefineLayer {
         name: String,
     },
+    /// Edit the layer tree in a single document transaction.
+    EditLayerFolder {
+        edit: LayerFolderEdit,
+    },
     /// Rename one writable native layer and its references in place.
     /// Use as the only step of a batch. The default layer has a fixed name.
     RenameLayer {
         name: String,
         new_name: String,
+    },
+    /// Move the source layer's references to an existing writable layer
+    /// (DEFAULT_LAYER for ordinary removal). Requires a separate workbench
+    /// confirmation at the current revision, including on redo.
+    RemoveLayer {
+        name: String,
+        into: String,
     },
     /// Override the automatic layer palette with a straight RGBA8 colour.
     SetLayerColor {
@@ -1204,6 +1217,15 @@ pub enum Step {
     SetLayerHatch {
         name: String,
         hatch: LayerHatch,
+    },
+    /// Merge a legacy JSON layer template in one revision-bound workbench edit.
+    ImportLayerTemplate {
+        text: String,
+    },
+    /// Change only sheet output eligibility in a single workbench transaction.
+    SetLayerPrint {
+        layers: Vec<String>,
+        printable: bool,
     },
     /// Set at least one control explicitly. A hidden or locked active layer
     /// yields to Layer 0. Showing or unlocking never activates a layer.
@@ -1679,6 +1701,8 @@ pub enum Step {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         schema: Option<RecordUpdate>,
     },
+    /// Ordered folder table, including empty folders. Membership lives on each layer.
+    LayerFolders,
     /// Page through the document's layers, including the implicit default.
     Layers {
         #[serde(default)]
@@ -1736,7 +1760,11 @@ impl Step {
                 | Self::RenameMaterial { .. }
                 | Self::DefineLayer { .. }
                 | Self::RenameLayer { .. }
+                | Self::RemoveLayer { .. }
+                | Self::EditLayerFolder { .. }
                 | Self::SetLayerState { .. }
+                | Self::SetLayerPrint { .. }
+                | Self::ImportLayerTemplate { .. }
                 | Self::ImportPat { .. }
                 | Self::ImportLin { .. }
                 | Self::DefineLin { .. }
@@ -1806,6 +1834,7 @@ impl Step {
                 | Self::ListChildren { .. }
                 | Self::Materials { .. }
                 | Self::Layers { .. }
+                | Self::LayerFolders
                 | Self::Inspect { .. }
                 | Self::Features { .. }
                 | Self::FeatureReports { .. }
@@ -1990,9 +2019,69 @@ impl LineType {
     }
 }
 
+/// Folder names and layer names occupy different namespaces.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LayerFolder {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LayerFolderEdit {
+    Create {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    /// Create a layer directly under an existing folder.
+    CreateLayer {
+        name: String,
+        parent: String,
+    },
+    /// Create a visible layer at the root or in a folder. Only scenes
+    /// already saved at this revision hide the new layer.
+    CreateLayerHiddenInScenes {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    Rename {
+        name: String,
+        new_name: String,
+    },
+    /// A missing destination moves the selected rows to the root.
+    Move {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        folders: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        layers: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+    },
+    State {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visible: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locked: Option<bool>,
+    },
+    /// Requires removal permission. Promote direct children by one level.
+    Remove {
+        name: String,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 pub struct Layer {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// Screen visibility and editability are independent of sheet output.
+    #[serde(default = "Layer::default_printable", skip_serializing_if = "Layer::is_true")]
+    pub printable: bool,
     pub visible: bool,
     pub locked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2008,6 +2097,14 @@ pub struct Layer {
 }
 
 impl Layer {
+    fn default_printable() -> bool {
+        true
+    }
+
+    fn is_true(value: &bool) -> bool {
+        *value
+    }
+
     pub fn writable(&self) -> bool {
         self.visible && !self.locked
     }
@@ -2015,6 +2112,8 @@ impl Layer {
     pub fn new(name: String) -> Self {
         Self {
             name,
+            folder: None,
+            printable: true,
             visible: true,
             locked: false,
             hatch: None,
@@ -2472,6 +2571,20 @@ pub enum Outcome {
         layer: Layer,
         active: bool,
     },
+    /// Layer counts exclude unchanged rows and folder or line library changes.
+    LayerTemplateImported {
+        added: usize,
+        updated: usize,
+    },
+    LayerPrint {
+        changed: usize,
+    },
+    LayerFolderEdited {
+        name: Option<String>,
+    },
+    LayerFolders {
+        items: Vec<LayerFolder>,
+    },
     Layers {
         total: usize,
         active: String,
@@ -2731,6 +2844,15 @@ pub struct Changes {
     /// Existing layer controls changed. Refresh editability for their members.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub layers_updated: Vec<String>,
+    /// Refresh the folder tree, even if no layer changed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub layer_folders_changed: bool,
+    /// Print flags changed without affecting interactive layer controls.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub layer_print_changed: bool,
+    /// Only layer definitions, folders and drafting resources were merged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub layer_template_changed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_layer: Option<ActiveLayerChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2828,6 +2950,9 @@ impl Changes {
             materials_updated: self.materials_updated.clone(),
             layers_added: self.layers_removed.clone(),
             layers_updated: self.layers_updated.clone(),
+            layer_folders_changed: self.layer_folders_changed,
+            layer_print_changed: self.layer_print_changed,
+            layer_template_changed: self.layer_template_changed,
             document_data: self.document_data.clone(),
             resource_libraries: self.resource_libraries.clone(),
             layers_removed: self.layers_added.clone(),

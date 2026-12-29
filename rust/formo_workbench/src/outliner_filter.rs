@@ -195,7 +195,7 @@ impl Workbench {
 // Plain text matches anywhere. With wildcards the pattern covers the
 // entire field. Restart only at the last star and advance one Unicode
 // scalar each time, without recursion or building a pattern automaton.
-fn matches_text(value: &str, query: &str) -> bool {
+pub(super) fn matches_text(value: &str, query: &str) -> bool {
     if query.is_empty() {
         return true;
     }
