@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-use formo_api::{EventEntry, EventSource, Reply, Request};
+use formo_api::{Action, EventEntry, EventSource, Reply, Request};
 use formo_core::model::{Access, Document, RequestControl};
 use serde_json::{json, Value};
 
@@ -65,6 +65,136 @@ fn capture_hidden(doc: &mut Document, id: &str) {
     let book = scenes(doc);
     let last = book["views"].as_array().unwrap().last().unwrap();
     assert_eq!(last["hidden_objects"], json!([id]));
+}
+
+fn wrap(doc: &mut Document, ids: &[String]) -> String {
+    let steps = json!([{"op":"group_objects","name":"Frame","ids":ids}]);
+    let reply = doc.execute_gesture(request(doc, steps));
+    assert!(reply.ok && reply.events.len() == 1, "{reply:?}");
+    reply.events[0].changes.created[0].clone()
+}
+
+fn handles(doc: &mut Document, targets: Value) -> Value {
+    let mut query = request(doc, json!([{"op":"read_meshes","targets":targets}]));
+    query.action = Action::Query;
+    let read = doc.execute(Access::OWNER, query);
+    assert!(read.ok, "{read:?}");
+    json!(read)["results"][0]["instances"].take()
+}
+
+#[test]
+fn local_component_inherits_the_scene_mask_at_root_and_inside_a_group() {
+    for nested in [false, true] {
+        let mut doc = Document::default();
+        let mesh = apply(
+            &mut doc,
+            json!([{"op":"build_mesh","mesh":{
+                "points":[[0,0,0],[1000,0,0],[2000,0,0],[0,1000,0],[1000,1000,0],[2000,1000,0]],
+                "edges":[[1,4],[0,1],[1,2],[2,5],[5,4],[4,3],[3,0]],"faces":[[[0,1,4,3]],[[1,2,5,4]]]
+            }}]),
+        );
+        let source = &mesh.events[0].changes.created[0];
+        capture_hidden(&mut doc, source);
+        let kind = if nested { "edge" } else { "vertex" };
+        let elements = json!([{"kind":"face","index":0},{"kind":kind,"index":0}]);
+        let steps = if nested {
+            let parent = wrap(&mut doc, std::slice::from_ref(source));
+            let read = handles(&mut doc, json!([{"root_id":parent,"path":[source]}]));
+            json!([{"op":"component_members","path":[parent],"name":"Panel","selections":[
+                {"id":source,"expected":read[0]["handle"],"elements":elements}
+            ]}])
+        } else {
+            let target = json!({"id":source});
+            let read = handles(&mut doc, json!([target]));
+            let h = &read[0]["handle"];
+            json!([
+                {"op":"copy_elements","target":target,"as":"panel","expected":h,"elements":elements},
+                {"op":"rename","target":{"ref":"panel"},"name":"Panel"},
+                {"op":"make_component","target":{"ref":"panel"}},
+                {"op":"edit_topology","target":target,"expected":h,
+                    "edit":{"kind":"erase_elements","elements":elements,"keep_shared":true}}
+            ])
+        };
+        let before = doc.export_fm();
+        let made = doc.execute_gesture(request(&doc, steps));
+        assert!(made.ok && made.events.len() == 1, "{made:?}");
+        let changes = &made.events[0].changes;
+        assert!(changes.scenes_changed);
+        let new = if nested {
+            &changes.members.as_ref().unwrap().created[0]
+        } else {
+            &changes.created[0]
+        };
+        let mut mask = [source, new];
+        mask.sort();
+        assert_eq!(scenes(&doc)["views"][0]["hidden_objects"], json!(mask));
+        let after = doc.export_fm();
+        for (action, snapshot) in [(Action::Undo, &before), (Action::Redo, &after)] {
+            let mut req = Request::new(action);
+            req.base = Some(doc.status().revision);
+            let r = doc.execute(Access::OWNER, req);
+            assert!(
+                r.ok && r.events.len() == 1 && r.events[0].changes.scenes_changed,
+                "{r:?}"
+            );
+            assert_eq!(&doc.export_fm(), snapshot);
+        }
+        let mut reopened = Document::from_fm(&after).unwrap();
+        let id = &scenes(&reopened)["views"][0]["id"];
+        apply(
+            &mut reopened,
+            json!([{"op":"edit_scene","edit":{"kind":"show","id":id}}]),
+        );
+        let file: Value = serde_json::from_slice(&reopened.export_fm()).unwrap();
+        let roots = &file["scene"]["groups"];
+        let rows = if nested { &roots[0]["children"] } else { roots };
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for uid in mask {
+            let row = rows.iter().find(|r| r["uid"] == uid.as_str()).unwrap();
+            assert_eq!(row["hidden"], true);
+            let mesh = &file["scene"]["protos"][row["proto"].as_u64().unwrap() as usize];
+            assert_eq!(mesh["faces"].as_array().unwrap().len(), 1);
+        }
+    }
+}
+
+#[test]
+fn component_and_member_weld_reject_different_saved_visibility() {
+    for hidden in 0..2 {
+        let mut doc = Document::default();
+        let ids = panels(&mut doc, &[0, 1000]);
+        capture_hidden(&mut doc, &ids[hidden]);
+        let read = handles(&mut doc, json!([{"id":ids[0]},{"id":ids[1]}]));
+        let parts: Vec<_> = (0..2)
+            .map(|i| {
+                json!({
+                    "id":ids[i],"expected":read[i]["handle"],"elements":[{"kind":"face","index":0}]
+                })
+            })
+            .collect();
+        let denied = |doc: &mut Document, steps| {
+            let before = (doc.status(), doc.export_fm());
+            let r = doc.execute_gesture(request(doc, steps));
+            assert!(
+                !r.ok && r.events.is_empty() && r.results.is_empty(),
+                "{r:?}"
+            );
+            assert_eq!(r.error.unwrap().code, "protected");
+            assert_eq!((doc.status(), doc.export_fm()), before);
+        };
+        denied(
+            &mut doc,
+            json!([{"op":"component_elements","name":"Pair","selections":parts}]),
+        );
+        let inner = wrap(&mut doc, &ids[..1]);
+        let outer = wrap(&mut doc, &[inner.clone(), ids[1].clone()]);
+        let mut reopened = Document::from_fm(&doc.export_fm()).unwrap();
+        denied(
+            &mut reopened,
+            json!([{"op":"ungroup_member","path":[outer],"id":inner}]),
+        );
+    }
 }
 
 fn release(doc: &mut Document, groups: &[String; 2]) -> Reply {

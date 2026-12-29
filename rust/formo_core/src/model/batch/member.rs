@@ -862,6 +862,9 @@ impl<'a, H: Host> Batch<'a, H> {
         let original = self.raw_object(root)?;
         self.update(original.clone(), original, false);
         if mesh.is_some() {
+            if let Some(book) = self.host.scenes() {
+                self.patch.scenes = book.component_visibility(&[&source], &object.id, self.control)?;
+            }
             self.patch.attribute_topics.layers |= object.layer.is_some();
             self.patch.attribute_topics.materials |= object.material.is_some();
         }

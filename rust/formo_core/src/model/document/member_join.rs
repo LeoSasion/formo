@@ -512,6 +512,16 @@ impl Document {
                 let Some(mut plan) = plan else {
                     continue;
                 };
+                if kind == JoinKind::Dissolve
+                    && self.scenes.views.iter().any(|view| {
+                        view.hidden(&keep.object) != view.hidden(&take.object)
+                    })
+                {
+                    return fail(
+                        "protected",
+                        "A saved scene shows only one side of this shared edge.",
+                    );
+                }
                 if let Some(rim) = &plan.equator {
                     crate::model::dimensions::bind_equator(
                         &self.dimensions,

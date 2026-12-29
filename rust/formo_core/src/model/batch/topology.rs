@@ -282,10 +282,14 @@ impl<H: Host> Batch<'_, H> {
         alias: Option<String>,
     ) -> Result<Outcome> {
         let (mut object, mesh, _, _) = self.selected_mesh(target, expected, &elements, false)?;
+        let id = self.new_root_id(alias)?;
         if self.remember_component_parts {
-            self.remember_root_parts(object.id.clone(), elements);
+            if let Some(book) = self.host.scenes() {
+                self.patch.scenes = book.component_visibility(&[&object.id], &id, self.control)?;
+            }
+            self.remember_root_parts(object.id, elements);
         }
-        object.id = self.new_root_id(alias)?;
+        object.id = id;
         Ok(self.insert_placement(object, Some(mesh))?.outcome())
     }
 
@@ -359,6 +363,10 @@ impl<H: Host> Batch<'_, H> {
         }
         let alias = "component".to_owned();
         let id = self.new_root_id(Some(alias.clone()))?;
+        if let Some(book) = self.host.scenes() {
+            let sources = parts.iter().map(|(o, _)| o.id.as_str()).collect::<Vec<_>>();
+            self.patch.scenes = book.component_visibility(&sources, &id, self.control)?;
+        }
         let mut root = self.placement_record(id, Some(label), [0.; 3], "", None)?;
         root.translation = Some(precise_point(
             corner,

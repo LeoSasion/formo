@@ -1806,7 +1806,7 @@ impl<'a, H: Host> Batch<'a, H> {
         }
         let pose = formo_api::Placement {
             origin: object.translation.ok_or_else(|| Failure::new("placement", "Choose a placed picture."))?,
-            frame: Orientation::from(&object).rows(),
+            frame: Orientation::from(&object).linear(),
         };
         let mut rows = self.host.reference_images().unwrap_or_default().to_vec();
         if rows.len() + images.len() > super::textures::Reference::MAX_COUNT {

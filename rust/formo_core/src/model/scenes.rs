@@ -256,6 +256,40 @@ fn valid_camera(c: &SceneCamera) -> bool {
 }
 
 impl Book {
+    // A component extracted from part of a mesh must follow its source in
+    // every saved view. A single component cannot represent mixed masks.
+    // The document prunes retired sources only after staging the new tree.
+    pub(super) fn component_visibility(
+        &self,
+        sources: &[&str],
+        component: &str,
+        control: &super::RequestControl,
+    ) -> Result<Option<Self>> {
+        let (first, rest) = sources.split_first().ok_or_else(missing)?;
+        let mut next = None;
+        for (i, view) in self.views.iter().enumerate() {
+            control.check()?;
+            let Some(ids) = &view.hidden_objects else { continue };
+            let hidden = |id: &str| ids.binary_search_by(|s| s.as_str().cmp(id)).is_ok();
+            let masked = hidden(first);
+            if rest.iter().any(|id| hidden(id) != masked) {
+                return fail("protected", "A saved scene shows only part of this component.");
+            }
+            if masked {
+                let Err(at) = ids.binary_search_by(|s| s.as_str().cmp(component)) else {
+                    return Err(missing());
+                };
+                let book = next.get_or_insert_with(|| self.clone());
+                let mut mask = Vec::with_capacity(ids.len() + 1);
+                mask.extend_from_slice(&ids[..at]);
+                mask.push(component.to_owned());
+                mask.extend_from_slice(&ids[at..]);
+                Arc::make_mut(&mut book.views[i]).hidden_objects = Some(mask.into());
+            }
+        }
+        Ok(next)
+    }
+
     // A new name is absent from every validated mask. Preserve each scene's
     // own captured controls, including Qt display and section references.
     pub(super) fn hide_new_layer(
