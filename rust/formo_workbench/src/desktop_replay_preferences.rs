@@ -5944,13 +5944,20 @@ impl Replay {
             0..=10 => self.mixed_preview_cycle(ctx, raw, n, file)?,
             11 => raw.modifiers = Modifiers::CTRL,
             13 => raw.events.push(Event::Text("0,6m,0".into())),
-            14 | 17 => key(raw, Key::Enter, Modifiers::NONE),
+            14 => key(raw, Key::Enter, Modifiers::NONE),
             15 | 18 | 23 | 25 => {
                 let count = if matches!(n, 15 | 23) { 1 } else { 3 };
                 check(self.app.objects.len() == 1 + count, "restore the divided copies")?;
                 self.check_guide_copies(&self.stored_view_scene()?, count, false)?;
             }
-            16 => raw.events.push(Event::Text("3/".into())),
+            16 => {
+                // Correct the count and submit before the first text frame
+                // is painted. Ignoring Backspace would make 23 divisions.
+                raw.events.push(Event::Text("2".into()));
+                key(raw, Key::Backspace, Modifiers::NONE);
+                raw.events.push(Event::Text("3/".into()));
+                key(raw, Key::Enter, Modifiers::NONE);
+            }
             19 => self.app.run(ctx, Action::FitModel),
             21 => {
                 if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
@@ -17055,9 +17062,7 @@ impl Replay {
             }
             5..=7 => click(ctx, raw, n - 5, "qa-paint-sample")?,
             8 => check(self.app.paint_sample_armed, "arm eyedropper from the palette")?,
-            9..=11 | 22..=24 => {
-                self.pointer(raw, [0.5, 0.5, 0.], button(n - if n < 12 { 9 } else { 22 }))?;
-            }
+            9..=11 => self.pointer(raw, [0.5, 0.5, 0.], button(n - 9))?,
             12 => {
                 check(brush("Brick") && self.stored_view_scene()? == recall("before")?,
                     "palette samples once without editing")?;
@@ -17080,7 +17085,14 @@ impl Replay {
             19 => check(self.app.paint_default && !self.app.paint_sample_armed
                 && self.stored_view_scene()? == recall("before")?,
                 "early Alt release samples the default without painting")?,
-            20 => raw.modifiers = Modifiers::ALT,
+            20 => {
+                self.pointer(raw, [0.5, 0.5, 0.], None)?;
+                raw.modifiers = Modifiers::ALT;
+            }
+            // Release Alt and press the primary button in a single frame.
+            21 | 22 => self.pointer(raw, [0.5, 0.5, 0.], button(n - 20))?,
+            24 => check(brush("Brick") && self.stored_view_scene()? == recall("before")?,
+                "same-frame Alt release and click must sample without painting")?,
             25..=27 => {
                 check(brush("Brick"), "sample once before brushing")?;
                 self.pointer(raw, [1.5, 0.5, 0.], button(n - 25))?;
@@ -22099,9 +22111,32 @@ impl Replay {
             14..=16 => click(ctx, raw, n - 14, "qa-library-search")?,
             17 => raw.events.push(Event::Text("suv".into())),
             18..=20 => click(ctx, raw, n - 18, "qa-library-card-suv")?,
-            22..=24 => click(ctx, raw, n - 22, "qa-library-tab-document")?,
+            // The query is shared across tabs and projects. Leave the next
+            // selected suite a usable catalog even if no bench suite runs.
+            22 | 24 => {
+                let control = if n == 22 {
+                    let card = egui::Id::new(format!("qa-library-card-{}", self.app.objects[0].id));
+                    ctx.data_mut(|d| d.remove::<egui::Pos2>(card));
+                    "qa-library-search"
+                } else {
+                    "qa-library-tab-document"
+                };
+                for step in 0..3 {
+                    click(ctx, raw, step, control)?;
+                }
+            }
+            23 => {
+                key(raw, Key::A, ctrl);
+                key(raw, Key::Backspace, Modifiers::NONE);
+            }
             25 => key(raw, Key::S, ctrl),
-            26 => {}
+            26 => {
+                let card = egui::Id::new(format!("qa-library-card-{}", self.app.objects[0].id));
+                check(
+                    ctx.data(|d| d.get_temp::<egui::Pos2>(card)).is_some(),
+                    "clearing the starter search must restore the document card",
+                )?;
+            }
             27 => self.child_values_cycle(ctx, raw, 44, file)?,
             _ => unreachable!(),
         }

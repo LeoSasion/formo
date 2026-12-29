@@ -224,6 +224,13 @@ fn context_transform_move_rotation_grip_keeps_its_target_until_angle_input_ends(
     assert!(t.app.part_selection.as_ref().is_none_or(|p| !p.partial()));
     // A fresh modeling click starts a new move. It cannot also place the face.
     t.click(4., 0.5);
+    assert_eq!(t.app.tool, Tool::Move);
+    assert!(!t.app.rotating_from_move);
+    let Gesture::Move { ids, .. } = &t.app.gesture else {
+        panic!("first click after grip rotation must start a move");
+    };
+    assert_eq!(ids, &selected);
+    assert_eq!(t.app.selected, selected);
     assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
     assert_eq!(t.saved_scene(), before);
 }

@@ -247,6 +247,20 @@ fn check_member_history(mut t: InputTest, summary: &str, remaining_edges: usize)
         let old = member_proto_index(&before, &survivor);
         let new = member_proto_index(&removed, &survivor);
         assert_eq!(removed["protos"][new], before["protos"][old]);
+    } else {
+        // Both picks remove the left edge. Only the lower-left corner
+        // also removes the bottom edge. Edge order and direction may vary.
+        let expected = [
+            [[2., 1., 0.], [3., 1., 0.]],
+            [[3., 0., 0.], [3., 1., 0.]],
+            [[2., 0., 0.], [3., 0., 0.]],
+        ];
+        for &[a, b] in &expected[..remaining_edges] {
+            assert!(
+                edges.contains(&[a, b]) || edges.contains(&[b, a]),
+                "{edges:?}"
+            );
+        }
     }
     regroup_shortcut(&mut t, Key::Z, false);
     assert_eq!(t.app.python_console.edit_ids, scope);

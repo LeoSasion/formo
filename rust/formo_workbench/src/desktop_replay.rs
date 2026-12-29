@@ -6486,6 +6486,10 @@ impl App for Replay {
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let background = std::env::var("FORMO_QA_BACKGROUND").as_deref() == Ok("1");
+    if background && !cfg!(windows) {
+        return Err(Error::other("FORMO_QA_BACKGROUND=1 requires Windows focus protection.").into());
+    }
     // Windows can report the same temporary directory through an 8.3
     // current path and long-form environment variables.
     let cwd = std::env::current_dir()?;
@@ -6555,7 +6559,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let path = cwd.join("replay.fm");
     std::fs::File::create_new(&path)?.write_all(&Document::default().export_fm())?;
-    let background = cfg!(windows) && std::env::var("FORMO_QA_BACKGROUND").as_deref() == Ok("1");
     let viewport = egui::ViewportBuilder::default()
         .with_inner_size(window)
         .with_decorations(!cfg!(windows));

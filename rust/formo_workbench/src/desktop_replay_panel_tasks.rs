@@ -177,6 +177,36 @@ impl Replay {
             ctx.data(|d| d.get_temp::<Value>(id.with(label)))
                 .ok_or_else(|| format!("missing {label} at {n}"))
         };
+        // Cancel a circle on the board before drawing the real one. A face
+        // used only as a drawing support must not become a preselection.
+        if !cabinet && n == 20 {
+            let step = id.with("cancel-circle");
+            let phase = ctx.data(|d| d.get_temp::<u16>(step)).unwrap_or(0);
+            if phase < 4 {
+                if phase == 0 {
+                    remember("selection", json!(self.app.selected));
+                    remember("revision", json!(self.app.modeling.revision()));
+                }
+                if phase < 3 {
+                    self.pointer(raw, [0.45, 0.45, 0.2], button(phase))?;
+                } else {
+                    check(
+                        matches!(self.app.gesture, Gesture::Drawing(_, Some(_))),
+                        "pick a temporary drawing support",
+                    )?;
+                    key(raw, Key::Escape, plain);
+                }
+                ctx.data_mut(|d| d.insert_temp(step, phase + 1));
+                ctx.request_repaint();
+                return Ok(false);
+            }
+            check(
+                matches!(self.app.gesture, Gesture::Idle)
+                    && json!(self.app.selected) == recall("selection")?
+                    && json!(self.app.modeling.revision()) == recall("revision")?,
+                "cancel C without changing the selection or document",
+            )?;
+        }
         // Use a valid free-circle preference, then correct it on the picked
         // face without clicking the center again or editing the plate twice.
         if !cabinet && matches!(n, 20 | 23) {
@@ -203,7 +233,12 @@ impl Replay {
                 ctx.request_repaint();
                 return Ok(false);
             }
-            ctx.data_mut(|d| d.remove::<u8>(step));
+            ctx.data_mut(|d| {
+                d.remove::<u8>(step);
+                if n == 20 {
+                    d.remove::<u16>(id.with("cancel-circle"));
+                }
+            });
             check(
                 self.app.radial_sides() == if n == 20 { 7 } else { 24 },
                 "correct the free circle preference after picking the face",
