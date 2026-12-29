@@ -13,6 +13,9 @@ use crate::{
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "brick_editor.rs"]
 mod brick_editor;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "drafting/layer_swatch.rs"]
+mod layer_swatch;
 
 const MAX_PATTERN_FILE: u32 = 4 * 1024 * 1024;
 const QUICK_HATCHES: [Option<&str>; 4] =
@@ -24,7 +27,10 @@ pub(crate) struct LayerDrafting {
     linetype: String,
     #[serde(skip)]
     line_color: Option<[f64; 3]>,
-    lineweight: Option<f32>,
+    pub(crate) lineweight: Option<f64>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub(crate) cut_weight: Option<f64>,
     hatch: Option<String>,
     hatch_angle: f64,
     hatch_scale: f64,
@@ -39,6 +45,8 @@ impl Default for LayerDrafting {
             linetype: "continuous".into(),
             line_color: None,
             lineweight: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            cut_weight: None,
             hatch: None,
             hatch_angle: 0.0,
             hatch_scale: 1.0,
@@ -50,27 +58,22 @@ impl Default for LayerDrafting {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl LayerDrafting {
-    pub(crate) fn native(
-        hatch: Option<formo_api::LayerHatch>,
-        pat: Option<&str>,
-        line: formo_api::LineType,
-        lin: Option<&str>,
-        line_color: Option<[f64; 3]>,
-    ) -> Self {
-        let linetype = lin
+    pub(crate) fn native(layer: &formo_api::Layer, line_color: Option<[f64; 3]>) -> Self {
+        let linetype = layer.lin.as_deref()
             .map(|name| format!("lin:{name}"))
-            .unwrap_or_else(|| json!(line).as_str().unwrap().to_owned());
-        let Some(h) = hatch else {
-            return Self {
-                linetype,
-                line_color,
-                ..Self::default()
-            };
-        };
-        Self {
+            .unwrap_or_else(|| json!(layer.linetype).as_str().unwrap().to_owned());
+        let settings = Self {
             linetype,
             line_color,
-            hatch: pat.map(|name| format!("pat:{name}")).or_else(|| {
+            lineweight: layer.lineweight,
+            cut_weight: layer.cut_weight,
+            ..Self::default()
+        };
+        let Some(h) = layer.hatch else {
+            return settings;
+        };
+        Self {
+            hatch: layer.pat.as_deref().map(|name| format!("pat:{name}")).or_else(|| {
                 serde_json::to_value(h.pattern)
                     .ok()
                     .and_then(|v| v.as_str().map(str::to_owned))
@@ -78,7 +81,7 @@ impl LayerDrafting {
             hatch_angle: h.angle,
             hatch_scale: h.scale,
             native_hatch: Some(h),
-            ..Default::default()
+            ..settings
         }
     }
 }
@@ -344,6 +347,8 @@ fn section_library() -> &'static Library {
         Library {
             lines,
             hatches,
+            #[cfg(not(target_arch = "wasm32"))]
+            bricks: Default::default(),
             swatches: HashMap::from([
                 ("diagonal".into(), diagonal),
                 ("crosshatch".into(), cross),
@@ -358,6 +363,10 @@ fn section_library() -> &'static Library {
 pub(crate) struct Library {
     lines: Vec<Pattern>,
     hatches: Vec<Pattern>,
+    // Keep the project defaults once, separate from each layer's stored override.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    bricks: formo_api::BrickLibrary,
     swatches: HashMap<String, Vec<[f32; 4]>>,
 }
 
@@ -378,8 +387,10 @@ impl Library {
     pub(crate) fn native(
         patterns: &formo_core::model::pat::Library,
         lines: &formo_core::model::lin::Library,
+        bricks: &formo_api::BrickLibrary,
     ) -> Self {
         Self {
+            bricks: *bricks,
             lines: lines
                 .iter()
                 .map(|(key, line)| Pattern {
@@ -461,6 +472,11 @@ struct LineEditor {
 }
 
 impl Drafting {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn brick_library_changed(&self, next: &Library) -> bool {
+        self.library.bricks != next.bricks
+    }
+
     pub(super) fn brick_overlay(
         &self, _session: Option<&str>, _revision: Option<&str>,
     ) -> Option<&crate::viewport::SectionOverlay> {
@@ -501,6 +517,11 @@ impl Drafting {
 }
 
 impl Workbench {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn layer_legend_swatch(&self, ui: &mut Ui, layer: &crate::api::Layer) {
+        layer_swatch::paint(self, ui, layer);
+    }
+
     pub(super) fn layer_drafting(&mut self, ui: &mut Ui, layer: &Layer) {
         let native = self.is_native();
         let library = if native {
@@ -676,12 +697,14 @@ impl Workbench {
                 field_row(ui, self.t("Line type", "线型"), |ui| {
                     line_picker(ui, ui.available_width());
                 });
-                line_swatch(ui, current_line.map_or(&[], |line| line.pattern.as_slice()), drafting.lineweight);
+                // The service uses layer_drafting. Native widths live together
+                // under Layer properties and commit through SetLayerPen.
+                line_swatch(ui, current_line.map_or(&[], |line| line.pattern.as_slice()), drafting.lineweight.map(|v| v as f32));
                 field_row(ui, self.t("Paper line width", "纸面线宽"), |ui| {
-                    if let Some(text) = committed_field(ui, "line-weight", drafting.lineweight.map(|width| format!("{width:.2}")).unwrap_or_default(), self.t("From sheet", "随图纸"), "mm") {
+                    if let Some(text) = committed_field(ui, "line-weight", drafting.lineweight.map(|width| width.to_string()).unwrap_or_default(), self.t("From sheet", "随图纸"), "mm") {
                         if text.is_empty() {
                             update["lineweight"] = Value::Null;
-                        } else if let Ok(value) = text.parse::<f32>() && (0.05..=5.0).contains(&value) {
+                        } else if let Ok(value) = text.parse::<f64>() && (0.05..=5.0).contains(&value) {
                             update["lineweight"] = json!(value);
                         } else {
                             error = Some(self.t("Enter a line width between 0.05 and 5 mm.", "请输入 0.05 至 5 mm 的线宽。").into());
@@ -732,11 +755,11 @@ impl Workbench {
                             if chrome::combo_option(ui, &mut hatch_key, None, self.t("From section", "随剖面")).clicked() {
                                 ui.close();
                             }
-                            #[cfg(feature = "qa-benchmark")]
+                            #[cfg(any(test, feature = "qa-benchmark"))]
                             let mut visible_rows = egui::Rect::NOTHING;
                             for hatch in hatches {
                                 let option = chrome::combo_option(ui, &mut hatch_key, Some(hatch.key.as_str()), hatch.label(self.chinese));
-                                #[cfg(feature = "qa-benchmark")]
+                                #[cfg(any(test, feature = "qa-benchmark"))]
                                 ui.ctx().data_mut(|d| {
                                     let id=egui::Id::new(format!("qa-hatch-{}",hatch.key));
                                     d.insert_temp(egui::Id::new(format!("qa-hatch-row-{}",hatch.key)),option.rect.center());
@@ -751,12 +774,12 @@ impl Workbench {
                                     ui.close();
                                 }
                             }
-                            #[cfg(feature = "qa-benchmark")]
+                            #[cfg(any(test, feature = "qa-benchmark"))]
                             ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("qa-hatch-menu"),visible_rows.center()));
                         });
-                    #[cfg(feature = "qa-benchmark")]
+                    #[cfg(any(test, feature = "qa-benchmark"))]
                     ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("qa-hatch-type"),picker.response.rect.center()));
-                    #[cfg(not(feature = "qa-benchmark"))]
+                    #[cfg(not(any(test, feature = "qa-benchmark")))]
                     let _ = picker;
                 });
                 if !native && let Some(hatch) = &drafting.hatch {
@@ -953,6 +976,18 @@ impl Workbench {
                 || update.get("hatch_scale").is_some()
                 || update.get("hatch_angle").is_some()
             {
+                // A different bond may use the same piece. A block must never
+                // inherit a previous brick's *layer* override (Qt piece_kind).
+                #[cfg(not(target_arch = "wasm32"))]
+                if hatch_key != drafting.hatch.as_deref()
+                    && let Some(h) = hatch_settings.as_mut()
+                    && h.brick_mm.is_some()
+                    && !hatch_key
+                        .and_then(|key| serde_json::from_value(json!(key)).ok())
+                        .is_some_and(|pattern| h.pattern.same_brick_kind(pattern))
+                {
+                    h.brick_mm = None;
+                }
                 let hatch = match hatch_key {
                     None => json!({"pattern":"from_section"}),
                     Some(pattern) => json!({"pattern":pattern,
@@ -1548,6 +1583,10 @@ fn line_swatch(ui: &mut Ui, dashes: &[f32], width: Option<f32>) {
     );
     let sample = rect.shrink2(Vec2::new(19.0, 0.0));
     let pen = Stroke::new((width.unwrap_or(0.25) * 4.0).clamp(1.0, 6.0), INK);
+    paint_dashes(painter, sample, dashes, pen, 2.6);
+}
+
+fn paint_dashes(painter: &egui::Painter, sample: Rect, dashes: &[f32], pen: Stroke, scale: f32) {
     if dashes.is_empty() {
         painter.hline(sample.x_range(), sample.center().y, pen);
         return;
@@ -1555,7 +1594,7 @@ fn line_swatch(ui: &mut Ui, dashes: &[f32], width: Option<f32>) {
     let mut x = sample.left();
     for (index, length) in dashes.iter().cycle().take(960).enumerate() {
         let draw = index % dashes.len() % 2 == 0;
-        let next = (x + (length * 2.6).max(if draw { 1.0 } else { 0.5 })).min(sample.right());
+        let next = (x + (length * scale).max(if draw { 1.0 } else { 0.5 })).min(sample.right());
         if draw {
             painter.hline(x..=next, sample.center().y, pen);
         }
@@ -1601,13 +1640,23 @@ fn hatch_tile(
 }
 
 fn hatch_sample(ui: &Ui, rect: Rect, segments: &[[f32; 4]], solid: bool) {
+    paint_hatch(ui, rect, segments, MUTED, if solid { INK } else { PAPER });
+}
+
+fn paint_hatch(
+    ui: &Ui,
+    rect: Rect,
+    segments: &[[f32; 4]],
+    ink: egui::Color32,
+    ground: egui::Color32,
+) {
     let painter = ui.painter().with_clip_rect(rect.shrink(1.0));
-    painter.rect_filled(rect, 0.0, if solid { INK } else { PAPER });
+    painter.rect_filled(rect, 0.0, ground);
     let point = |x: f32, y: f32| {
         rect.left_top() + Vec2::new(rect.width() * x / 20.0, rect.height() * y / 12.0)
     };
     for &[x, y, a, b] in segments {
-        painter.line_segment([point(x, y), point(a, b)], Stroke::new(0.8_f32, MUTED));
+        painter.line_segment([point(x, y), point(a, b)], Stroke::new(0.8_f32, ink));
     }
     ui.painter().rect_stroke(
         rect,

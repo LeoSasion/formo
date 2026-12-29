@@ -290,6 +290,11 @@ impl Suites {
                     | "layer-template"
                     | "layer-new-hidden"
                     | "layer-merge"
+                    | "layer-bricks"
+                    | "layer-brick-project"
+                    | "layer-opacity"
+                    | "layer-pens"
+                    | "layer-legend"
                     | "group-delete-history"
                     | "instance-cut-history"
                     | "child-copy-history"
@@ -3820,7 +3825,8 @@ impl Replay {
             return Err("replay suite timed out".into());
         }
         if let Some(error) = &self.app.error
-            && !(self.stage == 0 && self.clipboard_phase == 18548 + 31
+            && !(self.stage == 0 && (self.clipboard_phase == 18548 + 31
+                || self.clipboard_phase == 18807 + 15)
                 && (error.starts_with("图层模板未导入")
                     || error.starts_with("Layer template not imported")))
             && !(self.stage == 0
@@ -3912,7 +3918,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 18807 {
+        while n == 0 && self.clipboard_phase < 19289 {
             let (name, end) = match self.clipboard_phase {
                 // These selectors jump only to isolated project boundaries.
                 // An unfiltered run or an explicit clipboard request always
@@ -4214,7 +4220,12 @@ impl Replay {
                 18442..=18547 => ("layer-print", 18548),
                 18548..=18618 => ("layer-template", 18619),
                 18619..=18699 => ("layer-new-hidden", 18700),
-                _ => ("layer-merge", 18807),
+                18700..=18806 => ("layer-merge", 18807),
+                18807..=18897 => ("layer-bricks", 18898),
+                18898..=18992 => ("layer-brick-project", 18993),
+                18993..=19063 => ("layer-opacity", 19064),
+                19064..=19183 => ("layer-pens", 19184),
+                _ => ("layer-legend", 19289),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4406,6 +4417,11 @@ impl Replay {
                 "layer-template" => self.layer_template_cycle(ctx, raw, self.clipboard_phase - 18548)?,
                 "layer-new-hidden" => self.layer_new_hidden_cycle(ctx, raw, self.clipboard_phase - 18619)?,
                 "layer-merge" => self.layer_merge_cycle(ctx, raw, self.clipboard_phase - 18700)?,
+                "layer-bricks" => self.layer_bricks_cycle(ctx, raw, self.clipboard_phase - 18807)?,
+                "layer-brick-project" => self.layer_brick_project_cycle(ctx, raw, self.clipboard_phase - 18898)?,
+                "layer-opacity" => self.layer_opacity_cycle(ctx, raw, self.clipboard_phase - 18993)?,
+                "layer-pens" => self.layer_pens_cycle(ctx, raw, self.clipboard_phase - 19064)?,
+                "layer-legend" => self.layer_legend_cycle(ctx, raw, self.clipboard_phase - 19184)?,
                 "tree-paint" => self.tree_paint_cycle(ctx, raw, self.clipboard_phase - 10972)?,
                 "tree-instances" => self.tree_instances_cycle(ctx, raw, self.clipboard_phase - 10929)?,
                 "tree-drop" => self.tree_drop_cycle(ctx, raw, self.clipboard_phase - 10865)?,
@@ -4950,6 +4966,11 @@ impl Replay {
                     | "layer-template"
                     | "layer-new-hidden"
                     | "layer-merge"
+                    | "layer-bricks"
+                    | "layer-brick-project"
+                    | "layer-opacity"
+                    | "layer-pens"
+                    | "layer-legend"
                     | "group-delete-history"
                     | "instance-cut-history"
                     | "child-copy-history"

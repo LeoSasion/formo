@@ -1570,6 +1570,86 @@ fn layer_hatch_colors_round_trip_with_linked_and_fixed_sources() {
 }
 
 #[test]
+fn layer_pen_clipped_chords_use_original_faces_even_without_hatches() {
+    use formo_core::model::display::DrawingLimits;
+    for reverse in [false, true] {
+        let mut d = Document::default();
+        let mut points = Vec::new();
+        let mut faces = Vec::new();
+        let mut tags = Vec::new();
+        // An off-box panel and a hidden panel precede the surviving cuts.
+        // The box also trims a chord from each face. The section itself has
+        // no hatch, so its layer weights must work without any cap islands.
+        let panels = [(-1, "Thin"), (0, "Hidden"), (1, "Thin"), (2, "Thick"),
+                      (3, "Plain"), (4, ""), (5, "Bold")];
+        let mut order = panels;
+        if reverse {
+            order.reverse();
+        }
+        for (x, layer) in order {
+            let i = points.len();
+            points.extend([[x, 0, 0], [x, 2, 0], [x, 2, 2], [x, 0, 2]]);
+            if !layer.is_empty() {
+                tags.push(json!({"face":faces.len(),"layer":layer}));
+            }
+            faces.push([[i, i+1, i+2, i+3]]);
+        }
+        let req = json!({"version":1,"unit":"m","action":"apply","base":d.status().revision,"steps":[
+            {"op":"define_layer","name":"Thin"},
+            {"op":"define_layer","name":"Thick"},
+            {"op":"define_layer","name":"Plain"},
+            {"op":"define_layer","name":"Bold"},
+            {"op":"define_layer","name":"Hidden"},
+            {"op":"build_mesh","mesh":{"points":points,"faces":faces},"attributes":{"faces":tags}}
+        ]});
+        let result = d.execute(Access::OWNER, serde_json::from_value(req).unwrap());
+        assert!(result.ok, "{result:?}");
+        for (name, mm) in [("Thin",0.18),("Thick",0.70),("Bold",5.),("Layer 0",0.32)] {
+            apply_layer_step(&mut d, json!({"op":"set_layer_pen","name":name,"pen":"cut","mm":mm}));
+        }
+        apply_layer_step(&mut d, json!({"op":"set_layer_pen","name":"Plain","pen":"normal","mm":0.8}));
+        apply_layer_step(&mut d, json!({"op":"set_layer_state","name":"Hidden","visible":false}));
+        for step in [
+            json!({"kind":"box","lo":[-500,1100,-1000],"hi":[6000,1900,3000]}),
+            json!({"kind":"place","plane":{"origin":[0,0,1000],"normal":[0,0,1]}}),
+            json!({"kind":"fill","id":2,"pattern":"layers"}),
+        ] {
+            call(&mut d, "apply", step, false, true);
+        }
+        let mut d = Document::from_fm(&d.export_fm()).unwrap();
+        d.bind_drawing(DrawingLimits { placements: 2, triangles: 1024, edges: 1024 }).unwrap();
+        let check = |d: &Document, enabled: bool| {
+            let drawing = d.window_drawing().unwrap();
+            let mesh = &drawing.clipped[&0];
+            let mut found = [false; 5];
+            let mut box_edges = 0;
+            for (points, weight) in mesh.weighted_ink() {
+                let [a,b] = points;
+                assert!(a[0] == b[0] && (1.0..=5.0).contains(&a[0]));
+                if a[2] == 1. && b[2] == 1. {
+                    let i = a[0] as usize - 1;
+                    found[i] = true;
+                    let expected = if enabled { [0.4,1.4,1.,0.64,2.4][i] } else { 1. };
+                    assert_eq!(weight, expected, "{points:?} reversed {reverse}");
+                } else {
+                    box_edges += 1;
+                    assert_eq!(weight, 1., "box uses its own fill");
+                }
+            }
+            assert_eq!(found, [true; 5]);
+            assert!(box_edges > 0);
+        };
+        check(&d, true);
+        call(&mut d, "apply", json!({"kind":"fill","id":2,"pattern":"solid"}), false, true);
+        check(&d, false);
+        call(&mut d, "undo", Value::Null, false, true);
+        check(&d, true);
+        call(&mut d, "redo", Value::Null, false, true);
+        check(&d, false);
+    }
+}
+
+#[test]
 fn layer_hatch_and_palette_inherit_nearest_group_without_repainting_shared_definition() {
     use formo_core::model::display::DrawingLimits;
     let mut d = Document::default();
@@ -1584,6 +1664,8 @@ fn layer_hatch_and_palette_inherit_nearest_group_without_repainting_shared_defin
             {"op":"define_layer","name":"A"},
             {"op":"define_layer","name":"B"},
             {"op":"set_layer_color","name":"B","rgba":[255,0,0,255]},
+            {"op":"set_layer_pen","name":"A","pen":"cut","mm":0.18},
+            {"op":"set_layer_pen","name":"B","pen":"cut","mm":0.70},
             {"op":"set_layer_hatch","name":"A","hatch":{"pattern":"grid"}},
             {"op":"set_layer_hatch","name":"B","hatch":{"pattern":"brick","ink":"layer","ground":"layer"}},
             {"op":"box","as":"host","size":[1,1,1]},
@@ -1644,6 +1726,8 @@ fn layer_hatch_and_palette_inherit_nearest_group_without_repainting_shared_defin
         assert_eq!(item.object.layer, None);
         let cut = &drawing.clipped[&at];
         assert!(!cut.caps.is_empty());
+        assert!(!cut.ink.is_empty());
+        assert!(cut.weighted_ink().all(|(_, scale)| scale == [1., 1.4, 0.4][checked]));
         for cap in cut.section_caps() {
             assert_eq!(
                 cap.layer.map(|i| drawing.layers[i].name.as_str()),

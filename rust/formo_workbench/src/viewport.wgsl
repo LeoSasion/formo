@@ -972,7 +972,8 @@ fn display_color(fragment: Fragment, facing: bool) -> vec4<f32> {
         let hidden_line = camera.flags.x > 1.5 && camera.flags.x < 2.5;
         let tint = selection_ink(vec3<f32>(0.97, 0.64, 0.33));
         // Face vertices use the line-grid varying for their constant side policy:
-        // 0 = style back, 1 = two-sided paint, 2/3 = separate front/back draws.
+        // 0 = style back, negative = same with layer opacity, 1 = two-sided
+        // paint, 2/3 = separate front/back draws.
         let side = fragment.grid;
         // Section caps have no model owner. A specified spacing uses the
         // original clipping plane's coordinates. Older files keep pixel hatches.
@@ -1096,7 +1097,10 @@ fn display_color(fragment: Fragment, facing: bool) -> vec4<f32> {
         let shaded = select(rgb, textured, fragment.surface.w > 1.5 && camera.flags.x < 0.5);
         let material = select(shaded, camera.back.rgb * shade, style_back);
         let base = select(select(material, neutral, monochrome), camera.front.rgb, hidden_line);
-        var alpha = select(1.0, fragment.surface.y * sampled.a, camera.flags.w > 0.5 && !style_back);
+        // A default back must not sample the front texture's alpha.
+        let back_alpha = select(1.0, -side, side < 0.0);
+        let face_alpha = select(fragment.surface.y * sampled.a, back_alpha, style_back);
+        var alpha = select(1.0, face_alpha, camera.flags.w > 0.5);
         if camera.flags.y > 0.5 {
             alpha *= camera.flags.z;
         }

@@ -97,6 +97,46 @@ fn layer_template_format_qt_styles_folders_and_line_library_round_trip() {
 }
 
 #[test]
+fn layer_template_format_project_bricks_are_separate_from_layer_overrides() {
+    let mut input = standard();
+    input["bricks"] = json!({
+        "brick":[235.125,115.0,67.0,8.5,12.25],
+        "block":[390.0,90.0,190.0,10.0],
+        "hollow":[330.0,120.0,180.0,10.0],
+        "perforated":[330.0,180.0,180.0,10.0],
+        "cored":[290.0,140.0,90.0,10.0],
+        "aac":[600.0,250.0,200.0,3.0]
+    });
+    let mut d = Document::default();
+    let r = import(&mut d, &input.to_string());
+    assert!(r.ok && r.events.len() == 1, "{r:?}");
+    let changes = &r.events[0].changes;
+    assert!(changes.patterns_changed && changes.line_types_changed);
+    assert_eq!(export(&d), input);
+    let opened = Document::from_fm(&d.export_fm()).unwrap();
+    assert_eq!(export(&opened), input);
+    let mut peer = Document::default();
+    assert!(import(&mut peer, &opened.export_layer_template().unwrap()).ok);
+    assert_eq!(export(&peer), input);
+
+    for bricks in [
+        json!(null),
+        json!({"brick":null}),
+        json!({"unknown":[240,115,50,10]}),
+        json!({"brick":[240,115,50]}),
+        json!({"brick":[240,115,50,8,8.0000000001]}),
+        json!({"block":[390,90,190,10],"aac":[600,250,200,41]}),
+    ] {
+        input["bricks"] = bricks;
+        reject(&mut d, &input.to_string());
+    }
+    reject(
+        &mut d,
+        r#"{"ingetrazo_layers":1,"layers":[{"name":"Layer 0"}],"bricks":{"brick":[215,102,65,10],"brick":[250,125,70,8]}}"#,
+    );
+}
+
+#[test]
 fn layer_template_format_old_office_standard_keeps_existing_flags_and_unlisted_layers() {
     let mut d = Document::default();
     let setup = apply(
@@ -155,14 +195,112 @@ fn layer_template_format_native_rgba_and_only_used_line_definitions_travel() {
 }
 
 #[test]
+fn layer_template_format_independent_face_opacity_replaces_or_clears_without_changing_flags() {
+    let mut d = Document::default();
+    let mut input = json!({
+        "ingetrazo_layers":1,"folders":[],
+        "layers":[
+            {"name":"Layer 0","opacity":1.0},
+            {"name":"Glass","visible":false,"printable":false,"opacity":0.725,"color":[0.125,0.5,0.75,0.25]},
+            {"name":"Frame","opacity":0.1}
+        ]
+    });
+    let r = import(&mut d, &input.to_string());
+    assert!(r.ok, "{r:?}");
+    input["layers"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("opacity");
+    assert_eq!(export(&d), input);
+    let mut d = Document::from_fm(&d.export_fm()).unwrap();
+    let mut update = json!({"ingetrazo_layers":1,"layers":[{"name":"Glass","color":[0.125,0.5,0.75,0.25],"opacity":0.9999}]});
+    let r = import(&mut d, &update.to_string());
+    assert!(r.ok, "{r:?}");
+    input["layers"][1]["opacity"] = json!(0.9999);
+    assert_eq!(export(&d), input);
+    // Qt can explicitly round a near-opaque layer to 1.0. An omitted value
+    // on a matching row also resets the previous opacity.
+    update["layers"][0]["opacity"] = json!(1.0);
+    update["layers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"Frame"}));
+    let r = import(&mut d, &update.to_string());
+    assert!(r.ok, "{r:?}");
+    for i in [1usize, 2] {
+        input["layers"][i]
+            .as_object_mut()
+            .unwrap()
+            .remove("opacity");
+    }
+    assert_eq!(export(&d), input);
+    let native: Value = serde_json::from_slice(&d.export_fm()).unwrap();
+    assert_eq!(native["igz_format"], 44);
+    assert!(native.get("opacity_content_format").is_none());
+    assert_eq!(export(&Document::from_fm(&d.export_fm()).unwrap()), input);
+}
+
+#[test]
+fn layer_template_format_pen_overrides_update_clear_and_respect_locked_rows() {
+    let mut doc = Document::default();
+    let mut expected = json!({
+        "ingetrazo_layers":1,"folders":["Details"],
+        "layers":[
+            {"name":"Layer 0","cut_weight":0.5},
+            {"name":"Glass","folder":"Details","visible":false,"printable":false,"lineweight":0.125,"cut_weight":0.7},
+            {"name":"Frame","lineweight":0.35,"locked":true}
+        ]
+    });
+    let r = import(&mut doc, &expected.to_string());
+    assert!(r.ok && r.events.len() == 1, "{r:?}");
+    let mut doc = Document::from_fm(&doc.export_fm()).unwrap();
+    assert_eq!(export(&doc), expected);
+    let before = doc.status();
+    let again = import(&mut doc, &expected.to_string());
+    assert!(again.ok && again.events.is_empty(), "{again:?}");
+    assert_eq!(doc.status(), before);
+
+    // A single blocked change cancels the preceding update, too.
+    let mut update = json!({"ingetrazo_layers":1,"layers":[
+        {"name":"Glass","folder":"Details","lineweight":0.555},
+        {"name":"Frame","lineweight":0.35,"cut_weight":1.0}
+    ]});
+    reject(&mut doc, &update.to_string());
+    update["layers"][1] = json!({"name":"Layer 0","lineweight":5.0});
+    let r = import(&mut doc, &update.to_string());
+    assert!(r.ok && r.events.len() == 1, "{r:?}");
+    // Unlisted layers keep their pens. A listed row with no cut pen clears it.
+    expected["layers"][0] = update["layers"][1].clone();
+    expected["layers"][1]["lineweight"] = json!(0.555);
+    expected["layers"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("cut_weight");
+    assert_eq!(export(&doc), expected);
+    let reopened = Document::from_fm(&doc.export_fm()).unwrap();
+    assert_eq!(export(&reopened), expected);
+    reject(
+        &mut doc,
+        r#"{"ingetrazo_layers":1,"layers":[{"name":"Glass","lineweight":0.4,"lineweight":0.4}]}"#,
+    );
+}
+
+#[test]
 fn layer_template_format_rejects_unrepresentable_styles_or_incomplete_resources_atomically() {
     let mut d = Document::default();
     let setup = apply(&mut d, json!([{"op":"rectangle","size":[2.,3.]}]));
     assert!(setup.ok);
     for (key, value) in [
-        ("opacity", json!(0.7)),
-        ("lineweight", json!(0.2)),
-        ("cut_weight", json!(0.4)),
+        ("opacity", json!(0.099)),
+        ("opacity", json!(1.001)),
+        ("opacity", json!("0.7")),
+        ("opacity", Value::Null),
+        ("lineweight", json!(0.049)),
+        ("lineweight", json!(0.1251)),
+        ("lineweight", Value::Null),
+        ("cut_weight", json!(5.001)),
+        ("cut_weight", json!("0.4")),
+        ("cut_weight", Value::Null),
         ("hatch", json!("pat:Unknown")),
         ("future_flag", json!(false)),
         ("linetype", json!("lin:Missing")),
@@ -182,7 +320,7 @@ fn layer_template_format_rejects_unrepresentable_styles_or_incomplete_resources_
     }
     for (key, value) in [
         ("ingetrazo_layers", json!(2)),
-        ("bricks", json!({"brick":[240,115,50,10]})),
+        ("bricks", json!({"brick":[240,250,50,10]})),
         ("groups", json!([])),
         ("line_types", json!({})),
         (

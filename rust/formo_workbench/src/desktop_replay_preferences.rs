@@ -9082,6 +9082,1544 @@ impl Replay {
         Ok(qt)
     }
 
+    pub(super) fn layer_legend_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-legend");
+        let source = self.path.with_file_name("layer-legend-source.fm");
+        let copy = self.path.with_file_name("layer-legend.fm");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |path: &std::path::Path| fs::read(path).map_err(|e| e.to_string());
+        let capture = |label: &str| {
+            let path = copy.with_file_name(format!("layer-legend-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let open = || ctx.data(|d| d.get_temp::<bool>(egui::Id::new("qa-layer-legend-open")));
+        let rows = |key: &str| {
+            ctx.data(|d| d.get_temp::<Vec<String>>(egui::Id::new(key)))
+                .ok_or_else(|| format!("missing {key} at {n}"))
+        };
+        let history = || json!([
+            self.app.modeling.revision(),
+            self.app.dirty,
+            self.app.can_undo,
+            self.app.can_redo,
+            self.app.active_layer,
+            self.app.selected,
+            self.app.layer_rows.names
+        ]);
+        let checkpoint = || {
+            let scene = self.stored_view_scene()?;
+            let panel = rows("qa-layer-filter-rows")?;
+            ctx.data_mut(|d| {
+                d.insert_temp(id.with("history"), history());
+                d.insert_temp(id.with("scene"), scene);
+                d.insert_temp(id.with("panel"), panel);
+            });
+            Ok::<(), String>(())
+        };
+        let unchanged = || {
+            check(
+                ctx.data(|d| d.get_temp::<serde_json::Value>(id.with("history"))) == Some(history())
+                    && ctx.data(|d| d.get_temp::<serde_json::Value>(id.with("scene")))
+                        == Some(self.stored_view_scene()?)
+                    && ctx.data(|d| d.get_temp::<Vec<String>>(id.with("panel")))
+                        == Some(rows("qa-layer-filter-rows")?),
+                &format!("preview must preserve drawing, selection, panel, revision and history at {n}"),
+            )
+        };
+        let extras = || (1..=15).map(|i| format!("Finish {i:02}"));
+        let preview = |roof: bool| {
+            let mut expected = vec!["Layer 0".to_owned()];
+            if roof {
+                expected.push("Roof".into());
+            }
+            expected.extend(["Zinc".to_owned(), "Arch".to_owned()]);
+            expected.extend(extras());
+            let actual = rows("qa-layer-legend-rows")?;
+            let visible = rows("qa-layer-legend-visible")?;
+            check(
+                open() == Some(true) && actual == expected
+                    && !visible.is_empty() && visible.len() < expected.len()
+                    && expected.windows(visible.len()).any(|w| w == visible.as_slice()),
+                &format!("printable visible layers in document order at {n}: {actual:?}, visible {visible:?}"),
+            )?;
+            unchanged()?;
+            Ok::<Vec<String>, String>(visible)
+        };
+        // Use the sample rectangle from the frame requesting the capture,
+        // not the row under the cursor when the asynchronous pixels arrive.
+        for event in &self.step_screenshots {
+            let Event::Screenshot { image, user_data, .. } = event else { continue; };
+            let Some(path) = user_data.data.as_ref().and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else { continue; };
+            if !path.ends_with("layer-legend-top.png") {
+                continue;
+            }
+            let (rect, scale) = ctx.data(|d| d.get_temp::<(egui::Rect, f32)>(id.with("sample")))
+                .ok_or("missing Zinc swatch projection")?;
+            check(
+                rect.min.x >= 0. && rect.min.y >= 0.
+                    && rect.max.x * scale < image.size[0] as f32
+                    && rect.max.y * scale < image.size[1] as f32,
+                "legend sample outside capture",
+            )?;
+            let pixel = |x: usize, y: usize| {
+                let p = (rect.min + egui::vec2(x as f32, y as f32)) * scale;
+                image[(p.x as usize, p.y as usize)]
+            };
+            let color = pixel(10, 12);
+            let contrast = |range: std::ops::Range<usize>| {
+                let mut min = u8::MAX;
+                let mut max = 0;
+                for x in range {
+                    for y in 5..19 {
+                        let g = pixel(x, y).g();
+                        min = min.min(g);
+                        max = max.max(g);
+                    }
+                }
+                max - min
+            };
+            check(
+                color.r().abs_diff(191) <= 4 && color.g().abs_diff(32) <= 4
+                    && color.b().abs_diff(64) <= 4
+                    && contrast(30..82) > 40 && contrast(96..126) > 40,
+                &format!("visible Zinc color, dashed line and brick fill, got {color:?}"),
+            )?;
+            ctx.data_mut(|d| d.insert_temp(id.with("pixels"), true));
+        }
+        eprintln!("layer-legend {n} open={:?} history={} error={:?}", open(), history(), self.app.error);
+        match n {
+            0 | 89 => {
+                if n == 0 {
+                    let mut qt = Self::qt_layer_fixture()?;
+                    let layers = qt["scene"]["layers"].as_array_mut().ok_or("fixture layers")?;
+                    layers[1]["printable"] = json!(false);
+                    layers.extend([
+                        json!({"name":"Zinc","locked":true,"color":[0.75,0.125,0.25],
+                            "linetype":"dashed","hatch":"brick"}),
+                        json!({"name":"Hidden","visible":false}),
+                        json!({"name":"Arch","folder":"Detail","hatch":"diagonal"}),
+                    ]);
+                    layers.extend(extras().map(|name| json!({"name":name})));
+                    let bytes = serde_json::to_vec(&qt).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source).and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("source"), bytes));
+                }
+                let path = if n == 0 { &source } else { &copy };
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                    path: Some(path.to_owned()),
+                    bytes: read(path)?,
+                });
+            }
+            1 => key(raw, Key::Num1, ctrl),
+            2 | 90 => {
+                self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+                if n == 2 {
+                    self.app.run(ctx, Action::Parallel);
+                    self.app.run(ctx, Action::FitModel);
+                }
+            }
+            3 => key(raw, Key::Space, Modifiers::NONE),
+            4..=6 | 38..=40 => self.pointer(
+                raw,
+                [if n < 7 { 2. } else { 8. }, 1.5, 0.],
+                [None, Some(true), Some(false)][usize::from(n - if n < 7 { 4 } else { 38 })],
+            )?,
+            7 => check(
+                self.app.layers.len() == 20 && !self.app.layers[1].printable
+                    && self.app.layers[2].locked && !self.app.layers[3].visible
+                    && self.app.objects.len() == 2 && self.app.selected == [self.app.objects[0].id.clone()],
+                "pick the nonprinting Roof instance before filtering",
+            )?,
+            8..=14 | 16..=22 | 30..=36 | 42..=48 | 52..=58 | 66..=72 | 74..=80 | 92..=98 => {
+                let start = match n {
+                    8..=14 => 8,
+                    16..=22 => 16,
+                    30..=36 => 30,
+                    42..=48 => 42,
+                    52..=58 => 52,
+                    66..=72 => 66,
+                    74..=80 => 74,
+                    _ => 92,
+                };
+                let button = if start == 8 { "qa-layer-filter" } else { "qa-layer-print-menu" };
+                let item = match start {
+                    8 => "qa-layer-filter-unprinted",
+                    42 | 66 => "qa-layer-all-print",
+                    _ => "qa-layer-legend",
+                };
+                match n - start {
+                    i @ 0..=2 => click(ctx, raw, i, button)?,
+                    3 => {
+                        if start == 16 { capture("menu"); }
+                    }
+                    i => click(ctx, raw, i - 4, item)?,
+                }
+            }
+            15 | 51 => {
+                check(
+                    rows("qa-layer-filter-rows")? == ["folder:Roof", "folder:Detail", "layer:Roof"]
+                        && self.app.selected == [self.app.objects[0].id.clone()]
+                        && (n == 15 || self.app.can_redo),
+                    "panel shows only nonprinting Roof while legend reads all eligible layers",
+                )?;
+                checkpoint()?;
+            }
+            23 => {
+                let visible = preview(false)?;
+                check(visible.starts_with(&["Layer 0".into(), "Zinc".into(), "Arch".into()]),
+                    "first printable layers and visible locked Zinc")?;
+                let rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("qa-layer-legend-sample-Zinc")))
+                    .ok_or("missing visible Zinc sample")?;
+                let scale = ctx.pixels_per_point();
+                ctx.data_mut(|d| d.insert_temp(id.with("sample"), (rect, scale)));
+                capture("top");
+            }
+            24 => click(ctx, raw, 0, "qa-layer-legend-scroll")?,
+            25 => {
+                for _ in 0..96 {
+                    raw.events.push(Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0., -7.),
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+            }
+            26 | 86 => {}
+            27 => {
+                let visible = preview(false)?;
+                check(visible.last().is_some_and(|s| s == "Finish 15")
+                    && !visible.iter().any(|s| s == "Zinc"), "scroll to the last legend row")?;
+                capture("bottom");
+            }
+            28 | 82 => key(raw, Key::Escape, Modifiers::NONE),
+            29 | 41 | 63 | 83 | 103 => {
+                check(open() == Some(false), "preview dismissed")?;
+                unchanged()?;
+                if n == 103 {
+                    self.app.run(ctx, Action::CloseProject);
+                }
+            }
+            37 | 59 | 99 => {
+                preview(n == 99)?;
+                if n == 99 { capture("reopen"); }
+            }
+            49 | 65 => check(self.app.layers.iter().all(|l| l.printable),
+                "all print flags restored including filtered and hidden layers")?,
+            50 | 84 => key(raw, Key::Z, ctrl),
+            60..=62 | 100..=102 => click(ctx, raw, n - if n < 63 { 60 } else { 100 }, "qa-layer-legend-close")?,
+            64 => key(raw, Key::Y, ctrl),
+            73 => {
+                check(self.app.layers.iter().all(|l| !l.printable), "all print flags cleared")?;
+                checkpoint()?;
+            }
+            81 => {
+                check(open() == Some(true) && rows("qa-layer-legend-rows")?.is_empty()
+                    && rows("qa-layer-legend-visible")?.is_empty(), "unprinted project has an empty legend")?;
+                unchanged()?;
+                capture("empty");
+            }
+            85 => {
+                check(self.app.layers.iter().all(|l| l.printable)
+                    && ctx.data(|d| d.get_temp::<bool>(id.with("pixels"))) == Some(true)
+                    && !copy.try_exists().map_err(|e| e.to_string())?, "save restored flags to a new copy")?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(), self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(), self.app.capture_native_view(),
+                    Some(copy.clone()), reply,
+                );
+            }
+            87 => {
+                check(self.app.document_path.as_ref() == Some(&copy) && !self.app.dirty
+                    && ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("source"))) == Some(read(&source)?),
+                    "clean copy and intact Qt source")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            88 | 104 => check(self.app.document_path.as_ref() == Some(&self.path)
+                && self.app.objects.is_empty(), "return to seed after legend")?,
+            91 => {
+                check(self.app.document_path.as_ref() == Some(&copy) && !self.app.dirty
+                    && self.app.layers.iter().all(|l| l.printable), "reopen all print flags")?;
+                checkpoint()?;
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_pens_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-pens");
+        let source = "layer-pens-source.fm";
+        let export = self.path.with_file_name("layer-pens-export.json");
+        let copy = self.path.with_file_name(if n < 112 {
+            "layer-pens.fm"
+        } else {
+            "layer-pens-reset.fm"
+        });
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |path: &std::path::Path| fs::read(path).map_err(|e| e.to_string());
+        let flag = |key: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(key)));
+        let history = || json!([
+            self.app.modeling.revision(),
+            self.app.can_undo,
+            self.app.can_redo,
+            self.app.dirty
+        ]);
+        let recall = |key: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(key)))
+                .ok_or("missing pen checkpoint")
+        };
+        let inherited = [None, None];
+        let first = [Some(0.325), None];
+        let both = [Some(0.35); 2];
+        let heavy = [Some(5.), None];
+        let split = [Some(5.), Some(0.05)];
+        let check_table = |data: &serde_json::Value, normal: [Option<f64>; 2], cut: [Option<f64>; 2]| {
+            let rows = data["layers"].as_array().ok_or("missing pen layers")?;
+            for (i, name) in ["Layer 0", "Grid"].into_iter().enumerate() {
+                let row = rows.iter().find(|l| l["name"] == name).ok_or("missing pen layer")?;
+                for (field, expected) in [("lineweight", normal[i]), ("cut_weight", cut[i])] {
+                    check(
+                        match expected {
+                            Some(v) => row[field].as_f64().is_some_and(|x| (x - v).abs() < 1e-9),
+                            None => row.get(field).is_none(),
+                        },
+                        &format!("pen field {field} at {n}, expected {expected:?}, got {row}"),
+                    )?;
+                }
+            }
+            Ok::<(), String>(())
+        };
+        let verify = |normal: [Option<f64>; 2], cut: [Option<f64>; 2]| {
+            let scene = self.stored_view_scene()?;
+            let before = recall("before")?;
+            check_table(&scene, normal, cut)?;
+            let aids = self.app.viewport.modeling_aids();
+            check(
+                self.app.layers.len() == 2
+                    && self.app.layers.iter().enumerate().all(|(i, l)| {
+                        l.drafting.lineweight == normal[i] && l.drafting.cut_weight == cut[i]
+                    })
+                    && self.app.active_layer == formo_api::DEFAULT_LAYER
+                    && self.app.objects.len() == 2
+                    && aids.show_section_cuts && aids.show_section_fill && !aids.show_section_planes
+                    && aids.section_cut_width == 4.5
+                    && ["groups", "protos", "sections"].into_iter().all(|k| scene[k] == before[k])
+                    && scene["layers"][1]["hatch"] == "grid"
+                    && scene["layers"][1]["hatch_scale"] == 2.,
+                &format!("preserve geometry, Grid hatch, active cut and both pen values at {n}"),
+            )
+        };
+        let shots = [
+            (11u16, "base", inherited),
+            (25, "normal", inherited),
+            (32, "heavy", heavy),
+            (46, "split", split),
+            (58, "batch", split),
+            (78, "reopen", split),
+            (101, "reset", inherited),
+            (109, "template", split),
+        ];
+        // Store the projection with the request. A screenshot can arrive
+        // after another operation, including a document switch.
+        let capture = || {
+            let (_, label, _) = shots.iter().find(|s| s.0 == n).ok_or("missing pen capture")?;
+            let scale = ctx.pixels_per_point();
+            let mut centers = [[0usize; 2]; 2];
+            for (center, x) in centers.iter_mut().zip([0.7, 2.95]) {
+                let p = self.app.viewport.replay_position([x, 2., 0.5])
+                    .ok_or("cut line outside viewport")? * scale;
+                *center = [p.x as usize, p.y as usize];
+            }
+            ctx.data_mut(|d| d.insert_temp(id.with(("centers", n)), (centers, scale)));
+            let path = copy.with_file_name(format!("layer-pens-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+            Ok::<(), String>(())
+        };
+        for event in &self.step_screenshots {
+            let Event::Screenshot { image, user_data, .. } = event else { continue; };
+            let Some(path) = user_data.data.as_ref().and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else { continue; };
+            let Some(&(step, label, cut)) = shots.iter()
+                .find(|(_, label, _)| path.ends_with(format!("layer-pens-{label}.png")))
+            else { continue; };
+            let (centers, scale) = ctx.data(|d| {
+                d.get_temp::<([[usize; 2]; 2], f32)>(id.with(("centers", step)))
+            }).ok_or("missing projected pen positions")?;
+            let span = (12. * scale).ceil() as usize;
+            let mut widths = [0f32; 2];
+            for (i, [x, y]) in centers.into_iter().enumerate() {
+                check(
+                    x >= 7 && x + 7 < image.size[0] && y >= span && y + span < image.size[1],
+                    "pen sample outside capture",
+                )?;
+                // Only cut edges use saturated red. Measure their median
+                // thickness across 15 columns away from corners and seams.
+                let mut counts = [0usize; 15];
+                for (col, count) in counts.iter_mut().enumerate() {
+                    *count = (y - span..=y + span).filter(|&row| {
+                        let c = image[(x + col - 7, row)];
+                        c.r().saturating_sub(c.g().max(c.b())) >= 100
+                    }).count();
+                }
+                counts.sort_unstable();
+                widths[i] = counts[7] as f32 / scale;
+                let expected = 4.5 * (cut[i].unwrap_or(0.5) as f32 / 0.5).clamp(0.4, 2.4);
+                check(
+                    widths[i] > 0. && (widths[i] - expected).abs() <= 1.5,
+                    &format!("{label} cut {i} expected {expected} points, got {}", widths[i]),
+                )?;
+            }
+            eprintln!("layer-pens {label} {:?} widths {widths:?}", image.size);
+            if matches!(step, 25 | 58) {
+                let prior = if step == 25 { 11u16 } else { 46 };
+                check(
+                    ctx.data(|d| d.get_temp::<[f32; 2]>(id.with(prior))) == Some(widths),
+                    "changing only paper lineweight must not change the cut strokes",
+                )?;
+            }
+            ctx.data_mut(|d| d.insert_temp(id.with(step), widths));
+        }
+        eprintln!("layer-pens {n} history={} error={:?}", history(), self.app.error);
+        match n {
+            0..=6 => self.layer_hatch_cycle(ctx, raw, n, source)?,
+            7 => self.app.edit(ctx, json!({"op":"modeling_aids","aids":{
+                "show_section_planes":false,"show_section_fill":true,"show_section_cuts":true,
+                "section_cut_width":4.5,"section_cut":[1.,0.,0.]
+            }})),
+            8..=10 | 37..=39 | 47..=49 | 79..=81 | 82..=84 => {
+                let (start, row, add) = match n {
+                    8..=10 => (8, "qa-layer-row-Layer 0", false),
+                    37..=39 => (37, "qa-layer-row-Grid", false),
+                    47..=49 => (47, "qa-layer-row-Layer 0", true),
+                    79..=81 => (79, "qa-layer-row-Layer 0", false),
+                    _ => (82, "qa-layer-row-Grid", true),
+                };
+                click(ctx, raw, n - start, row)?;
+                if add {
+                    raw.modifiers = ctrl;
+                    if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                        *modifiers = ctrl;
+                    }
+                }
+            }
+            11 => {
+                let scene = self.stored_view_scene()?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), scene);
+                    d.insert_temp(id.with("history"), history());
+                });
+                check(
+                    flag("qa-layer-pen-normal-enabled") == Some(true)
+                        && flag("qa-layer-pen-cut-enabled") == Some(true),
+                    "both pen controls are available",
+                )?;
+                verify(inherited, inherited)?;
+                capture()?;
+            }
+            12..=16 => number(ctx, raw, n - 12, "qa-layer-pen-normal", "0.125")?,
+            17 => key(raw, Key::Escape, Modifiers::NONE),
+            18 => check(
+                history() == recall("history")? && self.stored_view_scene()? == recall("before")?,
+                "cancel a drafted pen without writing model history",
+            )?,
+            19..=24 => number(ctx, raw, n - 19, "qa-layer-pen-normal", "0.325")?,
+            25 | 34 => {
+                verify(first, inherited)?;
+                if n == 25 { capture()?; }
+            }
+            26..=31 => number(ctx, raw, n - 26, "qa-layer-pen-cut", "5")?,
+            32 | 36 => {
+                verify(first, heavy)?;
+                if n == 32 { capture()?; }
+            }
+            33 | 59 | 110 => key(raw, Key::Z, ctrl),
+            35 | 61 => key(raw, Key::Y, ctrl),
+            40..=45 => number(ctx, raw, n - 40, "qa-layer-pen-cut", "0.05")?,
+            46 | 60 => {
+                verify(first, split)?;
+                if n == 46 { capture()?; }
+            }
+            50 | 85 => check(
+                self.app.layer_rows.names.len() == 2
+                    && flag("qa-layer-pen-normal-mixed") == Some(n == 50)
+                    && flag("qa-layer-pen-cut-mixed") == Some(true),
+                "batch editing must distinguish the two mixed states",
+            )?,
+            51..=57 | 63..=69 | 86..=92 | 94..=100 | 102..=108 => {
+                let (start, button, item) = match n {
+                    51..=57 => (51, "qa-layer-pen-normal-presets", "qa-layer-pen-normal-035"),
+                    63..=69 => (63, "qa-layer-more", "qa-export-layer-template"),
+                    86..=92 => (86, "qa-layer-pen-cut-presets", "qa-layer-pen-cut-default"),
+                    94..=100 => (94, "qa-layer-pen-normal-presets", "qa-layer-pen-normal-default"),
+                    _ => (102, "qa-layer-more", "qa-import-layer-template"),
+                };
+                match n - start {
+                    i @ 0..=2 => click(ctx, raw, i, button)?,
+                    3 if start == 63 => {
+                        check(!export.try_exists().map_err(|e| e.to_string())?, "new pen export")?;
+                        ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-layer-template-destination"), export.clone()));
+                    }
+                    3 if start == 102 => {
+                        let bytes = read(&export)?;
+                        ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-layer-template-file"), bytes));
+                    }
+                    3 => {}
+                    i => click(ctx, raw, i - 4, item)?,
+                }
+            }
+            58 | 62 | 78 | 109 => {
+                verify(both, split)?;
+                if n == 62 {
+                    ctx.data_mut(|d| d.insert_temp(id.with("export-history"), history()));
+                } else {
+                    capture()?;
+                }
+            }
+            70 | 112 => {
+                if n == 70 {
+                    let template: serde_json::Value = serde_json::from_slice(&read(&export)?)
+                        .map_err(|e| e.to_string())?;
+                    check_table(&template, both, split)?;
+                    check(history() == recall("export-history")?, "export must not change history")?;
+                }
+                check(!copy.try_exists().map_err(|e| e.to_string())?, "new pen model destination")?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(), self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(), self.app.capture_native_view(),
+                    Some(copy.clone()), reply,
+                );
+            }
+            71 | 113 => {}
+            72 | 114 | 118 => {
+                check(self.app.document_path.as_ref() == Some(&copy) && !self.app.dirty, "clean pen copy")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            73 | 115 | 119 => {
+                check(self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                    "return to seed after layer pens")?;
+                if n == 119 {
+                    for (step, label, _) in shots {
+                        check(ctx.data(|d| d.get_temp::<[f32; 2]>(id.with(step))).is_some(),
+                            &format!("missing pen capture {label}"))?;
+                    }
+                }
+            }
+            74 | 116 => {
+                let bytes = read(&copy)?;
+                let fm: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                check(
+                    (fm["igz_format"] == 47) == (n == 74)
+                        && fm.get("pen_content_format").is_some() == (n == 74),
+                    "only explicit pens need the FM47 wrapper",
+                )?;
+                self.app.open_picked_project(ctx, crate::api::PickedFile {
+                    name: copy.file_name().unwrap().to_string_lossy().into_owned(),
+                    path: Some(copy), bytes,
+                });
+            }
+            75..=77 => self.layer_hatch_cycle(ctx, raw, n - 73, source)?,
+            93 => verify(both, inherited)?,
+            101 | 111 | 117 => {
+                verify(inherited, inherited)?;
+                if n == 101 { capture()?; }
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_opacity_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-opacity");
+        let source = "layer-opacity-source.fm";
+        let qt = self.path.with_file_name("layer-opacity-qt.json");
+        let export = self.path.with_file_name("layer-opacity-export.json");
+        let copy = self.path.with_file_name(if n < 60 {
+            "layer-opacity.fm"
+        } else {
+            "layer-opacity-reset.fm"
+        });
+        let read = |path: &std::path::Path| fs::read(path).map_err(|e| e.to_string());
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        // Columns A..E have equal opaque paint, equal layer RGB and different
+        // (palette alpha, independent layer opacity). D is the edited column.
+        let names = ["A", "B", "C", "D", "E"];
+        let alphas = [1., 0.4, 1., 0.4, 0.8];
+        let opacities = |d: f64| [1., 1., 0.6, d, 0.6];
+        let color = |i: usize| {
+            if alphas[i] == 1. {
+                json!([0.125, 0.25, 0.75])
+            } else {
+                json!([0.125, 0.25, 0.75, alphas[i]])
+            }
+        };
+        let verify_layers = |data: &serde_json::Value, d: f64| {
+            let layers = data["layers"].as_array().ok_or("missing layer table")?;
+            for (i, name) in names.iter().enumerate() {
+                let layer = layers
+                    .iter()
+                    .find(|l| l["name"] == *name)
+                    .ok_or("missing opacity layer")?;
+                let value = opacities(d)[i];
+                check(
+                    layer["color"] == color(i)
+                        && (layer["opacity"].as_f64().unwrap_or(1.) - value).abs() < 1e-8
+                        && (value != 1. || layer.get("opacity").is_none()),
+                    &format!(
+                        "preserve layer RGB, color alpha and independent opacity at {n}: {layer}"
+                    ),
+                )?;
+            }
+            Ok::<(), String>(())
+        };
+        let history = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ])
+        };
+        let shots = [
+            (15, false, 0.6, "off"),
+            (17, true, 0.6, "on"),
+            (24, true, 0.2, "edit"),
+            (26, true, 0.6, "undo"),
+            (28, true, 0.2, "redo"),
+            (44, true, 0.2, "reopen"),
+            (46, false, 0.2, "material"),
+            (57, false, 1., "reset"),
+            (59, true, 1., "palette"),
+            (68, true, 1., "saved"),
+        ];
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let Some(&(step, by_layer, d, label)) = shots
+                .iter()
+                .find(|(_, _, _, label)| path.ends_with(format!("layer-opacity-{label}.png")))
+            else {
+                continue;
+            };
+            let centers = ctx
+                .data(|data| data.get_temp::<[[usize; 2]; 5]>(id.with(("centers", step))))
+                .ok_or("missing projected opacity sample locations")?;
+            let mut samples = [[0u8; 3]; 5];
+            for ([u, v], mid) in centers.into_iter().zip(&mut samples) {
+                check(
+                    u >= 12 && v >= 12 && u + 12 < image.size[0] && v + 12 < image.size[1],
+                    "opacity patch outside screenshot",
+                )?;
+                let mut channels = [[0u8; 576]; 3];
+                for j in 0..576 {
+                    let pixel = image[(u + j % 24 - 12, v + j / 24 - 12)];
+                    channels[0][j] = pixel.r();
+                    channels[1][j] = pixel.g();
+                    channels[2][j] = pixel.b();
+                }
+                *mid = channels.map(|mut c| {
+                    c.sort_unstable();
+                    c[288]
+                });
+            }
+            eprintln!("layer-opacity {label} {:?} medians {samples:?}", image.size);
+            let distance =
+                |a: [u8; 3], b: [u8; 3]| (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap();
+            // Compare the composited RGB of the faces, not the framebuffer
+            // alpha or a hard-coded colour space. Lower opacity wins.
+            let mut effective = opacities(d);
+            if by_layer {
+                for i in 0..5 {
+                    effective[i] = effective[i].min(alphas[i]);
+                }
+            }
+            for i in 0..5 {
+                for j in 0..i {
+                    let diff = distance(samples[i], samples[j]);
+                    check(
+                        if effective[i] == effective[j] {
+                            diff <= 3
+                        } else {
+                            diff >= 10
+                        },
+                        &format!(
+                            "unexpected {label} pixel contrast for {} and {}: {diff}",
+                            names[i], names[j]
+                        ),
+                    )?;
+                }
+            }
+            check(
+                if by_layer {
+                    samples[0][2] > samples[0][0]
+                } else {
+                    samples[0][0] > samples[0][2]
+                },
+                "switch between blue layer color and red material",
+            )?;
+            if step > 17 {
+                let reference: u16 = if matches!(step, 28 | 44) {
+                    24
+                } else if by_layer {
+                    17
+                } else {
+                    15
+                };
+                let baseline = ctx
+                    .data(|data| data.get_temp::<[[u8; 3]; 5]>(id.with(reference)))
+                    .ok_or("missing baseline screenshot")?;
+                check(
+                    (0..5).all(|i| {
+                        i == 3 && matches!(step, 24 | 46 | 57)
+                            || distance(baseline[i], samples[i]) <= 3
+                    }),
+                    "history and reopen preserve the four controls and expected D sample",
+                )?;
+                if matches!(step, 24 | 46) {
+                    check(
+                        samples[3][1] > samples[1][1].saturating_add(5)
+                            && samples[3][1] > samples[2][1].saturating_add(5),
+                        "80 percent transparency must approach the light background",
+                    )?;
+                }
+            }
+            ctx.data_mut(|data| data.insert_temp(id.with(step), samples));
+        }
+        eprintln!(
+            "layer-opacity {n} history={} error={:?}",
+            history(),
+            self.app.error
+        );
+        match n {
+            0 | 2..=4 => self.layer_hatch_cycle(ctx, raw, n, source)?,
+            1 => {
+                let mut steps =
+                    vec![json!({"op":"define_material","name":"Red","rgb":[190,35,26]})];
+                let mut rows = vec![];
+                for (i, name) in names.iter().enumerate() {
+                    steps.extend([
+                        json!({"op":"define_layer","name":name}),
+                        json!({"op":"rectangle","as":name,"origin":[1.+i as f64*1.25,1.,0.],"size":[1,1]}),
+                        json!({"op":"paint","target":{"ref":name},"material":"Red"}),
+                        json!({"op":"assign_layer","target":{"ref":name},"layer":name}),
+                    ]);
+                    let mut row = json!({"name":name,"color":color(i)});
+                    if opacities(0.6)[i] != 1. {
+                        row["opacity"] = json!(opacities(0.6)[i]);
+                    }
+                    rows.push(row);
+                }
+                let bytes = serde_json::to_vec(&json!({"ingetrazo_layers":1,"layers":rows}))
+                    .map_err(|e| e.to_string())?;
+                fs::File::create_new(&qt)
+                    .and_then(|mut f| f.write_all(&bytes))
+                    .map_err(|e| e.to_string())?;
+                ctx.data_mut(|data| data.insert_temp(id.with("qt"), bytes));
+                check(
+                    !export.try_exists().map_err(|e| e.to_string())?,
+                    "fresh layer opacity export",
+                )?;
+                self.app.replay_recipe(
+                    ctx,
+                    json!({"version":1,"action":"apply","unit":"m","steps":steps}),
+                )?;
+            }
+            5..=11 | 29..=35 | 50..=56 => {
+                let (start, menu, item) = match n {
+                    5..=11 => (5, "qa-layer-more", "qa-import-layer-template"),
+                    29..=35 => (29, "qa-layer-more", "qa-export-layer-template"),
+                    _ => (50, "qa-layer-face-presets", "qa-layer-face-0"),
+                };
+                match n - start {
+                    i @ 0..=2 => click(ctx, raw, i, menu)?,
+                    3 if start == 5 => {
+                        let bytes = read(&qt)?;
+                        ctx.data_mut(|data| {
+                            data.insert_temp(egui::Id::new("qa-layer-template-file"), bytes)
+                        });
+                    }
+                    3 if start == 29 => ctx.data_mut(|data| {
+                        data.insert_temp(
+                            egui::Id::new("qa-layer-template-destination"),
+                            export.clone(),
+                        )
+                    }),
+                    3 => {}
+                    i => click(ctx, raw, i - 4, item)?,
+                }
+            }
+            12..=14 | 47..=49 => {
+                click(ctx, raw, n - if n < 15 { 12 } else { 47 }, "qa-layer-row-D")?
+            }
+            15 | 17 | 24 | 26 | 28 | 44 | 46 | 57 | 59 | 68 => {
+                let &(_, by_layer, d, label) = shots.iter().find(|s| s.0 == n).unwrap();
+                let scene = self.stored_view_scene()?;
+                verify_layers(&scene, d)?;
+                check(
+                    self.app.viewport.modeling_aids().color_by_layer == by_layer
+                        && self.app.objects.len() == 5
+                        && self.app.selected.is_empty()
+                        && self
+                            .app
+                            .layers
+                            .iter()
+                            .find(|l| l.name == "D")
+                            .is_some_and(|l| {
+                                (l.opacity - d).abs() < 1e-8 && l.rgba == Some([32, 64, 191, 102])
+                            }),
+                    "D color alpha remains 40 percent independently of face opacity",
+                )?;
+                if n == 15 {
+                    check(
+                        ctx.data(|data| {
+                            data.get_temp::<bool>(egui::Id::new("qa-layer-face-enabled"))
+                        }) == Some(true)
+                            && self.app.layer_rows.names.len() == 1
+                            && self.app.layer_rows.names.contains("D"),
+                        "select only D for editing",
+                    )?;
+                    ctx.data_mut(|data| data.insert_temp(id.with("before"), scene));
+                } else {
+                    let before = ctx
+                        .data(|data| data.get_temp::<serde_json::Value>(id.with("before")))
+                        .ok_or("missing original model")?;
+                    check(
+                        ["groups", "protos", "materials"]
+                            .into_iter()
+                            .all(|key| scene[key] == before[key]),
+                        "do not rewrite face paint or geometry",
+                    )?;
+                }
+                if n == 28 {
+                    ctx.data_mut(|data| data.insert_temp(id.with("history"), history()));
+                }
+                // A screenshot may arrive after the project closes. Sample
+                // using the view and DPI that actually requested this image.
+                let mut centers = [[0usize; 2]; 5];
+                for (i, center) in centers.iter_mut().enumerate() {
+                    let p = self
+                        .app
+                        .viewport
+                        .replay_position([1.5 + i as f32 * 1.25, 1.5, 0.])
+                        .ok_or("opacity sample outside viewport")?
+                        * ctx.pixels_per_point();
+                    *center = [p.x as usize, p.y as usize];
+                }
+                eprintln!("layer-opacity {label} centers {centers:?}");
+                ctx.data_mut(|data| data.insert_temp(id.with(("centers", n)), centers));
+                let path = copy.with_file_name(format!("layer-opacity-{label}.png"));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+            }
+            16 | 45 | 58 => self.app.edit(
+                ctx,
+                json!({"op":"modeling_aids","aids":{"color_by_layer":n!=45}}),
+            ),
+            18..=23 => number(ctx, raw, n - 18, "qa-layer-face-transparency", "80")?,
+            25 => key(raw, Key::Z, ctrl),
+            27 => key(raw, Key::Y, ctrl),
+            36 | 60 => {
+                if n == 36 {
+                    let value: serde_json::Value =
+                        serde_json::from_slice(&read(&export)?).map_err(|e| e.to_string())?;
+                    verify_layers(&value, 0.2)?;
+                    check(
+                        ctx.data(|data| data.get_temp::<serde_json::Value>(id.with("history")))
+                            == Some(history()),
+                        "export without a transaction",
+                    )?;
+                }
+                check(
+                    !copy.try_exists().map_err(|e| e.to_string())?,
+                    "new opacity sample path",
+                )?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(copy.clone()),
+                    reply,
+                );
+            }
+            37 | 61 => {}
+            38 | 62 | 69 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&copy)
+                        && !self.app.dirty
+                        && ctx.data(|data| data.get_temp::<Vec<u8>>(id.with("qt")))
+                            == Some(read(&qt)?),
+                    "close the clean copy with the input template intact",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            39 | 63 | 70 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&self.path)
+                        && self.app.objects.is_empty(),
+                    "return to opacity seed",
+                )?;
+                if n == 70 {
+                    for (step, _, _, label) in shots {
+                        check(
+                            ctx.data(|data| data.get_temp::<[[u8; 3]; 5]>(id.with(step)))
+                                .is_some(),
+                            &format!("missing {label} screenshot"),
+                        )?;
+                    }
+                }
+            }
+            40 | 64 => {
+                let bytes = read(&copy)?;
+                let fm: serde_json::Value =
+                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                check(
+                    fm["igz_format"] == 46
+                        && fm["opacity_content_format"]
+                            .as_u64()
+                            .is_some_and(|v| (1..46).contains(&v)),
+                    "retain independent opacity wrapper",
+                )?;
+                verify_layers(&fm["scene"], if n == 40 { 0.2 } else { 1. })?;
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: copy.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(copy),
+                        bytes,
+                    },
+                );
+            }
+            41..=43 | 65..=67 => {
+                self.layer_hatch_cycle(ctx, raw, n - if n < 44 { 39 } else { 63 }, source)?
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_brick_project_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let id = egui::Id::new("layer-brick-project");
+        let source = "layer-brick-project-source.fm";
+        let copy = self.path.with_file_name(if n < 87 {
+            "layer-brick-project.fm"
+        } else {
+            "layer-brick-project-reset.fm"
+        });
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let flag = |key: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(key)));
+        let capture = |name: &str| {
+            let path = copy.with_file_name(format!("layer-brick-project-{name}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let recall = |key: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(key)))
+                .ok_or("missing project size checkpoint")
+        };
+        let history = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ])
+        };
+        let verify = |project: bool, own: bool| {
+            let scene = self.stored_view_scene()?;
+            let mut expected = recall("before")?;
+            if !own {
+                expected["layers"][1]
+                    .as_object_mut()
+                    .ok_or("missing header")?
+                    .remove("brick");
+            }
+            if project {
+                expected["bricks"] = json!({"brick":[290.,140.,71.,10.]});
+            }
+            check(
+                ["layers", "bricks", "sections", "groups", "protos"]
+                    .iter()
+                    .all(|key| scene[*key] == expected[*key]),
+                &format!(
+                    "project size applies to both brick bonds only, with no draft joint or mortar edits at {n}: {:?}",
+                    scene["layers"]
+                ),
+            )
+        };
+        let dims =
+            || ctx.data(|d| d.get_temp::<[f64; 5]>(egui::Id::new("brick-editor-dimensions")));
+        let chile = [290., 140., 71., 10., 10.];
+        let builtin = [215., 102.5, 65., 10., 10.];
+        eprintln!(
+            "layer-brick-project {n} history={} error={:?}",
+            history(),
+            self.app.error
+        );
+        match n {
+            0 | 2..=6 => self.layer_hatch_cycle(ctx, raw, n, source)?,
+            1 => self.app.replay_recipe(
+                ctx,
+                json!({"version":1,"action":"apply","unit":"m","steps":[
+                    {"op":"define_layer","name":"Header"},
+                    {"op":"define_layer","name":"Block"},
+                    {"op":"set_layer_hatch","name":"Layer 0","hatch":{"pattern":"brick"}},
+                    {"op":"set_layer_hatch","name":"Header","hatch":{"pattern":"brick_header","brick_mm":[240,115,50,8,12]}},
+                    {"op":"set_layer_hatch","name":"Block","hatch":{"pattern":"block","brick_mm":[390,190,190,10]}},
+                    {"op":"box","origin":[0,0,0],"size":[2,2,1]},
+                    {"op":"box","as":"right","origin":[2.25,0,0],"size":[2,2,1]},
+                    {"op":"assign_layer","target":{"ref":"right"},"layer":"Header"}
+                ]}),
+            )?,
+            7 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    scene.get("bricks").is_none()
+                        && scene["layers"][0]["hatch"] == "brick"
+                        && scene["layers"][1]["hatch"] == "brick_header"
+                        && scene["layers"][1]["brick"] == json!([240., 115., 50., 8., 12.])
+                        && scene["layers"][2]["hatch"] == "block"
+                        && scene["layers"][2]["brick"] == json!([390., 190., 190., 10.]),
+                    "two clay bonds and an unrelated concrete block override",
+                )?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), scene);
+                    d.insert_temp(id.with("history"), history());
+                });
+            }
+            8..=10 | 63..=65 => click(ctx, raw, n - if n < 11 { 8 } else { 63 }, "brick-edit")?,
+            11 | 66 => {
+                check(
+                    self.app.drafting.modal()
+                        && flag("brick-editor-automatic") == Some(true)
+                        && flag("brick-editor-project") == Some(n == 66)
+                        && dims() == Some(if n == 11 { builtin } else { chile }),
+                    "both laying patterns resolve the project piece",
+                )?;
+                if n == 66 {
+                    capture("header");
+                }
+            }
+            12..=18 | 20..=26 | 67..=73 => {
+                let (start, menu, item) = match n {
+                    12..=18 => (12, "brick-presets", "brick-preset-2"),
+                    20..=26 => (20, "brick-joints", "brick-joints-2"),
+                    _ => (67, "brick-presets", "brick-preset-0"),
+                };
+                match n - start {
+                    i @ 0..=2 => click(ctx, raw, i, menu)?,
+                    3 => {}
+                    i => click(ctx, raw, i - 4, item)?,
+                }
+            }
+            19 | 27 | 53 | 88 => {}
+            28..=30 => click(ctx, raw, n - 28, "brick-mortar")?,
+            31 | 39 | 74 => {
+                check(
+                    self.app.drafting.modal()
+                        && flag("brick-project-enabled") == Some(true)
+                        && dims() == Some(if n == 74 { builtin } else { chile }),
+                    "enable project action for selected size",
+                )?;
+                if n == 39 {
+                    verify(false, true)?;
+                    check(
+                        history() == recall("history")?,
+                        "cancel project operation without leaving a transaction",
+                    )?;
+                }
+            }
+            32..=34 | 40..=42 | 75..=77 => click(
+                ctx,
+                raw,
+                n - if n < 35 {
+                    32
+                } else if n < 43 {
+                    40
+                } else {
+                    75
+                },
+                "brick-project",
+            )?,
+            35 | 43 | 78 => {
+                let counts = ctx.data(|d| d.get_temp::<(usize, usize)>(egui::Id::new("brick-project-impact")));
+                check(
+                    flag("brick-project-ready") == Some(true)
+                        && flag("brick-project-reset") == Some(n == 78)
+                        && counts == Some((2, usize::from(n != 78))),
+                    &format!("review only the two clay bonds at {n}, got {counts:?}"),
+                )?;
+                verify(n == 78, n != 78)?;
+                if n != 43 {
+                    capture(if n == 35 { "review" } else { "reset-review" });
+                }
+            }
+            36..=38 => click(ctx, raw, n - 36, "brick-project-cancel")?,
+            44..=46 | 79..=81 => click(ctx, raw, n - if n < 47 { 44 } else { 79 }, "brick-project-confirm")?,
+            47 | 49 | 51 | 82 | 84 | 86 | 92 => {
+                check(!self.app.drafting.modal(), "leave both project dialogs after confirmation")?;
+                verify(matches!(n, 47 | 51 | 84), n == 49)?;
+                if n == 49 || n == 84 {
+                    check(self.app.can_redo, "one undo restores all previous sizes")?;
+                }
+                if n == 51 || n == 86 {
+                    capture(if n == 51 { "applied" } else { "reset" });
+                }
+            }
+            48 | 83 => key(raw, Key::Z, ctrl),
+            50 | 85 => key(raw, Key::Y, ctrl),
+            52 | 87 => {
+                check(!copy.try_exists().map_err(|e| e.to_string())?, "new project brick destination")?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(copy.clone()),
+                    reply,
+                );
+            }
+            54 | 89 | 93 => {
+                check(
+                    self.app.document_path.as_ref() == Some(&copy) && !self.app.dirty,
+                    "save project size result",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            55 | 90 | 94 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after project sizes",
+            )?,
+            56 | 91 => {
+                let bytes = fs::read(&copy).map_err(|e| e.to_string())?;
+                let fm: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                check(
+                    (fm["igz_format"] == 45) == (n == 56)
+                        && fm.get("brick_content_format").is_some() == (n == 56)
+                        && fm["scene"].get("bricks").is_some() == (n == 56),
+                    "remove the project wrapper only when the last project size is reset",
+                )?;
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: copy.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(copy),
+                        bytes,
+                    },
+                );
+            }
+            57..=59 => self.layer_hatch_cycle(ctx, raw, n - 55, source)?,
+            60..=62 => click(ctx, raw, n - 60, "qa-layer-row-Header")?,
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn layer_bricks_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        use formo_api::HatchPattern;
+        let id = egui::Id::new("layer-bricks");
+        let source = "layer-bricks-source.fm";
+        let template = self.path.with_file_name("layer-bricks-qt.json");
+        let export = self.path.with_file_name("layer-bricks-export.json");
+        let copy = self.path.with_file_name("layer-bricks.fm");
+        let reset = self.path.with_file_name("layer-bricks-reset.fm");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |p: &std::path::Path| fs::read(p).map_err(|e| e.to_string());
+        let sizes = json!({
+            "brick":[290.,140.,71.,8.,12.],"hollow":[330.,120.,180.,10.],
+            "perforated":[330.,180.,190.,10.],"cored":[290.,140.,90.,10.],
+            "block":[390.,190.,190.,10.],"aac":[600.,250.,200.,3.]
+        });
+        let fixed = json!([240., 115., 50., 10.]);
+        let capture = |label: &str| {
+            let path = copy.with_file_name(format!("layer-bricks-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        let flag = |key: &str| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(key)));
+        let editor = |automatic: bool| {
+            let dims =
+                ctx.data(|d| d.get_temp::<[f64; 5]>(egui::Id::new("brick-editor-dimensions")));
+            check(
+                self.app.drafting.modal()
+                    && flag("brick-editor-project") == Some(true)
+                    && flag("brick-editor-automatic") == Some(automatic)
+                    && dims
+                        == Some(if automatic {
+                            [290., 140., 71., 8., 12.]
+                        } else {
+                            [240., 115., 50., 10., 10.]
+                        }),
+                &format!("resolved editor units and joints at {n}: {dims:?}"),
+            )
+        };
+        if n == 15 {
+            check(
+                self.app.error.take().is_some_and(|e| {
+                    e.starts_with("图层模板未导入") || e.starts_with("Layer template not imported")
+                }),
+                "an omitted inheriting layer must block the project change",
+            )?;
+        }
+        let history = || {
+            json!([
+                self.app.modeling.revision(),
+                self.app.can_undo,
+                self.app.can_redo,
+                self.app.dirty
+            ])
+        };
+        let recall = |name: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(name)))
+                .ok_or("missing brick checkpoint")
+        };
+        let verify = |loaded: bool, own: bool| {
+            let scene = self.stored_view_scene()?;
+            let mut expected = recall("before")?;
+            if loaded {
+                expected["bricks"] = sizes.clone();
+            }
+            if !own {
+                expected["layers"][1]
+                    .as_object_mut()
+                    .ok_or("Grid")?
+                    .remove("brick");
+            }
+            check(
+                [
+                    "groups",
+                    "protos",
+                    "dimensions",
+                    "sections",
+                    "layers",
+                    "bricks",
+                ]
+                .iter()
+                .all(|k| scene[*k] == expected[*k])
+                    && self.app.objects.len() == 2
+                    && !self.app.drafting.modal(),
+                &format!(
+                    "project pieces, layer overrides, active cut and dimension bindings at {n}: {:?}",
+                    scene["layers"]
+                ),
+            )
+        };
+        eprintln!(
+            "layer-bricks {n} history={} error={:?}",
+            history(),
+            self.app.error
+        );
+        // Compare the interiors of both cuts with identical camera and lighting.
+        // The inherited pattern must move, the layer-specific one must not.
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let initial = path.ends_with("layer-bricks-before.png");
+            if !initial && !path.ends_with("layer-bricks-project.png") {
+                continue;
+            }
+            for (i, x) in [1., 3.25].into_iter().enumerate() {
+                let p = self
+                    .app
+                    .viewport
+                    .replay_position([x, 1., 0.5])
+                    .ok_or("missing brick center")?
+                    * ctx.pixels_per_point();
+                let (u, v) = (p.x as usize, p.y as usize);
+                check(
+                    u >= 60 && v >= 60 && u + 60 < image.size[0] && v + 60 < image.size[1],
+                    "section outside capture",
+                )?;
+                let mut samples = Vec::new();
+                for row in v - 60..v + 60 {
+                    for col in u - 60..u + 60 {
+                        let c = image[(col, row)];
+                        samples.push(u16::from(c.r()) + u16::from(c.g()) + u16::from(c.b()));
+                    }
+                }
+                check(
+                    samples.iter().max().unwrap() - samples.iter().min().unwrap() > 36,
+                    "visible section hatch strokes",
+                )?;
+                if initial {
+                    ctx.data_mut(|d| d.insert_temp(id.with(i), samples));
+                } else {
+                    let base = ctx
+                        .data(|d| d.get_temp::<Vec<u16>>(id.with(i)))
+                        .ok_or("missing original section pixels")?;
+                    let changed = base
+                        .iter()
+                        .zip(samples)
+                        .filter(|(a, b)| a.abs_diff(*b) > 18)
+                        .count();
+                    eprintln!("layer-bricks cut {i}: {changed} changed pixels");
+                    check(
+                        if i == 0 { changed > 100 } else { changed < 25 },
+                        "only the inheriting hatch should change",
+                    )?;
+                    ctx.data_mut(|d| d.insert_temp(id.with(("pixels", i)), true));
+                }
+            }
+        }
+        match n {
+            0 | 2..=6 => self.layer_hatch_cycle(ctx, raw, n, source)?,
+            1 => self.app.replay_recipe(
+                ctx,
+                json!({"version":1,"action":"apply","unit":"m","steps":[
+                    {"op":"define_layer","name":"Grid"},
+                    {"op":"set_layer_hatch","name":"Layer 0","hatch":{"pattern":"brick"}},
+                    {"op":"set_layer_hatch","name":"Grid","hatch":{"pattern":"brick","brick_mm":fixed}},
+                    {"op":"box","as":"left","origin":[0,0,0],"size":[2,2,1]},
+                    {"op":"box","as":"right","origin":[2.25,0,0],"size":[2,2,1]},
+                    {"op":"assign_layer","target":{"ref":"right"},"layer":"Grid"},
+                    {"op":"add_dimension","target":{"ref":"left"},"binding":{"kind":"span","axis":"x"},"offset":[0,-0.25,0]}
+                ]}),
+            )?,
+            7 => {
+                let scene = self.stored_view_scene()?;
+                check(
+                    scene.get("bricks").is_none()
+                        && scene["layers"][0]["hatch"] == "brick"
+                        && scene["layers"][0].get("brick").is_none()
+                        && scene["layers"][1]["brick"] == fixed
+                        && scene["dimensions"].as_array().is_some_and(|d| d.len() == 1)
+                        && scene["sections"].as_array().is_some_and(|s| s.len() == 1),
+                    "one inherited cut and one explicit size with a bound span",
+                )?;
+                let bytes = serde_json::to_vec(&json!({"ingetrazo_layers":1,"bricks":sizes,"layers":[{"name":"Layer 0","hatch":"brick"}]}))
+                    .map_err(|e| e.to_string())?;
+                fs::File::create_new(&template)
+                    .and_then(|mut f| f.write_all(&bytes))
+                    .map_err(|e| e.to_string())?;
+                check(!export.try_exists().map_err(|e| e.to_string())?, "fresh brick export path")?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), scene);
+                    d.insert_temp(id.with("history"), history());
+                    d.insert_temp(id.with("source"), bytes);
+                });
+                capture("before");
+            }
+            8..=14 | 16..=22 | 38..=44 => {
+                let start = if n < 15 {
+                    8
+                } else if n < 23 {
+                    16
+                } else {
+                    38
+                };
+                match n - start {
+                    i @ 0..=2 => click(ctx, raw, i, "qa-layer-more")?,
+                    3 if start == 38 => ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-layer-template-destination"), export.clone())),
+                    3 => {
+                        let bytes = if start == 8 {
+                            serde_json::to_vec(&json!({"ingetrazo_layers":1,"bricks":sizes,"layers":[{"name":"Unused"}]}))
+                                .map_err(|e| e.to_string())?
+                        } else {
+                            read(&template)?
+                        };
+                        ctx.data_mut(|d| d.insert_temp(egui::Id::new("qa-layer-template-file"), bytes));
+                    }
+                    i => click(
+                        ctx,
+                        raw,
+                        i - 4,
+                        if start == 38 {
+                            "qa-export-layer-template"
+                        } else {
+                            "qa-import-layer-template"
+                        },
+                    )?,
+                }
+            }
+            15 | 25 => {
+                check(
+                    self.stored_view_scene()? == recall("before")?
+                        && if n == 15 {
+                            history() == recall("history")?
+                        } else {
+                            self.app.can_redo
+                        },
+                    "rejection and undo restore both cuts and all bindings",
+                )?;
+            }
+            23 => {
+                verify(true, true)?;
+                check(
+                    flag("qa-layer-template-bricks-changed") == Some(true),
+                    "project size table was applied",
+                )?;
+                capture("project");
+            }
+            24 | 72 => key(raw, Key::Z, ctrl),
+            26 | 74 => key(raw, Key::Y, ctrl),
+            27 => {
+                verify(true, true)?;
+                check(
+                    (0..2usize).all(|i| ctx.data(|d| d.get_temp::<bool>(id.with(("pixels", i)))) == Some(true)),
+                    "compare both rendered hatch samples",
+                )?;
+                ctx.data_mut(|d| d.insert_temp(id.with("post-import"), history()));
+            }
+            28..=30 => click(ctx, raw, n - 28, "qa-layer-row-Layer 0")?,
+            31..=33 | 56..=58 | 76..=78 => click(
+                ctx,
+                raw,
+                n - if n < 34 {
+                    31
+                } else if n < 59 {
+                    56
+                } else {
+                    76
+                },
+                "brick-edit",
+            )?,
+            34 | 59 | 67 | 79 => {
+                editor(n != 59)?;
+                capture(match n {
+                    34 => "inherited",
+                    59 => "override",
+                    67 => "reset-preview",
+                    _ => "following",
+                });
+            }
+            35..=37 | 80..=82 => click(ctx, raw, n - if n < 38 { 35 } else { 80 }, "brick-cancel")?,
+            45 | 83 => {
+                let path = if n == 45 { &copy } else { &reset };
+                verify(true, n == 45)?;
+                if n == 45 {
+                    let qt: serde_json::Value = serde_json::from_slice(&read(&export)?).map_err(|e| e.to_string())?;
+                    check(
+                        history() == recall("post-import")?
+                            && qt["bricks"] == sizes
+                            && qt["layers"][0].get("brick").is_none()
+                            && qt["layers"][1]["name"] == "Grid"
+                            && qt["layers"][1]["brick"] == fixed,
+                        "export project library and local override independently",
+                    )?;
+                }
+                check(!path.try_exists().map_err(|e| e.to_string())?, "fresh brick FM destination")?;
+                let reply = self.app.begin_save(ctx);
+                crate::api::native_download(
+                    self.app.native.clone().unwrap(),
+                    self.app.session.clone().unwrap(),
+                    self.app.modeling.revision().unwrap().into(),
+                    self.app.capture_native_view(),
+                    Some(path.clone()),
+                    reply,
+                );
+            }
+            46 | 84 => {}
+            47 | 85 | 89 => {
+                check(
+                    self.app.document_path.as_ref() == Some(if n == 47 { &copy } else { &reset })
+                        && !self.app.dirty
+                        && ctx.data(|d| d.get_temp::<Vec<u8>>(id.with("source"))) == Some(read(&template)?),
+                    "clean save and intact template",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            48 | 86 | 90 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to seed after project bricks",
+            )?,
+            49 | 87 => {
+                let path = if n == 49 { &copy } else { &reset };
+                let bytes = read(path)?;
+                let fm: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                check(
+                    fm["igz_format"] == 45
+                        && fm["brick_content_format"].as_u64().is_some_and(|v| (1..45).contains(&v))
+                        && fm["scene"]["bricks"] == sizes,
+                    "FM45 preserves the project table and underlying format",
+                )?;
+                let doc = Document::from_fm(&bytes).map_err(|e| format!("{e:?}"))?;
+                for (kind, pattern) in [
+                    ("brick", HatchPattern::Brick),
+                    ("hollow", HatchPattern::HollowBrick),
+                    ("perforated", HatchPattern::PerforatedBlock),
+                    ("cored", HatchPattern::ConcreteBrick),
+                    ("block", HatchPattern::Block),
+                    ("aac", HatchPattern::AacBlock),
+                ] {
+                    let piece = doc.brick_library().get(pattern).ok_or("missing project piece")?;
+                    check(json!(piece) == sizes[kind], "recover the matching kind after reopening")?;
+                }
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes,
+                    },
+                );
+            }
+            50..=52 => self.layer_hatch_cycle(ctx, raw, n - 48, source)?,
+            53..=55 => click(ctx, raw, n - 53, "qa-layer-row-Grid")?,
+            60..=62 => click(ctx, raw, n - 60, "brick-presets")?,
+            63 => {}
+            64..=66 => click(ctx, raw, n - 64, "brick-preset-default")?,
+            68..=70 => click(ctx, raw, n - 68, "brick-apply")?,
+            71 | 73 | 75 | 88 => {
+                verify(true, n == 73)?;
+                if n == 75 {
+                    capture("reset");
+                }
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
     pub(super) fn layer_merge_cycle(
         &mut self,
         ctx: &Context,

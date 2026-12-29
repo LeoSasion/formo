@@ -113,13 +113,13 @@ impl Workbench {
             }
             button.on_hover_text(if export {
                 self.t(
-                    "Save layer settings to a new JSON file.",
-                    "将图层设置保存到新的 JSON 文件。",
+                    "Save layer settings and project brick sizes to a new JSON file.",
+                    "将图层设置和项目砖块尺寸保存到新的 JSON 文件。",
                 )
             } else {
                 self.t(
-                    "Add layers and update matching styles in one undo step.",
-                    "新增图层并更新同名图层的样式，可一次撤销。",
+                    "Import layers and styles in one undo step. Project brick sizes also affect layers that follow them.",
+                    "导入图层和样式，可一次撤销。项目砖块尺寸也会影响跟随它的图层。",
                 )
             });
         }
@@ -158,7 +158,8 @@ impl Workbench {
         }
         #[cfg(any(test, feature = "qa-benchmark"))]
         ctx.data_mut(|d| {
-            d.remove::<(usize, usize)>(eframe::egui::Id::new("qa-layer-template-counts"))
+            d.remove::<(usize, usize)>(eframe::egui::Id::new("qa-layer-template-counts"));
+            d.remove::<bool>(eframe::egui::Id::new("qa-layer-template-bricks-changed"));
         });
         if !export {
             // QA import accepts bytes only, never host paths or a system dialog.
@@ -310,18 +311,29 @@ impl Workbench {
         }
     }
 
-    pub(super) fn layer_template_imported(&mut self, ctx: &Context, added: usize, updated: usize) {
+    pub(super) fn layer_template_imported(
+        &mut self,
+        ctx: &Context,
+        added: usize,
+        updated: usize,
+        bricks_changed: bool,
+    ) {
         #[cfg(any(test, feature = "qa-benchmark"))]
         ctx.data_mut(|d| {
             d.insert_temp(
                 eframe::egui::Id::new("qa-layer-template-counts"),
                 (added, updated),
-            )
+            );
+            d.insert_temp(
+                eframe::egui::Id::new("qa-layer-template-bricks-changed"),
+                bricks_changed,
+            );
         });
-        let message = if self.chinese {
-            format!("已新增 {added} 个图层，更新 {updated} 个图层。")
-        } else {
-            format!("Layers added {added} · Updated {updated}")
+        let message = match (self.chinese, bricks_changed) {
+            (true, true) => format!("已更新项目砖块尺寸。新增图层 {added} 个，更新 {updated} 个。"),
+            (false, true) => format!("Project brick sizes updated · Layers added {added} · Updated {updated}"),
+            (true, false) => format!("已新增 {added} 个图层，更新 {updated} 个图层。"),
+            (false, false) => format!("Layers added {added} · Updated {updated}"),
         };
         self.template_notice(ctx, message);
     }

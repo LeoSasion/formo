@@ -1461,6 +1461,7 @@ pub struct Drawing<'a> {
     pub layers: &'a [Layer],
     pub layer_folders: &'a [formo_api::LayerFolder],
     pub hatch_patterns: &'a crate::model::pat::Library,
+    pub bricks: &'a formo_api::BrickLibrary,
     pub line_types: &'a crate::model::lin::Styles,
     pub active_layer: &'a str,
     pub north_deg: f64,
@@ -1945,12 +1946,24 @@ impl Document {
         let mut path: Vec<Placement> = Vec::new();
         let mut pat_work = crate::model::pat::InkBudget { work: 2_000_000 };
         let mut hatches = HashMap::new();
+        let mut cut_pens = HashMap::new();
         if drawing.cuts.uses_layers() {
+            // A cut weight is independent of the layer's hatch. The model
+            // uses relative widths, with the normal cut pen at 0.50 mm.
+            for l in layers {
+                if let Some(mm) = l.cut_weight {
+                    cut_pens.insert(l.name.as_str(), (mm / 0.5).clamp(0.4, 2.4) as f32);
+                }
+            }
             hatches.extend(
                 layers
                     .iter()
                     .enumerate()
-                    .filter_map(|(index,l)| Some((l.name.as_str(), (index,l.hatch?)))),
+                    .filter_map(|(index, l)| {
+                        // The model and the scale preview both use the same
+                        // project sizes. Never write this into the layer row.
+                        Some((l.name.as_str(), (index, self.bricks.resolve(l.hatch?))))
+                    }),
             );
         }
         for (at, item) in drawing.items.iter().enumerate().filter(|(_, i)| i.visible) {
@@ -2000,6 +2013,7 @@ impl Document {
                 &mut remaining,
                 item.display_layer,
                 &hatches,
+                &cut_pens,
             )? {
                 if !self.patterns.is_empty() {
                     view.draw_patterns(layers, &self.patterns, &mut pat_work, &mut remaining)?;
@@ -2069,6 +2083,7 @@ impl Document {
             layers,
             layer_folders: self.layer_folders(),
             hatch_patterns: &self.patterns,
+            bricks: &self.bricks,
             line_types: &self.lines,
             north_deg: self.ctx.north_deg.unwrap_or_default(),
             textures: self.textures(),

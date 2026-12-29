@@ -88,6 +88,15 @@ pub(super) const LAYER_FOLDER_FORMAT: u8 = 43;
 // Omitting a nonprinting flag would silently change output. Keep the full
 // previous format, including the optional folder header, behind this gate.
 pub(super) const LAYER_PRINT_FORMAT: u8 = 44;
+// Shared piece sizes affect every layer without its own override. Keep
+// them even when no current layer uses the corresponding hatch.
+pub(super) const BRICK_LIBRARY_FORMAT: u8 = 45;
+// Face opacity also applies without colour by layer. It must never be
+// silently flattened into the alpha channel of the optional layer colour.
+pub(super) const LAYER_OPACITY_FORMAT: u8 = 46;
+// Paper widths are independent of palette colours, face transparency and
+// the global screen-space section stroke. Preserve the complete inner file.
+pub(super) const LAYER_PEN_FORMAT: u8 = 47;
 
 pub(super) fn qt_cut_minimum(
     book: &super::scenes::Book,
@@ -209,6 +218,10 @@ pub(super) struct LayerName<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     linetype: Option<LineKey>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    lineweight: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cut_weight: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     color: Option<formo_api::LayerColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hatch_color: Option<formo_api::HatchColor>,
@@ -236,14 +249,18 @@ pub(super) struct LayerName<'a> {
     locked: Option<bool>,
     name: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     printable: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     visible: Option<bool>,
 }
 
-pub(super) fn encode_layer(l: &Layer) -> LayerName<'_> {
+fn encode_layer(l: &Layer) -> LayerName<'_> {
     LayerName {
         folder: l.folder.as_deref(),
+        lineweight: l.lineweight,
+        cut_weight: l.cut_weight,
         color: l.color,
         hatch_color: l.hatch.and_then(|h| h.ink),
         hatch_ground: l.hatch.and_then(|h| h.ground),
@@ -266,12 +283,26 @@ pub(super) fn encode_layer(l: &Layer) -> LayerName<'_> {
         hatch_scale: l.hatch.map(|h| h.scale).filter(|&x| x != 1.),
         locked: l.locked.then_some(true),
         name: &l.name,
+        opacity: (l.opacity != 1.).then_some(l.opacity),
         printable: (!l.printable).then_some(false),
         visible: (!l.visible).then_some(false),
     }
 }
 
+pub(super) fn encode_layers<'a>(layers: &'a [Layer], qt_opaque: &[bool]) -> Vec<LayerName<'a>> {
+    let mut rows: Vec<_> = layers.iter().map(encode_layer).collect();
+    // Qt elided the default before rounding. Only the initial proof of
+    // an old file or template reproduces a rounded, explicit 1.0.
+    for (row, &explicit) in rows.iter_mut().zip(qt_opaque) {
+        if explicit && row.opacity.is_none() {
+            row.opacity = Some(1.);
+        }
+    }
+    rows
+}
+
 pub(super) struct Presentation<'a> {
+    pub bricks: &'a formo_api::BrickLibrary,
     pub initial_figure: Option<&'a str>,
     pub kept: &'a [Creation],
     pub text_labels: &'a [super::leaders::Leader],
@@ -303,6 +334,12 @@ pub(super) fn snapshot<'a>(
         app_version: &'a str,
         igz_format: u8,
         #[serde(skip_serializing_if = "Option::is_none")]
+        pen_content_format: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        opacity_content_format: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        brick_content_format: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         print_content_format: Option<u8>,
         #[serde(skip_serializing_if = "Option::is_none")]
         layer_content_format: Option<u8>,
@@ -324,6 +361,8 @@ pub(super) fn snapshot<'a>(
     struct Scene<'a, G, M, P> {
         #[serde(skip_serializing_if = "Option::is_none")]
         active_layer: Option<&'a str>,
+        #[serde(skip_serializing_if = "formo_api::BrickLibrary::is_empty")]
+        bricks: &'a formo_api::BrickLibrary,
         #[serde(skip_serializing_if = "Option::is_none")]
         camera: Option<&'a super::fm_input::Camera>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -631,6 +670,7 @@ pub(super) fn snapshot<'a>(
     };
     let groups = objects.iter().map(move |entry| writer.group(entry));
     let Presentation {
+        bricks,
         initial_figure: template,
         kept,
         workbench,
@@ -774,14 +814,39 @@ pub(super) fn snapshot<'a>(
     };
     let unprinted =
         layers.iter().any(|l| !l.printable) && !workbench.is_some_and(|w| w.legacy_print);
+    let brick_content = if unprinted {
+        LAYER_PRINT_FORMAT
+    } else {
+        print_content
+    };
+    let shared_bricks = !bricks.is_empty() && !workbench.is_some_and(|w| w.legacy_bricks);
+    let opacity_content = if shared_bricks {
+        BRICK_LIBRARY_FORMAT
+    } else {
+        brick_content
+    };
+    let qt_opaque = workbench.and_then(|w| w.legacy_opacity.as_deref());
+    let has_opacity = qt_opaque.is_none() && layers.iter().any(|l| l.opacity != 1.);
+    let pen_content = if has_opacity {
+        LAYER_OPACITY_FORMAT
+    } else {
+        opacity_content
+    };
+    let has_pens = !workbench.is_some_and(|w| w.legacy_pens)
+        && layers
+            .iter()
+            .any(|l| l.lineweight.is_some() || l.cut_weight.is_some());
     File {
         app_version: workbench.map_or(env!("CARGO_PKG_VERSION"), |m| &m.version),
         initial_figure,
-        igz_format: if unprinted {
-            LAYER_PRINT_FORMAT
+        igz_format: if has_pens {
+            LAYER_PEN_FORMAT
         } else {
-            print_content
+            pen_content
         },
+        pen_content_format: has_pens.then_some(pen_content),
+        opacity_content_format: has_opacity.then_some(opacity_content),
+        brick_content_format: shared_bricks.then_some(brick_content),
         print_content_format: unprinted.then_some(print_content),
         layer_content_format: (!layer_folders.is_empty()).then_some(inner),
         content_format: (layered || qt_cuts).then_some(content),
@@ -798,6 +863,7 @@ pub(super) fn snapshot<'a>(
         curve_ids: curves,
         layout: plain.then_some("plain-json"),
         scene: Scene {
+            bricks,
             sections,
             hatch_patterns,
             line_types: &library.custom,
@@ -838,15 +904,19 @@ pub(super) fn snapshot<'a>(
             ifc_namespace: &ctx.namespace,
             // Omit the implicit Layer 0 for byte-identical legacy snapshots.
             layers: (layers.len() > 1
+                || qt_opaque.is_some()
                 || layers.first().is_some_and(|l| {
                     !l.writable()
+                        || l.opacity != 1.
+                        || l.lineweight.is_some()
+                        || l.cut_weight.is_some()
                         || !l.printable
                         || !l.linetype.continuous()
                         || l.lin.is_some()
                         || l.hatch.is_some()
                         || l.color.is_some()
                 }))
-            .then(|| layers.iter().map(encode_layer).collect()),
+            .then(|| encode_layers(layers, qt_opaque.unwrap_or_default())),
             materials: (!materials.is_empty()
                 || !workbench.is_some_and(|m| m.omit_empty_materials))
             .then(|| {

@@ -299,6 +299,7 @@ impl Document {
             || !self.scenes.empty()
             || super::super::fm::style_format(&self.scenes, self.view.views.as_deref()).is_some()
             || !self.patterns.is_empty()
+            || !self.bricks.is_empty()
             || self.lines.has_colors()
             || !self.lines.custom.is_empty()
             || self.layers.iter().any(|l| l.hatch.is_some() || !l.linetype.continuous())

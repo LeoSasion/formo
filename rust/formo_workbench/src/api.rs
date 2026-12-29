@@ -86,6 +86,10 @@ fn default_printable() -> bool {
     true
 }
 
+fn opaque_layer() -> f64 {
+    1.0
+}
+
 #[derive(Clone, Deserialize)]
 pub(crate) struct Layer {
     pub name: String,
@@ -93,6 +97,8 @@ pub(crate) struct Layer {
     pub folder: Option<String>,
     #[serde(default = "default_printable")]
     pub printable: bool,
+    #[serde(default = "opaque_layer")]
+    pub opacity: f64,
     pub visible: bool,
     pub locked: bool,
     #[serde(default)]
@@ -101,6 +107,14 @@ pub(crate) struct Layer {
     pub custom_color: bool,
     #[serde(default)]
     pub drafting: crate::app::drafting::LayerDrafting,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Layer {
+    /// Use document order, independent of the panel's filtering and folded folders.
+    pub(crate) fn legend_rows(layers: &[Layer]) -> Vec<&Layer> {
+        layers.iter().filter(|l| l.visible && l.printable).collect()
+    }
 }
 
 #[derive(Clone, Deserialize)]

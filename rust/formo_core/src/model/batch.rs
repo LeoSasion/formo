@@ -2565,6 +2565,7 @@ impl<'a, H: Host> Batch<'a, H> {
             Step::EditLayerFolder { edit } => self.edit_layer_folder(edit),
             Step::SetLayerPrint { layers, printable } => self.set_layer_print(layers, printable),
             Step::ImportLayerTemplate { text } => self.import_layer_template(&text),
+            Step::SetProjectBrick { layer, size } => self.set_project_brick(&layer, size),
             Step::RemoveLayer { name, into } => {
                 if name == DEFAULT_LAYER {
                     return fail("default_layer", "Keep the default layer.");
@@ -2661,7 +2662,34 @@ impl<'a, H: Host> Batch<'a, H> {
                 };
                 self.set_layer_color(name, Some(color))
             }
+            Step::SetLayerFaceOpacity { name, opacity } => {
+                if self.host.cuts().is_none() {
+                    return fail("unsupported", "Edit layer face opacity in a native document.");
+                }
+                if !Layer::valid_opacity(opacity) {
+                    return fail("layer_opacity", "Use a face opacity between 0.1 and 1.");
+                }
+                let before = self.writable_layer(&name)?;
+                let mut layer = before.clone();
+                layer.opacity = opacity;
+                self.record_layer(before, layer)
+            }
             Step::ResetLayerColor { name } => self.set_layer_color(name, None),
+            Step::SetLayerPen { name, pen, mm } => {
+                if self.host.layer_tree().is_none() {
+                    return fail("unsupported", "Edit layer pen widths in a native document.");
+                }
+                if mm.is_some_and(|v| !Layer::valid_pen_mm(v)) {
+                    return fail("layer_pen", "Use 0.05 to 5 mm with at most three decimal places.");
+                }
+                let before = self.writable_layer(&name)?;
+                let mut layer = before.clone();
+                match pen {
+                    formo_api::LayerPen::Normal => layer.lineweight = mm,
+                    formo_api::LayerPen::Cut => layer.cut_weight = mm,
+                }
+                self.record_layer(before, layer)
+            }
             Step::RemoveLin { name, layers } => {
                 let Some((original, current)) = self.host.line_types() else {
                     return fail("unsupported", "Edit line types in a native document.");

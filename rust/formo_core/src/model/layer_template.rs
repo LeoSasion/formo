@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Qt layer standards are a sparse layer table, not an FM scene. Only the
-//! line types referenced by the standard travel with it. There is no PAT
-//! library and no lossless mapping for separate opacity, pen weights or a
-//! global brick catalogue.
+//! line types referenced by the standard travel with it. Paper widths use
+//! the FM layer fields. Templates do not carry a PAT library.
+//! Project masonry sizes travel separately from per-layer overrides.
 use super::{fail, fm, fm_input, layer_folders, lin, pat, Result};
 use formo_api::{
-    Failure, Layer, LayerColor, LayerFolder, MAX_LAYER_TEMPLATE_BYTES, MAX_OBJECT_EDITS,
+    BrickLibrary, Failure, Layer, LayerColor, LayerFolder, MAX_LAYER_TEMPLATE_BYTES,
+    MAX_OBJECT_EDITS,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -14,6 +15,7 @@ pub(super) struct Template {
     pub(super) layers: Vec<Layer>,
     pub(super) folders: Vec<LayerFolder>,
     pub(super) lines: lin::Styles,
+    pub(super) bricks: BrickLibrary,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -29,6 +31,8 @@ struct File<T> {
     line_types: Option<lin::Library>,
     #[serde(skip_serializing_if = "Option::is_none")]
     linetype_colors: Option<lin::Colors>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bricks: Option<BrickLibrary>,
 }
 
 // A short JSON row expands into many optional style fields. Bound the
@@ -138,6 +142,7 @@ pub(super) fn parse(text: &str) -> Result<Template> {
         layers: Rows(layers),
         line_types,
         linetype_colors,
+        bricks,
     } = serde_json::from_str::<File<Rows>>(text).map_err(|_| invalid())?;
     if ingetrazo_layers != 1
         || folders
@@ -153,6 +158,7 @@ pub(super) fn parse(text: &str) -> Result<Template> {
     let custom = line_types.as_ref().unwrap_or(&empty.custom);
     let colors = linetype_colors.as_ref().unwrap_or(&empty.colors);
     let patterns = pat::Library::new();
+    let qt_opaque = fm_input::qt_opaque(&layers);
     let layers = layers
         .into_iter()
         .map(|row| fm_input::decode_layer(row, custom, &patterns))
@@ -166,9 +172,10 @@ pub(super) fn parse(text: &str) -> Result<Template> {
         ingetrazo_layers,
         folders,
         folder_parents,
-        layers: layers.iter().map(fm::encode_layer).collect(),
+        layers: fm::encode_layers(&layers, &qt_opaque),
         line_types,
         linetype_colors,
+        bricks,
     };
     if !crate::jsondoc::proof::equivalent(text.as_bytes(), encode(&canonical)?.as_bytes()) {
         return Err(invalid());
@@ -190,6 +197,7 @@ pub(super) fn parse(text: &str) -> Result<Template> {
     Ok(Template {
         folders,
         layers,
+        bricks: bricks.unwrap_or_default(),
         lines: lin::Styles {
             custom: line_types.unwrap_or_default(),
             colors: linetype_colors.unwrap_or_default(),
@@ -201,6 +209,7 @@ pub(super) fn export(
     layers: &[Layer],
     folders: &[LayerFolder],
     lines: &lin::Styles,
+    bricks: &BrickLibrary,
 ) -> Result<String> {
     check_size(0, layers.len())?;
     layer_folders::validate(folders, layers).map_err(|_| invalid())?;
@@ -218,8 +227,9 @@ pub(super) fn export(
         ingetrazo_layers: 1,
         folders: Some(folders.iter().map(|f| f.name.clone()).collect()),
         folder_parents: (!parents.is_empty()).then_some(parents),
-        layers: layers.iter().map(fm::encode_layer).collect(),
+        layers: fm::encode_layers(layers, &[]),
         line_types: (!custom.is_empty()).then_some(custom),
         linetype_colors: (!lines.colors.is_empty()).then(|| lines.colors.clone()),
+        bricks: (!bricks.is_empty()).then_some(*bricks),
     })
 }

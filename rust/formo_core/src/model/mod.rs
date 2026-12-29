@@ -375,6 +375,11 @@ struct Patch {
     #[serde(skip)]
     patterns: Option<pat::Library>,
     #[serde(skip)]
+    bricks: Option<formo_api::BrickLibrary>,
+    // Layer rows that inherit a new masonry size without a stored override.
+    #[serde(skip)]
+    brick_users: Vec<String>,
+    #[serde(skip)]
     lines: Option<lin::Styles>,
     #[serde(skip)]
     scenes: Option<scenes::Book>,
@@ -430,6 +435,7 @@ impl Patch {
             || !self.scene_visibility.roots.is_empty()
             || self.sections.is_some()
             || self.patterns.is_some()
+            || self.bricks.is_some()
             || self.lines.is_some()
             || !self.texture_changes.is_empty()
             || self.reference_images.is_some()
@@ -556,7 +562,7 @@ impl Patch {
                 .cloned()
                 .collect(),
             sections_changed: self.sections.is_some(),
-            patterns_changed: self.patterns.is_some(),
+            patterns_changed: self.patterns.is_some() || self.bricks.is_some(),
             line_types_changed: self.lines.is_some(),
             scenes_changed: self.scenes.is_some() || self.pane_style.is_some(),
             reference_images_changed: self.reference_images.is_some(),
@@ -620,6 +626,10 @@ impl Patch {
         if let Some(change)=&self.group_change {changes.members=Some(change.clone());}
         if let Some(rename) = &self.resource_rename {
             rename.changes(&mut changes);
+        }
+        if !self.brick_users.is_empty() {
+            changes.layers_updated.extend_from_slice(&self.brick_users);
+            changes.layers_updated.sort_unstable();
         }
         changes.topics = self.topics(&changes, topology);
         changes
@@ -716,6 +726,9 @@ trait Host {
         None
     }
     fn patterns(&self) -> Option<(&pat::Library, &[Layer])> {
+        None
+    }
+    fn project_bricks(&self) -> Option<&formo_api::BrickLibrary> {
         None
     }
     fn cuts(&self) -> Option<&[cuts::Section]> {
@@ -1068,7 +1081,8 @@ fn dispatch_with<H: Host>(
     use Action::*;
     control.check()?;
     let importing_layers = request.steps.iter().any(|s| matches!(s, Step::ImportLayerTemplate { .. }));
-    if importing_layers
+    let project_size = request.steps.iter().any(|s| matches!(s, Step::SetProjectBrick { .. }));
+    if (importing_layers || project_size)
         && (request.steps.len() != 1
             || source.entry != EventEntry::Workbench
             || source.plugin_command.is_some()
@@ -1076,7 +1090,11 @@ fn dispatch_with<H: Host>(
             || !access.resources
             || request.base.is_none())
     {
-        return fail("permission", "Import a layer template in one step at the project root.");
+        return fail("permission", if project_size {
+            "Set a project brick size in one step at the project root."
+        } else {
+            "Import a layer template in one step at the project root."
+        });
     }
     if request.steps.iter().any(|s| matches!(s, Step::SetLayerPrint { .. }))
         && (request.steps.len() != 1
@@ -1742,13 +1760,18 @@ fn dispatch_with<H: Host>(
         // A fully skipped import is a successful no-op. It must not clear redo
         // or publish a synthetic document revision. Other writes keep their contract.
         // Camera motion and unchanged layer assignments or folders preserve redo.
-        let allow_unchanged = matches!(
+        let face_opacity_only = !steps.is_empty()
+            && steps.iter().all(|s| matches!(s, Step::SetLayerFaceOpacity { .. }));
+        let pens_only = !steps.is_empty()
+            && steps.iter().all(|s| matches!(s, Step::SetLayerPen { .. }));
+        let allow_unchanged = face_opacity_only || pens_only || matches!(
             steps.as_slice(),
             [Step::EditScene { .. }
                 | Step::UnhideObjects { .. }
                 | Step::EditLayerFolder { .. }
                 | Step::SetLayerPrint { .. }
                 | Step::ImportLayerTemplate { .. }
+                | Step::SetProjectBrick { .. }
                 | Step::EditSection {
                     edit: formo_api::SectionEdit::AssignLayer { .. },
                 }]
@@ -1872,6 +1895,9 @@ fn dispatch_with<H: Host>(
             } else {
                 let mut delta = patch.changes(topology, &nested);
                 delta.layer_template_changed = importing_layers;
+                delta.project_brick_changed = project_size;
+                delta.layer_face_opacity_changed = face_opacity_only && !delta.layers_updated.is_empty();
+                delta.layer_pen_changed = pens_only && !delta.layers_updated.is_empty();
                 let mut changes = Arc::new(delta);
                 let ctx = host.context();
                 let mut receipt = Receipt::new(

@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 mod attributes;
+mod bricks;
+pub use bricks::BrickLibrary;
 pub mod discovery;
 pub use attributes::*;
 mod events;
@@ -1172,6 +1174,20 @@ pub enum Step {
         alpha: u8,
         fallback_rgb: [u8; 3],
     },
+    /// Face opacity in every modeling view, independent of the layer color's alpha.
+    SetLayerFaceOpacity {
+        name: String,
+        #[schemars(range(min = 0.1, max = 1.))]
+        opacity: f64,
+    },
+    /// Set one paper pen in millimetres. Explicit null restores the sheet's pen.
+    SetLayerPen {
+        name: String,
+        pen: LayerPen,
+        #[serde(deserialize_with = "LayerPen::read_mm")]
+        #[schemars(schema_with = "LayerPen::schema_mm")]
+        mm: Option<f64>,
+    },
     ResetLayerColor {
         name: String,
     },
@@ -1217,6 +1233,12 @@ pub enum Step {
     SetLayerHatch {
         name: String,
         hatch: LayerHatch,
+    },
+    /// Use this piece throughout the project. Resolve its family from the
+    /// observed layer and release local overrides in that family only.
+    SetProjectBrick {
+        layer: String,
+        size: BrickSize,
     },
     /// Merge a legacy JSON layer template in one revision-bound workbench edit.
     ImportLayerTemplate {
@@ -1765,6 +1787,7 @@ impl Step {
                 | Self::SetLayerState { .. }
                 | Self::SetLayerPrint { .. }
                 | Self::ImportLayerTemplate { .. }
+                | Self::SetProjectBrick { .. }
                 | Self::ImportPat { .. }
                 | Self::ImportLin { .. }
                 | Self::DefineLin { .. }
@@ -1778,6 +1801,8 @@ impl Step {
                 | Self::SetLayerColor { .. }
                 | Self::SetLayerRgb { .. }
                 | Self::SetLayerOpacity { .. }
+                | Self::SetLayerFaceOpacity { .. }
+                | Self::SetLayerPen { .. }
                 | Self::ResetLayerColor { .. }
                 | Self::EditDimension { .. }
                 | Self::EditLeader { .. }
@@ -2019,6 +2044,31 @@ impl LineType {
     }
 }
 
+/// Independent paper widths for projected lines and section cuts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerPen {
+    Normal,
+    Cut,
+}
+
+impl LayerPen {
+    // Requiring a field decoder keeps a missing command argument distinct
+    // from a deliberate reset. The batch validates typed and wire values alike.
+    fn read_mm<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<f64>, D::Error> {
+        Option::<f64>::deserialize(input)
+    }
+
+    fn schema_mm(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": ["number", "null"],
+            "minimum": 0.05,
+            "maximum": 5.0,
+            "multipleOf": 0.001
+        })
+    }
+}
+
 /// Folder names and layer names occupy different namespaces.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -2084,6 +2134,22 @@ pub struct Layer {
     pub printable: bool,
     pub visible: bool,
     pub locked: bool,
+    /// A layer-wide limit on face opacity. It never replaces a material or palette color.
+    #[serde(
+        default = "Layer::full_opacity",
+        skip_serializing_if = "Layer::is_opaque",
+        deserialize_with = "Layer::read_opacity"
+    )]
+    #[schemars(range(min = 0.1, max = 1.))]
+    pub opacity: f64,
+    /// Paper millimetres. Omission keeps the sheet's ordinary pens.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "Layer::read_pen")]
+    #[schemars(schema_with = "LayerPen::schema_mm")]
+    pub lineweight: Option<f64>,
+    /// Paper millimetres for section cuts only.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "Layer::read_pen")]
+    #[schemars(schema_with = "LayerPen::schema_mm")]
+    pub cut_weight: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hatch: Option<LayerHatch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2097,6 +2163,39 @@ pub struct Layer {
 }
 
 impl Layer {
+    /// Match the persisted millimetre precision without silently rounding an edit.
+    pub fn valid_pen_mm(value: f64) -> bool {
+        (0.05..=5.0).contains(&value) && (value * 1000.).round() / 1000. == value
+    }
+
+    fn read_pen<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<f64>, D::Error> {
+        let value = LayerPen::read_mm(input)?;
+        if value.is_some_and(|mm| !Self::valid_pen_mm(mm)) {
+            return Err(serde::de::Error::custom("Invalid layer pen width in millimetres."));
+        }
+        Ok(value)
+    }
+
+    fn full_opacity() -> f64 {
+        1.0
+    }
+
+    fn is_opaque(value: &f64) -> bool {
+        *value == Self::full_opacity()
+    }
+
+    pub fn valid_opacity(value: f64) -> bool {
+        (0.1..=1.0).contains(&value)
+    }
+
+    fn read_opacity<'de, D: serde::Deserializer<'de>>(input: D) -> Result<f64, D::Error> {
+        let value = f64::deserialize(input)?;
+        if !Self::valid_opacity(value) {
+            return Err(serde::de::Error::custom("Layer face opacity must be between 0.1 and 1."));
+        }
+        Ok(value)
+    }
+
     fn default_printable() -> bool {
         true
     }
@@ -2116,6 +2215,9 @@ impl Layer {
             printable: true,
             visible: true,
             locked: false,
+            opacity: Self::full_opacity(),
+            lineweight: None,
+            cut_weight: None,
             hatch: None,
             pat: None,
             linetype: LineType::Continuous,
@@ -2850,9 +2952,18 @@ pub struct Changes {
     /// Print flags changed without affecting interactive layer controls.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub layer_print_changed: bool,
+    /// Only face opacity changed. Members and subelement selections retain their identities.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub layer_face_opacity_changed: bool,
+    /// Only layer pen widths changed. Geometry and selection identities are unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub layer_pen_changed: bool,
     /// Only layer definitions, folders and drafting resources were merged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub layer_template_changed: bool,
+    /// A project masonry edit updated defaults or released layer overrides.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub project_brick_changed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_layer: Option<ActiveLayerChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2952,7 +3063,10 @@ impl Changes {
             layers_updated: self.layers_updated.clone(),
             layer_folders_changed: self.layer_folders_changed,
             layer_print_changed: self.layer_print_changed,
+            layer_face_opacity_changed: self.layer_face_opacity_changed,
+            layer_pen_changed: self.layer_pen_changed,
             layer_template_changed: self.layer_template_changed,
+            project_brick_changed: self.project_brick_changed,
             document_data: self.document_data.clone(),
             resource_libraries: self.resource_libraries.clone(),
             layers_removed: self.layers_added.clone(),

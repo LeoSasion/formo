@@ -74,6 +74,7 @@ pub struct Document {
     guides: Vec<formo_api::ConstructionGuide>,
     sections: Vec<super::cuts::Section>,
     patterns: super::pat::Library,
+    bricks: formo_api::BrickLibrary,
     lines: super::lin::Styles,
     scenes: super::scenes::Book,
     textures: super::textures::Library,
@@ -114,6 +115,7 @@ impl Default for Document {
             guides: Vec::new(),
             sections: Vec::new(),
             patterns: Default::default(),
+            bricks: Default::default(),
             lines: Default::default(),
             scenes: Default::default(),
             textures: Default::default(),
@@ -343,9 +345,14 @@ impl Document {
         self.redo.last()?.patch.resource_rename.as_ref()?.layer_merge()
     }
 
+    /// Project masonry sizes, separate from explicit layer overrides.
+    pub fn brick_library(&self) -> &formo_api::BrickLibrary {
+        &self.bricks
+    }
+
     /// Export the current layer standard without changing document history.
     pub fn export_layer_template(&self) -> Result<String> {
-        super::layer_template::export(&self.layers, &self.layer_folders, &self.lines)
+        super::layer_template::export(&self.layers, &self.layer_folders, &self.lines, &self.bricks)
     }
 
     /// Export project line types in paper millimetres without changing history.
@@ -423,6 +430,9 @@ impl Document {
                 layer.lin.clone_from(&state.lin);
                 layer.pat.clone_from(&state.pat);
                 layer.color = state.color;
+                layer.opacity = state.opacity;
+                layer.lineweight = state.lineweight;
+                layer.cut_weight = state.cut_weight;
                 if layer.writable() {
                     self.ctx.blocked_layers.remove(&layer.name);
                 } else {
@@ -577,6 +587,9 @@ impl Document {
         }
         if let Some(patterns) = &mut patch.patterns {
             std::mem::swap(&mut self.patterns, patterns);
+        }
+        if let Some(bricks) = &mut patch.bricks {
+            std::mem::swap(&mut self.bricks, bricks);
         }
         if let Some(rows) = &mut patch.sections {
             std::mem::swap(&mut self.sections, rows);
@@ -733,6 +746,9 @@ impl Document {
         if let Some(patterns) = &mut patch.patterns {
             std::mem::swap(&mut self.patterns, patterns);
         }
+        if let Some(bricks) = &mut patch.bricks {
+            std::mem::swap(&mut self.bricks, bricks);
+        }
         if let Some(rows) = &mut patch.sections {
             std::mem::swap(&mut self.sections, rows);
         }
@@ -772,6 +788,7 @@ impl Document {
             guides: scene.guides,
             sections: scene.sections,
             patterns: scene.hatch_patterns,
+            bricks: scene.bricks,
             lines: scene.line_types,
             scenes: scene.named_scenes,
             textures: scene.textures,
@@ -860,10 +877,22 @@ impl Document {
         }
         // Prove every field against the Qt encoding before switching to the
         // native scene table. Its IDs and derived render fields can grow the file.
+        let upgrade_pens = doc
+            .workbench
+            .as_mut()
+            .is_some_and(|w| std::mem::take(&mut w.legacy_pens));
+        let upgrade_opacity = doc
+            .workbench
+            .as_mut()
+            .is_some_and(|w| w.legacy_opacity.take().is_some());
         let upgrade_print = doc
             .workbench
             .as_mut()
             .is_some_and(|w| std::mem::take(&mut w.legacy_print));
+        let upgrade_bricks = doc
+            .workbench
+            .as_mut()
+            .is_some_and(|w| std::mem::take(&mut w.legacy_bricks));
         let upgrade_hatches = doc.workbench.as_mut().is_some_and(|w| std::mem::take(&mut w.legacy_hatch_options));
         let legacy_folders = doc.workbench.as_mut().and_then(|w| w.legacy_layer_folders.take());
         let upgrade_folders = legacy_folders.is_some();
@@ -892,7 +921,14 @@ impl Document {
             }
             doc.scenes = book;
         }
-        let size = if upgrade_print || upgrade_hatches || upgrade_scenes || upgrade_folders {
+        let size = if upgrade_pens
+            || upgrade_opacity
+            || upgrade_print
+            || upgrade_bricks
+            || upgrade_hatches
+            || upgrade_scenes
+            || upgrade_folders
+        {
             drop(encoded);
             doc.write_fm_limited(std::io::sink(), super::MAX_NATIVE_FILE_BYTES)
                 .map_err(|_| output::too_large())?
@@ -982,6 +1018,7 @@ impl Document {
                 guides: &self.guides,
                 sections: &self.sections,
                 hatch_patterns: &self.patterns,
+                bricks: &self.bricks,
                 line_types: &self.lines,
                 named_scenes: &self.scenes,
                 textures: &self.textures,
@@ -1435,6 +1472,9 @@ impl Host for Document {
     }
     fn patterns(&self) -> Option<(&super::pat::Library, &[Layer])> {
         Some((&self.patterns, &self.layers))
+    }
+    fn project_bricks(&self) -> Option<&formo_api::BrickLibrary> {
+        Some(&self.bricks)
     }
     fn cuts(&self) -> Option<&[super::cuts::Section]> {
         Some(&self.sections)

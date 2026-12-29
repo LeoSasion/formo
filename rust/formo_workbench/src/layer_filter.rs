@@ -91,6 +91,7 @@ mod tests {
             visible,
             locked,
             printable: true,
+            opacity: 1.0,
             rgba: None,
             custom_color: false,
             drafting: Default::default(),

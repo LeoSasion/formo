@@ -848,7 +848,17 @@ impl Workbench {
             self.folder_writable() && !self.layers.is_empty(),
         );
         qa(ui, "qa-layer-print-menu", &button);
-        chrome::menu(&button).width(268.).show(|ui| {
+        let menu = chrome::menu(&button).width(268.);
+        #[cfg(not(target_arch = "wasm32"))]
+        let menu = menu.id(button.id.with((
+            "layer print",
+            &self.session,
+            self.modeling.document_id(),
+            self.modeling.revision(),
+        )));
+        #[cfg(not(target_arch = "wasm32"))]
+        let legend = menu.get_id().with("legend");
+        menu.show(|ui| {
             let all = self.layers.iter().all(|layer| layer.printable);
             let toggle = ui.button(if all {
                 self.t("Mark all layers unprinted", "标记所有图层为不打印")
@@ -869,7 +879,19 @@ impl Workbench {
             for text in [scope, self.print_flag_hint()] {
                 ui.add(egui::Label::new(RichText::new(text).color(MUTED)).wrap());
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                ui.separator();
+                let preview = ui.button(self.t("Layer legend preview", "图层图例预览"));
+                qa(ui, "qa-layer-legend", &preview);
+                if preview.clicked() {
+                    ui.close();
+                    egui::Popup::open_id(ui.ctx(), legend);
+                }
+            }
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        self.layer_legend_preview(&button, legend);
     }
 
     pub(super) fn layer_print_menu_item(&mut self, ui: &mut Ui, item: &TreeRow, rows: &[TreeRow]) {

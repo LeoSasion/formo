@@ -1604,6 +1604,21 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
             alpha: read(body, "alpha")?,
             fallback_rgb: read(body, "fallback_rgb")?,
         }],
+        "layer_face_opacity" => vec![Step::SetLayerFaceOpacity {
+            name: read(body, "layer")?,
+            opacity: read(body, "opacity")?,
+        }],
+        "layer_pen" => {
+            // Missing is not a request to restore the sheet's default pen.
+            if body.get("mm").is_none() {
+                return Err("图层线宽缺少毫米值 · mm".into());
+            }
+            vec![Step::SetLayerPen {
+                name: read(body, "layer")?,
+                pen: read(body, "pen")?,
+                mm: read(body, "mm")?,
+            }]
+        }
         "layer_color" => {
             let name = read(body, "layer")?;
             if body.get("rgba").is_some_and(Value::is_null) {
@@ -1665,6 +1680,10 @@ pub(crate) fn command(body: &Value, objects: &[Object]) -> Result<Request, Strin
                 hatch: serde_json::from_value(value).map_err(|e| e.to_string())?,
             }]
         }
+        "set_project_brick" => vec![Step::SetProjectBrick {
+            layer: read(body, "layer")?,
+            size: read(body, "size")?,
+        }],
         "layer_hatch" => vec![Step::SetLayerHatch {
             name: read(body, "layer")?,
             hatch: read(body, "hatch")?,

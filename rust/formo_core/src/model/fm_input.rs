@@ -7,7 +7,8 @@ use super::{
     batch::name,
     fail,
     fm::{
-        LAYER_FOLDER_FORMAT, LAYER_PRINT_FORMAT, QT_CUT_FORMAT, SECTION_FORMAT, SECTION_LAYER_FORMAT,
+        BRICK_LIBRARY_FORMAT, LAYER_FOLDER_FORMAT, LAYER_OPACITY_FORMAT, LAYER_PEN_FORMAT,
+        LAYER_PRINT_FORMAT, QT_CUT_FORMAT, SECTION_FORMAT, SECTION_LAYER_FORMAT,
     },
     geometry::{Cylinder, Point},
     hierarchy::{Container, Pose, MAX_DEPTH},
@@ -154,6 +155,9 @@ impl LegacyLayerFolders {
 
 pub(super) struct Workbench {
     // Only populated while reproducing the source for the open proof.
+    pub legacy_pens: bool,
+    pub legacy_opacity: Option<Vec<bool>>,
+    pub legacy_bricks: bool,
     pub legacy_print: bool,
     pub legacy_hatch_options: bool,
     pub legacy_layer_folders: Option<LegacyLayerFolders>,
@@ -168,6 +172,7 @@ pub(super) struct Workbench {
 }
 
 pub(super) struct Loaded {
+    pub bricks: formo_api::BrickLibrary,
     pub initial_figure: Option<String>,
     pub view: FileView,
     pub workbench: Option<Workbench>,
@@ -201,6 +206,9 @@ struct File {
     initial_figure: Option<String>,
     app_version: String,
     igz_format: u8,
+    pen_content_format: Option<u8>,
+    opacity_content_format: Option<u8>,
+    brick_content_format: Option<u8>,
     print_content_format: Option<u8>,
     layer_content_format: Option<u8>,
     content_format: Option<u8>,
@@ -214,6 +222,8 @@ struct File {
 
 #[derive(Deserialize)]
 struct Scene {
+    #[serde(default)]
+    bricks: formo_api::BrickLibrary,
     #[serde(default)]
     hatch_patterns: super::pat::Library,
     #[serde(default)]
@@ -283,6 +293,8 @@ pub(super) struct LayerName {
     folder: Option<String>,
     #[serde(default)]
     linetype: Option<super::fm::LineKey>,
+    lineweight: Option<f64>,
+    cut_weight: Option<f64>,
     color: Option<formo_api::LayerColor>,
     hatch_color: Option<formo_api::HatchColor>,
     hatch_ground: Option<formo_api::HatchColor>,
@@ -300,7 +312,12 @@ pub(super) struct LayerName {
     name: String,
     visible: Option<bool>,
     locked: Option<bool>,
+    opacity: Option<f64>,
     printable: Option<bool>,
+}
+
+pub(super) fn qt_opaque(layers: &[LayerName]) -> Vec<bool> {
+    layers.iter().map(|l| l.opacity == Some(1.)).collect()
 }
 
 pub(super) fn decode_layer(
@@ -308,7 +325,11 @@ pub(super) fn decode_layer(
     line_types: &super::lin::Library,
     hatch_patterns: &super::pat::Library,
 ) -> Result<Layer> {
-    if entry.printable == Some(true)
+    let opacity = entry.opacity.unwrap_or(1.);
+    if !Layer::valid_opacity(opacity)
+        || entry.lineweight.is_some_and(|mm| !Layer::valid_pen_mm(mm))
+        || entry.cut_weight.is_some_and(|mm| !Layer::valid_pen_mm(mm))
+        || entry.printable == Some(true)
         || entry
             .color
             .is_some_and(|color| !color.rgba().into_iter().all(|c| (0.0..=1.0).contains(&c)))
@@ -348,6 +369,9 @@ pub(super) fn decode_layer(
         lin,
         visible: entry.visible.unwrap_or(true),
         locked: entry.locked.unwrap_or(false),
+        lineweight: entry.lineweight,
+        cut_weight: entry.cut_weight,
+        opacity,
         printable: entry.printable.unwrap_or(true),
         color: entry.color,
         hatch: match pattern {
@@ -1170,6 +1194,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         initial_figure,
         app_version,
         igz_format,
+        pen_content_format,
+        opacity_content_format,
+        brick_content_format,
         print_content_format,
         layer_content_format,
         content_format,
@@ -1182,17 +1209,48 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     // Check the outer dialect before unwrapping native content formats.
     // A legacy table cannot replace or augment a native table.
     let outer = igz_format;
-    let unprinted = scene.layers.iter().any(|l| l.printable == Some(false));
-    let legacy_print = outer == 1 && unprinted;
-    let folder_format = match (outer, print_content_format, unprinted) {
-        (LAYER_PRINT_FORMAT, Some(inner), true) if (1..LAYER_PRINT_FORMAT).contains(&inner) => inner,
-        (1, None, true)
-            if scene.dimension_style.is_some()
-                && scene.sections.is_empty()
-                && scene.named_scenes.empty() =>
+    let legacy_v1 = outer == 1
+        && scene.dimension_style.is_some()
+        && scene.sections.is_empty()
+        && scene.named_scenes.empty();
+    let has_pens = scene
+        .layers
+        .iter()
+        .any(|l| l.lineweight.is_some() || l.cut_weight.is_some());
+    let legacy_pens = legacy_v1 && has_pens;
+    let opacity_format = match (outer, pen_content_format, has_pens) {
+        (LAYER_PEN_FORMAT, Some(inner), true) if (1..LAYER_PEN_FORMAT).contains(&inner) => inner,
+        (1, None, true) if legacy_v1 => 1,
+        (version, None, false) if version < LAYER_PEN_FORMAT => version,
+        _ => return Err(unsupported()),
+    };
+    let has_opacity = scene.layers.iter().any(|l| l.opacity.is_some());
+    let legacy_opacity = (legacy_v1 && has_opacity).then(|| qt_opaque(&scene.layers));
+    let brick_format = match (opacity_format, opacity_content_format, has_opacity) {
+        (LAYER_OPACITY_FORMAT, Some(inner), true)
+            if (1..LAYER_OPACITY_FORMAT).contains(&inner)
+                && !scene.layers.iter().any(|l| l.opacity == Some(1.)) =>
         {
-            1
+            inner
         }
+        (1, None, true) if legacy_v1 => 1,
+        (version, None, false) if version < LAYER_OPACITY_FORMAT => version,
+        _ => return Err(unsupported()),
+    };
+    let legacy_bricks = legacy_v1 && !scene.bricks.is_empty();
+    let print_format = match (brick_format, brick_content_format, scene.bricks.is_empty()) {
+        (BRICK_LIBRARY_FORMAT, Some(inner), false) if (1..BRICK_LIBRARY_FORMAT).contains(&inner) => {
+            inner
+        }
+        (1, None, false) if legacy_v1 => 1,
+        (version, None, true) if version < BRICK_LIBRARY_FORMAT => version,
+        _ => return Err(unsupported()),
+    };
+    let unprinted = scene.layers.iter().any(|l| l.printable == Some(false));
+    let legacy_print = legacy_v1 && unprinted;
+    let folder_format = match (print_format, print_content_format, unprinted) {
+        (LAYER_PRINT_FORMAT, Some(inner), true) if (1..LAYER_PRINT_FORMAT).contains(&inner) => inner,
+        (1, None, true) if legacy_v1 => 1,
         (version, None, false) if version < LAYER_PRINT_FORMAT => version,
         _ => return Err(unsupported()),
     };
@@ -1200,10 +1258,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         || scene.layer_folder_parents.is_some()
         || (folder_format != LAYER_FOLDER_FORMAT && scene.layers.iter().any(|l| l.folder.is_some()));
     if legacy_folders
-        && (igz_format != 1
-            || scene.dimension_style.is_none()
-            || !scene.sections.is_empty()
-            || !scene.named_scenes.empty()
+        && (!legacy_v1
             || scene.layer_folders.as_ref().map_or(0, Vec::len) > super::layer_folders::MAX_FOLDERS
             || scene.layer_folder_parents.as_ref().map_or(0, BTreeMap::len)
                 > super::layer_folders::MAX_FOLDERS)
@@ -1214,10 +1269,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         || scene.section_boxes.is_some()
         || scene.section_view.is_some();
     if legacy_cuts
-        && (igz_format != 1
-            || scene.dimension_style.is_none()
-            || !scene.sections.is_empty()
-            || !scene.named_scenes.empty()
+        && (!legacy_v1
             || scene.section_planes.as_ref().map_or(0, Vec::len)
                 + scene.section_boxes.as_ref().map_or(0, Vec::len)
                 > super::cuts::MAX_SECTIONS)
@@ -1421,11 +1473,14 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             && !hatch_options
             && !pat_format;
         if (legacy.present() && (outer != 1 || !scene.named_scenes.empty()))
-            || (outer == LAYER_PRINT_FORMAT && legacy_hatch_options)
+            || (outer >= LAYER_PRINT_FORMAT && legacy_hatch_options)
         {
             return Err(unsupported());
         }
         Some(Workbench {
+            legacy_pens,
+            legacy_opacity,
+            legacy_bricks,
             legacy_print,
             legacy_layer_folders: legacy_folders.then_some(LegacyLayerFolders {
                 layer_folders: scene.layer_folders,
@@ -1646,6 +1701,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         })
         .collect();
     Ok(Loaded {
+        bricks: scene.bricks,
         initial_figure,
         hatch_patterns: scene.hatch_patterns,
         line_types: super::lin::Styles {

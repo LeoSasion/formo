@@ -16,6 +16,15 @@ const SPLITTER: Color32 = Color32::from_rgb(212, 209, 203);
 
 #[path = "inspector/layer_folders.rs"]
 mod layer_folders;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "inspector/layer_legend.rs"]
+mod layer_legend;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "inspector/layer_pens.rs"]
+mod layer_pens;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "inspector/layer_transparency.rs"]
+mod layer_transparency;
 
 // A modifier can change again between a button event and the end of the frame.
 fn tree_pointer_modifiers(input: &egui::InputState, pressed: bool) -> egui::Modifiers {
@@ -426,6 +435,128 @@ pub(super) fn settings_section(ui: &mut Ui, title: &str, contents: impl FnOnce(&
     );
     if open {
         contents(ui);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct StyleTargets {
+    enabled: bool,
+    mixed_opacity: bool,
+    mixed_normal: bool,
+    mixed_cut: bool,
+    binding: egui::Id,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StyleTargets {
+    // Commit explicitly. Moving to another control discards a pending draft.
+    fn number(
+        &self,
+        ui: &mut Ui,
+        name: &str,
+        original: String,
+        hint: &str,
+        width: f32,
+    ) -> (egui::Response, Option<String>) {
+        let id = self.binding.with(name);
+        let draft_id = ui.make_persistent_id(("layer style draft", name));
+        let draft = ui
+            .data(|d| d.get_temp::<(egui::Id, String)>(draft_id))
+            .filter(|(binding, _)| *binding == id && self.enabled);
+        let focused =
+            draft.is_some() && ui.memory(|m| m.has_focus(id) || m.had_focus_last_frame(id));
+        let escape =
+            focused && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let submit = focused && !escape && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if escape {
+            ui.memory_mut(|m| m.surrender_focus(id));
+        }
+
+        let mut text = draft
+            .filter(|_| !escape)
+            .map_or_else(|| original.clone(), |(_, v)| v);
+        let number = ui.add_enabled(
+            self.enabled,
+            egui::TextEdit::singleline(&mut text)
+                .id(id)
+                .char_limit(18)
+                .frame(false)
+                .desired_width(width)
+                .hint_text(hint),
+        );
+
+        if number.has_focus() && self.enabled && !escape && !submit {
+            ui.data_mut(|d| {
+                d.insert_temp(egui::Id::new("formo-draft-field"), id);
+                d.insert_temp(draft_id, (id, text));
+            });
+            (number, None)
+        } else {
+            ui.data_mut(|d| d.remove::<(egui::Id, String)>(draft_id));
+
+            (number, (submit && text.trim() != original).then_some(text))
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Workbench {
+    fn layer_style_targets(&self, layer: &crate::api::Layer) -> StyleTargets {
+        let rows = &self.layer_rows.names;
+        let multi = rows.len() > 1 && rows.contains(&layer.name);
+        let mut enabled = self.folder_writable()
+            && self.edit_instances.is_none()
+            && self.python_console.edit_ids.is_empty()
+            && self.dialog.is_none()
+            && self.confirm.is_none()
+            && !self.document_modal()
+            && layer.visible
+            && !layer.locked
+            && (!rows.contains(&layer.name) || self.layer_rows.folders.selected.is_empty());
+        let (mut mixed_opacity, mut mixed_normal, mut mixed_cut) = (false, false, false);
+        if multi {
+            let mut seen = 0;
+            for selected in self.layers.iter().filter(|l| rows.contains(&l.name)) {
+                enabled &= selected.visible && !selected.locked;
+                mixed_opacity |= selected.opacity != layer.opacity;
+                mixed_normal |= selected.drafting.lineweight != layer.drafting.lineweight;
+                mixed_cut |= selected.drafting.cut_weight != layer.drafting.cut_weight;
+                seen += 1;
+            }
+            enabled &= seen == rows.len() && seen <= formo_api::MAX_STEPS;
+        }
+        // A draft or popup belongs to the exact row set that opened it.
+        let binding = egui::Id::new((
+            "layer style",
+            &self.session,
+            self.modeling.document_id(),
+            self.modeling.revision(),
+            &layer.name,
+            rows,
+            enabled,
+        ));
+        StyleTargets {
+            enabled,
+            mixed_opacity,
+            mixed_normal,
+            mixed_cut,
+            binding,
+        }
+    }
+
+    fn layer_style_menu(&mut self, ui: &mut Ui, layer: &crate::api::Layer) {
+        let targets = self.layer_style_targets(layer);
+        let current = self
+            .layer_rows
+            .assignment
+            .as_ref()
+            .is_some_and(|(name, pick)| name == &layer.name && pick.same_members(self));
+        ui.add_enabled_ui(current && targets.enabled, |ui| {
+            ui.push_id(targets.binding, |ui| {
+                self.layer_transparency_menu(ui, layer, &targets);
+                self.layer_pen_menu(ui, layer, &targets);
+            });
+        });
     }
 }
 
@@ -1133,11 +1264,16 @@ impl Workbench {
                 }
                 // Reserve space inside the name column. Hit targets and the
                 // drawing pencil stay fixed when the model selection changes.
-                if marked || native && !layer.printable {
+                if marked || native && (!layer.printable || layer.opacity < 1.) {
                     egui::Tooltip::for_enabled(&row).show(|ui| {
                         ui.label(&layer.name);
                         if marked {
                             ui.label(self.t("Contains selected items", "包含选中项"));
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if layer.opacity < 1. {
+                            ui.label(format!("{} {}%", self.t("Transparency", "透明度"),
+                                layer_transparency::percent(layer.opacity)));
                         }
                         if !layer.printable {
                             ui.label(self.t("Marked unprinted", "已标记为不打印"));
@@ -1316,6 +1452,8 @@ impl Workbench {
                             }
                         }
                         self.layer_print_menu_item(ui, item, &rows);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        self.layer_style_menu(ui, layer);
                         ui.separator();
                     }
                     if ui
@@ -1456,7 +1594,13 @@ impl Workbench {
                 false,
             );
         } else if self.edit_path.is_empty() {
-            field_row(ui, self.t("Print flag", "打印标记"), |ui| {
+            #[cfg(not(target_arch = "wasm32"))]
+            let targets = self.layer_style_targets(&layer);
+            field_row(ui, self.t("Transparency", "透明度"), |ui| {
+                let compact = ui.available_width() < 194.;
+                ui.spacing_mut().item_spacing.x = if compact { 3. } else { 8. };
+                #[cfg(not(target_arch = "wasm32"))]
+                self.layer_transparency_control(ui, &layer, &targets, compact);
                 let multi = count > 1 && self.layer_rows.names.contains(&layer.name);
                 let mixed = multi && self.layers.iter().any(|l| {
                     l.printable != layer.printable && self.layer_rows.names.contains(&l.name)
@@ -1464,7 +1608,11 @@ impl Workbench {
                 let mut printable = layer.printable;
                 let toggle = ui.add_enabled(
                     self.folder_writable(),
-                    egui::Checkbox::new(&mut printable, self.t("Printable", "可打印"))
+                    egui::Checkbox::new(&mut printable, if compact {
+                        self.t("Print", "打印")
+                    } else {
+                        self.t("Printable", "可打印")
+                    })
                         .indeterminate(mixed),
                 );
                 layer_folders::qa(ui, "qa-layer-print-property", &toggle);
@@ -1478,6 +1626,8 @@ impl Workbench {
                 }
                 toggle.on_hover_text(self.print_flag_hint());
             });
+            #[cfg(not(target_arch = "wasm32"))]
+            self.layer_pen_controls(ui, &layer, &targets);
         }
         if automatic {
             self.edit_layer_rows(

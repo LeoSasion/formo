@@ -147,7 +147,7 @@ pub struct RenderScene {
     #[serde(skip)]
     outside_fade: u8,
     #[serde(skip)]
-    cut_ink: Vec<[[f32; 3]; 2]>,
+    cut_ink: Vec<([[f32; 3]; 2], f32)>,
     #[serde(skip)]
     pat_ink: Vec<([[f32; 3]; 2], [f32; 3])>,
     #[serde(skip)]
@@ -461,6 +461,9 @@ pub struct Triangle {
 #[serde(untagged)]
 enum BackMaterial {
     Shared(bool),
+    /// Use the view's back colour, independent of the front paint and texture.
+    #[serde(skip)]
+    StyleOpacity(f32),
     Paint {
         color: [u8; 4],
         material_rgba: Option<[f64; 4]>,
@@ -1442,7 +1445,8 @@ impl Viewport {
             .wgpu_render_state
             .as_ref()
             .expect("FORMO requires the wgpu renderer");
-        let allow_equal_strokes = edges::equal_strokes_allowed(&render.adapter.get_info());
+        let adapter = render.adapter.get_info();
+        let allow_equal_strokes = edges::equal_strokes_allowed(&adapter);
         render
             .renderer
             .write()
@@ -1454,10 +1458,9 @@ impl Viewport {
                 shared_faces: shared_faces::DeviceFaces::default(),
             });
         let mut viewport = Self::empty(1);
-        viewport.capture = Some(
-            CaptureTarget::new(render.device.clone(), render.queue.clone())
-                .with_equal_strokes(allow_equal_strokes),
-        );
+        viewport.capture = Some(CaptureTarget::for_window(
+            render.device.clone(), render.queue.clone(), &adapter,
+        ));
         #[cfg(target_arch = "wasm32")]
         {
             viewport.sync_connecting_gpu(render, true);
@@ -6676,7 +6679,7 @@ struct Geometry {
     words: Vec<line_words::Word>,
     #[cfg(not(target_arch="wasm32"))]
     line_words: HashMap<u32, Arc<formo_core::model::lin::Definition>>,
-    section_cut_lines: Vec<[[f32; 3]; 2]>,
+    section_cut_lines: Vec<([[f32; 3]; 2], f32)>,
     grid: Vec<Vertex>,
     axes: Vec<Vertex>,
     edge_pick_blocks: std::sync::OnceLock<Vec<Bounds>>,
@@ -6911,6 +6914,7 @@ impl Geometry {
                             + 32. * (triangle.section_joints >> 24) as f32
                     } else {
                         match &triangle.back {
+                            Some(BackMaterial::StyleOpacity(a)) => -*a,
                             Some(BackMaterial::Shared(true)) => 1.0,
                             Some(BackMaterial::Paint { .. }) => 2.0,
                             _ => 0.0,
@@ -6940,7 +6944,7 @@ impl Geometry {
                 .and_then(|(old, slots)| slots.next().flatten().map(|index| old.edges[index]));
             edge.points.into_iter().for_each(&mut include);
             if edge.section_cut {
-                geometry.section_cut_lines.push(edge.points);
+                geometry.section_cut_lines.push((edge.points, 1.));
             }
             if let Some([r, g, b]) = edge.ink {
                 let id = object_index(
@@ -8160,8 +8164,9 @@ impl Geometry {
     ) {
         let aids = self.modeling_aids;
         if aids.show_section_cuts && !self.section_cut_lines.is_empty() {
-            let stroke = Stroke::new(aids.section_cut_width, aid_color(aids.section_cut));
-            for edge in &self.section_cut_lines {
+            let color = aid_color(aids.section_cut);
+            for (edge, scale) in &self.section_cut_lines {
+                let stroke = Stroke::new(aids.section_cut_width * scale, color);
                 draw_path(painter, frame, rect, edge.map(Vec3::from_array), false, stroke);
             }
         }

@@ -60,14 +60,63 @@ struct LayerPaths {
     // Untagged owners, edges and faces use Layer 0. This is not a request
     // to import its other style settings or replace the destination layer.
     default_printable: Option<bool>,
+    // An insertion wrapper can reuse a name from the source. Both
+    // bindings must then survive until the last repeated placement.
+    bricks: HashMap<String, Vec<BoundBrick>>,
+    // Insertion requires named source layers to match, even when nothing
+    // needs importing. Ordinary clipboard copies use the receiving style.
+    matched: HashMap<String, formo_api::Layer>,
+}
+
+// Cross-project transfers retain the receiving layer's style. Compare only
+// matching masonry families when at least one side uses a project size.
+// A material, unrelated hatch or unused library entry is not a dependency.
+#[derive(Clone, Copy)]
+struct BoundBrick {
+    pattern: formo_api::HatchPattern,
+    size: formo_api::BrickSize,
+    from_project: bool,
+}
+
+impl BoundBrick {
+    fn read(doc: &Document, layer: &formo_api::Layer) -> Option<Self> {
+        let hatch = layer.hatch.filter(|h| h.pattern.is_brick())?;
+        let resolved = doc.bricks.resolve(hatch);
+        Some(Self {
+            pattern: hatch.pattern,
+            size: resolved.brick_mm.unwrap_or_else(|| hatch.pattern.default_brick_size()),
+            from_project: hatch.brick_mm.is_none() && resolved.brick_mm.is_some(),
+        })
+    }
 }
 
 impl LayerPaths {
+    fn record_brick(&mut self, doc: &Document, layer: &formo_api::Layer) {
+        if let Some(size) = BoundBrick::read(doc, layer) {
+            self.bricks.entry(layer.name.clone()).or_default().push(size);
+        }
+    }
+
+    fn check_brick(&self, doc: &Document, layer: &formo_api::Layer) -> Result<()> {
+        if let Some(sizes) = self.bricks.get(&layer.name) {
+            let Some(now) = BoundBrick::read(doc, layer) else { return Ok(()) };
+            if sizes.iter().any(|original| {
+                (original.from_project || now.from_project)
+                    && original.pattern.same_brick_kind(now.pattern)
+                    && original.size != now.size
+            }) {
+                return fail("layer_bricks", "Match the inherited brick sizes in both projects.");
+            }
+        }
+        Ok(())
+    }
+
     fn capture(&mut self, doc: &Document, names: &HashSet<&String>) -> Result<()> {
         if names.is_empty() {
             return Ok(());
         }
         for layer in doc.layers.iter().filter(|l| names.contains(&l.name)) {
+            self.record_brick(doc, layer);
             self.layers.insert(layer.name.clone(), (layer.folder.clone(), layer.printable));
             let mut key = layer.folder.as_ref();
             while let Some(name) = key {
@@ -87,6 +136,9 @@ impl LayerPaths {
         if self.default_printable.is_some_and(|print| print != doc.layers[0].printable) {
             return fail("layer_print", "Match default layer printing in both projects.");
         }
+        if self.default_printable.is_some() {
+            self.check_brick(doc, &doc.layers[0])?;
+        }
         if self.layers.is_empty() {
             return Ok(());
         }
@@ -102,6 +154,10 @@ impl LayerPaths {
                 }
                 if *printable != layer.printable {
                     return fail("layer_print", "Match layer printing in both projects.");
+                }
+                self.check_brick(doc, layer)?;
+                if self.matched.get(&layer.name).is_some_and(|bound| bound != layer) {
+                    return fail("conflict", "Insert with unchanged project layer settings.");
                 }
                 found += 1;
                 filed += usize::from(expected.is_some());
@@ -415,6 +471,7 @@ impl Document {
                 paths.capture(self, &HashSet::from([name]))?;
             } else {
                 paths.default_printable = Some(self.layers[0].printable);
+                paths.record_brick(self, &self.layers[0]);
             }
         }
         Ok(local)
@@ -428,6 +485,7 @@ impl Document {
         };
         let existing: std::collections::HashMap<_,_> =
             self.layers.iter().map(|l| (&l.name,l)).collect();
+        let mut matched = HashMap::new();
         for layer in source.layers.iter().filter(|l| clip.layer_paths.layers.contains_key(&l.name)) {
             if !layer.writable() || layer.pat.is_some() || layer.lin.is_some() {
                 return fail("layer", "Check locked layers and external pattern definitions.");
@@ -436,9 +494,13 @@ impl Document {
                 if *other != layer {
                     return fail("layer", "Match the layer settings in both projects.");
                 }
+                matched.insert(layer.name.clone(), layer.clone());
             } else {
                 additions.layers.push(layer.clone());
             }
+        }
+        if !matched.is_empty() {
+            Arc::make_mut(&mut clip.layer_paths).matched = matched;
         }
         // Insertion may supply a missing layer, but never create a directory.
         clip.layer_paths.check(self, &additions.layers, false)?;
@@ -1051,7 +1113,10 @@ impl Document {
         } else {
             let mut paths = LayerPaths::default();
             paths.capture(self, &layers)?;
-            paths.default_printable = uses_default.then_some(self.layers[0].printable);
+            if uses_default {
+                paths.default_printable = Some(self.layers[0].printable);
+                paths.record_brick(self, &self.layers[0]);
+            }
             Arc::new(paths)
         };
         Ok(GeometryClip {

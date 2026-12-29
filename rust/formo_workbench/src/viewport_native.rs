@@ -38,6 +38,21 @@ pub(crate) fn layer_color(layer: &formo_api::Layer) -> [u8; 4] {
 
 const DEFAULT_FACE: [u8; 4] = [235, 235, 235, 255];
 
+// Like the layer effect in the legacy material resolver, keep any clearer
+// paint. The exact channels feed the GPU, the byte swatch feeds previews.
+fn face_opacity(
+    (mut color, precise): ([u8; 4], Option<[f64; 4]>),
+    opacity: f64,
+) -> ([u8; 4], Option<[f64; 4]>) {
+    if opacity >= 1. {
+        return (color, precise);
+    }
+    let mut rgba = precise.unwrap_or_else(|| color.map(|v| f64::from(v) / 255.));
+    rgba[3] = rgba[3].min(opacity);
+    color[3] = (rgba[3] * 255.).round_ties_even() as u8;
+    (color, Some(rgba))
+}
+
 #[derive(Clone, Default)]
 pub(super) struct EdgeControls {
     moves: Vec<Motion>,
@@ -1446,7 +1461,21 @@ impl RenderScene {
             drawing
                 .layers
                 .iter()
-                .map(|l| (l.name.as_str(), layer_color(l)))
+                .map(|l| {
+                    let color = layer_color(l);
+                    // Preserve a fractional palette alpha through lighting and
+                    // the shadow threshold, even if its swatch rounds down.
+                    let precise = l.color.and_then(|c| {
+                        let alpha = c.rgba()[3];
+                        let mut rgba = color.map(|v| f64::from(v) / 255.);
+                        if rgba[3] == alpha {
+                            return None;
+                        }
+                        rgba[3] = alpha;
+                        Some(rgba)
+                    });
+                    (l.name.as_str(), (color, precise))
+                })
                 .collect::<HashMap<_, _>>()
         });
         let mut selected_owner = None;
@@ -1465,6 +1494,7 @@ impl RenderScene {
                 }
                 continue;
             }
+            let owner_opacity = layers.get(item.display_layer).map_or(1., |l| l.opacity);
             let by_layer = |layer: Option<&str>| {
                 let key = layer.unwrap_or(item.display_layer);
                 palette.as_ref()?.get(key).copied()
@@ -1666,15 +1696,27 @@ impl RenderScene {
                     .binary_search_by_key(&tri.face, |f| f.face)
                     .ok()
                     .map(|i| &faces[i]);
-                if attr.is_some_and(|a| a.hidden) || !visible(attr.and_then(|a| a.layer.as_deref()))
-                {
+                let tag = attr.and_then(|a| a.layer.as_deref());
+                let Some(face_layer) = layers.get(tag.unwrap_or(formo_api::DEFAULT_LAYER)) else {
+                    continue;
+                };
+                if attr.is_some_and(|a| a.hidden) || !face_layer.visible {
                     continue;
                 }
+                // An explicit face layer with its own effect wins. Untagged
+                // faces and layers without effects inherit this occurrence.
+                let opacity = if tag.is_some() && (face_layer.opacity < 1. || face_layer.locked) {
+                    face_layer.opacity
+                } else {
+                    owner_opacity
+                };
                 let front = attr.and_then(|a| a.material.as_deref());
-                let layer = by_layer(attr.and_then(|a| a.layer.as_deref()));
+                let layer = by_layer(tag);
                 let material = front.or(item.material).filter(|_| layer.is_none());
-                let (color, material_rgba) =
-                    material.map_or((layer.unwrap_or(DEFAULT_FACE), None), paint);
+                let (color, material_rgba) = face_opacity(
+                    material.map_or(layer.unwrap_or((DEFAULT_FACE, None)), paint),
+                    opacity,
+                );
                 let mut project = |name: Option<&str>, mapping: Option<&formo_api::TextureMap>| {
                     let Some(tile) = name.and_then(|n| drawing.textures.get(n)) else {
                         return (None, [[0.; 2]; 3]);
@@ -1719,7 +1761,7 @@ impl RenderScene {
                 } else if shared {
                     Some(BackMaterial::Shared(true))
                 } else if let Some(name) = attr.and_then(|a| a.back_material.as_deref()) {
-                    let (color, material_rgba) = paint(name);
+                    let (color, material_rgba) = face_opacity(paint(name), opacity);
                     let (texture, uv) =
                         project(Some(name), attr.and_then(|a| a.back_texture.as_ref()));
                     Some(BackMaterial::Paint {
@@ -1728,6 +1770,8 @@ impl RenderScene {
                         texture,
                         uv,
                     })
+                } else if opacity < 1. {
+                    Some(BackMaterial::StyleOpacity(opacity as f32))
                 } else {
                     None
                 };
@@ -1784,7 +1828,7 @@ impl RenderScene {
             }
             let outline_only = scene.triangles.len() == first_triangle;
             if let Some(c) = cut {
-                scene.cut_ink.extend_from_slice(&c.ink);
+                scene.cut_ink.extend(c.weighted_ink());
                 let section_color = |color: Option<[u8; 3]>| color.map_or_else(
                     || drawing.aids.section_fill_color.map(f64::from),
                     |rgb| rgb.map(|v| f64::from(v) / 255.),
@@ -1854,6 +1898,7 @@ impl RenderScene {
                     let cell_fill = if let Some(hatch) = layer
                         .and_then(|i| drawing.layers[i].hatch)
                         .filter(|h| count > 0 && h.pattern.cellular_brick())
+                        .map(|h| drawing.bricks.resolve(h))
                     {
                         let upright = pattern == Cross;
                         let base = 14 + 2 * u32::from(upright)
@@ -2065,6 +2110,7 @@ impl RenderScene {
                     .and_then(|layer| drawing.line_types.color(layer))
                     .map(|rgb| rgb.map(|x| (255. * x).round_ties_even() as u8));
                 let material_color = by_layer(attr.and_then(|a| a.layer.as_deref()))
+                    .map(|(color, _)| color)
                     .or_else(|| {
                         attr.and_then(|a| a.material.as_deref())
                             .map(|name| paint(name).0)

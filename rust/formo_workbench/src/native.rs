@@ -438,6 +438,8 @@ fn failure(error: Failure) -> String {
     match error.code.as_str() {
         "dimension_style" => return "请检查尺寸样式的单位、精度、端点、字号和基线行距。".into(),
         "document_units" => return "请按 Ctrl+U 选择支持的文档单位和精度。".into(),
+        "project_brick_locked" => return "同类图层中有受影响的隐藏层或锁定层。请先显示并解锁，再应用到整个项目。".into(),
+        "layer_bricks" => return "两个项目中同类砖的尺寸不同。请核对图层自定义尺寸和项目默认值。".into(),
         "legacy_insert" => return "无法完整保留旧模型中的几何、图片附件或引用，未插入任何内容。".into(),
         "model_lettering" => return "模型还包含其他对象。请单独复制立体字组，粘贴到目标项目顶层。".into(),
         "model_terrain" => return "无法把地形嵌入外组。请单独复制未绑定测量点或纵断面的地形，粘贴到目标项目顶层。".into(),
@@ -533,6 +535,7 @@ impl Projects {
                 return Ok(None);
             }
             let hatch = drawing.layers[index].hatch.ok_or("Missing brick pattern")?;
+            let hatch = doc.brick_library().resolve(hatch);
             let focus = scope::Focus::locate(drawing, &[])?;
             let units = crate::app::units::UnitsSnapshot::from_native(drawing.units)?;
             let dimensions = units.dimension_format(drawing.dimension_style)?;
@@ -2166,13 +2169,16 @@ impl Projects {
                 }
             )
         });
-        // Reapplying a template or print setting emits no event.
+        // Reapplying a style, including a batch of face opacities or pens, may emit no event.
         let flags_or_template = path.is_empty()
             && request.action == formo_api::Action::Apply
-            && matches!(
+            && (matches!(
                 request.steps.as_slice(),
-                [formo_api::Step::SetLayerPrint { .. } | formo_api::Step::ImportLayerTemplate { .. }]
-            );
+                [formo_api::Step::SetLayerPrint { .. } | formo_api::Step::ImportLayerTemplate { .. }
+                    | formo_api::Step::SetProjectBrick { .. }]
+            ) || !request.steps.is_empty() && request.steps.iter().all(|step| {
+                matches!(step, formo_api::Step::SetLayerFaceOpacity { .. } | formo_api::Step::SetLayerPen { .. })
+            }));
         // Display changes belong to the project, even inside a shared definition.
         let layer_labels_only = path.is_empty()
             && request.action == formo_api::Action::Apply
@@ -2517,7 +2523,8 @@ impl Projects {
                     _ => c.layers_added.len() == 1 && c.layers_removed.is_empty(),
                 }
                 && (c.scenes_changed || !c.topics.contains(&DocumentData));
-            (creation || c.layer_folders_changed || c.layer_print_changed || c.layer_template_changed)
+            (creation || c.layer_folders_changed || c.layer_print_changed || c.layer_template_changed
+                || c.project_brick_changed || c.layer_face_opacity_changed || c.layer_pen_changed)
                 && c.topics.iter().all(|topic| matches!(topic, Layers | Dimensions | DocumentData))
         });
         // Undoing a transfer restores layer references without reindexing geometry.
@@ -2938,23 +2945,19 @@ impl Project {
                     name: l.name.clone(),
                     folder: l.folder.clone(),
                     printable: l.printable,
+                    opacity: l.opacity,
                     visible: l.visible,
                     locked: l.locked,
                     rgba: Some(crate::viewport::layer_color(l)),
                     custom_color: l.color.is_some(),
-                    drafting: crate::app::drafting::LayerDrafting::native(
-                        l.hatch,
-                        l.pat.as_deref(),
-                        l.linetype,
-                        l.lin.as_deref(),
-                        drawing.line_types.color(l),
-                    ),
+                    drafting: crate::app::drafting::LayerDrafting::native(l, drawing.line_types.color(l)),
                 })
                 .collect(),
             north_deg: drawing.north_deg,
             drafting: crate::app::drafting::Library::native(
                 drawing.hatch_patterns,
                 &drawing.line_types.custom,
+                self.document.brick_library(),
             ),
             active_layer: drawing.active_layer.into(),
             materials: drawing

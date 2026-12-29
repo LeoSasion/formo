@@ -490,3 +490,443 @@ fn layer_print_wrapper_only_uses_destination_default_for_fully_tagged_geometry()
     let paste = dst.paste_geometry(&dst.status().revision, &[], &clip, [0.; 3]);
     assert!(paste.ok, "{paste:?}");
 }
+
+// Keep identical layer rows while changing just the inherited bed/head size.
+fn brick_standard(doc: &mut Document, layer: &str, head: f64) {
+    brick_project(doc, json!({"name":layer,"hatch":"brick"}), head);
+}
+
+fn brick_project(doc: &mut Document, row: Value, head: f64) {
+    let mut req = Request::new(Action::Apply);
+    req.base = Some(doc.status().revision);
+    req.steps.push(Step::ImportLayerTemplate {
+        text: json!({
+            "ingetrazo_layers":1,"layers":[row],
+            "bricks":{"brick":[235.125,115.0,68.0,8.0,head]}
+        })
+        .to_string(),
+    });
+    let reply = doc.execute_gesture(req);
+    assert!(reply.ok && reply.events.len() == 1, "{reply:?}");
+    assert!(reply.events[0].changes.patterns_changed);
+}
+
+#[test]
+fn layer_bricks_transfer_validates_bound_geometry_and_default_layer_at_each_paste() {
+    for component in [false, true] {
+        for layer in ["Frame", "Layer 0"] {
+            let mut src = with_layer(None);
+            brick_standard(&mut src, layer, 11.);
+            // Frame owns the placement. Its untagged edges and face still use Layer 0.
+            let clip = capture(&mut src, component);
+            let mut dst = with_layer(None);
+            brick_standard(&mut dst, layer, 11.);
+            let local = import(&dst, &src, &clip).unwrap();
+            let before = dst.export_fm();
+            brick_standard(&mut dst, layer, 12.);
+            let mismatch = import(&dst, &src, &clip).err().expect("head joint changed");
+            assert_eq!(mismatch.code, "layer_bricks");
+            reject_placement(&mut dst, &local, "layer_bricks");
+            history(&mut dst, Action::Undo, &before);
+            let first = dst.paste_geometry(&dst.status().revision, &[], &local, [0., 2., 0.]);
+            assert!(first.ok, "{first:?}");
+            brick_standard(&mut dst, layer, 12.);
+            reject_placement(&mut dst, &local, "layer_bricks");
+            // The original clip is stale for export, but same-project paste follows live layers.
+            brick_standard(&mut src, layer, 12.);
+            let stale = import(&dst, &src, &clip).err().expect("stale source");
+            assert_eq!(stale.code, "layer_bricks");
+            let paste = src.paste_geometry(&src.status().revision, &[], &clip, [0., 2., 0.]);
+            assert!(paste.ok, "{paste:?}");
+        }
+    }
+}
+
+#[test]
+fn layer_bricks_model_insert_resolves_existing_and_pending_layers_before_placement() {
+    for (layer, pending) in [("Frame", false), ("Frame", true), ("Layer 0", false)] {
+        let mut src = with_layer(None);
+        brick_standard(&mut src, layer, 11.);
+        capture(&mut src, false);
+        let source = src.export_fm();
+        let mut dst = if pending {
+            Document::default()
+        } else {
+            with_layer(None)
+        };
+        // When Frame is pending, only the target project's size is available.
+        let entry = if pending {
+            json!({"name":"Layer 0"})
+        } else {
+            json!({"name":layer,"hatch":"brick"})
+        };
+        brick_project(&mut dst, entry.clone(), 12.);
+        let before = (dst.status(), dst.export_fm());
+        let bind = |dst: &Document| {
+            dst.prepare_model_insert(
+                &dst.status().revision,
+                &src,
+                &src.status().revision,
+                "Panel".into(),
+            )
+        };
+        let mismatch = bind(&dst).err().expect("source size cannot be preserved");
+        assert_eq!(mismatch.code, "layer_bricks");
+        assert_eq!((dst.status(), dst.export_fm()), before);
+        brick_project(&mut dst, entry, 11.);
+        let clip = bind(&dst).unwrap();
+        let first = dst.paste_geometry(&dst.status().revision, &[], &clip, [0., 2., 0.]);
+        assert!(first.ok, "{first:?}");
+        let saved = dst.export_fm();
+        assert_eq!(Document::from_fm(&saved).unwrap().export_fm(), saved);
+        brick_standard(&mut dst, layer, 12.);
+        reject_placement(&mut dst, &clip, "layer_bricks");
+        history(&mut dst, Action::Undo, &saved);
+        let repeat = dst.paste_geometry(&dst.status().revision, &[], &clip, [0., 6., 0.]);
+        assert!(repeat.ok, "{repeat:?}");
+        assert_eq!(src.export_fm(), source);
+    }
+}
+
+#[test]
+fn layer_bricks_copy_compares_effective_sizes_only_within_the_same_piece_kind() {
+    let explicit = || {
+        let mut doc = with_layer(None);
+        apply(
+            &mut doc,
+            json!([{"op":"set_layer_hatch","name":"Frame","hatch":{
+                "pattern":"brick_header","brick_mm":[235.125,115.0,68.0,8.0,11.0]
+            }}]),
+        );
+        doc
+    };
+    for fixed_source in [false, true] {
+        let mut inherited = with_layer(None);
+        brick_standard(&mut inherited, "Frame", 11.);
+        let (mut src, mut dst) = if fixed_source {
+            (explicit(), inherited)
+        } else {
+            (inherited, explicit())
+        };
+        let clip = capture(&mut src, false);
+        let local = import(&dst, &src, &clip).unwrap();
+        let paste = dst.paste_geometry(&dst.status().revision, &[], &local, [0., 2., 0.]);
+        assert!(paste.ok, "{paste:?}");
+        if fixed_source {
+            brick_standard(&mut dst, "Frame", 12.);
+        } else {
+            apply(
+                &mut dst,
+                json!([{"op":"set_layer_hatch","name":"Frame","hatch":{
+                    "pattern":"brick_header","brick_mm":[235.125,115.0,68.0,8.0,12.0]
+                }}]),
+            );
+        }
+        let mismatch = import(&dst, &src, &clip)
+            .err()
+            .expect("effective sizes differ");
+        assert_eq!(mismatch.code, "layer_bricks");
+        reject_placement(&mut dst, &local, "layer_bricks");
+        // Ordinary paste keeps the destination's different pattern and resources.
+        apply(
+            &mut dst,
+            json!([{"op":"set_layer_hatch","name":"Frame","hatch":{"pattern":"block"}}]),
+        );
+        let local = import(&dst, &src, &clip).unwrap();
+        let paste = dst.paste_geometry(&dst.status().revision, &[], &local, [0., 4., 0.]);
+        assert!(paste.ok, "{paste:?}");
+    }
+}
+
+#[test]
+fn layer_bricks_fully_tagged_copy_ignores_unreferenced_default_project_sizes() {
+    let mut src = with_layer(None);
+    brick_standard(&mut src, "Layer 0", 11.);
+    apply(
+        &mut src,
+        json!([
+            {"op":"activate_layer","name":"Frame"},
+            {"op":"rectangle","as":"p","size":[2.,1.]},
+            {"op":"edit_topology","target":{"ref":"p"},"edit":{"kind":"set_attributes",
+                "attributes":{"faces":[{"face":0,"layer":"Frame"}],
+                    "edges":[{"edge":0,"layer":"Frame"},{"edge":1,"layer":"Frame"},
+                        {"edge":2,"layer":"Frame"},{"edge":3,"layer":"Frame"}]}}}
+        ]),
+    );
+    let file: Value = serde_json::from_slice(&src.export_fm()).unwrap();
+    let id = file["scene"]["groups"][0]["uid"].as_str().unwrap();
+    let clip = src
+        .capture_geometry(&src.status().revision, &[], vec![(id.into(), vec![])])
+        .unwrap();
+    let mut dst = with_layer(None);
+    brick_standard(&mut dst, "Layer 0", 12.);
+    let local = import(&dst, &src, &clip).unwrap();
+    brick_standard(&mut dst, "Layer 0", 13.);
+    let paste = dst.paste_geometry(&dst.status().revision, &[], &local, [0., 4., 0.]);
+    assert!(paste.ok, "{paste:?}");
+}
+
+#[test]
+fn layer_bricks_insert_rechecks_destination_wrapper_even_when_source_uses_another_kind() {
+    let mut src = Document::default();
+    apply(
+        &mut src,
+        json!([
+            {"op":"set_layer_hatch","name":"Layer 0","hatch":{"pattern":"block"}},
+            {"op":"rectangle","size":[2.,1.]}
+        ]),
+    );
+    let source = src.export_fm();
+    // The wrapper owns a destination brick binding even when its layer name
+    // collides with the source rectangle's unrelated block binding.
+    for layer in ["Frame", "Layer 0"] {
+        let mut dst = with_layer(None);
+        brick_standard(&mut dst, layer, 11.);
+        if layer == "Frame" {
+            apply(&mut dst, json!([{"op":"activate_layer","name":"Frame"}]));
+        }
+        let clip = dst
+            .prepare_model_insert(
+                &dst.status().revision,
+                &src,
+                &src.status().revision,
+                "Panel".into(),
+            )
+            .unwrap();
+        let first = dst.paste_geometry(&dst.status().revision, &[], &clip, [0., 2., 0.]);
+        assert!(first.ok, "{first:?}");
+        let saved = dst.export_fm();
+        let file: Value = serde_json::from_slice(&saved).unwrap();
+        let wrapper = &file["scene"]["groups"][0];
+        assert_eq!(wrapper["children"].as_array().unwrap().len(), 1);
+        assert_eq!(wrapper["layer"].as_str().unwrap_or("Layer 0"), layer);
+        brick_standard(&mut dst, layer, 12.);
+        reject_placement(&mut dst, &clip, "layer_bricks");
+        history(&mut dst, Action::Undo, &saved);
+        let repeat = dst.paste_geometry(&dst.status().revision, &[], &clip, [0., 6., 0.]);
+        assert!(repeat.ok, "{repeat:?}");
+        assert_eq!(src.export_fm(), source);
+    }
+}
+
+fn face_opacity(doc: &mut Document, opacity: f64) {
+    apply(
+        doc,
+        json!([{"op":"set_layer_face_opacity","name":"Frame","opacity":opacity}]),
+    );
+}
+
+fn bind_panels(dst: &Document, src: &Document) -> Result<GeometryClip, formo_api::Failure> {
+    dst.prepare_model_insert(
+        &dst.status().revision,
+        src,
+        &src.status().revision,
+        "Panels".into(),
+    )
+}
+
+#[test]
+fn layer_face_opacity_insert_keeps_shared_definition_and_full_new_layer_style() {
+    let mut src = source();
+    apply(
+        &mut src,
+        json!([
+            {"op":"set_layer_face_opacity","name":"Frame","opacity":0.375},
+            {"op":"set_layer_color","name":"Frame","rgba":[35,105,210,51]},
+            {"op":"set_layer_linetype","name":"Frame","linetype":"dashed"},
+            {"op":"set_layer_hatch","name":"Frame","hatch":{"pattern":"grid","angle":30.}}
+        ]),
+    );
+    let original = src.export_fm();
+    let input: Value = serde_json::from_slice(&original).unwrap();
+    let mut dst = target(&["Building", "Facade", "Frame"]);
+    let before = dst.export_fm();
+    let clip = bind_panels(&dst, &src).unwrap();
+    assert_eq!(dst.export_fm(), before);
+    let r = dst.paste_geometry(&dst.status().revision, &[], &clip, [0., 3., 0.]);
+    assert!(r.ok && r.events.len() == 1, "{r:?}");
+    let c = &r.events[0].changes;
+    assert_eq!(c.layers_added, ["Frame"]);
+    assert_eq!(c.materials_added, ["Bronze"]);
+    assert!(!c.layer_face_opacity_changed);
+    let saved = dst.export_fm();
+    let reopened = Document::from_fm(&saved).unwrap();
+    assert_eq!(reopened.export_fm(), saved);
+    let file: Value = serde_json::from_slice(&saved).unwrap();
+    let scene = &file["scene"];
+    let layer = &scene["layers"][1];
+    assert_eq!(layer, &input["scene"]["layers"][1]);
+    assert_eq!(layer["opacity"], 0.375);
+    assert_eq!(layer["color"][3], 0.2);
+    assert_eq!(layer["folder"], "Frame");
+    assert_eq!(layer["linetype"], "dashed");
+    assert_eq!(layer["hatch"], "grid");
+    let pair = &scene["groups"][1]["children"];
+    assert_eq!(pair[0]["layer"], "Frame");
+    assert_eq!(pair[1]["layer"], "Frame");
+    assert_eq!(pair[0]["proto"], pair[1]["proto"]);
+    let index = pair[0]["proto"].as_u64().unwrap() as usize;
+    assert_eq!(scene["protos"][index], input["scene"]["protos"][0]);
+    assert_eq!(pair[1]["material"], input["scene"]["groups"][1]["material"]);
+    history(&mut dst, Action::Undo, &before);
+    history(&mut dst, Action::Redo, &saved);
+    face_opacity(&mut dst, 0.625);
+    reject_placement(&mut dst, &clip, "conflict");
+    let changed = (dst.status(), dst.export_fm());
+    let mismatch = bind_panels(&dst, &src)
+        .err()
+        .expect("layer opacity mismatch");
+    assert_eq!(mismatch.code, "layer");
+    assert_eq!((dst.status(), dst.export_fm()), changed);
+    history(&mut dst, Action::Undo, &saved);
+    let repeat = dst.paste_geometry(&dst.status().revision, &[], &clip, [0., 6., 0.]);
+    assert!(repeat.ok, "{repeat:?}");
+    assert_eq!(src.export_fm(), original);
+}
+
+#[test]
+fn layer_face_opacity_existing_insert_rechecks_matching_layer_before_placement() {
+    let mut src = with_layer(None);
+    let mut dst = with_layer(None);
+    face_opacity(&mut src, 0.375);
+    face_opacity(&mut dst, 0.375);
+    capture(&mut src, false);
+    // No layer or material needs importing. The existing layer still carries
+    // the source's appearance and must match when placement is confirmed.
+    let clip = bind_panels(&dst, &src).unwrap();
+    let before = dst.export_fm();
+    face_opacity(&mut dst, 0.75);
+    reject_placement(&mut dst, &clip, "conflict");
+    history(&mut dst, Action::Undo, &before);
+    let first = dst.paste_geometry(&dst.status().revision, &[], &clip, [0., 3., 0.]);
+    assert!(first.ok, "{first:?}");
+    assert!(first.events[0].changes.layers_added.is_empty());
+    let saved = dst.export_fm();
+    face_opacity(&mut dst, 0.625);
+    reject_placement(&mut dst, &clip, "conflict");
+    history(&mut dst, Action::Undo, &saved);
+    let repeat = dst.paste_geometry(&dst.status().revision, &[], &clip, [0., 6., 0.]);
+    assert!(repeat.ok, "{repeat:?}");
+}
+
+#[test]
+fn layer_face_opacity_plain_copy_keeps_the_receiving_layer_style() {
+    for component in [false, true] {
+        let mut src = with_layer(None);
+        apply(
+            &mut src,
+            json!([
+                {"op":"set_layer_color","name":"Frame","rgba":[255,45,77,204]},
+                {"op":"set_layer_face_opacity","name":"Frame","opacity":0.25}
+            ]),
+        );
+        let clip = capture(&mut src, component);
+        let original = src.export_fm();
+        let mut dst = with_layer(None);
+        apply(
+            &mut dst,
+            json!([
+                {"op":"set_layer_color","name":"Frame","rgba":[15,92,75,102]},
+                {"op":"set_layer_face_opacity","name":"Frame","opacity":0.75}
+            ]),
+        );
+        let local = import(&dst, &src, &clip).unwrap();
+        // Unlike model insertion, ordinary copies follow the current target style.
+        face_opacity(&mut dst, 0.5);
+        let before = dst.export_fm();
+        let old: Value = serde_json::from_slice(&before).unwrap();
+        let r = dst.paste_geometry(&dst.status().revision, &[], &local, [0., 2., 0.]);
+        assert!(r.ok && r.events.len() == 1, "{r:?}");
+        let c = &r.events[0].changes;
+        assert!(c.layers_added.is_empty() && c.layers_updated.is_empty());
+        assert!(!c.layer_face_opacity_changed);
+        let saved = dst.export_fm();
+        let after: Value = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(after["scene"]["layers"], old["scene"]["layers"]);
+        assert_eq!(after["scene"]["layers"][1]["opacity"], 0.5);
+        assert_eq!(after["scene"]["groups"][0]["layer"], "Frame");
+        assert_eq!(Document::from_fm(&saved).unwrap().export_fm(), saved);
+        history(&mut dst, Action::Undo, &before);
+        history(&mut dst, Action::Redo, &saved);
+        assert_eq!(src.export_fm(), original);
+    }
+}
+
+#[test]
+fn layer_face_opacity_insert_untagged_geometry_keeps_destination_default() {
+    let mut src = Document::default();
+    apply(
+        &mut src,
+        json!([
+            {"op":"set_layer_face_opacity","name":"Layer 0","opacity":0.3},
+            {"op":"rectangle","size":[2.,1.]}
+        ]),
+    );
+    let original = src.export_fm();
+    let src = Document::from_fm(&original).unwrap();
+    let mut dst = Document::default();
+    let before = dst.export_fm();
+    let check = |doc: &Document, opacity: f64| {
+        let drawing = doc.drawing(&mut Default::default()).unwrap();
+        assert_eq!(drawing.layers.len(), 1);
+        assert_eq!(drawing.layers[0].name, "Layer 0");
+        assert_eq!(drawing.layers[0].opacity, opacity);
+    };
+    check(&src, 0.3);
+    check(&dst, 1.);
+    let clip = bind_panels(&dst, &src).unwrap();
+    let r = dst.paste_geometry(&dst.status().revision, &[], &clip, [0., 3., 0.]);
+    assert!(r.ok && r.events.len() == 1, "{r:?}");
+    let c = &r.events[0].changes;
+    assert!(c.layers_added.is_empty() && c.layers_updated.is_empty());
+    check(&dst, 1.);
+    let saved = dst.export_fm();
+    let file: Value = serde_json::from_slice(&saved).unwrap();
+    let wrapper = &file["scene"]["groups"][0];
+    assert!(wrapper.get("layer").is_none());
+    assert_eq!(wrapper["children"].as_array().unwrap().len(), 1);
+    assert!(wrapper["children"][0].get("layer").is_none());
+    let opened = Document::from_fm(&saved).unwrap();
+    check(&opened, 1.);
+    assert_eq!(opened.export_fm(), saved);
+    history(&mut dst, Action::Undo, &before);
+    history(&mut dst, Action::Redo, &saved);
+    check(&src, 0.3);
+    assert_eq!(src.export_fm(), original);
+}
+
+#[test]
+fn layer_face_opacity_insert_rechecks_palette_but_plain_copy_follows_new_color() {
+    let mut src = with_layer(None);
+    let mut dst = with_layer(None);
+    for doc in [&mut src, &mut dst] {
+        apply(
+            doc,
+            json!([
+                {"op":"set_layer_face_opacity","name":"Frame","opacity":0.625},
+                {"op":"set_layer_color","name":"Frame","rgba":[30,60,90,204]}
+            ]),
+        );
+    }
+    let clip = capture(&mut src, false);
+    let original = src.export_fm();
+    let inserted = bind_panels(&dst, &src).unwrap();
+    let copied = import(&dst, &src, &clip).unwrap();
+    let matching = dst.export_fm();
+    apply(
+        &mut dst,
+        json!([{"op":"set_layer_rgb","name":"Frame","rgb":[20,200,40]}]),
+    );
+    let recolored = dst.export_fm();
+    reject_placement(&mut dst, &inserted, "conflict");
+    let r = dst.paste_geometry(&dst.status().revision, &[], &copied, [0., 2., 0.]);
+    assert!(r.ok, "{r:?}");
+    let before: Value = serde_json::from_slice(&recolored).unwrap();
+    let after: Value = serde_json::from_slice(&dst.export_fm()).unwrap();
+    assert_eq!(after["scene"]["layers"], before["scene"]["layers"]);
+    history(&mut dst, Action::Undo, &recolored);
+    history(&mut dst, Action::Undo, &matching);
+    let r = dst.paste_geometry(&dst.status().revision, &[], &inserted, [0., 3., 0.]);
+    assert!(r.ok, "{r:?}");
+    assert_eq!(src.export_fm(), original);
+}

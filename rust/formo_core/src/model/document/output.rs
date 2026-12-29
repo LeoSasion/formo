@@ -144,6 +144,7 @@ impl Document {
         // can only decrease, proofs are fixed width, and planning protects
         // surviving curve IDs. The previous bound still covers the file.
         if patch.lines.is_some()
+            || patch.bricks.is_some()
             || patch.patterns.is_some()
             || patch.removal.as_ref().is_some_and(|r| r.transfers_links())
         {

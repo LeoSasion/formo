@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Merge a validated layer template in one native resource transaction.
+//! Merge layer templates and apply project-wide masonry sizes.
 use super::{fail, layer_folders, Batch, Failure, Host, Layer, Outcome, Result, DEFAULT_LAYER};
 use crate::model::{layer_template::parse, lin};
+use formo_api::BrickLibrary;
 use std::collections::HashMap;
 
 // Shared definitions have no per-layer override. An existing resource can
@@ -32,10 +33,82 @@ fn merge_lines(before: &lin::Styles, incoming: lin::Styles) -> Result<Option<lin
     Ok((next != *before).then_some(next))
 }
 
+// An explicit project default equal to the built-in size is still stored,
+// but it does not change the appearance of a layer inheriting that size.
+fn inherited_change(layer: &Layer, before: &BrickLibrary, after: &BrickLibrary) -> bool {
+    let Some(hatch) = layer.hatch else {
+        return false;
+    };
+    let size = |table: &BrickLibrary| {
+        table
+            .resolve(hatch)
+            .brick_mm
+            .unwrap_or_else(|| hatch.pattern.default_brick_size())
+    };
+    size(before) != size(after)
+}
+
 impl<H: Host> Batch<'_, H> {
+    /// The selected layer determines the kind. Unlike a template merge, this
+    /// explicitly replaces every override of that kind, even one equal to the
+    /// new project size. The other style fields belong to each individual layer.
+    pub(super) fn set_project_brick(
+        &mut self,
+        name: &str,
+        size: formo_api::BrickSize,
+    ) -> Result<Outcome> {
+        let host = self.host;
+        let (Some((_, layers)), Some(bricks)) = (host.layer_tree(), host.project_bricks()) else {
+            return fail(
+                "unsupported",
+                "Set a project brick size in a native document.",
+            );
+        };
+        let mut source = self.writable_layer(name)?;
+        let Some(pattern) = source.hatch.map(|h| h.pattern).filter(|p| p.is_brick()) else {
+            return fail("layer_hatch", "Choose a layer with a masonry pattern.");
+        };
+        let Some(next) = bricks.with_size(pattern, size) else {
+            return fail("layer_hatch", "Invalid brick dimensions or mortar joints.");
+        };
+        self.patch.bricks = (next != *bricks).then_some(next);
+        for layer in layers {
+            self.control.check()?;
+            let Some(mut hatch) = layer.hatch.filter(|h| h.pattern.same_brick_kind(pattern)) else {
+                continue;
+            };
+            let clear = hatch.brick_mm.is_some();
+            if !clear && !inherited_change(layer, bricks, &next) {
+                continue;
+            }
+            if !layer.writable() {
+                return fail(
+                    "project_brick_locked",
+                    "Show and unlock the affected masonry layers first.",
+                );
+            }
+            if clear {
+                hatch.brick_mm = None;
+                let mut after = layer.clone();
+                after.hatch = Some(hatch);
+                if layer.name == name {
+                    source.hatch = after.hatch;
+                }
+                self.record_layer(layer.clone(), after)?;
+            } else {
+                self.patch.brick_users.push(layer.name.clone());
+            }
+        }
+        Ok(Outcome::Layer {
+            layer: source,
+            active: self.active_layer() == name,
+        })
+    }
+
     pub(super) fn import_layer_template(&mut self, text: &str) -> Result<Outcome> {
         let host = self.host;
-        let (Some((folders, layers)), Some((lines, _))) = (host.layer_tree(), host.line_types())
+        let (Some((folders, layers)), Some((lines, _)), Some(bricks)) =
+            (host.layer_tree(), host.line_types(), host.project_bricks())
         else {
             return fail(
                 "unsupported",
@@ -64,10 +137,12 @@ impl<H: Host> Batch<'_, H> {
             self.patch.layer_folders = Some(merged);
         }
         self.patch.lines = merge_lines(lines, template.lines)?;
+        let next = bricks.merged(&template.bricks);
+        self.patch.bricks = (next != *bricks).then_some(next);
 
-        // Index only the bounded template. A new built-in colour also
-        // affects layers which already use that type without an override.
-        let mut matches: HashMap<_, Option<&Layer>> = template
+        // Index only the bounded template. Shared colours and sizes can
+        // affect existing layers outside the explicit list.
+        let mut matches: HashMap<_, Option<(&Layer, bool)>> = template
             .layers
             .iter()
             .map(|layer| (layer.name.as_str(), None))
@@ -87,14 +162,25 @@ impl<H: Host> Batch<'_, H> {
                     "A line colour would affect a locked or unrelated layer.",
                 );
             }
+            let resized = self
+                .patch
+                .bricks
+                .as_ref()
+                .is_some_and(|next| inherited_change(layer, bricks, next));
+            if resized && (layer.locked || target.is_none()) {
+                return fail(
+                    "layer_template",
+                    "A brick size would affect a locked or unrelated layer.",
+                );
+            }
             if let Some(slot) = target {
-                *slot = Some(layer);
+                *slot = Some((layer, resized));
             }
         }
         let mut updated = 0;
         for row in &template.layers {
             self.control.check()?;
-            if let Some(before) = matches[row.name.as_str()] {
+            if let Some((before, resized)) = matches[row.name.as_str()] {
                 // Existing visibility, lock and print settings belong to
                 // this document. A hidden layer may receive template styling.
                 let mut after = row.clone();
@@ -105,6 +191,10 @@ impl<H: Host> Batch<'_, H> {
                     after.folder = None;
                 }
                 if &after == before {
+                    if resized {
+                        self.patch.brick_users.push(row.name.clone());
+                        updated += 1;
+                    }
                     continue;
                 }
                 if before.locked {

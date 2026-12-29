@@ -634,6 +634,117 @@ fn pull_a_box_by_its_visible_faces_then_reopen_and_continue() {
 }
 
 #[test]
+fn native_layer_face_opacity_does_not_rewrite_palette_and_rechecks_stale_or_locked_batches() {
+    use serde_json::json;
+    let host = Projects::default();
+    let blank = host.run(Job::New).unwrap();
+    let added = ui_command(&host, &blank, json!({"op":"layer_add","name":"Survey"})).unwrap();
+    let original = save(&host, &added).unwrap();
+    let face = |opacity: f64| json!({"op":"layer_face_opacity","layer":"Survey","opacity":opacity});
+    for opacity in [0., 0.099, 1.01] {
+        assert!(ui_command(&host, &added, face(opacity)).is_err());
+    }
+    assert_eq!(save(&host, &added).unwrap(), original);
+    let changed = ui_command(&host, &added, face(0.75)).unwrap();
+    assert!(changed.preserves_parts && changed.layer_controls_only);
+    assert_eq!(changed.layers[1].opacity, 0.75);
+    assert!(!changed.layers[1].custom_color);
+    assert_eq!(changed.layers[1].rgba, added.layers[1].rgba);
+    assert!(ui_command(&host, &added, face(0.25)).is_err());
+    let same = ui_command(&host, &changed, face(0.75)).unwrap();
+    assert!(same.preserves_parts && same.layer_controls_only);
+    let color = ui_command(
+        &host,
+        &same,
+        json!({"op":"layer_opacity","layer":"Survey","alpha":64,"fallback_rgb":[42,53,67]}),
+    )
+    .unwrap();
+    assert_eq!(color.layers[1].opacity, 0.75);
+    assert_eq!(color.layers[1].rgba, Some([42, 53, 67, 64]));
+    let reset = ui_command(
+        &host,
+        &color,
+        json!({"op":"layer_color","layer":"Survey","rgba":null}),
+    )
+    .unwrap();
+    assert_eq!(reset.layers[1].opacity, 0.75);
+    assert!(!reset.layers[1].custom_color);
+    let locked = ui_command(
+        &host,
+        &reset,
+        json!({"op":"layer_lock","layer":"Survey","locked":true}),
+    )
+    .unwrap();
+    let protected = save(&host, &locked).unwrap();
+    let mut batch = Request::new(Action::Apply);
+    for layer in ["Layer 0", "Survey"] {
+        batch.steps.push(formo_api::Step::SetLayerFaceOpacity {
+            name: layer.into(),
+            opacity: 0.25,
+        });
+    }
+    assert!(host.run(job(&locked, batch)).is_err());
+    assert_eq!(save(&host, &locked).unwrap(), protected);
+}
+
+#[test]
+fn native_layer_pen_requires_explicit_reset_and_refuses_stale_or_mixed_locked_writes() {
+    use serde_json::json;
+    let host = Projects::default();
+    let blank = host.run(Job::New).unwrap();
+    let added = ui_command(&host, &blank, json!({"op":"layer_add","name":"Survey"})).unwrap();
+    let pen = |width: f64| json!({"op":"layer_pen","layer":"Survey","pen":"normal","mm":width});
+    let edited = ui_command(&host, &added, pen(0.375)).unwrap();
+    assert!(edited.preserves_parts && edited.layer_controls_only);
+    assert_eq!(edited.layers[1].drafting.lineweight, Some(0.375));
+    let saved = save(&host, &edited).unwrap();
+    for invalid in [
+        json!({"op":"layer_pen","layer":"Survey","pen":"normal"}),
+        json!({"op":"layer_pen","layer":"Survey","pen":"bad","mm":null}),
+        pen(0.049),
+        pen(5.001),
+        pen(0.3751),
+    ] {
+        assert!(ui_command(&host, &edited, invalid).is_err());
+    }
+    assert!(ui_command(&host, &added, pen(0.25)).is_err());
+    assert_eq!(save(&host, &edited).unwrap(), saved);
+    let same = ui_command(&host, &edited, pen(0.375)).unwrap();
+    assert!(same.preserves_parts && same.layer_controls_only);
+    let cut = ui_command(
+        &host,
+        &same,
+        json!({"op":"layer_pen","layer":"Survey","pen":"cut","mm":0.05}),
+    )
+    .unwrap();
+    let reset = ui_command(
+        &host,
+        &cut,
+        json!({"op":"layer_pen","layer":"Survey","pen":"normal","mm":null}),
+    )
+    .unwrap();
+    assert_eq!(reset.layers[1].drafting.lineweight, None);
+    assert_eq!(reset.layers[1].drafting.cut_weight, Some(0.05));
+    let locked = ui_command(
+        &host,
+        &reset,
+        json!({"op":"layer_lock","layer":"Survey","locked":true}),
+    )
+    .unwrap();
+    let before = save(&host, &locked).unwrap();
+    let mut batch = Request::new(Action::Apply);
+    for layer in ["Layer 0", "Survey"] {
+        batch.steps.push(Step::SetLayerPen {
+            name: layer.into(),
+            pen: formo_api::LayerPen::Cut,
+            mm: Some(0.5),
+        });
+    }
+    assert!(host.run(job(&locked, batch)).is_err());
+    assert_eq!(save(&host, &locked).unwrap(), before);
+}
+
+#[test]
 fn native_layer_color_alpha_history_and_locked_resources() {
     use serde_json::json;
     let host = Projects::default();

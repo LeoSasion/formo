@@ -1117,6 +1117,333 @@ fn layer_isolation_switch_history_and_reopen_keep_manual_hides() {
     assert_eq!(visible(&t), [true, false, true, true]);
 }
 
+fn transparency_number(t: &mut InputTest, text: &str) {
+    click_tree_control(
+        t,
+        egui::Id::new("qa-layer-face-transparency"),
+        Modifiers::NONE,
+    );
+    modified_tree_key(t, Key::A, Modifiers::CTRL | Modifiers::COMMAND);
+    tree_frame(t, vec![Input::Text(text.into())], Modifiers::NONE);
+}
+
+#[test]
+fn layer_face_opacity_mouse_preserves_vertex_edge_face_and_palette_in_one_transaction() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_layer","name":"Trim"},
+        {"op":"define_layer","name":"Glass"},
+        {"op":"build_mesh","mesh":{
+            "points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0]],
+            "edges":[[1,4],[0,1],[1,2],[2,5],[5,4],[4,3],[3,0]],
+            "faces":[[[0,1,4,3]],[[1,2,5,4]]]
+        },"attributes":{"edges":[{"edge":0,"layer":"Trim"}],"faces":[{"face":0,"layer":"Glass"}]}}
+    ]));
+    for change in [
+        json!({"op":"layer_color","layer":"Glass","rgba":[38,65,157,80]}),
+        json!({"op":"layer_face_opacity","layer":"Glass","opacity":0.8}),
+    ] {
+        t.app.edit(&t.ctx, change);
+        t.step(vec![]);
+    }
+    let before = t.saved_scene();
+    t.click(2., 1.);
+    t.modified(1., 0.5, Modifiers::CTRL);
+    t.modified(0.5, 0.5, Modifiers::CTRL);
+    let selected = t.app.part_selection.as_ref().unwrap().split_owners();
+    let check = |t: &InputTest| {
+        let pick = t.app.part_selection.as_ref().unwrap();
+        assert_eq!(pick.counts(), [1, 1, 1]);
+        assert_eq!(pick.split_owners(), selected);
+        assert_eq!(t.app.layers[2].rgba, Some([38, 65, 157, 80]));
+        assert!(!t.app.layers[1].custom_color);
+        assert_eq!(t.app.layers[0].opacity, 1.);
+    };
+    check(&t);
+    t.app.chinese = false;
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    click_tree_control(&mut t, egui::Id::new("qa-layer-row-Glass"), Modifiers::NONE);
+    click_tree_control(&mut t, egui::Id::new("qa-layer-row-Trim"), Modifiers::CTRL);
+    assert_eq!(t.app.layer_rows.names.len(), 2);
+    tree_frame(&mut t, vec![], Modifiers::NONE);
+    assert_eq!(
+        t.ctx
+            .data(|d| d.get_temp::<bool>(egui::Id::new("qa-layer-face-mixed"))),
+        Some(true)
+    );
+    transparency_number(&mut t, "35.5");
+    tree_key(&mut t, Key::Enter);
+    check(&t);
+    let after = t.saved_scene();
+    for index in [1, 2] {
+        assert_eq!(t.app.layers[index].opacity, 0.645);
+        assert_eq!(after["layers"][index]["opacity"], 0.645);
+    }
+    assert_eq!(after["protos"], before["protos"]);
+    for (action, scene) in [(Action::Undo, &before), (Action::Redo, &after)] {
+        t.app.run(&t.ctx, action);
+        t.step(vec![]);
+        assert_eq!(&t.saved_scene(), scene);
+        check(&t);
+    }
+    t.app.chinese = true;
+    click_tree_control(
+        &mut t,
+        egui::Id::new("qa-layer-face-presets"),
+        Modifiers::NONE,
+    );
+    click_tree_control(&mut t, egui::Id::new("qa-layer-face-0"), Modifiers::NONE);
+    check(&t);
+    assert!(t.app.layers.iter().all(|l| l.opacity == 1.));
+    t.app.run(&t.ctx, Action::Undo);
+    t.step(vec![]);
+    check(&t);
+    t.reopen();
+    assert_eq!(t.saved_scene(), after);
+    assert_eq!(t.app.layers[2].opacity, 0.645);
+    assert_eq!(t.app.layers[2].rgba, Some([38, 65, 157, 80]));
+}
+
+#[test]
+fn layer_face_opacity_disabled_mixed_rows_filtering_cancel_and_expired_input() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_layer","name":"A-Walls"},
+        {"op":"define_layer","name":"B-Doors"},
+        {"op":"define_layer","name":"C-Hidden"}
+    ]));
+    for command in [
+        json!({"op":"layer_lock","layer":"B-Doors","locked":true}),
+        json!({"op":"layer_visible","layer":"C-Hidden","visible":false}),
+    ] {
+        t.app.edit(&t.ctx, command);
+        t.step(vec![]);
+    }
+    let before = t.saved_scene();
+    t.app.chinese = false;
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    let enabled = |t: &mut InputTest| {
+        tree_frame(t, vec![], Modifiers::NONE);
+        t.ctx
+            .data(|d| d.get_temp::<bool>(egui::Id::new("qa-layer-face-enabled")))
+            .unwrap()
+    };
+    for source in ["B-Doors", "C-Hidden"] {
+        click_layer_control(&mut t, source, PointerButton::Primary);
+        click_layer_with_modifiers(&mut t, "A-Walls", PointerButton::Primary, Modifiers::CTRL);
+        assert_eq!(t.app.layer_rows.names.len(), 2);
+        assert!(!enabled(&mut t));
+        click_tree_control(
+            &mut t,
+            egui::Id::new("qa-layer-face-presets"),
+            Modifiers::NONE,
+        );
+        assert!(!egui::Popup::is_any_open(&t.ctx));
+    }
+    t.app.layer_search = "A-*".into();
+    assert!(enabled(&mut t));
+    assert_eq!(t.app.layer_rows.names.len(), 1);
+    for (text, key) in [("80", Key::Escape), ("91", Key::Enter), ("-1", Key::Enter)] {
+        transparency_number(&mut t, text);
+        tree_key(&mut t, key);
+        assert_eq!(t.saved_scene(), before);
+    }
+    transparency_number(&mut t, "60");
+    t.app.edit(&t.ctx, json!({"op":"layer_add","name":"Later"}));
+    t.wait_for_model();
+    let updated = t.saved_scene();
+    assert_ne!(updated, before);
+    tree_key(&mut t, Key::Enter);
+    assert_eq!(t.saved_scene(), updated);
+    transparency_number(&mut t, "90");
+    tree_key(&mut t, Key::Enter);
+    assert_eq!(t.app.layers[1].opacity, 0.1);
+    for index in [0, 2, 3] {
+        assert_eq!(t.saved_scene()["layers"][index], before["layers"][index]);
+    }
+}
+
+fn pen_draft(t: &mut InputTest, pen: &str, text: &str) {
+    click_tree_control(
+        t,
+        egui::Id::new(format!("qa-layer-pen-{pen}")),
+        Modifiers::NONE,
+    );
+    modified_tree_key(t, Key::A, Modifiers::CTRL | Modifiers::COMMAND);
+    if text.is_empty() {
+        tree_key(t, Key::Backspace);
+    } else {
+        tree_frame(t, vec![Input::Text(text.into())], Modifiers::NONE);
+    }
+}
+
+#[test]
+fn layer_pen_mixed_input_uses_one_history_step_and_keeps_all_three_pick_kinds() {
+    let mut t = painted_layer_panels();
+    t.app.edit(
+        &t.ctx,
+        json!({"op":"layer_pen","layer":"Trim","pen":"cut","mm":0.18}),
+    );
+    t.step(vec![]);
+    let before = t.saved_scene();
+    t.click(2., 1.);
+    t.modified(1., 0.5, Modifiers::CTRL);
+    t.modified(0.5, 0.5, Modifiers::CTRL);
+    let picks = t.app.part_selection.as_ref().unwrap().split_owners();
+    let check = |t: &InputTest| {
+        let picked = t.app.part_selection.as_ref().unwrap();
+        assert_eq!(picked.counts(), [1, 1, 1]);
+        assert_eq!(picked.split_owners(), picks);
+    };
+    check(&t);
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    click_tree_control(
+        &mut t,
+        egui::Id::new("qa-layer-row-Layer 0"),
+        Modifiers::NONE,
+    );
+    click_tree_control(&mut t, egui::Id::new("qa-layer-row-Trim"), Modifiers::CTRL);
+    tree_frame(&mut t, vec![], Modifiers::NONE);
+    assert_eq!(t.app.layer_rows.names.len(), 2);
+    for (pen, mixed) in [("normal", false), ("cut", true)] {
+        let id = egui::Id::new(format!("qa-layer-pen-{pen}-mixed"));
+        assert_eq!(t.ctx.data(|d| d.get_temp::<bool>(id)), Some(mixed));
+    }
+    pen_draft(&mut t, "cut", "0,725");
+    tree_key(&mut t, Key::Enter);
+    let cut = t.saved_scene();
+    assert_eq!(cut["protos"], before["protos"]);
+    for index in [0, 1] {
+        assert_eq!(cut["layers"][index]["cut_weight"], 0.725);
+        assert_eq!(t.app.layers[index].drafting.cut_weight, Some(0.725));
+        assert_eq!(t.app.layers[index].drafting.lineweight, None);
+    }
+    check(&t);
+    for (action, scene) in [(Action::Undo, &before), (Action::Redo, &cut)] {
+        t.app.run(&t.ctx, action);
+        t.step(vec![]);
+        assert_eq!(&t.saved_scene(), scene);
+        check(&t);
+    }
+    t.app.chinese = true;
+    let click =
+        |t: &mut InputTest, name: &str| click_tree_control(t, egui::Id::new(name), Modifiers::NONE);
+    click(&mut t, "qa-layer-pen-normal-presets");
+    click(&mut t, "qa-layer-pen-normal-013");
+    check(&t);
+    for layer in &t.app.layers {
+        assert_eq!(layer.drafting.lineweight, Some(0.13));
+        assert_eq!(layer.drafting.cut_weight, Some(0.725));
+    }
+    click(&mut t, "qa-layer-pen-cut-presets");
+    click(&mut t, "qa-layer-pen-cut-default");
+    let paper = t.saved_scene();
+    for index in [0, 1] {
+        assert!(paper["layers"][index].get("cut_weight").is_none());
+        assert_eq!(paper["layers"][index]["lineweight"], 0.13);
+    }
+    pen_draft(&mut t, "normal", "");
+    tree_key(&mut t, Key::Enter);
+    assert!(t.app.layers.iter().all(|l| l.drafting.lineweight.is_none()));
+    check(&t);
+    t.app.run(&t.ctx, Action::Undo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), paper);
+    assert_eq!(t.app.layers[1].drafting.lineweight, Some(0.13));
+    assert_eq!(t.app.layers[1].drafting.cut_weight, None);
+}
+
+#[test]
+fn layer_pen_disabled_mixed_rows_and_stale_or_cancelled_fields_do_not_write() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_layer","name":"A-Walls"},
+        {"op":"define_layer","name":"B-Doors"},
+        {"op":"define_layer","name":"C-Hidden"}
+    ]));
+    for command in [
+        json!({"op":"layer_lock","layer":"B-Doors","locked":true}),
+        json!({"op":"layer_visible","layer":"C-Hidden","visible":false}),
+    ] {
+        t.app.edit(&t.ctx, command);
+        t.step(vec![]);
+    }
+    t.app.chinese = false;
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    let before = t.saved_scene();
+    let enabled = |t: &mut InputTest, ok: bool| {
+        tree_frame(t, vec![], Modifiers::NONE);
+        for pen in ["normal", "cut"] {
+            let id = egui::Id::new(format!("qa-layer-pen-{pen}-enabled"));
+            assert_eq!(t.ctx.data(|d| d.get_temp::<bool>(id)), Some(ok));
+        }
+    };
+    for name in ["B-Doors", "C-Hidden"] {
+        click_layer_control(&mut t, name, PointerButton::Primary);
+        click_layer_with_modifiers(&mut t, "A-Walls", PointerButton::Primary, Modifiers::CTRL);
+        enabled(&mut t, false);
+    }
+    t.app.layer_search = "A-*".into();
+    enabled(&mut t, true);
+    assert_eq!(t.app.layer_rows.names.len(), 1);
+    for (value, key) in [
+        ("0.7", Key::Escape),
+        ("0.049", Key::Enter),
+        ("0.1251", Key::Enter),
+        ("5.1", Key::Enter),
+    ] {
+        pen_draft(&mut t, "normal", value);
+        tree_key(&mut t, key);
+        assert_eq!(t.saved_scene(), before);
+    }
+    pen_draft(&mut t, "normal", "0.25");
+    pen_draft(&mut t, "cut", "0.7");
+    assert_eq!(t.saved_scene(), before);
+    t.app.edit(&t.ctx, json!({"op":"layer_add","name":"Later"}));
+    t.wait_for_model();
+    let changed = t.saved_scene();
+    assert_ne!(changed, before);
+    tree_key(&mut t, Key::Enter);
+    assert_eq!(t.saved_scene(), changed);
+    pen_draft(&mut t, "cut", "5");
+    tree_key(&mut t, Key::Enter);
+    assert_eq!(t.app.layers[1].drafting.cut_weight, Some(5.));
+    assert_eq!(t.app.layers[1].drafting.lineweight, None);
+    for index in [0, 2, 3, 4] {
+        assert_eq!(t.saved_scene()["layers"][index], changed["layers"][index]);
+    }
+}
+
+#[test]
+fn layer_pen_right_click_targets_the_unselected_row_only() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_layer","name":"Plaster"},
+        {"op":"define_layer","name":"Walls"}
+    ]));
+    t.app.chinese = false;
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    click_layer_control(&mut t, "Plaster", PointerButton::Primary);
+    click_layer_control(&mut t, "Walls", PointerButton::Secondary);
+    click_tree_control(
+        &mut t,
+        egui::Id::new("qa-layer-pen-cut-menu"),
+        Modifiers::NONE,
+    );
+    click_tree_control(
+        &mut t,
+        egui::Id::new("qa-layer-menu-pen-cut-070"),
+        Modifiers::NONE,
+    );
+    assert_eq!(t.app.layers[2].drafting.cut_weight, Some(0.7));
+    for index in [0, 1] {
+        assert_eq!(t.app.layers[index].drafting.cut_weight, None);
+    }
+    assert!(t.app.layers.iter().all(|l| l.drafting.lineweight.is_none()));
+}
+
 #[test]
 fn layer_rows_batch_visibility_lock_and_style_keep_unselected_geometry() {
     let mut t = InputTest::drawing(json!([
@@ -11817,6 +12144,164 @@ fn layer_new_hidden_updates_the_saved_view_without_dropping_the_pick() {
     check_pick(&t);
     t.reopen();
     assert_eq!(t.saved_scene(), after);
+}
+
+fn layer_legend_names(t: &InputTest) -> Vec<&str> {
+    Layer::legend_rows(&t.app.layers)
+        .into_iter()
+        .map(|l| l.name.as_str())
+        .collect()
+}
+
+fn check_layer_legend_popup(t: &mut InputTest, expected: &[&str]) {
+    let before = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    let edits = t.app.document_edits;
+    let history = |t: &InputTest| (t.app.dirty, t.app.can_undo, t.app.can_redo);
+    let flags = history(t);
+    let selected = t.app.selected.clone();
+    let parts = |t: &InputTest| t.app.part_selection.as_ref().map(|p| p.split_owners());
+    let picks = parts(t);
+    let open = egui::Id::new("qa-layer-legend-open");
+    assert_eq!(layer_legend_names(t), expected);
+    for name in ["qa-layer-print-menu", "qa-layer-legend"] {
+        click_tree_control(t, egui::Id::new(name), Modifiers::NONE);
+    }
+    tree_frame(t, vec![], Modifiers::NONE);
+    tree_frame(t, vec![], Modifiers::NONE);
+    assert!(egui::Popup::is_any_open(&t.ctx));
+    assert_eq!(t.ctx.data(|d| d.get_temp::<bool>(open)), Some(true));
+    for id in ["qa-layer-legend-rows", "qa-layer-legend-visible"] {
+        let rows = t.ctx.data(|d| d.get_temp::<Vec<String>>(egui::Id::new(id)));
+        assert_eq!(rows.unwrap(), expected, "{id}");
+    }
+    assert_eq!(parts(t), picks);
+    tree_key(t, Key::Escape);
+    tree_frame(t, vec![], Modifiers::NONE);
+    assert!(!egui::Popup::is_any_open(&t.ctx));
+    assert_eq!(t.ctx.data(|d| d.get_temp::<bool>(open)), Some(false));
+    assert_eq!(t.app.selected, selected);
+    assert_eq!(parts(t), picks);
+    assert_eq!(t.app.modeling.revision().unwrap(), revision);
+    assert!(
+        t.app.document_edits.current == edits.current && t.app.document_edits.saved == edits.saved
+    );
+    assert_eq!(history(t), flags);
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn layer_legend_popup_ignores_tree_filters_sort_and_folding_and_keeps_a_nonprinting_pick() {
+    use super::layer_order::{Mode, Order};
+    use layer_filter::LayerState::{All, Unprinted};
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_layer","name":"Zinc"},
+        {"op":"define_layer","name":"Hidden"},
+        {"op":"define_layer","name":"Draft"},
+        {"op":"define_layer","name":"Arch"},
+        {"op":"set_layer_state","name":"Hidden","visible":false},
+        {"op":"set_layer_state","name":"Zinc","locked":true},
+        {"op":"rectangle","as":"panel","size":[2,1]},
+        {"op":"assign_layer","target":{"ref":"panel"},"layer":"Draft"}
+    ]));
+    for command in [
+        json!({"op":"edit_layer_folder","edit":{"kind":"create","name":"Front"}}),
+        json!({"op":"edit_layer_folder","edit":{"kind":"move","parent":"Front","layers":["Arch"]}}),
+        json!({"op":"layer_print","layers":["Draft"],"printable":false}),
+    ] {
+        t.app.edit(&t.ctx, command);
+        t.step(vec![]);
+    }
+    assert!(t.app.layers[1].locked && t.app.layers[3].visible && !t.app.layers[3].printable);
+    t.click(0.5, 0.5);
+    assert!(t.app.part_selection.is_some());
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    t.app.layer_order.apply(Order {
+        mode: Mode::Name,
+        descending: false,
+    });
+    click_tree_control(
+        &mut t,
+        egui::Id::new("qa-folder-expand-all"),
+        Modifiers::NONE,
+    );
+    assert_eq!(
+        filtered_layer_names(&mut t, All),
+        ["Draft", "Hidden", "Layer 0", "Zinc"]
+    );
+    let expected = ["Layer 0", "Zinc", "Arch"];
+    check_layer_legend_popup(&mut t, &expected);
+    t.app.chinese = true;
+    t.app.layer_search = "D*".into();
+    assert_eq!(filtered_layer_names(&mut t, Unprinted), ["Draft"]);
+    check_layer_legend_popup(&mut t, &expected);
+    assert!(t.app.part_selection.is_some());
+    assert_eq!(t.app.layer_search, "D*");
+    assert_eq!(t.app.layer_filter.state, Unprinted);
+}
+
+#[test]
+fn layer_legend_all_unprinted_empty_preview_preserves_redo_and_refreshes_after_history() {
+    let mut t = InputTest::drawing(json!([{"op":"rectangle","size":[2,1]}]));
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    for name in ["qa-layer-print-menu", "qa-layer-all-print"] {
+        click_tree_control(&mut t, egui::Id::new(name), Modifiers::NONE);
+    }
+    t.step(vec![]);
+    assert!(t.app.layers[0].visible && !t.app.layers[0].printable);
+    check_layer_legend_popup(&mut t, &[]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert!(t.app.can_redo);
+    check_layer_legend_popup(&mut t, &["Layer 0"]);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    assert!(layer_legend_names(&t).is_empty());
+    t.reopen();
+    assert!(layer_legend_names(&t).is_empty());
+}
+
+#[test]
+fn layer_legend_uses_current_scene_folder_and_isolation_visibility() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_layer","name":"Frame"},
+        {"op":"define_layer","name":"Glass"},
+        {"op":"rectangle","size":[2,1]}
+    ]));
+    for edit in [
+        json!({"kind":"create","name":"Front"}),
+        json!({"kind":"move","parent":"Front","layers":["Frame"]}),
+        json!({"kind":"state","name":"Front","visible":false}),
+    ] {
+        t.app
+            .edit(&t.ctx, json!({"op":"edit_layer_folder","edit":edit}));
+        t.step(vec![]);
+    }
+    assert_eq!(layer_legend_names(&t), ["Layer 0", "Glass"]);
+    t.app.run(&t.ctx, Action::NewScene);
+    t.component_dialog(Key::Enter);
+    let saved = t.app.views[0].id.clone();
+    t.app.edit(
+        &t.ctx,
+        json!({"op":"layer_visible","layer":"Frame","visible":true}),
+    );
+    t.step(vec![]);
+    let all = ["Layer 0", "Frame", "Glass"];
+    assert_eq!(layer_legend_names(&t), all);
+    t.app.isolate_layer_rows(&t.ctx, Some("Frame"));
+    t.step(vec![]);
+    assert_eq!(layer_legend_names(&t), ["Layer 0", "Frame"]);
+    t.app.isolate_layer_rows(&t.ctx, None);
+    t.step(vec![]);
+    assert_eq!(layer_legend_names(&t), all);
+    t.app.show_scene(&t.ctx, &saved);
+    t.step(vec![]);
+    assert_eq!(layer_legend_names(&t), ["Layer 0", "Glass"]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(layer_legend_names(&t), all);
 }
 
 #[test]
@@ -42752,6 +43237,437 @@ fn delayed_pat_picker_does_not_write_into_reopened_project() {
         assert_eq!(t.saved_scene(), before);
         assert!(!t.app.busy);
     }
+}
+
+fn brick_template(length: f64, block: f64) -> Value {
+    json!({"ingetrazo_layers":1,
+        "layers":[{"name":formo_api::DEFAULT_LAYER,"hatch":"brick"}],
+        "bricks":{"brick":[length,123,60,9,6],"block":[block,180,190,12]}
+    })
+}
+
+fn brick_panel_frame(t: &mut InputTest, events: Vec<Input>) {
+    t.time += 0.06;
+    let _ = t.ctx.run(
+        egui::RawInput {
+            time: Some(t.time),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1520., 1250.),
+            )),
+            events,
+            ..Default::default()
+        },
+        |ctx| {
+            t.app.keyboard(ctx);
+            t.app.inspector(ctx);
+            t.app.drafting_dialog(ctx);
+        },
+    );
+    t.wait_for_model();
+}
+
+fn click_brick(t: &mut InputTest, key: &str) {
+    t.ctx
+        .data_mut(|d| d.remove::<egui::Pos2>(egui::Id::new(key)));
+    for _ in 0..2 {
+        brick_panel_frame(t, vec![]);
+    }
+    let probe =
+        |t: &InputTest, key: &str| t.ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(key)));
+    if probe(t, key).is_none()
+        && let Some(pattern) = key.strip_prefix("qa-hatch-")
+    {
+        let center = probe(t, "qa-hatch-menu").expect("open pattern list");
+        let row = probe(t, &format!("qa-hatch-row-{pattern}")).expect("pattern row");
+        brick_panel_frame(t, vec![Input::PointerMoved(center)]);
+        brick_panel_frame(
+            t,
+            vec![Input::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., center.y - row.y),
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        for _ in 0..15 {
+            brick_panel_frame(t, vec![]);
+        }
+    }
+    let pos = probe(t, key).unwrap_or_else(|| panic!("Missing {key}"));
+    brick_panel_frame(t, vec![Input::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        brick_panel_frame(
+            t,
+            vec![Input::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    }
+    brick_panel_frame(t, vec![]);
+    assert!(t.app.error.is_none(), "{key} {:?}", t.app.error);
+}
+
+fn expect_brick(t: &mut InputTest, dims: [f64; 5], automatic: bool, project: bool) {
+    assert!(t.app.drafting.modal());
+    t.ctx.data(|d| {
+        assert_eq!(
+            d.get_temp::<[f64; 5]>(egui::Id::new("brick-editor-dimensions")),
+            Some(dims)
+        );
+        assert_eq!(
+            d.get_temp::<bool>(egui::Id::new("brick-editor-automatic")),
+            Some(automatic)
+        );
+        assert_eq!(
+            d.get_temp::<bool>(egui::Id::new("brick-editor-project")),
+            Some(project)
+        );
+    });
+}
+
+#[test]
+fn brick_editor_mouse_keeps_overrides_within_kind_and_resets_to_project() {
+    let mut t = InputTest::new();
+    t.app.chinese = false;
+    import_test_template(&mut t, &brick_template(276., 410.));
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    let before = t.saved_scene();
+    click_brick(&mut t, "brick-edit");
+    expect_brick(&mut t, [276., 123., 60., 9., 6.], true, true);
+    click_brick(&mut t, "brick-apply");
+    assert_eq!(t.saved_scene(), before);
+    for key in [
+        "brick-edit",
+        "brick-joints",
+        "brick-joints-2",
+        "brick-apply",
+    ] {
+        click_brick(&mut t, key);
+    }
+    let layer = t.saved_scene()["layers"][0].clone();
+    assert_eq!(layer["joints"], "double");
+    assert!(layer["brick"].is_null());
+    for key in [
+        "brick-edit",
+        "brick-presets",
+        "brick-preset-0",
+        "brick-apply",
+    ] {
+        click_brick(&mut t, key);
+    }
+    // An explicit metric brick still overrides a non-metric project default.
+    let own = json!([215., 102.5, 65., 10.]);
+    assert_eq!(t.saved_scene()["layers"][0]["brick"], own);
+    t.reopen();
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    click_brick(&mut t, "qa-hatch-type");
+    click_brick(&mut t, "qa-hatch-brick_header");
+    let header = t.saved_scene();
+    assert_eq!(header["layers"][0]["hatch"], "brick_header");
+    assert_eq!(header["layers"][0]["brick"], own);
+    click_brick(&mut t, "qa-hatch-type");
+    click_brick(&mut t, "qa-hatch-block");
+    let block = t.saved_scene();
+    assert_eq!(block["layers"][0]["hatch"], "block");
+    assert!(block["layers"][0]["brick"].is_null());
+    for (action, saved) in [(Action::Undo, &header), (Action::Redo, &block)] {
+        t.app.run(&t.ctx, action);
+        t.step(vec![]);
+        assert_eq!(&t.saved_scene(), saved);
+    }
+    t.app.chinese = true;
+    click_brick(&mut t, "brick-edit");
+    expect_brick(&mut t, [410., 180., 190., 12., 12.], true, true);
+    for key in [
+        "brick-presets",
+        "brick-preset-1",
+        "brick-apply",
+        "brick-edit",
+    ] {
+        click_brick(&mut t, key);
+    }
+    expect_brick(&mut t, [390., 90., 190., 10., 10.], false, true);
+    click_brick(&mut t, "brick-presets");
+    click_brick(&mut t, "brick-preset-default");
+    expect_brick(&mut t, [410., 180., 190., 12., 12.], true, true);
+    click_brick(&mut t, "brick-apply");
+    assert_eq!(t.saved_scene(), block);
+    click_brick(&mut t, "qa-hatch-type");
+    click_brick(&mut t, "qa-hatch-aac_block");
+    click_brick(&mut t, "brick-edit");
+    expect_brick(&mut t, [600., 150., 200., 3., 3.], true, false);
+    click_brick(&mut t, "brick-cancel");
+}
+
+#[test]
+fn brick_editor_preview_follows_project_after_reopen_and_rejects_a_stale_draft() {
+    let mut t = InputTest::drawing(json!([{"op":"box","size":[2,0.22,1.5]}]));
+    t.app.chinese = false;
+    t.app.edit(
+        &t.ctx,
+        json!({"op":"section_place","point":[0,0,0.8],"normal":[0,0,1]}),
+    );
+    t.step(vec![]);
+    let id = t.saved_scene()["sections"][0]["id"].clone();
+    t.app.edit(
+        &t.ctx,
+        json!({"op":"section_fill","id":id,"pattern":"layers"}),
+    );
+    t.step(vec![]);
+    import_test_template(&mut t, &brick_template(276., 410.));
+    // Changing a currently unused block family is a resource edit with no layer count.
+    import_test_template(&mut t, &brick_template(276., 420.));
+    t.ctx.data(|d| {
+        assert_eq!(
+            d.get_temp::<bool>(egui::Id::new("qa-layer-template-bricks-changed")),
+            Some(true)
+        );
+        assert_eq!(
+            d.get_temp::<(usize, usize)>(egui::Id::new("qa-layer-template-counts")),
+            Some((0, 0))
+        );
+    });
+    t.reopen();
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    let before = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    let draft = serde_json::from_value(json!({"pattern":"brick"})).unwrap();
+    let host = t.app.native.as_ref().unwrap();
+    let (_, style) = host
+        .brick_preview(
+            t.app.session.as_deref().unwrap(),
+            &revision,
+            formo_api::DEFAULT_LAYER,
+            draft,
+            15,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        style.brick_mm.unwrap().dimensions(),
+        [276., 123., 60., 9., 6.]
+    );
+    assert_eq!(style.joints, Some(formo_api::JointStyle::Double));
+    for key in [
+        "brick-edit",
+        "brick-preview",
+        "brick-preview-15",
+        "brick-back",
+        "brick-presets",
+        "brick-preset-1",
+        "brick-cancel",
+    ] {
+        click_brick(&mut t, key);
+    }
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.saved_scene(), before);
+    click_brick(&mut t, "brick-edit");
+    click_brick(&mut t, "brick-preview");
+    let overlay = |t: &InputTest| {
+        t.app
+            .drafting
+            .brick_overlay(t.app.session.as_deref(), t.app.modeling.revision())
+            .is_some()
+    };
+    assert!(overlay(&t));
+    import_test_template(&mut t, &brick_template(280., 420.));
+    assert!(!overlay(&t));
+    brick_panel_frame(&mut t, vec![]);
+    assert!(!t.app.drafting.modal());
+    assert!(t.app.error.take().is_some());
+    click_brick(&mut t, "brick-edit");
+    expect_brick(&mut t, [280., 123., 60., 9., 6.], true, true);
+    click_brick(&mut t, "brick-cancel");
+    assert!(t.saved_scene()["layers"][0]["brick"].is_null());
+}
+
+#[test]
+fn brick_editor_project_review_cancels_or_updates_one_kind_in_one_edit() {
+    let mut t = InputTest::new();
+    t.app.chinese = false;
+    let mut template = brick_template(276., 410.);
+    template["layers"] = json!([
+        {"name":"Layer 0","hatch":"brick","brick":[240,115,50,10]},
+        {"name":"B","hatch":"brick_header","brick":[250,120,55,10]},
+        {"name":"C","hatch":"block","brick":[390,90,190,10]}
+    ]);
+    import_test_template(&mut t, &template);
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    let layer = |scene: &Value, name: &str| {
+        scene["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let original = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    for key in [
+        "brick-edit",
+        "brick-presets",
+        "brick-preset-2",
+        "brick-joints",
+        "brick-joints-2",
+        "brick-project",
+    ] {
+        click_brick(&mut t, key);
+    }
+    let chile = [290., 140., 71., 10., 10.];
+    t.ctx.data(|d| {
+        assert_eq!(
+            d.get_temp::<(usize, usize)>(egui::Id::new("brick-project-impact")),
+            Some((2, 2))
+        );
+        assert_eq!(
+            d.get_temp::<bool>(egui::Id::new("brick-project-reset")),
+            Some(false)
+        );
+    });
+    click_brick(&mut t, "brick-project-cancel");
+    expect_brick(&mut t, chile, false, true);
+    click_brick(&mut t, "brick-project");
+    for key in [Key::Enter, Key::Escape] {
+        brick_panel_frame(
+            &mut t,
+            [true, false]
+                .map(|pressed| Input::Key {
+                    key,
+                    physical_key: Some(key),
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                })
+                .to_vec(),
+        );
+    }
+    brick_panel_frame(&mut t, vec![]);
+    expect_brick(&mut t, chile, false, true);
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.saved_scene(), original);
+    click_brick(&mut t, "brick-project");
+    click_brick(&mut t, "brick-project-confirm");
+    assert!(!t.app.drafting.modal());
+    let merged = t.saved_scene();
+    for name in ["Layer 0", "B"] {
+        assert!(layer(&merged, name)["brick"].is_null());
+        assert!(layer(&merged, name)["joints"].is_null());
+    }
+    assert_eq!(layer(&merged, "C"), layer(&original, "C"));
+    for (action, scene) in [(Action::Undo, &original), (Action::Redo, &merged)] {
+        t.app.run(&t.ctx, action);
+        t.step(vec![]);
+        assert_eq!(&t.saved_scene(), scene);
+    }
+    t.reopen();
+    t.app.chinese = true;
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    click_brick(&mut t, "brick-edit");
+    expect_brick(&mut t, chile, true, true);
+    click_brick(&mut t, "brick-presets");
+    click_brick(&mut t, "brick-preset-2");
+    expect_brick(&mut t, chile, true, true);
+    click_brick(&mut t, "brick-apply");
+    assert_eq!(t.saved_scene(), merged);
+    // A later one-layer override is local until the project reset is confirmed.
+    for key in [
+        "brick-edit",
+        "brick-presets",
+        "brick-preset-1",
+        "brick-apply",
+    ] {
+        click_brick(&mut t, key);
+    }
+    let local = t.saved_scene();
+    assert!(!layer(&local, "Layer 0")["brick"].is_null());
+    assert!(layer(&local, "B")["brick"].is_null());
+    for key in [
+        "brick-edit",
+        "brick-presets",
+        "brick-preset-0",
+        "brick-project",
+    ] {
+        click_brick(&mut t, key);
+    }
+    assert_eq!(
+        t.ctx
+            .data(|d| d.get_temp::<bool>(egui::Id::new("brick-project-reset"))),
+        Some(true)
+    );
+    click_brick(&mut t, "brick-project-confirm");
+    let reset = t.saved_scene();
+    assert!(layer(&reset, "Layer 0")["brick"].is_null());
+    assert_eq!(layer(&reset, "C"), layer(&original, "C"));
+    click_brick(&mut t, "brick-edit");
+    expect_brick(&mut t, [215., 102.5, 65., 10., 10.], true, false);
+    click_brick(&mut t, "brick-cancel");
+    t.app.run(&t.ctx, Action::Undo);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), local);
+}
+
+#[test]
+fn brick_editor_project_review_rechecks_locked_layers_and_revision() {
+    let mut t = InputTest::new();
+    let mut template = brick_template(276., 410.);
+    template["layers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"Header","hatch":"brick_header"}));
+    import_test_template(&mut t, &template);
+    t.app.inspector_open = Some(true);
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Layers));
+    t.app.edit(
+        &t.ctx,
+        json!({"op":"layer_lock","layer":"Header","locked":true}),
+    );
+    t.step(vec![]);
+    let locked = t.saved_scene();
+    for key in [
+        "brick-edit",
+        "brick-presets",
+        "brick-preset-2",
+        "brick-project",
+        "brick-project-confirm",
+    ] {
+        click_brick(&mut t, key);
+    }
+    assert_eq!(
+        t.ctx
+            .data(|d| d.get_temp::<bool>(egui::Id::new("brick-project-ready"))),
+        Some(false)
+    );
+    assert_eq!(t.saved_scene(), locked);
+    click_brick(&mut t, "brick-project-cancel");
+    click_brick(&mut t, "brick-cancel");
+    t.app.run(&t.ctx, Action::Undo);
+    t.step(vec![]);
+    let before = t.saved_scene();
+    for key in [
+        "brick-edit",
+        "brick-presets",
+        "brick-preset-2",
+        "brick-project",
+    ] {
+        click_brick(&mut t, key);
+    }
+    t.app.edit(&t.ctx, json!({"op":"layer_add","name":"Later"}));
+    t.step(vec![]);
+    let updated = t.saved_scene();
+    assert_ne!(updated, before);
+    brick_panel_frame(&mut t, vec![]);
+    assert!(!t.app.drafting.modal());
+    assert!(t.app.error.take().is_some());
+    assert_eq!(t.saved_scene(), updated);
 }
 
 #[test]

@@ -1452,11 +1452,13 @@ impl Workbench {
                             let template = snapshot.layer_template_import.filter(|_| {
                                 self.session.as_ref() == Some(&snapshot.session)
                                     && self.modeling.same_document(&snapshot.document_id)
+                            }).map(|counts| {
+                                (counts, self.drafting.brick_library_changed(&snapshot.drafting))
                             });
                             self.apply_snapshot(snapshot, update, render);
                             #[cfg(not(target_arch = "wasm32"))]
-                            if let Some((added, updated)) = template {
-                                self.layer_template_imported(ctx, added, updated);
+                            if let Some(((added, updated), bricks_changed)) = template {
+                                self.layer_template_imported(ctx, added, updated, bricks_changed);
                             }
                             #[cfg(not(target_arch = "wasm32"))]
                             if let Some(id) = sign
