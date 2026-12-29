@@ -480,6 +480,7 @@ pub struct Triangle {
 enum BackMaterial {
     Shared(bool),
     /// Use the view's back colour, independent of the front paint and texture.
+    #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     StyleOpacity(f32),
     Paint {
@@ -1406,7 +1407,7 @@ mod feedback;
 pub(crate) use dial::width_baseline;
 pub(crate) use feedback::set_typed_value;
 
-type ImagePreview = Arc<std::collections::BTreeMap<usize, [[f32; 3]; 4]>>;
+pub(crate) type ImagePreview = Arc<std::collections::BTreeMap<usize, [[f32; 3]; 4]>>;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct ReferenceMotion {
@@ -1448,7 +1449,7 @@ pub struct Viewport {
     move_drag_base: Option<PlaneAnchor>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) reference_motion: Option<ReferenceMotion>,
-    image_preview: Option<ImagePreview>,
+    pub(crate) image_preview: Option<ImagePreview>,
     drag_pivot: Option<Vec3>,
     cube_press: bool,
     last_middle_click: Option<(f64, Pos2)>,
@@ -1697,6 +1698,7 @@ impl Viewport {
         std::mem::swap(&mut self.capture, &mut other.capture);
     }
 
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub fn set_scene(&mut self, scene: RenderScene) {
         self.set_scene_update(scene, None, false);
     }
@@ -4080,7 +4082,7 @@ impl Viewport {
             self.scale_drag = None;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        {
+        if input_allowed {
             self.image_preview = self.reference_motion.as_ref().filter(|_| !copy || picture_cage.is_some()).and_then(|motion| {
                 if picture_cage.is_some() { return scale_drafts.map(Arc::new); }
                 let images = &self.geometry.reference_images;
@@ -4112,7 +4114,7 @@ impl Viewport {
                 Some(Arc::new(drafts))
             });
         }
-        if grabbing_image || self.image_preview.is_some() || rotation_outline.is_some() || (!selected_guides.is_empty() && selection.is_empty()) {
+        if grabbing_image || input_allowed && self.image_preview.is_some() || rotation_outline.is_some() || (!selected_guides.is_empty() && selection.is_empty()) {
             *preview = None;
         } else if let Some(matrix) = matrix {
             let objects = drag_anchor
@@ -7185,6 +7187,7 @@ impl Geometry {
                             + 32. * (triangle.section_joints >> 24) as f32
                     } else {
                         match &triangle.back {
+                            #[cfg(not(target_arch = "wasm32"))]
                             Some(BackMaterial::StyleOpacity(a)) => -*a,
                             Some(BackMaterial::Shared(true)) => 1.0,
                             Some(BackMaterial::Paint { .. }) => 2.0,
@@ -8215,8 +8218,10 @@ impl Geometry {
         let depth = (point - ray.origin).dot(ray.direction);
         let tolerance = (depth.abs() * 0.00002).max(0.0001);
         self.first_hit(ray).is_none_or(|(surface, _)| depth <= surface + tolerance)
-            && (!self.has_figures || self.image_hit(ray, |image| image.foot.is_some() && image.owner.is_some())
-                .is_none_or(|(figure, _)| depth <= figure + tolerance))
+            // Picture groups occlude geometry behind them, including flat
+            // scans. Keep a tracing edge on the picture plane selectable.
+            && self.image_hit(ray, |image| image.owner.is_some())
+                .is_none_or(|(picture, _)| depth <= picture + tolerance)
     }
 
     fn erase_id<'a>(&self, edge: &'a Edge) -> Option<&'a str> {

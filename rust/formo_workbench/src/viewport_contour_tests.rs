@@ -82,6 +82,38 @@ fn mixed_edge_does_not_show_an_owner_contour_in_either_display_mode() {
 
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+impl Viewport {
+    /// Read the playback callback and the exported PNG on the same adapter.
+    pub(crate) fn test_playback_and_png(
+        &self,
+        sources: &[CaptureSource],
+    ) -> Vec<(Vec<u8>, Vec<u8>)> {
+        let size = [320, 240];
+        let mut harness = Harness::new(size);
+        let mut target = CaptureTarget::new(harness.device.clone(), harness.queue.clone());
+        sources
+            .iter()
+            .map(|source| {
+                let playback = harness
+                    .render_frame(true, |ui| self.show_capture_source(ui, source))
+                    .1
+                    .unwrap();
+                let (tx, rx) = std::sync::mpsc::channel();
+                target.render(source, size, size, false, move |frame| {
+                    tx.send(frame).unwrap()
+                });
+                let frame = rx
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap()
+                    .unwrap();
+                let (dimensions, pixels) = decode_surface_png(&frame.png().unwrap()).unwrap();
+                assert_eq!(dimensions, size);
+                (playback, pixels)
+            })
+            .collect()
+    }
+}
+
 struct Harness {
     adapter: wgpu::AdapterInfo,
     device: wgpu::Device,
@@ -171,6 +203,28 @@ impl Harness {
         read_color: bool,
         part: Option<&Arc<PartSelection>>,
     ) -> ([f64; 2], Option<Vec<u8>>) {
+        self.render_frame(read_color, |ui| {
+            viewport.show_parts(
+                ui,
+                selection,
+                ViewportTool::Select,
+                true,
+                false,
+                &mut None,
+                false,
+                &Default::default(),
+                part,
+                None,
+                SectionDisplay::default(),
+            );
+        })
+    }
+
+    fn render_frame(
+        &mut self,
+        read_color: bool,
+        mut paint: impl FnMut(&mut egui::Ui),
+    ) -> ([f64; 2], Option<Vec<u8>>) {
         let rect = self.rect();
         let start = Instant::now();
         let output = self.ctx.run(
@@ -181,21 +235,7 @@ impl Harness {
             |ctx| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new())
-                    .show(ctx, |ui| {
-                        viewport.show_parts(
-                            ui,
-                            selection,
-                            ViewportTool::Select,
-                            true,
-                            false,
-                            &mut None,
-                            false,
-                            &Default::default(),
-                            part,
-                            None,
-                            SectionDisplay::default(),
-                        )
-                    });
+                    .show(ctx, &mut paint);
             },
         );
         let shapes = self.ctx.tessellate(output.shapes, output.pixels_per_point);
@@ -409,25 +449,41 @@ fn depth_occludes_selected_groups_and_preserves_same_owner_material() {
         viewport.camera.orthographic = !perspective;
         let rect = harness.rect();
         let frame = viewport.camera.frame(rect, viewport.geometry.bounds);
-        let (_, plain) = harness.frame(&mut viewport, &[], true);
         viewport.selection_outline = SelectionOutline::VisibleContours;
-        let (_, selected) = harness.frame(&mut viewport, &groups, true);
-        let plain = plain.unwrap();
-        let selected = selected.unwrap();
-        let (same, changed) = plain.chunks_exact(4).zip(selected.chunks_exact(4)).fold(
-            (0, 0),
-            |(same, changed), (a, b)| {
-                if a == b {
-                    (same + 1, changed)
-                } else {
+        let mut contour = |theme| {
+            harness.ctx.set_theme(theme);
+            let ink = crate::chrome::context_colors(&harness.ctx)
+                .marker
+                .to_array();
+            let plain = harness.frame(&mut viewport, &[], true).1.unwrap();
+            let selected = harness.frame(&mut viewport, &groups, true).1.unwrap();
+            let mut mask = Vec::with_capacity(plain.len() / 4);
+            for (index, (a, b)) in plain
+                .chunks_exact(4)
+                .zip(selected.chunks_exact(4))
+                .enumerate()
+            {
+                if a != b {
+                    // The Rgba8Unorm harness uses fs_contours_gamma. Check
+                    // the actual 92% overlay to within one code value.
+                    let expected = [0, 1, 2]
+                        .map(|i| (0.92 * f32::from(ink[i]) + 0.08 * f32::from(a[i])).round() as u8);
                     assert!(
-                        b[0] > 145 && b[1] < 100 && b[2] < 85,
-                        "selection tint leaked: {a:?} -> {b:?}"
+                        (0..3).all(|i| b[i].abs_diff(expected[i]) <= 1) && b[3] == 255,
+                        "{theme:?} perspective={perspective} pixel={index}: {a:?} -> {b:?}, expected {expected:?}"
                     );
-                    (same, changed + 1)
                 }
-            },
+                mask.push(a != b);
+            }
+            mask
+        };
+        let mask = contour(egui::Theme::Light);
+        assert!(
+            mask == contour(egui::Theme::Dark),
+            "theme changed the contour footprint"
         );
+        let changed = mask.iter().filter(|pixel| **pixel).count();
+        let same = mask.len() - changed;
         assert!(
             changed > 300 && changed < same / 12,
             "contour pixels: {changed}"
@@ -437,10 +493,7 @@ fn depth_occludes_selected_groups_and_preserves_same_owner_material() {
             let x = pos.x as i32;
             let y = pos.y as i32;
             (-2..=2).any(|dy| {
-                (-2..=2).any(|dx| {
-                    let offset = ((y + dy) as usize * size[0] as usize + (x + dx) as usize) * 4;
-                    plain[offset..offset + 4] != selected[offset..offset + 4]
-                })
+                (-2..=2).any(|dx| mask[(y + dy) as usize * size[0] as usize + (x + dx) as usize])
             })
         };
         assert!(differs_near(Vec3::new(0.0, 0.7, 0.0)), "group junction");

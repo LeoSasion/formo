@@ -1119,6 +1119,7 @@ impl Workbench {
         let lock = self.viewport.axis_lock;
         let mut input: Option<(usize, ViewportResponse)> = None;
         let mut cursor = None;
+        let mut image_preview = None;
         // Resolve the pointer's transform once. Every pane paints that matrix in the same frame.
         let slots = pointing
             .into_iter()
@@ -1150,6 +1151,9 @@ impl Workbench {
                 && !notice_input
                 && self.view_grid.dragging.is_none()
                 && pointing == Some(slot);
+            // All live panes share the same geometry and image indices.
+            // Forward this frame's world corners, before per-camera facing.
+            self.viewport.image_preview = image_preview.clone();
             let response = self.render_model_pane(
                 &mut view_ui,
                 interactive,
@@ -1176,6 +1180,7 @@ impl Workbench {
                 cursor = response.cursor;
             }
             if interactive {
+                image_preview = self.viewport.image_preview.clone();
                 self.line_locks = self.viewport.line_locks;
                 input = Some((slot, response));
             }

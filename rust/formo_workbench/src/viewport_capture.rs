@@ -249,7 +249,7 @@ impl Viewport {
             photo,
             None,
             None,
-            None,
+            source.geometry.facing_preview(frame, None),
             Vec::new(),
         );
         if photo.is_none_or(|photo| photo.show_model) {
@@ -433,6 +433,9 @@ impl CaptureTarget {
         gpu.prepare_model(
             &self.device, &self.queue, &source.geometry, &uniform, display,
             self.preview.as_ref(), self.shared_faces.as_mut(), self.selected_part.as_ref(),
+        );
+        gpu.surfaces.preview_images(
+            &self.device, &self.queue, &source.geometry, source.geometry.facing_preview(frame, None),
         );
         let watermarks = gpu.watermarks.prepare(
             &self.device,
