@@ -124,6 +124,11 @@ def main():
     shutil.copytree(crate / "assets", clone / "assets", dirs_exist_ok=True)
     for name in ("Cargo.toml", "Cargo.lock", "index.html"):
         shutil.copy2(crate / name, clone / name)
+    # Keep the identity inputs for both legacy and standalone source snapshots.
+    for name in ("core/branding.py", "core/version.py", "rust/standalone-version.txt"):
+        if (repo / name).is_file():
+            (output / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(repo / name, output / name)
     for source in (clone / "src").rglob("*.rs"):
         includes = re.findall(r'include_(?:str|bytes)!\(\s*"([^"]+)"', source.read_text(encoding="utf8"))
         for path in includes:
