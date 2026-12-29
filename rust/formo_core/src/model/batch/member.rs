@@ -479,6 +479,9 @@ impl<'a, H: Host> Batch<'a, H> {
                     mesh: None,
                     container: Some(container),
                 };
+                if row.container.as_ref().is_some_and(|g| g.terrain.is_some()) {
+                    super::super::terrain::check_pose(&copy, copy.pose())?;
+                }
                 Self::verify_placement(&copy, copy.pose(), copy.pose(), exact)?;
                 self.add_root(copy);
             } else if let Some(owner) = row.source_id() {

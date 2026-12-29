@@ -71,6 +71,10 @@ pub(crate) struct OutlinerGroup {
     pub billboard: bool,
     #[serde(default)]
     pub solid_text: bool,
+    /// A modified sign still owns a lettering record, even without an editor.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub protected_text: bool,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub text_settings: Option<formo_api::TextSettings>,

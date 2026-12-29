@@ -41,6 +41,15 @@ struct MemberCopy {
     selection: Arc<super::CopiedSelection>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClipScope {
+    Anywhere,
+    // Independent native signs and terrain already provide their own isolation.
+    Root,
+    // Terrain with survey or profile bindings stays in its source project.
+    ProjectRoot,
+}
+
 pub struct GeometryClip {
     member_copy: Option<Box<MemberCopy>>,
     resources: Option<Box<crate::model::ModelResources>>,
@@ -61,6 +70,10 @@ pub struct GeometryClip {
     depth: usize,
     // Keep the root classification when import strips source IDs.
     groups_only: bool,
+    scope: ClipScope,
+    // Undoing a survey import can free a slot for an unrelated import.
+    // A clip may reuse that slot only while it denotes the very same record.
+    surveys: Vec<(usize, std::sync::Weak<crate::model::survey::Survey>)>,
     rows: Vec<Creation>,
     paints: Vec<(String, [f64; 3], Option<Arc<Tile>>)>,
 }
@@ -134,22 +147,39 @@ impl GeometryClip {
                 .any(|row| row.container.is_some() || row.source_id().is_some())
     }
 
+    /// The snapshot includes a sign or terrain that cannot be nested.
+    pub fn root_only(&self) -> bool {
+        self.scope != ClipScope::Anywhere
+    }
+
+    /// A survey or profile bound at capture restricts this clip to its source.
+    pub fn local_only(&self) -> bool {
+        self.scope == ClipScope::ProjectRoot
+    }
+
     /// A cross-project transfer rebuilds every family in the destination.
     /// Destination-local array seeds cannot be used as transfer sources.
     pub fn permits_transfer(&self, path: &[String]) -> bool {
-        path.len() + self.depth <= hierarchy::MAX_DEPTH
+        let allowed = match self.scope {
+            ClipScope::Anywhere => true,
+            ClipScope::Root => path.is_empty() && !self.fresh_import,
+            ClipScope::ProjectRoot => false,
+        };
+        allowed
+            && path.len() + self.depth <= hierarchy::MAX_DEPTH
             && (self.independent() || self.component_selection())
     }
 
     /// The selection must fit under at least one parent. Linked and
     /// detached curves are resolved separately during document admission.
     pub fn permits_embedding(&self) -> bool {
-        self.depth < hierarchy::MAX_DEPTH
+        !self.root_only() && self.depth < hierarchy::MAX_DEPTH
     }
 
     /// An independent copy may enter another group, never its own subtree.
     pub fn permits_path(&self, path: &[String]) -> bool {
-        path.len() + self.depth <= hierarchy::MAX_DEPTH
+        (path.is_empty() || !self.root_only())
+            && path.len() + self.depth <= hierarchy::MAX_DEPTH
             && (path.is_empty()
                 || self.fresh_import
                 || !self
@@ -226,7 +256,32 @@ impl Document {
         // An existing independent group already provides the isolation
         // boundary. Stamp its pose relative to the file origin just once.
         let single = children.len() == 1 && (children[0].container.is_some() || starter);
-        let roots = if single {
+        let terrain = children.iter().any(|row| {
+            row.container
+                .as_ref()
+                .is_some_and(|group| group.terrain.is_some())
+        });
+        if terrain && (!single || starter) {
+            return fail(
+                "model_terrain",
+                "Copy unbound terrain separately and paste it at the project root.",
+            );
+        }
+        let lettering = children.iter().any(|row| {
+            row.container
+                .as_ref()
+                .is_some_and(|group| group.text.is_some())
+        });
+        if lettering && (!single || starter) {
+            return fail(
+                "model_lettering",
+                "The model contains lettering and other objects. Copy the sign and paste it at the project root.",
+            );
+        }
+        let roots = if lettering || terrain {
+            // A sign or terrain named "Group" still has an authored label.
+            children
+        } else if single {
             // Native Make Group uses a localized placeholder. Old projects
             // used a numbered one. Only replace these exact patterns.
             let label = &mut children[0].object.name;
@@ -256,6 +311,12 @@ impl Document {
             }]
         };
         let clip = source.freeze_geometry(roots)?;
+        if clip.local_only() {
+            return fail(
+                "model_terrain",
+                "Keep surveyed or profiled terrain in its original project.",
+            );
+        }
         if !clip.permits_transfer(&[]) {
             return fail("limit", "Reduce the nesting depth before inserting the model.");
         }
@@ -502,6 +563,12 @@ impl Document {
         self.freeze_geometry(vec![row])
     }
 
+    fn accepts_transfer(&self, source: &Document, clip: &GeometryClip) -> bool {
+        source.ctx.document_id == clip.document
+            && clip.permits_transfer(&[])
+            && (clip.scope != ClipScope::Root || self.ctx.document_id != source.ctx.document_id)
+    }
+
     /// Explicit transfer between two open native projects. The ordinary
     /// paste methods still reject foreign handles. Resolve paint by content
     /// before minting a destination-local clip, never by name alone.
@@ -510,14 +577,14 @@ impl Document {
         source: &Document,
         clip: &GeometryClip,
     ) -> Result<GeometryClip> {
-        if source.ctx.document_id != clip.document || !clip.independent() {
+        if !clip.independent() || !self.accepts_transfer(source, clip) {
             return fail(
                 "conflict",
                 "Copy independent geometry from an open project.",
             );
         }
         self.check_clip_paints(clip)?;
-        let mut local = self.freeze_geometry(clip.rows.clone())?;
+        let mut local = self.freeze_rows(clip.rows.clone(), Some(clip))?;
         local.fresh_import = self.ctx.document_id != source.ctx.document_id;
         Ok(local)
     }
@@ -597,6 +664,8 @@ impl Document {
     /// Rebind each surviving family to the same owner as the reviewed
     /// removal. Only families with no remaining placements need a new mesh.
     pub fn prepare_root_cut(&self, clip: &GeometryClip) -> Result<GeometryClip> {
+        // Only shared leaves change owners here. Freezing again preserves
+        // the placement restrictions of signs and terrain.
         if clip.state != self.history_state
             || clip.document != self.ctx.document_id
             || clip.owners.is_empty()
@@ -638,6 +707,9 @@ impl Document {
         clip: &GeometryClip,
         live: &std::collections::HashMap<&str, &str>,
     ) -> Result<GeometryClip> {
+        if !self.retains_surveys(clip) {
+            return fail("conflict", "Review the terrain survey again.");
+        }
         let mut staged = self.map_definitions(self, clip, live)?;
         staged.staged_cut = staged.creates_definitions();
         Ok(staged)
@@ -647,6 +719,7 @@ impl Document {
     /// The workbench publishes it only after the confirmed edit succeeds.
     pub fn prepare_component_cut(&self, clip: &GeometryClip) -> Result<GeometryClip> {
         if clip.owners.is_empty()
+            || clip.root_only()
             || !clip.definitions.is_empty()
             || clip.document != self.ctx.document_id
             || clip.state != self.history_state
@@ -691,8 +764,8 @@ impl Document {
         source: &Document,
         clip: &GeometryClip,
     ) -> Result<GeometryClip> {
-        if source.ctx.document_id != clip.document
-            || !clip.component_selection()
+        if !clip.component_selection()
+            || !self.accepts_transfer(source, clip)
             || !source.retains_clip_owners(clip)
         {
             return fail(
@@ -747,7 +820,7 @@ impl Document {
             row.object.prototype_id = None;
             Ok(())
         })?;
-        let mut local = self.freeze_geometry(rows)?;
+        let mut local = self.freeze_rows(rows, Some(clip))?;
         local.groups_only = clip.groups_only;
         local.fresh_import = fresh_import;
         if !first.is_empty() || !clip.definitions.is_empty() {
@@ -781,12 +854,54 @@ impl Document {
     }
 
     pub(super) fn freeze_geometry(&self, rows: Vec<Creation>) -> Result<GeometryClip> {
+        self.freeze_rows(rows, None)
+    }
+
+    // Retargeting component owners or importing a clip never changes the
+    // original terrain bindings. An identical UID in the destination may
+    // have its own profiles, unrelated to the incoming placement.
+    fn freeze_rows(
+        &self,
+        rows: Vec<Creation>,
+        original: Option<&GeometryClip>,
+    ) -> Result<GeometryClip> {
         let mut names = std::collections::BTreeSet::new();
         let mut owners = HashSet::new();
         let mut depth = 0;
+        let mut scope = original.map_or(ClipScope::Anywhere, |clip| clip.scope);
+        let mut surveys = original.map_or_else(Vec::new, |clip| clip.surveys.clone());
+        let mut terrain_ids = HashSet::new();
         let mut pending: Vec<_> = rows.iter().map(|r| (r, 0)).collect();
         while let Some((row, level)) = pending.pop() {
             depth = depth.max(level);
+            if let Some(group) = &row.container {
+                if group.text.is_some() || group.terrain.is_some() {
+                    if level != 0 {
+                        return fail(
+                            "placement",
+                            "Keep lettering and terrain at the project root.",
+                        );
+                    }
+                    if scope == ClipScope::Anywhere {
+                        scope = ClipScope::Root;
+                    }
+                }
+                if let Some(display) = group.terrain {
+                    if let Some(index) = display.survey {
+                        scope = ClipScope::ProjectRoot;
+                        if original.is_none() {
+                            let record = self
+                                .site
+                                .surveys
+                                .get(index)
+                                .ok_or_else(hierarchy::missing)?;
+                            surveys.push((index, Arc::downgrade(record)));
+                        }
+                    } else if original.is_none() && !self.site.routes.is_empty() {
+                        terrain_ids.insert(row.object.id.as_str());
+                    }
+                }
+            }
             pending.extend(row.children().iter().map(|r| (r, level + 1)));
             if let Some(id) = row.source_id() {
                 owners.insert(id.to_owned());
@@ -801,6 +916,16 @@ impl Document {
                     names.extend(face.material.iter().chain(&face.back_material));
                 }
             }
+        }
+        if !terrain_ids.is_empty()
+            && self
+                .site
+                .routes
+                .iter()
+                .filter_map(|r| r.terrain_id.as_deref())
+                .any(|id| terrain_ids.contains(id))
+        {
+            scope = ClipScope::ProjectRoot;
         }
         let images: std::collections::HashMap<_, _> = self
             .textures
@@ -825,6 +950,8 @@ impl Document {
             staged_cut: false,
             fresh_import: false,
             depth,
+            scope,
+            surveys,
             groups_only: rows
                 .iter()
                 .all(|r| r.container.is_some() || r.source_id().is_some()),
@@ -974,6 +1101,14 @@ impl Document {
         )
     }
 
+    fn retains_surveys(&self, clip: &GeometryClip) -> bool {
+        clip.surveys.iter().all(|(index, original)| {
+            self.site.surveys.get(*index).is_some_and(|current| {
+                original.upgrade().is_some_and(|saved| Arc::ptr_eq(current, &saved))
+            })
+        })
+    }
+
     /// A Make Unique on the first occurrence can leave its ID and mesh
     /// unchanged while handing the original definition to another owner.
     /// Never retarget a frozen placement across such a split or history gap.
@@ -1026,6 +1161,12 @@ impl Document {
             return self.ctx.reply().failed(formo_api::Failure::new(
                 "placement",
                 "Paste outside the original group.",
+            ));
+        }
+        if !self.retains_surveys(clip) {
+            return self.ctx.reply().failed(formo_api::Failure::new(
+                "conflict",
+                "The survey changed. Copy the terrain again.",
             ));
         }
         if clip.document != self.ctx.document_id || !self.retains_clip_owners(clip) {

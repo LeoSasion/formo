@@ -611,6 +611,9 @@ trait Host {
     fn lettering(&self, _id: &str) -> Result<&Creation> {
         fail("unsupported_host", "Edit lettering in a native document.")
     }
+    fn check_terrain_copy(&self, _root: &Creation) -> Result<()> {
+        fail("unsupported_host", "Copy terrain in a native document.")
+    }
     fn scale_group(&self, _id: &str) -> Result<&Creation> {
         fail("unsupported_host", "Scale groups in a native document.")
     }

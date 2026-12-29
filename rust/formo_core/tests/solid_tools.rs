@@ -51,6 +51,46 @@ fn solid(op: &str, ids: &[Value]) -> Value {
     json!([{"op":"solid_tools","operation":op,"ids":ids}])
 }
 #[test]
+fn a_closed_glyph_cannot_be_consumed_as_an_ordinary_solid() {
+    let mut d = Document::default();
+    let ids = fixture(&mut d, false);
+    // Same closed box as the second group in fixture, but with a text record.
+    let request = serde_json::from_value(json!({
+        "version":1,"base":d.status().revision,"unit":"mm","action":"apply",
+        "steps":[{"op":"solid_text","origin":[2000,3000,1000],
+            "settings":{"text":"I","font":"Sample","height":2000,"thickness":2000,
+                        "bold":false,"italic":false},
+            "glyphs":[{"character":0,"contours":[[[0,0],[2,0],[2,2],[0,2]]]}]}]
+    }))
+    .unwrap();
+    let created = d.execute_from(
+        Access::OWNER,
+        request,
+        &Default::default(),
+        &formo_api::EventSource {
+            entry: formo_api::EventEntry::Workbench,
+            ..Default::default()
+        },
+    );
+    assert!(created.ok, "{created:?}");
+    let sign = json!(created)["events"][0]["changes"]["created"][0].clone();
+    let mut d = Document::from_fm(&d.export_fm()).unwrap();
+    let id = sign.as_str().unwrap();
+    assert!(d.text_settings(id).is_some());
+    assert!(d.solid_candidate(ids[1].as_str().unwrap()));
+    assert!(!d.solid_candidate(id));
+    for (action, operation) in [("preview", "union"), ("apply", "trim")] {
+        reject(
+            &mut d,
+            GRANT,
+            action,
+            solid(operation, &[ids[0].clone(), sign.clone()]),
+            "solid",
+        );
+    }
+}
+
+#[test]
 fn all_six_operations_require_exact_permission_and_undo_once() {
     for op in [
         "union",

@@ -2677,6 +2677,8 @@ impl Workbench {
         }
         self.selected = parts.as_ref().map(|p| p.ids()).unwrap_or_default();
         self.part_selection = parts.filter(|p| p.partial() || !p.parts().any(|row| row.closed()));
+        #[cfg(not(target_arch = "wasm32"))]
+        self.follow_terrain_pick();
         self.error = None;
         true
     }
@@ -2696,6 +2698,8 @@ impl Workbench {
                 self.selected.push(id);
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.follow_terrain_pick();
     }
 
     fn header(&mut self, ctx: &Context) {
@@ -4219,6 +4223,23 @@ impl Workbench {
             return;
         }
         if let Some(action) = action {
+            #[cfg(not(target_arch = "wasm32"))]
+            if action == Action::Delete
+                && self.is_native()
+                && self.tool == Tool::Select
+                && self.selected.is_empty()
+                && !self.enabled(action, ctx)
+                && !self.paste_pending
+                && !popup_open
+                && !self.sheets_active()
+                && ctx.input(|i| i.focused && !i.pointer.any_down() && i.pointer.hover_pos().is_some())
+            {
+                // Keyboard dispatch precedes layout. Only this frame's active
+                // model pane can supply a hit, never a pick from a prior frame.
+                let frame = ctx.cumulative_frame_nr();
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("formo-hover-delete"), frame));
+                return;
+            }
             let restart_guide = self.is_native()
                 && action == Action::Tool(Tool::Tape)
                 && self.tool == Tool::Tape

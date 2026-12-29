@@ -391,6 +391,8 @@ fn failure(error: Failure) -> String {
         "dimension_style" => return "请检查尺寸样式的单位、精度、端点、字号和基线行距。".into(),
         "document_units" => return "请按 Ctrl+U 选择支持的文档单位和精度。".into(),
         "legacy_insert" => return "无法完整保留旧模型中的几何、图片附件或引用，未插入任何内容。".into(),
+        "model_lettering" => return "模型还包含其他对象。请单独复制立体字组，粘贴到目标项目顶层。".into(),
+        "model_terrain" => return "无法把地形嵌入外组。请单独复制未绑定测量点或纵断面的地形，粘贴到目标项目顶层。".into(),
         "model_size" => return "除初始人物外，源模型需要有 1 至 255 个顶层对象。".into(),
         "protected_model" => return "请保留原项目中的尺寸、文字、参考底图及关联数据，当前无法整组插入。".into(),
         "material_conflict" => return "两个项目中的材质、贴图和实际尺寸需要一致，请核对后再粘贴。".into(),
@@ -2679,6 +2681,8 @@ impl Project {
                 billboard: item.definition.is_some_and(|i| drawing.definitions[i].pictures
                     .is_some_and(|rows| rows.iter().any(|row| row.face_me))),
                 solid_text: text_settings.is_some(),
+                protected_text: item.depth == 0 && obj.child_count > 0
+                    && text_settings.is_none() && self.document.has_text_record(&obj.id),
                 text_settings,
                 layer: layer.into(),
                 material: obj.material.clone(),

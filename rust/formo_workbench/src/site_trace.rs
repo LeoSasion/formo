@@ -351,7 +351,7 @@ impl Workbench {
         }
         if !points.is_empty() {
             self.viewport
-                .draw_site_marks(ui.painter(), [(points.as_slice(), closed, "", None)]);
+                .draw_site_marks(ui.painter(), [(points.as_slice(), closed, "", None)], None);
         }
     }
 }

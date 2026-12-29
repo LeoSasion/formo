@@ -720,10 +720,43 @@ impl Removal {
                 row.mesh.as_ref()
             };
             match (&row.container, geometry) {
-                (Some(group), None)
-                    if group.text.is_none()
-                        && group.terrain.is_none()
-                        && !group.children.is_empty() => {}
+                (Some(group), None) if !group.children.is_empty() => {
+                    // The two member-review callers pass a child as root.
+                    // Special groups require their own explicit root review.
+                    let direct_root = || {
+                        std::ptr::eq(row, root)
+                            && doc
+                                .index
+                                .get(&obj.id)
+                                .is_some_and(|&slot| std::ptr::eq(row, &doc.objects[slot]))
+                    };
+                    if group.terrain.is_some() {
+                        if !direct_root() {
+                            return fail("terrain", "Review a whole top-level terrain group.");
+                        }
+                        if doc
+                            .survey_book()
+                            .routes
+                            .iter()
+                            .any(|r| r.terrain_id.as_ref() == Some(&obj.id))
+                        {
+                            return fail("object_in_use", "Remove the terrain profiles first.");
+                        }
+                        super::super::terrain::check_independent(row, doc.survey_book())?;
+                    }
+                    if let Some(record) = &group.text {
+                        if !direct_root()
+                            || obj.prototype_id.is_some()
+                            || obj.instance_scale.is_some()
+                            || obj.child_count != group.children.len()
+                            || !record.valid()
+                            || !row.pristine_text()
+                        {
+                            return fail("text", "Review the original top-level lettering.");
+                        }
+                        record.check_glyphs(&group.children)?;
+                    }
+                }
                 (None, Some(mesh)) => {
                     check(mesh)?;
                     if let Some(table) = mesh.attributes() {
@@ -894,6 +927,29 @@ impl Removal {
         if !sources.is_empty() {
             plan.links.protect_instances(doc, &selected, &sources)?;
         }
+        // Protect even a terrain or sign anchor included in the
+        // same removal. Check the other dimensions and plugin records once
+        // per batch below, including every glyph ID gathered by include_group.
+        if let Some(dimensions::Change::Remove { slots, .. }) = edit {
+            if slots
+                .0
+                .iter()
+                .flat_map(|&i| doc.dimensions[i].path_ids())
+                .any(|id| {
+                    selected.contains(id.as_str())
+                        && doc.index.get(id).is_some_and(|&slot| {
+                            doc.objects[slot].container.as_ref().is_some_and(|group| {
+                                group.text.is_some() || group.terrain.is_some()
+                            })
+                        })
+                })
+            {
+                return fail(
+                    "object_in_use",
+                    "A dimension is attached to the selected object.",
+                );
+            }
+        }
         if let Scope::CurveWeld(changes) = scope {
             dimensions::check_weld(&doc.dimensions, changes, &selected)?;
         } else if dimensions::survivors(&doc.dimensions, edit)
@@ -928,7 +984,11 @@ use crate::model::topology::solids::Solid;
 use formo_api::{Object, SolidOperation};
 
 fn plain_children(c: &Creation) -> Result<&[Creation]> {
-    if c.mesh.is_none()
+    // Boolean tools do not review retiring a terrain or lettering record.
+    if c.container
+        .as_ref()
+        .is_some_and(|g| g.text.is_none() && g.terrain.is_none())
+        && c.mesh.is_none()
         && c.source_id().is_none()
         && !c.children().is_empty()
         && c.children().len() <= formo_api::MAX_GROUP_MEMBERS

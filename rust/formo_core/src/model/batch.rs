@@ -136,6 +136,7 @@ pub(super) struct Batch<'a, H> {
     nested_created: usize,
     pub(super) redraw_id: Option<String>,
     pub(super) copy_groups: bool,
+    checked_terrain: std::collections::HashSet<String>,
     pub(super) regroup_containers: bool,
     pub(super) remember_component_parts: bool,
     pub(super) remove_groups: Option<Vec<String>>,
@@ -233,6 +234,7 @@ impl<'a, H: Host> Batch<'a, H> {
             nested_created: 0,
             redraw_id: None,
             copy_groups: false,
+            checked_terrain: Default::default(),
             regroup_containers: false,
             remember_component_parts: false,
             remove_groups: None,
@@ -1226,6 +1228,9 @@ impl<'a, H: Host> Batch<'a, H> {
                 return fail("geometry", "Use a supported assembly placement.");
             }
             if let Some(c) = self.creation(row.id) {
+                if c.container.as_ref().is_some_and(|g| g.terrain.is_some()) {
+                    super::terrain::check_pose(c, pose)?;
+                }
                 return super::hierarchy::measure(c, pose, 0, &self.tree_budget, |node, _| {
                     if let Some(mesh) = &node.mesh {
                         return Ok(Some(mesh.extent()));

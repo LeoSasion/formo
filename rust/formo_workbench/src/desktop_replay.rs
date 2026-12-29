@@ -271,6 +271,21 @@ impl Suites {
                     | "child-mixed-history"
                     | "terrain-explode"
                     | "solid-explode"
+                    | "solid-copy"
+                    | "solid-turn"
+                    | "solid-clipboard"
+                    | "hover-delete"
+                    | "hover-delete-priority"
+                    | "hover-delete-group"
+                    | "solid-cut"
+                    | "solid-delete"
+                    | "terrain-copy"
+                    | "terrain-cut"
+                    | "terrain-delete"
+                    | "solid-transfer"
+                    | "solid-insert"
+                    | "terrain-transfer"
+                    | "terrain-insert"
                     | "library-starter"
                     | "library-bench"
                     | "library-bench-unique"
@@ -3865,7 +3880,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 15477 {
+        while n == 0 && self.clipboard_phase < 16688 {
             let (name, end) = match self.clipboard_phase {
                 // These selectors jump only to isolated project boundaries.
                 // An unfiltered run or an explicit clipboard request always
@@ -4126,7 +4141,22 @@ impl Replay {
                 15267..=15326 => ("instance-cut-history", 15327),
                 15327..=15373 => ("child-copy-history", 15374),
                 15374..=15420 => ("child-turn-history", 15421),
-                _ => ("child-mixed-history", 15477),
+                15421..=15476 => ("child-mixed-history", 15477),
+                15477..=15557 => ("solid-copy", 15558),
+                15558..=15638 => ("solid-turn", 15639),
+                15639..=15719 => ("solid-clipboard", 15720),
+                15720..=15750 => ("hover-delete", 15751),
+                15751..=15781 => ("hover-delete-priority", 15782),
+                15782..=15841 => ("hover-delete-group", 15842),
+                15842..=15922 => ("solid-cut", 15923),
+                15923..=15976 => ("solid-delete", 15977),
+                15977..=16095 => ("terrain-copy", 16096),
+                16096..=16198 => ("terrain-cut", 16199),
+                16199..=16277 => ("terrain-delete", 16278),
+                16278..=16363 => ("solid-transfer", 16364),
+                16364..=16449 => ("solid-insert", 16450),
+                16450..=16568 => ("terrain-transfer", 16569),
+                _ => ("terrain-insert", 16688),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4206,7 +4236,7 @@ impl Replay {
                     let length = if name == "child-mixed-history" { 56 } else { 47 };
                     self.child_copy_history_cycle(ctx, raw, self.clipboard_phase + length - end, name)?;
                 }
-                "group-delete-history" | "instance-cut-history" => {
+                "group-delete-history" | "instance-cut-history" | "hover-delete-group" => {
                     self.whole_removal_cycle(ctx, raw, self.clipboard_phase + 60 - end, name)?;
                 }
                 "guide-clipboard-copy" | "guide-clipboard-cut" => {
@@ -4254,6 +4284,9 @@ impl Replay {
                 "weld-history" => self.welded_history_cycle(ctx, raw, self.clipboard_phase - 14922)?,
                 "guide-history-array" | "guide-history-weld" | "guide-history-delete" => {
                     self.guide_history_cycle(ctx, raw, self.clipboard_phase + 34 - end, name)?;
+                }
+                "hover-delete" | "hover-delete-priority" => {
+                    self.local_history_cycle(ctx, raw, self.clipboard_phase + 31 - end, name)?;
                 }
                 "component-undo-selection" | "delete-undo-face" | "delete-undo-edge" => {
                     let length = if name == "component-undo-selection" { 34 } else { 25 };
@@ -4340,7 +4373,34 @@ impl Replay {
                     }
                 }
                 "terrain-brush" => {
-                    if !self.terrain_cycle(ctx, raw, self.clipboard_phase - 11810, false)? {
+                    if !self.terrain_cycle(ctx, raw, self.clipboard_phase - 11810, None)? {
+                        return Ok(false);
+                    }
+                }
+                "solid-transfer" | "solid-insert" | "terrain-transfer" | "terrain-insert" => {
+                    let length = if name.starts_with("terrain-") { 119 } else { 86 };
+                    if !self.container_transfer_cycle(ctx, raw, self.clipboard_phase + length - end, name)? {
+                        return Ok(false);
+                    }
+                }
+                "terrain-copy" | "terrain-cut" | "terrain-delete" => {
+                    let length = match name {
+                        "terrain-copy" => 119,
+                        "terrain-cut" => 103,
+                        _ => 79,
+                    };
+                    if !self.terrain_history_cycle(ctx, raw, self.clipboard_phase + length - end, name)? {
+                        return Ok(false);
+                    }
+                }
+                "solid-cut" | "solid-delete" => {
+                    let length = if name == "solid-cut" { 81 } else { 54 };
+                    if !self.solid_removal_cycle(ctx, raw, self.clipboard_phase + length - end, name)? {
+                        return Ok(false);
+                    }
+                }
+                "solid-copy" | "solid-turn" | "solid-clipboard" => {
+                    if !self.solid_copy_cycle(ctx, raw, self.clipboard_phase + 81 - end, name)? {
                         return Ok(false);
                     }
                 }
@@ -4773,6 +4833,21 @@ impl Replay {
                     | "child-mixed-history"
                     | "terrain-explode"
                     | "solid-explode"
+                    | "solid-copy"
+                    | "solid-turn"
+                    | "solid-clipboard"
+                    | "hover-delete"
+                    | "hover-delete-priority"
+                    | "hover-delete-group"
+                    | "solid-cut"
+                    | "solid-delete"
+                    | "terrain-copy"
+                    | "terrain-cut"
+                    | "terrain-delete"
+                    | "solid-transfer"
+                    | "solid-insert"
+                    | "terrain-transfer"
+                    | "terrain-insert"
                     | "library-starter"
                     | "library-bench"
                     | "library-bench-unique"
@@ -5614,6 +5689,26 @@ impl App for Replay {
             return;
         }
         self.app.update(ctx, frame);
+        // Inspect only the front dialog, after painting and before egui drains
+        // its shapes. A matching name in the outliner must not count as a review.
+        if self.app.dialog.is_some()
+            && let Some(output) = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("read-container-review")))
+            && let Some(layer) = ctx.memory(|m| m.top_modal_layer())
+        {
+            let labels = ctx.graphics(|g| {
+                g.get(layer)
+                    .into_iter()
+                    .flat_map(|list| list.all_entries())
+                    .filter_map(|entry| match &entry.shape {
+                        egui::Shape::Text(t) if entry.clip_rect.intersects(t.visual_bounding_rect()) => {
+                            Some(t.galley.text().to_owned())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            });
+            ctx.data_mut(|d| d.insert_temp(output, labels));
+        }
         ctx.request_repaint();
     }
 }

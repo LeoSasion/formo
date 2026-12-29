@@ -112,6 +112,69 @@ pub(super) fn upright(frame: &formo_api::Placement) -> bool {
     frame.frame.0[2] == [0., 0., 1.] && frame.frame.transposed().0[2] == [0., 0., 1.]
 }
 
+// Surface editability is a property of the stored mesh and the composed
+// occurrence, not the presence of terrain display settings alone.
+pub(super) fn check_independent(root: &super::Creation, site: &super::survey::Book) -> Result<()> {
+    let invalid = || formo_api::Failure::new("terrain", "Choose one independent terrain surface.");
+    let group = root.container.as_ref().ok_or_else(invalid)?;
+    let display = group.terrain.ok_or_else(invalid)?;
+    let [surface] = group.children.as_slice() else {
+        return Err(invalid());
+    };
+    let mesh = surface.mesh.as_ref().ok_or_else(invalid)?;
+    if !display.valid()
+        || display.survey.is_some_and(|i| i >= site.surveys.len())
+        || group.text.is_some()
+        || root.mesh.is_some()
+        || root.source_id().is_some()
+        || root.object.child_count != 1
+        || surface.object.child_count != 0
+        || surface.container.is_some()
+        || [root, surface].iter().any(|row| {
+            let o = &row.object;
+            o.translation.is_none()
+                || o.prototype_id.is_some()
+                || o.instance_scale.is_some()
+                || o.scale_factors.is_some()
+                || !o.editable
+                || o.hidden
+                || o.locked
+        })
+        || !mesh.is_explicit()
+        || mesh.has_hidden_elements()
+        || mesh.has_rims()
+        || mesh.pictures().is_some()
+        || mesh.attributes().is_some_and(protected)
+    {
+        return Err(invalid());
+    }
+    check_plan(&super::topology::local(mesh)?)?;
+    check_pose(root, root.pose())
+}
+
+// Placement is different for every array element, even though all elements
+// can use the same immutable triangulation proof.
+pub(super) fn check_pose(root: &super::Creation, pose: super::hierarchy::Pose) -> Result<()> {
+    let [surface] = root.children() else {
+        return fail("terrain", "Choose one independent terrain surface.");
+    };
+    let frame = formo_api::Placement::from(pose.child(surface.pose())?);
+    if !upright(&frame) {
+        return fail("terrain", "Keep the terrain upright.");
+    }
+    let mesh = surface
+        .mesh
+        .as_ref()
+        .ok_or_else(super::hierarchy::missing)?;
+    for &point in &mesh.wire().points {
+        precise_point(
+            frame.transform_point(point),
+            "The placed terrain loses precision.",
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) fn brush_height([x, y, z]: Point, start: Point, radius: f64, height: f64) -> f64 {
     let d = (x - start[0]).hypot(y - start[1]);
     if d >= radius {

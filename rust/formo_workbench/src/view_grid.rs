@@ -1159,7 +1159,19 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             self.draw_solid_inspector(&view_ui, slot == active);
             #[cfg(not(target_arch = "wasm32"))]
-            self.draw_site(&view_ui);
+            let response = {
+                let mut response = response;
+                let pointer = if response.hover_delete.is_some() || response.hover_delete_group.is_some() {
+                    ui.input(|i| i.pointer.hover_pos())
+                } else {
+                    None
+                };
+                if self.draw_site(&view_ui, pointer) {
+                    response.hover_delete = None;
+                    response.hover_delete_group = None;
+                }
+                response
+            };
             if response.cursor.is_some() {
                 cursor = response.cursor;
             }
@@ -1204,6 +1216,13 @@ impl Workbench {
                 // the editing context. A subsequent outside click still exits.
                 if activated && self.tool == Tool::Select && response.outside_group {
                     response.clicked = false;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if !activated && !blocked && !popup_open && !self.tracing_path()
+                    && (response.hover_delete.is_some() || response.hover_delete_group.is_some())
+                {
+                    self.request_hover_removal(ui.ctx(), response.hover_delete, response.hover_delete_group);
+                    return cursor;
                 }
                 if let Some(context) = response.context.take() {
                     self.viewport_menu(

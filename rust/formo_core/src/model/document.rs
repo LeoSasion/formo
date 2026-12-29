@@ -1196,6 +1196,27 @@ impl Host for Document {
         super::data::check_relocation(self, &self.plugin_data, &ids)?;
         Ok(c)
     }
+    fn check_terrain_copy(&self, root: &Creation) -> Result<()> {
+        if !std::ptr::eq(self.root_group(&root.object.id)?, root)
+            || self.has_nested_instances(&root.object.id)
+        {
+            return fail("terrain", "Copy independent top-level terrain.");
+        }
+        // Site profiles stay on the original ID. Never transfer a dimension
+        // or plugin reference to a newly generated surface ID.
+        let ids = super::hierarchy::walk(std::slice::from_ref(root))
+            .map(|row| row.object.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        if self
+            .dimensions
+            .iter()
+            .flat_map(|d| d.path_ids())
+            .any(|key| ids.contains(key.as_str()))
+        {
+            return fail("object_in_use", "A dimension is attached to the terrain.");
+        }
+        super::data::check_relocation(self, &self.plugin_data, &ids)
+    }
     fn scale_group(&self, id: &str) -> Result<&Creation> {
         self.root_group(id)
     }

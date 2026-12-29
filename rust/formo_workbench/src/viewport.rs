@@ -740,6 +740,11 @@ pub struct ViewportResponse {
     pub(crate) drag_anchor: Option<(Option<String>, PlaneAnchor)>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) section_grab: Option<Result<(u64, PlaneAnchor), ()>>,
+    // Empty-selection Delete is a request for review, never a synthetic click.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) hover_delete: Option<BoundaryPick>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) hover_delete_group: Option<String>,
     pub(crate) boundary_pick: Option<BoundaryPick>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) terrain_edge: Option<(String, usize)>,
@@ -2486,11 +2491,22 @@ impl Viewport {
         &self,
         painter: &egui::Painter,
         marks: impl IntoIterator<Item = (&'a [[f32; 3]], bool, &'a str, Option<&'a str>)>,
-    ) {
+        pointer: Option<Pos2>,
+    ) -> bool {
+        let mut hit = false;
         let rect = self.last_rect;
         let frame = self.camera.frame(rect, self.geometry.bounds);
         let painter = painter.with_clip_rect(rect);
         for (positions, closed, label, id) in marks {
+            // Site overlays draw above the model regardless of depth.
+            if !hit && let Some(pointer) = pointer {
+                let cursor = CursorProjection { frame, rect, pointer };
+                let last = positions.first().filter(|_| closed && positions.len() > 2);
+                hit = positions.iter().zip(positions.iter().skip(1).chain(last)).any(|(&a, &b)| {
+                    cursor.nearest_on_segment([a.into(), b.into()])
+                        .is_some_and(|(_, p)| pointer.distance(p) <= EDGE_PICK_RADIUS)
+                });
+            }
             let marked = id.is_some_and(|id| {
                 self.eraser.ids.contains(id) || self.eraser.hovered_path.as_deref() == Some(id)
             });
@@ -2504,6 +2520,7 @@ impl Viewport {
             }
             for &position in positions {
                 if let Some(at) = frame.screen(rect, Vec3::from_array(position)).filter(|at| rect.contains(*at)) {
+                    hit |= pointer.is_some_and(|p| p.distance(at) <= EDGE_PICK_RADIUS);
                     painter.circle_filled(at, 3.0, ink);
                 }
             }
@@ -2511,9 +2528,11 @@ impl Viewport {
                 && let Some(at) = positions.first().and_then(|p| frame.screen(rect, Vec3::from_array(*p)))
                 && rect.contains(at)
             {
-                draw_note(&painter, at + Vec2::new(8.0, -11.0), label);
+                let note = draw_note(&painter, at + Vec2::new(8.0, -11.0), label);
+                hit |= pointer.is_some_and(|p| note.contains(p));
             }
         }
+        hit
     }
 
     pub(crate) fn set_length_format(&mut self, format: LengthFormat) {
@@ -4840,6 +4859,28 @@ impl Viewport {
         } else { None };
         #[cfg(target_arch = "wasm32")]
         let plane_pick = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        let (hover_delete, hover_delete_group) = if matches!(tool, ViewportTool::Select)
+            && focused && response.hovered() && !self.plugin_input
+            && selection.is_empty() && selected_guides.is_empty()
+            && self.selected_leaders.is_empty() && self.selected_dimensions.is_empty()
+            && sections.selected.is_none() && sections.overlay.is_none()
+            && self.shows_model() && preview.is_none()
+            && !clicked && !ignore_release && !model_drag && box_hits.is_none()
+            && navigation.is_none() && cube_face.is_none() && zoom_factor == 1.
+            && ui.ctx().data(|d| d.get_temp::<u64>(egui::Id::new("formo-hover-delete")))
+                == Some(ui.ctx().cumulative_frame_nr())
+            && ui.input(|i| !i.pointer.any_down() && i.smooth_scroll_delta == Vec2::ZERO
+                && !i.events.iter().any(|e| matches!(e,
+                    egui::Event::PointerButton { .. } | egui::Event::PointerGone
+                    | egui::Event::MouseWheel { .. } | egui::Event::Zoom(_))))
+            && let Some(cursor) = projection.filter(|c| rect.contains(c.pointer))
+            && self.section_box_at(cursor.pointer, None).is_none()
+        {
+            self.geometry.hover_delete_target(cursor, &painter, display)
+        } else {
+            (None, None)
+        };
         let blocked = matches!(boundary_pick, Some(BoundaryPick::Blocked));
         ViewportResponse {
             #[cfg(not(target_arch = "wasm32"))]
@@ -4860,6 +4901,10 @@ impl Viewport {
                 }
                 (id, grabbed)
             })),
+            #[cfg(not(target_arch = "wasm32"))]
+            hover_delete,
+            #[cfg(not(target_arch = "wasm32"))]
+            hover_delete_group,
             boundary_pick,
             #[cfg(not(target_arch="wasm32"))]
             path_pointer: if matches!(tool, ViewportTool::GeoPath) && focused && !ignore_release
@@ -5903,6 +5948,67 @@ impl Geometry {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn hover_delete_target(
+        &self,
+        cursor: CursorProjection,
+        painter: &egui::Painter,
+        display: DisplayOptions,
+    ) -> (Option<BoundaryPick>, Option<String>) {
+        let none = (None, None);
+        let ray = cursor.ray();
+        if self.dimension_at(cursor, painter).is_some()
+            || self.leader_at(cursor, painter).is_some()
+            || self.plane_at(cursor).is_some()
+            || self.guide_at(cursor, None, false).is_some()
+            || !self.reference_images.is_empty()
+                && self.front_image(ray, self.first_hit(ray).map(|hit| hit.0), false).is_some()
+        {
+            return none;
+        }
+        // Never continue a double/triple click. Use the normal single-pick
+        // expansion for curves and smooth faces, including visibility checks.
+        let object = self.pick_target(Some(cursor), Some(ray));
+        if let Some(hit) = self.part_pick(cursor, None, f64::NEG_INFINITY, 0., 0.) {
+            if let BoundaryPick::Selected(part) = &hit
+                && part.has_geometry() && part.vertices.is_empty()
+                && object.as_ref().is_none_or(|id| id == &part.id)
+                && match part.grip.kind {
+                    "edge" => display.edges,
+                    "face" => display.draws_filled_faces(),
+                    _ => false,
+                }
+            {
+                return (Some(hit), None);
+            }
+            return none;
+        }
+
+        // A failed local pick is never permission to remove the owner.
+        // Require a direct hit on a closed placement in this edit scope.
+        let Some(id) = object.filter(|id| self.closed_owners.contains(id)
+            && !self.editable_sources.contains_key(id)) else { return none };
+        let Some(hit) = self.linked_hit(cursor, InferenceOptions::default())
+            .filter(|h| h.object == Some(id.as_str())) else { return none };
+        let point = Vec3::from_array(hit.point.position);
+        let ray = match hit.inference {
+            Some(Inference::Face) if display.draws_filled_faces()
+                && hit.source.face.is_some_and(|f| f.native_face) => ray,
+            Some(Inference::Edge | Inference::Midpoint) if display.edges
+                && self.visible_edge_hit(cursor, EdgePick::Snap(None))
+                    .is_some_and(|edge| edge.object.as_ref() == Some(&id)) => {
+                let Some(pixel) = cursor.frame.screen(cursor.rect, point) else { return none };
+                cursor.frame.ray(cursor.rect, pixel)
+            }
+            _ => return none,
+        };
+        let depth = (point - ray.origin).dot(ray.direction);
+        if self.covers(ray, depth, |face| face.object.as_ref() == Some(&id)) {
+            return none;
+        }
+        (None, Some(id))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn selectable_plane(
         &self,
         cursor: CursorProjection,
@@ -6171,11 +6277,13 @@ fn draw_guide_cross(painter: &egui::Painter, pixel: Pos2, stroke: Stroke) {
     }
 }
 
-fn draw_note(painter: &egui::Painter, point: Pos2, text: &str) {
+fn draw_note(painter: &egui::Painter, point: Pos2, text: &str) -> Rect {
     let text = painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(13.0), INK);
     let top = point + Vec2::new(10.0, -text.size().y - 4.0);
-    painter.rect_filled(Rect::from_min_size(top, text.size()).expand(3.0), 2, PANEL);
+    let rect = Rect::from_min_size(top, text.size()).expand(3.0);
+    painter.rect_filled(rect, 2, PANEL);
     painter.galley(top, text, INK);
+    rect
 }
 
 #[derive(Clone, Copy)]

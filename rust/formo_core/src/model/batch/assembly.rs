@@ -84,11 +84,20 @@ impl<H: Host> Batch<'_, H> {
         if depth >= MAX_DEPTH
             || source.mesh.is_some()
             || tree.source.is_some()
-            || tree.text.is_some()
             || tree.terrain.is_some()
+                && (depth != 0 || tree.text.is_some() || tree.children.len() != 1)
             || tree.children.is_empty()
             || source.object.prototype_id.is_some()
         {
+            return Err(invalid());
+        }
+        // Only independent top-level signs can be edited as native text.
+        if tree.text.as_ref().is_some_and(|record| {
+            depth != 0
+                || !record.valid()
+                || source.object.child_count != tree.children.len()
+                || source.object.instance_scale.is_some()
+        }) {
             return Err(invalid());
         }
         let mut children = Vec::with_capacity(tree.children.len().min(MAX_CREATED));
@@ -111,6 +120,10 @@ impl<H: Host> Batch<'_, H> {
             )?;
             let mut object = child.object.clone();
             object.id = self.child_id()?;
+            if tree.text.is_some() && self.dry_run {
+                // Like solid_text, charge the full UID in both the glyph and record.
+                object.id = format!("{:0>32}", object.id);
+            }
             self.patch.attribute_topics.layers |= object.layer.is_some();
             self.patch.attribute_topics.materials |= object.material.is_some();
             if let Some(source) = child.source_id() {
@@ -151,11 +164,41 @@ impl<H: Host> Batch<'_, H> {
                 container,
             });
         }
+        if tree.terrain.is_some() && !self.checked_terrain.contains(&source.object.id) {
+            // The batch reads either committed roots or a single immutable
+            // clipboard. Validate the local plan once per original, after
+            // charging for its geometry. Every placement is checked separately.
+            super::super::terrain::check_independent(
+                source,
+                self.host.site().ok_or_else(invalid)?,
+            )?;
+            if mode != CopyMode::Paste {
+                self.host.check_terrain_copy(source)?;
+            }
+            self.checked_terrain.insert(source.object.id.clone());
+        }
+        let text = if let Some(record) = &tree.text {
+            // Charge all child copies before checking the glyph topology.
+            // Live roots must also pass the editor's reference checks. Paste
+            // uses the independently rebound snapshot from a prior capture.
+            let original = match mode {
+                CopyMode::Paste => source.pristine_text(),
+                CopyMode::Duplicate | CopyMode::Capture => {
+                    std::ptr::eq(self.host.lettering(&source.object.id)?, source)
+                }
+            };
+            if !original {
+                return Err(invalid());
+            }
+            Some(record.rebind_copy(&children)?)
+        } else {
+            None
+        };
         Ok(Box::new(Container {
             children,
             source: None,
-            text: None,
-            terrain: None,
+            text,
+            terrain: tree.terrain,
         }))
     }
 

@@ -1138,7 +1138,7 @@ impl Workbench {
         }
     }
 
-    pub(super) fn draw_site(&self, ui: &Ui) {
+    pub(super) fn draw_site(&self, ui: &Ui, pointer: Option<egui::Pos2>) -> bool {
         if self.site.show
             && let Some(overlays) = &self.site.overlays
         {
@@ -1162,12 +1162,13 @@ impl Workbench {
                         path.eraser_id.as_deref(),
                     ))
                 });
-            self.viewport
-                .draw_site_marks(ui.painter(), points.chain(paths));
+            let hit = self.viewport.draw_site_marks(ui.painter(), points.chain(paths), pointer);
             if self.tracing_path() {
                 self.draw_trace(ui, overlays);
             }
+            return hit;
         }
+        false
     }
 }
 

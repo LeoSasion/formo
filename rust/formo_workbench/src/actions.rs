@@ -1570,20 +1570,26 @@ impl Workbench {
         ))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn disabled_hint(&self, action: Action) -> Option<&'static str> {
+        match action {
+            MakeGroup => self.group_block_hint(),
+            MakeComponent => self.component_container_hint(),
+            Paste | PasteInPlace => self.paste_scope_hint(),
+            _ => None,
+        }
+    }
+
     pub(super) fn run(&mut self, ctx: &Context, action: Action) {
         if !self.enabled(action, ctx) {
             #[cfg(not(target_arch = "wasm32"))]
-            if action == MakeGroup && let Some(hint) = self.group_block_hint() {
-                if self.edit_instances.is_some() {
+            if let Some(hint) = self.disabled_hint(action) {
+                if action == MakeGroup && self.edit_instances.is_some() {
                     self.error = Some(hint.into());
                     self.explain_family_group();
                 } else {
                     self.command_notice = Some((ctx.input(|i| i.time) + 4., hint.into()));
                 }
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            if action == MakeComponent && let Some(hint) = self.component_container_hint() {
-                self.command_notice = Some((ctx.input(|i| i.time) + 4., hint.into()));
             }
             #[cfg(not(target_arch = "wasm32"))]
             if action == Copy && self.is_native() {
@@ -2237,12 +2243,7 @@ impl Workbench {
         };
         let item = chrome::menu_row(ui, title, &shortcut, checked, enabled);
         #[cfg(not(target_arch = "wasm32"))]
-        if action == MakeComponent && !enabled && let Some(hint) = self.component_container_hint() {
-            item.on_disabled_hover_text(hint);
-            return;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if action == MakeGroup && !enabled && let Some(hint) = self.group_block_hint() {
+        if !enabled && let Some(hint) = self.disabled_hint(action) {
             item.on_disabled_hover_text(hint);
             return;
         }
@@ -2852,7 +2853,12 @@ impl Workbench {
             return;
         };
         let mut finished = false;
-        let result = chrome::modal(ctx, "workbench action", |ui| match &mut dialog {
+        let origin = match &dialog {
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::Remove(state) => state.hover_origin(),
+            _ => None,
+        };
+        let result = chrome::action_modal(ctx, origin, |ui| match &mut dialog {
             Dialog::Name {
                 target,
                 text,
@@ -3092,6 +3098,11 @@ impl Workbench {
         });
         if !finished && !result.should_close() {
             self.dialog = Some(dialog);
+        } else {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Dialog::Remove(state) = &dialog {
+                self.cancel_hover_removal(state);
+            }
         }
     }
 

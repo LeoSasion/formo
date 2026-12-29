@@ -6,6 +6,42 @@
 
 下表中的路径相对 `rust/formo_workbench/src`。输入指无窗口 egui 事件。离屏指独立 GPU 像素验证。窗口回放在 Windows 原生窗口注入 egui 事件。普通窗口键鼠、窗口回放、离屏和无窗口结果分别记录。均为本地开发版。
 
+## M335 · 跨项目复制独立地形和插入单块地形
+
+- M13d。复制或确认剪切未绑定的独立地形，切换项目，退出组编辑后按 Ctrl+V 选择落点或 Ctrl+Alt+V 原位粘贴。若地形在复制时关联了测量点或纵断面，仍只能粘回源项目顶层。快捷键和菜单会解释限制。见[桌面指南](rust-standalone.md)。
+- 内核 16 套 290 项、工作台 1079 项通过，另测 8 项 DX12 离屏通过。后台增量 29 项通过，含两个新场景、24 项关联路径、剪贴板、连续房间和建模。75 份已有模型与基线一致，调试目录 105 份样例只读查询后哈希未变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M335-20261227-010705/formo_workbench.exe`。同目录可对照 terrain-transfer-source.fm、terrain-transfer.fm、terrain-insert-source.fm 和 terrain-insert.fm。检查点 `checkpoint/formo-M335-20261227-010705`。接续先核对期间改动，再查 M15a、M15b 中局部边面与尺寸、引线文字混选的剪贴板行为。保留逐次确认、单客户端后台增量和大类收尾全量。普通鼠标、系统文件选择框和干净系统待验。未发布。
+
+## M334 · 跨项目粘贴原生立体字和插入单牌模型
+
+- M13c。选整牌，按 Ctrl+C 或确认 Ctrl+X，保持源项目打开。切到目标项目顶层，用 Ctrl+V 放置，Esc 取消，Ctrl+Alt+V 原位粘贴。源项目只有一块牌时，也可用“文件 → 插入模型”带入图层和涂装。若需自动套组，请单独复制字牌。仍保护受引用或已改单字的字牌。旧 Qt 字牌限制见 D13d。见[桌面指南](rust-standalone.md)。
+- 内核 19 套 381 项通过。工作台 1074 项通过，扩展跨项目阵列后再过 18 项，另有 8 项 DX12 离屏通过。后台增量 29 项通过，含两条新场景、24 条关联路径、剪贴板、连续房间与建模。70 份既有模型匹配基线。只读查询 101 份样例，哈希未变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M334-20261227-005333/formo_workbench.exe`。同目录可对照 solid-transfer-source.fm、solid-transfer.fm 及 solid-insert-source.fm、solid-insert.fm。检查点 `checkpoint/formo-M334-20261227-005333`。先核对期间变更，再查无测量点或剖面绑定的独立地形能否安全跨项目。保持逐次确认、后台单客户端、增量回放和大类结束全量。普通键鼠、系统选择框及干净系统待验，未发布。
+
+## M333 · 顶层地形复制、阵列和整组复核
+
+- M13b、M16e。在项目顶层选择一块地形，M 或 Q 轻按 Ctrl 可复制，再输入 3x 或 2x 调整阵列。Ctrl+C 和经确认的 Ctrl+X 支持本项目顶层粘贴。视口、大纲和地形面板对准同一块地形，同名时菜单显示序号。原始测量点保留，纵断面仍指向原件。存在纵断面绑定时会阻止移除。见[桌面指南](rust-standalone.md)。
+- 内核 17 套 290 项、工作台 1070 项、另测 DX12 离屏 8 项通过。后台增量先过 25 项，修复面板后再过 11 项。单客户端全量 264 个具名场景及末段连续建模通过，全程未获系统焦点。349 份 FM 对照基线一致，独立目录 97 份样例只读打开，哈希未变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M333-20261227-002753/formo_workbench.exe`，同目录有 terrain-copy.fm、terrain-cut.fm 和 terrain-delete.fm。检查点 `checkpoint/formo-M333-20261227-002753`。先核对期间改动，再接续原生立体字跨项目顶层粘贴和单牌插入，保留 D13d 的旧 Qt 限制。保持逐次确认、单客户端后台增量验证，大类完成再全量。普通鼠标及干净系统待验，未发布。
+
+## M332 · 在顶层剪切或删除完整原生立体字
+
+- M16d。单击整牌后按 Ctrl+X 或 Delete，核对名称、编号和全部字形。点击确认才提交，Esc 取消。剪切后可在本项目顶层原位粘贴或另选位置。撤销恢复原选区。单字已改、尺寸或插件引用受保护时拒绝。空选悬停和布尔工具都不能代替整牌确认。见[桌面指南](rust-standalone.md)。
+- 内核 14 套 269 项通过，工作台 658 项通过。另测 DX12 离屏 7 项通过，2 项计时未跑。后台增量 24 项通过，含 solid-cut、solid-delete、19 项受影响场景、剪贴板 1130 步、连续房间和建模。单客户端未获系统焦点。只读核对 94 份 FM，哈希未变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M332-20261227-000537/formo_workbench.exe`。检查点 `checkpoint/formo-M332-20261227-000537`。先核对期间改动，接续 M13、M16 普通独立地形组的复制和整组复核，区分测量引用与普通网格。逐次确认，单客户端后台增量，大类完成再全量。普通鼠标和干净系统待验，未发布。
+
+## M331 · 空选时在视口悬停按 Delete
+
+- M16c。按空格使用选择工具，没有选区时把指针停在面、边或普通组上，按 Delete 核对范围。确认框在宽度足够时让开命中点。取消恢复空选，点击确认才提交。已有选区优先，删面保留边框。见[桌面指南](rust-standalone.md)。
+- 内核关联 141 项、工作台 648 项通过。默认跳过 9 项，其中 7 项另跑 DX12 离屏通过，2 项计时未跑。后台增量 26 项通过，含 3 项新增、21 项关联、连续房间和建模。调整弹框后再过 7 项，复测 7 份 FM 与调整前一致。DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，单客户端未获系统焦点。只读 CLI 核对 92 份样例，哈希未变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M331-20261226-235352/formo_workbench.exe`。检查点 `checkpoint/formo-M331-20261226-235352`。先核对期间改动，接续 M16 完整立体字组剪切与删除的旧版行为及引用保护。保留逐次确认，单客户端后台增量，大类结束后全量。真实鼠标和干净系统待验，未发布。
+
+## M330 · 复制原生立体字后单独改字
+
+- M13a。在本项目顶层选择完整立体字。M 或 Q 轻按 Ctrl 复制，也可以 Ctrl+C、Ctrl+V 后续排。保存重开后改最后一件，原件和其余副本不动。整组复制失败时保留上一份有效剪贴板。单字已改动、受保护引用、嵌套粘贴和跨项目仍有限制。见[桌面指南](rust-standalone.md)。
+- 内核 260 项和工作台 512 项通过，默认跳过 5 项，其中 3 项另跑 DX12 离屏通过，2 项计时未跑。增量后台 27 项通过，含 3 项新增、21 项关联、剪贴板 1130 步、连续房间和建模。51 张截图有记录，66 份既有 FM 经标识和校验值归一比对一致。DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，单客户端未获系统焦点。另以只读 CLI 核对 89 份样例，哈希未变。
+- 调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M330-20261226-233639/formo_workbench.exe`。检查点 `checkpoint/formo-M330-20261226-233639`。先核对期间改动，接续空选时悬停按 Delete 发起复核，保持逐次确认和 Esc 取消。单客户端后台增量，大类结束后全量。普通鼠标和干净系统待验，未发布。
+
 ## M329 · 撤销组内移动复制和旋转复制后恢复原选区
 
 - M43a。双击进入普通组，选择直属子组或组件实例，也可以 Ctrl 加选散面。按 M 或 Q，轻按 Ctrl 复制，输入 2x，再确认改回 1x。逐次撤销会先恢复前一次的副本，再选回原件和原先的局部行。重做后可按 M 续移。普通粘贴不推测来源。见[桌面指南](rust-standalone.md)。
@@ -434,13 +470,20 @@
 |S21|Shift 加 E 隐藏一边，M 和 Ctrl 沿可见侧贴合，2x 续排、确认 1x，重开再点共边|S17 曾因任意一条隐藏边拒绝整次贴合，邻接可见边也无法单击|topology/join.rs 仅允许隐藏线在原端点精确相接，document/display.rs 省略隐藏预览线。hidden_boundary_array、scoped_soft_seams、continuous_room 验证外层和组内贴边、两侧面双击、正负方向、重叠和 T 形拒绝、重排、历史和重开。需要吸合近点或切分隐藏线仍拒绝|
 |M8|组内预选边或面，Q 选基点和参考方向，Ctrl 复制，输入角度后续排和缩排|与 M6 同一阵列历史，旋转沿用 Q 的有向轴与基点|native/scope.rs 和 topology/join.rs。scope_input_q_array 验证 90°、2x、确认缩回 1x、撤销重做、再移共边及重开。scope_input_q_copy 测第二实例选基点，两实例同步。内核 radial_array_uses 测斜轴负角、整圈、重叠、存储后不共面及跨类型重排拒绝。直接旋转见 M10|
 |M12|选边、面或整件，Ctrl+C，改选后 Ctrl+V，移动并单击，Esc 取消|views/viewport/clipboard.py 和 tools/paste.py 以最小角点放置。原生动作原先被禁用|actions.rs、native_clipboard.rs、viewport_parts.rs 复用工作台粘贴光标和 M 的复制事务。native_clipboard、continuous_room 测边、跨网格、组内接合、第二实例、重复放置、立面深度、阵列、取消、撤销重做和重开。共享实例同范围可直接复制，跨组见 M20。独立散几何见 M14，普通组见 M16|
-|M13|选普通组，M 加 Ctrl 或 Ctrl+C、Ctrl+V 复制整组，再续排和缩排|core/group.py 的 copy_group 保留独立组。原生 duplicate 只接受叶件|batch/assembly.rs 只在已识别的工作台复制手势中为独立成员重新分配 ID。independent_group_array、native_clipboard_whole_group、continuous_room 测层锁、成员编号、涂装、定位图片、原尺寸、一步历史、重排授权和重开后单独推拉。带顶层组件引用的普通组见 M20。含地形、立体字或受保护成员的组仍拒绝。普通配方与插件授权不变|
+|M13|选普通组，M 加 Ctrl 或 Ctrl+C、Ctrl+V 复制整组，再续排和缩排|core/group.py 的 copy_group 保留独立组。原生 duplicate 只接受叶件|batch/assembly.rs 只在已识别的工作台复制手势中为独立成员重新分配 ID。independent_group_array、native_clipboard_whole_group、continuous_room 测层锁、成员编号、涂装、定位图片、原尺寸、一步历史、重排授权和重开后单独推拉。带顶层组件引用的普通组见 M20。独立原生立体字见 M13a，独立地形见 M13b。含嵌套地形、嵌套立体字或受保护成员的组仍拒绝。普通配方与插件授权不变|
+|M13d|复制或确认剪切一块独立地形，切项目后试预览、取消、原位粘贴、阵列改数。单块地形另试插入模型。重开改等高线与起伏。再试带测量点或纵断面的原件、同编号的不同项目及组内粘贴|沿用 M13b 的地形组和 M13c 的项目间剪贴板。400d6bda^ 的 core/terrain_mesh.py::terrain_group 生成普通组。现版的测量引用与剖面绑定须保留|M335。document/clipboard.rs 按捕获时的绑定限制粘贴范围，保留图层、材质和等高线。actions.rs、native_clipboard.rs 在禁用菜单和快捷键上解释限制。未绑定的独立地形可在其他打开项目的顶层粘贴。单地形插入不自动套组。含测量或纵断面绑定的快照留在原项目。见 terrain_transfer_、terrain-transfer、terrain-insert。|
+|M13c|顶层整牌 Ctrl+C 或确认 Ctrl+X，切到另一打开的项目，Ctrl+V 后 Esc，再原位粘贴或另选落点。另试插入只有一块字牌的项目，撤销重做、重开改字|400d6bda^ 的 views/main_window.py::_sync_foreign_clipboard 可取其他打开标签的副本，core/group.py::copy_group 保留文字设置。原生版沿用内部剪贴板和 M16d 的逐次确认|M334。document/clipboard.rs 区分完整原生字牌和地形。native_removal.rs 显示当前选择的粘贴范围。单牌插入保留组名和位置关系，重绑每个字形，普通剪贴板须有匹配图层及涂装。拒绝嵌套、自动套组和失配的剪贴板资源。跨项目地形见 M13d。lettering_transfer_ 覆盖两端隔离和旧项目接收原生字牌。旧 Qt 字牌见 D13d。|
+|M13b|在顶层选一块独立地形，M 或 Q 轻按 Ctrl 复制，3x 改 2x。Ctrl+C、Ctrl+V，重开后分别点原件和副本切换等高线，只降低副本。另试测量导入后复制和撤销后重新导入|400d6bda^ 的 core/terrain_mesh.py::terrain_group 把三角面装入普通组。core/group.py::copy_group 可复制网格。原生组另有等高线、测站和剖面信息，先前复制一律拒绝|M333。batch/assembly.rs、terrain.rs 验证原件和每份姿态。document/clipboard.rs 核对同一测量记录，防撤销后序号被另一批数据复用。工作台选择同步下拉菜单，序号仅在面板中显示。见 terrain_group_、terrain-copy。只在项目顶层，拒绝倾斜副本及受保护引用。跨项目见 M13d。|
+|M13a|在顶层选择完整的原生立体字，M 或 Q 轻按 Ctrl 复制，也试 Ctrl+C、Ctrl+V。续排、改数、撤销、重做，保存重开后只改最后一块牌。另试给单字上色后再复制|400d6bda^ 的 core/group.py::copy_group 保留 text3d。Rust 的 batch/assembly.rs 原先一律拒绝。仍须满足 D13 的逐字身份、拓扑和保护检查|M330。同项目顶层复制为每个字形分配独立身份并复核原拓扑，图层和组涂装保留，混选实例仍联动。native_clipboard.rs 在整组捕获失败时保留上一次有效复制。lettering_copy_、native_lettering_individual_paint、native_lettering_combining。拒绝单字已改、引用冲突和嵌套粘贴。跨项目见 M13c，旧 Qt 文件见 D13d。|
 |M14|复制面和另一网格的边，进入独立组按 Ctrl+Alt+V。组内复制后退出，Ctrl+V 在别处落下|Qt views/viewport/clipboard.py 保存所选几何，tools/paste.py 支持原位放置。原生 M12 换层或接合后丢失来源|native_clipboard.rs 和 formo_core 的 document/clipboard.rs 保存同一文档内的独立几何。目标按世界坐标转换，重新检查图层、涂装、精度和接合。native_clipboard、clipboard_keeps、continuous_room 和窗口回放 clipboard 覆盖改选、失效下标、双面贴图、孔洞、锁层、历史和重开。旋转父组内同时贴入两件，仅接触的一件合并，两种顺序均保持原有尺寸。同窗口跨项目见 M27。组件内的局部复制见 M19，整件跨组见 M20|
 |M15|选独立面或边，Ctrl+X 后取消或核对并确认，Ctrl+V 放到新位置或 Ctrl+Alt+V 贴回原位|Qt views/viewport/clipboard.py 的 cut_selection 先复制再擦除。FORMO 需针对具体删除确认|native_removal.rs 使用已有确认框与删除事务。app.rs 在收到对应成功回复后更新剪贴板。native_clipboard_cut 测中英文按钮、取消、换选、尺寸拦截、留边、原位复面、撤销重做和重开。单独的顶点、仅辅助对象或含标注的选区不提供剪切。顶层几何与辅助对象混选见 M15a、M15b。普通组见 M16，组件见 M24 至 M26|
 |M15a|顶层选左面，Ctrl 加选辅助点，按 Ctrl+C 再 Ctrl+V 贴边放下，输入 3x 再改为 2x。另试加选组件以及在所选几何范围外的辅助点|400d6bda^ 的 views/viewport/clipboard.py::copy_selection 只取面、边、组及其范围。要让辅助对象一同复制可用 M 加 Ctrl，见 M7|M327。native_clipboard.rs 只冻结可用几何，辅助行不参与基点、预览、粘贴或续排。actions.rs 的右键菜单和状态栏说明范围。仅辅助对象或混选标注仍不开放，失败保留旧剪贴板并提示。见 mixed_clipboard_guides_、guide-clipboard-copy。|
 |M15b|同一选区按 Ctrl+X，取消后再剪切，另试换选辅助点再确认。撤销，按 M 继续移动，或重做并 Ctrl+Alt+V 贴回原位|旧版 cut_selection 只剪几何，保留现版逐次删除确认。按 Delete 仍核对包含辅助对象的整个选区|M327。native_removal.rs 分开保留行和删除清单。document/removal.rs 核对顶层原始行、权限、引用和实例，复用一条历史。确认成功才更新内部剪贴板，撤销恢复几何和辅助对象选择。见 cut_reviewed_geometry_、mixed_clipboard_guides_、guide-clipboard-cut。|
 |M16a|三击整块相连网格，或单击普通组、组件实例，可 Ctrl 加选。Delete 或 Ctrl+X 核对确认，Ctrl+Z 后紧接 M。重做后另试 Ctrl+Alt+V|400d6bda^ 的 core/history.py::DeleteGroupCommand 撤销恢复原位置，未见自动重选。按 S11e 的偏好延伸至整件，不能选中未勾选的同定义实例|M328。document/removal.rs 在已确认删除的事务中记下顶层原顺序，撤销按原 ID 恢复，重做清空。兼容同位且带关联尺寸的实例，复核旧版 FM 的材质、图层和定义转移。见 reviewed_root_history_、whole_erase_history_、loose_reviewed_whole_instance_history、group-delete-history、instance-cut-history。|
 |M16b|进入普通组，选择直属子组或组件实例，Delete 或 Ctrl+X 后取消再确认，仍在父组中撤销、重做、重开|沿用 M16a。核对后代是为了保护共享引用，不能把后代加入选择，也不能扩大为整个父组|M328。remove_member_set 绑定原父组路径和直属选项。另一个编辑范围不恢复。含局部行时仍须完整恢复，删除最后成员继续单独核对整个组。见 scoped_reviewed_subgroup_、scope_input_mixed_closed_child_alone_、scope_input_last_member_。|
+|M16c|选择工具下清空选区，悬停散面、共边或封组后按 Delete。先 Esc，再重试并点击确认。另试已选左面时悬停右面|400d6bda^ 的 tools/select.py::delete_selection_or_hover 优先用选区，空选用光标下的单击目标。FORMO 保留逐次确认|M331。app.rs 仅在本帧传递快捷键意图。viewport.rs、view_grid.rs 用活动窗格实际可见的单击边面或闭件，避开导航、覆盖标注和场地路径。native_removal.rs 临时高亮并复用原复核，取消回空选，拒绝误删父组。顶点、歧义或局部未命中不升级整件。hover_delete_、hover-delete、hover-delete-priority、hover-delete-group。|
+|M16e|点顶层地形，Ctrl+X 或 Delete。核对曲面、等高线、编号，Esc 后重试。确认后撤销重做，原位粘贴，保存重开后起伏。试已有纵断面的原件|沿用 M16 的整组操作，另检查 D14、D15 的测量簿和关联剖面。删除前必须明确确认|M333。native_removal.rs 复核整组，document/removal.rs 在原版本核对全部成员。保留测量点，复制不迁移剖面，带剖面的原件拒绝剪切和删除。terrain-cut、terrain-delete、terrain_group_ 验证确认、历史、空选悬停、锁定、组件重联和 FM。|
+|M16d|在项目顶层选完整原生立体字，按 Ctrl+X 或 Delete。先取消再确认，撤销重做。剪切后原位粘贴，重开只改新牌。另试改过单字的牌、加选一个共享实例|400d6bda^ 的 views/viewport/clipboard.py::cut_selection 和 tools/select.py::erase_entities 可移除整组。Rust 曾在整牌剪切和提交删除时拒绝。FORMO 保留逐次明确复核|M332。native_removal.rs 明示整牌、字形和设置。document/removal.rs 核对顶层身份、字形、权限、引用和成员。document/clipboard.rs 在当前项目重联实例。见 lettering_removal_、lettering_copy_flat_sign、a_closed_glyph、solid-cut、solid-delete。单字已改、悬停和嵌套粘贴不放开。跨项目见 M13c，旧 Qt 文件见 D13d。|
 |M16|复制普通组，进入另一组粘贴，重开后双击两次再推拉。选顶层普通组，按 Ctrl+X 或 Delete，逐项核对后确认|Qt core/group.py 保留组层级，views/viewport/clipboard.py 支持剪切。M13 依赖原编辑范围，删除限单件|batch/assembly.rs 和 batch/member.rs 逐层赋予新身份并检查位置。native_removal.rs 和 document/removal.rs 仅为已确认的桌面顶层选择检查全部成员。native_clipboard、continuous_room、confirmed_group_removal 覆盖两层组、贴图、图层、绑定尺寸、失效确认、撤销重做及重开。含受保护成员时拒绝整组剪切和删除。共享实例见 M24。常规配方授权不变|
 |M17|同层选普通组，Ctrl+C 再 Ctrl+Alt+V，直接按 M 移开副本|tools/paste.py 的 in_place 允许零位移。原生原先一律禁用同层原位粘贴|native_clipboard.rs 对仅含独立普通组的剪贴板开放同层原位粘贴。native_clipboard_in_place_group 检查新组和成员 ID、仅选中副本、移动后原件不变、撤销重做和重开。原位置仍有相同散几何时不提供同修订原位粘贴|
 |M18|复制组内面，退出后单击放置并输入 3x，或依次输入 2/、4/。反向贴入组，确认缩排。剪切后粘贴并重排|Qt tools/paste.py 每次粘贴放置一次。按 tools/move.py 的阵列规则和 M12 扩展，跨层后原先没有阵列起点|native_clipboard.rs、tool_values.rs 按首次位移和复制时的几何排布。document/array.rs 复用历史，按来源、路径、修订及数量核对重排。native_clipboard_array、pasted_array、continuous_room 验证双向跨组、普通组、共边、贴图、尺寸、剪切后再次复制、取消、权限、失败重试、恢复邻面、撤销重做和重开。原位粘贴没有方向，不启动阵列。更改选区或离开当前范围后结束输入|

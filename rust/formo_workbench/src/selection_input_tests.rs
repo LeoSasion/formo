@@ -20934,6 +20934,10 @@ impl InputTest {
     }
 
     fn clipboard_key(&mut self, key: Key) {
+        self.step(Self::clipboard_events(key));
+    }
+
+    fn clipboard_events(key: Key) -> Vec<Input> {
         // Desktop translates the key press to a clipboard event. It
         // still delivers the key release, even for an empty clipboard.
         let event = match key {
@@ -20942,7 +20946,7 @@ impl InputTest {
             Key::V => Input::Paste("unrelated text".into()),
             _ => unreachable!(),
         };
-        self.step(vec![
+        vec![
             event,
             Input::Key {
                 key,
@@ -20955,7 +20959,7 @@ impl InputTest {
                     ..Default::default()
                 },
             },
-        ]);
+        ]
     }
 }
 
@@ -32257,6 +32261,15 @@ impl InputTest {
         let action = Action::ShowPanel(Panel::Terrain);
         assert!(self.app.enabled(action, &self.ctx));
         self.app.run(&self.ctx, action);
+        let menu = if matches!(self.app.terrain_viewport_tool(), Some(crate::viewport::ViewportTool::TerrainHeight)) {
+            "Set height"
+        } else {
+            "Shape terrain…"
+        };
+        self.terrain_controls(&[menu, label]);
+    }
+
+    fn terrain_controls(&mut self, controls: &[&str]) {
         let frame = |t: &mut Self, events: Vec<Input>| {
             t.time += 0.1;
             t.ctx.run(
@@ -32274,12 +32287,7 @@ impl InputTest {
                 },
             )
         };
-        let menu = if matches!(self.app.terrain_viewport_tool(), Some(crate::viewport::ViewportTool::TerrainHeight)) {
-            "Set height"
-        } else {
-            "Shape terrain…"
-        };
-        for item in [menu, label] {
+        for &item in controls {
             frame(self, vec![]);
             let output = frame(self, vec![]);
             let pos = output
@@ -33323,8 +33331,20 @@ fn native_lettering_individual_paint_blocks_rebuild_until_undo() {
     t.step(vec![]);
     t.reopen();
     assert_eq!(t.saved_scene(), painted);
-    t.app.select([id], Modifiers::NONE);
+    t.app.select([id.clone()], Modifiers::NONE);
     assert!(t.app.solid_text_target().is_none());
+
+    // A protected sign must not overwrite a usable geometry clipboard.
+    let base = painted["groups"][0]["uid"].as_str().unwrap().to_owned();
+    t.app.select([base.clone()], Modifiers::NONE);
+    t.clipboard_key(Key::C);
+    let previous = t.app.current_clip().unwrap().frozen.clone().unwrap();
+    t.app.select([id], Modifiers::NONE);
+    t.app.copy_native();
+    assert!(t.app.error.is_some());
+    let clip = t.app.current_clip().unwrap();
+    assert!(std::sync::Arc::ptr_eq(clip.frozen.as_ref().unwrap(), &previous));
+    assert_eq!(t.saved_scene(), painted);
 }
 
 #[test]
@@ -33443,6 +33463,8 @@ fn native_lettering_combining_accent_cjk_and_numbers_keep_their_clusters() {
     assert_eq!(t.saved_scene(), placed);
     t.app.select([sign["uid"].as_str().unwrap().to_owned()], Modifiers::NONE);
     assert!(t.app.enabled(Action::EditSolidText, &t.ctx));
+    t.clipboard_key(Key::C);
+    assert!(t.app.current_clip().unwrap().frozen.is_some());
 }
 
 #[test]
@@ -44618,4 +44640,1188 @@ fn scope_child_history_plain_paste_undo_never_infers_a_source_from_the_clip() {
     regroup_shortcut(&mut t, Key::Y, false);
     assert_eq!(t.saved_scene(), pasted);
     assert_eq!(t.app.edit_path, path);
+}
+
+fn editable_sign_fixture() -> InputTest {
+    let mut t = InputTest::drawing(json!([
+        {"op":"box","size":[10,8,1]},
+        {"op":"define_layer","name":"Signs"},
+        {"op":"activate_layer","name":"Signs"}
+    ]));
+    t.app.chinese = false;
+    t.lettering_dialog(false, None);
+    t.point([3., 2., 1.]);
+    t.key(Key::Space);
+    t.view(crate::viewport::CubeFace::Top);
+    let scene = t.saved_scene();
+    let id = scene["groups"][1]["uid"].as_str().unwrap();
+    t.app.select_outliner_row(id, Modifiers::NONE, false);
+    assert_eq!(t.app.solid_text_target().as_deref(), Some(id));
+    t
+}
+
+fn check_independent_signs(t: &InputTest, original: &Value, copies: usize) -> Value {
+    let scene = t.saved_scene();
+    let groups = scene["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), copies + 2, "{:?}", t.app.error);
+    assert_eq!(groups[0], original["groups"][0]);
+    assert_eq!(groups[1], original["groups"][1]);
+    let source = &groups[1];
+    let mut ids = std::collections::HashSet::new();
+    let mut meshes = std::collections::HashSet::new();
+    for sign in &groups[1..] {
+        assert!(ids.insert(sign["uid"].as_str().unwrap()));
+        assert_eq!(sign["layer"], "Signs");
+        assert_eq!(sign["text3d"]["settings"], source["text3d"]["settings"]);
+        let letters = sign["text3d"]["letters"].as_array().unwrap();
+        let children = sign["children"].as_array().unwrap();
+        assert_eq!(letters.len(), 8);
+        assert_eq!(children.len(), letters.len());
+        for (i, (record, child)) in letters.iter().zip(children).enumerate() {
+            assert!(ids.insert(child["uid"].as_str().unwrap()));
+            assert!(meshes.insert(child["proto"].as_u64().unwrap()));
+            assert_eq!(record[0], child["uid"]);
+            assert_eq!(record[1], child["name"]);
+            assert_eq!(record[2], source["text3d"]["letters"][i][2]);
+        }
+    }
+    scene
+}
+
+fn rebuild_last_sign_after_reopen(t: &mut InputTest, copied: &Value) {
+    t.reopen();
+    assert_eq!(&t.saved_scene(), copied);
+    let index = copied["groups"].as_array().unwrap().len() - 1;
+    let copy = &copied["groups"][index];
+    let id = copy["uid"].as_str().unwrap();
+    t.app.select_outliner_row(id, Modifiers::NONE, false);
+    assert_eq!(t.app.solid_text_target().as_deref(), Some(id));
+    t.lettering_dialog(true, Some("O8墙"));
+    let edited = t.saved_scene();
+    for i in 0..index {
+        assert_eq!(edited["groups"][i], copied["groups"][i]);
+    }
+    let rebuilt = &edited["groups"][index];
+    assert_eq!(rebuilt["uid"], id);
+    assert_eq!(rebuilt["xform"], copy["xform"]);
+    assert_eq!(rebuilt["text3d"]["settings"]["text"], "O8墙");
+    assert_eq!(rebuilt["children"].as_array().unwrap().len(), 3);
+    regroup_shortcut(t, Key::Z, false);
+    assert_eq!(&t.saved_scene(), copied);
+    regroup_shortcut(t, Key::Y, false);
+    t.reopen();
+    assert_eq!(t.saved_scene(), edited);
+}
+
+#[test]
+fn lettering_copy_move_rebuilds_only_the_translated_sign_after_reopen() {
+    let mut t = editable_sign_fixture();
+    let before = t.saved_scene();
+    t.key(Key::M);
+    t.point([3., 2., 1.]);
+    crate::CONTROL_PRESS.set(true);
+    t.step(vec![]);
+    assert!(t.app.alternate_mode);
+    t.enter("2m,0,0");
+    let one = check_independent_signs(&t, &before, 1);
+    assert_ne!(one["groups"][1]["xform"], one["groups"][2]["xform"]);
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), before);
+    regroup_shortcut(&mut t, Key::Y, false);
+    assert_eq!(t.saved_scene(), one);
+    rebuild_last_sign_after_reopen(&mut t, &one);
+}
+
+fn check_sign_array_history(t: &mut InputTest, before: &Value) {
+    let one = check_independent_signs(t, before, 1);
+    t.enter("3x");
+    let three = check_independent_signs(t, before, 3);
+    t.replace_array("2x");
+    let two = check_independent_signs(t, before, 2);
+    for (key, state) in [
+        (Key::Z, &three), (Key::Z, &one), (Key::Z, before),
+        (Key::Y, &one), (Key::Y, &three), (Key::Y, &two),
+    ] {
+        regroup_shortcut(t, key, false);
+        assert_eq!(&t.saved_scene(), state);
+    }
+    rebuild_last_sign_after_reopen(t, &two);
+}
+
+#[test]
+fn lettering_copy_rotate_array_keeps_the_turned_letters_editable_after_relayout() {
+    let mut t = editable_sign_fixture();
+    let before = t.saved_scene();
+    t.key(Key::Q);
+    t.key(Key::ArrowUp);
+    t.point([5., 4., 1.]);
+    t.point([7., 4., 1.]);
+    crate::CONTROL_PRESS.set(true);
+    t.step(vec![]);
+    assert!(t.app.alternate_mode);
+    t.enter("90°");
+    let first = t.saved_scene();
+    let pose = first["groups"][2]["xform"].as_array().expect("rotated sign");
+    assert_ne!(pose[..12], before["groups"][1]["xform"].as_array().unwrap()[..12]);
+    check_sign_array_history(&mut t, &before);
+}
+
+#[test]
+fn lettering_copy_same_project_clipboard_array_preserves_the_original_glyphs() {
+    let mut t = editable_sign_fixture();
+    let before = t.saved_scene();
+    assert!(t.app.enabled(Action::Copy, &t.ctx));
+    t.clipboard_key(Key::C);
+    assert!(t.app.enabled(Action::Paste, &t.ctx));
+    assert_eq!(t.saved_scene(), before);
+    t.clipboard_key(Key::V);
+    assert!(t.app.paste_pending);
+    t.hover([5., 2., 1.]);
+    t.point([5., 2., 1.]);
+    t.step(vec![]);
+    assert!(!t.app.paste_pending);
+    check_sign_array_history(&mut t, &before);
+}
+
+#[test]
+fn hover_delete_face_or_seam_reviews_one_pick_and_respects_preselection() {
+    for (x, preselected) in [(0.5, false), (1., false), (1., true)] {
+        let mut t = InputTest::new();
+        t.app.chinese = false;
+        let before = t.saved_scene();
+        let edges = t.edges();
+        if preselected {
+            t.click(0.5, 0.5);
+        } else {
+            assert!(t.app.selected.is_empty());
+        }
+        t.hover([x, 0.5, 0.]);
+        t.key(Key::Delete);
+        assert!(matches!(t.app.dialog, Some(actions::Dialog::Remove(_))));
+        assert_eq!(t.saved_scene(), before);
+        t.modal_button("Confirm deletion");
+        t.step(vec![]);
+        let after = t.saved_scene();
+        let face = preselected || x == 0.5;
+        assert_eq!(after["protos"][0]["faces"].as_array().unwrap().len(), 1);
+        if face {
+            assert_eq!(t.edges(), edges);
+        } else {
+            assert_eq!(t.edges().len(), edges.len() - 1);
+        }
+        regroup_shortcut(&mut t, Key::Z, false);
+        assert_eq!(t.saved_scene(), before);
+        let restored = t.app.part_selection.as_ref().expect("single reviewed pick");
+        if face {
+            assert_eq!(restored.faces, [0]);
+            assert!(restored.edges.is_empty());
+        } else {
+            assert_eq!(restored.counts(), [0, 1, 0]);
+        }
+        regroup_shortcut(&mut t, Key::Y, false);
+        assert_eq!(t.saved_scene(), after);
+        t.reopen();
+        assert_eq!(t.saved_scene(), after);
+    }
+}
+
+#[test]
+fn hover_delete_escape_and_invalid_targets_leave_no_selection_or_review() {
+    let mut t = InputTest::new();
+    let before = t.saved_scene();
+    let face = [0.5, 0.5, 0.];
+    t.hover(face);
+    t.key(Key::Delete);
+    assert!(matches!(t.app.dialog, Some(actions::Dialog::Remove(_))));
+    t.dialog_key(Key::Escape, None);
+    assert!(t.app.selected.is_empty() && t.app.part_selection.is_none());
+
+    let ignored = |t: &mut InputTest| {
+        t.key(Key::Delete);
+        assert!(t.app.dialog.is_none());
+        assert!(t.app.selected.is_empty() && t.app.part_selection.is_none());
+        assert_eq!(t.saved_scene(), before);
+    };
+    for p in [[2.25, 0.5, 0.], [0., 0., 0.]] {
+        t.hover(face);
+        t.hover(p);
+        ignored(&mut t);
+    }
+    t.hover(face);
+    t.step(vec![Input::PointerGone]);
+    ignored(&mut t);
+    t.hover(face);
+    t.editor_input(vec![Input::PointerMoved(egui::pos2(820., 250.))], true);
+    ignored(&mut t);
+    t.hover(face);
+    t.key(Key::L);
+    assert_eq!(t.app.tool, Tool::Line);
+    ignored(&mut t);
+}
+
+#[test]
+fn hover_delete_site_paths_block_the_underlying_face_only_under_the_pointer() {
+    let mut t = InputTest::new();
+    t.app.edit(&t.ctx, json!({"op":"site_path","points":[
+        {"mode":"local","values":[0.1,0.5,0.]},
+        {"mode":"local","values":[0.9,0.5,0.]}
+    ],"closed":false,"name":"Track"}));
+    t.step(vec![]);
+    t.reopen();
+    t.view(crate::viewport::CubeFace::Top);
+    assert_eq!(t.app.site.eraser_paths(t.app.modeling.revision()).len(), 1);
+    let before = t.saved_scene();
+    t.hover([0.5, 0.5, 0.]);
+    t.key(Key::Delete);
+    assert!(t.app.dialog.is_none() && t.app.selected.is_empty());
+    t.hover([0.5, 0.25, 0.]);
+    t.key(Key::Delete);
+    assert!(matches!(t.app.dialog, Some(actions::Dialog::Remove(_))));
+    t.dialog_key(Key::Escape, None);
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn hover_delete_does_not_commit_a_stale_pick_or_clear_a_new_selection() {
+    let mut t = InputTest::new();
+    let before = t.saved_scene();
+    t.hover([0.5, 0.5, 0.]);
+    t.key(Key::Delete);
+    let Some(actions::Dialog::Remove(mut review)) = t.app.dialog.take() else {
+        panic!("expected review");
+    };
+    t.key(Key::Escape);
+    t.click(1.5, 0.5);
+    let current = t.app.part_selection.clone().unwrap();
+    t.app.submit_removal(&t.ctx, &mut review);
+    assert!(!t.app.busy);
+    assert!(std::sync::Arc::ptr_eq(&current, t.app.part_selection.as_ref().unwrap()));
+    assert_eq!(t.saved_scene(), before);
+}
+
+#[test]
+fn hover_delete_closed_group_reviews_the_whole_group_only() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"rectangle","size":[1,1]},
+        {"op":"rectangle","origin":[2,0,0],"size":[1,1]}
+    ]));
+    t.app.chinese = false;
+    for _ in 0..3 {
+        t.click(2.5, 0.5);
+    }
+    regroup_shortcut(&mut t, Key::G, false);
+    let group = t.app.selected.clone();
+    assert!(t.app.enabled(Action::Explode, &t.ctx));
+    t.key(Key::Escape);
+    assert!(t.app.selected.is_empty());
+    let before = t.saved_scene();
+    t.hover([2.5, 0.5, 0.]);
+    t.key(Key::Delete);
+    assert!(matches!(t.app.dialog, Some(actions::Dialog::Remove(_))));
+    assert_eq!(t.saved_scene(), before);
+    t.modal_button("Confirm deletion");
+    t.step(vec![]);
+    assert_eq!(t.edges().len(), 4);
+    assert!(t.edges().iter().flatten().all(|p| p[0] <= 1.));
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), before);
+    assert_eq!(t.app.selected, group);
+    assert!(t.app.enabled(Action::Explode, &t.ctx));
+}
+
+fn review_whole_sign(t: &mut InputTest, cut: bool) -> Value {
+    let before = t.saved_scene();
+    let original = t.app.solid_text_target().unwrap();
+    let review = |t: &mut InputTest| {
+        if cut {
+            assert!(t.app.enabled(Action::Cut, &t.ctx));
+            t.clipboard_key(Key::X);
+        } else {
+            t.key(Key::Delete);
+        }
+        assert!(matches!(t.app.dialog, Some(actions::Dialog::Remove(_))));
+    };
+    review(t);
+    t.dialog_input(Key::Enter, None);
+    assert!(matches!(t.app.dialog, Some(actions::Dialog::Remove(_))));
+    assert_eq!(t.saved_scene(), before);
+    t.modal_button("Cancel");
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+    assert_eq!(t.app.selected, [original.clone()]);
+    assert!(t.app.pending_cut.is_none() && t.app.current_clip().is_none());
+
+    review(t);
+    t.modal_button(if cut { "Cut and delete" } else { "Confirm deletion" });
+    t.step(vec![]);
+    let removed = t.saved_scene();
+    assert_eq!(removed["groups"], json!([before["groups"][0]]));
+    assert!(t.app.selected.is_empty() && t.app.part_selection.is_none());
+    regroup_shortcut(t, Key::Z, false);
+    assert_eq!(t.saved_scene(), before);
+    assert_eq!(t.app.solid_text_target(), Some(original));
+    regroup_shortcut(t, Key::Y, false);
+    assert_eq!(t.saved_scene(), removed);
+    assert!(t.app.selected.is_empty() && t.app.part_selection.is_none());
+    before
+}
+
+#[test]
+fn lettering_removal_delete_reviews_the_entire_sign_and_restores_selection_on_undo() {
+    let mut t = editable_sign_fixture();
+    review_whole_sign(&mut t, false);
+    assert!(t.app.current_clip().is_none());
+    let removed = t.saved_scene();
+    t.reopen();
+    assert_eq!(t.saved_scene(), removed);
+}
+
+#[test]
+fn lettering_removal_cut_pastes_in_place_and_rebuilds_only_the_new_copy() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"box","size":[10,8,1]},
+        {"op":"define_material","name":"Clay","rgb":[192,84,41]},
+        {"op":"define_layer","name":"Signs"},
+        {"op":"activate_layer","name":"Signs"}
+    ]));
+    t.app.chinese = false;
+    t.lettering_dialog(false, None);
+    t.point([3., 2., 1.]);
+    t.key(Key::Space);
+    let sign = t.saved_scene()["groups"][1]["uid"].as_str().unwrap().to_owned();
+    tree_paint_edit(&mut t, std::slice::from_ref(&sign), Some("Clay"));
+    t.app.select_outliner_row(&sign, Modifiers::NONE, false);
+    let before = review_whole_sign(&mut t, true);
+    assert_eq!(before["groups"][1]["material"]["mat"], "Clay");
+    assert!(t.app.enabled(Action::PasteInPlace, &t.ctx));
+    t.app.run(&t.ctx, Action::PasteInPlace);
+    t.step(vec![]);
+    let placed = t.saved_scene();
+    let restored = &placed["groups"][1];
+    for key in ["material", "layer", "xform"] {
+        assert_eq!(restored[key], before["groups"][1][key]);
+    }
+    assert_eq!(restored["text3d"]["settings"], before["groups"][1]["text3d"]["settings"]);
+    t.clipboard_key(Key::V);
+    assert!(t.app.paste_pending);
+    t.point([6., 2., 1.]);
+    t.step(vec![]);
+    let copied = check_independent_signs(&t, &placed, 1);
+    assert_eq!(copied["groups"][2]["material"], restored["material"]);
+    assert_ne!(copied["groups"][2]["xform"], restored["xform"]);
+    rebuild_last_sign_after_reopen(&mut t, &copied);
+}
+
+#[test]
+fn lettering_removal_hover_never_targets_signs_and_individual_paint_blocks_review() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_material","name":"Clay","rgb":[192,84,41]},
+        {"op":"rectangle","size":[1,1]}
+    ]));
+    t.lettering_dialog(false, Some("I"));
+    t.point([0.5, 0.4, 0.]);
+    t.key(Key::Space);
+    t.view(crate::viewport::CubeFace::Top);
+    let before = t.saved_scene();
+    let id = before["groups"][1]["uid"].as_str().unwrap();
+    let glyph = [0.5, 0.53, 0.05];
+    let refuse_hover = |t: &mut InputTest| {
+        t.app.run(&t.ctx, Action::SelectNone);
+        t.step(vec![]);
+        t.hover(glyph);
+        t.key(Key::Delete);
+        assert!(t.app.dialog.is_none() && t.app.selected.is_empty());
+        t.time += 0.8;
+        t.point(glyph);
+        assert_eq!(t.app.selected, [id]);
+    };
+    refuse_hover(&mut t);
+    assert_eq!(t.saved_scene(), before);
+    assert_eq!(t.app.solid_text_target().as_deref(), Some(id));
+    t.point(glyph);
+    assert_eq!(t.app.python_console.edit_ids, [id]);
+    t.key(Key::B);
+    t.app.paint_material = Some("Clay".into());
+    t.point(glyph);
+    let painted = t.saved_scene();
+    assert_ne!(painted, before);
+    t.reopen();
+    t.view(crate::viewport::CubeFace::Top);
+    refuse_hover(&mut t);
+    assert!(t.app.solid_text_target().is_none());
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    for events in [InputTest::clipboard_events(Key::X), vec![Input::Key {
+        key: Key::Delete, physical_key: Some(Key::Delete), pressed: true,
+        repeat: false, modifiers: Modifiers::NONE,
+    }]] {
+        t.process_input(events);
+        assert!(t.app.dialog.is_none() && t.app.pending_cut.is_none());
+        assert!(t.app.current_clip().is_none());
+        assert_eq!(t.app.selected, [id]);
+        assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+        assert_eq!(t.saved_scene(), painted);
+        t.app.error = None;
+    }
+}
+
+#[test]
+fn lettering_removal_mixed_cut_pastes_an_editable_sign_and_rejoins_the_surviving_family() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"box","size":[10,8,1]},
+        {"op":"rectangle","as":"p","origin":[7,5,1],"size":[0.5,0.5]},
+        {"op":"make_component","target":{"ref":"p"}},
+        {"op":"instance","target":{"ref":"p"},"origin":[9,5,1]}
+    ]));
+    t.app.chinese = false;
+    t.lettering_dialog(false, Some("I"));
+    t.point([3., 2., 1.]);
+    t.key(Key::Space);
+    let before = t.saved_scene();
+    let sign = &before["groups"][3];
+    let id = sign["uid"].as_str().unwrap();
+    let first = before["groups"][1]["uid"].as_str().unwrap();
+    t.app.select_outliner_row(id, Modifiers::NONE, false);
+    t.app.select_outliner_row(first, Modifiers::CTRL, false);
+    assert_eq!(t.app.selected.len(), 2);
+    assert!(t.app.enabled(Action::Cut, &t.ctx));
+    t.clipboard_key(Key::X);
+    t.modal_button("Cut and delete");
+    t.step(vec![]);
+    let cut = t.saved_scene();
+    assert_eq!(cut["groups"].as_array().unwrap().len(), 2);
+    assert_eq!(cut["groups"][1]["uid"], before["groups"][2]["uid"]);
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), before);
+    assert_eq!(t.app.selected.len(), 2);
+    assert!(t.app.selected.iter().all(|s| s == id || s == first));
+    regroup_shortcut(&mut t, Key::Y, false);
+    assert_eq!(t.saved_scene(), cut);
+    assert!(t.app.enabled(Action::PasteInPlace, &t.ctx));
+    t.app.run(&t.ctx, Action::PasteInPlace);
+    t.step(vec![]);
+    let placed = t.saved_scene();
+    t.reopen();
+    assert_eq!(t.saved_scene(), placed);
+    let groups = placed["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 4);
+    let family: Vec<_> = groups.iter().filter(|g| g["component"] == true).collect();
+    assert_eq!(family.len(), 2);
+    assert_eq!(family[0]["proto"], family[1]["proto"]);
+    assert_eq!(family[0]["xform"], before["groups"][2]["xform"]);
+    assert_eq!(family[1]["xform"], before["groups"][1]["xform"]);
+    let pasted = groups.iter().find(|g| g["text3d"].is_object()).unwrap();
+    assert_eq!(pasted["text3d"]["settings"], sign["text3d"]["settings"]);
+    assert_eq!(pasted["xform"], sign["xform"]);
+    let id = pasted["uid"].as_str().unwrap();
+    t.app.select_outliner_row(id, Modifiers::NONE, false);
+    assert_eq!(t.app.solid_text_target().as_deref(), Some(id));
+}
+
+fn selected_terrain_hill() -> InputTest {
+    let mut t = InputTest::drawing(json!([]));
+    t.terrain_menu("Create grid");
+    t.enter("500mm");
+    t.point([0.; 3]);
+    t.enter("3m × 2m");
+    t.view(crate::viewport::CubeFace::Top);
+    t.terrain_menu("Deform ground");
+    t.enter("1m");
+    t.point([1.5, 1., 0.]);
+    t.enter("600mm");
+    t.key(Key::Space);
+    let id = t.app.objects[0].id.clone();
+    t.app.edit(&t.ctx, json!({"op":"terrain_settings","terrain_id":id,"spacing":0.1}));
+    t.step(vec![]);
+    t.time += 0.8;
+    t.point([0.25, 0.125, 0.]);
+    assert_eq!(t.app.selected, [id.clone()]);
+    assert!(t.app.terrain_group(&id) && !t.app.local_selection());
+    t
+}
+
+fn check_hill_copies(t: &InputTest, before: &Value, count: usize) -> Value {
+    let scene = t.saved_scene();
+    let groups = scene["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), count + 1, "{:?}", t.app.error);
+    assert_eq!(groups[0], before["groups"][0]);
+    let mut ids = std::collections::HashSet::new();
+    let mut meshes = std::collections::HashSet::new();
+    for hill in groups {
+        let id = hill["uid"].as_str().unwrap();
+        assert!(t.app.terrain_group(id));
+        assert!(ids.insert(id));
+        assert_eq!(hill["terrain"]["show_contours"], true);
+        assert_eq!(hill["terrain"]["spacing"], 0.1);
+        let surface = &hill["children"][0];
+        assert!(ids.insert(surface["uid"].as_str().unwrap()));
+        assert!(meshes.insert(surface["proto"].as_u64().unwrap()));
+    }
+    scene
+}
+
+fn lower_one_hill_after_reopen(t: &mut InputTest, scene: &Value, peak: [f32; 3]) {
+    t.reopen();
+    assert_eq!(&t.saved_scene(), scene);
+    t.view(crate::viewport::CubeFace::Top);
+    t.terrain_menu("Deform ground");
+    t.enter("1m");
+    t.point(peak);
+    t.enter("-100mm");
+    let lowered = t.saved_scene();
+    assert_ne!(lowered, *scene);
+    let edges = t.edges();
+    assert!(edges.iter().flatten().any(|p| *p == [1.5, 1., 0.6]));
+    assert!(edges.iter().flatten().any(|p| *p == [peak[0], peak[1], 0.5]));
+    for (i, group) in scene["groups"].as_array().unwrap().iter().enumerate() {
+        let proto = group["children"][0]["proto"].as_u64().unwrap() as usize;
+        assert_eq!(lowered["groups"][i]["terrain"], group["terrain"]);
+        assert_eq!(lowered["groups"][i]["uid"], group["uid"]);
+        assert_eq!(lowered["protos"][proto] != scene["protos"][proto], i == 1);
+    }
+    let copy = &scene["groups"][1]["uid"];
+    t.app.edit(&t.ctx, json!({"op":"terrain_settings","terrain_id":copy,"show_contours":false}));
+    t.step(vec![]);
+    let hidden = t.saved_scene();
+    assert!(t.edges().len() < edges.len());
+    assert_eq!(hidden["groups"][1]["terrain"]["show_contours"], false);
+    assert_eq!(hidden["groups"][0], scene["groups"][0]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), hidden);
+}
+
+#[test]
+fn terrain_group_move_and_turn_arrays_keep_independent_editable_hills() {
+    for rotate in [false, true] {
+        let mut t = selected_terrain_hill();
+        let before = t.saved_scene();
+        if rotate {
+            t.key(Key::Q);
+            t.key(Key::ArrowUp);
+            t.point([0.; 3]);
+            t.point([1., 0., 0.]);
+        } else {
+            t.key(Key::M);
+            t.point([0.; 3]);
+        }
+        crate::CONTROL_PRESS.set(true);
+        t.step(vec![]);
+        assert!(t.app.alternate_mode);
+        t.enter(if rotate { "90°" } else { "0,3m,0" });
+        let one = check_hill_copies(&t, &before, 1);
+        t.enter("3x");
+        let three = check_hill_copies(&t, &before, 3);
+        t.replace_array("2x");
+        let two = check_hill_copies(&t, &before, 2);
+        for (key, scene) in [
+            (Key::Z, &three), (Key::Z, &one), (Key::Z, &before),
+            (Key::Y, &one), (Key::Y, &three), (Key::Y, &two),
+        ] {
+            regroup_shortcut(&mut t, key, false);
+            assert_eq!(&t.saved_scene(), scene);
+        }
+        let peak = if rotate { [-1., 1.5, 0.6] } else { [1.5, 4., 0.6] };
+        lower_one_hill_after_reopen(&mut t, &two, peak);
+    }
+}
+
+#[test]
+fn terrain_group_same_project_clipboard_reopens_and_sculpts_the_copy_only() {
+    let mut t = selected_terrain_hill();
+    let before = t.saved_scene();
+    t.clipboard_key(Key::C);
+    assert!(t.app.current_clip().is_some());
+    t.clipboard_key(Key::V);
+    assert!(t.app.paste_pending);
+    t.point([3., 0., 0.]);
+    t.step(vec![]);
+    let placed = check_hill_copies(&t, &before, 1);
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), before);
+    regroup_shortcut(&mut t, Key::Y, false);
+    assert_eq!(t.saved_scene(), placed);
+    lower_one_hill_after_reopen(&mut t, &placed, [4.5, 1., 0.6]);
+}
+
+#[test]
+fn terrain_group_hover_cannot_erase_and_review_requires_a_fresh_button_click() {
+    for cut in [false, true] {
+        let mut t = selected_terrain_hill();
+        let original = t.app.selected.clone();
+        let before = t.saved_scene();
+        let edges = t.edges();
+        t.key(Key::Escape);
+        assert!(t.app.selected.is_empty());
+        t.hover([0.25, 0.125, 0.]);
+        t.key(Key::Delete);
+        assert!(t.app.dialog.is_none() && t.app.selected.is_empty());
+        t.time += 0.8;
+        t.point([0.25, 0.125, 0.]);
+        let review = |t: &mut InputTest| {
+            assert_eq!(t.app.selected, original);
+            if cut {
+                t.clipboard_key(Key::X);
+            } else {
+                t.key(Key::Delete);
+            }
+            assert!(matches!(t.app.dialog, Some(actions::Dialog::Remove(_))));
+        };
+        review(&mut t);
+        t.dialog_input(Key::Enter, None);
+        assert!(t.app.dialog.is_some());
+        t.modal_button("Cancel");
+        t.step(vec![]);
+        assert_eq!(t.saved_scene(), before);
+        assert!(t.app.current_clip().is_none());
+        review(&mut t);
+        t.modal_button(if cut { "Cut and delete" } else { "Confirm deletion" });
+        t.step(vec![]);
+        let removed = t.saved_scene();
+        assert!(t.edges().is_empty() && t.app.selected.is_empty());
+        regroup_shortcut(&mut t, Key::Z, false);
+        assert_eq!(t.saved_scene(), before);
+        assert_eq!(t.app.selected, original);
+        regroup_shortcut(&mut t, Key::Y, false);
+        assert_eq!(t.saved_scene(), removed);
+        assert!(t.app.selected.is_empty());
+        if cut {
+            assert!(t.app.enabled(Action::PasteInPlace, &t.ctx));
+            t.app.run(&t.ctx, Action::PasteInPlace);
+            t.step(vec![]);
+            let restored = t.saved_scene();
+            for key in ["terrain", "xform", "layer"] {
+                assert_eq!(restored["groups"][0][key], before["groups"][0][key]);
+            }
+            assert_eq!(t.edges(), edges);
+            t.reopen();
+            assert_eq!(t.saved_scene(), restored);
+            assert!(t.app.terrain_group(&t.app.objects[0].id));
+        } else {
+            assert!(t.app.current_clip().is_none());
+            t.reopen();
+            assert_eq!(t.saved_scene(), removed);
+        }
+    }
+}
+
+#[test]
+fn terrain_group_viewport_and_tree_picks_aim_contours_at_the_selected_hill() {
+    let mut t = selected_terrain_hill();
+    t.clipboard_key(Key::C);
+    t.clipboard_key(Key::V);
+    t.point([3., 0., 0.]);
+    t.step(vec![]);
+    t.reopen();
+    t.view(crate::viewport::CubeFace::Top);
+    let before = t.saved_scene();
+    let groups = &before["groups"];
+    assert_eq!(groups[0]["name"], groups[1]["name"]);
+    t.app.chinese = false;
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Terrain));
+    for index in [0usize, 1] {
+        let id = groups[index]["uid"].as_str().unwrap();
+        if index == 0 {
+            t.point([0.25, 0.125, 0.]);
+        } else {
+            t.app.select_outliner_row(id, Modifiers::NONE, false);
+        }
+        assert_eq!(t.app.selected, [id]);
+        t.terrain_controls(&["Show"]);
+        let changed = t.saved_scene();
+        assert_eq!(changed["groups"][index]["terrain"]["show_contours"], false);
+        assert_eq!(changed["groups"][1 - index], groups[1 - index]);
+        regroup_shortcut(&mut t, Key::Z, false);
+        assert_eq!(t.saved_scene(), before);
+    }
+}
+
+#[test]
+fn terrain_group_saved_profile_blocks_removal_before_review() {
+    let mut t = selected_terrain_hill();
+    let id = t.app.selected[0].clone();
+    t.app.run(&t.ctx, Action::TerrainProfile);
+    t.point([0.25, 1., 0.]);
+    t.point([2.75, 1., 0.]);
+    let profile = t.survey_profile();
+    let before = t.saved_scene();
+    t.reopen();
+    t.app.run(&t.ctx, Action::ShowPanel(Panel::Terrain));
+    assert_eq!(t.survey_profile(), profile);
+    t.app.select_outliner_row(&id, Modifiers::NONE, false);
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    for events in [InputTest::clipboard_events(Key::X), vec![Input::Key {
+        key: Key::Delete, physical_key: Some(Key::Delete), pressed: true,
+        repeat: false, modifiers: Modifiers::NONE,
+    }]] {
+        t.process_input(events);
+        let message = t.app.error.take().expect("explain the attached terrain profile");
+        assert!(message.to_lowercase().contains("profile"), "{message}");
+        assert!(t.app.dialog.is_none() && t.app.pending_cut.is_none());
+        assert!(t.app.current_clip().is_none());
+        assert_eq!(t.app.selected, [id.clone()]);
+        assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+        assert_eq!(t.saved_scene(), before);
+    }
+}
+
+#[test]
+fn terrain_group_survey_move_copy_does_not_reframe_the_camera() {
+    let mut t = InputTest::drawing(json!([]));
+    let csv = "A;8600000;500000;5\nB;8600000;500020;5\nC;8600020;500030;6";
+    t.app.test_survey_file(&t.ctx, csv, true);
+    t.step(vec![]);
+    t.app.poll_terrain(&t.ctx);
+    t.step(vec![]);
+    t.view(crate::viewport::CubeFace::Top);
+    let before = t.saved_scene();
+    let id = before["groups"][0]["uid"].as_str().unwrap();
+    t.app.select_outliner_row(id, Modifiers::NONE, false);
+    let camera = t.app.viewport.camera_pose();
+    t.key(Key::M);
+    t.point([0.; 3]);
+    crate::CONTROL_PRESS.set(true);
+    t.step(vec![]);
+    t.enter("100m,0,0");
+    t.app.poll_terrain(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.app.viewport.camera_pose(), camera);
+    let copied = t.saved_scene();
+    assert_eq!(copied["groups"].as_array().unwrap().len(), 2);
+    assert_eq!(copied["groups"][0], before["groups"][0]);
+    assert_eq!(copied["groups"][1]["terrain"], before["groups"][0]["terrain"]);
+    assert_eq!(copied["site"], before["site"]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), copied);
+}
+
+#[test]
+fn terrain_group_locked_layer_never_exposes_an_editable_surface() {
+    let mut t = selected_terrain_hill();
+    let id = t.app.selected[0].clone();
+    t.app.edit(&t.ctx, json!({"op":"object_layer","ids":[id],"layer":"Site","create":true}));
+    t.step(vec![]);
+    t.app.edit(&t.ctx, json!({"op":"layer_lock","layer":"Site","locked":true}));
+    t.step(vec![]);
+    let locked = t.saved_scene();
+    assert_eq!(locked["groups"][0]["layer"], "Site");
+    t.reopen();
+    t.view(crate::viewport::CubeFace::Top);
+    t.point([0.25, 0.125, 0.]);
+    assert!(t.app.selected.is_empty() && t.app.part_selection.is_none());
+    t.clipboard_key(Key::X);
+    t.key(Key::Delete);
+    assert!(t.app.dialog.is_none() && t.app.current_clip().is_none());
+    assert_eq!(t.saved_scene(), locked);
+}
+
+fn assert_rebound_sign(source: &Value, placed: &Value) {
+    assert_ne!(placed["uid"], source["uid"]);
+    assert_eq!(placed["layer"], source["layer"]);
+    assert_eq!(placed["material"], source["material"]);
+    assert_eq!(placed["text3d"]["settings"], source["text3d"]["settings"]);
+    let letters = placed["text3d"]["letters"].as_array().unwrap();
+    let glyphs = placed["children"].as_array().unwrap();
+    assert_eq!(letters.len(), source["children"].as_array().unwrap().len());
+    assert_eq!(letters.len(), glyphs.len());
+    for (i, (letter, glyph)) in letters.iter().zip(glyphs).enumerate() {
+        assert_eq!(letter[0], glyph["uid"]);
+        assert_eq!(letter[1], glyph["name"]);
+        assert_eq!(letter[2], source["text3d"]["letters"][i][2]);
+        assert_ne!(glyph["uid"], source["children"][i]["uid"]);
+    }
+}
+
+#[test]
+fn lettering_transfer_copy_or_confirmed_cut_to_another_project_keeps_the_source_independent() {
+    for cut in [false, true] {
+        let mut t = editable_sign_fixture();
+        let original = if cut {
+            review_whole_sign(&mut t, true)
+        } else {
+            let before = t.saved_scene();
+            t.clipboard_key(Key::C);
+            assert_eq!(t.saved_scene(), before);
+            before
+        };
+        let source = t.app.session.clone().unwrap();
+        let revision = t.app.modeling.revision().unwrap().to_owned();
+        let saved = t.app.native.as_ref().unwrap().save(&source, &revision, None).unwrap();
+        t.app.create_project(&t.ctx, DocumentAction::New);
+        t.step(vec![]);
+        assert_ne!(t.app.session.as_ref(), Some(&source));
+        t.app.edit(&t.ctx, json!({"op":"layer_add","name":"Signs"}));
+        t.step(vec![]);
+        t.view(crate::viewport::CubeFace::Top);
+        let empty = t.saved_scene();
+        assert!(t.app.enabled(Action::PasteInPlace, &t.ctx));
+        for cancel in [true, false] {
+            t.clipboard_key(Key::V);
+            assert!(t.app.paste_pending);
+            t.hover([0.25, 0.5, 0.]);
+            assert_eq!(t.saved_scene(), empty);
+            if cancel {
+                t.key(Key::Escape);
+                assert!(!t.app.paste_pending);
+                assert_eq!(t.saved_scene(), empty);
+            } else {
+                t.click(0.25, 0.5);
+                t.step(vec![]);
+            }
+        }
+        let placed = t.saved_scene();
+        assert_eq!(placed["groups"].as_array().unwrap().len(), 1);
+        let sign = &original["groups"][1];
+        assert_rebound_sign(sign, &placed["groups"][0]);
+        // Re-spacing a foreign paste must use the frozen destination geometry.
+        // In the Cut case the source document no longer owns any of the glyphs.
+        t.enter("3x");
+        let three = t.saved_scene();
+        assert_eq!(three["groups"].as_array().unwrap().len(), 3, "{:?}", t.app.error);
+        t.replace_array("2x");
+        let two = t.saved_scene();
+        assert_eq!(two["groups"].as_array().unwrap().len(), 2);
+        for scene in [&three, &two] {
+            let mut ids = std::collections::HashSet::new();
+            for row in scene["groups"].as_array().unwrap() {
+                assert_rebound_sign(sign, row);
+                assert!(ids.insert(&row["uid"]));
+                for child in row["children"].as_array().unwrap() {
+                    assert!(ids.insert(&child["uid"]));
+                }
+            }
+            assert_ne!(scene["groups"][0]["xform"], scene["groups"][1]["xform"]);
+        }
+        for (key, expected) in [
+            (Key::Z, &three), (Key::Z, &placed), (Key::Z, &empty),
+            (Key::Y, &placed), (Key::Y, &three), (Key::Y, &two),
+        ] {
+            regroup_shortcut(&mut t, key, false);
+            assert_eq!(&t.saved_scene(), expected);
+        }
+        rebuild_last_sign_after_reopen(&mut t, &two);
+        assert_eq!(t.app.native.as_ref().unwrap().save(&source, &revision, None).unwrap(), saved);
+    }
+}
+
+fn painted_sign_project() -> InputTest {
+    let mut t = InputTest::drawing(json!([
+        {"op":"define_material","name":"Clay","rgb":[192,84,41]},
+        {"op":"define_layer","name":"Signs"},
+        {"op":"activate_layer","name":"Signs"}
+    ]));
+    t.app.chinese = false;
+    t.lettering_dialog(false, None);
+    t.point([0.; 3]);
+    t.key(Key::Space);
+    let id = t.saved_scene()["groups"][0]["uid"].as_str().unwrap().to_owned();
+    tree_paint_edit(&mut t, std::slice::from_ref(&id), Some("Clay"));
+    assert_eq!(t.saved_scene()["groups"][0]["material"]["mat"], "Clay");
+    t.app.select_outliner_row(&id, Modifiers::NONE, false);
+    assert_eq!(t.app.solid_text_target(), Some(id));
+    t
+}
+
+fn check_single_root_insertion(mut t: InputTest, edit_after_reopen: fn(&mut InputTest, &Value, &Value)) {
+    let original = t.saved_scene();
+    let source = t.app.session.clone().unwrap();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    let saved = t.app.native.as_ref().unwrap().save(&source, &revision, None).unwrap();
+    let name = t.app.document_name.clone();
+    t.clipboard_key(Key::C);
+    let clip = t.app.current_clip().unwrap().frozen.clone().unwrap();
+    t.app.create_project(&t.ctx, DocumentAction::New);
+    t.step(vec![]);
+    t.view(crate::viewport::CubeFace::Top);
+    let before = t.saved_scene();
+    for cancel in [true, false] {
+        t.app.run(&t.ctx, Action::InsertModel);
+        t.modal_button(&name);
+        t.library_frame(vec![]);
+        assert!(t.app.model_insert_active(), "{:?}", t.app.error);
+        t.hover([0.5, 0., 0.]);
+        assert_eq!(t.saved_scene(), before);
+        if cancel {
+            t.key(Key::Escape);
+            assert!(!t.app.component_placement_active());
+            assert_eq!(t.saved_scene(), before);
+        } else {
+            t.click(0.5, 0.);
+            t.step(vec![]);
+        }
+    }
+    let placed = t.saved_scene();
+    assert_eq!(placed["groups"].as_array().unwrap().len(), 1);
+    let x = placed["groups"][0]["xform"][12].as_f64().unwrap();
+    assert!((x - original["groups"][0]["xform"][12].as_f64().unwrap() - 0.5).abs() < 1e-5);
+    assert!(std::sync::Arc::ptr_eq(&clip, t.app.current_clip().unwrap().frozen.as_ref().unwrap()));
+    regroup_shortcut(&mut t, Key::Z, false);
+    assert_eq!(t.saved_scene(), before);
+    regroup_shortcut(&mut t, Key::Y, false);
+    assert_eq!(t.saved_scene(), placed);
+    edit_after_reopen(&mut t, &original, &placed);
+    assert_eq!(t.app.native.as_ref().unwrap().save(&source, &revision, None).unwrap(), saved);
+}
+
+#[test]
+fn lettering_transfer_insert_single_sign_project_keeps_the_root_editable_and_the_clip_unchanged() {
+    check_single_root_insertion(painted_sign_project(), |t, original, placed| {
+        assert_rebound_sign(&original["groups"][0], &placed["groups"][0]);
+        rebuild_last_sign_after_reopen(t, placed);
+    });
+}
+
+#[test]
+fn terrain_transfer_insert_single_hill_keeps_contours_and_reopens() {
+    check_single_root_insertion(selected_terrain_hill(), |t, original, placed| {
+        let hill = &placed["groups"][0];
+        let source = &original["groups"][0];
+        assert_eq!(hill["terrain"], source["terrain"]);
+        assert_ne!(hill["uid"], source["uid"]);
+        assert_ne!(hill["children"][0]["uid"], source["children"][0]["uid"]);
+        t.reopen();
+        assert_eq!(&t.saved_scene(), placed);
+        assert!(t.app.terrain_group(hill["uid"].as_str().unwrap()));
+        t.view(crate::viewport::CubeFace::Top);
+        t.terrain_menu("Deform ground");
+        t.enter("1m");
+        t.point([2., 1., 0.6]);
+        t.enter("-100mm");
+        assert!(t.edges().iter().flatten().any(|p| *p == [2., 1., 0.5]));
+        assert_eq!(t.saved_scene()["groups"][0]["terrain"], hill["terrain"]);
+    });
+}
+
+#[test]
+fn lettering_transfer_never_wraps_signs_or_imports_terrain_with_survey() {
+    for terrain in [false, true] {
+        let mut t = if terrain {
+            let mut t = InputTest::drawing(json!([]));
+            let csv = "A;8600000;500000;5\nB;8600000;500020;5\nC;8600020;500030;6";
+            t.app.test_survey_file(&t.ctx, csv, true);
+            t.step(vec![]);
+            t.app.poll_terrain(&t.ctx);
+            t.step(vec![]);
+            let original = t.saved_scene();
+            assert!(original["groups"][0]["terrain"]["survey"].is_number());
+            let id = original["groups"][0]["uid"].as_str().unwrap();
+            t.app.select_outliner_row(id, Modifiers::NONE, false);
+            t
+        } else {
+            editable_sign_fixture()
+        };
+        t.app.chinese = false;
+        let name = t.app.document_name.clone();
+        t.clipboard_key(Key::C);
+        assert!(t.app.current_clip().is_some());
+        t.app.create_project(&t.ctx, DocumentAction::New);
+        t.step(vec![]);
+        t.view(crate::viewport::CubeFace::Top);
+        assert_eq!(t.app.enabled(Action::Paste, &t.ctx), !terrain);
+        let empty = t.saved_scene();
+        // Model insertion would wrap the board and lettering in a parent.
+        // A survey must remain in its source document, even for a single terrain.
+        t.app.run(&t.ctx, Action::InsertModel);
+        t.modal_button(&name);
+        assert!(!t.app.model_insert_active());
+        let error = t.app.error.take().unwrap();
+        assert!(error.contains(if terrain { "linked data" } else { "Copy the sign" }), "{error}");
+        t.app.chinese = true;
+        t.app.run(&t.ctx, Action::InsertModel);
+        t.modal_button(&name);
+        assert!(!t.app.model_insert_active());
+        let error = t.app.error.take().unwrap();
+        assert!(error.contains(if terrain { "关联数据" } else { "单独复制立体字组" }), "{error}");
+        t.app.chinese = false;
+        assert_eq!(t.saved_scene(), empty);
+        check_restricted_transfer_keys(&mut t, !terrain);
+    }
+}
+
+#[test]
+fn lettering_transfer_conflicting_material_preserves_the_destination_and_clipboard() {
+    let mut t = painted_sign_project();
+    t.clipboard_key(Key::C);
+    let clip = t.app.current_clip().unwrap().frozen.clone().unwrap();
+    t.app.create_project(&t.ctx, DocumentAction::New);
+    t.step(vec![]);
+    t.app.edit(&t.ctx, json!({"op":"layer_add","name":"Signs"}));
+    t.step(vec![]);
+    t.app.test_material_image(&t.ctx, "Clay", [1., 0.5]);
+    t.step(vec![]);
+    let before = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    assert!(t.app.enabled(Action::PasteInPlace, &t.ctx));
+    t.app.run(&t.ctx, Action::PasteInPlace);
+    t.process_input(vec![]);
+    assert!(t.app.error.is_some());
+    assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+    assert_eq!(t.saved_scene(), before);
+    assert!(std::sync::Arc::ptr_eq(&clip, t.app.current_clip().unwrap().frozen.as_ref().unwrap()));
+}
+
+#[test]
+fn terrain_transfer_copy_and_confirmed_cut_relayout_only_the_destination_hills() {
+    for cut in [false, true] {
+        let mut t = selected_terrain_hill();
+        let original = t.saved_scene();
+        if cut {
+            t.clipboard_key(Key::X);
+            t.modal_button("Cancel");
+            t.step(vec![]);
+            assert_eq!(t.saved_scene(), original);
+            assert!(t.app.current_clip().is_none());
+            t.clipboard_key(Key::X);
+            t.modal_button("Cut and delete");
+            t.step(vec![]);
+            assert!(t.edges().is_empty());
+        } else {
+            t.clipboard_key(Key::C);
+            assert_eq!(t.saved_scene(), original);
+        }
+        let source = t.app.session.clone().unwrap();
+        let revision = t.app.modeling.revision().unwrap().to_owned();
+        let saved = t.app.native.as_ref().unwrap().save(&source, &revision, None).unwrap();
+        t.app.create_project(&t.ctx, DocumentAction::New);
+        t.step(vec![]);
+        let empty = t.saved_scene();
+        assert!(t.app.enabled(Action::PasteInPlace, &t.ctx));
+        t.app.run(&t.ctx, Action::PasteInPlace);
+        t.step(vec![]);
+        let placed = t.saved_scene();
+        let a = &original["groups"][0];
+        let b = &placed["groups"][0];
+        assert_eq!(b["xform"], a["xform"]);
+        assert_eq!(b["terrain"], a["terrain"]);
+        assert_ne!(b["uid"], a["uid"]);
+        assert_ne!(b["children"][0]["uid"], a["children"][0]["uid"]);
+        t.view(crate::viewport::CubeFace::Top);
+        t.clipboard_key(Key::V);
+        assert!(t.app.paste_pending);
+        t.hover([3., 0., 0.]);
+        t.key(Key::Escape);
+        assert_eq!(t.saved_scene(), placed);
+        assert!(!t.app.paste_pending);
+        t.clipboard_key(Key::V);
+        t.point([3., 0., 0.]);
+        t.step(vec![]);
+        let first = check_hill_copies(&t, &placed, 1);
+        t.enter("3x");
+        let three = check_hill_copies(&t, &placed, 3);
+        t.replace_array("2x");
+        let two = check_hill_copies(&t, &placed, 2);
+        for (key, scene) in [
+            (Key::Z, &three), (Key::Z, &first), (Key::Z, &placed), (Key::Z, &empty),
+            (Key::Y, &placed), (Key::Y, &first), (Key::Y, &three), (Key::Y, &two),
+        ] {
+            regroup_shortcut(&mut t, key, false);
+            assert_eq!(&t.saved_scene(), scene);
+        }
+        lower_one_hill_after_reopen(&mut t, &two, [4.5, 1., 0.6]);
+        let hidden = t.saved_scene();
+        let id = hidden["groups"][1]["uid"].as_str().unwrap();
+        t.app.chinese = false;
+        t.app.run(&t.ctx, Action::ShowPanel(Panel::Terrain));
+        t.app.select_outliner_row(id, Modifiers::NONE, false);
+        t.terrain_controls(&["Show"]);
+        let shown = t.saved_scene();
+        assert_eq!(shown["groups"][1]["terrain"], b["terrain"]);
+        assert_eq!(shown["groups"][0], hidden["groups"][0]);
+        assert_eq!(shown["groups"][2], hidden["groups"][2]);
+        assert_eq!(shown["protos"], hidden["protos"]);
+        assert_eq!(t.app.native.as_ref().unwrap().save(&source, &revision, None).unwrap(), saved);
+    }
+}
+
+fn check_restricted_transfer_keys(t: &mut InputTest, nested: bool) {
+    // Keep a live face selected so a blocked shortcut cannot silently
+    // clear a preselection or re-target the imported object.
+    t.key(Key::R);
+    t.click(0., 0.);
+    t.click(1., 1.);
+    t.key(Key::Space);
+    if nested {
+        for _ in 0..3 {
+            t.click(0.5, 0.5);
+        }
+        regroup_shortcut(t, Key::G, false);
+        t.app.run(&t.ctx, Action::EnterGroup);
+        t.step(vec![]);
+        assert_eq!(t.app.edit_path.len(), 1);
+    }
+    t.time += 0.8;
+    t.click(0.5, 0.5);
+    let selected = t.app.selected.clone();
+    let parts = t.app.part_selection.as_ref().unwrap().split_owners();
+    let before = t.saved_scene();
+    let revision = t.app.modeling.revision().unwrap().to_owned();
+    assert!(!t.app.enabled(Action::Paste, &t.ctx));
+    assert!(!t.app.enabled(Action::PasteInPlace, &t.ctx));
+    for chinese in [false, true] {
+        t.app.chinese = chinese;
+        let needle = if nested { t.app.t("project root", "项目顶层") }
+            else { t.app.t("source project", "源项目") };
+        for in_place in [false, true] {
+            t.app.command_notice = None;
+            if in_place {
+                let modifiers = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::ALT;
+                let keys = [true, false].map(|pressed| Input::Key {
+                    key: Key::V, physical_key: Some(Key::V), pressed, repeat: false, modifiers,
+                });
+                t.with_modifiers(keys.into(), false, modifiers);
+            } else {
+                t.clipboard_key(Key::V);
+            }
+            let message = t.app.command_notice.as_ref().map(|(_, s)| s.as_str()).unwrap_or("");
+            assert!(message.contains(needle), "Ctrl+Alt={in_place}, wanted {needle}, got {message}");
+            assert!(!t.app.paste_pending && t.app.error.is_none());
+            assert_eq!(t.app.selected, selected);
+            assert_eq!(t.app.part_selection.as_ref().unwrap().split_owners(), parts);
+            assert_eq!(t.app.modeling.revision(), Some(revision.as_str()));
+            assert_eq!(t.saved_scene(), before);
+        }
+    }
+}
+
+#[test]
+fn terrain_transfer_bound_profile_stays_in_the_source_even_after_switching_tabs() {
+    let mut t = selected_terrain_hill();
+    let id = t.app.selected[0].clone();
+    t.app.run(&t.ctx, Action::TerrainProfile);
+    t.point([0.25, 1., 0.]);
+    t.point([2.75, 1., 0.]);
+    let _ = t.survey_profile();
+    t.app.select_outliner_row(&id, Modifiers::NONE, false);
+    t.clipboard_key(Key::C);
+    assert!(t.app.current_clip().is_some());
+    t.app.create_project(&t.ctx, DocumentAction::New);
+    t.step(vec![]);
+    t.view(crate::viewport::CubeFace::Top);
+    check_restricted_transfer_keys(&mut t, false);
+}
+
+#[test]
+fn terrain_transfer_refuses_group_editing_and_wrapping_a_multi_object_model() {
+    let mut t = selected_terrain_hill();
+    t.clipboard_key(Key::C);
+    t.clipboard_key(Key::V);
+    t.point([3., 0., 0.]);
+    t.step(vec![]);
+    t.key(Key::Space);
+    let model = t.saved_scene();
+    assert_eq!(model["groups"].as_array().unwrap().len(), 2);
+    let name = t.app.document_name.clone();
+    t.app.create_project(&t.ctx, DocumentAction::New);
+    t.step(vec![]);
+    t.view(crate::viewport::CubeFace::Top);
+    assert!(t.app.enabled(Action::Paste, &t.ctx));
+    let empty = t.saved_scene();
+    for chinese in [false, true] {
+        t.app.chinese = chinese;
+        t.app.run(&t.ctx, Action::InsertModel);
+        t.modal_button(&name);
+        assert!(!t.app.model_insert_active());
+        let error = t.app.error.take().unwrap();
+        assert!(error.to_lowercase().contains(t.app.t("terrain", "地形")), "{error}");
+        assert_eq!(t.saved_scene(), empty);
+    }
+    check_restricted_transfer_keys(&mut t, true);
 }

@@ -559,6 +559,33 @@ pub(crate) fn modal<T>(
     modal_inset(ctx, id, DIALOG_INSET, contents)
 }
 
+// Keep the reviewed pick visible when there is room beside it. Anchor to
+// the original shortcut position so the buttons stay put as the cursor moves.
+pub(crate) fn action_modal<T>(
+    ctx: &Context,
+    origin: Option<egui::Pos2>,
+    contents: impl FnOnce(&mut egui::Ui) -> T,
+) -> egui::containers::modal::ModalResponse<T> {
+    let Some(point) = origin else {
+        return modal(ctx, "workbench action", contents);
+    };
+    let bounds = ctx.content_rect();
+    let space = dialog_width(ctx, 416.) + 2. * f32::from(DIALOG_INSET) + 32.;
+    let id = egui::Id::new("hover removal review");
+    let area = egui::Modal::default_area(id);
+    let area = if bounds.right() - point.x >= space && point.x <= bounds.center().x {
+        area.anchor(egui::Align2::RIGHT_CENTER, Vec2::new(-16., 0.))
+    } else if point.x - bounds.left() >= space {
+        area.anchor(egui::Align2::LEFT_CENTER, Vec2::new(16., 0.))
+    } else {
+        area
+    };
+    let modal = egui::Modal::new(id)
+        .area(area)
+        .backdrop_color(Color32::from_black_alpha(24));
+    show_modal(ctx, modal, DIALOG_INSET, contents)
+}
+
 pub(crate) fn modal_inset<T>(
     ctx: &Context,
     id: &'static str,

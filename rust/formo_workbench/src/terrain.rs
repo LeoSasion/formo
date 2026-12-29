@@ -20,12 +20,15 @@ use crate::{
 #[serde(default)]
 pub(crate) struct TerrainSnapshot {
     surfaces: Vec<Surface>,
+    #[serde(skip)]
+    survey_count: Option<usize>,
     profiles: Vec<ProfileEntry>,
     datum: Option<Datum>,
 }
 
 impl TerrainSnapshot {
     pub(crate) fn load_site(&mut self, book: &formo_core::model::survey::Book) {
+        self.survey_count = Some(book.surveys.len());
         self.datum = book.datum.map(|d| Datum {
             zone: d.zone,
             northern: d.northern,
@@ -244,7 +247,10 @@ impl Terrain {
             self.selected_profile = Some(route.id.clone());
         } else if let Some(added) = new_surface.filter(|_| !replaced) {
             self.selected = Some(added.id.clone());
-            self.fit_import = !added.source.is_empty();
+            // A pasted terrain can refer to an existing survey. Only adding
+            // a new survey warrants framing the import in the native view.
+            self.fit_import = !added.source.is_empty()
+                && snapshot.survey_count.is_none_or(|n| n > self.snapshot.survey_count.unwrap_or(0));
         } else if !snapshot
             .surfaces
             .iter()
@@ -311,6 +317,46 @@ fn replacing_terrain_disconnects_pending_survey_pickers() {
 }
 
 impl Workbench {
+    // Follow an explicit pick once. A manual choice in the terrain panel
+    // must survive subsequent frames and edits with an unchanged selection.
+    pub(super) fn follow_terrain_pick(&mut self) {
+        let [id] = self.selected.as_slice() else { return };
+        if self.is_native() && self.edit_path.is_empty() && self.hidden_selection.is_empty()
+            && self.terrain.selected.as_ref() != Some(id)
+            && self.terrain.snapshot.surfaces.iter().any(|s| &s.id == id && s.visible)
+        {
+            self.choose_terrain(id.clone());
+        }
+    }
+
+    fn choose_terrain(&mut self, id: String) {
+        self.terrain.selected = Some(id);
+        self.terrain.interval_drag = None;
+        self.terrain.validate_profile(true);
+        self.terrain.invalidate_profile();
+        self.cancel_terrain_placement();
+    }
+
+    pub(super) fn terrain_group(&self, id: &str) -> bool {
+        self.terrain.snapshot.surfaces.iter().any(|surface| surface.id == id)
+    }
+
+    pub(super) fn terrain_removal_error(&self, id: &str) -> Option<&'static str> {
+        let snapshot = &self.terrain.snapshot;
+        snapshot.surfaces.iter().find(|s| s.id == id)?;
+        if snapshot.profiles.iter().any(|p| p.terrain_id == id) {
+            return Some(self.t(
+                "This terrain has a linked profile. Review the profile before removing the terrain.",
+                "这块地形仍关联纵断面，无法移除。请先在地形面板核对剖面。",
+            ));
+        }
+        None
+    }
+
+    pub(super) fn terrain_has_survey(&self, id: &str) -> bool {
+        self.terrain.snapshot.surfaces.iter().any(|s| s.id == id && s.points > 0)
+    }
+
     pub(super) fn start_terrain_profile(&mut self, _ctx: &Context) {
         self.panel = Panel::Terrain;
         if self.busy
@@ -769,18 +815,21 @@ impl Workbench {
                 && ui.button(self.t("Use selected surface", "使用选中曲面")).clicked()
             { self.edit(ui.ctx(), json!({"op":"terrain_use_selection", "id":id})); }
             let Some(surface) = surface else { return; };
-            if self.terrain.snapshot.surfaces.len() > 1 {
-                let mut selected = self.terrain.selected.clone();
-                chrome::combo_box("terrain-surfaces").selected_text(&surface.name).show_ui(ui, |ui| {
-                    for option in &self.terrain.snapshot.surfaces {
-                        chrome::combo_option(ui, &mut selected, Some(option.id.clone()), &option.name);
+            let surfaces = &self.terrain.snapshot.surfaces;
+            if surfaces.len() > 1 {
+                // Copies can share a display name. Number the menu only,
+                // keeping the saved names and the actual selection IDs intact.
+                let label = |i: usize| format!("{} · {}", i + 1, surfaces[i].name);
+                let Some(active) = surfaces.iter().position(|s| s.id == surface.id) else { return };
+                let mut selected = active;
+                chrome::combo_box("terrain-surfaces").selected_text(label(active)).show_ui(ui, |ui| {
+                    for i in 0..surfaces.len() {
+                        chrome::combo_option(ui, &mut selected, i, label(i));
                     }
                 });
-                if selected != self.terrain.selected {
-                    self.terrain.selected = selected;
-                    self.terrain.validate_profile(true);
-                    self.terrain.invalidate_profile();
-                    self.cancel_terrain_placement();
+                if selected != active {
+                    self.choose_terrain(surfaces[selected].id.clone());
+                    return;
                 }
             }
             if surface.points > 0 { ui.small(format!("{} {}", surface.points, self.t("survey points", "个测量点"))); }
@@ -789,7 +838,10 @@ impl Workbench {
             ui.add_space(8.0);
             ui.label(RichText::new(self.t("Contour Lines", "等高线")).strong());
             let mut shown = surface.show_contours;
-            if ui.checkbox(&mut shown, self.t("Show", "显示")).changed() {
+            let show = ui.checkbox(&mut shown, self.t("Show", "显示"));
+            #[cfg(any(test, feature = "qa-benchmark"))]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("qa-terrain-show"), show.rect.center()));
+            if show.changed() {
                 self.edit(ui.ctx(), json!({"op":"terrain_settings", "terrain_id":surface.id, "show_contours":shown}));
             }
             let mut spacing=self.terrain.interval_drag.as_ref().filter(|(id,_)|id==&surface.id).map_or(surface.spacing,|(_,d)|*d);
@@ -1154,6 +1206,7 @@ fn terrain_profile_marks_isolated_samples_without_bridging_gaps() {
 #[test]
 fn removing_the_selected_profile_never_selects_its_neighbour() {
     let snapshot = |ids: &[&str]| TerrainSnapshot {
+        survey_count: Some(0),
         surfaces: vec![Surface {
             id: "hill".into(),
             name: "Hill".into(),

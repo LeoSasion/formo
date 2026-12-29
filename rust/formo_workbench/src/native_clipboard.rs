@@ -62,6 +62,37 @@ impl Workbench {
             )
     }
 
+    // Explain a scope restriction from the same frozen selection used at paste.
+    // Never infer a binding from a matching object ID in the active project.
+    pub(super) fn paste_scope_hint(&self) -> Option<&'static str> {
+        if !self.is_native() || self.busy || self.sheets_active() {
+            return None;
+        }
+        let session = self.session.as_ref()?;
+        let clip = self.clip.as_ref()?;
+        let geometry = clip.frozen.as_deref()?;
+        if !geometry.root_only() {
+            return None;
+        }
+        if session != &clip.session {
+            if !self.projects.inactive_session(&clip.session) {
+                return None;
+            }
+            if geometry.local_only() {
+                return Some(self.t(
+                    "Terrain linked to survey points or a profile can only be pasted at the root of the source project.",
+                    "地形关联了测量点或纵断面，只能粘贴到源项目顶层。",
+                ));
+            }
+        }
+        (!self.python_console.edit_ids.is_empty() || self.edit_instances.is_some()).then(|| {
+            self.t(
+                "Exit group or component editing and paste at the project root.",
+                "请退出组或组件编辑，再粘贴到项目顶层。",
+            )
+        })
+    }
+
     pub(super) fn current_clip(&self) -> Option<&Clip> {
         self.clip.as_ref().filter(|c| {
             self.live_source(c)
@@ -127,7 +158,9 @@ impl Workbench {
                 inside = selected.contains(&row.id);
                 roots += usize::from(inside);
             }
-            if inside && (row.hidden || row.locked || row.solid_text) {
+            if inside && (row.hidden || row.locked || row.protected_text
+                || row.depth > 0 && row.solid_text)
+            {
                 return false;
             }
             if row.component {
@@ -236,7 +269,7 @@ impl Workbench {
                 let Some(index) = self
                     .outliner_groups
                     .iter()
-                    .position(|g| &g.id == id && g.depth == 0 && !g.solid_text)
+                    .position(|g| &g.id == id && g.depth == 0 && !g.protected_text)
                 else {
                     return false;
                 };
@@ -312,14 +345,19 @@ impl Workbench {
             }
         };
         let frozen = self.freeze_selection(crate::native::CapturePurpose::Clipboard);
-        // Mixed picks must pass the complete geometry capture. Do not
-        // fall back to a live recipe for a protected or incomplete source.
-        if frozen.is_none()
-            && (!self.selected_guides.is_empty()
+        if frozen.is_none() {
+            // A live move recipe cannot preserve a rejected container snapshot
+            // (for example lettering with a painted glyph). Keep the old clip.
+            let picked: std::collections::HashSet<_> = self.selected.iter().collect();
+            if !self.selected_guides.is_empty()
                 || !self.edit_path.is_empty()
-                    && part.is_some_and(|p| p.parts().any(|p| p.closed())))
-        {
-            return None;
+                    && part.is_some_and(|p| p.parts().any(|p| p.closed()))
+                || self.outliner_groups.iter().any(|row| {
+                    row.parent.as_ref().is_some_and(|id| picked.contains(id))
+                })
+            {
+                return None;
+            }
         }
         Some(Clip {
             frozen,
