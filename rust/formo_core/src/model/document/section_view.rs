@@ -786,9 +786,20 @@ fn points<const N: usize>(p: &[f64]) -> [Point; N] {
 }
 
 impl SectionVolume {
-    pub(super) fn new(rows: &[Section], show_fill: bool) -> Self {
+    pub(super) fn new(
+        rows: &[Section],
+        show_fill: bool,
+        shown: &std::collections::HashSet<&str>,
+    ) -> Self {
         let mut cuts = Self::default();
-        for s in rows.iter().filter(|s| s.active) {
+        // The validated table contains at most one active plane and one
+        // active box. Cap order matters when their faces coincide.
+        let mut active = rows.iter().filter(|s| s.cuts_when(|name| shown.contains(name)));
+        let mut pair = [active.next(), active.next()];
+        if pair[0].is_some_and(|s| s.after_plane) {
+            pair.swap(0, 1);
+        }
+        for s in pair.into_iter().flatten() {
             match s.shape {
                 Shape::Plane { plane, .. } => {
                     let [x, y, z] = plane.normal;

@@ -76,6 +76,25 @@ pub(super) const PICTURE_FORMAT: u8 = 37;
 pub(super) const MULTI_PICTURE_FORMAT: u8 = 38;
 pub(super) const FACE_ME_FORMAT: u8 = 39;
 pub(super) const INITIAL_FIGURE_FORMAT: u8 = 40;
+// A layer can silence an active plane. Preserve the full inner file format
+// so the existing picture, scene and geometry gates still apply independently.
+pub(super) const SECTION_LAYER_FORMAT: u8 = 41;
+// Legacy scene UIDs select active sections while keeping live frame visibility.
+// A legacy box may also require a different clip order than its native UID.
+pub(super) const QT_CUT_FORMAT: u8 = 42;
+
+pub(super) fn qt_cut_minimum(
+    book: &super::scenes::Book,
+    sections: &[super::cuts::Section],
+) -> Option<u8> {
+    if book.has_qt_cut_refs() {
+        Some(QT_SCENE_FORMAT)
+    } else if sections.iter().any(|s| s.after_plane) {
+        Some(SECTION_FORMAT)
+    } else {
+        None
+    }
+}
 
 // The two plane vectors already carry the size. Older files require them
 // to agree with the material tile, including stretched placements.
@@ -207,6 +226,8 @@ pub(super) fn snapshot<'a>(
     struct File<'a, G, M, P> {
         app_version: &'a str,
         igz_format: u8,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        content_format: Option<u8>,
         #[serde(skip_serializing_if = "Option::is_none")]
         initial_figure: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -672,22 +693,36 @@ pub(super) fn snapshot<'a>(
     } else {
         CURVE_FORMAT
     };
+    let content = if initial_figure.is_some() {
+        INITIAL_FIGURE_FORMAT
+    } else if face_me {
+        FACE_ME_FORMAT
+    } else if max_pictures > 1 {
+        MULTI_PICTURE_FORMAT
+    } else if max_pictures == 1 {
+        PICTURE_FORMAT
+    } else {
+        reference_format(reference_images, textures).unwrap_or(if kept.is_empty() {
+            scene_format
+        } else {
+            KEPT_FORMAT
+        })
+    };
+    let layered = sections.iter().any(|s| s.layer.is_some());
+    let qt_cuts = qt_cut_minimum(named_scenes, sections).is_some();
     File {
         app_version: workbench.map_or(env!("CARGO_PKG_VERSION"), |m| &m.version),
         initial_figure,
-        igz_format: if initial_figure.is_some() {
-            INITIAL_FIGURE_FORMAT
-        } else if face_me {
-            FACE_ME_FORMAT
-        } else if max_pictures > 1 {
-            MULTI_PICTURE_FORMAT
-        } else if max_pictures == 1 {
-            PICTURE_FORMAT
+        igz_format: if qt_cuts {
+            QT_CUT_FORMAT
+        } else if layered {
+            SECTION_LAYER_FORMAT
         } else {
-            reference_format(reference_images, textures)
-                .unwrap_or(if kept.is_empty() { scene_format } else { KEPT_FORMAT })
+            content
         },
-        scene_format: (max_pictures > 0 || !kept.is_empty() || !reference_images.is_empty()).then_some(scene_format),
+        content_format: (layered || qt_cuts).then_some(content),
+        scene_format: (max_pictures > 0 || !kept.is_empty() || !reference_images.is_empty())
+            .then_some(scene_format),
         base_format: (include_colors
             || include_lin
             || line_types

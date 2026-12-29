@@ -1848,6 +1848,14 @@ impl Document {
         Ok(read(&drawing, &self.sections))
     }
 
+    /// Only a live workbench layer edit can restore its original plane.
+    pub fn section_layer_pick(&self, event: &formo_api::Event, path: &[String]) -> Option<u64> {
+        if !path.is_empty() {
+            return None;
+        }
+        self.live_history_entry(event)?.patch.section_layer_pick
+    }
+
     /// Render a transient section movement against this revision in metres.
     /// Keep the original view as the source for interaction and snapping.
     pub fn with_section_drawing<T>(
@@ -1864,7 +1872,8 @@ impl Document {
             return Err(invalid());
         }
         let window = self.window.as_deref().ok_or_else(invalid)?;
-        let (_, sections) = crate::model::cuts::edit(&self.sections, edit, 1.)?;
+        let (target, sections) = crate::model::cuts::edit(&self.sections, edit, 1.)?;
+        crate::model::cuts::validate_layer_change(&self.sections, &sections, &self.layers, target)?;
         let drawing = self.checked_view(window, &self.layers, &sections, None)?;
         Ok(read(&drawing, &sections))
     }
@@ -1907,15 +1916,15 @@ impl Document {
         crate::model::dimensions::check_labels(&self.dimensions)?;
         let mut cache = window.cache.lock().map_err(|_| invalid())?;
         let mut drawing = self.drawing_for(&mut cache, layers, view)?;
-        if drawing.aids.show_section_cuts {
-            drawing.cuts = SectionVolume::new(sections, drawing.aids.show_section_fill);
-        }
         let shown: std::collections::HashSet<_> = drawing
             .layers
             .iter()
             .filter(|l| l.visible)
             .map(|l| l.name.as_str())
             .collect();
+        if drawing.aids.show_section_cuts {
+            drawing.cuts = SectionVolume::new(sections, drawing.aids.show_section_fill, &shown);
+        }
         let mut remaining = window.limits;
         let capacity = || {
             Failure::new(
@@ -2044,7 +2053,7 @@ impl Document {
             tree.visit(root, None)?;
         }
         Ok(Drawing {
-            aids: view.map_or(self.scenes.aids, |v| v.aids),
+            aids: view.map_or(self.scenes.aids, |v| v.recalled_aids(self.scenes.aids)),
             cuts: SectionVolume::default(),
             clipped: HashMap::new(),
             history: self.history_state(),

@@ -5363,3 +5363,784 @@ fn mixed_replace_excludes_picture_components_and_picture_companions() {
         }
     }
 }
+
+fn painted_panel_selection() -> (Document, Vec<String>, formo_core::model::CopiedSelection) {
+    use formo_api::{Element, ElementKind};
+    let (mut d, ids, mut pick) = unique_panel_selection();
+    pick.whole.truncate(2); // One placed instance and the ordinary group.
+    for (name, rgba) in [("Brick", "/wAA/wAA//8="), ("Stone", "/wAAfwAA/wA=")] {
+        let paint = ungroup_gesture(
+            &mut d,
+            json!([
+                {"op":"define_material","name":name,"rgb":[42,120,85]},
+                {"op":"set_material_texture","name":name,"image":{"pixels":[2,1],"metres":[0.8,0.4],"rgba":rgba}}
+            ]),
+        );
+        assert!(paint.ok, "{paint:?}");
+    }
+    let added = execute(
+        &mut d,
+        Access::OWNER,
+        "apply",
+        json!([
+            {"op":"build_mesh","mesh":{
+                "points":[[0,3000,0],[1000,3000,0],[1000,4000,0],[0,4000,0]],
+                "edges":[[0,1],[1,2],[2,3],[3,0]],"soft":[2],"faces":[[[0,1,2,3]]]},
+                "attributes":{"edges":[{"edge":0,"material":"Clay"},{"edge":1,"layer":"Notes"}],
+                    "faces":[{"face":0,"material":"Brick","back_material":"Stone"}]}}
+        ]),
+    );
+    assert!(added.ok, "{added:?}");
+    let panel = &added.events[0].changes.created[0];
+    let target = json!({"id":panel});
+    for (back, material, uvw) in [
+        (false, "Brick", [1., 0.25, 0., 0.25, 0., 2., 0., -0.125]),
+        (true, "Stone", [0., 1., 0., 0.125, -1., 0., 0., 0.]),
+    ] {
+        let h = family_group_handle(&mut d, target.clone());
+        let placed = ungroup_gesture(
+            &mut d,
+            json!([{"op":"edit_topology","target":target,"expected":h,
+            "edit":{"kind":"position_texture","face":0,"back":back,"material":material,"uvw":uvw}}]),
+        );
+        assert!(placed.ok, "{placed:?}");
+    }
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"add_dimension","target":target,
+        "binding":{"kind":"span","axis":"x"},"offset":[0,-250,0]}]),
+    );
+    pick.parts.insert(
+        panel.clone(),
+        vec![
+            Element {
+                kind: ElementKind::Face,
+                index: 0,
+            },
+            Element {
+                kind: ElementKind::Edge,
+                index: 0,
+            },
+        ],
+    );
+    (d, ids, pick)
+}
+
+fn set_stored_layer(item: &mut Value, layer: Option<&str>) {
+    if let Some(name) = layer {
+        item["layer"] = json!(name);
+    } else {
+        item.as_object_mut().unwrap().remove("layer");
+    }
+}
+
+fn check_panel_layer(old: &Value, scene: &Value, layer: Option<&str>, with_seam: bool) {
+    let mut groups = old["groups"].clone();
+    let mut meshes = old["protos"].clone();
+    for i in [3usize, 5] {
+        set_stored_layer(&mut groups[i], layer);
+    }
+    for (i, edge) in [(0usize, 2usize), (6, 0)] {
+        let mesh = &mut meshes[groups[i]["proto"].as_u64().unwrap() as usize];
+        set_stored_layer(&mut mesh["edges"][edge], layer);
+        set_stored_layer(&mut mesh["faces"][0], layer);
+    }
+    if with_seam {
+        let mesh = &mut meshes[groups[7]["proto"].as_u64().unwrap() as usize];
+        set_stored_layer(&mut mesh["edges"][4], layer);
+    }
+    let face = &meshes[groups[6]["proto"].as_u64().unwrap() as usize]["faces"][0];
+    assert!(face["front_uv"].is_array() && face["back_uv"].is_array());
+    assert_eq!(scene["protos"], meshes);
+    // Attribute edits can append topology history on the edited
+    // roots. Their placements, group membership and all other records stay put.
+    let mut actual = scene["groups"].clone();
+    for i in [0usize, 6].into_iter().chain(with_seam.then_some(7)) {
+        for rows in [&mut actual, &mut groups] {
+            rows[i].as_object_mut().unwrap().remove("ext");
+        }
+    }
+    assert_eq!(actual, groups);
+    assert_eq!(groups[1]["proto"], groups[3]["proto"]);
+}
+
+#[test]
+fn selection_layer_keeps_both_uv_maps_bound_endpoints_and_shared_placements() {
+    use formo_api::EventTopic;
+    let (mut d, ids, pick) = painted_panel_selection();
+    let before = saved(&d);
+    let original: Value = serde_json::from_slice(&before).unwrap();
+    let old = &original["scene"];
+    let check_selection = |d: &Document, e: &formo_api::Event| {
+        let sel = d.selection_layer_rows(e, &[]).unwrap();
+        assert_eq!(sel.whole, pick.whole);
+        assert_eq!(sel.parts, pick.parts);
+        assert!(d.selection_layer_rows(e, &ids[5..6]).is_none());
+        let foreign = serde_json::from_value(json!(e)).unwrap();
+        assert!(d.selection_layer_rows(&foreign, &[]).is_none());
+    };
+    let check_file = |data: &[u8], layer: Option<&str>| {
+        let file: Value = serde_json::from_slice(data).unwrap();
+        let scene = &file["scene"];
+        for key in [
+            "material_images",
+            "materials",
+            "dimensions",
+            "guides",
+            "guide_circles",
+            "text_labels",
+            "active_layer",
+        ] {
+            assert_eq!(scene[key], old[key], "{key}");
+        }
+        check_panel_layer(old, scene, layer, false);
+    };
+    let done = d.assign_selection_layer(&d.status().revision, pick.clone(), "Finish", true);
+    assert!(done.ok && done.events.len() == 1, "{done:?}");
+    let event = &done.events[0];
+    assert_eq!(event.changes.layers_added, ["Finish"]);
+    assert!(event.changes.topics.contains(&EventTopic::Layers));
+    check_selection(&d, event);
+    let after = saved(&d);
+    check_file(&after, Some("Finish"));
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    check_selection(&d, &undo.events[0]);
+    assert_eq!(saved(&d), before);
+    assert!(d.selection_layer_rows(event, &[]).is_none());
+    let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+    check_selection(&d, &redo.events[0]);
+    assert_eq!(saved(&d), after);
+    let mut reopened = Document::from_fm(&after).unwrap();
+    assert!(reopened
+        .selection_layer_rows(&redo.events[0], &[])
+        .is_none());
+    let reset = reopened.assign_selection_layer(
+        &reopened.status().revision,
+        pick.clone(),
+        "Layer 0",
+        false,
+    );
+    assert!(reset.ok && reset.events.len() == 1, "{reset:?}");
+    check_selection(&reopened, &reset.events[0]);
+    check_file(&saved(&reopened), None);
+    ok(&mut reopened, "undo", json!([]));
+    assert_eq!(saved(&reopened), after);
+}
+
+fn member_layer_fixture() -> (Document, Vec<String>, formo_core::model::CopiedSelection) {
+    let (mut d, _, pick) = painted_panel_selection();
+    let rows: Vec<_> = pick.whole.iter().chain(pick.parts.keys()).collect();
+    let grouped = ungroup_gesture(&mut d, group(json!(rows)));
+    assert!(grouped.ok, "{grouped:?}");
+    let path = grouped.events[0].changes.created.clone();
+    assert_eq!(path.len(), 1);
+    (d, path, pick)
+}
+
+#[test]
+fn member_selection_layer_preserves_sibling_instances_uvs_dimensions_and_history() {
+    let (mut d, path, pick) = member_layer_fixture();
+    let before = saved(&d);
+    let current = d.status().revision;
+    let changed = d.assign_member_selection_layer(&current, &path, pick.clone(), "Finish", true);
+    assert!(changed.ok && changed.events.len() == 1, "{changed:?}");
+    let verify = |doc: &Document, event: &formo_api::Event| {
+        let c = &event.changes;
+        assert_eq!(c.updated, path);
+        assert!(c.topics.contains(&formo_api::EventTopic::Layers));
+        let members = c.members.as_ref().unwrap();
+        assert_eq!(members.path, path);
+        let mut actual = members.updated.clone();
+        let mut expected: Vec<_> = pick.whole.iter().chain(pick.parts.keys()).cloned().collect();
+        actual.sort();
+        expected.sort();
+        assert_eq!(actual, expected);
+        let rows = doc.selection_layer_rows(event, &path).unwrap();
+        assert_eq!(rows.parts, pick.parts);
+        assert_eq!(rows.whole, pick.whole);
+        assert!(doc.selection_layer_rows(event, &[]).is_none());
+        assert!(doc.selection_layer_rows(event, &pick.whole[..1]).is_none());
+        let foreign = serde_json::from_value(json!(event)).unwrap();
+        assert!(doc.selection_layer_rows(&foreign, &path).is_none());
+    };
+    let event = &changed.events[0];
+    verify(&d, event);
+    assert_eq!(event.changes.layers_added, ["Finish"]);
+    let after = saved(&d);
+    let mut old: Value = serde_json::from_slice(&before).unwrap();
+    let new: Value = serde_json::from_slice(&after).unwrap();
+    let mut expected = old["scene"]["protos"].clone();
+    {
+        let parent = old["scene"]["groups"].as_array_mut().unwrap()
+            .iter_mut().find(|g| g["uid"] == path[0]).unwrap();
+        for child in parent["children"].as_array_mut().unwrap() {
+            let id = child["uid"].as_str().unwrap().to_owned();
+            if pick.whole.contains(&id) {
+                set_stored_layer(child, Some("Finish"));
+            } else {
+                let mesh = &mut expected[child["proto"].as_u64().unwrap() as usize];
+                for row in &pick.parts[&id] {
+                    let key = if row.kind == formo_api::ElementKind::Edge { "edges" } else { "faces" };
+                    set_stored_layer(&mut mesh[key][row.index], Some("Finish"));
+                }
+            }
+        }
+    }
+    assert_eq!(new["scene"]["protos"], expected);
+    for key in ["dimensions", "materials", "material_images", "active_layer", "guides", "text_labels"] {
+        assert_eq!(new["scene"][key], old["scene"][key], "{key}");
+    }
+    let mut actual = new["scene"]["groups"].clone();
+    for groups in [&mut old["scene"]["groups"], &mut actual] {
+        let parent = groups.as_array_mut().unwrap().iter_mut().find(|g| g["uid"] == path[0]).unwrap();
+        for child in parent["children"].as_array_mut().unwrap() {
+            if pick.parts.contains_key(child["uid"].as_str().unwrap()) {
+                child.as_object_mut().unwrap().remove("ext");
+            }
+        }
+    }
+    assert_eq!(actual, old["scene"]["groups"]);
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    verify(&d, &undo.events[0]);
+    assert_eq!(undo.events[0].changes.layers_removed, ["Finish"]);
+    assert_eq!(saved(&d), before);
+    assert!(d.selection_layer_rows(event, &path).is_none());
+    let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+    verify(&d, &redo.events[0]);
+    assert_eq!(redo.events[0].changes.layers_added, ["Finish"]);
+    assert_eq!(saved(&d), after);
+    let mut reopened = Document::from_fm(&after).unwrap();
+    assert!(reopened.selection_layer_rows(&redo.events[0], &path).is_none());
+    let reset = reopened.assign_member_selection_layer(
+        &reopened.status().revision, &path, pick, "Layer 0", false,
+    );
+    assert!(reset.ok && reset.events.len() == 1, "{reset:?}");
+    saved(&reopened);
+}
+
+#[test]
+fn member_selection_layer_partial_only_binds_the_full_rotated_group_path() {
+    let (mut d, ids) = guided_panels();
+    let inner = ungroup_gesture(&mut d, group(ids.clone())).events[0].changes.created[0].clone();
+    let outer = ungroup_gesture(&mut d, group(json!([inner]))).events[0].changes.created[0].clone();
+    ok(&mut d, "apply", json!([{
+        "op":"rotate","target":{"id":outer},"axis":"z","degrees":90,"pivot":[0,0,0]
+    }]));
+    let path = [outer, inner];
+    let pick = formo_core::model::CopiedSelection {
+        parts: [
+            (ids[0].as_str().unwrap().to_owned(), vec![formo_api::Element {
+                kind: formo_api::ElementKind::Face, index: 0,
+            }]),
+            (ids[1].as_str().unwrap().to_owned(), vec![formo_api::Element {
+                kind: formo_api::ElementKind::Edge, index: 1,
+            }]),
+        ].into(),
+        ..Default::default()
+    };
+    let before = saved(&d);
+    let base = d.status().revision;
+    let wrong = d.assign_member_selection_layer(&base, &path[..1], pick.clone(), "Panel", true);
+    assert!(!wrong.ok && wrong.events.is_empty());
+    assert_eq!(saved(&d), before);
+    let changed = d.assign_member_selection_layer(&base, &path, pick.clone(), "Panel", true);
+    assert!(changed.ok && changed.events.len() == 1, "{changed:?}");
+    let event = &changed.events[0];
+    assert_eq!(event.changes.updated, path[..1]);
+    let members = event.changes.members.as_ref().unwrap();
+    assert_eq!(members.path, path);
+    assert_eq!(members.updated.len(), 2);
+    assert!(pick.parts.keys().all(|id| members.updated.contains(id)));
+    assert_eq!(d.selection_layer_rows(event, &path).unwrap().parts, pick.parts);
+    assert!(d.selection_layer_rows(event, &path[..1]).is_none());
+    let after = saved(&d);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), after);
+}
+
+#[test]
+fn member_selection_layer_rechecks_skipped_rows_locks_and_exact_parent() {
+    let (mut d, path, pick) = member_layer_fixture();
+    let before = saved(&d);
+    let base = d.status().revision;
+    let assigned = d.assign_member_selection_layer(&base, &path, pick.clone(), "Notes", false);
+    assert!(assigned.ok && assigned.events.len() == 1, "{assigned:?}");
+    let event = &assigned.events[0];
+    assert!(!event.changes.members.as_ref().unwrap().updated.contains(&pick.whole[0]));
+    assert_eq!(d.selection_layer_rows(event, &path).unwrap().whole, pick.whole);
+    let unchanged = d.status();
+    let skip = d.assign_member_selection_layer(&unchanged.revision, &path, pick.clone(), "Notes", false);
+    assert!(skip.ok && skip.events.is_empty() && skip.results.is_empty());
+    assert_eq!(d.status(), unchanged);
+    let stale = d.assign_member_selection_layer(&base, &path, pick.clone(), "Other", true);
+    assert!(!stale.ok && stale.events.is_empty());
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    let reject = |d: &mut Document, scope: &[String], rows, layer: &str, create| {
+        let status = d.status();
+        let bytes = d.export_fm();
+        let result = d.assign_member_selection_layer(&status.revision, scope, rows, layer, create);
+        assert!(!result.ok && result.events.is_empty(), "{result:?}");
+        assert_eq!(d.status(), status);
+        assert_eq!(d.export_fm(), bytes);
+    };
+    reject(&mut d, &[], pick.clone(), "Other", true);
+    reject(&mut d, &path, pick.clone(), "Notes", true);
+    reject(&mut d, &path, pick.clone(), "Missing", false);
+    for id in &pick.whole {
+        reject(&mut d, &[path[0].clone(), id.clone()], pick.clone(), "Other", true);
+    }
+    for bad in ["unknown", "overlap", "component", "vertex", "duplicate", "invalid"] {
+        let mut changed = pick.clone();
+        let id = changed.parts.keys().next().unwrap().clone();
+        let rows = changed.parts.get_mut(&id).unwrap();
+        match bad {
+            "unknown" => changed.whole.push(path[0].clone()),
+            "overlap" => changed.whole.push(id),
+            "component" => {
+                let copy = rows.clone();
+                changed.parts.insert(changed.whole.remove(0), copy);
+            }
+            "vertex" => rows[0].kind = formo_api::ElementKind::Vertex,
+            "duplicate" => rows.push(rows[0]),
+            _ => rows[0].index = usize::MAX,
+        }
+        reject(&mut d, &path, changed, "Other", true);
+    }
+    for op in [
+        json!({"op":"set_layer_state","name":"Notes","locked":true}),
+        json!({"op":"set_layer_state","name":"Notes","visible":false}),
+        json!({"op":"edit_objects","targets":[{"id":path[0]}],"edit":{"op":"set_locked","locked":true}}),
+    ] {
+        ok(&mut d, "apply", json!([op]));
+        reject(&mut d, &path, pick.clone(), "Other", true);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+    }
+}
+
+#[test]
+fn selection_layer_skips_unchanged_rows_without_discarding_the_original_mixed_pick() {
+    let (mut d, ids, pick) = unique_panel_selection();
+    let before = saved(&d);
+    let base = d.status().revision;
+    let assigned = d.assign_selection_layer(&base, pick.clone(), "Notes", false);
+    assert!(assigned.ok && assigned.events.len() == 1, "{assigned:?}");
+    let event = &assigned.events[0];
+    assert!(event.changes.layers_added.is_empty());
+    assert!(!event.changes.updated.contains(&ids[3]));
+    let selected = d.selection_layer_rows(event, &[]).unwrap();
+    assert_eq!(selected.whole, pick.whole);
+    assert_eq!(selected.parts, pick.parts);
+    let current = d.status();
+    let after = saved(&d);
+    let stale = d.assign_selection_layer(&base, pick.clone(), "Notes", false);
+    assert!(!stale.ok && stale.events.is_empty());
+    let skip = d.assign_selection_layer(&current.revision, pick, "Notes", false);
+    assert!(
+        skip.ok && skip.events.is_empty() && skip.results.is_empty(),
+        "{skip:?}"
+    );
+    assert_eq!(d.status(), current);
+    assert_eq!(saved(&d), after);
+    ok(&mut d, "undo", json!([]));
+    assert_eq!(saved(&d), before);
+    ok(&mut d, "redo", json!([]));
+    assert_eq!(saved(&d), after);
+}
+
+#[test]
+fn selection_layer_rejects_invalid_parts_protected_rows_and_partial_writes() {
+    use formo_api::ElementKind;
+    let (mut d, ids, pick) = unique_panel_selection();
+    let before = saved(&d);
+    let refuse = |d: &mut Document, selection, name: &str, create| {
+        let status = d.status();
+        let original = d.export_fm();
+        let r = d.assign_selection_layer(&status.revision, selection, name, create);
+        assert!(
+            !r.ok && r.results.is_empty() && r.events.is_empty(),
+            "{r:?}"
+        );
+        assert_eq!(d.status(), status);
+        assert_eq!(d.export_fm(), original);
+    };
+    for (name, create) in [
+        ("Notes", true),
+        ("Layer 0", true),
+        ("Missing", false),
+        (" ", true),
+    ] {
+        refuse(&mut d, pick.clone(), name, create);
+    }
+    let local = &ids[0];
+    for bad in [
+        "vertex",
+        "edge",
+        "face",
+        "duplicate",
+        "overlap",
+        "repeated",
+        "partial",
+        "unknown",
+        "empty",
+        "whole",
+    ] {
+        let mut p = pick.clone();
+        let rows = p.parts.get_mut(local).unwrap();
+        match bad {
+            "vertex" => rows[0].kind = ElementKind::Vertex,
+            "edge" => rows[0].index = 4,
+            "face" => rows[1].index = 1,
+            "duplicate" => rows.push(rows[0]),
+            "overlap" => p.whole.push(local.clone()),
+            "repeated" => p.whole.push(ids[5].clone()),
+            "partial" => {
+                p.parts.insert(ids[2].clone(), pick.parts[local].clone());
+            }
+            "unknown" => p.whole.push("absent".into()),
+            "empty" => rows.clear(),
+            _ => p.parts.clear(),
+        }
+        refuse(&mut d, p, "Finish", true);
+    }
+    for block in [
+        json!({"op":"set_layer_state","name":"Notes","locked":true}),
+        json!({"op":"set_layer_state","name":"Notes","visible":false}),
+        json!({"op":"edit_objects","targets":[{"id":ids[5]}],"edit":{"op":"set_locked","locked":true}}),
+        json!({"op":"edit_objects","targets":[{"id":local}],"edit":{"op":"set_hidden","hidden":true}}),
+    ] {
+        ok(&mut d, "apply", json!([block]));
+        refuse(&mut d, pick.clone(), "Finish", true);
+        let mut parts = pick.clone();
+        parts.whole.clear();
+        if block["op"] == "set_layer_state" {
+            refuse(&mut d, parts, "Notes", false);
+        }
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+    }
+    for hidden in &pick.parts[local] {
+        let h = family_group_handle(&mut d, json!({"id":local}));
+        ok(
+            &mut d,
+            "apply",
+            json!([{"op":"edit_topology","target":{"id":local},"expected":h,
+            "edit":{"kind":"set_hidden","hidden":true,"elements":[hidden]}}]),
+        );
+        refuse(&mut d, pick.clone(), "Finish", true);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+    }
+    for text in [true, false] {
+        let made = ungroup_gesture(&mut d, json!([special_group(text)]));
+        assert!(made.ok, "{made:?}");
+        let mut special = pick.clone();
+        special
+            .whole
+            .push(made.events[0].changes.created[0].clone());
+        refuse(&mut d, special, "Finish", true);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+    }
+}
+
+#[test]
+fn mixed_layer_preserves_seam_uv_placements_and_bound_dimensions_in_one_step() {
+    use formo_api::EventTopic;
+
+    let (mut d, ids, mut pick) = painted_panel_selection();
+    let created = ok(
+        &mut d,
+        "apply",
+        json!([{"op":"build_mesh","mesh":{
+            "points":[[0,5500,0],[1000,5500,0],[1000,6500,0],[0,6500,0]],
+            "edges":[[0,1],[1,2],[2,3],[3,0],[0,2]],"faces":[[[0,1,2]],[[0,2,3]]]},
+            "attributes":{"edges":[{"edge":4,"material":"Clay"}],
+                "faces":[{"face":1,"material":"Clay","double_sided":true}]}}]),
+    );
+    let seam = created["events"][0]["changes"]["created"][0]
+        .as_str()
+        .unwrap();
+    pick.parts.insert(
+        seam.into(),
+        serde_json::from_value(json!([{"kind":"edge","index":4}])).unwrap(),
+    );
+    let before = saved(&d);
+    let original: Value = serde_json::from_slice(&before).unwrap();
+    let old = &original["scene"];
+    let assign = |d: &mut Document, name: &str, create| {
+        d.assign_selection_layer_with_annotations(
+            &d.status().revision,
+            pick.clone(),
+            name,
+            create,
+            vec![0, 2, 3],
+            vec![1, 2, 4],
+            vec![0, 1],
+        )
+    };
+    let check = |d: &Document, event: &formo_api::Event| {
+        let (geometry, guides, dimensions, labels) =
+            d.selection_layer_rows_with_annotations(event, &[]).unwrap();
+        assert_eq!(geometry.parts, pick.parts);
+        assert_eq!(geometry.whole, pick.whole);
+        assert_eq!(guides, [0, 2, 3]);
+        assert_eq!(dimensions, [1, 2, 4]);
+        assert_eq!(labels, [0, 1]);
+        assert!(d.selection_layer_rows(event, &[]).is_none());
+        assert!(d
+            .selection_layer_rows_with_annotations(event, &ids[5..6])
+            .is_none());
+        let foreign = serde_json::from_value(json!(event)).unwrap();
+        assert!(d
+            .selection_layer_rows_with_annotations(&foreign, &[])
+            .is_none());
+        for i in [2, 3, 4] {
+            assert_eq!(d.dimension_bindings(i), Some([true, true]));
+        }
+    };
+    let check_file = |data: &[u8], layer: Option<&str>| {
+        let file: Value = serde_json::from_slice(data).unwrap();
+        let scene = &file["scene"];
+        for (key, selected) in [
+            ("guides", &[0usize, 2][..]),
+            ("guide_circles", &[0][..]),
+            ("dimensions", &[1, 2, 4][..]),
+            ("text_labels", &[0, 1][..]),
+        ] {
+            let mut expected = old[key].clone();
+            for &slot in selected {
+                set_stored_layer(&mut expected[slot], layer);
+            }
+            assert_eq!(scene[key], expected, "{key}");
+        }
+        check_panel_layer(old, scene, layer, true);
+        for key in ["materials", "material_images", "active_layer"] {
+            assert_eq!(scene[key], old[key]);
+        }
+    };
+    let done = assign(&mut d, "Finish", true);
+    assert!(done.ok && done.events.len() == 1, "{done:?}");
+    let event = &done.events[0];
+    assert_eq!(event.changes.layers_added, ["Finish"]);
+    assert!(event.changes.guides_changed && event.changes.labels_changed);
+    assert!(event.changes.topics.contains(&EventTopic::Dimensions));
+    assert!(event.changes.topics.contains(&EventTopic::Layers));
+    check(&d, event);
+    let after = saved(&d);
+    check_file(&after, Some("Finish"));
+    let undo = execute(&mut d, Access::OWNER, "undo", json!([]));
+    check(&d, &undo.events[0]);
+    assert_eq!(saved(&d), before);
+    assert!(d
+        .selection_layer_rows_with_annotations(event, &[])
+        .is_none());
+    let redo = execute(&mut d, Access::OWNER, "redo", json!([]));
+    check(&d, &redo.events[0]);
+    assert_eq!(saved(&d), after);
+
+    let mut reopened = Document::from_fm(&after).unwrap();
+    assert!(reopened
+        .selection_layer_rows_with_annotations(&redo.events[0], &[])
+        .is_none());
+    let reset = assign(&mut reopened, "Layer 0", false);
+    assert!(reset.ok && reset.events.len() == 1, "{reset:?}");
+    check(&reopened, &reset.events[0]);
+    check_file(&saved(&reopened), None);
+    ok(&mut reopened, "undo", json!([]));
+    assert_eq!(saved(&reopened), after);
+}
+
+#[test]
+fn mixed_layer_individual_rows_and_same_layer_skips_keep_exact_storage_order() {
+    let (mut d, ids, _) = unique_panel_selection();
+    // A measured point added after a circle precedes it in the reopened FM.
+    ok(
+        &mut d,
+        "apply",
+        json!([{"op":"add_guide","point":[500,0,0],"origin":[400,0,0]}]),
+    );
+    let assign = |d: &mut Document, geometry, guides, dimensions, labels| {
+        d.assign_selection_layer_with_annotations(
+            &d.status().revision,
+            geometry,
+            "Notes",
+            false,
+            guides,
+            dimensions,
+            labels,
+        )
+    };
+    let start = saved(&d);
+    for (guides, dims, labels, key, slot) in [
+        (vec![4], vec![], vec![], "guides", 3usize),
+        (vec![2], vec![], vec![], "guides", 2),
+        (vec![3], vec![], vec![], "guide_circles", 0),
+        (vec![], vec![2], vec![], "dimensions", 2),
+        (vec![], vec![], vec![0], "text_labels", 0),
+    ] {
+        let result = assign(
+            &mut d,
+            Default::default(),
+            guides.clone(),
+            dims.clone(),
+            labels.clone(),
+        );
+        assert!(result.ok && result.events.len() == 1, "{result:?}");
+        let event = &result.events[0];
+        assert_eq!(event.changes.guides_changed, !guides.is_empty());
+        assert_eq!(event.changes.labels_changed, !labels.is_empty());
+        let (geom, g, m, l) = d.selection_layer_rows_with_annotations(event, &[]).unwrap();
+        assert!(geom.whole.is_empty() && geom.parts.is_empty());
+        assert_eq!((g, m, l), (guides, dims, labels));
+        let mut expected: Value = serde_json::from_slice(&start).unwrap();
+        expected["scene"][key][slot]["layer"] = json!("Notes");
+        let after: Value = serde_json::from_slice(&saved(&d)).unwrap();
+        assert_eq!(after, expected);
+        // Even without a geometry step, undo and redo must enforce the original resource grant.
+        for action in ["undo", "redo"] {
+            let status = d.status();
+            let data = saved(&d);
+            let rejected = execute(
+                &mut d,
+                Access { resources: false, ..Access::OWNER },
+                action,
+                json!([]),
+            );
+            assert!(!rejected.ok && rejected.events.is_empty() && rejected.results.is_empty());
+            assert_eq!(rejected.error.unwrap().code, "permission");
+            assert_eq!(d.status(), status);
+            assert_eq!(saved(&d), data);
+            ok(&mut d, action, json!([]));
+        }
+        assert_eq!(serde_json::from_slice::<Value>(&saved(&d)).unwrap(), expected);
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), start);
+    }
+    let mut reopened = Document::from_fm(&start).unwrap();
+    let mixed = |d: &mut Document| {
+        let geometry = formo_core::model::CopiedSelection {
+            whole: vec![ids[3].clone(), ids[5].clone()],
+            ..Default::default()
+        };
+        assign(d, geometry, vec![4], vec![0, 1], vec![1])
+    };
+    let done = mixed(&mut reopened);
+    assert!(done.ok && done.events.len() == 1, "{done:?}");
+    let event = &done.events[0];
+    assert!(!event.changes.updated.contains(&ids[3]));
+    assert!(!event.changes.labels_changed);
+    let (geometry, g, m, l) = reopened
+        .selection_layer_rows_with_annotations(event, &[])
+        .unwrap();
+    assert_eq!(geometry.whole, [ids[3].clone(), ids[5].clone()]);
+    assert_eq!((g, m, l), (vec![4], vec![0, 1], vec![1]));
+    let current = reopened.status();
+    let after = saved(&reopened);
+    let file: Value = serde_json::from_slice(&after).unwrap();
+    assert_eq!(file["scene"]["guide_circles"][0]["layer"], "Notes");
+    assert!(file["scene"]["guides"][3].get("layer").is_none());
+    let skip = mixed(&mut reopened);
+    assert!(
+        skip.ok && skip.results.is_empty() && skip.events.is_empty(),
+        "{skip:?}"
+    );
+    assert_eq!(reopened.status(), current);
+    assert_eq!(saved(&reopened), after);
+    ok(&mut reopened, "undo", json!([]));
+    assert_eq!(saved(&reopened), start);
+}
+
+#[test]
+fn mixed_layer_rejects_stale_unsorted_duplicate_or_protected_rows_as_a_batch() {
+    let (mut d, ids, pick) = unique_panel_selection();
+    let stale = d.status().revision;
+    let made = d.assign_selection_layer_with_annotations(
+        &stale,
+        Default::default(),
+        "Notes",
+        false,
+        vec![2],
+        vec![],
+        vec![],
+    );
+    assert!(made.ok && made.events.len() == 1, "{made:?}");
+    let before = saved(&d);
+    let refuse = |d: &mut Document, base: &str, geometry, name: &str, guides, dims, labels| {
+        let status = d.status();
+        let original = d.export_fm();
+        let result = d.assign_selection_layer_with_annotations(
+            base,
+            geometry,
+            name,
+            name == "Finish",
+            guides,
+            dims,
+            labels,
+        );
+        assert!(
+            !result.ok && result.events.is_empty() && result.results.is_empty(),
+            "{result:?}"
+        );
+        assert_eq!(d.status(), status);
+        assert_eq!(d.export_fm(), original);
+    };
+    let base = d.status().revision;
+    refuse(
+        &mut d,
+        &stale,
+        pick.clone(),
+        "Finish",
+        vec![0],
+        vec![0],
+        vec![0],
+    );
+    for (g, m, l) in [
+        (vec![], vec![], vec![]),
+        (vec![1, 1], vec![0], vec![0]),
+        (vec![0], vec![2, 2], vec![0]),
+        (vec![0], vec![0], vec![1, 1]),
+        (vec![3, 0], vec![0], vec![0]),
+        (vec![0], vec![2, 0], vec![0]),
+        (vec![0], vec![0], vec![1, 0]),
+        (vec![0, 4], vec![0], vec![0]),
+        (vec![0], vec![0, 4], vec![0]),
+        (vec![0], vec![0], vec![0, usize::MAX]),
+    ] {
+        refuse(&mut d, &base, pick.clone(), "Finish", g, m, l);
+    }
+    let mut vertex = pick.clone();
+    vertex.parts.get_mut(&ids[0]).unwrap()[0].kind = formo_api::ElementKind::Vertex;
+    refuse(&mut d, &base, vertex, "Finish", vec![0], vec![0], vec![0]);
+    let mut loose = pick.clone();
+    loose.whole.clear();
+    for block in [
+        json!({"op":"set_layer_state","name":"Notes","locked":true}),
+        json!({"op":"set_layer_state","name":"Notes","visible":false}),
+    ] {
+        ok(&mut d, "apply", json!([block]));
+        let base = d.status().revision;
+        for (name, g, m, l) in [
+            ("Notes", 0, 0, 0),
+            ("Finish", 2, 0, 0),
+            ("Finish", 0, 1, 0),
+            ("Finish", 0, 0, 1),
+        ] {
+            refuse(
+                &mut d,
+                &base,
+                loose.clone(),
+                name,
+                vec![g],
+                vec![m],
+                vec![l],
+            );
+        }
+        ok(&mut d, "undo", json!([]));
+        assert_eq!(saved(&d), before);
+    }
+}

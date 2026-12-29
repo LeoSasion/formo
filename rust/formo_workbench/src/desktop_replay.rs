@@ -277,6 +277,13 @@ impl Suites {
                     | "annotation-unique-history"
                     | "annotation-unique-vertex"
                     | "mixed-replace"
+                    | "selection-layer"
+                    | "mixed-layer"
+                    | "reference-layer"
+                    | "section-layer"
+                    | "layer-membership"
+                    | "member-layer"
+                    | "qt-sections"
                     | "group-delete-history"
                     | "instance-cut-history"
                     | "child-copy-history"
@@ -3896,7 +3903,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 17660 {
+        while n == 0 && self.clipboard_phase < 18230 {
             let (name, end) = match self.clipboard_phase {
                 // These selectors jump only to isolated project boundaries.
                 // An unfiltered run or an explicit clipboard request always
@@ -4185,7 +4192,14 @@ impl Replay {
                 17354..=17434 => ("annotation-explode-separated", 17435),
                 17435..=17502 => ("annotation-unique-history", 17503),
                 17503..=17576 => ("annotation-unique-vertex", 17577),
-                _ => ("mixed-replace", 17660),
+                17577..=17659 => ("mixed-replace", 17660),
+                17660..=17752 => ("selection-layer", 17753),
+                17753..=17853 => ("mixed-layer", 17854),
+                17854..=17947 => ("reference-layer", 17948),
+                17948..=18039 => ("section-layer", 18040),
+                18040..=18128 => ("layer-membership", 18129),
+                18129..=18202 => ("member-layer", 18203),
+                _ => ("qt-sections", 18230),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4364,6 +4378,13 @@ impl Replay {
                 "library" => self.library_cycle(ctx, raw, self.clipboard_phase - 11175)?,
                 "tree-child" => self.tree_child_cycle(ctx, raw, self.clipboard_phase - 11101)?,
                 "tree-layer" => self.tree_layer_cycle(ctx, raw, self.clipboard_phase - 11025)?,
+                "selection-layer" => self.selection_layer_cycle(ctx, raw, self.clipboard_phase - 17660, name)?,
+                "mixed-layer" => self.mixed_layer_cycle(ctx, raw, self.clipboard_phase - 17753, name)?,
+                "reference-layer" => self.reference_layer_cycle(ctx, raw, self.clipboard_phase - 17854)?,
+                "section-layer" => self.section_layer_cycle(ctx, raw, self.clipboard_phase - 17948)?,
+                "layer-membership" => self.layer_membership_cycle(ctx, raw, self.clipboard_phase - 18040)?,
+                "member-layer" => self.member_layer_cycle(ctx, raw, self.clipboard_phase - 18129)?,
+                "qt-sections" => self.qt_sections_cycle(ctx, raw, self.clipboard_phase - 18203)?,
                 "tree-paint" => self.tree_paint_cycle(ctx, raw, self.clipboard_phase - 10972)?,
                 "tree-instances" => self.tree_instances_cycle(ctx, raw, self.clipboard_phase - 10929)?,
                 "tree-drop" => self.tree_drop_cycle(ctx, raw, self.clipboard_phase - 10865)?,
@@ -4895,6 +4916,13 @@ impl Replay {
                     | "annotation-unique-history"
                     | "annotation-unique-vertex"
                     | "mixed-replace"
+                    | "selection-layer"
+                    | "mixed-layer"
+                    | "reference-layer"
+                    | "section-layer"
+                    | "layer-membership"
+                    | "member-layer"
+                    | "qt-sections"
                     | "group-delete-history"
                     | "instance-cut-history"
                     | "child-copy-history"

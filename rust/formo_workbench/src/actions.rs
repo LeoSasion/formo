@@ -97,6 +97,11 @@ pub(super) struct RowTargets {
     ids: Vec<String>,
     #[cfg(not(target_arch = "wasm32"))]
     project_rows: crate::native::ReviewedRows,
+    #[cfg(not(target_arch = "wasm32"))]
+    pictures: Vec<super::reference_image::SelectedReference>,
+    plane: Option<u64>,
+    #[cfg(not(target_arch = "wasm32"))]
+    parts: Option<std::sync::Arc<crate::viewport::PartSelection>>,
     hidden: Vec<String>,
     session: Option<String>,
     revision: Option<String>,
@@ -110,6 +115,11 @@ impl RowTargets {
             ids: app.selected.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             project_rows: app.selected_project_rows(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pictures: app.reference_selection().to_vec(),
+            plane: app.annotations.selected_plane,
+            #[cfg(not(target_arch = "wasm32"))]
+            parts: app.part_selection.clone().filter(|p| p.partial()),
             hidden: app.hidden_selection.clone(),
             session: app.session.clone(),
             revision: app.modeling.revision().map(str::to_owned),
@@ -125,8 +135,18 @@ impl RowTargets {
             && self.project_rows.labels == app.annotations.selected_labels
     }
 
-    // Re-selecting the same instances in another order is allowed in the
-    // replacement chooser. The caller checks the exact local rows as well.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn same_parts(&self, app: &Workbench) -> bool {
+        match (&self.parts, app.part_selection.as_ref().filter(|p| p.partial())) {
+            (None, None) => true,
+            (Some(before), Some(now)) => std::sync::Arc::ptr_eq(before, now)
+                || before.split_owners().1 == now.split_owners().1,
+            _ => false,
+        }
+    }
+
+    // The replacement chooser allows reselecting the exact same rows in
+    // another owner order. A different edge on the same mesh is a new pick.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn same_members(&self, app: &Workbench) -> bool {
         self.session == app.session
@@ -134,6 +154,7 @@ impl RowTargets {
             && self.parent == app.python_console.edit_ids
             && self.hidden == app.hidden_selection
             && self.same_project_rows(app)
+            && self.same_parts(app)
             && self.ids.len() == app.selected.len()
             && (self.ids == app.selected || {
                 let ids = crate::app::id_membership(self.ids.iter(), self.ids.len());
@@ -144,7 +165,10 @@ impl RowTargets {
     pub(super) fn current(&self, app: &Workbench, ctx: &Context, action: Action) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if self.parent != app.python_console.edit_ids
-            || matches!(action, Action::MakeComponent | Action::Tool(super::Tool::Rotate))
+            || action == Action::AssignLayer
+                && (self.plane != app.annotations.selected_plane || !self.same_parts(app)
+                    || self.pictures.as_slice() != app.reference_selection())
+            || matches!(action, Action::AssignLayer | Action::MakeComponent | Action::Tool(super::Tool::Rotate))
                 && !self.same_project_rows(app)
         {
             return false;
@@ -1020,19 +1044,31 @@ impl Workbench {
     fn select_editable_geometry(&mut self, invert: bool) {
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() && (!self.edit_path.is_empty() || self.can_unhide_all || invert && self.local_selection()) {
+            let ordinary_group = !self.edit_path.is_empty() && self.edit_instances.is_none();
             let ids: Vec<_> = self
                 .objects
                 .iter()
                 .filter(|o| o.editable)
+                // A loose mesh can have an editable owner but a blocked edge
+                // or face layer. Closed groups, instances and placed images
+                // are selected by occurrence and need no editable mesh.
+                .filter(|o| {
+                    !ordinary_group
+                        || o.placement.is_none()
+                        || self.viewport.editable_source(std::slice::from_ref(&o.id)).is_some()
+                        || self.viewport.contains_picture(&o.id)
+                })
                 .map(|o| o.id.clone())
                 .collect();
-            if let Some(result) = self.viewport.select_rows(
+            use crate::viewport::BoundaryPick;
+            let result = self.viewport.select_rows(
                 &ids,
                 invert,
                 &self.selected,
                 self.part_selection.as_deref(),
-            ) {
-                use crate::viewport::BoundaryPick;
+            );
+            // An unresolved group pick must never fall through to owner IDs.
+            if let Some(result) = result.or_else(|| ordinary_group.then_some(BoundaryPick::Blocked)) {
                 match result {
                     BoundaryPick::ClearParts => self.select([], Modifiers::NONE),
                     BoundaryPick::Selected(part) => {
@@ -1217,13 +1253,12 @@ impl Workbench {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.has_selected_annotations()
-            && matches!(
+            && (action == AssignLayer && !self.is_native() || matches!(
                 action,
-                AssignLayer
-                    | PreciseScale
+                PreciseScale
                     | FlipAlong(_)
                     | Tool(super::Tool::Scale | super::Tool::Flip)
-            )
+            ))
         {
             return false;
         }
@@ -1348,6 +1383,40 @@ impl Workbench {
                 && !self.local_selection()
                 && (self.edit_path.is_empty()
                     || self.editable_child_selection(formo_api::MAX_GROUP_MEMBERS));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if action == AssignLayer && self.is_native() && self.annotations.selected_plane.is_some() {
+            return self.selected_section_layer().is_some()
+                && self.python_console.edit_ids.is_empty() && self.edit_instances.is_none()
+                && self.selected.is_empty() && self.hidden_selection.is_empty()
+                && self.part_selection.is_none() && self.selected_guides.is_empty()
+                && !self.has_selected_annotations() && self.reference_image.selected.is_empty()
+                && self.gesture.section_motion().is_none() && !self.layers.is_empty();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if action == AssignLayer && self.is_native() && !self.reference_image.selected.is_empty() {
+            // Placed images have no object IDs. A stale picture must not fall
+            // through to an owner or a drawing row that happens to be selected.
+            let pictures = self.reference_selection();
+            return !pictures.is_empty()
+                && self.python_console.edit_ids.is_empty() && self.edit_instances.is_none()
+                && self.selected.is_empty() && self.hidden_selection.is_empty()
+                && self.part_selection.is_none() && self.selected_guides.is_empty()
+                && !self.has_selected_annotations() && self.annotations.selected_plane.is_none()
+                && !self.reference_image.active()
+                && pictures.iter().all(|p| self.can_edit_reference_property(p));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if action == AssignLayer && self.is_native() && self.local_layer_selection() {
+            return self.hidden_selection.is_empty()
+                && !self.layers.is_empty()
+                && !matches!(self.gesture, Gesture::Move { .. } | Gesture::MoveLinked { .. }
+                    | Gesture::MoveBoundary { .. } | Gesture::MoveGuide { .. })
+                && self.part_selection.as_deref().is_none_or(|pick| {
+                    pick.matches(&self.selected)
+                        && pick.parts().all(|p| p.vertices.is_empty() && (p.whole || p.has_geometry()))
+                })
+                && (self.project_rows_editable() || self.member_layer_selection());
         }
         if matches!(
             action,
@@ -2281,6 +2350,52 @@ impl Workbench {
             && self.viewport.selected_guides_editable(&self.selected_guides)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn member_layer_selection(&self) -> bool {
+        if self.edit_path.is_empty()
+            || self.python_console.edit_ids.len() != self.edit_path.len()
+            || self.edit_instances.is_some()
+            // Match Document::editable_leaf even when all rows have explicit tags.
+            || !self.layers.iter().any(|l| l.name == formo_api::DEFAULT_LAYER && l.visible && !l.locked)
+            || !self.selected_guides.is_empty()
+            || self.has_selected_annotations()
+            || self.annotations.selected_plane.is_some()
+            || !self.reference_image.selected.is_empty()
+        {
+            return false;
+        }
+        let Some(pick) = self.part_selection.as_deref().filter(|p| p.partial()) else {
+            return false;
+        };
+        // The snapshot contains only direct members of the open path.
+        // A complete loose mesh in a group still uses its original rows.
+        pick.parts().all(|p| {
+            let Some(owner) = self.layer_owner(&p.id) else {
+                return false;
+            };
+            if !owner.editable || owner.locked || owner.hidden {
+                return false;
+            }
+            if p.whole {
+                return p.closed()
+                    && owner.placement.is_none()
+                    && (!self.viewport.contains_picture(&p.id)
+                        || self.outliner_groups.iter().any(|g| g.parent.as_ref() == Some(&p.id)));
+            }
+            // copy_source resolves only editable loose geometry, after layer filtering.
+            let Some(source) = self.viewport.copy_source(&p.id) else {
+                return false;
+            };
+            p.edges.iter().all(|&i| {
+                source.visible_edge_softness(i).is_some()
+                    && !source.edge_attributes(i).is_some_and(|a| a.protected)
+            }) && p.faces.iter().all(|&i| {
+                source.face_corners(i).next().is_some()
+                    && !source.face_attributes(i).is_some_and(|a| a.hidden || a.protected)
+            })
+        })
+    }
+
     pub(super) fn geometry_and_guides(&self) -> bool {
         self.is_native() && !self.selected.is_empty() && !self.selected_guides.is_empty()
     }
@@ -2508,11 +2623,37 @@ impl Workbench {
             && self.dialog.is_none()
         {
             #[cfg(not(target_arch = "wasm32"))]
-            self.bind_locked_image_menu(response);
+            let note = if self.tool == super::Tool::Select && self.is_native() && self.edit_path.is_empty() {
+                use crate::viewport::LeaderAction;
+                match self.viewport.context_annotation(response) {
+                    Some(LeaderAction::SelectDimension(i)) => {
+                        if !self.annotations.selected_dimensions.contains(&i) {
+                            self.select([], Modifiers::NONE);
+                            self.annotations.selected_dimensions.push(i);
+                        }
+                        true
+                    }
+                    Some(LeaderAction::Select(i)) => {
+                        if !self.annotations.selected_labels.contains(&i) {
+                            self.select([], Modifiers::NONE);
+                            self.annotations.selected_labels.push(i);
+                        }
+                        true
+                    }
+                    Some(_) => return,
+                    None => false,
+                }
+            } else {
+                false
+            };
+            #[cfg(target_arch = "wasm32")]
+            let note = false;
+            #[cfg(not(target_arch = "wasm32"))]
+            self.bind_locked_image_menu(response, note);
             #[cfg(not(target_arch = "wasm32"))]
             let part = response
                 .interact_pointer_pos()
-                .filter(|_| self.tool == super::Tool::Select)
+                .filter(|_| !note && self.tool == super::Tool::Select)
                 .and_then(|p| {
                     self.viewport
                         .context_part(p, self.part_selection.as_ref(), target.as_deref())
@@ -2521,13 +2662,16 @@ impl Workbench {
             let part = None::<crate::viewport::BoundaryPick>;
             #[cfg(not(target_arch = "wasm32"))]
             let image = response.interact_pointer_pos()
-                .filter(|_| self.tool == super::Tool::Select && self.is_native()
+                .filter(|_| !note && self.tool == super::Tool::Select && self.is_native()
                     && self.edit_path.is_empty() && !self.reference_image.active()
                     && !matches!(&part, Some(crate::viewport::BoundaryPick::Linked(_, _))))
                 .and_then(|p| self.viewport.reference_at(p));
             #[cfg(target_arch = "wasm32")]
             let image = None::<()>;
-            if let Some(_image) = image {
+            if note {
+                // Keep a mixed pick when the right-click lands on an already selected annotation.
+                self.texture_position.context = None;
+            } else if let Some(_image) = image {
                 #[cfg(not(target_arch = "wasm32"))]
                 if !self.reference_selection().iter().any(|p| p.material == _image.material) {
                     self.select_reference(&_image, Modifiers::NONE);
@@ -2556,7 +2700,9 @@ impl Workbench {
                 self.select_picked_entity(target, Modifiers::NONE);
             }
             self.group_click = None;
-            self.texture_position.context = texture_context;
+            if !note {
+                self.texture_position.context = texture_context;
+            }
         }
         if self.tools_open
             || self.dialog.is_some()
@@ -2588,6 +2734,7 @@ impl Workbench {
                 self.menu_item(ui, Tool(super::Tool::Move));
                 self.menu_item(ui, Tool(super::Tool::Rotate));
                 self.menu_item(ui, Tool(super::Tool::Scale));
+                self.menu_item(ui, AssignLayer);
                 self.multi_reference_menu(ui);
                 self.menu_item(ui, SelectNone);
                 return;
@@ -2600,7 +2747,9 @@ impl Workbench {
             if self.last_repeatable.is_some() {
                 self.menu_item(ui, RepeatLast);
             }
-            if !self.selected_guides.is_empty() {
+            if !self.selected_guides.is_empty()
+                || self.is_native() && self.selected.is_empty() && self.has_selected_annotations()
+            {
                 if self.geometry_and_guides() {
                     if self.enabled(Copy, ui.ctx()) {
                         self.menu_item(ui, Cut);
@@ -2627,6 +2776,9 @@ impl Workbench {
                         }
                     }
                     ui.separator();
+                }
+                if self.enabled(AssignLayer, ui.ctx()) {
+                    self.menu_item(ui, AssignLayer);
                 }
                 for action in [
                     Tool(super::Tool::Move),

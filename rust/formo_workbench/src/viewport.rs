@@ -218,6 +218,9 @@ pub struct RenderScene {
     editable_sources: HashMap<String, usize>,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
+    loose_layers: HashMap<String, Arc<[String]>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
     terrain_brush: terrain::Brush,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
@@ -521,6 +524,9 @@ pub struct Edge {
 struct Guide {
     #[serde(skip)]
     native_index: Option<usize>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    layer: Option<String>,
     id: Option<String>,
     kind: GuideKind,
     position: [f32; 3],
@@ -613,6 +619,8 @@ impl LeaderText {
 struct SectionFrame {
     #[serde(skip)]
     uid: u64,
+    #[serde(skip)]
+    editable: bool,
     point: [f32; 3],
     normal: [f32; 3],
     #[serde(default)]
@@ -4115,8 +4123,11 @@ impl Viewport {
         {
             self.preview_dimensions(&painter, frame, rect, selection, part.map(Arc::as_ref), tool, m);
         }
-        if let Some(Ok((_, point))) = section_hit
+        // A locked frame still consumes the hit above a loose face, but
+        // must not display a move or rotation grip.
+        if let Some(Ok((id, point))) = section_hit
             && section_grab.is_none() && !copy
+            && self.geometry.section_frames.iter().any(|s| s.uid == id && s.editable)
             && let Some(pixel) = frame.screen(rect, point.display().position.into())
         {
             painter.circle_stroke(pixel, 6.0, Stroke::new(2.0_f32, MARKER));
@@ -6707,6 +6718,8 @@ struct Geometry {
     #[cfg(not(target_arch = "wasm32"))]
     editable_sources: HashMap<String, usize>,
     #[cfg(not(target_arch = "wasm32"))]
+    loose_layers: Arc<HashMap<String, Arc<[String]>>>,
+    #[cfg(not(target_arch = "wasm32"))]
     terrain_brush: terrain::Brush,
     #[cfg(not(target_arch = "wasm32"))]
     scale_boxes: HashMap<String, formo_core::model::display::ScaleBox>,
@@ -6782,6 +6795,11 @@ impl Geometry {
             geometry.edge_controls = scene.edge_controls;
             geometry.pick_sources = scene.pick_sources;
             geometry.editable_sources = scene.editable_sources;
+            // Group splices and placement-only updates preserve row attributes.
+            geometry.loose_layers = match cache {
+                Some((old, _)) => Arc::clone(&old.loose_layers),
+                None => Arc::new(scene.loose_layers),
+            };
             geometry.terrain_brush = scene.terrain_brush;
             geometry.scale_boxes = scene.scale_boxes;
         }

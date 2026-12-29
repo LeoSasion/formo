@@ -283,6 +283,7 @@ fn precision() -> Failure {
 #[derive(Clone, Debug)]
 pub(super) enum Change {
     Text(usize, Option<String>),
+    Layers(Vec<(usize, Option<String>)>),
     // Resolve after the geometry has moved and bound positions are known.
     PendingMove {
         indices: Vec<usize>,
@@ -299,6 +300,7 @@ impl Change {
     pub(super) fn growth_bound(&self) -> usize {
         match self {
             Self::Text(..) => 32 * 1024,
+            Self::Layers(edits) => edits.len() * 2048,
             Self::PendingMove { indices, .. } => indices.len() * 512,
             Self::Move(edits) => edits.len() * 512,
             Self::Remove { .. } => 0,
@@ -307,6 +309,11 @@ impl Change {
     pub(super) fn toggle(&mut self, rows: &mut Vec<Dimension>) {
         match self {
             Self::Text(i, text) => std::mem::swap(&mut rows[*i].text, text),
+            Self::Layers(edits) => {
+                for (i, layer) in edits {
+                    std::mem::swap(&mut rows[*i].layer, layer);
+                }
+            }
             Self::PendingMove { .. } => {}
             Self::Move(edits) => {
                 for (i, [a, b, offset]) in edits {

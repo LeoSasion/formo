@@ -141,7 +141,25 @@ impl Workbench {
         })
     }
 
-    pub(super) fn refresh_reference_selection(&mut self) {
+    pub(super) fn restore_reference_layer_pick(&mut self, materials: &[String]) {
+        // Layer history preserves the original material keys. Rebind them all
+        // to the new snapshot, including pictures already on the chosen layer.
+        self.select([], egui::Modifiers::NONE);
+        if !self.edit_path.is_empty() || !matches!(self.tool, Tool::Select | Tool::Move | Tool::Rotate | Tool::Scale) {
+            return;
+        }
+        let mut picks = Vec::with_capacity(materials.len());
+        for material in materials {
+            let Some((_, row)) = self.viewport.visible_reference(material) else { return };
+            if row.locked { return; }
+            let Some(pick) = self.bind_reference(row) else { return };
+            if !self.can_edit_reference(&pick) { return; }
+            picks.push(pick);
+        }
+        self.reference_image.selected = picks;
+    }
+
+    pub(super) fn refresh_reference_selection(&mut self, keep_unchanged: bool) {
         let previous = std::mem::take(&mut self.reference_image.selected);
         let mut refreshed = Vec::with_capacity(previous.len());
         let mut changed = false;
@@ -157,7 +175,11 @@ impl Workbench {
             let Some(current) = self.bind_reference(row) else { return };
             refreshed.push(current);
         }
-        if changed { self.reference_image.selected = refreshed; }
+        // Recheck every member before restoring the click order. Hiding or
+        // locking a selected layer cannot leave a partial transform target.
+        if changed || keep_unchanged && refreshed.iter().all(|p| self.can_edit_reference(p)) {
+            self.reference_image.selected = refreshed;
+        }
     }
 
     pub(super) fn can_edit_reference(&self, pick: &SelectedReference) -> bool {
@@ -337,9 +359,10 @@ impl Workbench {
         self.dialog = Some(super::actions::Dialog::ReferenceProperty { field, text, pick, focus: true });
     }
 
-    pub(super) fn bind_locked_image_menu(&self, response: &egui::Response) {
+    pub(super) fn bind_locked_image_menu(&self, response: &egui::Response, note_hit: bool) {
+        // Replace the previous menu's target even when a note takes precedence.
         let pick = response.interact_pointer_pos()
-            .filter(|_| self.tool == Tool::Select && self.is_native() && self.edit_path.is_empty()
+            .filter(|_| !note_hit && self.tool == Tool::Select && self.is_native() && self.edit_path.is_empty()
                 && !self.reference_image.active() && matches!(self.gesture, super::Gesture::Idle))
             .and_then(|p| self.viewport.locked_reference_at(p, |name| {
                 self.layers.iter().any(|l| l.name == name && l.visible && !l.locked)
@@ -493,6 +516,7 @@ impl Workbench {
         }
         self.menu_item(ui, super::Action::MakeGroup);
         self.menu_item(ui, super::Action::MakeComponent);
+        self.menu_item(ui, super::Action::AssignLayer);
         let explode = crate::chrome::menu_row(ui, self.t("Explode Image", "炸开图片"), "", false, allowed);
         #[cfg(feature = "qa-benchmark")]
         ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-ref-explode"), explode.rect.center()));
@@ -879,11 +903,7 @@ impl Workbench {
         }
     }
 
-    pub(super) fn paint_reference_image(&mut self, ui: &Ui, response: &ViewportResponse) {
-        #[cfg(not(target_arch = "wasm32"))]
-        for selected in self.reference_selection() {
-            self.viewport.draw_selected_reference(ui.painter(), &selected.material);
-        }
+    pub(super) fn paint_reference_placement(&mut self, ui: &Ui, response: &ViewportResponse) {
         if !self.reference_image.active() || self.busy {
             return;
         }

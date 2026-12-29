@@ -6,6 +6,56 @@
 
 下表中的路径相对 `rust/formo_workbench/src`。输入指无窗口 egui 事件。离屏指独立 GPU 像素验证。窗口回放在 Windows 原生窗口注入 egui 事件。普通窗口键鼠、窗口回放、离屏和无窗口结果分别记录。均为本地开发版。
 
+## M352 · 旧版剖面、剖切盒与场景引用
+
+- U2z。可打开旧 Qt 格式 1 纯 JSON 中可无损转换的具名剖面、剖切盒和场景引用。切换场景按原编号找到活动平面与盒，保留各自当前的框线。隐藏框线仍会剖切。平面所在层不可见时暂停剖切。旧场景未记录剖切时保留当前状态。
+- 建议用[旧版样例](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-20261227-100641/qt-sections-source.fm)和[另存结果](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-20261227-100641/qt-sections.fm)对照。有具体剖切编号引用或需保存旧版裁剪顺序的文件另存为 FM 42，需要 M352 或更新版本。缺少名称或平面符号、引用悬空、编号重复、无法无损保存的输入仍拒绝。旧 ZIP 与附件另列。
+- [50 份文件复测](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-final-qt-section-outputs/results.json) 有 17 份新增可用，3 份对照保持可用，30 份安全拒绝。内核 237 项，工作台 276 项，另有 10 项图形和 1 项监听通过。后台增量 [新增场景](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-100152/log.txt) 与 [14 项关联场景](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-100212/log.txt) 全部通过。两次重开后仍能切换场景与撤销。比较[反转前](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-100152/qt-sections-plan.png)和[反转后](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-100152/qt-sections-reverse.png)的可见边。两批均在 DX12 独显运行，未获得系统焦点。
+- [本地调试版](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-20261227-100641/formo_workbench.exe)。检查点 `checkpoint/formo-M352-20261227-100641`。下一项 U2aa 图层目录，先补旧文件和空目录，再接入层级编辑、折叠与选区提示。普通鼠标、系统对话框和干净 Windows 待验。未发布。
+
+## M351 · 普通组内的边面与混合选区改层
+
+- 双击进入普通组，单击一条边或一个面，Ctrl 加选同级散几何或封闭组件。可用右键「移入图层…」、图层行「将选区移入此图层」或实体信息。选中的边面修改自身标签，封闭组件只改这一处摆放。新建图层与改层共用一次撤销。改层不切换绘图层。
+- 全选与反选会跳过含锁层边面的不可编辑散网格。组内选择无法解析时保留原选区，避免误操作整件。单独选取的顶点和共享定义内部的局部改层仍受限。
+- 增量验证。内核 241 项，工作台 656 项，离屏 14 项含软件 DX12 用例。[组内改层](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-091528/log.txt) 74 步和[关联回放](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-092020/log.txt) 17 套均通过，含连续建房。后台单客户端运行，两批均用 NVIDIA RTX PRO 6000 Blackwell 的 DX12，未取得系统焦点。19 份关联模型规范化比对一致。124 个样例经 CLI 只读打开。
+- [本地调试版](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-20261227-092437/formo_workbench.exe) 和[组内改层样例](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-20261227-092437/member-layer.fm)。检查点 `checkpoint/formo-M351-20261227-092437`。下一项 U2z，先核对旧 Qt v1 JSON 剖面、剖切盒和保存场景的编号关系。U2aa 图层目录单列。普通鼠标、系统对话框和干净 Windows 待验。未发布。
+
+## M350 · 图层面板标出模型选区
+
+- U2y。点选边、面、组、组件、标注、辅助线、图片或剖面后，对应图层名右侧出现红点。换选时首个标记可自动滚入视野，手动滚动后不会被拉回。铅笔和 Ctrl、Shift 行选择互相独立。切换绘制层、锁定或隐藏无关层，已选图片保持原顺序。鼠标移到面板时，图片选框仍在各建模窗格可见。若其中一张所在的层被锁定或隐藏，整批取消选择。见[操作指南](rust-standalone.md)。
+- 修改前复现 4 处问题。修复后工作台关联测试 541 项通过，另跑离屏 13 项通过。首轮后台增量 [qa-20261227-085116](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-085116/log.txt) 和 [qa-20261227-085136](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-085136/log.txt) 通过 20 个场景，截图对比暴露图片边框丢失。修复后 [qa-20261227-085915](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-085915/log.txt) 和 [qa-20261227-085939](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-085939/log.txt) 复测 11 个场景，选中、清选、重开共 3 帧核对图层红点和两张图片的 8 条边。DX12、NVIDIA RTX PRO 6000 Blackwell，单客户端，全程无系统焦点。后两批 DX12 各在第二次尝试时恢复。CLI 只读核对 123 份 FM。图层类仍有未完项，未跑全量。
+- [本地调试版](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M350-20261227-090208/formo_workbench.exe) 和[双图样例](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M350-20261227-090208/layer-membership.fm)。检查点 `checkpoint/formo-M350-20261227-090208`。下一步 U2u，核对普通组内局部边面与整件混选改层。U2z 旧 Qt 剖面和 U2aa 图层目录仍待迁移。普通鼠标、系统对话框和干净 Windows 待验。未发布。
+
+## M349 · 剖面跟随图层
+
+- U2x。新剖面使用当前绘制层。右击剖面框选择「移入图层…」，也可以从图层行或「截面与标注」里改层。隐藏所属图层同时暂停剖切，重新显示时恢复。只隐藏框线仍会剖切。锁定图层后仍能看见剖切，不能用 M 或 Q 改动平面。剖切盒独立。见[操作指南](rust-standalone.md)。
+- 13 组内核测试通过 300 项，工作台通过 267 项。单独运行的 8 项离屏图形测试也通过，4 项性能测量待验。后台增量回放 [剖面改层 92 步](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-082655/log.txt) 和 [关联场景 17 项](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-082730/log.txt) 通过，两次均未取得系统焦点。比对[隐藏](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-082655/section-layer-hidden.png)、[恢复](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-082655/section-layer-restored.png)与[反转](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-082655/section-layer-reversed.png)。另用 CLI 只读打开 122 份 FM。上次全量 M341。
+- [本地调试版](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M349-20261227-083308/formo_workbench.exe) 和 [剖面样例](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M349-20261227-083308/section-layer.fm)。检查点 `checkpoint/formo-M349-20261227-083308`。含非默认层剖面的文件需要 FM 41 读取器。U2z 旧 Qt 平面、盒、场景数字编号仍需迁移。下一步 U2y 核对选区所属层提示。普通鼠标、系统对话框、干净 Windows 待验。未发布。
+
+## M348 · 给独立参考图片改层
+
+- U2w。单击图片，按 Ctrl 加选其他图片。右击已选图片，点「移入图层…」即可选择或新建图层。图层行菜单和实体信息也可改层，跨层时显示「混合」。按 Ctrl+Z 或 Ctrl+Y 后，按 M 可继续移动改层时选中的图片。查看[桌面指南](rust-standalone.md)。
+- 内核 12 组 266 项、工作台定向 85 项通过。扩展回归首次 5 项失败，保持原断言和时限单独复测 3 轮均通过，原范围重跑 462 项通过、7 项默认跳过。另有 9 项离屏图形测试通过。后台增量回放 [双图改层](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-075129/log.txt) 和 [19 个关联场景](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-075201/log.txt) 均通过，未取得系统焦点。保存后[重开](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-075129/reference-layer-reopened.png)，核对图片像素，再移动右图并撤销。121 份样例通过 CLI 只读检查。上次全量为 M341。
+- [独立调试版](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M348-20261227-075214/formo_workbench.exe) 和 [双图样例](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M348-20261227-075214/reference-layer.fm)。本地检查点 `checkpoint/formo-M348-20261227-075214`。U2x 已确认旧 Qt 隐藏剖面所属层会停止剖切，Rust 的剖面结构缺少图层字段，另列文件兼容性与交互核验。继续后台单客户端增量回放。普通鼠标、系统文件对话框及干净 Windows 待验。未发布。
+
+## M347 · 给辅助对象、尺寸和引线改层
+
+- U2v。在顶层选择辅助点、辅助线、辅助圆、尺寸或引线。可按 Ctrl 加选边、面、普通组或组件实例。右击已选标注或几何，点「移入图层…」。也可用图层行右键或实体信息中的「图层」。新建图层与移入合为一步。全在目标层时不产生撤销记录。
+- 工作台聚焦 77 项、内核 264 项、DX12 离屏 9 项通过。工作台相关回归首轮 1,162 项通过，3 项等待模型命令超时，同一程序连续复跑 3 轮均通过。13 项默认跳过中已另跑上述 9 项，4 项性能测量未跑。后台增量 `mixed-layer` 101 步和 21 个相关场景通过，未获得系统焦点。[改层后的选区](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-070800/mixed-layer-assigned.png)和[图层行菜单](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/qa-20261227-070800/mixed-layer-notes-menu.png)。21 份旧场景的模型经标识归一化后与基线一致。后台最长帧间隔 10.386 秒，未验收性能。120 份样例通过 CLI 只读查询。
+- [独立调试版](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M347-20261227-070844/formo_workbench.exe) 和 [混选模型](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M347-20261227-070844/mixed-layer.fm)。本地检查点 `checkpoint/formo-M347-20261227-070844`。普通鼠标、系统文件对话框和干净 Windows 待验。下一项先核对参考图片的图层，剖面另查文件兼容性，继续单客户端后台增量回放。未发布。
+
+## M346 · 加选角点时保护改层选区
+
+- U2u。双击独立矩形，再按住 Ctrl 加选角点和另一矩形的一条边。显式选中的顶点不能指定图层，此时禁用改层并保留完整选区。按住 Ctrl+Shift 单击该角点可减选，再继续改层。
+- 66 项针对性、1,039 项关联工作台测试通过。另单跑 4 项离屏显卡检查通过。后台增量 qa-20261227-063327 的 4 个关联场景全部通过，DX12 使用 NVIDIA RTX PRO 6000 Blackwell。4 份关联 FM 规范化一致，CLI 只读打开 119 份样本。角点混选专项由工作台事件测试覆盖，未做前台人工点击。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M346-20261227-063420/formo_workbench.exe`。本地检查点 `checkpoint/formo-M346-20261227-063420`。普通鼠标、系统文件对话框及干净 Windows 待验。下一项核对辅助对象和标注混选改层，保留单客户端透明置底。未发布。
+
+## M345 · 给选中的边和面指定图层
+
+- U2u。在顶层单击共边或面，可按 Ctrl 加选其他网格上的边、面、普通组或一个组件实例。右击「移入图层…」选已有图层或新建。也可通过图层行右键和实体信息改层。仅改选中行，保留当前绘图层。撤销和重做后仍可按 M 继续移动。组内局部和单独顶点不支持。辅助对象和标注见 U2v。见[桌面指南](rust-standalone.md)。
+- 60 项针对性、1,156 项工作台关联、251 项内核、9 项离屏显卡测试通过。默认忽略的 13 项中有 9 项单跑，另 4 项为性能测量。后台增量 qa-20261227-062343 和 qa-20261227-062411 通过新增 1 项和关联 16 项，实际使用 DX12 和 NVIDIA RTX PRO 6000 Blackwell。16 份关联 FM 规范化对照一致，119 份样本经 CLI 只读检查。前两次回放的历史断言修正见阶段记录。上次全量 M341。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M345-20261227-062404/formo_workbench.exe`，附 selection-layer.fm。检查点 `checkpoint/formo-M345-20261227-062404`。接续前核对期间改动。后台保持透明置底，普通鼠标和系统文件对话框、干净系统未验。未发布。
+
 ## M344 · 混选时替换组件
 
 - U4t。在顶层选中组件和未编组的点、边、面，按 Ctrl 加选普通组、辅助对象、尺寸或引线文字。从「编辑 → 替换组件…」、视口右键或组件卡片更换定义。仅目标实例改变，原选区随撤销和重做恢复。面板或卡片菜单打开后若加减选了其他内容，须先恢复原选区或重新开始。见[桌面指南](rust-standalone.md)。
@@ -838,7 +888,14 @@
 |U5d|已有组中拆开柜身，保留台面。另将两种材质的半壳还原成一件。预览替换清单，取消、确认、撤销重做和保存重开|tests/test_split_pieces.py 的命名及跨成员拼合。替换确认按本项目规则|M272。普通顶层空壳组仅处理独立直属网格。保留未拆成员身份，拆出多件沿用原名加序号，自动名称可重编号。只对每件均为单一开放片且全部自由边精确成对的成员尝试 join::component，重查闭壳、面数、世界顶点和属性。弹窗列出将移除的成员。会话、修订、父级和成员名单相符才提交。见 existing_group_splits、complementary_material、material_fragment_guard、parts_panel_replacement、窗口 part-skins。嵌套、共享实例、尺寸绑定、受保护记录、旧工作台元数据、跨层拼接和多解不强拆。|
 |U2s|进入普通组，重命名一个子件和多个子件，验证编号顺序、重复名称、取消、共享实例不串改|400d6bda^ views/outliner.py batch_rename、ask_batch_rename，旧版只处理变化的名称并一次撤销|M257。actions.rs、batch_rename.rs 和 native/scope.rs。F2、右键及命令搜索共用单件和批量入口。按模型结构当前显示顺序预览，略去未改名行。按 ID 与原始输入顺序绑定名称，允许同名。对话框核对会话、版本、父路径和选区。原生新名称按内核限制为 1 至 120 个可打印字符。取消、过期、名称无效和跨组选择均不写入。tree_child、members 和窗口 tree-child。|
 |U2t|普通组内锁定、解锁子件，检查多选、锁定图层、隐藏父组、实例、撤销和重开|400d6bda^ views/outliner.py toggle_locked。选中行按整批切换，锁定父路径时旧版先退出编辑|M257。普通组内可用行尾锁或锁定命令。点已选行按整批锁定，未选行只改该行，锁定后移出可编辑选区。可单独解锁。保留当前 FORMO 顶层规则。当前编辑组和祖先须退出到对应层级后再锁，避免切换范围。共享定义内不开放。member_property.rs 在提交时检查每个目标、父路径、可见性和图层权限。tree_child、members 和窗口 tree-child。|
-|U2r|在已打开的普通组内多选子件，从右键、实体信息和图层行移入已有图层。另核对新建并移入|400d6bda^ views/outliner.py assign_layer、_ask_new_layer。旧版整件可在一次历史内移到已有或新建层|M256。右键移入图层、图层行菜单和实体信息共用选区条件。移入图层可新建并同时移动。对话框核对会话、版本、父路径和整件选区。当前层不变。普通组子件由 native/scope.rs 绑定，在 formo_core 的 [member_property.rs](../rust/formo_core/src/model/document/member_property.rs) 和材质共用实例属性历史。批量提交前核对目标层，拒绝隐藏、锁定、缺失、重名新层和跨父组混选。局部、辅助线混选和组件定义内禁用。tree-layer 窗口回放覆盖两个右键入口，实体信息下拉只核对代码和共用命令。|
+|U2u|在顶层单选一条共边或面，Ctrl 加选另一网格的边面、整件组或单个组件实例。右键移入已有或新图层，也试图层行和实体信息。换选同网格其他面，撤销重做，保存重开后移动共边|400d6bda^ 的 core/layers.py::taggable、views/main_window.py::_assign_layer、core/history.py::AssignLayerCommand。可给边和面单独改层，跳过同层行，新层与改层同一步。顶点不能单独指定图层|M345。actions.rs 和 inspector.rs 核对原选区，app.rs、native.rs、document/regroup.rs 只改选中的局部属性和整件实例。清回默认层、双面材质、贴图和绑定尺寸见 selection_layer_、selection-layer。M346。全部边面之外若还显式选了顶点，则整批禁止改层，取消该点即可继续。M350 核对普通组内同父级的整件子项可改层，tree-layer 覆盖右键和图层行，实体信息仅核对代码。M351。双击进入普通组，选共边或面，Ctrl 加选同级散几何或封闭实例。右键、图层行和实体信息按精确选区改层。native.rs 复查父路径，document/regroup.rs 与 member_motion.rs 在同一次事务内分别改局部标签和实例摆放层。全选与反选不得因锁层把局部选区转为整件。见 member_selection_layer_、member_layer_、member-layer。共享定义内部的局部改层仍禁用。辅助对象与标注见 U2v。|
+|U2z|打开包含旧 Qt 剖面、剖切盒与保存场景的文件，核对编号、框线、填充和激活状态|400d6bda^ 的 formats/igz.py:1028、core/section.py:159、core/saved_views.py:186。缺少 section 和明确 active 为空含义不同|旧版纯 JSON 已迁移。M349 修复无 section 的旧场景预览与调用错误覆盖当前框线和切割开关，见 qt_scene_without_section。当时尚未映射旧平面、盒与数值引用。M351 [旧版剖面输入](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-qt-section-probes/manifest.json) 与 [CLI 结果](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M351-qt-section-probes/results.json)。只读测试 50 份 v1 JSON，无模型剖面的 3 份对照可读，另 17 份迁移候选及 30 份无效或可能失真的输入均拒绝。M352 在 fm_input.rs、cuts.rs、scenes/qt.rs 解析并复核原始字段、UID、场景引用及叠放顺序。[重测结果](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-final-qt-section-outputs/results.json) 20 份可编辑与重开，30 份安全拒绝。旧 ZIP、未能无损表示的输入和普通桌面实测单列。|
+|U2aa|在旧 Qt 同名图层与目录中建立嵌套和空目录，折叠父目录，选中子层内容，重开并检查可见性和图层名|400d6bda^ formats/igz.py:923、1871，core/layers.py:1127、1216、1244，views/layers_panel.py:2650、3145。目录默认展开，折叠是会话状态|待迁移。原生图层无目录字段。M350 用 qt-scenes.fm 派生 5 份输入，目录表、空目录、单层 folder、父映射、嵌套均由 CLI 拒绝，原对照可读。M352 扩展为 [29 份输入](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-qt-folder-probes/manifest.json)。[只读基线](D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M352-qt-folder-probes/results.json) 的 3 份对照通过，11 份迁移候选和 15 份无效或混合编码均被拒绝。旧版对循环、孤父按顶层显示。原生保留拒绝，避免丢失层级关系。接续先保证文件保真，再补编辑、折叠祖先提示与撤销。|
+|U2y|在不同图层各选一张图片，改层、撤销重做，批选无关层并锁定，切换绘制层再清选。选中长列表末尾的组件|400d6bda^ views/layers_panel.py:3145、core/layers.py:1336 按实际标签提示所属层，选区变化时滚动|M350。app.rs、viewport_native.rs、inspector.rs 分开显示红点、铅笔和行选择。局部未标为默认层，顶点无标记。完整散网格同时列整件层和单独指定的边面层，组与组件不穿透。reference_image.rs 保留无关层开关及历史前后的合法图片选区。view_grid.rs 在各建模窗格保留图片选中描边。见 layer_membership_、layer-membership。旧目录见 U2aa。|
+|U2x|新剖面跟随绘制层。右击框、图层行和剖面属性改层，隐藏或锁层、改名、撤销重做、场景调用、重开继续编辑|400d6bda^ 的 core/section.py、scene.py:498、saved_views.py:346 及 tests/test_layers_panel.py:293。Qt 支持剖面图层，旧版放置使用默认层。原生放置采用当前绘制层，剖切盒独立|M349。cuts.rs、batch.rs、document/display.rs、scenes.rs、annotations.rs、section_motion.rs。显隐暂停或恢复，隐藏时保存的场景记为停切，关闭框线不影响剖切。FM 41 只包装有非默认层剖面的文件，历史按 UID 回选。见 section_layer_、section-layer。旧 Qt 剖面文件另见 U2z。|
+|U2w|在顶层按顺序反选两张独立参考图片，右击新建图层。撤销重做，按 M。单选一张，图层行移回默认层，试实体信息混合值、锁层与换选，重开后继续编辑|400d6bda^ 的 core/layers.py::taggable 包含 ImagePlane，views/main_window.py::_assign_layer 与 core/history.py::AssignLayerCommand 可一次新建层并移入。Rust 原来仅显示单图图层，图片没有普通对象 ID|M348。reference_image.rs、actions.rs、inspector.rs 按原图片选择顺序操作。native.rs、document/regroup.rs 和 batch.rs 只修改独立放置记录，复核材质、锁和版本，保留纹理、堆叠顺序和未选对象。见 reference_layer_、reference-layer。图片与普通几何仍分别选取。|
+|U2v|选择辅助点、线、圆、尺寸或引线，Ctrl 加选面或共边和单个实例。右击标注、几何或图层行，试新层、已有层、默认层、同层与实体信息，换选后核对旧对话框。撤销重做，重开后 M 移共边|400d6bda^ 的 core/layers.py::taggable 和 core/history.py::AssignLayerCommand 包含辅助对象和标注。原生界面曾禁用混选入口，右键可能命中背后面|M347。viewport_leaders.rs、actions.rs 与 inspector.rs 按原选区操作。native.rs 与 document/regroup.rs 同一事务只改选中行，完整保留绑定和同层项。见 mixed_layer_ 和 mixed-layer。剖面和参考图片另查，普通鼠标待验。|
+|U2r|在已打开的普通组内多选子件，从右键、实体信息和图层行移入已有图层。另核对新建并移入|400d6bda^ views/outliner.py assign_layer、_ask_new_layer。旧版整件可在一次历史内移到已有或新建层|M256。右键移入图层、图层行菜单和实体信息共用选区条件。移入图层可新建并同时移动。对话框核对会话、版本、父路径和整件选区。当前层不变。普通组子件由 native/scope.rs 绑定，在 formo_core 的 [member_property.rs](../rust/formo_core/src/model/document/member_property.rs) 和材质共用实例属性历史。批量提交前核对目标层，拒绝隐藏、锁定、缺失、重名新层和跨父组混选。组内局部、辅助线混选和组件定义内禁用。顶层局部见 U2u。tree-layer 窗口回放覆盖两个右键入口，实体信息下拉只核对代码和共用命令。|
 |U2q|从模型结构行给一个或多个整件指定文档材质，恢复默认材质。复核组内子件、共享实例、双面贴图、局部选择和撤销|400d6bda^ views/outliner.py material_popup、paint_groups。当前行在多选中时作用于整批，否则只作用于该行|M255。选择工具下点行尾色块。选中行批量改，未选行单独改，保留原选区。实体信息和行菜单都可选默认。组内由 native/scope.rs 绑定子件，formo_core 的 MemberProperty 只交换实例材质。拒绝重复、跨父组、失效路径和锁定或隐藏的目标。局部选区不能通过所选行覆盖整件。仅使用当前文档材质，旧版跨文档最近材质不自动写入。|
 |U2p|从模型结构对一个组件或多个组件执行选择同定义实例，副本分别位于顶层和多个组中，含锁定或隐藏的副本|400d6bda^ 的 views/outliner.py copies_of_rows、select_copies 和组件面板 _select_groups，选择副本最多的编辑范围并报告其他位置的数量|M254。对照 400d6bda^ views/tray.py _select_groups、tests/test_browser_make_unique.py。原生 [outliner_instances.rs](../rust/formo_workbench/src/outliner_instances.rs) 汇总选中整件的定义，按完整父路径分组。数量相同优先当前，再按首次出现顺序。native.rs 核对会话、版本、原编辑范围与目标子件，成功后一次切换。父组隐藏或锁定时保留原选区。状态栏区分选中数量、其他范围和不能编辑的副本。测试 tree_instances、窗口增量 tree-instances。|
 |U2o|把一件或多件拖入已有父组、移出一层或拖到根节点。检查世界位置、重复实例、层、材质、尺寸和撤销|400d6bda^ views/outliner.py reparent、indent、outdent 和 core/outliner.py reparent_problem|M252。inspector.rs 与 native/commands.rs 接入 reparent_objects。允许单行或同层完整多选拖进普通组，拖到文档名回顶层。聚焦树行后 Tab 移入上一可见同级组，Shift+Tab 移出一层。源码见 [relocation.rs](../rust/formo_core/src/model/document/relocation.rs)。原层级、目标层级、成员和共享实例重新校验。禁止清空父组、循环、局部选区、受保护记录、材质变化和不可精确表达的变换。当前只在选择工具下操作，退出隔离后使用。测试 reparent_existing、tree_drop 和增量 tree-drop。|

@@ -34,9 +34,11 @@ impl AnnotationSnapshot {
         label: &str,
         measured: String,
         text: &str,
+        layer: Option<String>,
         editable: bool,
     ) {
         self.dimensions.push(Dimension {
+            layer,
             id: id.into(),
             label: label.into(),
             measured,
@@ -44,8 +46,9 @@ impl AnnotationSnapshot {
             editable,
         });
     }
-    pub(crate) fn push_leader(&mut self, index: usize, text: &str, editable: bool) {
+    pub(crate) fn push_leader(&mut self, index: usize, text: &str, layer: Option<String>, editable: bool) {
         self.labels.push(Label {
+            layer,
             id: format!("label:{index}"),
             text: text.into(),
             editable,
@@ -89,21 +92,28 @@ impl AnnotationSnapshot {
             let frame = s.frame && aids.show_section_planes;
             let fill_pattern = json!(s.pattern).as_str().unwrap().to_owned();
             match &s.shape {
-                Shape::Plane { plane, symbol } => data.sections.push(Section {
-                    uid,
-                    name,
-                    active,
-                    frame,
-                    fill_pattern,
-                    style: CutStyle {
-                        color: s.color,
-                        spacing: s.spacing,
-                    },
-                    symbol: symbol.clone(),
-                    point: plane.origin.map(|v| v as f32),
-                    normal: plane.normal.map(|v| v as f32),
-                    editable: true,
-                }),
+                Shape::Plane { plane, symbol } => {
+                    // A named view can override the document's layer visibility.
+                    // Hiding the frame alone never turns the cut off.
+                    let layer = s.layer_name();
+                    let shown = drawing.layers.iter().find(|l| l.name == layer && l.visible);
+                    data.sections.push(Section {
+                        uid,
+                        name,
+                        layer: layer.to_owned(),
+                        active: active && shown.is_some(),
+                        frame: frame && shown.is_some(),
+                        fill_pattern,
+                        style: CutStyle {
+                            color: s.color,
+                            spacing: s.spacing,
+                        },
+                        symbol: symbol.clone(),
+                        point: plane.origin.map(|v| v as f32),
+                        normal: plane.normal.map(|v| v as f32),
+                        editable: shown.is_some_and(|l| !l.locked),
+                    });
+                }
                 Shape::Box { lo, hi } => data.boxes.push(SectionBox {
                     precise: Some([*lo, *hi]),
                     cut_enabled: s.active,
@@ -125,12 +135,22 @@ impl AnnotationSnapshot {
         }
         data
     }
+
+    pub(crate) fn visible_plane(&self, id: u64) -> Option<(bool, bool)> {
+        // Native cuts are in strictly increasing UID order, even after filtering boxes.
+        let index = self.sections.binary_search_by_key(&id, |s| s.uid).ok()?;
+        let plane = &self.sections[index];
+        plane.frame.then_some((plane.active, plane.editable))
+    }
 }
 
 #[derive(Clone, Deserialize)]
 struct Section {
     uid: u64,
     name: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    layer: String,
     symbol: String,
     point: [f32; 3],
     normal: [f32; 3],
@@ -162,6 +182,9 @@ struct SectionBox {
 
 #[derive(Clone, Deserialize)]
 struct Dimension {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    layer: Option<String>,
     id: String,
     label: String,
     #[serde(default)]
@@ -172,6 +195,9 @@ struct Dimension {
 
 #[derive(Clone, Deserialize)]
 struct Label {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    layer: Option<String>,
     id: String,
     text: String,
     editable: bool,
@@ -573,24 +599,36 @@ impl Annotations {
 #[cfg(not(target_arch = "wasm32"))]
 impl Annotations {
     pub(super) fn selected_rows_editable(&self) -> bool {
+        self.visit_selected_layers(|_| {})
+    }
+
+    pub(super) fn visit_selected_layers(&self, mut visit: impl FnMut(&str)) -> bool {
+        // IDs keep document indices even when layers or section cuts filter the snapshot.
         fn matches<'a>(
             selected: &[usize],
             prefix: &str,
-            rows: impl Iterator<Item = &'a str>,
+            rows: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+            visit: &mut impl FnMut(&str),
         ) -> bool {
             selected.is_empty() || rows
-                .filter_map(|id| id.strip_prefix(prefix)?.parse::<usize>().ok())
-                .filter(|i| selected.binary_search(i).is_ok())
+                .filter_map(|(id, layer)| {
+                    let index = id.strip_prefix(prefix)?.parse::<usize>().ok()?;
+                    selected.binary_search(&index).ok()?;
+                    visit(layer.unwrap_or(formo_api::DEFAULT_LAYER));
+                    Some(index)
+                })
                 .eq(selected.iter().copied())
         }
         matches(
             &self.selected_dimensions,
             "dimension:",
-            self.snapshot.dimensions.iter().filter(|d| d.editable).map(|d| d.id.as_str()),
+            self.snapshot.dimensions.iter().filter(|d| d.editable).map(|d| (d.id.as_str(), d.layer.as_deref())),
+            &mut visit,
         ) && matches(
             &self.selected_labels,
             "label:",
-            self.snapshot.labels.iter().filter(|l| l.editable).map(|l| l.id.as_str()),
+            self.snapshot.labels.iter().filter(|l| l.editable).map(|l| (l.id.as_str(), l.layer.as_deref())),
+            &mut visit,
         )
     }
 }
@@ -906,17 +944,26 @@ impl Workbench {
             _ => false,
         }
     }
+    pub(super) fn selected_section_layer(&self) -> Option<(u64, String)> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && self.edit_path.is_empty() {
+            let id = self.annotations.selected_plane?;
+            let section = self.annotations.snapshot.sections.iter().find(|s| s.uid == id && s.editable)?;
+            return Some((id, section.layer.clone()));
+        }
+        None
+    }
+
+    pub(super) fn can_move_section(&self, id: u64) -> bool {
+        self.annotations.snapshot.sections.iter().any(|s| s.uid == id && s.frame && s.editable)
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn select_section_plane(&mut self, id: u64) {
-        if self.busy
-            || !self.edit_path.is_empty()
-            || !self
-                .annotations
-                .snapshot
-                .sections
-                .iter()
-                .any(|s| s.uid == id && s.editable)
-        {
+        if self.busy || !self.edit_path.is_empty() {
+            return;
+        }
+        if !self.annotations.snapshot.sections.iter().any(|s| s.uid == id && s.editable) {
             return;
         }
         self.set_tool(Tool::Select);
@@ -930,6 +977,13 @@ impl Workbench {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn click_plane_frame(&mut self, ctx: &Context, id: u64) {
         if self.busy {
+            return;
+        }
+        if !self.can_move_section(id) {
+            self.command_notice = Some((
+                ctx.input(|i| i.time) + 4.,
+                self.t("Unlock the section layer to edit this plane.", "请先解锁剖面所在图层。").into(),
+            ));
             return;
         }
         let (Some(point), time) = ctx.input(|i| (i.pointer.interact_pos(), i.time)) else {
@@ -1216,6 +1270,9 @@ impl Workbench {
             ui.close();
         }
         self.section_fill_menu(ui, id, &section.fill_pattern, "section_fill");
+        if self.annotations.selected_plane == Some(id) {
+            self.menu_item(ui, super::Action::AssignLayer);
+        }
         ui.separator();
         let rename = chrome::menu_row(
             ui,
@@ -1273,6 +1330,14 @@ impl Workbench {
         type Target = (String, String, u64);
         let key = response.id.with("native_section_target");
         if response.secondary_clicked() {
+            // The outliner and annotation panel can open the menu on an
+            // unselected row. Bind the plane before capturing a layer target.
+            if let Some(id) = picked
+                && self.annotations.selected_plane != Some(id)
+                && self.annotations.snapshot.sections.iter().any(|s| s.uid == id && s.editable)
+            {
+                self.select_section_plane(id);
+            }
             let target = picked.and_then(|id| {
                 Some((
                     self.session.clone()?,
@@ -2538,8 +2603,10 @@ impl Workbench {
             }
             for section in self.annotations.snapshot.sections.clone() {
                 let selected = self.annotations.section == Some(section.uid);
+                let enabled = !self.is_native() || section.editable;
+                let sense = if enabled { Sense::click() } else { Sense::hover() };
                 let (rect, response) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 29.0), Sense::click());
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 29.0), sense);
                 if selected {
                     chrome::accent(ui.painter(), rect);
                 }
@@ -2553,18 +2620,24 @@ impl Workbench {
                     egui::Align2::LEFT_CENTER,
                     text,
                     egui::FontId::proportional(14.0),
-                    INK,
+                    if enabled { INK } else { MUTED },
                 );
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
                         egui::WidgetType::SelectableLabel,
-                        true,
+                        enabled,
                         selected,
                         text,
                     )
                 });
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.is_native() && self.edit_path.is_empty() {
+                    if !enabled {
+                        response.on_hover_text(format!(
+                            "{} · {}", section.layer, self.t("Layer hidden or locked", "图层已隐藏或锁定"),
+                        ));
+                        continue;
+                    }
                     self.section_menu(&response, Some(section.uid));
                     if response.clicked() {
                         self.select_section_plane(section.uid);
@@ -2782,10 +2855,37 @@ impl Workbench {
     fn section_properties(&mut self, ui: &mut Ui, section: &Section) {
         #[cfg(not(target_arch = "wasm32"))]
         if self.is_native() {
+            let target = ui.make_persistent_id((
+                "section-layer", &self.session, self.modeling.revision(), section.uid,
+            ));
+            ui.push_id(target, |ui| {
+                field_row(ui, self.t("Layer", "图层"), |ui| {
+                    let action = super::Action::AssignLayer;
+                    let button = ui.add_enabled(
+                        section.editable,
+                        egui::Button::new(&section.layer).truncate(),
+                    ).on_hover_text(action.label(self));
+                    #[cfg(feature = "qa-benchmark")]
+                    if button.enabled() && ui.is_rect_visible(button.rect) {
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(egui::Id::new("qa-section-layer"), button.rect.center())
+                        });
+                    }
+                    if button.clicked() {
+                        self.select_section_plane(section.uid);
+                        if self.annotations.selected_plane == Some(section.uid) {
+                            self.run(ui.ctx(), action);
+                        }
+                    }
+                });
+            });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && section.editable {
             field_row(ui, self.t("Offset", "沿法线偏移"), |ui| {
                 if let Some(text) = committed_field(
                     ui,
-                    (section.uid, "normal-offset"),
+                    ("normal-offset", &self.session, self.modeling.revision(), section.uid),
                     String::new(),
                     &self.units.length(0.),
                     "",

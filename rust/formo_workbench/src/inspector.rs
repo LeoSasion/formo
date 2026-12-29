@@ -33,6 +33,9 @@ fn tree_pointer_modifiers(input: &egui::InputState, pressed: bool) -> egui::Modi
 
 #[derive(Default)]
 pub(super) struct LayerRows {
+    // Model membership never participates in row selection or batch actions.
+    marked: std::collections::HashSet<String>,
+    assignment: Option<(String, super::actions::RowTargets)>,
     #[cfg(not(target_arch = "wasm32"))]
     keyboard_row: Option<egui::Id>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -818,7 +821,10 @@ impl Workbench {
                 )
                 .changed()
             {
-                self.layer_rows = Default::default();
+                self.layer_rows = LayerRows {
+                    marked: std::mem::take(&mut self.layer_rows.marked),
+                    ..Default::default()
+                };
             }
             if native {
                 let all_visible = self.layers.iter().all(|l| l.visible);
@@ -901,6 +907,26 @@ impl Workbench {
             .cloned()
             .collect();
         let names: Vec<_> = visible_rows.iter().map(|l| l.name.as_str()).collect();
+        let mut reveal = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() {
+            let marked = self.selection_layer_names();
+            // Consume the change even while filtering or scrolling. A later
+            // frame must not pull the list back to an unchanged selection.
+            reveal = !marked.is_empty()
+                && marked != self.layer_rows.marked
+                && self.tool == Tool::Select
+                && !self.busy
+                && !self.document_modal()
+                && !egui::Popup::is_any_open(ui.ctx())
+                && ui.input(|i| {
+                    i.focused && !i.pointer.any_down() && i.smooth_scroll_delta == Vec2::ZERO
+                })
+                && !ui
+                    .memory(|m| m.focused())
+                    .is_some_and(|id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
+            self.layer_rows.marked = marked;
+        }
         for layer in &visible_rows {
             ui.push_id(&layer.name, |ui| {
                 let current = self.active_layer == layer.name;
@@ -908,6 +934,14 @@ impl Workbench {
                     || (self.layer_rows.anchor.is_none() && current);
                 let native = self.is_native();
                 let (row, rect) = panel_row(ui, &layer.name, selected, native);
+                let marked = native && self.layer_rows.marked.contains(&layer.name);
+                let marker = row.rect.right_center() - Vec2::new(8., 0.);
+                if marked && reveal {
+                    reveal = false;
+                    if !ui.clip_rect().contains_rect(row.rect) {
+                        row.scroll_to_me(None);
+                    }
+                }
                 let pencil = Rect::from_center_size(
                     rect.left_center() + Vec2::new(14., 0.),
                     Vec2::new(28., 30.),
@@ -921,12 +955,14 @@ impl Workbench {
                         ("pencil", pencil.center()),
                         ("eye", row_control(rect, 2).center()),
                         ("lock", row_control(rect, 1).center()),
+                        ("marker", marker),
                     ] {
                         d.insert_temp(
                             egui::Id::new(format!("qa-layer-{control}-{}", layer.name)),
                             pos,
                         );
                     }
+                    d.insert_temp(egui::Id::new(format!("qa-layer-marked-{}", layer.name)), marked);
                 });
                 if native {
                     let button = self.row_icon(
@@ -949,7 +985,25 @@ impl Workbench {
                 } else if let Some(image) = self.icons.image("tree_cube", 17.0) {
                     image.paint_at(ui, Rect::from_center_size(pencil.center(), Vec2::splat(17.0)));
                 }
-                row_text(ui, row.rect, &layer.name, if native { 8. } else { 28. }, INK);
+                // Reserve space inside the name column. Hit targets and the
+                // drawing pencil stay fixed when the model selection changes.
+                let label_rect = if marked {
+                    ui.painter().circle_filled(marker, 4., chrome::MARKER);
+                    egui::Tooltip::for_enabled(&row).show(|ui| {
+                        ui.label(&layer.name);
+                        ui.label(self.t("Contains selected items", "包含选中项"));
+                    });
+                    row.rect.with_max_x(row.rect.right() - 15.)
+                } else {
+                    row.rect
+                };
+                row_text(
+                    ui,
+                    label_rect,
+                    &layer.name,
+                    if native { 8. } else { 28. },
+                    INK,
+                );
                 if !selected {
                     ui.painter().hline(
                         (rect.left() + 28.0)..=rect.right(),
@@ -1058,6 +1112,11 @@ impl Workbench {
                         native && mods.shift,
                     );
                 }
+                if options.clicked() || row.secondary_clicked() {
+                    self.layer_rows.assignment = Some((
+                        layer.name.clone(), super::actions::RowTargets::capture(self),
+                    ));
+                }
                 let mut menu = |ui: &mut Ui| {
                     if self.is_native() && self.edit_path.is_empty() {
                         let multi = selected && self.layer_rows.names.len() > 1;
@@ -1109,7 +1168,10 @@ impl Workbench {
                         ui.close();
                     }
                     let assign = ui.add_enabled(
-                        self.enabled(Action::AssignLayer, ui.ctx()) && layer.visible && !layer.locked,
+                        layer.visible && !layer.locked
+                            && self.layer_rows.assignment.as_ref().is_some_and(|(name, pick)| {
+                                *name == layer.name && pick.current(self, ui.ctx(), Action::AssignLayer)
+                            }),
                         egui::Button::new(self.t("Move Selection Here", "将选区移入此图层")),
                     );
                     #[cfg(feature = "qa-benchmark")]
@@ -1137,8 +1199,13 @@ impl Workbench {
                         ui.close();
                     }
                 };
-                chrome::menu(&options).show(&mut menu);
-                chrome::context_menu(&row).show(menu);
+                let toolbar = chrome::menu(&options).show(&mut menu);
+                let context = chrome::context_menu(&row).show(menu);
+                if toolbar.is_none() && context.is_none()
+                    && self.layer_rows.assignment.as_ref().is_some_and(|(name, _)| *name == layer.name)
+                {
+                    self.layer_rows.assignment = None;
+                }
             });
         }
         if self.layers.is_empty()
@@ -2667,6 +2734,7 @@ impl Workbench {
         if self.reference_selection().len() > 1 {
             field_with_height(ui, self.t("Reference images", "参考图片"),
                 &self.reference_selection().len().to_string(), None, false, 34.);
+            self.picture_layer_field(ui);
             return;
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -2676,7 +2744,7 @@ impl Workbench {
                 field_with_height(ui, label, value, None, dropdown, 34.)
             };
             field(ui, self.t("Reference image", "参考图片"), &image.material, false);
-            field(ui, self.t("Layer", "图层"), &image.layer, false);
+            self.picture_layer_field(ui);
             use super::reference_image::Property;
             let allowed = self.can_edit_reference_property(&image);
             let [w,h] = image.size.map(|m| self.reference_dimension(m));
@@ -2705,6 +2773,13 @@ impl Workbench {
             field(ui,self.t("Active cut","剖切"),if active {self.t("On","开启")} else {self.t("Off","关闭")},None,false);
             field(ui,self.t("Frame","剖面框"),if frame {self.t("Visible","显示")} else {self.t("Hidden","隐藏")},None,false);
             return;
+        }
+        let resolved_objects = objects.len();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && !self.local_selection() && (guides || self.has_selected_annotations())
+            && self.enabled(Action::AssignLayer, ui.ctx())
+        {
+            self.local_layer_field(ui);
         }
         // Mixed annotations can be much wider than the narrow heading.
         // Keep the breakdown in wrapping content, without changing the controls.
@@ -2781,6 +2856,10 @@ impl Workbench {
                     )
                 });
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.is_native() && self.enabled(Action::AssignLayer, ui.ctx()) {
+                self.local_layer_field(ui);
+            }
             if matches!(self.gesture, super::Gesture::MoveLinked { .. }) {
                 self.move_fields(ui);
             } else if matches!(self.gesture, super::Gesture::MoveBoundary { .. }) {
@@ -2815,7 +2894,7 @@ impl Workbench {
         // Picking every edge and face of one object may still expose its
         // single-object properties, regardless of the number in the header.
         if multiple_properties {
-            if objects.len() == ids.len() {
+            if resolved_objects == ids.len() {
                 ui.scope(|ui| {
                     settings_style(ui);
                     self.selection_properties(ui, &ids);
@@ -3023,6 +3102,100 @@ impl Workbench {
         });
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn picture_layer_field(&mut self, ui: &mut Ui) {
+        let pictures = self.reference_selection();
+        let Some(first) = pictures.first() else { return };
+        let current = pictures.iter().all(|p| p.layer == first.layer).then(|| first.layer.clone());
+        if !self.enabled(Action::AssignLayer, ui.ctx()) {
+            let name = current.as_deref().unwrap_or(self.t("Mixed", "混合"));
+            field_with_height(ui, self.t("Layer", "图层"), name, None, false, 34.);
+            return;
+        }
+        let mut id = ui.make_persistent_id(("picture_layer", &self.session, self.modeling.revision()));
+        for picture in pictures {
+            id = id.with(&picture.material);
+        }
+        self.selection_layer_combo(ui, id, current);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn local_layer_field(&mut self, ui: &mut Ui) {
+        // Show the assigned layer on each original element. An untagged
+        // element can inherit a different display layer from its owner.
+        let mut current: Option<String> = None;
+        let mut mixed = false;
+        let mut include = |name: &str| match &current {
+            Some(first) => mixed |= first != name,
+            None => current = Some(name.to_owned()),
+        };
+        // Entering a different group need not change the document revision.
+        let mut id = ui.make_persistent_id((
+            "local_layer", &self.session, self.modeling.revision(), &self.python_console.edit_ids,
+        ));
+        id = id.with((&self.annotations.selected_dimensions, &self.annotations.selected_labels));
+        for index in self.selected_guides.keys() {
+            id = id.with(index);
+        }
+        if !self.annotations.visit_selected_layers(&mut include)
+            || !self.viewport.visit_guide_layers(&self.selected_guides, &mut include)
+        {
+            return;
+        }
+        if self.part_selection.is_none() {
+            id = id.with(&self.selected);
+            for owner in &self.selected {
+                let Some(obj) = self.layer_owner(owner) else { return };
+                include(&obj.layer);
+            }
+        }
+        for p in self.part_selection.iter().flat_map(|pick| pick.parts()) {
+            id = id.with((&p.id, p.whole, &p.edges, &p.faces));
+            if p.whole {
+                let Some(obj) = self.layer_owner(&p.id) else { return };
+                include(&obj.layer);
+            } else {
+                let Some(src) = self.viewport.copy_source(&p.id) else { return };
+                for &i in &p.edges {
+                    include(src.edge_attributes(i).and_then(|r| r.layer.as_deref())
+                        .unwrap_or(formo_api::DEFAULT_LAYER));
+                }
+                for &i in &p.faces {
+                    include(src.face_attributes(i).and_then(|r| r.layer.as_deref())
+                        .unwrap_or(formo_api::DEFAULT_LAYER));
+                }
+            }
+        }
+        if mixed {
+            current = None;
+        }
+        self.selection_layer_combo(ui, id, current);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn selection_layer_combo(&mut self, ui: &mut Ui, id: egui::Id, current: Option<String>) {
+        let mut selected = current.clone();
+        // A changed pick closes an open combo before it can target another selection.
+        field_row(ui, self.t("Layer", "图层"), |ui| {
+            chrome::combo_box(id)
+                .width(ui.available_width())
+                .truncate()
+                .selected_text(current.as_deref().unwrap_or(self.t("Mixed", "混合")))
+                .show_ui(ui, |ui| {
+                    for choice in &self.layers {
+                        ui.add_enabled_ui(choice.visible && !choice.locked, |ui| {
+                            chrome::combo_option(
+                                ui, &mut selected, Some(choice.name.clone()), &choice.name,
+                            );
+                        });
+                    }
+                });
+        });
+        if selected != current && let Some(layer) = selected {
+            self.edit(ui.ctx(), json!({"op":"object_layer", "ids":self.selected, "layer":layer}));
+        }
+    }
+
     fn selection_properties(&mut self, ui: &mut Ui, ids: &[String]) {
         let mut objects = ids
             .iter()
@@ -3049,11 +3222,18 @@ impl Workbench {
         // tree and panel menus. Show mixed values inline for a multiple selection.
         let summary = ids.len() == 1 && first.kind == "group" && !first.hidden;
         let previous_layer = layer.clone();
-        if !summary || self.is_native() && !self.edit_path.is_empty() {
+        if (!summary || self.is_native() && !self.edit_path.is_empty())
+            && !(self.is_native() && self.has_selected_annotations())
+        {
             let assign = writable && self.enabled(Action::AssignLayer, ui.ctx());
+            let layer_id = ui.make_persistent_id((
+                "selection_layer", &self.session, self.modeling.revision(), ids,
+            ));
+            #[cfg(not(target_arch = "wasm32"))]
+            let layer_id = layer_id.with(&self.python_console.edit_ids);
             field_row(ui, self.t("Layer", "图层"), |ui| {
                 ui.add_enabled_ui(assign, |ui| {
-                    chrome::combo_box("selection_layer")
+                    chrome::combo_box(layer_id)
                         .width(ui.available_width())
                         .selected_text(layer.as_deref().unwrap_or(mixed))
                         .show_ui(ui, |ui| {

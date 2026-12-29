@@ -1139,6 +1139,291 @@ impl Replay {
         Ok(())
     }
 
+    pub(super) fn qt_sections_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let source = self.path.with_file_name("qt-sections-source.fm");
+        let copy = self.path.with_file_name("qt-sections.fm");
+        let saved = egui::Id::new("qt-sections");
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let read = |path: &std::path::Path| fs::read(path).map_err(|e| e.to_string());
+        let capture = |label: &str| -> Result<(), String> {
+            // Panel spans [0,4] x [0,3]. Sample its far edge on either side
+            // of y=1, away from the axes and cut. Project at capture time.
+            let mut centers = Vec::new();
+            for base in [0.2, 1.6] {
+                for i in 0..9 {
+                    let p = self
+                        .app
+                        .viewport
+                        .replay_position([4., base + i as f32 * 0.075, 0.])
+                        .ok_or("Panel edge outside the Plan viewport")?
+                        * ctx.pixels_per_point();
+                    centers.push((p.x as usize, p.y as usize));
+                }
+            }
+            ctx.data_mut(|d| d.insert_temp(saved.with(label), centers));
+            let path = copy.with_file_name(format!("qt-sections-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+            Ok(())
+        };
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let label = match path.file_name().and_then(|s| s.to_str()) {
+                Some("qt-sections-plan.png") => "plan",
+                Some("qt-sections-reverse.png") => "reverse",
+                _ => continue,
+            };
+            let centers = ctx
+                .data(|d| d.get_temp::<Vec<(usize, usize)>>(saved.with(label)))
+                .ok_or("missing projected Panel edge")?;
+            // Local contrast avoids relying on the face colour, background or
+            // exact antialiasing. The visible portion swaps after reversal.
+            let mut contrast = [0u32; 2];
+            for (i, (x, y)) in centers.into_iter().enumerate() {
+                check(
+                    x >= 3 && y >= 3 && x + 3 < image.size[0] && y + 3 < image.size[1],
+                    "Panel sample outside the screenshot",
+                )?;
+                let mut lo = u16::MAX;
+                let mut hi = 0;
+                for u in x - 3..=x + 3 {
+                    for v in y - 3..=y + 3 {
+                        let c = image[(u, v)];
+                        let sum = u16::from(c.r()) + u16::from(c.g()) + u16::from(c.b());
+                        lo = lo.min(sum);
+                        hi = hi.max(sum);
+                    }
+                }
+                contrast[i / 9] += u32::from(hi - lo);
+            }
+            let visible = usize::from(label == "plan");
+            eprintln!("qt-sections {label} Panel edge contrast {contrast:?}");
+            check(
+                contrast[visible] > contrast[1 - visible] + 9 * 3 * 12,
+                "Panel edge must switch sides of North after reversing the cut",
+            )?;
+            ctx.data_mut(|d| d.insert_temp(saved.with(("pixels", label)), true));
+        }
+        eprintln!(
+            "qt-sections {n} box={:?} error={:?}",
+            self.app.active_section_box(),
+            self.app.error
+        );
+        match n {
+            0 | 11 | 21 => {
+                if n == 0 {
+                    // Qt uses a shared UID namespace and separate, unsorted lists.
+                    // An omitted plane.active is false; an omitted box.active is true.
+                    let mut qt: serde_json::Value = serde_json::from_slice(include_bytes!(
+                        "../../formo_core/tests/fixtures/qt-scenes.fm"
+                    ))
+                    .map_err(|e| e.to_string())?;
+                    let scene = &mut qt["scene"];
+                    scene["section_planes"] = json!([
+                        {"uid":43,"name":"East","symbol":"E","point":[2,0,0],"normal":[1,0,0],"active":true,"layer":"Roof"},
+                        {"uid":19,"name":"North","symbol":"N","point":[0,1,0],"normal":[0,-1,0]}
+                    ]);
+                    scene["section_boxes"] = json!([
+                        {"uid":12,"name":"Outer","lo":[0,-1,-1],"hi":[6,6,2]},
+                        {"uid":7,"name":"Bay","lo":[0,-1,-1],"hi":[4,4,1],"active":false}
+                    ]);
+                    scene["saved_views"][0]["section"] = json!({
+                        "active":19,"box":7,"planes_shown":false,"cuts_shown":true
+                    });
+                    // Peer spans x=6..10, outside Bay. Keep Panel inside the box.
+                    let peer = scene["groups"][1]["uid"].clone();
+                    scene["saved_views"][0]["hidden_objects"] = json!([peer]);
+                    scene["saved_views"][1]["section"]["active"] = json!(43);
+                    let bytes = serde_json::to_vec(&qt).map_err(|e| e.to_string())?;
+                    fs::File::create_new(&source)
+                        .and_then(|mut f| f.write_all(&bytes))
+                        .map_err(|e| e.to_string())?;
+                    ctx.data_mut(|d| d.insert_temp(saved.with("source"), bytes));
+                }
+                let path = if n == 0 { &source } else { &copy };
+                let bytes = read(path)?;
+                if n != 0 {
+                    let fm: serde_json::Value =
+                        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                    check(
+                        fm["igz_format"] == 42 && fm["content_format"] == 20,
+                        "version the Qt scene references without losing the original content format",
+                    )?;
+                }
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                        path: Some(path.to_owned()),
+                        bytes,
+                    },
+                );
+            }
+            1..=8 | 12..=17 | 22..=24 => {
+                check(
+                    self.app.document_path.as_ref() == Some(if n <= 8 { &source } else { &copy }),
+                    "edit only the expected isolated Qt fixture or its native copy",
+                )?;
+                let scene = self.stored_view_scene()?;
+                let sections = scene["sections"].as_array().ok_or("missing Qt sections")?;
+                let row = |id: u64| {
+                    sections
+                        .iter()
+                        .find(|s| s["id"] == id)
+                        .ok_or_else(|| format!("missing Qt section {id}"))
+                };
+                let (east, north, bay, outer) = (row(43)?, row(19)?, row(7)?, row(12)?);
+                let initial = matches!(n, 1 | 3);
+                let street = matches!(n, 7 | 23);
+                let plan = !initial && !street;
+                let reversed = matches!(n, 13 | 15..=17 | 22..=24);
+                check(
+                    self.app.views.len() == 2
+                        && self.app.objects.len() == 2
+                        && sections.len() == 4
+                        && east["name"] == "East"
+                        && east["layer"] == "Roof"
+                        && east["shape"]["symbol"] == "E"
+                        && east["shape"]["plane"]["origin"] == json!([2., 0., 0.])
+                        && north["name"] == "North"
+                        && north["shape"]["symbol"] == "N"
+                        && north["shape"]["plane"]["normal"]
+                            == json!([0., if reversed { 1. } else { -1. }, 0.])
+                        && bay["name"] == "Bay"
+                        && bay["shape"]["hi"] == json!([4., 4., 1.])
+                        && outer["name"] == "Outer"
+                        && outer["shape"]["hi"] == json!([6., 6., 2.]),
+                    "preserve the two plane identities, layer, symbols, edited orientation and both boxes",
+                )?;
+                let active_box = if initial {
+                    Some((12, "Outer"))
+                } else if plan {
+                    Some((7, "Bay"))
+                } else {
+                    None
+                };
+                check(
+                    east["active"] == !plan
+                        && north["active"] == plan
+                        && outer["active"] == initial
+                        && bay["active"] == plan
+                        && self.app.active_section_box() == active_box
+                        && self
+                            .app
+                            .layers
+                            .iter()
+                            .any(|l| l.name == "Roof" && l.visible != plan)
+                        && self.app.objects[0].name == "Panel"
+                        && !self.app.objects[0].hidden
+                        && self.app.objects[1].name == "Peer"
+                        && self.app.objects[1].hidden == plan,
+                    "recall plane and box by UID independently of layer and object masks",
+                )?;
+                let aids = self.app.viewport.modeling_aids();
+                check(
+                    east["frame"] == true
+                        && outer["frame"] == true
+                        && north["frame"] == (n < 5)
+                        && bay["frame"] == (n < 6)
+                        && aids.show_section_planes != plan
+                        && aids.show_section_cuts,
+                    "Qt scene switches must not restore individual frames",
+                )?;
+                let views = &scene["named_scenes"]["views"];
+                let saved_section = |i: usize| &views[i]["qt_display"]["section"];
+                check(
+                    saved_section(0)["active"] == 19
+                        && saved_section(0)["box"] == 7
+                        && saved_section(0)["planes_shown"] == false
+                        && saved_section(1)["active"] == 43
+                        && saved_section(1)["box"].is_null()
+                        && views[0]["qt_display"]["yaw"] == -0.1234567890123456
+                        && views[0]["folder"] == "Upper",
+                    "preserve original Qt scene references and camera precision",
+                )?;
+                match n {
+                    1 | 6 | 7 | 22 => {
+                        let id = self.app.views[usize::from(matches!(n, 6 | 22))].id.clone();
+                        self.app.show_scene(ctx, &id);
+                    }
+                    2 | 13 | 23 => key(raw, Key::Z, ctrl),
+                    3 | 14 => key(raw, Key::Y, ctrl),
+                    4 => self
+                        .app
+                        .edit(ctx, json!({"op":"section_frame","id":19,"shown":false})),
+                    5 => self
+                        .app
+                        .edit(ctx, json!({"op":"section_box_edit","id":7,"frame":false})),
+                    8 => {
+                        capture("plan")?;
+                        check(
+                            !copy.try_exists().map_err(|e| e.to_string())?,
+                            "fresh migration destination",
+                        )?;
+                        let reply = self.app.begin_save(ctx);
+                        crate::api::native_download(
+                            self.app.native.clone().unwrap(),
+                            self.app.session.clone().unwrap(),
+                            self.app.modeling.revision().unwrap().into(),
+                            self.app.capture_native_view(),
+                            Some(copy.clone()),
+                            reply,
+                        );
+                    }
+                    12 => self.app.edit(ctx, json!({"op":"section_reverse","id":19})),
+                    15 => capture("reverse")?,
+                    16 | 24 => key(raw, Key::S, ctrl),
+                    17 => check(!self.app.dirty, "save the edited native section")?,
+                    _ => unreachable!(),
+                }
+            }
+            9 | 19 | 25 => {
+                if n == 25 {
+                    check(
+                        ["plan", "reverse"].into_iter().all(|label| {
+                            ctx.data(|d| d.get_temp::<bool>(saved.with(("pixels", label))))
+                                == Some(true)
+                        }),
+                        "verify both Panel screenshots before closing the native file",
+                    )?;
+                }
+                let original = ctx
+                    .data(|d| d.get_temp::<Vec<u8>>(saved.with("source")))
+                    .ok_or("missing Qt source bytes")?;
+                check(
+                    !self.app.dirty
+                        && self.app.document_path.as_ref() == Some(&copy)
+                        && read(&source)? == original,
+                    "only save to the new native file and leave the Qt original byte-identical",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            10 | 20 | 26 => check(
+                self.app.document_path.as_ref() == Some(&self.path) && self.app.objects.is_empty(),
+                "return to the isolated seed document",
+            )?,
+            18 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
     pub(super) fn section_defaults_cycle(
         &mut self,
         ctx: &Context,
@@ -1341,6 +1626,205 @@ impl Replay {
             }
             39..=41 => click(ctx, raw, n - 39, "qa-cut-default")?,
             42..=44 => click(ctx, raw, n - 42, "qa-cut-apply")?,
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn section_layer_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        use crate::app::actions::{Dialog, NameTarget};
+        let file = "section-layer.fm";
+        let path = self.path.with_file_name(file);
+        let id = egui::Id::new(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let default = formo_api::DEFAULT_LAYER;
+        let layer = "Cuts";
+        let button = |i: u16| [None, Some(true), Some(false)][usize::from(i)];
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                path.with_file_name(format!("section-layer-{label}.png")),
+            )))
+        };
+        let selected = |name: &str| {
+            check(
+                self.app.annotations.selected_plane == Some(1)
+                    && self.app.selected_section_layer() == Some((1, name.to_owned()))
+                    && self.app.selected.is_empty()
+                    && self.app.part_selection.is_none()
+                    && self.app.enabled(Action::AssignLayer, ctx),
+                "only the editable section plane is selected for assignment",
+            )
+        };
+        eprintln!(
+            "section-layer {n} plane={:?} error={:?}",
+            self.app.annotations.selected_plane, self.app.error
+        );
+        match n {
+            0 | 69 => {
+                if n == 0 {
+                    section_host(&path, [1, 0, 0])?;
+                }
+                let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+                let fm: serde_json::Value =
+                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    check(
+                        fm.get("content_format").is_none()
+                            && fm["scene"]["sections"][0].get("layer").is_none(),
+                        "default section keeps the original file format",
+                    )?;
+                } else {
+                    check(
+                        fm["igz_format"] == 41 && fm["content_format"].is_u64()
+                            && fm["scene"]["sections"][0]["layer"] == layer,
+                        "save the layered section in FM41 with the original content format",
+                    )?;
+                }
+                self.app.open_picked_project(
+                    ctx,
+                    crate::api::PickedFile {
+                        name: file.into(),
+                        path: Some(path.clone()),
+                        bytes,
+                    },
+                );
+            }
+            1 | 70 => key(raw, Key::Num1, ctrl),
+            2 | 71 => self.app.run(ctx, Action::Parallel),
+            3 | 72 => self.app.run(ctx, Action::FitModel),
+            4..=6 | 8..=10 | 56..=58 | 73..=75 | 77..=79 => {
+                let start = match n {
+                    4..=6 => 4,
+                    8..=10 => 8,
+                    56..=58 => 56,
+                    73..=75 => 73,
+                    _ => 77,
+                };
+                self.pointer(raw, [1., 1., 1.], button(n - start))?;
+                if matches!(start, 8 | 77)
+                    && let Some(Event::PointerButton { button, .. }) = raw.events.last_mut()
+                {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            7 => {
+                selected(default)?;
+                let before = self.stored_view_scene()?;
+                check(
+                    self.app.layers.len() == 1 && self.app.objects.len() == 1
+                        && before["sections"][0]["active"] == true
+                        && before["sections"][0]["frame"] == true
+                        && before["sections"][0]["pattern"] == "cross",
+                    "start with one active plane and an unmodified box on the default layer",
+                )?;
+                ctx.data_mut(|d| {
+                    d.insert_temp(id.with("before"), before);
+                    for k in ["qa-assign-command", "qa-assign-new", "qa-section-reverse"] {
+                        d.remove::<egui::Pos2>(egui::Id::new(k));
+                    }
+                });
+            }
+            11 => capture("menu"),
+            12..=14 => click(ctx, raw, n - 12, "qa-assign-command")?,
+            16 => {
+                check(
+                    matches!(self.app.dialog, Some(Dialog::AssignLayer(_))),
+                    "open the layer chooser from the section menu",
+                )?;
+                selected(default)?;
+                capture("chooser");
+            }
+            17..=19 => click(ctx, raw, n - 17, "qa-assign-new")?,
+            21 => {
+                check(
+                    matches!(
+                        self.app.dialog,
+                        Some(Dialog::Name {
+                            target: NameTarget::NewAssignedLayer(_),
+                            ..
+                        })
+                    ),
+                    "create a layer for the selected section",
+                )?;
+                raw.events.push(Event::Text(layer.into()));
+            }
+            22 => key(raw, Key::Enter, Modifiers::NONE),
+            23 | 25 | 27 | 32 | 44 | 59 | 64 | 76 | 84 | 86 | 88 => {
+                let mut expected = ctx
+                    .data(|d| d.get_temp::<serde_json::Value>(id.with("before")))
+                    .ok_or("missing original section scene")?;
+                if n != 25 {
+                    expected["layers"] = json!([{"name":default},{"name":layer}]);
+                    expected["sections"][0]["layer"] = json!(layer);
+                }
+                match n {
+                    32 => expected["layers"][1]["visible"] = json!(false),
+                    59 => expected["layers"][1]["locked"] = json!(true),
+                    84 | 88 => expected["sections"][0]["shape"]["plane"]["normal"][0] = json!(-1.),
+                    _ => {}
+                }
+                check(
+                    self.app.dialog.is_none() && self.stored_view_scene()? == expected,
+                    "preserve the box, section identity, active flag, frame and fill through layer edits and history",
+                )?;
+                match n {
+                    23 | 27 | 76 => selected(layer)?,
+                    25 => selected(default)?,
+                    32 | 59 => {
+                        check(
+                            self.app.selected_section_layer().is_none()
+                                && self.app.annotations.selected_plane.is_none()
+                                && self.app.selected.is_empty()
+                                && self.app.part_selection.is_none(),
+                            "hidden or locked plane cannot select behind the frame or remain editable",
+                        )?;
+                        capture(if n == 32 { "hidden" } else { "locked" });
+                    }
+                    44 => capture("restored"),
+                    88 => capture("reversed"),
+                    _ => {}
+                }
+            }
+            24 | 85 => key(raw, Key::Z, ctrl),
+            26 | 87 => key(raw, Key::Y, ctrl),
+            28 => self.app.run(ctx, Action::ShowPanel(crate::app::Panel::Layers)),
+            29..=31 | 41..=43 => click(ctx, raw, (n - 29) % 12, "qa-layer-eye-Cuts")?,
+            // From above, the uncut box is pickable on both sides. A restored
+            // section leaves just one side pickable, independently of its sign.
+            33..=35 | 37..=39 | 45..=47 | 49..=51 => {
+                let step = (n - 33) % 12;
+                let x = if step < 4 { 0.5 } else { 1.5 };
+                self.pointer(raw, [x, 1., 2.], button(step % 4))?;
+            }
+            36 | 40 | 48 | 52 => {
+                let hit = self.app.part_selection.is_some() || !self.app.selected.is_empty();
+                check(self.app.annotations.selected_plane.is_none(), "probe away from frame")?;
+                if n <= 40 {
+                    check(hit, "hiding the layer suspends clipping on both sides")?;
+                } else if n == 48 {
+                    ctx.data_mut(|d| d.insert_temp(id.with("left"), hit));
+                } else {
+                    check(
+                        ctx.data(|d| d.get_temp::<bool>(id.with("left"))) == Some(!hit),
+                        "showing the layer restores clipping on exactly one side",
+                    )?;
+                }
+                key(raw, Key::T, ctrl);
+            }
+            53..=55 | 61..=63 => click(ctx, raw, (n - 53) % 8, "qa-layer-lock-Cuts")?,
+            65 | 89 => key(raw, Key::S, ctrl),
+            67 | 91 => {
+                check(!self.app.dirty, "save section changes before close")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            80 => capture("reopened"),
+            81..=83 => click(ctx, raw, n - 81, "qa-section-reverse")?,
+            15 | 20 | 60 | 66 | 68 | 90 => {}
             _ => unreachable!(),
         }
         Ok(())
@@ -4853,6 +5337,7 @@ impl Replay {
                         && dim["a"] == json!([1.125, 0., 0.])
                         && dim["b"] == json!([2., 0., 0.])
                         && dim["offset"] == original["offset"]
+                        && dim["layer"] == original["layer"]
                         && dim["anchors"]["a"]["local"] == dim["a"]
                         && dim["anchors"]["b"] == original["anchors"]["b"]
                         && ["path", "proto", "edge", "end"]
@@ -5517,7 +6002,7 @@ impl Replay {
                         {"op":"add_guide","point":[0.25,0.25,0],"origin":[0.125,0.25,0]},
                         {"op":"add_guide","point":[1.5,0.25,0]}
                     ]});
-                    if matches!(filename, "annotation-unique-history.fm" | "annotation-unique-vertex.fm" | "mixed-replace.fm") {
+                    if matches!(filename, "annotation-unique-history.fm" | "annotation-unique-vertex.fm" | "mixed-replace.fm" | "selection-layer.fm" | "mixed-layer.fm") {
                         request["steps"].as_array_mut().unwrap().extend([
                             json!({"op":"rectangle","origin":[3,0,0],"size":[1,1],"as":"panel"}),
                             json!({"op":"make_component","target":{"ref":"panel"}}),
@@ -8584,6 +9069,277 @@ impl Replay {
         Ok(())
     }
 
+    pub(super) fn layer_membership_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        let file = "layer-membership.fm";
+        let saved = egui::Id::new(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let default = formo_api::DEFAULT_LAYER;
+        let layers = [default, "Draft", "Frames", "Notes"];
+        if n == 1 {
+            return self.app.replay_recipe(
+                ctx,
+                json!({"version":1,"action":"apply","unit":"m","steps":[
+                    {"op":"rectangle","size":[3,0.5]},
+                    {"op":"define_layer","name":"Draft"},
+                    {"op":"define_layer","name":"Frames"},
+                    {"op":"define_layer","name":"Notes"}
+                ]}),
+            );
+        }
+        if n <= 28 {
+            // Place both embedded pictures, remember the scene and click West.
+            return self.reference_multi_cycle(ctx, raw, n, file);
+        }
+        eprintln!(
+            "layer-membership {n} pencil={} rows={:?} error={:?}",
+            self.app.active_layer, self.app.layer_rows.names, self.app.error
+        );
+        let markers = |names: &[&str]| {
+            for name in layers {
+                let key = egui::Id::new(format!("qa-layer-marked-{name}"));
+                check(
+                    ctx.data(|d| d.get_temp::<bool>(key)) == Some(names.contains(&name)),
+                    &format!("membership of {name} at {n}, expected {names:?}"),
+                )?;
+            }
+            Ok::<(), String>(())
+        };
+        let rows = |names: &[&str]| {
+            check(
+                self.app.layer_rows.names.len() == names.len()
+                    && names.iter().all(|s| self.app.layer_rows.names.contains(*s)),
+                &format!("expected independent batch targets {names:?} at {n}"),
+            )
+        };
+        let pair = || {
+            check(
+                self.app
+                    .reference_selection()
+                    .iter()
+                    .map(|p| (p.material.as_str(), p.layer.as_str()))
+                    .eq([("West", "Frames"), ("East", default)]),
+                "two viewport picks on separate layers",
+            )?;
+            markers(&[default, "Frames"])
+        };
+        let capture = |label: &str| {
+            let path = self
+                .path
+                .with_file_name(format!("layer-membership-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let label = match path.file_name().and_then(|s| s.to_str()) {
+                Some("layer-membership-pair.png") => "pair",
+                Some("layer-membership-clear.png") => "clear",
+                Some("layer-membership-reopened.png") => "reopened",
+                _ => continue,
+            };
+            // A valid selection must remain visible while the pointer is
+            // over the layer controls, including on the frame before clearing.
+            let ink = |c: egui::Color32| {
+                c.r().abs_diff(183) <= 4 && c.g().abs_diff(46) <= 4 && c.b().abs_diff(7) <= 4
+            };
+            for name in ["West", "East"] {
+                let (_, picture) = self
+                    .app
+                    .viewport
+                    .visible_reference(name)
+                    .ok_or("missing picture in the layers fixture")?;
+                let corners = picture.corners();
+                for i in 0..4 {
+                    let midpoint = std::array::from_fn(|k| {
+                        (corners[i][k] + corners[(i + 1) % 4][k]) * 0.5
+                    });
+                    let pixel = self
+                        .app
+                        .viewport
+                        .replay_position(midpoint)
+                        .ok_or("picture rim outside the viewport")?
+                        * ctx.pixels_per_point();
+                    let (x, y) = (pixel.x as usize, pixel.y as usize);
+                    check(
+                        x >= 3 && y >= 3 && x + 3 < image.size[0] && y + 3 < image.size[1],
+                        "picture rim outside the screenshot",
+                    )?;
+                    let marked = (x - 3..=x + 3)
+                        .any(|u| (y - 3..=y + 3).any(|v| ink(image[(u, v)])));
+                    check(
+                        marked == (label != "clear"),
+                        &format!("{label} outline on {name} edge {i} near {x},{y}"),
+                    )?;
+                }
+            }
+            for name in layers {
+                let key = egui::Id::new(format!("qa-layer-marker-{name}"));
+                let p = ctx
+                    .data(|d| d.get_temp::<egui::Pos2>(key))
+                    .ok_or("missing layer marker center")?
+                    * ctx.pixels_per_point();
+                let (x, y) = (p.x as usize, p.y as usize);
+                check(
+                    x < image.size[0] && y < image.size[1],
+                    "marker outside panel",
+                )?;
+                let c = image[(x, y)];
+                check(
+                    ink(c) == (label != "clear" && [default, "Frames"].contains(&name)),
+                    &format!("{label} marker on {name} at {x},{y}: {c:?}"),
+                )?;
+            }
+            ctx.data_mut(|d| d.insert_temp(saved.with(label), true));
+        }
+        match n {
+            29 | 76 => self
+                .app
+                .run(ctx, Action::ShowPanel(crate::app::Panel::Layers)),
+            30..=32 => {
+                if n == 30 {
+                    markers(&[default])?;
+                    ctx.data_mut(|d| d.remove::<egui::Pos2>(egui::Id::new("qa-assign-here")));
+                }
+                click(ctx, raw, n - 30, "qa-layer-row-Frames")?;
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            34..=36 => click(ctx, raw, n - 34, "qa-assign-here")?,
+            37 | 39 | 41 | 64 | 68 | 77 => {
+                let mut expected = ctx
+                    .data(|d| d.get_temp::<serde_json::Value>(saved.with("before")))
+                    .ok_or("missing picture snapshot")?;
+                let west = if n == 39 { default } else { "Frames" };
+                if n != 39 {
+                    expected["reference_images"][0]["layer"] = json!(west);
+                }
+                let pencil = if n >= 68 { "Draft" } else { default };
+                if n >= 68 {
+                    expected["active_layer"] = json!(pencil);
+                }
+                check(
+                    self.app.active_layer == pencil && self.stored_view_scene()? == expected,
+                    "preserve both rasters, their placements, the rectangle and independent pencil",
+                )?;
+                if n <= 41 {
+                    check(
+                        self.app
+                            .reference_selection()
+                            .iter()
+                            .map(|p| (p.material.as_str(), p.layer.as_str()))
+                            .eq([("West", west)]),
+                        "West remains selected across assignment and history",
+                    )?;
+                    markers(&[west])?;
+                } else if n == 77 {
+                    markers(&[])?;
+                    key(raw, Key::Space, Modifiers::NONE);
+                } else {
+                    rows(&["Draft", "Notes"])?;
+                    pair()?;
+                    if n == 68 {
+                        capture("pair");
+                    }
+                }
+            }
+            38 => key(raw, Key::Z, ctrl),
+            40 => key(raw, Key::Y, ctrl),
+            42..=44 => self.reference_multi_cycle(ctx, raw, n - 13, file)?,
+            45 => pair()?,
+            46..=51 | 53..=55 => {
+                let (step, row, mods) = match n {
+                    46..=48 => (n - 46, "Draft", Modifiers::NONE),
+                    49..=51 => (n - 49, "Notes", Modifiers::SHIFT),
+                    _ => (n - 53, "Frames", ctrl),
+                };
+                click(ctx, raw, step, &format!("qa-layer-row-{row}"))?;
+                raw.modifiers = mods;
+                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    *modifiers = mods;
+                }
+            }
+            52 => {
+                rows(&["Draft", "Frames", "Notes"])?;
+                pair()?;
+            }
+            56 => {
+                rows(&["Draft", "Notes"])?;
+                pair()?;
+                check(
+                    self.app.active_layer == default,
+                    "row selection cannot move the pencil",
+                )?;
+            }
+            57..=59 | 61..=63 => click(ctx, raw, (n - 57) % 4, "qa-layer-lock-Notes")?,
+            60 => {
+                rows(&["Draft", "Notes"])?;
+                pair()?;
+                check(
+                    self.app.active_layer == default
+                        && self.app.layers.len() == 4
+                        && self
+                            .app
+                            .layers
+                            .iter()
+                            .all(|l| l.locked == matches!(l.name.as_str(), "Draft" | "Notes")),
+                    "batch lock only highlighted rows, excluding both picture layers",
+                )?;
+            }
+            65..=67 => click(ctx, raw, n - 65, "qa-layer-pencil-Draft")?,
+            69 => key(raw, Key::T, ctrl),
+            70 => {
+                check(
+                    self.app.reference_selection().is_empty(),
+                    "clear viewport picks",
+                )?;
+                markers(&[])?;
+                rows(&["Draft", "Notes"])?;
+                capture("clear");
+            }
+            71 => key(raw, Key::S, ctrl),
+            73 | 88 => {
+                check(!self.app.dirty, "clean saved or reopened fixture")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            75 => self.child_values_cycle(ctx, raw, 46, file)?,
+            78..=83 => self.reference_multi_cycle(ctx, raw, n - 52, file)?,
+            84 => {
+                pair()?;
+                check(
+                    self.app.active_layer == "Draft",
+                    "reopened pencil is independent",
+                )?;
+                capture("reopened");
+            }
+            87 => check(
+                ["pair", "clear", "reopened"]
+                    .iter()
+                    .all(|label| ctx.data(|d| d.get_temp::<bool>(saved.with(label))) == Some(true)),
+                "read back each panel with active, cleared and reopened membership",
+            )?,
+            33 | 72 | 74 | 85 | 86 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
     pub(super) fn layer_rows_cycle(
         &mut self,
         ctx: &Context,
@@ -10732,6 +11488,249 @@ impl Replay {
             }
             68 => key(raw,Key::S,ctrl),
             _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_layer_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        use crate::app::actions::{Dialog, NameTarget};
+        let file = "reference-layer.fm";
+        // Real placement and Ctrl-click selection, in West then East order.
+        if n <= 32 {
+            return self.reference_multi_cycle(ctx, raw, n, file);
+        }
+        let saved = egui::Id::new(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let default = formo_api::DEFAULT_LAYER;
+        let layer = "Elevations";
+        let west = [1., 0.875, 0.];
+        let east = [2.375, 0.875, 0.];
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let recall = |key: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+                .ok_or("missing reference layer snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path
+                    .with_file_name(format!("reference-layer-{label}.png")),
+            )))
+        };
+        let selected = |rows: &[(&str, &str)]| {
+            check(
+                self.app.edit_path.is_empty()
+                    && self.app.selected.is_empty()
+                    && self.app.hidden_selection.is_empty()
+                    && self.app.part_selection.is_none()
+                    && self.app.selected_guides.is_empty()
+                    && self.app.annotations.selected_dimensions.is_empty()
+                    && self.app.annotations.selected_labels.is_empty()
+                    && self
+                        .app
+                        .reference_selection()
+                        .iter()
+                        .map(|p| (p.material.as_str(), p.layer.as_str()))
+                        .eq(rows.iter().copied()),
+                "restore only the selected pictures, in pick order, on their current layers",
+            )
+        };
+        eprintln!(
+            "reference-layer {n} selected={:?} error={:?}",
+            self.app
+                .reference_selection()
+                .iter()
+                .map(|p| (&p.material, &p.layer))
+                .collect::<Vec<_>>(),
+            self.app.error
+        );
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            if !path.ends_with("reference-layer-reopened.png") {
+                continue;
+            }
+            for point in [west, east] {
+                let p = self
+                    .app
+                    .viewport
+                    .replay_position(point)
+                    .ok_or("missing reopened image position")?
+                    * ctx.pixels_per_point();
+                let (x, y) = (p.x as usize, p.y as usize);
+                check(
+                    x < image.size[0] && y < image.size[1],
+                    "reopened picture outside frame",
+                )?;
+                let c = image[(x, y)];
+                check(
+                    c.b() > c.r().saturating_add(60),
+                    &format!("expected blue stripe at {point:?}, found {c:?}"),
+                )?;
+            }
+            ctx.data_mut(|d| d.insert_temp(saved.with("pixels"), true));
+        }
+        match n {
+            33 => {
+                selected(&[("West", default), ("East", default)])?;
+                let before = recall("before")?;
+                check(
+                    self.app.enabled(Action::AssignLayer, ctx)
+                        && self.app.layers.len() == 1
+                        && self.app.objects.len() == 1
+                        && before["reference_images"]
+                            .as_array()
+                            .is_some_and(|r| r.len() == 2)
+                        && before["material_images"].as_array().is_some_and(|r| {
+                            r.len() == 2
+                                && r.iter().all(|m| {
+                                    m[1]["pixels"] == json!([2, 1])
+                                        && m[1]["rgba"] == "/wAA/wAA//8="
+                                })
+                        })
+                        && self.stored_view_scene()? == before,
+                    "start with two separate pictures, original pixels and a stationary rectangle",
+                )?;
+                ctx.data_mut(|d| {
+                    for k in ["qa-assign-command", "qa-assign-new", "qa-assign-here"] {
+                        d.remove::<egui::Pos2>(egui::Id::new(k));
+                    }
+                });
+            }
+            34..=36 | 59..=61 => {
+                if n < 40 {
+                    self.pointer(raw, west, button(n - 34))?;
+                } else {
+                    click(ctx, raw, n - 59, &format!("qa-layer-row-{default}"))?;
+                }
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            37 => {
+                selected(&[("West", default), ("East", default)])?;
+                capture("menu");
+            }
+            38..=40 => click(ctx, raw, n - 38, "qa-assign-command")?,
+            42 => {
+                check(
+                    matches!(self.app.dialog, Some(Dialog::AssignLayer(_))),
+                    "open the layer chooser for both pictures",
+                )?;
+                selected(&[("West", default), ("East", default)])?;
+                capture("chooser");
+            }
+            43..=45 => click(ctx, raw, n - 43, "qa-assign-new")?,
+            47 => {
+                check(
+                    matches!(
+                        self.app.dialog,
+                        Some(Dialog::Name {
+                            target: NameTarget::NewAssignedLayer(_),
+                            ..
+                        })
+                    ),
+                    "open the new layer name field for the selected pictures",
+                )?;
+                raw.events.push(Event::Text(layer.into()));
+            }
+            48 => key(raw, Key::Enter, Modifiers::NONE),
+            49 | 51 | 53 | 66 | 68 | 70 | 76 | 90 => {
+                let mut expected = recall("before")?;
+                let created = n != 51;
+                let reset = matches!(n, 66 | 70 | 76 | 90);
+                let target = if created { layer } else { default };
+                let first = if reset { default } else { target };
+                if created {
+                    expected["layers"] = json!([{"name":default},{"name":layer}]);
+                    expected["reference_images"][0]["layer"] = json!(first);
+                    expected["reference_images"][1]["layer"] = json!(target);
+                }
+                check(
+                    self.app.dialog.is_none()
+                        && self.app.layers.len() == if created { 2 } else { 1 }
+                        && self
+                            .app
+                            .layers
+                            .iter()
+                            .any(|l| l.name == layer && l.visible && !l.locked)
+                            == created
+                        && self.stored_view_scene()? == expected,
+                    "only the target picture layers and layer table may change, including across history and reopening",
+                )?;
+                match n {
+                    49 | 51 | 53 => selected(&[("West", first), ("East", target)])?,
+                    66 | 68 | 70 => selected(&[("West", first)])?,
+                    76 => selected(&[])?,
+                    _ => {}
+                }
+                match n {
+                    49 => capture("pair"),
+                    51 => capture("undo"),
+                    66 => capture("single"),
+                    70 => ctx.data_mut(|d| d.insert_temp(saved.with("assigned"), expected)),
+                    76 => key(raw, Key::Space, Modifiers::NONE),
+                    _ => {}
+                }
+            }
+            50 | 67 | 89 => key(raw, Key::Z, ctrl),
+            52 | 69 => key(raw, Key::Y, ctrl),
+            54 => key(raw, Key::T, ctrl),
+            55..=57 => self.pointer(raw, west, button(n - 55))?,
+            58 => {
+                selected(&[("West", layer)])?;
+                check(
+                    self.app.enabled(Action::AssignLayer, ctx),
+                    "enable assigning just West",
+                )?;
+                self.app
+                    .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+            }
+            62 => capture("row"),
+            63..=65 => click(ctx, raw, n - 63, "qa-assign-here")?,
+            71 | 91 => key(raw, Key::S, ctrl),
+            73 | 93 => {
+                check(!self.app.dirty, "save both reference layers")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            75 => self.child_values_cycle(ctx, raw, 46, file)?,
+            77 => capture("reopened"),
+            78..=80 | 82..=84 => self.pointer(raw, east, button((n - 78) % 4))?,
+            81 => {
+                selected(&[("East", layer)])?;
+                key(raw, Key::M, Modifiers::NONE);
+            }
+            85 => raw.events.push(Event::Text("<0;125mm;0>".into())),
+            86 => key(raw, Key::Enter, Modifiers::NONE),
+            88 => {
+                let mut expected = recall("assigned")?;
+                let y = &mut expected["reference_images"][1]["origin"][1];
+                *y = json!(y.as_f64().ok_or("missing East origin")? + 0.125);
+                selected(&[("East", layer)])?;
+                check(
+                    ctx.data(|d| d.get_temp::<bool>(saved.with("pixels"))) == Some(true)
+                        && self.stored_view_scene()? == expected,
+                    "move only East after reopening without changing either raster or the rectangle",
+                )?;
+                capture("moved");
+            }
+            41 | 46 | 72 | 74 | 87 | 92 => {}
+            _ => unreachable!(),
         }
         Ok(())
     }
@@ -18495,6 +19494,741 @@ impl Replay {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
                 std::path::PathBuf::from(dir).join(format!("tree-child-{n}.png")),
             )));
+        }
+        Ok(())
+    }
+
+    pub(super) fn mixed_layer_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        // Include the guide, dimension and leader when picking the face
+        // and instance. Use the same viewport menu and undo/redo as selection-layer.
+        if n <= 36 {
+            return self.annotation_unique_cycle(ctx, raw, n, suite);
+        }
+        if n <= 57 {
+            return self.selection_layer_cycle(ctx, raw, n - 9, suite);
+        }
+        let id = egui::Id::new(suite);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let recall = |name: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(name)))
+                .ok_or("missing mixed layer snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        eprintln!(
+            "{suite} {n} owners={} parts={:?} guides={:?} dimensions={:?} labels={:?}",
+            self.app.selected.len(),
+            self.app.part_selection.as_ref().map(|p| p.counts()),
+            self.app.selected_guides.keys(),
+            self.app.annotations.selected_dimensions,
+            self.app.annotations.selected_labels
+        );
+        match n {
+            // Select just the three project rows, then move them back to
+            // the default layer from the context menu on its Layers panel row.
+            58 => key(raw, Key::T, ctrl),
+            59..=61 => self.pointer(
+                raw,
+                [0.25, 0.25, 0.],
+                [None, Some(true), Some(false)][usize::from(n - 59)],
+            )?,
+            62..=67 => self.annotation_selection_cycle(ctx, raw, n - 34, suite)?,
+            68 | 76 | 78 | 80 | 82 => {
+                let scene = self.stored_view_scene()?;
+                self.check_annotation_selection(&scene)?;
+                check(
+                    self.app.selected.is_empty()
+                        && self.app.part_selection.is_none()
+                        && self.app.selected_guides.keys().copied().eq([0])
+                        && self.app.enabled(Action::AssignLayer, ctx),
+                    "keep only the first guide, dimension and leader selected for reassignment",
+                )?;
+                if n == 76 {
+                    let mut expected = recall("assigned")?;
+                    for k in ["guides", "dimensions", "text_labels"] {
+                        // A default tag may be omitted (guides and leaders)
+                        // or explicitly written (bound dimension).
+                        let row = expected[k][0].as_object_mut().ok_or("missing tagged row")?;
+                        let tag = scene[k][0].get("layer");
+                        eprintln!("{suite} reset {k} layer={tag:?}");
+                        match tag {
+                            None => {
+                                row.remove("layer");
+                            }
+                            Some(v) if v.as_str() == Some(formo_api::DEFAULT_LAYER) => {
+                                row.insert("layer".into(), v.clone());
+                            }
+                            _ => return Err(format!("expected the default layer on {k}")),
+                        }
+                    }
+                    check(
+                        scene == expected,
+                        "retag only the selected notes and first guide without changing the geometry, lineage or bindings",
+                    )?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("notes-default"), scene));
+                    capture("notes-default");
+                } else {
+                    check(
+                        scene == recall(if n == 80 { "notes-default" } else { "assigned" })?,
+                        "restore the exact project rows and layer history in one step",
+                    )?;
+                    if n == 68 {
+                        let history = &scene["groups"][0]["ext"]["formo.topology.v1"];
+                        check(
+                            history.as_array().is_some_and(|h| h.len() == 1)
+                                && history[0]["input"] == json!([8, 8, 2])
+                                && history[0]["output"] == history[0]["input"]
+                                && history[0]["after"] != history[0]["before"]
+                                && history[0]["relations"] == json!([]),
+                            "one mixed assignment preserves the mesh topology",
+                        )?;
+                        self.app
+                            .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+                    } else if n == 82 {
+                        capture("notes-undo");
+                    }
+                }
+            }
+            69..=71 => {
+                click(
+                    ctx,
+                    raw,
+                    n - 69,
+                    &format!("qa-layer-row-{}", formo_api::DEFAULT_LAYER),
+                )?;
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            72 => capture("notes-menu"),
+            73..=75 => click(ctx, raw, n - 73, "qa-assign-here")?,
+            77 | 81 => key(raw, Key::Z, ctrl),
+            79 => key(raw, Key::Y, ctrl),
+            83 => key(raw, Key::S, ctrl),
+            85 => {
+                check(
+                    !self.app.dirty,
+                    "save the assigned geometry, instance and notes",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            87 => self.child_values_cycle(ctx, raw, 46, &format!("{suite}.fm"))?,
+            88 => check(
+                self.stored_view_scene()? == recall("assigned")?
+                    && self.app.selected.is_empty()
+                    && self.app.part_selection.is_none()
+                    && self.app.selected_guides.is_empty()
+                    && self.app.annotations.selected_dimensions.is_empty()
+                    && self.app.annotations.selected_labels.is_empty(),
+                "reopen the assigned project without transient selections",
+            )?,
+            89..=100 => {
+                return self.annotation_reopened_cycle(ctx, raw, n - 89, suite, id.with("assigned"));
+            }
+            84 | 86 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn selection_layer_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        suite: &str,
+    ) -> Result<(), String> {
+        use crate::app::actions::{Dialog, NameTarget};
+        // Reuse the measured sheet. Pick only its left face, then Ctrl-add
+        // the right-hand instance, leaving the leader, guides and dimension alone.
+        if n <= 24 {
+            return self.annotation_selection_cycle(ctx, raw, n, suite);
+        }
+        if n <= 27 {
+            return self.annotation_unique_cycle(ctx, raw, n + 9, suite);
+        }
+        let id = egui::Id::new(suite);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let default = formo_api::DEFAULT_LAYER;
+        let recall = |key: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(id.with(key)))
+                .ok_or("missing layer assignment snapshot")
+        };
+        let capture = |label: &str| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                self.path.with_file_name(format!("{suite}-{label}.png")),
+            )))
+        };
+        let with_rows = suite == "mixed-layer";
+        let mixed = |scene: &serde_json::Value| -> Result<(), String> {
+            let notes = if with_rows {
+                self.check_annotation_selection(scene)?;
+                self.app.selected_guides.keys().copied().eq([0])
+            } else {
+                self.app.selected_guides.is_empty()
+                    && self.app.annotations.selected_dimensions.is_empty()
+                    && self.app.annotations.selected_labels.is_empty()
+            };
+            check(
+                self.app.edit_path.is_empty()
+                    && self.app.selected.len() == 2
+                    && notes
+                    && self.app.part_selection.as_ref().is_some_and(|p| {
+                        p.partial()
+                            && p.matches(&self.app.selected)
+                            && p.counts() == [0, 0, 1]
+                            && p.parts().any(|r| {
+                                !r.closed() && scene["groups"][0]["uid"] == r.id && r.faces == [0]
+                            })
+                            && p.parts()
+                                .any(|r| r.closed() && scene["groups"][2]["uid"] == r.id)
+                    }),
+                "preserve the left face, last instance and exact annotation selection",
+            )
+        };
+        eprintln!(
+            "{suite} {} selected={:?} parts={:?} guides={:?} dimensions={:?} labels={:?} layers={:?}",
+            if with_rows { n + 9 } else { n },
+            self.app.selected,
+            self.app.part_selection.as_ref().map(|p| p.counts()),
+            self.app.selected_guides.keys(),
+            self.app.annotations.selected_dimensions,
+            self.app.annotations.selected_labels,
+            self.app
+                .objects
+                .iter()
+                .map(|o| &o.layer)
+                .collect::<Vec<_>>()
+        );
+        match n {
+            28 | 48 => {
+                let scene = self.stored_view_scene()?;
+                mixed(&scene)?;
+                check(
+                    self.app.enabled(Action::AssignLayer, ctx),
+                    "allow assigning the face and instance together",
+                )?;
+                if n == 28 {
+                    let dim = &scene["dimensions"][0];
+                    check(
+                        scene["groups"][1]["proto"] == scene["groups"][2]["proto"]
+                            && ["a", "b"].into_iter().all(|k| {
+                                dim["anchors"][k]["path"] == json!([scene["groups"][0]["uid"]])
+                            })
+                            && self.app.layers.len() == 1,
+                        "start with a measured sheet and two linked instances",
+                    )?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("before"), scene));
+                } else {
+                    check(
+                        scene == recall("assigned")?,
+                        "redo both assignments and creation in one step",
+                    )?;
+                    capture("redo");
+                }
+                ctx.data_mut(|d| {
+                    for key in [
+                        "qa-assign-command",
+                        "qa-assign-new",
+                        &format!("qa-assign-{default}"),
+                        "qa-assign-here",
+                    ] {
+                        d.remove::<egui::Pos2>(egui::Id::new(key));
+                    }
+                });
+            }
+            29..=31 | 49..=51 => {
+                self.pointer(
+                    raw,
+                    [0.5, 0.5, 0.],
+                    [None, Some(true), Some(false)][usize::from((n - 29) % 20)],
+                )?;
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            32 | 52 => {
+                mixed(&recall("before")?)?;
+                if n == 32 {
+                    capture("menu");
+                }
+            }
+            33..=35 | 53..=55 => click(ctx, raw, (n - 33) % 20, "qa-assign-command")?,
+            37 | 57 => {
+                check(
+                    matches!(self.app.dialog, Some(Dialog::AssignLayer(_))),
+                    "open the layer chooser from the viewport menu",
+                )?;
+                mixed(&recall("before")?)?;
+                if n == 37 {
+                    capture("chooser");
+                }
+            }
+            38..=40 => click(ctx, raw, n - 38, "qa-assign-new")?,
+            42 => {
+                check(
+                    matches!(
+                        self.app.dialog,
+                        Some(Dialog::Name {
+                            target: NameTarget::NewAssignedLayer(_),
+                            ..
+                        })
+                    ),
+                    "name the selection's layer",
+                )?;
+                raw.events.push(Event::Text("Panels".into()));
+                capture("name");
+            }
+            43 => key(raw, Key::Enter, Modifiers::NONE),
+            44 | 46 | 61 | 70 | 72 | 74 | 80 => {
+                let scene = self.stored_view_scene()?;
+                let before = recall("before")?;
+                let assigned = !matches!(n, 46 | 61 | 72);
+                let layer = if assigned { "Panels" } else { default };
+                let objects = &self.app.objects;
+                let rows = &self.app.outliner_groups;
+                check(
+                    self.app.dialog.is_none()
+                        && objects.len() == 3
+                        && objects[0].layer == default
+                        && objects[1].layer == default
+                        && objects[2].layer == layer
+                        && rows.len() == 3
+                        && rows[1].definition.is_some()
+                        && rows[1].definition == rows[2].definition
+                        && self
+                            .app
+                            .layers
+                            .iter()
+                            .any(|l| l.name == "Panels" && l.visible && !l.locked)
+                            == (n != 46),
+                    "keep the sheet and sibling at default, with both instances still linked",
+                )?;
+                if n == 80 {
+                    check(
+                        self.app.selected.is_empty() && self.app.part_selection.is_none(),
+                        "reopen without a transient selection",
+                    )?;
+                } else {
+                    mixed(&scene)?;
+                }
+                if n == 44 || n == 61 {
+                    let mut expected = before.clone();
+                    if assigned {
+                        expected["protos"][0]["faces"][0]["layer"] = json!(layer);
+                        expected["groups"][2]["layer"] = json!(layer);
+                        if with_rows {
+                            for key in ["guides", "dimensions", "text_labels"] {
+                                expected[key][0]["layer"] = json!(layer);
+                            }
+                        }
+                    }
+                    check(
+                        scene["protos"] == expected["protos"]
+                            && scene["groups"].as_array().is_some_and(|g| g.len() == 3)
+                            && ["uid", "name", "xform", "proto", "component", "layer"]
+                                .into_iter()
+                                .all(|k| scene["groups"][0][k] == before["groups"][0][k])
+                            && scene["groups"][1] == before["groups"][1]
+                            && scene["groups"][2] == expected["groups"][2]
+                            && ["guides", "dimensions", "text_labels", "active_layer"]
+                                .into_iter()
+                                .all(|k| scene[k] == expected[k]),
+                        "assign only selected rows and preserve all edges, adjacent face and bindings",
+                    )?;
+                    let key = if assigned { "assigned" } else { "reset" };
+                    ctx.data_mut(|d| d.insert_temp(id.with(key), scene));
+                    capture(key);
+                } else if n == 70 {
+                    // Layer tags can return to an earlier value. Each edit
+                    // still extends the stored lineage from the previous step.
+                    let mut expected = recall("assigned")?;
+                    let reset = recall("reset")?;
+                    let history = "formo.topology.v1";
+                    let mut previous = &expected;
+                    for next in [&reset, &scene] {
+                        let prefix = previous["groups"][0]["ext"][history].as_array()
+                            .ok_or("missing previous layer history")?;
+                        let chain = next["groups"][0]["ext"][history].as_array()
+                            .ok_or("missing updated layer history")?;
+                        let old = prefix.last().ok_or("missing first layer edit")?;
+                        let step = chain.last().ok_or("missing layer edit")?;
+                        check(
+                            chain.len() == prefix.len() + 1 && chain.starts_with(prefix)
+                                && step["before"] == old["after"]
+                                && step["after"] != step["before"]
+                                && step["graph"] == old["graph"]
+                                && step["input"] == old["output"]
+                                && step["output"] == step["input"]
+                                && step["relations"] == json!([]),
+                            "preserve every layer change without remapping geometry",
+                        )?;
+                        previous = next;
+                    }
+                    expected["groups"][0]["ext"][history] = scene["groups"][0]["ext"][history].clone();
+                    check(scene == expected, "reapply only the selected face and placement")?;
+                    ctx.data_mut(|d| d.insert_temp(id.with("row-applied"), scene));
+                    capture("row-applied");
+                } else {
+                    let key = match n {
+                        46 => "before",
+                        72 => "reset",
+                        _ => "row-applied",
+                    };
+                    check(
+                        scene == recall(key)?,
+                        "restore the exact layer and geometry snapshot in history and after reopening",
+                    )?;
+                }
+            }
+            45 | 71 => key(raw, Key::Z, ctrl),
+            47 | 73 => key(raw, Key::Y, ctrl),
+            58..=60 => click(ctx, raw, n - 58, &format!("qa-assign-{default}"))?,
+            62 => self
+                .app
+                .run(ctx, Action::ShowPanel(crate::app::Panel::Layers)),
+            63..=65 => {
+                click(ctx, raw, n - 63, "qa-layer-row-Panels")?;
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            66 => capture("row"),
+            67..=69 => click(ctx, raw, n - 67, "qa-assign-here")?,
+            75 => key(raw, Key::S, ctrl),
+            77 => {
+                check(!self.app.dirty, "save the assigned face and instance")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            79 => self.child_values_cycle(ctx, raw, 46, &format!("{suite}.fm"))?,
+            81..=92 => {
+                return self.annotation_reopened_cycle(ctx, raw, n - 81, suite, id.with("row-applied"));
+            }
+            36 | 41 | 56 | 76 | 78 => {}
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) fn member_layer_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+    ) -> Result<(), String> {
+        use crate::app::actions::{Dialog, NameTarget};
+        let file = "member-layer.fm";
+        let saved = egui::Id::new(file);
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let default = formo_api::DEFAULT_LAYER;
+        let button = |i: u16| [None, Some(true), Some(false)][usize::from(i)];
+        let recall = |label: &str| {
+            ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(label)))
+                .ok_or("missing member-layer snapshot")
+        };
+        let capture = |label: &str| {
+            let path = self
+                .path
+                .with_file_name(format!("member-layer-{label}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+        };
+        eprintln!(
+            "member-layer {n} depth={} selected={:?} parts={:?} error={:?}",
+            self.app.edit_path.len(),
+            self.app.selected,
+            self.app.part_selection.as_ref().map(|p| p.counts()),
+            self.app.error
+        );
+        for event in &self.step_screenshots {
+            let Event::Screenshot {
+                image, user_data, ..
+            } = event
+            else {
+                continue;
+            };
+            let Some(path) = user_data
+                .data
+                .as_ref()
+                .and_then(|v| v.downcast_ref::<std::path::PathBuf>())
+            else {
+                continue;
+            };
+            let target = match path.file_name().and_then(|s| s.to_str()) {
+                Some("member-layer-Panels.png") => "Panels",
+                Some("member-layer-Trim.png") => "Trim",
+                _ => continue,
+            };
+            for name in [default, "Trim", "Panels"] {
+                let key = egui::Id::new(format!("qa-layer-marker-{name}"));
+                let p = ctx
+                    .data(|d| d.get_temp::<egui::Pos2>(key))
+                    .ok_or("missing layer marker position")?
+                    * ctx.pixels_per_point();
+                let (x, y) = (p.x as usize, p.y as usize);
+                check(
+                    x < image.size[0] && y < image.size[1],
+                    "marker outside panel",
+                )?;
+                let c = image[(x, y)];
+                let ink =
+                    c.r().abs_diff(183) <= 4 && c.g().abs_diff(46) <= 4 && c.b().abs_diff(7) <= 4;
+                check(
+                    ink == (name == target),
+                    &format!("expected marker on {target}, {name} pixel {c:?}"),
+                )?;
+            }
+            ctx.data_mut(|d| d.insert_temp(saved.with(target), true));
+        }
+        match n {
+            0 | 2 | 3 => self.child_values_cycle(ctx, raw, n, file)?,
+            1 => self.app.replay_recipe(
+                ctx,
+                json!({
+                    "version":1,"action":"apply","unit":"m","steps":[
+                        {"op":"define_layer","name":"Trim"},
+                        {"op":"define_material","name":"Blue","rgb":[26,87,200]},
+                        {"op":"define_material","name":"Red","rgb":[200,50,20]},
+                        {"op":"rectangle","as":"panel","size":[1,1]},
+                        {"op":"make_component","target":{"ref":"panel"}},
+                        {"op":"build_mesh","mesh":{
+                            "points":[[1.5,0,0],[2.5,0,0],[3.5,0,0],[1.5,1,0],[2.5,1,0],[3.5,1,0]],
+                            "edges":[[1,4],[0,1],[1,2],[2,5],[5,4],[4,3],[3,0]],
+                            "faces":[[[0,1,4,3]],[[1,2,5,4]]]
+                        },"attributes":{
+                            "edges":[{"edge":0,"material":"Red"}],
+                            "faces":[{"face":0,"material":"Blue","back_material":"Red"}]
+                        }},
+                        {"op":"instance","target":{"ref":"panel"},"origin":[4,0,0]}
+                    ]
+                }),
+            )?,
+            // Enclose the whole sheet and only the right instance. Its sibling stays outside.
+            4 | 5 => self.pointer(raw, [1.375, -0.0625, 0.], button(n - 4))?,
+            6 | 7 => self.pointer(
+                raw,
+                [5.0625, 1.0625, 0.],
+                if n == 6 { None } else { Some(false) },
+            )?,
+            8 => {
+                check(
+                    self.app.selected.len() == 2 && self.app.enabled(Action::MakeGroup, ctx),
+                    "window selects the sheet and one instance",
+                )?;
+                key(raw, Key::G, ctrl);
+            }
+            9 | 48 => self.app.run(ctx, Action::EnterGroup),
+            10 | 49 => {
+                check(
+                    self.app.edit_path.len() == 1 && self.app.objects.len() == 2,
+                    "enter an ordinary group with two immediate children",
+                )?;
+                self.app
+                    .run(ctx, Action::ShowPanel(crate::app::Panel::Layers));
+            }
+            11..=13 | 18..=20 | 45..=47 => {
+                let start = if n < 14 {
+                    11
+                } else if n < 21 {
+                    18
+                } else {
+                    45
+                };
+                self.pointer(raw, [2., 0.5, 0.], button(n - start))?;
+                if start == 18
+                    && let Some(Event::PointerButton { button, .. }) = raw.events.last_mut()
+                {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            14..=16 => {
+                self.pointer(raw, [4.5, 0.5, 0.], button(n - 14))?;
+                raw.modifiers = ctrl;
+                if let Some(Event::PointerButton { modifiers, .. }) = raw.events.last_mut() {
+                    *modifiers = ctrl;
+                }
+            }
+            17 | 33 | 35 | 37 | 53 | 61 | 63 | 65 => {
+                let scene = self.stored_view_scene()?;
+                let roots = scene["groups"].as_array().ok_or("missing roots")?;
+                let root = roots
+                    .iter()
+                    .position(|r| r["children"].is_array())
+                    .ok_or("missing parent")?;
+                let children = roots[root]["children"]
+                    .as_array()
+                    .ok_or("missing members")?;
+                let leaf = children
+                    .iter()
+                    .position(|r| r["component"] == false)
+                    .ok_or("missing raw member")?;
+                check(
+                    roots.len() == 2 && children.len() == 2 && roots[root]["component"] == false,
+                    "one ordinary group and the outside instance",
+                )?;
+                let peer = 1 - leaf;
+                let proto = children[leaf]["proto"]
+                    .as_u64()
+                    .ok_or("missing member mesh")? as usize;
+                let edge = n >= 53;
+                let parts = self
+                    .app
+                    .part_selection
+                    .as_ref()
+                    .ok_or("missing local pick")?;
+                check(
+                    self.app.edit_path.len() == 1
+                        && self.app.active_layer == default
+                        && self.app.enabled(Action::AssignLayer, ctx)
+                        && self.app.dialog.is_none()
+                        && self.app.selected.len() == if edge { 1 } else { 2 }
+                        && parts.matches(&self.app.selected)
+                        && parts.partial()
+                        && parts.counts() == if edge { [0, 1, 0] } else { [0, 0, 1] }
+                        && parts.parts().any(|p| {
+                            !p.closed()
+                                && children[leaf]["uid"] == p.id
+                                && if edge { p.edges == [0] } else { p.faces == [0] }
+                        })
+                        && (edge
+                            || parts
+                                .parts()
+                                .any(|p| p.closed() && children[peer]["uid"] == p.id))
+                        && children[peer]["component"] == true
+                        && roots[1 - root]["component"] == true
+                        && children[peer]["proto"] == roots[1 - root]["proto"],
+                    "preserve the exact pick and the shared definition inside and outside the parent",
+                )?;
+                let target = match n {
+                    33 | 37 => "Panels",
+                    61 | 65 => "Trim",
+                    _ => default,
+                };
+                for layer in &self.app.layers {
+                    let key = egui::Id::new(format!("qa-layer-marked-{}", layer.name));
+                    check(
+                        ctx.data(|d| d.get_temp::<bool>(key)) == Some(layer.name == target),
+                        &format!("only {target} should be marked at {n}"),
+                    )?;
+                }
+                if n == 17 {
+                    ctx.data_mut(|d| {
+                        d.insert_temp(saved.with("before"), scene);
+                        for k in ["qa-assign-command", "qa-assign-new", "qa-assign-here"] {
+                            d.remove::<egui::Pos2>(egui::Id::new(k));
+                        }
+                    });
+                } else if matches!(n, 33 | 61) {
+                    let mut expected = recall(if edge { "pair" } else { "before" })?;
+                    if edge {
+                        expected["protos"][proto]["edges"][0]["layer"] = json!(target);
+                    } else {
+                        expected["layers"]
+                            .as_array_mut()
+                            .ok_or("missing layers")?
+                            .push(json!({"name":target}));
+                        expected["protos"][proto]["faces"][0]["layer"] = json!(target);
+                        expected["groups"][root]["children"][peer]["layer"] = json!(target);
+                    }
+                    // The edited mesh may append a topology transition. Preserve every prior
+                    // entry, every other attribute and both sides of the painted sheet.
+                    let history = "formo.topology.v1";
+                    let old = &expected["groups"][root]["children"][leaf]["ext"][history];
+                    let new = &children[leaf]["ext"][history];
+                    if *old != *new {
+                        let prefix = old.as_array().map_or(&[][..], Vec::as_slice);
+                        let chain = new.as_array().ok_or("missing member history")?;
+                        let last = chain.last().ok_or("missing member transition")?;
+                        check(
+                            chain.len() == prefix.len() + 1
+                                && chain.starts_with(prefix)
+                                && last["input"] == json!([6, 7, 2])
+                                && last["output"] == last["input"]
+                                && last["relations"] == json!([])
+                                && last["before"] != last["after"],
+                            "one layer change without geometric remapping",
+                        )?;
+                        expected["groups"][root]["children"][leaf]["ext"][history] = new.clone();
+                    }
+                    check(
+                        scene == expected,
+                        "only the selected member attributes and requested layer may change",
+                    )?;
+                    ctx.data_mut(|d| {
+                        d.insert_temp(saved.with(if edge { "edge" } else { "pair" }), scene)
+                    });
+                    capture(target);
+                } else {
+                    let key = match n {
+                        35 => "before",
+                        65 => "edge",
+                        _ => "pair",
+                    };
+                    check(
+                        scene == recall(key)?,
+                        "exact member scene across history and reopening",
+                    )?;
+                }
+            }
+            21 => capture("menu"),
+            22..=24 => click(ctx, raw, n - 22, "qa-assign-command")?,
+            26 => check(
+                matches!(self.app.dialog, Some(Dialog::AssignLayer(_))),
+                "member layer chooser",
+            )?,
+            27..=29 => click(ctx, raw, n - 27, "qa-assign-new")?,
+            31 => {
+                check(
+                    matches!(
+                        self.app.dialog,
+                        Some(Dialog::Name {
+                            target: NameTarget::NewAssignedLayer(_),
+                            ..
+                        })
+                    ),
+                    "new layer for the face and instance",
+                )?;
+                raw.events.push(Event::Text("Panels".into()));
+            }
+            32 => key(raw, Key::Enter, Modifiers::NONE),
+            34 | 62 => key(raw, Key::Z, ctrl),
+            36 | 64 => key(raw, Key::Y, ctrl),
+            38 | 66 => self.app.run(ctx, Action::LeaveGroup),
+            39 | 67 => key(raw, Key::S, ctrl),
+            41 | 69 | 73 => {
+                check(
+                    !self.app.dirty && self.app.edit_path.is_empty(),
+                    "clean member file outside the group",
+                )?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            43 | 71 => self.child_values_cycle(ctx, raw, 46, file)?,
+            44 => key(raw, Key::Space, Modifiers::NONE),
+            50..=52 => self.pointer(raw, [2.5, 0.5, 0.], button(n - 50))?,
+            54..=56 => {
+                click(ctx, raw, n - 54, "qa-layer-row-Trim")?;
+                if let Some(Event::PointerButton { button, .. }) = raw.events.last_mut() {
+                    *button = PointerButton::Secondary;
+                }
+            }
+            58..=60 => click(ctx, raw, n - 58, "qa-assign-here")?,
+            72 => check(
+                self.stored_view_scene()? == recall("edge")?
+                    && ["Panels", "Trim"]
+                        .iter()
+                        .all(|k| ctx.data(|d| d.get_temp::<bool>(saved.with(k))) == Some(true)),
+                "both layer markers verified and final scene preserved on disk",
+            )?,
+            25 | 30 | 40 | 42 | 57 | 68 | 70 => {}
+            _ => unreachable!(),
         }
         Ok(())
     }

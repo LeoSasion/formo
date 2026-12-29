@@ -853,6 +853,32 @@ impl Geometry {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Viewport {
+    pub(crate) fn loose_layer_names(&self, id: &str) -> &[String] {
+        self.geometry.loose_layers.get(id).map_or(&[], |names| names.as_ref())
+    }
+
+    /// A partial selection refers to original row indices, never to the
+    /// triangles or cap strokes that happen to cover them in this view.
+    pub(crate) fn visit_part_layers(&self, part: &PartSelection, mut visit: impl FnMut(&str)) {
+        let Some(source) = self.geometry.editable_sources.get(&part.id)
+            .and_then(|&slot| self.geometry.pick_sources.get(slot))
+        else { return };
+        for &edge in &part.edges {
+            if let Some(layer) = source.edge_attributes(edge).and_then(|r| r.layer.as_deref()) {
+                visit(layer);
+            } else if source.edge(edge).is_some() {
+                visit(formo_api::DEFAULT_LAYER);
+            }
+        }
+        for &face in &part.faces {
+            if let Some(layer) = source.face_attributes(face).and_then(|r| r.layer.as_deref()) {
+                visit(layer);
+            } else if source.face_corners(face).next().is_some() {
+                visit(formo_api::DEFAULT_LAYER);
+            }
+        }
+    }
+
     pub(crate) fn painted_face(&self, id: &str, face: usize) -> Option<formo_api::FaceAttributes> {
         let source = self
             .geometry
@@ -1110,10 +1136,18 @@ impl Viewport {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn selected_guides_editable(&self, guides: &GuideSelection) -> bool {
+        self.visit_guide_layers(guides, |_| {})
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn visit_guide_layers(&self, guides: &GuideSelection, mut visit: impl FnMut(&str)) -> bool {
         guides.is_empty() || self.geometry.guides.iter()
             .filter(|g| g.id.is_some())
-            .filter_map(|g| g.native_index)
-            .filter(|i| guides.contains_key(i))
+            .filter_map(|g| {
+                let index = g.native_index.filter(|i| guides.contains_key(i))?;
+                visit(g.layer.as_deref().unwrap_or(formo_api::DEFAULT_LAYER));
+                Some(index)
+            })
             .eq(guides.keys().copied())
     }
 

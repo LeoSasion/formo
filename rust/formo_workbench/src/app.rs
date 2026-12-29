@@ -286,6 +286,10 @@ pub struct Workbench {
     #[cfg(not(target_arch = "wasm32"))]
     workspaces: workspaces::Workspaces,
     objects: Vec<Object>,
+    // Built only when an owner is selected. Placement patches update rows
+    // in place, while a new object table may change every row index.
+    #[cfg(not(target_arch = "wasm32"))]
+    layer_owner_rows: std::sync::OnceLock<std::collections::HashMap<String, usize>>,
     outliner_groups: Vec<api::OutlinerGroup>,
     materials: Vec<Material>,
     material_library: materials::Materials,
@@ -584,6 +588,8 @@ impl Workbench {
             #[cfg(not(target_arch = "wasm32"))]
             workspaces: workspaces::Workspaces::default(),
             objects: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            layer_owner_rows: Default::default(),
             outliner_groups: Vec::new(),
             materials: Vec::new(),
             material_library: materials::Materials::default(),
@@ -1029,6 +1035,55 @@ impl Workbench {
 
     fn edit(&mut self, ctx: &Context, command: Value) {
         let op = command["op"].as_str();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_native() && op == Some("object_layer")
+            && (self.local_layer_selection() || !self.reference_image.selected.is_empty()
+                || self.annotations.selected_plane.is_some())
+        {
+            // All layer controls share this route. A loose edge or face must
+            // never reach the whole-object command, even if its pick expired.
+            let (Some(layer), Some(session), Some(base)) = (
+                command["layer"].as_str(), &self.session, self.modeling.revision(),
+            ) else {
+                return;
+            };
+            if !self.enabled(Action::AssignLayer, ctx)
+                || command["ids"] != json!(self.selected)
+            {
+                return;
+            }
+            use crate::native::LayerSelection;
+            let selection = if let Some(id) = self.annotations.selected_plane {
+                LayerSelection::Plane(id)
+            } else if self.reference_image.selected.is_empty() {
+                let (whole, parts) = self.part_selection.as_deref().map_or_else(
+                    || (self.selected.clone(), Default::default()),
+                    |pick| pick.split_owners(),
+                );
+                LayerSelection::Entities {
+                    geometry: formo_core::model::CopiedSelection { whole, parts },
+                    rows: self.selected_project_rows(),
+                }
+            } else {
+                LayerSelection::Pictures(
+                    self.reference_selection().iter().map(|p| p.material.clone()).collect(),
+                )
+            };
+            self.native_snapshot(
+                ctx,
+                crate::native::Job::AssignSelectionLayer {
+                    session: session.clone(),
+                    base: base.to_owned(),
+                    path: self.python_console.edit_ids.clone(),
+                    selection,
+                    layer: layer.to_owned(),
+                    create: command["create"] == true,
+                    chinese: self.chinese,
+                },
+                Update::Edited { select_result: false, line: false },
+            );
+            return;
+        }
         if matches!(op, Some("group_reparent" | "undo" | "redo")) {
             self.command(ctx, command, Update::OutlinerHistory);
             return;
@@ -1563,6 +1618,12 @@ impl Workbench {
         self.transform_preview = None;
         let native_edit = self.is_native() && self.modeling.revision() != snapshot.revision.as_deref();
         if native_edit {self.solid_text.close();}
+        #[cfg(not(target_arch = "wasm32"))]
+        let keep_picture_pick = snapshot.layer_controls_only
+            && accept_selection
+            && self.session.as_ref() == Some(&snapshot.session)
+            && snapshot.edit_path.is_empty()
+            && !self.reference_selection().is_empty();
         let new_document = self
             .modeling
             .applied(snapshot.revision, snapshot.document_id);
@@ -1762,6 +1823,16 @@ impl Workbench {
         if snapshot.mesh.is_some() {
             self.invalidate_components(replaced);
         }
+        // A same-layer assignment has no event to restore the pick from. Keep
+        // the current rows only if the document, scope and revision stay put.
+        #[cfg(not(target_arch = "wasm32"))]
+        let unchanged_notes = (self.is_native() && snapshot.preserves_parts
+            && !native_edit && !new_document && !replaced && self.has_selected_annotations()
+            && matches!(update, Update::Edited { select_result: false, .. }))
+            .then(|| (
+                std::mem::take(&mut self.annotations.selected_dimensions),
+                std::mem::take(&mut self.annotations.selected_labels),
+            ));
         let cuts_changed = self
             .annotations
             .apply(snapshot.annotations, self.is_native(), !replaced && matches!(update, Update::Edited {select_result:false,..}));
@@ -1865,6 +1936,8 @@ impl Workbench {
                 }
             } else {
                 self.objects = objects;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.layer_owner_rows.take();
             }
         }
         if let Some(edges) = snapshot.editable_edges {
@@ -1915,7 +1988,7 @@ impl Workbench {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if native_edit && !replaced {
-            self.refresh_reference_selection();
+            self.refresh_reference_selection(keep_picture_pick && !new_document);
         }
         if refresh_appearance && (!self.is_native() || replaced) {
             self.load_view_appearance(snapshot.appearance, snapshot.pane_appearance, replaced);
@@ -2011,6 +2084,17 @@ impl Workbench {
             && !replaced
             && !changed_context
             && old_aids.show_section_cuts == aids.show_section_cuts;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((dimensions, labels)) = unchanged_notes
+            && retain_parts && !cuts_changed
+        {
+            self.annotations.selected_dimensions = dimensions;
+            self.annotations.selected_labels = labels;
+            if !self.annotations.selected_rows_editable() {
+                self.annotations.selected_dimensions.clear();
+                self.annotations.selected_labels.clear();
+            }
+        }
         let moved_part = native_edit
             && !retain_parts
             && (self.local_selection() || snapshot.hid_elements)
@@ -2196,10 +2280,18 @@ impl Workbench {
         }
         self.finish_gesture(line_closed);
         #[cfg(not(target_arch = "wasm32"))]
-        if native_edit && !changed_context && !replaced && accept_selection
-            && let Some(rows) = snapshot.history_selection
+        if !changed_context && !replaced && accept_selection
+            && let Some(id) = snapshot.section_layer_pick
         {
-            self.restore_history_selection(*rows);
+            self.select_section_plane(id);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if native_edit && !changed_context && !replaced && accept_selection {
+            if let Some(materials) = snapshot.reference_layer_pick {
+                self.restore_reference_layer_pick(&materials);
+            } else if let Some(rows) = snapshot.history_selection {
+                self.restore_history_selection(*rows);
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         if native_edit && !changed_context && !replaced && accept_selection
@@ -2651,6 +2743,71 @@ impl Workbench {
             self.group_click = Some((id.to_owned(), point, time));
             false
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn layer_owner(&self, id: &str) -> Option<&api::Object> {
+        let rows = self.layer_owner_rows.get_or_init(|| {
+            self.objects.iter().enumerate().map(|(i, o)| (o.id.clone(), i)).collect()
+        });
+        self.objects.get(*rows.get(id)?).filter(|o| o.id == id)
+    }
+
+    /// Layer membership of the actual selection. Hierarchy, active layer and
+    /// inherited display colors are separate properties of the layer panel.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn selection_layer_names(&self) -> std::collections::HashSet<String> {
+        let mut names = std::collections::HashSet::new();
+        let mut include = |name: &str| {
+            if !name.is_empty() && !names.contains(name) {
+                names.insert(name.to_owned());
+            }
+        };
+        for id in &self.hidden_selection {
+            if let Some(o) = self.layer_owner(id).filter(|o| o.hidden) {
+                include(&o.layer);
+            }
+        }
+        // Parts and selected IDs share the same order. Never promote a
+        // stale subelement selection to its whole owner.
+        if self.part_selection.as_ref().is_none_or(|p| p.matches(&self.selected)) {
+            let mut parts = self.part_selection.iter().flat_map(|p| p.parts());
+            for id in &self.selected {
+                let part = parts.next();
+                if let Some(p) = part.filter(|p| !p.whole) {
+                    self.viewport.visit_part_layers(p, &mut include);
+                    continue;
+                }
+                let Some(o) = self.layer_owner(id).filter(|o| o.editable && !o.hidden) else {
+                    continue;
+                };
+                include(&o.layer);
+                if !part.is_some_and(|p| p.closed()) {
+                    for name in self.viewport.loose_layer_names(id) {
+                        include(name);
+                    }
+                }
+            }
+        }
+        if self.is_native() {
+            self.annotations.visit_selected_layers(&mut include);
+            self.viewport.visit_guide_layers(&self.selected_guides, &mut include);
+            for picture in self.reference_selection() {
+                include(&picture.layer);
+            }
+            if let Some((_, layer)) = self.selected_section_layer() {
+                include(&layer);
+            }
+        }
+        names
+    }
+
+    // A sheet can cover every edge and face and still carry an explicitly
+    // selected vertex. Whole-placement assignment cannot retain that row.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn local_layer_selection(&self) -> bool {
+        self.local_selection() || !self.selected_guides.is_empty() || self.has_selected_annotations()
+            || self.part_selection.as_ref().is_some_and(|pick| pick.parts().any(|p| !p.vertices.is_empty()))
     }
 
     fn local_selection(&self) -> bool {

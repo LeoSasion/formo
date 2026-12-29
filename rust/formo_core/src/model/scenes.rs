@@ -7,7 +7,7 @@ use super::{
     cuts::{Section, Shape},
     fail, hierarchy, Creation, Result,
 };
-use formo_api::{Failure, Layer, SceneCamera, SceneEdit};
+use formo_api::{Failure, Layer, ModelingAids, SceneCamera, SceneEdit};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::Arc};
 
@@ -80,20 +80,42 @@ impl View {
             .map_or(o.hidden, |ids| ids.binary_search(&o.id).is_ok())
     }
 
-    pub(super) fn sections(&self, cuts: &[Section]) -> Result<Vec<Section>> {
-        if self
-            .qt_display
+    fn recalls_sections(&self) -> bool {
+        self.qt_display
             .as_ref()
-            .is_some_and(|q| !q.recalls_sections())
-        {
+            .is_none_or(|q| q.recalls_sections())
+    }
+
+    pub(super) fn recalled_aids(&self, current: ModelingAids) -> ModelingAids {
+        if self.recalls_sections() {
+            return self.aids;
+        }
+        // Older Qt scenes omitted the section switches but still saved fill in style.
+        ModelingAids {
+            show_section_planes: current.show_section_planes,
+            show_section_cuts: current.show_section_cuts,
+            ..self.aids
+        }
+    }
+
+    pub(super) fn sections(&self, cuts: &[Section]) -> Result<Vec<Section>> {
+        if !self.recalls_sections() {
             return Ok(cuts.to_vec());
         }
         let mut rows = cuts.to_vec();
-        for s in &mut rows {
-            let saved = self.cuts.iter().find(|c| c.id == s.id);
-            s.active = saved.is_some_and(|c| c.active);
-            if let Some(c) = saved {
-                s.frame = c.frame;
+        if let Some(display) = &self.qt_display {
+            // Qt recalls the two active UIDs but keeps each live frame.
+            let active = display.resolve_cuts(cuts)?;
+            for s in &mut rows {
+                s.active = active.contains(&Some(s.id));
+            }
+        } else {
+            for s in &mut rows {
+                let saved = self.cuts.iter().find(|c| c.id == s.id);
+                s.active = saved.is_some_and(|c| c.active);
+                if let Some(c) = saved {
+                    s.frame = c.frame;
+                }
             }
         }
         if rows != cuts {
@@ -276,6 +298,14 @@ impl Book {
         self.qt_base.is_some() || self.views.iter().any(|v| v.qt_display.is_some())
     }
 
+    pub(super) fn has_qt_cut_refs(&self) -> bool {
+        self.views.iter().any(|v| {
+            v.qt_display
+                .as_ref()
+                .is_some_and(|q| q.cut_refs().iter().any(Option::is_some))
+        })
+    }
+
     pub(super) fn captures_objects(&self) -> bool {
         self.views.iter().any(|v| v.hidden_objects.is_some())
     }
@@ -392,6 +422,9 @@ impl Book {
             {
                 return Err(missing());
             }
+            if let Some(display) = &v.qt_display {
+                display.resolve_cuts(cuts)?;
+            }
             let mut active = [false; 2];
             let mut last = 0;
             for c in &v.cuts {
@@ -415,6 +448,10 @@ impl Book {
         for v in &mut next.views {
             if v.cuts.iter().any(|c| c.id == id) {
                 Arc::make_mut(v).cuts.retain(|c| c.id != id);
+                changed = true;
+            }
+            if let Some(display) = v.qt_display.as_ref().and_then(|q| q.without_cut(id)) {
+                Arc::make_mut(v).qt_display = Some(Arc::new(display));
                 changed = true;
             }
         }
@@ -484,7 +521,7 @@ impl Book {
                     .iter()
                     .map(|s| Cut {
                         id: s.id,
-                        active: s.active,
+                        active: s.cuts_when(|name| layers.iter().any(|l| l.name == name && l.visible)),
                         frame: s.frame,
                     })
                     .collect(),
@@ -593,8 +630,9 @@ impl Book {
                         plan.visibility.push((l.name.clone(), visible));
                     }
                 }
-                if self.aids != v.aids || self.watermarks.panes[pane] != v.watermarks {
-                    next.aids = v.aids;
+                let aids = v.recalled_aids(self.aids);
+                if self.aids != aids || self.watermarks.panes[pane] != v.watermarks {
+                    next.aids = aids;
                     next.watermarks.panes[pane] = v.watermarks.clone();
                     next.trim_images();
                     next.validate_watermarks()?;

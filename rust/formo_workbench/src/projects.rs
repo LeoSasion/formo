@@ -722,6 +722,8 @@ impl Workbench {
             self.document_name.clear();
             self.views.clear();
             self.objects.clear();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.layer_owner_rows.take();
             self.materials.clear();
             self.layers.clear();
             self.selected.clear();

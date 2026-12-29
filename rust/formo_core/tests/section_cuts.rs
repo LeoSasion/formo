@@ -38,6 +38,244 @@ fn call(d: &mut Document, action: &str, edit: Value, remove: bool, ok: bool) {
     }
 }
 
+fn apply_layer_step(d: &mut Document, step: Value) -> formo_api::Reply {
+    let request = json!({
+        "version":1, "action":"apply", "base":d.status().revision, "steps":[step]
+    });
+    let reply = d.execute_from(
+        Access::OWNER,
+        serde_json::from_value(request).unwrap(),
+        &RequestControl::default(),
+        &EventSource { entry: EventEntry::Workbench, ..Default::default() },
+    );
+    assert!(reply.ok, "{reply:?}");
+    reply
+}
+
+#[test]
+fn native_sections_keep_box_before_plane_when_their_caps_coincide() {
+    use formo_core::model::display::DrawingLimits;
+    let mut d = Document::default();
+    apply_layer_step(&mut d, json!({"op":"box","size":[2,2,2]}));
+    for step in [
+        json!({"kind":"box","lo":[-1000,-1000,-1000],"hi":[1000,3000,3000]}),
+        json!({"kind":"place","plane":{"origin":[1000,0,0],"normal":[1,0,0]}}),
+        json!({"kind":"appearance","id":1,"color":[255,0,0]}),
+        json!({"kind":"appearance","id":2,"color":[0,0,255]}),
+    ] {
+        call(&mut d, "apply", step, false, true);
+    }
+    let mut d = Document::from_fm(&d.export_fm()).unwrap();
+    d.bind_drawing(DrawingLimits {
+        placements: 16,
+        triangles: 4096,
+        edges: 4096,
+    })
+    .unwrap();
+    let view = d.window_drawing().unwrap();
+    let mut colors = view.clipped[&0]
+        .section_caps()
+        .map(|c| c.color.unwrap())
+        .collect::<Vec<_>>();
+    colors.dedup();
+    assert_eq!(colors, [[255, 0, 0], [0, 0, 255]]);
+}
+
+#[test]
+fn qt_sections_plane_and_box_clip_in_the_same_order_regardless_of_uid() {
+    use formo_core::model::display::DrawingLimits;
+    let collect = |plane_id: u64, box_id: u64| {
+        let mut source: Value =
+            serde_json::from_slice(include_bytes!("fixtures/qt-scenes.fm")).unwrap();
+        let scene = &mut source["scene"];
+        scene["section_planes"] = json!([{
+            "uid":plane_id,"point":[2,0,0],"normal":[1,0,0],"active":true,
+            "name":"East","symbol":"E","hidden":true,"fill":{"color":[1,0,0]}
+        }]);
+        scene["section_boxes"] = json!([{
+            "uid":box_id,"lo":[0.5,0.5,-1],"hi":[3.5,3.5,3],
+            "name":"Bay","fill":{"color":[0,0,1]}
+        }]);
+        let mut imported = Document::from_fm(&serde_json::to_vec(&source).unwrap()).unwrap();
+        let request = json!({"version":1,"action":"apply","unit":"m",
+            "base":imported.status().revision,"steps":[{"op":"box","size":[4,4,4]}]});
+        let reply = imported.execute(Access::OWNER, serde_json::from_value(request).unwrap());
+        assert!(reply.ok, "{reply:?}");
+        let bytes = imported.export_fm();
+        let mut d = Document::from_fm(&bytes).unwrap();
+        d.bind_drawing(DrawingLimits {
+            placements: 16,
+            triangles: 4096,
+            edges: 4096,
+        })
+        .unwrap();
+        let view = d.window_drawing().unwrap();
+        assert!(view.cuts.contains([1., 1., 1.]));
+        assert!(!view.cuts.contains([3., 1., 1.]));
+        assert!(!view.cuts.contains([1., 0., 1.]));
+        let mesh = view
+            .clipped
+            .values()
+            .find(|mesh| !mesh.caps.is_empty())
+            .unwrap();
+        let caps: Vec<_> = mesh
+            .section_caps()
+            .map(|c| (c.color.unwrap(), c.points))
+            .collect();
+        assert!(caps.iter().any(|(c, _)| *c == [0, 0, 255]));
+        let mut area = 0.;
+        for (color, points) in &caps {
+            if *color == [255, 0, 0] {
+                assert!(points.iter().all(|p| p[0] == 2.));
+                let [a, b, c] = *points;
+                area += ((b[1] - a[1]) * (c[2] - a[2]) - (c[1] - a[1]) * (b[2] - a[2])).abs() * 0.5;
+            }
+        }
+        assert!((area - 9.).abs() < 1e-5, "clipped red plane area {area}");
+        assert_eq!(caps[0].0, [255, 0, 0], "plane before box faces");
+        (mesh.ink.clone(), caps)
+    };
+    assert_eq!(collect(43, 7), collect(7, 43));
+}
+
+#[test]
+fn section_layer_create_rename_and_no_op_preserve_one_history_entry() {
+    let mut d = Document::default();
+    let plane = json!({"kind":"place","plane":{"origin":[0,0,1000],"normal":[0,0,1]}});
+    call(&mut d, "apply", plane.clone(), false, true);
+    let before = d.export_fm();
+    let assign = |layer: &str, create| json!({
+        "op":"edit_section","edit":{"kind":"assign_layer","id":1,"layer":layer,"create":create}
+    });
+    call(&mut d, "preview", assign("Cuts", true)["edit"].clone(), false, true);
+    let reply = apply_layer_step(&mut d, assign("Cuts", true));
+    assert_eq!(reply.events.len(), 1);
+    assert_eq!(reply.events[0].changes.layers_added, ["Cuts"]);
+    assert!(reply.events[0].changes.sections_changed);
+    assert_eq!(d.sections()[0].layer_name(), "Cuts");
+    let assigned = d.export_fm();
+    call(&mut d, "undo", Value::Null, false, true);
+    assert_eq!(d.export_fm(), before);
+    let status = d.status();
+    assert!(apply_layer_step(&mut d, assign("Layer 0", false)).events.is_empty());
+    assert_eq!(d.status(), status);
+    call(&mut d, "redo", Value::Null, false, true);
+    assert_eq!(d.export_fm(), assigned);
+
+    // A reassignment never changes the drawing layer. Only new planes
+    // follow the current layer, and a rename follows every existing link.
+    call(&mut d, "apply", plane.clone(), false, true);
+    assert!(d.sections()[1].layer.is_none());
+    apply_layer_step(&mut d, json!({"op":"activate_layer","name":"Cuts"}));
+    call(&mut d, "apply", plane, false, true);
+    call(&mut d, "apply", json!({"kind":"box","lo":[0,0,0],"hi":[2000,2000,2000]}), false, true);
+    let prior = d.export_fm();
+    let rename = json!({"op":"rename_layer","name":"Cuts","new_name":"剖面"});
+    let reply = apply_layer_step(&mut d, rename);
+    assert_eq!(reply.events.len(), 1);
+    assert!(reply.events[0].changes.sections_changed);
+    let renamed = d.export_fm();
+    let opened = Document::from_fm(&renamed).unwrap();
+    assert_eq!(opened.export_fm(), renamed);
+    assert_eq!(
+        opened.sections().iter().map(|s| s.layer.as_deref()).collect::<Vec<_>>(),
+        [Some("剖面"), None, Some("剖面"), None]
+    );
+    call(&mut d, "undo", Value::Null, false, true);
+    assert_eq!(d.export_fm(), prior);
+    call(&mut d, "redo", Value::Null, false, true);
+    assert_eq!(d.export_fm(), renamed);
+    let back = apply_layer_step(&mut d, assign("Layer 0", false));
+    assert!(back.events[0].changes.topics.contains(&formo_api::EventTopic::Layers));
+    assert!(back.events[0].changes.topics.contains(&formo_api::EventTopic::DocumentData));
+    assert!(d.sections()[0].layer.is_none());
+    assert_eq!(d.sections()[2].layer_name(), "剖面");
+}
+
+#[test]
+fn section_layer_requires_current_workbench_resource_authority() {
+    let mut d = Document::default();
+    let stale = d.status().revision;
+    let plane = json!({"kind":"place","plane":{"origin":[0,0,1000],"normal":[0,0,1]}});
+    call(&mut d, "apply", plane, false, true);
+    let before = (d.status(), d.export_fm());
+    let edit = json!({"kind":"assign_layer","id":1,"layer":"Cuts","create":true});
+    let step = json!({"op":"edit_section","edit":edit});
+    let request: formo_api::Request = serde_json::from_value(json!({
+        "version":1,"action":"apply","base":before.0.revision,"steps":[step]
+    })).unwrap();
+    let wb = EventSource { entry: EventEntry::Workbench, ..Default::default() };
+    let mut plugin = wb.clone();
+    plugin.plugin_command = Some("example.change".into());
+    let mut old = request.clone();
+    old.base = Some(stale);
+    let mut extra = request.clone();
+    extra.steps.push(request.steps[0].clone());
+    let limited = Access { resources: false, ..Access::OWNER };
+    for (access, source, req) in [
+        (Access::OWNER, EventSource::default(), request.clone()),
+        (Access::OWNER, plugin, request.clone()),
+        (limited, wb.clone(), request),
+        (Access::OWNER, wb.clone(), old),
+        (Access::OWNER, wb, extra),
+    ] {
+        let denied = d.execute_from(access, req, &RequestControl::default(), &source);
+        assert!(!denied.ok && denied.events.is_empty(), "{denied:?}");
+        assert_eq!((d.status(), d.export_fm()), before);
+    }
+}
+
+#[test]
+fn section_layer_blocks_direct_and_indirect_writes_without_losing_active_cut() {
+    use formo_core::model::display::DrawingLimits;
+    let mut d = Document::default();
+    d.bind_drawing(DrawingLimits { placements: 4, triangles: 200, edges: 200 }).unwrap();
+    let plane = json!({"kind":"place","plane":{"origin":[0,0,1000],"normal":[0,0,1]}});
+    call(&mut d, "apply", plane.clone(), false, true);
+    call(&mut d, "apply", plane.clone(), false, true);
+    let assign = |id, layer: &str, create| json!({
+        "kind":"assign_layer","id":id,"layer":layer,"create":create
+    });
+    call(&mut d, "apply", assign(2, "Cuts", true), false, true);
+    for bad in [
+        assign(1, "Cuts", true), assign(2, "Missing", false),
+        assign(2, "  ", true), assign(8, "Other", true),
+    ] {
+        call(&mut d, "apply", bad, false, false);
+    }
+    let state = |visible, locked| json!({
+        "op":"set_layer_state","name":"Cuts","visible":visible,"locked":locked
+    });
+    for visible in [false, true] {
+        apply_layer_step(&mut d, state(visible, visible));
+        assert!(d.sections()[1].active && d.sections()[1].frame);
+        assert_eq!(d.window_drawing().unwrap().cuts.contains([0., 0., 2.]), !visible);
+        for blocked in [
+            assign(1, "Cuts", false), assign(2, "Cuts", false),
+            assign(2, "Layer 0", false), assign(2, "Other", true),
+            json!({"kind":"reverse","id":2}),
+            json!({"kind":"translate","id":2,"delta":[1,0,0]}),
+            json!({"kind":"frame","id":2,"shown":false}),
+            json!({"kind":"activate","id":1,"active":true}),
+            plane.clone(),
+        ] {
+            call(&mut d, "apply", blocked, false, false);
+        }
+        for offset in [0., 0.5] {
+            assert!(d.with_section_drawing(
+                formo_api::SectionEdit::Translate { id: 2, delta: [0., 0., offset] },
+                |_, _| panic!("blocked plane motion reached the renderer"),
+            ).is_err());
+        }
+    }
+    // The box is independent even while the active plane layer is locked.
+    call(&mut d, "apply", json!({"kind":"box","lo":[0,0,0],"hi":[2000,2000,3000]}), false, true);
+    call(&mut d, "apply", assign(3, "Other", true), false, false);
+    apply_layer_step(&mut d, state(true, false));
+    call(&mut d, "apply", assign(2, "Other", true), false, true);
+    assert!(d.sections()[1].active && d.sections()[2].active);
+}
+
 #[test]
 fn layer_hatch_single_transaction_history_and_reopen() {
     let mut d = Document::default();

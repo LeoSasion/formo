@@ -182,6 +182,7 @@ pub(super) fn selection_batch(host: &impl super::Host, steps: &[formo_api::Step]
 pub(super) enum Change {
     Insert(usize, Leader),
     Replace(usize, Leader),
+    Layers(Vec<(usize, Option<String>)>),
     Remove(usize),
     Batch(Vec<Change>),
 }
@@ -191,6 +192,7 @@ impl Change {
         match self {
             // Batched edits can only remove rows or change three coordinates.
             Self::Batch(rows) => rows.len() * 256,
+            Self::Layers(edits) => edits.len() * 2048,
             _ => 32 * 1024,
         }
     }
@@ -212,6 +214,11 @@ impl Change {
                 changes.reverse();
             }
             Self::Replace(i, row) => std::mem::swap(&mut rows[*i], row),
+            Self::Layers(edits) => {
+                for (i, layer) in edits {
+                    std::mem::swap(&mut rows[*i].layer, layer);
+                }
+            }
             Self::Remove(i) => *self = Self::Insert(*i, rows.remove(*i)),
             Self::Insert(i, _) => {
                 let i = *i;

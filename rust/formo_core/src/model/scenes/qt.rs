@@ -4,6 +4,7 @@
 //! The source display keeps the original doubles and optional lens fields.
 use super::{Book, Folder, View};
 use crate::model::{
+    cuts::{self, Shape},
     fm_input::{unsupported, Lens},
     Result,
 };
@@ -25,6 +26,21 @@ pub(in crate::model) struct Legacy {
     pub scene_folder_parents: Option<BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scene_animation: Option<Timing>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section_planes: Option<Vec<cuts::qt::Plane>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section_boxes: Option<Vec<cuts::qt::BoxCut>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section_view: Option<SectionView>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::model) struct SectionView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    planes_hidden: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cuts_hidden: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -81,10 +97,13 @@ pub(super) struct Display {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Section {
-    // Qt section UIDs cannot be resolved against numeric native cut IDs.
-    active: (),
+    // Qt always wrote active, including null. Only a cutting box was written.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    active: Option<u64>,
     planes_shown: bool,
     cuts_shown: bool,
+    #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
+    active_box: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -398,6 +417,37 @@ impl Display {
     pub(super) fn recalls_sections(&self) -> bool {
         self.section.is_some()
     }
+
+    pub(super) fn cut_refs(&self) -> [Option<u64>; 2] {
+        self.section
+            .as_ref()
+            .map_or([None; 2], |s| [s.active, s.active_box])
+    }
+
+    // Match stable UIDs, never row positions. Both kinds share one namespace.
+    pub(super) fn resolve_cuts(&self, rows: &[cuts::Section]) -> Result<[Option<u64>; 2]> {
+        let refs = self.cut_refs();
+        for (kind, id) in refs.into_iter().enumerate() {
+            let Some(id) = id else { continue };
+            let mut found = rows.iter().filter(|s| s.id == id);
+            let row = found.next().ok_or_else(unsupported)?;
+            if found.next().is_some() || matches!(row.shape, Shape::Box { .. }) != (kind == 1) {
+                return Err(unsupported());
+            }
+        }
+        Ok(refs)
+    }
+
+    pub(super) fn without_cut(&self, id: u64) -> Option<Self> {
+        if !self.cut_refs().contains(&Some(id)) {
+            return None;
+        }
+        let mut next = self.clone();
+        let section = next.section.as_mut()?;
+        section.active = section.active.filter(|&uid| uid != id);
+        section.active_box = section.active_box.filter(|&uid| uid != id);
+        Some(next)
+    }
 }
 
 impl Legacy {
@@ -406,9 +456,16 @@ impl Legacy {
             || self.scene_folders.is_some()
             || self.scene_folder_parents.is_some()
             || self.scene_animation.is_some()
+            || self.section_planes.is_some()
+            || self.section_boxes.is_some()
+            || self.section_view.is_some()
     }
 
-    pub(in crate::model) fn convert(self, namespace: &str) -> Result<Book> {
+    pub(in crate::model) fn convert(self, namespace: &str, has_sections: bool) -> Result<Book> {
+        // Document must have moved both tables into its live sections first.
+        if self.section_planes.is_some() || self.section_boxes.is_some() {
+            return Err(unsupported());
+        }
         let mut book = Book::default();
         if let Some(style) = self.display_style {
             let base = Base {
@@ -419,6 +476,13 @@ impl Legacy {
             book.qt_base = Some(Arc::new(base));
         } else if self.shadows.is_some() {
             return Err(unsupported());
+        } else if has_sections {
+            // Qt Style() supplies this inherited color when no style was saved.
+            book.aids.section_fill_color = [0.35, 0.37, 0.41];
+        }
+        if let Some(view) = self.section_view {
+            book.aids.show_section_planes = !view.planes_hidden.unwrap_or(false);
+            book.aids.show_section_cuts = !view.cuts_hidden.unwrap_or(false);
         }
         if let Some(t) = self.scene_animation {
             let defaults = SceneAnimation::default();

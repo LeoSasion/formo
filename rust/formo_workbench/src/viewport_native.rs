@@ -1269,6 +1269,7 @@ impl RenderScene {
                 &row.label,
                 length.format(dim.layout().1),
                 dim.text.as_deref().unwrap_or_default(),
+                dim.layer.clone(),
                 row.editable,
             );
         }
@@ -1289,17 +1290,25 @@ impl RenderScene {
         });
     }
 
-    pub(crate) fn show_sections(&mut self, rows: &[formo_core::model::cuts::Section]) {
+    pub(crate) fn show_sections(
+        &mut self,
+        rows: &[formo_core::model::cuts::Section],
+        annotations: &crate::app::annotations::AnnotationSnapshot,
+    ) {
         use formo_core::model::cuts::Shape;
         for row in rows.iter().filter(|s| s.frame) {
             match &row.shape {
-                Shape::Plane { plane, symbol } => self.section_frames.push(super::SectionFrame {
-                    uid: row.id,
-                    point: plane.origin.map(|v| v as f32),
-                    normal: plane.normal.map(|v| v as f32),
-                    symbol: symbol.clone(),
-                    active: row.active && self.modeling_aids.show_section_cuts,
-                }),
+                Shape::Plane { plane, symbol } => {
+                    let Some((active, editable)) = annotations.visible_plane(row.id) else { continue };
+                    self.section_frames.push(super::SectionFrame {
+                        uid: row.id,
+                        point: plane.origin.map(|v| v as f32),
+                        normal: plane.normal.map(|v| v as f32),
+                        symbol: symbol.clone(),
+                        active,
+                        editable,
+                    });
+                }
                 // An inactive box is only painted and picked by its explicit editing tool.
                 Shape::Box { .. } if !row.active || !self.modeling_aids.show_section_cuts => {}
                 Shape::Box { lo, hi } => self.section_boxes.push(super::SectionBoxFrame {
@@ -1387,6 +1396,7 @@ impl RenderScene {
             })
             .map(|(i, g)| super::Guide {
                 native_index: Some(i),
+                layer: g.layer.clone(),
                 id: layers
                     .get(g.layer.as_deref().unwrap_or(formo_api::DEFAULT_LAYER))
                     .filter(|l| !l.locked && focus.frame.is_none())
@@ -1440,6 +1450,7 @@ impl RenderScene {
                 .collect::<HashMap<_, _>>()
         });
         let mut selected_owner = None;
+        let mut definition_layers = HashMap::<usize, std::sync::Arc<[String]>>::new();
         for (at, item) in drawing.items.iter().enumerate().filter(|(_, i)| i.visible) {
             let outside = !focus.rows.contains(&at);
             if outside
@@ -1533,6 +1544,20 @@ impl RenderScene {
                 && item.object.child_count == 0
                 && (!item.component || focus.family.is_some());
             let independent = selectable && local_mesh;
+            // A full loose selection can be represented by just the owner ID.
+            // Keep the explicit labels once per definition, never scanning
+            // descendants of a closed group or component for the layer panel.
+            if independent && let Some(attrs) = mesh.attributes {
+                let names = definition_layers.entry(index).or_insert_with(|| {
+                    attrs.edges.iter().filter_map(|e| e.layer.as_deref())
+                        .chain(attrs.faces.iter().filter_map(|f| f.layer.as_deref()))
+                        .collect::<std::collections::HashSet<_>>()
+                        .into_iter().map(str::to_owned).collect()
+                });
+                if !names.is_empty() {
+                    scene.loose_layers.insert(item.object.id.clone(), names.clone());
+                }
+            }
             // Mirror the transaction's definition-wide layer check for
             // partitions as well as opening handles, including edge layers.
             let writable = independent

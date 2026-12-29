@@ -339,6 +339,186 @@ fn reject_field(bytes: &[u8], path: &str, value: Value) {
 const QT_SCENES: &[u8] = include_bytes!("fixtures/qt-scenes.fm");
 
 #[test]
+fn section_layer_hiding_suspends_live_cut_while_scene_captures_effective_cut() {
+    use formo_core::model::display::DrawingLimits;
+    let mut d = Document::default();
+    let visible = |show| json!({"op":"set_layer_state","name":"Cuts","visible":show});
+    let add = |name: &str| scene(json!({"kind":"add","name":name,"camera":camera()}));
+    apply(&mut d, cut(json!({"kind":"place","plane":{"origin":[0,0,1],"normal":[0,0,1]}})));
+    apply(&mut d, cut(json!({"kind":"assign_layer","id":1,"layer":"Cuts","create":true})));
+    apply(&mut d, cut(json!({"kind":"frame","id":1,"shown":false})));
+    let live = apply(&mut d, add("Section"))["results"][0]["id"].as_str().unwrap().to_owned();
+    apply(&mut d, visible(false));
+    let hidden = apply(&mut d, add("Whole"))["results"][0]["id"].as_str().unwrap().to_owned();
+    let bytes = d.export_fm();
+    let mut d = Document::from_fm(&bytes).unwrap();
+    d.bind_drawing(DrawingLimits { placements: 4, triangles: 200, edges: 200 }).unwrap();
+    let probe = [0., 0., 2.];
+    assert!(d.sections()[0].active && !d.sections()[0].frame);
+    assert!(d.window_drawing().unwrap().cuts.contains(probe));
+    d.with_scene_drawing(&live, |view, planes, _| {
+        assert!(planes[0].active && !planes[0].frame);
+        assert!(!view.cuts.contains(probe));
+    }).unwrap();
+    d.with_scene_drawing(&hidden, |view, planes, _| {
+        assert!(!planes[0].active);
+        assert!(view.cuts.contains(probe));
+    }).unwrap();
+    assert_eq!(bytes, d.export_fm());
+    apply(&mut d, visible(true));
+    assert!(!d.window_drawing().unwrap().cuts.contains(probe));
+    let before_rename = d.export_fm();
+    let rename = json!({"op":"rename_layer","name":"Cuts","new_name":"Sections"});
+    let reply = run(&mut d, "apply", rename, false);
+    assert!(reply.ok && reply.events.len() == 1, "{reply:?}");
+    let changes = &reply.events[0].changes;
+    assert!(changes.sections_changed && changes.scenes_changed);
+    assert!(changes.topics.contains(&formo_api::EventTopic::Layers));
+    assert!(changes.topics.contains(&formo_api::EventTopic::DocumentData));
+    let after_rename = d.export_fm();
+    assert!(run(&mut d, "undo", Value::Null, false).ok);
+    assert_eq!(d.export_fm(), before_rename);
+    assert!(run(&mut d, "redo", Value::Null, false).ok);
+    assert_eq!(d.export_fm(), after_rename);
+    let mut d = Document::from_fm(&after_rename).unwrap();
+    d.bind_drawing(DrawingLimits { placements: 4, triangles: 200, edges: 200 }).unwrap();
+    assert_eq!(d.sections()[0].layer_name(), "Sections");
+    apply(&mut d, scene(json!({"kind":"show","id":hidden})));
+    let view = d.window_drawing().unwrap();
+    assert!(view.layers.iter().any(|l| l.name == "Sections" && !l.visible));
+    apply(&mut d, json!({"op":"set_layer_state","name":"Sections","visible":true}));
+    assert!(!d.sections()[0].active);
+    assert!(d.window_drawing().unwrap().cuts.contains(probe));
+    apply(&mut d, scene(json!({"kind":"show","id":live})));
+    assert!(!d.window_drawing().unwrap().cuts.contains(probe));
+}
+
+#[test]
+fn section_layer_format_is_required_only_for_nondefault_planes() {
+    let mut d = Document::default();
+    apply(&mut d, json!({"op":"define_layer","name":"Cuts"}));
+    apply(
+        &mut d,
+        cut(json!({"kind":"place","plane":{"origin":[0,0,1],"normal":[0,0,1]}})),
+    );
+    apply(&mut d, cut(json!({"kind":"box","lo":[0,0,0],"hi":[3,4,5]})));
+    let assign =
+        |layer: &str| cut(json!({"kind":"assign_layer","id":1,"layer":layer,"create":false}));
+    let old = d.export_fm();
+    let plain = file(&d);
+    assert_eq!(plain["igz_format"], 7);
+    assert!(plain.get("content_format").is_none());
+    assert!(plain["scene"]["sections"][0].get("layer").is_none());
+    let mut d = Document::from_fm(&old).unwrap();
+    apply(&mut d, assign("Cuts"));
+    let bytes = d.export_fm();
+    let saved = file(&d);
+    assert_eq!(saved["igz_format"], 41);
+    assert_eq!(saved["content_format"], 7);
+    assert_eq!(saved["scene"]["sections"][0]["layer"], "Cuts");
+    assert_eq!(saved["scene"]["sections"][1], plain["scene"]["sections"][1]);
+    for (key, value) in [
+        ("/igz_format", json!(42)),
+        ("/content_format", json!(41)),
+        ("/content_format", json!(1)),
+        ("/scene/sections/0/layer", json!("Gone")),
+        ("/scene/sections/0/layer", json!("Layer 0")),
+    ] {
+        reject_field(&bytes, key, value);
+    }
+    // A downgrade must fail even after stripping the new header field.
+    let raw = std::str::from_utf8(&bytes).unwrap();
+    let version = r#""igz_format":41,"content_format":7"#;
+    let old_text = std::str::from_utf8(&old).unwrap();
+    let forged = old_text.replace(r#""igz_format":7"#, version);
+    assert_ne!(forged, old_text);
+    assert!(Document::from_fm(forged.as_bytes()).is_err());
+    for bad in [
+        raw.replace(version, r#""igz_format":7"#),
+        raw.replace(version, r#""igz_format":41"#),
+        raw.replace(r#""id":2,"#, r#""id":2,"layer":"Cuts","#),
+    ] {
+        assert_ne!(raw, bad);
+        assert!(serde_json::from_str::<Value>(&bad).is_ok());
+        assert!(Document::from_fm(bad.as_bytes()).is_err());
+    }
+    let mut opened = Document::from_fm(&bytes).unwrap();
+    assert_eq!(opened.export_fm(), bytes);
+    apply(&mut opened, assign("Layer 0"));
+    assert_eq!(opened.export_fm(), old);
+    assert!(run(&mut opened, "undo", Value::Null, false).ok);
+    assert_eq!(opened.export_fm(), bytes);
+}
+
+#[test]
+fn section_layer_preserves_picture_line_and_scene_formats_through_recall() {
+    let mut d = Document::default();
+    apply(
+        &mut d,
+        json!({"op":"place_reference_image","name":"Plan","origin":[0,0,0],
+            "u":[1,0,0],"v":[0,0.5,0],
+            "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAAfwAA/wA="}}),
+    );
+    apply(
+        &mut d,
+        cut(json!({"kind":"place","plane":{"origin":[0,0,1],"normal":[0,0,1]}})),
+    );
+    apply(
+        &mut d,
+        cut(json!({"kind":"assign_layer","id":1,"layer":"Cuts","create":true})),
+    );
+    apply(
+        &mut d,
+        json!({"op":"set_layer_linetype","name":"Cuts","linetype":"dashed"}),
+    );
+    let added = apply(
+        &mut d,
+        scene(json!({"kind":"add","name":"Section","camera":camera()})),
+    );
+    let id = &added["results"][0]["id"];
+    apply(
+        &mut d,
+        cut(json!({"kind":"activate","id":1,"active":false})),
+    );
+    apply(
+        &mut d,
+        json!({"op":"set_layer_state","name":"Cuts","visible":false}),
+    );
+    let bytes = d.export_fm();
+    let saved = file(&d);
+    assert_eq!(saved["igz_format"], 41);
+    assert_eq!(saved["content_format"], 32);
+    assert_eq!(saved["scene_format"], 27);
+    assert_eq!(saved["base_format"], 14);
+    reject_field(&bytes, "/content_format", json!(33));
+    reject_field(&bytes, "/scene_format", json!(28));
+    reject_field(&bytes, "/base_format", json!(13));
+    reject_field(&bytes, "/scene/named_scenes/views/0/cuts/0/id", json!(2));
+    let mut opened = Document::from_fm(&bytes).unwrap();
+    assert_eq!(opened.export_fm(), bytes);
+    apply(&mut opened, scene(json!({"kind":"show","id":id})));
+    assert!(opened.sections()[0].active);
+    assert_eq!(opened.sections()[0].layer_name(), "Cuts");
+    let restored = file(&opened);
+    for key in ["named_scenes", "material_images", "reference_images"] {
+        assert_eq!(restored["scene"][key], saved["scene"][key]);
+    }
+    let after = opened.export_fm();
+    assert_eq!(Document::from_fm(&after).unwrap().export_fm(), after);
+}
+
+#[test]
+fn section_layer_does_not_admit_unmapped_qt_planes_or_scene_ids() {
+    let mut qt: Value = serde_json::from_slice(QT_SCENES).unwrap();
+    assert!(Document::from_fm(&serde_json::to_vec(&qt).unwrap()).is_ok());
+    qt["scene"]["saved_views"][0]["section"]["active"] = json!(1);
+    assert!(Document::from_fm(&serde_json::to_vec(&qt).unwrap()).is_err());
+    qt["scene"]["saved_views"][0]["section"]["active"] = Value::Null;
+    qt["scene"]["section_planes"] = json!([{"uid":1,"point":[0,0,1],"normal":[0,0,1]}]);
+    assert!(Document::from_fm(&serde_json::to_vec(&qt).unwrap()).is_err());
+}
+
+#[test]
 fn qt_scene_spiral_rotation_and_flips_survive_native_reopen() {
     let mut raw: Value = serde_json::from_slice(QT_SCENES).unwrap();
     for turn in 4..=8 {
@@ -447,6 +627,68 @@ fn qt_scene_sparse_import_resolves_defaults_and_absent_masks() {
         Document::from_fm(&d.export_fm()).unwrap().export_fm(),
         d.export_fm()
     );
+}
+
+#[test]
+fn qt_scene_without_section_keeps_live_switches_for_preview_and_recall() {
+    use formo_core::model::display::DrawingLimits;
+    let mut input: Value = serde_json::from_slice(QT_SCENES).unwrap();
+    let first = &mut input["scene"]["saved_views"][0];
+    first.as_object_mut().unwrap().remove("section");
+    first["style"]["section_fill"] = json!(false);
+    first["style"]["model_linetypes"] = json!(false);
+    let mut d = Document::from_fm(&serde_json::to_vec(&input).unwrap()).unwrap();
+    apply(
+        &mut d,
+        cut(json!({"kind":"place","plane":{"origin":[0,0,1],"normal":[0,0,1]}})),
+    );
+    apply(
+        &mut d,
+        cut(json!({"kind":"assign_layer","id":1,"layer":"Cuts","create":true})),
+    );
+    apply(
+        &mut d,
+        scene(json!({"kind":"modeling_aids","aids":{
+            "show_section_planes":false,"show_section_cuts":false
+        }})),
+    );
+    let before = d.export_fm();
+    let mut d = Document::from_fm(&before).unwrap();
+    d.bind_drawing(DrawingLimits {
+        placements: 20,
+        edges: 1000,
+        triangles: 1000,
+    })
+    .unwrap();
+    let views = &d.scenes().views;
+    let omitted = views[0].id.clone();
+    let explicit = views[1].id.clone();
+    let mut expected = views[0].aids;
+    expected.show_section_planes = false;
+    expected.show_section_cuts = false;
+    assert!(!expected.show_section_fill && !expected.model_linetypes);
+    assert!(d.scenes().aids.show_section_fill && d.scenes().aids.model_linetypes);
+    let plane = d.sections()[0].clone();
+    assert!(plane.active && plane.frame);
+    d.with_scene_drawing(&omitted, |drawing, rows, _| {
+        assert_eq!(drawing.aids, expected);
+        assert_eq!(rows[0], plane);
+        assert!(drawing.cuts.contains([0., 0., 2.]));
+    })
+    .unwrap();
+    assert_eq!(d.export_fm(), before);
+    apply(&mut d, scene(json!({"kind":"show","id":omitted})));
+    assert_eq!(d.scenes().aids, expected);
+    assert_eq!(d.sections()[0], plane);
+    let after = d.export_fm();
+    assert!(run(&mut d, "undo", Value::Null, false).ok);
+    assert_eq!(d.export_fm(), before);
+    let mut reopened = Document::from_fm(&after).unwrap();
+    assert_eq!(reopened.export_fm(), after);
+    // A present section with active:null explicitly clears the current cut.
+    apply(&mut reopened, scene(json!({"kind":"show","id":explicit})));
+    assert!(!reopened.sections()[0].active);
+    assert!(reopened.scenes().aids.show_section_planes && reopened.scenes().aids.show_section_cuts);
 }
 
 #[test]
@@ -1449,4 +1691,573 @@ fn scene_folder_cycles_bad_lenses_and_external_writes_leave_history_intact() {
     );
     assert!(run(&mut d, "undo", Value::Null, false).ok);
     assert_eq!(d.export_fm(), prior);
+}
+
+// This file retains its Qt dimension style and permits key reordering.
+// Prove the re-encoded control before changing one field at a time.
+fn reject_qt_field(bytes: &[u8], path: &str, value: Value) {
+    let mut doc: Value = serde_json::from_slice(bytes).unwrap();
+    let control = serde_json::to_vec(&doc).unwrap();
+    assert!(Document::from_fm(&control).is_ok(), "{path}");
+    let (parent, field) = path.rsplit_once('/').unwrap();
+    let row = doc.pointer_mut(parent).unwrap().as_object_mut().unwrap();
+    assert_ne!(row.insert(field.to_owned(), value.clone()), Some(value));
+    assert!(Document::from_fm(&serde_json::to_vec(&doc).unwrap()).is_err(), "{path}");
+}
+
+fn qt_plane_input() -> Value {
+    let mut input: Value = serde_json::from_slice(QT_SCENES).unwrap();
+    input["scene"]["section_planes"] = json!([{
+        "point":[2,0,0],"normal":[1,0,0],"uid":43,"name":"East","symbol":"E"
+    }]);
+    input["scene"]["saved_views"][0]["section"]["active"] = json!(43);
+    input
+}
+
+#[test]
+fn qt_sections_scene_activates_a_plane_by_uid_after_native_reopen() {
+    let bytes = serde_json::to_vec(&qt_plane_input()).unwrap();
+    let imported = Document::from_fm(&bytes).unwrap();
+    let saved = imported.export_fm();
+    let mut d = Document::from_fm(&saved).unwrap();
+    assert_eq!(d.export_fm(), saved);
+    let plane = &d.sections()[0];
+    assert_eq!(plane.id, 43);
+    assert!(!plane.active && plane.frame);
+    let plan = d.scenes().views[0].id.clone();
+    apply(&mut d, scene(json!({"kind":"show","id":plan})));
+    assert!(d.sections()[0].active);
+    assert!(run(&mut d, "undo", Value::Null, false).ok);
+    assert_eq!(d.export_fm(), saved);
+}
+
+fn qt_pair_input() -> Value {
+    let mut input = qt_plane_input();
+    input["scene"]["section_boxes"] = json!([{
+        "lo":[0,-1,-1],"hi":[4,4,1],"uid":7,"name":"Bay"
+    }]);
+    input["scene"]["saved_views"][0]["section"]["box"] = json!(7);
+    input
+}
+
+fn qt_reopened(input: &Value) -> Document {
+    let d = Document::from_fm(&serde_json::to_vec(input).unwrap()).unwrap();
+    let saved = d.export_fm();
+    let reopened = Document::from_fm(&saved).unwrap();
+    assert_eq!(reopened.export_fm(), saved);
+    reopened
+}
+
+fn qt_bind_drawing(d: &mut Document) {
+    d.bind_drawing(formo_core::model::display::DrawingLimits {
+        placements: 20,
+        edges: 1000,
+        triangles: 1000,
+    })
+    .unwrap();
+}
+
+#[test]
+fn qt_sections_model_only_defaults_and_independent_global_switches() {
+    let mut input = qt_pair_input();
+    let model = input["scene"].as_object_mut().unwrap();
+    for key in [
+        "saved_views",
+        "scene_folders",
+        "scene_folder_parents",
+        "scene_animation",
+        "display_style",
+        "shadows",
+    ] {
+        model.remove(key);
+    }
+    let bare = qt_reopened(&input);
+    assert_eq!(bare.scenes().aids.section_fill_color, [0.35, 0.37, 0.41]);
+    assert_eq!(file(&bare)["igz_format"], 42);
+    assert_eq!(file(&bare)["content_format"], 17);
+    assert_eq!(file(&bare)["scene"]["sections"][0]["after_plane"], true);
+    reject_qt_field(&bare.export_fm(), "/igz_format", json!(41));
+    reject_qt_field(&bare.export_fm(), "/scene/sections/1/after_plane", json!(true));
+    assert!(bare.scenes().views.is_empty());
+    let rows = bare.sections();
+    assert_eq!(rows.len(), 2);
+    assert_eq!((rows[0].id, rows[1].id), (7, 43));
+    assert!(rows[0].active && !rows[1].active);
+    assert!(rows
+        .iter()
+        .all(|s| s.frame && s.color.is_none() && s.layer.is_none()));
+    assert_eq!(rows[1].pattern, formo_api::SectionFill::Solid);
+    assert_eq!(rows[1].spacing, None);
+    assert_eq!(rows[1].layer_name(), "Layer 0");
+    assert!(bare.scenes().aids.show_section_planes && bare.scenes().aids.show_section_cuts);
+
+    let mut empty = input.clone();
+    empty["scene"]["section_view"] = json!({});
+    assert_eq!(qt_reopened(&empty).export_fm(), bare.export_fm());
+    empty["scene"]["section_planes"] = json!([]);
+    empty["scene"]["section_boxes"] = json!([]);
+    let no_cuts = qt_reopened(&empty);
+    assert!(no_cuts.sections().is_empty());
+    assert_eq!(file(&no_cuts)["igz_format"], 1);
+    assert!(no_cuts.scenes().aids.show_section_planes && no_cuts.scenes().aids.show_section_cuts);
+
+    input["scene"]["section_planes"][0]["active"] = json!(true);
+    input["scene"]["section_planes"][0]["hidden"] = json!(true);
+    input["scene"]["section_boxes"][0]["hidden"] = json!(true);
+    for (switches, planes, cuts) in [
+        (json!({"planes_hidden":true}), false, true),
+        (json!({"cuts_hidden":true}), true, false),
+        (
+            json!({"planes_hidden":true,"cuts_hidden":true}),
+            false,
+            false,
+        ),
+    ] {
+        input["scene"]["section_view"] = switches;
+        let mut d = qt_reopened(&input);
+        assert_eq!(file(&d)["igz_format"], 42);
+        assert_eq!(file(&d)["content_format"], 17);
+        assert!(d.sections().iter().all(|s| s.active && !s.frame));
+        assert_eq!(d.scenes().aids.show_section_planes, planes);
+        assert_eq!(d.scenes().aids.show_section_cuts, cuts);
+        qt_bind_drawing(&mut d);
+        let visible = d.window_drawing().unwrap().cuts;
+        assert!(visible.contains([1., 0., 0.]));
+        assert_eq!(visible.contains([3., 0., 0.]), !cuts);
+        assert_eq!(visible.contains([-1., 0., 0.]), !cuts);
+    }
+}
+
+#[test]
+fn qt_sections_fill_and_geometry_keep_exact_values_and_style_defaults() {
+    let mut input = qt_pair_input();
+    input["scene"]["section_boxes"][0]["fill"] = json!({"pattern":"cross"});
+    input["scene"]["section_planes"][0]["fill"] =
+        json!({"pattern":"hatch","color":[1,0,0],"spacing":0.125});
+    let d = qt_reopened(&input);
+    let rows = d.sections();
+    assert_eq!(rows[0].pattern, formo_api::SectionFill::Cross);
+    assert_eq!(rows[0].spacing, Some(0.05));
+    assert_eq!(rows[0].color, None);
+    assert_eq!(rows[1].pattern, formo_api::SectionFill::Hatch);
+    assert_eq!(rows[1].spacing, Some(0.125));
+    assert_eq!(rows[1].color, Some([255, 0, 0]));
+    let native = file(&d);
+    let saved = &native["scene"]["sections"];
+    assert_eq!(saved[0]["name"], "Bay");
+    assert_eq!(
+        saved[0]["shape"],
+        json!({"kind":"box","lo":[0.,-1.,-1.],"hi":[4.,4.,1.]})
+    );
+    assert_eq!(saved[1]["name"], "East");
+    assert_eq!(
+        saved[1]["shape"],
+        json!({"kind":"plane","symbol":"E",
+        "plane":{"origin":[2.,0.,0.],"normal":[1.,0.,0.]}})
+    );
+    let control = file(&Document::from_fm(QT_SCENES).unwrap());
+    for key in [
+        "groups",
+        "protos",
+        "layers",
+        "dimension_style",
+        "ifc_namespace",
+    ] {
+        assert_eq!(native["scene"][key], control["scene"][key], "{key}");
+    }
+}
+
+#[test]
+fn qt_sections_recall_matches_each_kind_by_uid_but_keeps_live_geometry_and_frames() {
+    let mut input = qt_pair_input();
+    let model = &mut input["scene"];
+    model["section_planes"][0]["active"] = json!(true);
+    model["section_planes"].as_array_mut().unwrap().push(json!({
+        "point":[0,1,0],"normal":[0,-1,0],"uid":19,"name":"North","symbol":"N"
+    }));
+    model["section_boxes"][0]["active"] = json!(false);
+    model["section_boxes"].as_array_mut().unwrap().push(json!({
+        "lo":[0,-1,-1],"hi":[6,6,2],"uid":12,"name":"Outer"
+    }));
+    model["saved_views"][0]["section"]["active"] = json!(19);
+    model["saved_views"][0]["section"]["planes_shown"] = json!(false);
+    let mut d = qt_reopened(&input);
+    let plan = d.scenes().views[0].id.clone();
+    let street = d.scenes().views[1].id.clone();
+    assert_eq!(
+        d.sections().iter().map(|s| s.id).collect::<Vec<_>>(),
+        [7, 12, 19, 43]
+    );
+    assert!(d.sections()[1].active && d.sections()[3].active);
+    let original = file(&d);
+    let view = &original["scene"]["named_scenes"]["views"][0];
+    assert_eq!(view["cuts"], json!([]));
+    assert_eq!(
+        view["qt_display"]["section"],
+        input["scene"]["saved_views"][0]["section"]
+    );
+    for id in [7, 19] {
+        apply(&mut d, cut(json!({"kind":"frame","id":id,"shown":false})));
+    }
+    apply(
+        &mut d,
+        cut(json!({"kind":"translate","id":19,"delta":[0,1,0]})),
+    );
+    let before = d.export_fm();
+    let mut d = Document::from_fm(&before).unwrap();
+    qt_bind_drawing(&mut d);
+    let mut expected = d.sections().to_vec();
+    for row in &mut expected {
+        row.active = matches!(row.id, 7 | 19);
+    }
+    d.with_scene_drawing(&plan, |drawing, rows, _| {
+        assert_eq!(rows, expected.as_slice());
+        assert!(!drawing.aids.show_section_planes && drawing.aids.show_section_cuts);
+        assert!(!drawing.cuts.contains([1., 1.5, 0.]));
+        assert!(drawing.cuts.contains([3., 3., 0.]));
+        assert!(!drawing.cuts.contains([5., 3., 0.]));
+    })
+    .unwrap();
+    assert_eq!(d.export_fm(), before);
+    apply(&mut d, scene(json!({"kind":"show","id":plan})));
+    assert_eq!(d.sections(), expected.as_slice());
+    assert!(!d.sections()[0].frame && !d.sections()[2].frame);
+    assert!(!d.scenes().aids.show_section_planes && d.scenes().aids.show_section_cuts);
+    let recalled = d.export_fm();
+    assert!(run(&mut d, "undo", Value::Null, false).ok);
+    assert_eq!(d.export_fm(), before);
+    assert!(run(&mut d, "redo", Value::Null, false).ok);
+    assert_eq!(d.export_fm(), recalled);
+    let mut reopened = Document::from_fm(&recalled).unwrap();
+    apply(&mut reopened, scene(json!({"kind":"show","id":street})));
+    assert!(reopened.sections().iter().all(|s| !s.active));
+    assert!(!reopened.sections()[0].frame && !reopened.sections()[2].frame);
+    assert_eq!(
+        file(&reopened)["scene"]["named_scenes"]["views"],
+        original["scene"]["named_scenes"]["views"]
+    );
+}
+
+#[test]
+fn qt_sections_omitted_section_preserves_both_kinds_while_null_clears_both() {
+    let mut input = qt_pair_input();
+    let model = &mut input["scene"];
+    model["section_planes"][0]["active"] = json!(true);
+    model["section_boxes"][0]["hidden"] = json!(true);
+    model["section_view"] = json!({"planes_hidden":true,"cuts_hidden":true});
+    model["saved_views"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("section");
+    let mut d = qt_reopened(&input);
+    assert_eq!(file(&d)["igz_format"], 42);
+    let plan = d.scenes().views[0].id.clone();
+    let street = d.scenes().views[1].id.clone();
+    let initial = d.sections().to_vec();
+    assert!(initial.iter().all(|s| s.active));
+    apply(&mut d, scene(json!({"kind":"show","id":plan})));
+    assert_eq!(d.sections(), initial.as_slice());
+    assert!(!d.scenes().aids.show_section_planes && !d.scenes().aids.show_section_cuts);
+    apply(&mut d, scene(json!({"kind":"show","id":street})));
+    assert!(d.sections().iter().all(|s| !s.active));
+    assert!(!d.sections()[0].frame && d.sections()[1].frame);
+    assert!(d.scenes().aids.show_section_planes && d.scenes().aids.show_section_cuts);
+}
+
+#[test]
+fn qt_sections_layer_masks_suspend_an_active_uid_until_the_layer_is_visible() {
+    let mut input = qt_plane_input();
+    input["scene"]["section_planes"][0]["layer"] = json!("Roof");
+    let mut d = qt_reopened(&input);
+    let plan = d.scenes().views[0].id.clone();
+    let before = d.export_fm();
+    qt_bind_drawing(&mut d);
+    let probe = [3., 1., 0.];
+    d.with_scene_drawing(&plan, |drawing, rows, _| {
+        assert!(rows[0].active && rows[0].frame);
+        assert_eq!(rows[0].layer_name(), "Roof");
+        assert!(drawing.aids.show_section_cuts && drawing.cuts.contains(probe));
+    })
+    .unwrap();
+    assert_eq!(d.export_fm(), before);
+    apply(&mut d, scene(json!({"kind":"show","id":plan})));
+    assert!(d.sections()[0].active);
+    assert!(d.window_drawing().unwrap().cuts.contains(probe));
+    let masked = d.export_fm();
+    let mut reopened = Document::from_fm(&masked).unwrap();
+    qt_bind_drawing(&mut reopened);
+    assert!(reopened.sections()[0].active);
+    apply(
+        &mut reopened,
+        json!({"op":"set_layer_state","name":"Roof","visible":true}),
+    );
+    assert!(!reopened.window_drawing().unwrap().cuts.contains(probe));
+    assert!(run(&mut reopened, "undo", Value::Null, false).ok);
+    assert_eq!(reopened.export_fm(), masked);
+}
+
+#[test]
+fn qt_sections_removal_forgets_only_the_retired_kind_before_uid_reuse() {
+    for plane in [true, false] {
+        let mut input = qt_pair_input();
+        let model = &mut input["scene"];
+        let (p, b) = if plane { (2, 1) } else { (1, 2) };
+        model["section_planes"][0]["uid"] = json!(p);
+        model["section_boxes"][0]["uid"] = json!(b);
+        for view in model["saved_views"].as_array_mut().unwrap() {
+            view["section"]["active"] = json!(p);
+            view["section"]["box"] = json!(b);
+        }
+        let mut d = qt_reopened(&input);
+        let before = d.export_fm();
+        let remove = cut(json!({"kind":"remove","id":2}));
+        assert!(!run(&mut d, "apply", remove.clone(), false).ok);
+        assert_eq!(d.export_fm(), before);
+        let reply = run(&mut d, "apply", remove, true);
+        assert!(reply.ok && reply.events.len() == 1, "{reply:?}");
+        assert!(reply.events[0].changes.scenes_changed && reply.events[0].changes.sections_changed);
+        let removed = d.export_fm();
+        for view in file(&d)["scene"]["named_scenes"]["views"]
+            .as_array()
+            .unwrap()
+        {
+            assert_eq!(view["cuts"], json!([]));
+            let section = &view["qt_display"]["section"];
+            if plane {
+                assert_eq!(section.get("active"), Some(&Value::Null));
+                assert_eq!(section["box"], 1);
+            } else {
+                assert_eq!(section["active"], 1);
+                assert!(section.get("box").is_none());
+            }
+        }
+        assert!(run(&mut d, "undo", Value::Null, false).ok);
+        assert_eq!(d.export_fm(), before);
+        assert!(!run(&mut d, "redo", Value::Null, false).ok);
+        assert!(run(&mut d, "redo", Value::Null, true).ok);
+        assert_eq!(d.export_fm(), removed);
+        let mut reopened = Document::from_fm(&removed).unwrap();
+        let replacement = if plane {
+            json!({"kind":"place","plane":{"origin":[1,0,0],"normal":[0,1,0]}})
+        } else {
+            json!({"kind":"box","lo":[0,0,0],"hi":[1,1,1]})
+        };
+        apply(&mut reopened, cut(replacement));
+        assert_eq!(reopened.sections()[1].id, 2);
+        assert!(reopened.sections()[1].active);
+        let plan = reopened.scenes().views[0].id.clone();
+        apply(&mut reopened, scene(json!({"kind":"show","id":plan})));
+        assert!(reopened.sections()[0].active && !reopened.sections()[1].active);
+    }
+}
+
+#[test]
+fn qt_sections_version_guards_uid_references_and_forbids_mixed_encodings() {
+    for layered in [false, true] {
+        for (plane, box_cut) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut input = qt_pair_input();
+            if layered {
+                input["scene"]["section_planes"][0]["layer"] = json!("Roof");
+            }
+            let scene_cut = &mut input["scene"]["saved_views"][0]["section"];
+            if !plane {
+                scene_cut["active"] = Value::Null;
+            }
+            if !box_cut {
+                scene_cut.as_object_mut().unwrap().remove("box");
+            }
+            if !plane && !box_cut {
+                // With no links and IDs already in clipping order, no extension is needed.
+                input["scene"]["section_boxes"][0]["uid"] = json!(47);
+            }
+            let d = qt_reopened(&input);
+            let native = file(&d);
+            let bytes = d.export_fm();
+            let outer = if plane || box_cut {
+                42
+            } else if layered {
+                41
+            } else {
+                20
+            };
+            assert_eq!(native["igz_format"], outer);
+            if outer == 20 {
+                assert!(native.get("content_format").is_none());
+                continue;
+            }
+            assert_eq!(native["content_format"], 20);
+            for key in ["section_planes", "section_boxes"] {
+                reject_qt_field(
+                    &bytes,
+                    &format!("/scene/{key}"),
+                    input["scene"][key].clone(),
+                );
+            }
+            reject_qt_field(
+                &bytes,
+                "/igz_format",
+                json!(if outer == 42 { 41 } else { 42 }),
+            );
+            reject_qt_field(&bytes, "/content_format", json!(7));
+            let mut downgrade = native.clone();
+            downgrade["igz_format"] = json!(20);
+            downgrade.as_object_mut().unwrap().remove("content_format").unwrap();
+            assert!(Document::from_fm(&serde_json::to_vec(&downgrade).unwrap()).is_err());
+            if plane && box_cut {
+                let path = "/scene/named_scenes/views/0/qt_display/section";
+                for (key, bad) in [("active", 7), ("active", 44), ("box", 43), ("box", 8)] {
+                    reject_qt_field(&bytes, &format!("{path}/{key}"), json!(bad));
+                }
+                reject_qt_field(
+                    &bytes,
+                    "/scene/named_scenes/views/0/cuts",
+                    json!([{"id":7,"active":true,"frame":true}]),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn qt_sections_reject_invalid_or_lossy_model_fields_without_skipping_rows() {
+    let input = qt_pair_input();
+    let plane = &input["scene"]["section_planes"][0];
+    let block = &input["scene"]["section_boxes"][0];
+    let cases = [
+        ("section_planes", json!([plane, plane])),
+        ("section_boxes", json!([block, block])),
+        ("section_planes/0/uid", json!(7)),
+        ("section_planes/0/uid", json!(0)),
+        ("section_planes/0/uid", json!(4294967296_u64)),
+        ("section_planes/0/uid", json!("43")),
+        ("section_planes/0/uid", json!(true)),
+        ("section_planes/0/name", json!("")),
+        ("section_planes/0/symbol", json!(" ")),
+        ("section_planes/0/point", json!([16777216.25, 0, 0])),
+        ("section_planes/0/normal", json!([0, 0, 0])),
+        ("section_planes/0/normal", json!([2, 0, 0])),
+        ("section_planes/0/layer", json!("Gone")),
+        ("section_planes/0/layer", Value::Null),
+        ("section_planes/0/hidden", Value::Null),
+        ("section_planes/0/active", json!(1)),
+        ("section_planes/0/fill", json!({"pattern":"future"})),
+        ("section_planes/0/fill", json!({"color":[0.5,0,0]})),
+        ("section_planes/0/fill", json!({"color":[1,0,0,1]})),
+        ("section_planes/0/fill", json!({"spacing":0.00001})),
+        ("section_planes/0/fill", json!({"future":true})),
+        ("section_boxes/0/layer", json!("Roof")),
+        ("section_boxes/0/hi", json!([0, 4, 1])),
+        ("section_boxes/0/lo", json!([3.999, -1, -1])),
+        ("section_boxes/0/hidden", json!("false")),
+        ("section_boxes/0/future", json!({"keep":1})),
+        ("section_view", json!({"planes_hidden":1})),
+        ("section_view", json!({"cuts_hidden":null})),
+        ("section_view", json!({"future":true})),
+        ("section_view", Value::Null),
+        ("named_scenes", json!({"views":[],"folders":[]})),
+        (
+            "sections",
+            file(&qt_reopened(&input))["scene"]["sections"].clone(),
+        ),
+    ];
+    for (key, value) in cases {
+        let mut bad = input.clone();
+        let (parent, field) = key.rsplit_once('/').unwrap_or(("", key));
+        let path = if parent.is_empty() {
+            "/scene".to_owned()
+        } else {
+            format!("/scene/{parent}")
+        };
+        bad.pointer_mut(&path).unwrap()[field] = value;
+        assert!(
+            Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err(),
+            "{key}"
+        );
+    }
+    for (table, key) in [
+        ("section_planes", "uid"),
+        ("section_planes", "symbol"),
+        ("section_planes", "name"),
+        ("section_boxes", "hi"),
+        ("section_boxes", "uid"),
+        ("section_boxes", "name"),
+    ] {
+        let mut bad = input.clone();
+        bad["scene"][table][0].as_object_mut().unwrap().remove(key);
+        assert!(
+            Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err(),
+            "{table}/{key}"
+        );
+    }
+    let raw = serde_json::to_string(&input).unwrap();
+    for number in ["1e400", "NaN"] {
+        let bad = raw.replace(r#""point":[2,0,0]"#, &format!(r#""point":[{number},0,0]"#));
+        assert_ne!(bad, raw);
+        assert!(Document::from_fm(bad.as_bytes()).is_err());
+    }
+}
+
+#[test]
+fn qt_sections_reject_multiple_active_rows_even_with_unique_uids() {
+    for table in ["section_planes", "section_boxes"] {
+        let mut input = qt_pair_input();
+        let rows = input["scene"][table].as_array_mut().unwrap();
+        if table == "section_planes" {
+            rows[0]["active"] = json!(true);
+        }
+        let mut second = rows[0].clone();
+        second["uid"] = json!(55);
+        second["name"] = json!("Other");
+        if table == "section_planes" {
+            second["symbol"] = json!("N");
+        }
+        rows.push(second);
+        assert!(
+            Document::from_fm(&serde_json::to_vec(&input).unwrap()).is_err(),
+            "{table}"
+        );
+        input["scene"][table][1]["active"] = json!(false);
+        assert_eq!(qt_reopened(&input).sections().len(), 3);
+    }
+}
+
+#[test]
+fn qt_sections_reject_missing_mistyped_dangling_and_wrong_kind_view_references() {
+    let input = qt_pair_input();
+    for (key, value) in [
+        ("active", json!(44)),
+        ("active", json!(7)),
+        ("active", json!(true)),
+        ("active", json!("43")),
+        ("active", json!(43.5)),
+        ("active", json!(0)),
+        ("box", json!(8)),
+        ("box", json!(43)),
+        ("box", json!("7")),
+        ("box", Value::Null),
+        ("planes_shown", json!(1)),
+        ("cuts_shown", Value::Null),
+        ("future", json!(true)),
+    ] {
+        let mut bad = input.clone();
+        bad["scene"]["saved_views"][0]["section"][key] = value;
+        assert!(
+            Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err(),
+            "{key}"
+        );
+    }
+    for key in ["active", "planes_shown", "cuts_shown"] {
+        let mut bad = input.clone();
+        bad["scene"]["saved_views"][0]["section"]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+        assert!(
+            Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err(),
+            "{key}"
+        );
+    }
+    let mut bad = input.clone();
+    bad["scene"]["saved_views"][0]["section"] = Value::Null;
+    assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
 }

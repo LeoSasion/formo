@@ -1039,6 +1039,19 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(layer)
     }
 
+    fn define_layer(&mut self, label: String) -> Result<Layer> {
+        let key = name(label)?;
+        if key == DEFAULT_LAYER || self.layer(&key)?.is_some() {
+            return fail(
+                "layer_exists",
+                "This document already has a layer with that name.",
+            );
+        }
+        let layer = Layer::new(key);
+        self.patch.layers.push(layer.clone());
+        Ok(layer)
+    }
+
     fn switch_layer(&mut self, name: String) {
         let before = self
             .host
@@ -1640,9 +1653,13 @@ impl<'a, H: Host> Batch<'a, H> {
 
     fn reference_index(&self, name: &str, unlocking: bool) -> Result<usize> {
         let rows = self.host.reference_images().unwrap_or_default();
-        let Some(index) = rows.iter().position(|r| r.material == name) else {
+        let mut matches = rows.iter().enumerate().filter(|(_, r)| r.material == name);
+        let Some((index, _)) = matches.next() else {
             return fail("reference_image", "Pick a placed reference image.");
         };
+        if matches.next().is_some() {
+            return fail("reference_image", "Pick an unambiguous reference image.");
+        }
         self.writable_layer(&rows[index].layer)?;
         if rows[index].locked != unlocking {
             return fail("reference_lock", "Check the image lock before editing.");
@@ -1838,11 +1855,40 @@ impl<'a, H: Host> Batch<'a, H> {
         })
     }
 
+    pub(super) fn assign_reference_layer(&mut self, names: &[String], layer: &str) -> Result<()> {
+        let selected = self.reference_indices(names)?;
+        let changed = self.edit_reference_rows(selected, |row, tile| {
+            if row.face_me || !row.valid_for_tile(tile) {
+                return fail("reference_image", "Select independent placed reference images.");
+            }
+            Ok(super::textures::Reference { layer: layer.to_owned(), ..row.clone() })
+        })?;
+        self.patch.attribute_topics.layers |= changed.is_some();
+        Ok(())
+    }
+
     fn update_references(
         &mut self,
         indices: std::collections::HashSet<usize>,
         edit: impl Fn(&super::textures::Reference, &super::textures::Tile) -> Result<super::textures::Reference>,
     ) -> Result<Outcome> {
+        let Some(mut items) = self.edit_reference_rows(indices, edit)? else {
+            return fail("unchanged", "Pictures are unchanged at display precision.");
+        };
+        Ok(if items.len() == 1 {
+            Outcome::Material { material: items.remove(0) }
+        } else {
+            Outcome::Materials { total: items.len(), items }
+        })
+    }
+
+    // Keep stacking order. Check the material and tile even for a selected row
+    // already on the destination layer, before publishing any replacement.
+    fn edit_reference_rows(
+        &mut self,
+        indices: std::collections::HashSet<usize>,
+        edit: impl Fn(&super::textures::Reference, &super::textures::Tile) -> Result<super::textures::Reference>,
+    ) -> Result<Option<Vec<Material>>> {
         let mut rows = self.host.reference_images().unwrap_or_default().to_vec();
         let mut items = Vec::with_capacity(indices.len());
         let mut changed = false;
@@ -1854,16 +1900,12 @@ impl<'a, H: Host> Batch<'a, H> {
             items.push(self.material(name)?.ok_or_else(||
                 Failure::new("missing_material", "Keep the reference material."))?);
             let next = edit(row, tile)?;
-            changed |= next.locked != row.locked || next.corners() != row.corners();
+            changed |= next.layer != row.layer || next.locked != row.locked || next.corners() != row.corners();
             *row = next;
         }
-        if !changed { return fail("unchanged", "Pictures are unchanged at display precision."); }
+        if !changed { return Ok(None); }
         self.patch.reference_images = Some(rows);
-        Ok(if items.len() == 1 {
-            Outcome::Material { material: items.remove(0) }
-        } else {
-            Outcome::Materials { total: items.len(), items }
-        })
+        Ok(Some(items))
     }
 
     fn edit_reference(
@@ -2483,6 +2525,15 @@ impl<'a, H: Host> Batch<'a, H> {
                 let rename = self.host.plan_resource_rename(super::document::ResourceKind::Layer, &old, &new)?;
                 self.patch.resource_rename = Some(Box::new(rename));
                 self.patch.scenes = self.host.scenes().and_then(|s| s.rename_layer(&old, &new));
+                if let Some(cuts) = self.host.cuts() {
+                    if cuts.iter().any(|s| s.layer.as_ref() == Some(&old)) {
+                        let mut rows = cuts.to_vec();
+                        for row in rows.iter_mut().filter(|s| s.layer.as_ref() == Some(&old)) {
+                            row.layer = Some(new.clone());
+                        }
+                        self.patch.sections = Some(rows);
+                    }
+                }
                 let active = self.active_layer() == old;
                 if active {
                     self.switch_layer(new.clone());
@@ -2491,17 +2542,8 @@ impl<'a, H: Host> Batch<'a, H> {
                 Ok(Outcome::Layer { layer, active })
             }
             Step::DefineLayer { name: label } => {
-                let key = name(label)?;
-                if key == DEFAULT_LAYER || self.layer(&key)?.is_some() {
-                    return fail(
-                        "layer_exists",
-                        "This document already has a layer with that name.",
-                    );
-                }
-                let layer = Layer::new(key);
-                self.patch.layers.push(layer.clone());
                 Ok(Outcome::Layer {
-                    layer,
+                    layer: self.define_layer(label)?,
                     active: false,
                 })
             }
@@ -2896,18 +2938,40 @@ impl<'a, H: Host> Batch<'a, H> {
                 Ok(Outcome::SceneEdited { id: plan.focus })
             }
             Step::EditSection { edit } => {
+                use formo_api::SectionEdit;
                 let Some(before) = self.host.cuts() else {
                     return fail("unsupported", "Use a native document for section cuts.");
                 };
-                self.patch.removes_section = matches!(edit, formo_api::SectionEdit::Remove { .. });
+                let destination = match &edit {
+                    SectionEdit::Place { .. } => Some((self.active_layer().to_owned(), false)),
+                    SectionEdit::AssignLayer { layer, create, .. } => Some((layer.clone(), *create)),
+                    _ => None,
+                };
+                let assigning = matches!(edit, SectionEdit::AssignLayer { .. });
+                self.patch.removes_section = matches!(edit, SectionEdit::Remove { .. });
                 self.patch.scenes = self
                     .host
                     .scenes()
                     .and_then(|book| book.reveal_section(&edit));
-                let (id, rows) = super::cuts::edit(before, edit, scale)?;
+                let (id, rows) = super::cuts::edit_on_layer(before, edit, scale, self.active_layer())?;
+                for row in super::cuts::edited_planes(before, &rows, id) {
+                    self.writable_layer(row.layer_name())?;
+                }
+                if let Some((layer, create)) = destination {
+                    if create {
+                        self.define_layer(layer)?;
+                    } else {
+                        self.writable_layer(&layer)?;
+                    }
+                }
                 if rows == before && self.patch.scenes.is_none() {
+                    if assigning {
+                        return Ok(Outcome::SectionEdited { id });
+                    }
                     return fail("unchanged", "The section is unchanged.");
                 }
+                self.patch.section_layer_pick = assigning.then_some(id);
+                self.patch.attribute_topics.layers |= assigning;
                 if self.patch.removes_section {
                     self.patch.scenes = self.host.scenes().and_then(|book| book.without_cut(id));
                 }

@@ -6,6 +6,7 @@ mod display;
 use super::{
     batch::name,
     fail,
+    fm::{QT_CUT_FORMAT, SECTION_FORMAT, SECTION_LAYER_FORMAT},
     geometry::{Cylinder, Point},
     hierarchy::{Container, Pose, MAX_DEPTH},
     Creation, Mesh, Result,
@@ -153,6 +154,7 @@ struct File {
     initial_figure: Option<String>,
     app_version: String,
     igz_format: u8,
+    content_format: Option<u8>,
     scene_format: Option<u8>,
     base_format: Option<u8>,
     #[serde(default)]
@@ -169,6 +171,9 @@ struct Scene {
     line_types: super::lin::Library,
     #[serde(default)]
     linetype_colors: super::lin::Colors,
+    section_planes: Option<Vec<super::cuts::qt::Plane>>,
+    section_boxes: Option<Vec<super::cuts::qt::BoxCut>>,
+    section_view: Option<super::scenes::qt::SectionView>,
     saved_views: Option<Vec<super::scenes::qt::Saved>>,
     display_style: Option<super::scenes::qt::Style>,
     shadows: Option<super::scenes::qt::Shadows>,
@@ -1036,12 +1041,45 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         initial_figure,
         app_version,
         igz_format,
+        content_format,
         scene_format,
         base_format,
         curve_ids,
         layout,
         mut scene,
     } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
+    // Check the outer dialect before unwrapping native content formats.
+    // A legacy table cannot replace or augment a native table.
+    let legacy_cuts = scene.section_planes.is_some()
+        || scene.section_boxes.is_some()
+        || scene.section_view.is_some();
+    if legacy_cuts
+        && (igz_format != 1
+            || scene.dimension_style.is_none()
+            || !scene.sections.is_empty()
+            || !scene.named_scenes.empty()
+            || scene.section_planes.as_ref().map_or(0, Vec::len)
+                + scene.section_boxes.as_ref().map_or(0, Vec::len)
+                > super::cuts::MAX_SECTIONS)
+    {
+        return Err(unsupported());
+    }
+    let layered = scene.sections.iter().any(|s| s.layer.is_some());
+    let minimum = super::fm::qt_cut_minimum(&scene.named_scenes, &scene.sections);
+    let igz_format = match (igz_format, content_format, layered, minimum) {
+        (QT_CUT_FORMAT, Some(inner), _, Some(min))
+            if (min..SECTION_LAYER_FORMAT).contains(&inner) =>
+        {
+            inner
+        }
+        (SECTION_LAYER_FORMAT, Some(inner), true, None)
+            if (SECTION_FORMAT..SECTION_LAYER_FORMAT).contains(&inner) =>
+        {
+            inner
+        }
+        (version, None, false, None) if version < SECTION_LAYER_FORMAT => version,
+        _ => return Err(unsupported()),
+    };
     let marked = igz_format == super::fm::INITIAL_FIGURE_FORMAT;
     if marked != initial_figure.is_some() {
         return Err(unsupported());
@@ -1192,6 +1230,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             return Err(unsupported());
         }
         let legacy = super::scenes::qt::Legacy {
+            section_planes: scene.section_planes,
+            section_boxes: scene.section_boxes,
+            section_view: scene.section_view,
             saved_views: scene.saved_views,
             display_style: scene.display_style,
             shadows: scene.shadows,
@@ -1309,6 +1350,10 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
     if layers[0].name != DEFAULT_LAYER
         || names.len() != layers.len()
         || scene.active_layer.as_deref().is_some_and(invalid_layer)
+        || scene
+            .sections
+            .iter()
+            .any(|s| s.layer.as_deref().is_some_and(invalid_layer))
     {
         return Err(unsupported());
     }

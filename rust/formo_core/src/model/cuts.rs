@@ -1,16 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Persistent display cuts. All coordinates are in world metres.
-use super::{batch::name, fail, Result};
-use formo_api::{CutPlane, SectionEdit, SectionFill};
+use super::{
+    batch::{layer_label, name},
+    fail, Result,
+};
+use formo_api::{CutPlane, Layer, SectionEdit, SectionFill, DEFAULT_LAYER};
 use serde::{Deserialize, Serialize};
+
+pub(super) const MAX_SECTIONS: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Section {
     pub active: bool,
+    // Preserve the legacy position of this box after the plane even if its
+    // UID sorts first. Native models retain their original drawing order.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) after_plane: bool,
     pub frame: bool,
     pub id: u64,
     pub name: String,
+    /// The default plane layer is implicit in older native files. Boxes
+    /// never participate in layer visibility or editing restrictions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
     pub pattern: SectionFill,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[u8; 3]>,
@@ -18,6 +31,18 @@ pub struct Section {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spacing: Option<f64>,
     pub shape: Shape,
+}
+
+impl Section {
+    /// Scene capture and viewport clipping use the same layer gate. Frame
+    /// visibility is independent, and a box does not belong to any layer.
+    pub(super) fn cuts_when(&self, visible: impl FnOnce(&str) -> bool) -> bool {
+        self.active && (is_box(self) || visible(self.layer_name()))
+    }
+
+    pub fn layer_name(&self) -> &str {
+        self.layer.as_deref().unwrap_or(DEFAULT_LAYER)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -156,11 +181,17 @@ pub(super) fn validate(rows: &[Section]) -> Result<()> {
     };
     let mut previous = 0;
     let mut active = [false; 2];
-    if rows.len() > 128 {
+    if rows.len() > MAX_SECTIONS {
         return fail("limit", "Keep at most 128 planes and boxes.");
     }
     for s in rows {
         name(s.name.clone())?;
+        if let Some(layer) = &s.layer {
+            if is_box(s) || layer == DEFAULT_LAYER {
+                return fail("invalid_section", "Only planes can reference a non-default layer.");
+            }
+            name(layer.clone())?;
+        }
         if s.spacing.is_some_and(|v| !valid_spacing(v)) {
             return fail(
                 "invalid_section",
@@ -170,7 +201,8 @@ pub(super) fn validate(rows: &[Section]) -> Result<()> {
         let geometry = match &s.shape {
             Shape::Plane { plane, symbol } => {
                 name(symbol.clone())?;
-                valid(plane.origin)
+                !s.after_plane
+                    && valid(plane.origin)
                     && (plane.normal.map(|v| v * v).iter().sum::<f64>() - 1.).abs() < 1e-10
             }
             Shape::Box { lo, hi } => {
@@ -192,10 +224,50 @@ pub(super) fn validate(rows: &[Section]) -> Result<()> {
     Ok(())
 }
 
+// Activating or placing a plane can also deactivate the old one. Check
+// every changed source by stable ID, including removed rows and an explicit
+// target whose flags would only reveal a global display control.
+pub(super) fn edited_planes<'a>(
+    before: &'a [Section],
+    after: &'a [Section],
+    target: u64,
+) -> impl Iterator<Item = &'a Section> {
+    before.iter().filter(move |row| {
+        !is_box(row)
+            && (target == row.id
+                || after.binary_search_by_key(&row.id, |s| s.id).ok().map(|i| &after[i])
+                    != Some(*row))
+    })
+}
+
+/// Transient motion must check the same source layers as a committed edit.
+pub(super) fn validate_layer_change(
+    before: &[Section],
+    after: &[Section],
+    layers: &[Layer],
+    target: u64,
+) -> Result<()> {
+    for row in edited_planes(before, after, target) {
+        if !layers.iter().any(|l| l.name == row.layer_name() && l.writable()) {
+            return fail("layer", "Choose a plane on a visible, unlocked layer.");
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn edit(
     before: &[Section],
     edit: SectionEdit,
     scale: f64,
+) -> Result<(u64, Vec<Section>)> {
+    edit_on_layer(before, edit, scale, DEFAULT_LAYER)
+}
+
+pub(super) fn edit_on_layer(
+    before: &[Section],
+    edit: SectionEdit,
+    scale: f64,
+    active_layer: &str,
 ) -> Result<(u64, Vec<Section>)> {
     use SectionEdit::*;
     let mut rows = before.to_vec();
@@ -220,8 +292,10 @@ pub(super) fn edit(
             rows.push(Section {
                 id,
                 active: true,
+                after_plane: false,
                 frame: true,
                 name: format!("Section {symbol}"),
+                layer: layer_label(active_layer),
                 pattern: SectionFill::Hatch,
                 color: None,
                 spacing: None,
@@ -232,8 +306,10 @@ pub(super) fn edit(
             rows.push(Section {
                 id,
                 active: true,
+                after_plane: false,
                 frame: true,
                 name: format!("Section Box {id}"),
+                layer: None,
                 pattern: SectionFill::Hatch,
                 color: None,
                 spacing: None,
@@ -251,6 +327,7 @@ pub(super) fn edit(
         | Reverse { id: key }
         | Activate { id: key, .. }
         | Frame { id: key, .. }
+        | AssignLayer { id: key, .. }
         | Rename { id: key, .. }
         | Fill { id: key, .. }
         | Appearance { id: key, .. }
@@ -317,6 +394,9 @@ pub(super) fn edit(
                     activate = active;
                 }
                 (Frame { shown, .. }, _) => s.frame = shown,
+                (AssignLayer { layer, .. }, Shape::Plane { .. }) => {
+                    s.layer = layer_label(&layer);
+                }
                 (Fill { pattern, .. }, _) => s.pattern = pattern,
                 (Appearance { color, spacing, .. }, _) => {
                     s.color = color;
@@ -344,4 +424,153 @@ pub(super) fn edit(
     }
     validate(&rows)?;
     Ok((id, rows))
+}
+
+/// Qt v1 wrote two lists with different defaults. Keep the original omissions
+/// until the file reader has checked the input against its own encoding.
+pub(super) mod qt {
+    use super::{validate, CutPlane, Layer, Result, Section, SectionFill, Shape, MAX_SECTIONS};
+    use crate::model::fm_input::unsupported;
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub(in crate::model) struct Plane {
+        point: [f64; 3],
+        normal: [f64; 3],
+        pub(in crate::model) uid: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        symbol: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        active: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hidden: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        layer: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fill: Option<Fill>,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub(in crate::model) struct BoxCut {
+        lo: [f64; 3],
+        hi: [f64; 3],
+        pub(in crate::model) uid: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        active: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hidden: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fill: Option<Fill>,
+    }
+
+    #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Fill {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pattern: Option<SectionFill>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        color: Option<[f64; 3]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        spacing: Option<f64>,
+    }
+
+    impl Fill {
+        fn section(
+            self,
+            id: u64,
+            name: Option<String>,
+            active: bool,
+            hidden: Option<bool>,
+            layer: Option<String>,
+            shape: Shape,
+        ) -> Result<Section> {
+            let color = if let Some(rgb) = self.color {
+                let bytes = rgb.map(|c| (c * 255.).round() as u8);
+                if bytes.map(|c| f64::from(c) / 255.) != rgb {
+                    return Err(unsupported());
+                }
+                Some(bytes)
+            } else {
+                None
+            };
+            let pattern = self.pattern.unwrap_or(SectionFill::Solid);
+            // In Qt an omitted hatch spacing meant 5 cm, whereas a native
+            // missing spacing draws lines at a fixed interval on screen.
+            let spacing = self.spacing.or(match pattern {
+                SectionFill::Hatch | SectionFill::Cross | SectionFill::Layers => Some(0.05),
+                SectionFill::Solid | SectionFill::None => None,
+            });
+            Ok(Section {
+                active,
+                after_plane: false,
+                frame: !hidden.unwrap_or(false),
+                id,
+                name: name.ok_or_else(unsupported)?,
+                layer,
+                pattern,
+                color,
+                spacing,
+                shape,
+            })
+        }
+    }
+
+    pub(in crate::model) fn convert(
+        planes: Vec<Plane>,
+        boxes: Vec<BoxCut>,
+        layers: &[Layer],
+    ) -> Result<Vec<Section>> {
+        let count = planes.len() + boxes.len();
+        if count > MAX_SECTIONS {
+            return Err(unsupported());
+        }
+        let mut rows = Vec::with_capacity(count);
+        for p in planes {
+            if let Some(name) = &p.layer {
+                if !layers.iter().any(|layer| &layer.name == name) {
+                    return Err(unsupported());
+                }
+            }
+            // Both models store metres and hide the normal's positive side.
+            // Never repair a malformed direction or swap box bounds on load.
+            rows.push(p.fill.unwrap_or_default().section(
+                p.uid,
+                p.name,
+                p.active.unwrap_or(false),
+                p.hidden,
+                p.layer,
+                Shape::Plane {
+                    plane: CutPlane {
+                        origin: p.point,
+                        normal: p.normal,
+                    },
+                    symbol: p.symbol.ok_or_else(unsupported)?,
+                },
+            )?);
+        }
+        let last_plane = rows.iter().map(|p| p.id).max();
+        for b in boxes {
+            let mut row = b.fill.unwrap_or_default().section(
+                b.uid,
+                b.name,
+                b.active.unwrap_or(true),
+                b.hidden,
+                None,
+                Shape::Box { lo: b.lo, hi: b.hi },
+            )?;
+            row.after_plane = last_plane.is_some_and(|id| row.id < id);
+            rows.push(row);
+        }
+        // Saved views refer to UIDs, never list positions. The native list is
+        // ordered by that same key and validation rejects cross-kind reuse.
+        rows.sort_unstable_by_key(|row| row.id);
+        validate(&rows).map_err(|_| unsupported())?;
+        Ok(rows)
+    }
 }

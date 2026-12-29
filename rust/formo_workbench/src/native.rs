@@ -113,6 +113,12 @@ pub(crate) struct ReviewedRows {
     pub labels: Vec<usize>,
 }
 
+pub(crate) enum LayerSelection {
+    Entities { geometry: formo_core::model::CopiedSelection, rows: ReviewedRows },
+    Pictures(Vec<String>),
+    Plane(u64),
+}
+
 pub(crate) enum RetainedRows {
     Regroup(ReviewedRows),
     Unique { geometry: formo_core::model::CopiedSelection, rows: ReviewedRows },
@@ -144,6 +150,15 @@ pub(crate) enum Job {
         session: String,
         base: String,
         id: String,
+        chinese: bool,
+    },
+    AssignSelectionLayer {
+        session: String,
+        base: String,
+        path: Vec<String>,
+        selection: LayerSelection,
+        layer: String,
+        create: bool,
         chinese: bool,
     },
     ReplaceComponents {
@@ -1157,6 +1172,82 @@ impl Projects {
                 }
                 project.last_edit = None;
                 return project.snapshot(vec![id]);
+            }
+            Job::AssignSelectionLayer { session, base, path, selection, layer, create, chinese } => {
+                let mut projects = self.lock()?;
+                let project = projects.get_mut(&session).ok_or("文档已关闭")?;
+                // Opening a different occurrence need not advance the document revision.
+                let local_members = matches!(&selection, LayerSelection::Entities { geometry, rows }
+                    if !geometry.parts.is_empty() && rows.guides.is_empty()
+                        && rows.dimensions.is_empty() && rows.labels.is_empty());
+                if project.scope.ids != path || project.scope.family.is_some()
+                    || (!path.is_empty() && !local_members)
+                {
+                    return Err(if chinese { "编辑范围已改变，请重新选择。" } else {
+                        "Editing scope changed. Select the geometry again."
+                    }.into());
+                }
+                let plane = match &selection {
+                    LayerSelection::Plane(id) => Some(*id),
+                    _ => None,
+                };
+                let reply = match selection {
+                    LayerSelection::Plane(id) => {
+                        let mut request = Request::new(formo_api::Action::Apply);
+                        request.base = Some(base);
+                        request.steps.push(formo_api::Step::EditSection {
+                            edit: formo_api::SectionEdit::AssignLayer { id, layer, create },
+                        });
+                        project.execute(request, Access::OWNER, None, &RequestControl::default())
+                    }
+                    LayerSelection::Pictures(materials) => {
+                        project.document.assign_reference_layer(&base, materials, &layer, create)
+                    }
+                    LayerSelection::Entities { geometry, rows } => {
+                        let ReviewedRows { guides, dimensions, labels } = rows;
+                        if !path.is_empty() {
+                            project.document.assign_member_selection_layer(
+                                &base, &path, geometry, &layer, create,
+                            )
+                        } else if guides.is_empty() && dimensions.is_empty() && labels.is_empty() {
+                            project.document.assign_selection_layer(&base, geometry, &layer, create)
+                        } else {
+                            project.document.assign_selection_layer_with_annotations(
+                                &base, geometry, &layer, create, guides, dimensions, labels,
+                            )
+                        }
+                    }
+                };
+                if let Some(error) = reply.error {
+                    return Err(if chinese {
+                        match error.code.as_str() {
+                            "selection" | "placement" => "请重新选择可编辑的对象。".into(),
+                            "reference_image" => "请重新选择可编辑的参考图片。".into(),
+                            "layer" | "missing_layer" => "请选择可见且未锁定的图层。".into(),
+                            "layer_exists" => "同名图层已存在。".into(),
+                            _ => failure(error),
+                        }
+                    } else {
+                        error.message
+                    });
+                }
+                let mut snapshot = project.snapshot(Vec::new())?;
+                if let [event] = reply.events.as_slice() {
+                    project.last_edit = None;
+                    snapshot.section_layer_pick = project.document.section_layer_pick(event, &project.scope.ids);
+                    snapshot.reference_layer_pick = project.document
+                        .reference_layer_materials(event, &project.scope.ids);
+                    snapshot.history_selection = project.document
+                        .selection_layer_rows_with_annotations(event, &project.scope.ids)
+                        .map(|(geometry, guides, dimensions, labels)| Box::new(crate::api::HistorySelection {
+                            geometry, guides, dimensions, labels,
+                        }));
+                } else {
+                    // All selected rows already belonged to this layer.
+                    snapshot.section_layer_pick = plane;
+                    snapshot.preserves_parts = true;
+                }
+                return Ok(snapshot);
             }
             Job::ReplaceComponents {
                 session,
@@ -2312,10 +2403,13 @@ impl Projects {
             let document = &project.document;
             let scope = &project.scope.ids;
             use crate::api::HistorySelection;
+            snapshot.section_layer_pick = document.section_layer_pick(event, scope);
+            snapshot.reference_layer_pick = document.reference_layer_materials(event, scope);
             snapshot.history_selection = document
                 .regroup_rows_with_annotations(event, scope)
                 .or_else(|| document.make_unique_rows_with_annotations(event, scope))
                 .or_else(|| document.replacement_rows_with_annotations(event, scope))
+                .or_else(|| document.selection_layer_rows_with_annotations(event, scope))
                 .or_else(|| document.erased_rows(event, scope))
                 .or_else(|| document.history_copy_rows_with_annotations(event, scope))
                 .or_else(|| document.rotation_rows_with_annotations(event, scope))
@@ -2337,6 +2431,16 @@ impl Projects {
             .last()
             .and_then(|event| project.document.committed_pane_style(event));
         snapshot.preserves_parts = layer_labels_only || aids_edit || snapshot.pane_style.is_some();
+        // The journal includes dimension invalidations for layer switches.
+        // Keep this narrower than preserves_parts: a layer lock may invalidate
+        // geometry picks while leaving an independent image fully editable.
+        snapshot.layer_controls_only = matches!(reply.events.as_slice(), [event] if {
+            use formo_api::EventTopic::{Dimensions, Layers};
+            let c = &event.changes;
+            (c.active_layer.is_some() || !c.layers_updated.is_empty())
+                && !c.reference_images_changed
+                && c.topics.iter().all(|topic| matches!(topic, Layers | Dimensions))
+        });
         if let [formo_api::Outcome::SceneEdited { id }] = reply.results.as_slice() {
             snapshot.current_view = id.clone();
         }
@@ -2480,7 +2584,7 @@ impl Project {
             crate::app::annotations::AnnotationSnapshot::native(sections, drawing);
         scene.bind_dimensions(&self.document, drawing, dimensions, &mut annotations);
         if drawing.aids.show_section_planes {
-            scene.show_sections(sections);
+            scene.show_sections(sections, &annotations);
         }
         if !self.document.labels().is_empty() && (focus.frame.is_none() || !prefs.hides(false)) {
             let layers: HashMap<_, _> = drawing
@@ -2498,7 +2602,7 @@ impl Project {
                     continue;
                 }
                 let editable = focus.frame.is_none() && !locked;
-                annotations.push_leader(index, &row.text, editable);
+                annotations.push_leader(index, &row.text, row.layer.clone(), editable);
                 scene.push_leader(index, row, editable);
             }
         }

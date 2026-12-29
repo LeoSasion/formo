@@ -1406,6 +1406,20 @@ impl Workbench {
                 selectable,
             },
         );
+        // Each live pane shows the selection even while the pointer is in
+        // the inspector. Use its own camera and clip before tool overlays.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.viewport.shows_model()
+            && response
+                .context
+                .as_ref()
+                .is_some_and(|canvas| ui.is_rect_visible(canvas.rect))
+        {
+            for selected in self.reference_selection() {
+                self.viewport
+                    .draw_selected_reference(ui.painter(), &selected.material);
+            }
+        }
         if response.lens_changed {
             self.cancel_lens_input();
             self.mark_document_changed();
@@ -1458,7 +1472,7 @@ impl Workbench {
                 self.trace_pointer(ui, &response);
             }
             self.paint_north(ui, &response);
-            self.paint_reference_image(ui, &response);
+            self.paint_reference_placement(ui, &response);
             self.paint_component_preview(ui, &response);
             self.paint_solid_text_placement(ui, &response);
         }

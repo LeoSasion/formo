@@ -368,6 +368,13 @@ pub enum SectionEdit {
         id: u64,
         shown: bool,
     },
+    /// Assign an existing plane to a writable layer, optionally creating it
+    /// in this transaction. Section boxes are independent of layers.
+    AssignLayer {
+        id: u64,
+        layer: String,
+        create: bool,
+    },
     Rename {
         id: u64,
         name: String,

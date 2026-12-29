@@ -838,8 +838,18 @@ impl Document {
         let upgrade_hatches = doc.workbench.as_mut().is_some_and(|w| std::mem::take(&mut w.legacy_hatch_options));
         let legacy = doc.workbench.as_mut().and_then(|w| w.legacy_scenes.take());
         let upgrade_scenes = legacy.is_some();
-        if let Some(legacy) = legacy {
-            let mut book = legacy.convert(&doc.ctx.namespace)?;
+        if let Some(mut legacy) = legacy {
+            // Convert only after proving the original fields. One ID space
+            // spans planes and boxes. Resolve scene links against the result.
+            if legacy.section_planes.is_some() || legacy.section_boxes.is_some() {
+                doc.sections = super::cuts::qt::convert(
+                    legacy.section_planes.take().unwrap_or_default(),
+                    legacy.section_boxes.take().unwrap_or_default(),
+                    &doc.layers,
+                )
+                .map_err(|_| super::fm_input::unsupported())?;
+            }
+            let mut book = legacy.convert(&doc.ctx.namespace, !doc.sections.is_empty())?;
             book.dimension_style = doc.scenes.dimension_style.take();
             book.validate(&doc.sections, &doc.layers)
                 .map_err(|_| super::fm_input::unsupported())?;

@@ -291,37 +291,9 @@ impl PartsReport {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-struct ReplacementPick {
-    owners: RowTargets,
-    parts: Option<std::sync::Arc<crate::viewport::PartSelection>>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl ReplacementPick {
-    fn capture(app: &Workbench) -> Self {
-        Self {
-            owners: RowTargets::capture(app),
-            parts: app.part_selection.clone().filter(|p| p.partial()),
-        }
-    }
-
-    fn current(&self, app: &Workbench) -> bool {
-        if !self.owners.same_members(app) {
-            return false;
-        }
-        match (&self.parts, app.part_selection.as_ref().filter(|p| p.partial())) {
-            (None, None) => true,
-            (Some(before), Some(now)) => std::sync::Arc::ptr_eq(before, now)
-                || before.split_owners().1 == now.split_owners().1,
-            _ => false,
-        }
-    }
-}
-
 struct Replacement {
     #[cfg(not(target_arch = "wasm32"))]
-    pick: ReplacementPick,
+    pick: RowTargets,
     ids: Vec<String>,
     targets: HashSet<String>,
     keep: bool,
@@ -356,7 +328,7 @@ pub(super) struct Components {
     paste: Option<PastePreview>,
     replacement: Option<Replacement>,
     #[cfg(not(target_arch = "wasm32"))]
-    card_pick: Option<(String, ReplacementPick)>,
+    card_pick: Option<(String, RowTargets)>,
     parts_id: Option<String>,
     parts_result: Option<Result<PartsReport, String>>,
     parts_loading: bool,
@@ -581,7 +553,7 @@ impl Workbench {
         let ids = self.component_targets();
         self.components.replacement = Some(Replacement {
             #[cfg(not(target_arch = "wasm32"))]
-            pick: ReplacementPick::capture(self),
+            pick: RowTargets::capture(self),
             targets: ids.iter().cloned().collect(),
             ids,
             keep: true,
@@ -1356,9 +1328,9 @@ impl Workbench {
             && self.can_replace_components()
             && self.component_targets().iter().any(|id| !entry.instances.contains(id))
             && match &self.components.replacement {
-                Some(draft) => draft.offers(entry) && draft.pick.current(self),
+                Some(draft) => draft.offers(entry) && draft.pick.same_members(self),
                 None => self.components.card_pick.as_ref()
-                    .is_some_and(|(id, pick)| *id == entry.id && pick.current(self)),
+                    .is_some_and(|(id, pick)| *id == entry.id && pick.same_members(self)),
             }
     }
 
@@ -1447,7 +1419,7 @@ impl Workbench {
         }
         if response.secondary_clicked() {
             self.components.card_pick = self.can_replace_components()
-                .then(|| (entry.id.clone(), ReplacementPick::capture(self)));
+                .then(|| (entry.id.clone(), RowTargets::capture(self)));
         }
         let menu = chrome::context_menu(response).show(|ui| {
             let count = entry.instances.len();
@@ -2054,7 +2026,7 @@ impl Workbench {
             if self.is_native() {
                 let stale = !self.busy && (!self.can_replace_components()
                     || self.components.replacement.as_ref().is_some_and(|draft| {
-                        !draft.pick.current(self)
+                        !draft.pick.same_members(self)
                     }));
                 let message = if stale {
                     self.t(

@@ -1781,6 +1781,10 @@ FM 15 用 `scene.named_scenes.views[].style` 和 `scene.views.panes[].style` 分
 
 更改单位或用自定义默认值初始化的文档采用 FM 21，在 `scene.units` 写一次。切换命名场景保留工程单位。导入的尺寸样式随文档单位命令更新单位和精度，撤销可恢复原来的独立设置。模型坐标、尺寸绑定和请求的 `unit` 保持原义。本机默认值只影响新建工程，不写入其他文件。工作台走一次修订和事件，未向插件或外部请求开放修改权限。
 
+M352 读取旧 Qt 格式 1 纯 JSON 的 `section_planes`、`section_boxes` 和 `section_view`。先证明原始字段可等价回写，再按原 UID 合并为按编号排列的 `scene.sections`。平面和盒共用一套正整数编号，各最多激活一项，共计最多 128 项。坐标与填充间距使用米。未写活动开关时平面关闭、盒开启。框线隐藏独立于切割。旧 Qt 默认剖面色为 `[0.35,0.37,0.41]`，先裁平面再裁盒。若盒编号排在平面之前，用盒的 `after_plane` 保存顺序。原生项目保留原顺序，避免重合切片的颜色发生改变。
+
+当 `qt_display.section.active` 或 `qt_display.section.box` 引用具体编号，或需记录 `after_plane` 时，写入外层 **FM 42**，`content_format` 记录原生内部版本，包含非默认平面层时仍用同一外层。缺少整个 `section` 时保留当前状态，显式 `active: null` 关闭平面，缺少 `box` 关闭盒。调用时只匹配对应类型和编号，保留单项当前框线。移除剖切项时在同一事务内清理引用。保留的 Qt 场景不允许另有原生 `cuts` 记录。两种条件均不满足时按原生内容决定格式。
+
 FM 20 保留旧 Qt 场景中的原始镜头和显示值。格式 1 工作台 JSON 必须先通过完整的再编码核对。转换把 `saved_views`、`scene_folders`、`scene_folder_parents` 和 `scene_animation` 映射到 `scene.named_scenes`。由文档命名空间与原场景名一次性派生场景 ID，重命名不重算。文件夹、图层及对象引用仅由原生表管理。`views[].qt_display` 保留原有浮点精度，与视口相机、样式和显示辅助的投影必须一致。`qt_base` 是原工程在无主窗格记录时使用的初始样式。显式更新场景替换该项快照，可撤销。转换后再次检查 64 MiB 的写入上限。仅有非默认播放设置时仍用 FM 19。支持范围见[独立版指南](rust-standalone.md)。
 
 FM 19 在 `scene.named_scenes.animation` 保存非默认的工程播放设置。使用 `{"op":"edit_scene","edit":{"kind":"animation","settings":{"enabled":true,"transition":0.4,"pause":0.3}}}`。两个时长以秒计，均须在 0 到 60 之间。默认值为启用、2 秒转场、1 秒停留。恢复默认值后省略该字段，最低文件版本由其余内容决定。设置变更可撤销。预览与演示只读，点标签在镜头抵达后才请求调用场景。
@@ -1797,7 +1801,11 @@ FM 16 为非默认的 `style.fog` 和 `style.shadow` 保留原始设置，包括
 
 ### 视口剖切状态
 
-`edit_section` 是工作台专用的单步事务，与只读截面查询 `section` 分开。需要当前版本和原生文档。参数 `edit.kind` 可用 `place`、`box`、`face`、`reverse`、`offset`、`translate`、`rotate`、`activate`、`frame`、`rename`、`rename_box`、`fill`、`appearance`、`remove`。详见 [SectionEdit](../rust/formo_api/src/sections.rs)。距离和点按请求单位转换，盒面 0 至 5 顺序为 X−、X+、Y−、Y+、Z−、Z+。`face.value` 是对应轴的绝对坐标。每轴至少保留 10 mm，最多保存 128 个截面和盒子。删除与重做删除需要宿主的 remove 授权，插件不得调用此入口。
+`edit_section` 是工作台专用的单步事务，与只读截面查询 `section` 分开。需要当前版本和原生文档。参数 `edit.kind` 可用 `place`、`box`、`face`、`reverse`、`offset`、`translate`、`rotate`、`activate`、`frame`、`rename`、`rename_box`、`fill`、`appearance`、`assign_layer`、`remove`。详见 [SectionEdit](../rust/formo_api/src/sections.rs)。距离和点按请求单位转换，盒面 0 至 5 顺序为 X−、X+、Y−、Y+、Z−、Z+。`face.value` 是对应轴的绝对坐标。每轴至少保留 10 mm，最多保存 128 个截面和盒子。删除与重做删除需要宿主的 remove 授权，插件不得调用此入口。
+
+M349 中，原生工作台可提交 `{"op":"edit_section","edit":{"kind":"assign_layer","id":1,"layer":"Cuts","create":true}}`。只接受单个现有平面的稳定 ID，要求资源写权限和当前修订。将 `create` 改为 `false` 可移入已有图层。新建层和改层只记一次历史，已在目标层时不发事件。锁定或隐藏的源和目标均拒绝，间接停用其他受保护平面的操作也会拒绝。新放置的平面随当前绘制层，盒始终独立。
+
+原生平面的非默认图层写入 `scene.sections[].layer`。仅含该字段的文件使用 `igz_format: 41`，`content_format` 保存原格式编号（包括人物图像的 39 或 40），原有 `scene_format` 和 `base_format` 校验继续生效。回到默认层时省略平面图层字段。缺失图层、盒上附带图层、旧版数值场景引用及未转换的 Qt 剖面表会被拒绝。
 
 开发版 M141 在建模辅助显示 `ModelingAids` 保存 `show_section_fill` 和 `section_fill_color`。前者默认开启，后者是三个 0 至 1 的颜色分量。两个字段取原生默认值时省略。通过 `edit_scene` 的 `modeling_aids` 提交完整设置，局部填充色优先。填充开关不改变裁剪体、框线或剖切线。
 

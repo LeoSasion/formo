@@ -365,6 +365,9 @@ struct Patch {
     north_deg: Option<formo_api::NorthChange>,
     #[serde(skip)]
     sections: Option<Vec<cuts::Section>>,
+    // Transient pick restoration is bound to the originating history entry.
+    #[serde(skip)]
+    section_layer_pick: Option<u64>,
     #[serde(skip)]
     patterns: Option<pat::Library>,
     #[serde(skip)]
@@ -486,7 +489,10 @@ impl Patch {
             );
         }
         if let Some(property) = &self.member_property {
-            updated.push(property.path[0].clone());
+            // A mixed layer assignment may already mark the root via a mesh edit.
+            if !updated.contains(&property.path[0]) {
+                updated.push(property.path[0].clone());
+            }
         }
         if let Some(target) = &self.piece_swap {
             updated.push(target.object.id.clone());
@@ -1005,6 +1011,8 @@ enum GestureMode<'a> {
     Regroup,
     ConfirmedRemoval(&'a [String]),
     ComponentLibrary,
+    DrawingLayer(&'a str),
+    ReferenceLayer(&'a str, &'a [String]),
     SplitParts,
     ConfirmedChildren(&'a [String]),
     ChildMotion(&'a [String], Option<&'a Changes>),
@@ -1083,7 +1091,17 @@ fn dispatch_with<H: Host>(
     {
         return fail("permission", "Import model resources in a native workbench placement.");
     }
-    let writes_resources = write && (importing || steps.iter().any(Step::writes_resources));
+    // Drawing rows are staged alongside the optional geometry steps. As with
+    // EditDimension and EditLeader, history must retain the resource grant.
+    let drawing_layer = matches!(mode, GestureMode::DrawingLayer(_) | GestureMode::ReferenceLayer(..));
+    if drawing_layer
+        && (source.entry != EventEntry::Workbench || source.plugin_command.is_some()
+            || action != Apply || access != Access::OWNER)
+    {
+        return fail("permission", "Assign drawing layers in the native workbench.");
+    }
+    let writes_resources =
+        write && (importing || drawing_layer || steps.iter().any(Step::writes_resources));
     if !access.read
         || (requires_write_grant && !access.write)
         || (history && !access.history)
@@ -1576,6 +1594,7 @@ fn dispatch_with<H: Host>(
     }
     if action == Apply
         && !steps.iter().any(Step::writes)
+        && !drawing_layer
         && !matches!(
             mode,
             GestureMode::ComponentLibrary | GestureMode::SplitParts
@@ -1632,10 +1651,12 @@ fn dispatch_with<H: Host>(
     } else {
         // A fully skipped import is a successful no-op. It must not clear redo
         // or publish a synthetic document revision. Other writes keep their contract.
-        // Camera motion alone is transient and must preserve redo.
-        let scene_edit = matches!(
+        // Camera motion and assigning a plane to its current layer preserve redo.
+        let allow_unchanged = matches!(
             steps.as_slice(),
-            [Step::EditScene { .. } | Step::UnhideObjects { .. }]
+            [Step::EditScene { .. } | Step::UnhideObjects { .. } | Step::EditSection {
+                edit: formo_api::SectionEdit::AssignLayer { .. },
+            }]
         );
         let only_imports = action == Apply
             && !steps.is_empty()
@@ -1723,8 +1744,14 @@ fn dispatch_with<H: Host>(
                 error
             })?;
         }
-        if let GestureMode::ChildProperty(_, Some(layer)) = mode {
+        if let GestureMode::ChildProperty(_, Some(layer))
+            | GestureMode::DrawingLayer(layer)
+            | GestureMode::ReferenceLayer(layer, _) = mode
+        {
             batch.writable_layer(layer)?;
+        }
+        if let GestureMode::ReferenceLayer(layer, names) = mode {
+            batch.assign_reference_layer(names, layer)?;
         }
         let (mut patch, nested) = batch.finish();
         patch.erased_selection = erased_selection;
@@ -1739,7 +1766,8 @@ fn dispatch_with<H: Host>(
         }
         if action == Apply {
             if only_imports && patch.plugin_data.is_empty()
-                || scene_edit
+                || drawing_layer && !patch.affects_drawing()
+                || allow_unchanged
                     && patch.scenes.is_none()
                     && patch.pane_style.is_none()
                     && !patch.affects_drawing()

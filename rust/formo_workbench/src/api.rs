@@ -226,6 +226,15 @@ pub(crate) struct Snapshot {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     pub history_selection: Option<Box<HistorySelection>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub reference_layer_pick: Option<Vec<String>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub layer_controls_only: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub section_layer_pick: Option<u64>,
     #[serde(skip)]
     pub pane_style: Option<(usize, formo_api::SceneStyle)>,
     #[cfg(not(target_arch = "wasm32"))]

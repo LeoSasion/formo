@@ -8,7 +8,7 @@ use super::super::{
 };
 use super::{fail, slots::Slots, Creation, Document, Object, Result};
 use formo_api::{Failure, ParentChange, MAX_GROUP_MEMBERS};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug)]
 pub(in crate::model) struct Regroup {
@@ -130,6 +130,62 @@ pub(super) fn measure_branch(
     Ok(())
 }
 
+// SetAttributes replaces each supplied row in full. Clone only changed
+// rows to keep both face finishes, UV maps and independent edge paint.
+fn layer_rows(
+    mesh: &Mesh,
+    elements: &[formo_api::Element],
+    label: &Option<String>,
+) -> Result<formo_api::MeshAttributes> {
+    use formo_api::{EdgeAttributes, ElementKind, FaceAttributes, MeshAttributes};
+    let old = mesh.attributes();
+    let mut update = MeshAttributes::default();
+    for e in elements {
+        let i = e.index;
+        match e.kind {
+            ElementKind::Edge => {
+                let previous = old.and_then(|a| {
+                    a.edges
+                        .binary_search_by_key(&i, |r| r.edge)
+                        .ok()
+                        .map(|n| &a.edges[n])
+                });
+                if previous.and_then(|r| r.layer.as_ref()) != label.as_ref() {
+                    update.edges.push(EdgeAttributes {
+                        edge: i,
+                        layer: label.clone(),
+                        ..previous.cloned().unwrap_or_default()
+                    });
+                }
+            }
+            ElementKind::Face => {
+                let previous = old.and_then(|a| {
+                    a.faces
+                        .binary_search_by_key(&i, |r| r.face)
+                        .ok()
+                        .map(|n| &a.faces[n])
+                });
+                if previous.and_then(|r| r.layer.as_ref()) != label.as_ref() {
+                    update.faces.push(FaceAttributes {
+                        face: i,
+                        layer: label.clone(),
+                        ..previous.cloned().unwrap_or_default()
+                    });
+                }
+            }
+            ElementKind::Vertex => {
+                return fail(
+                    "selection",
+                    "Select loose edges or faces to assign a layer.",
+                );
+            }
+        }
+    }
+    update.edges.sort_unstable_by_key(|r| r.edge);
+    update.faces.sort_unstable_by_key(|r| r.face);
+    Ok(update)
+}
+
 pub(super) struct RegroupPick {
     guides: Box<[usize]>,
     dimensions: Box<[usize]>,
@@ -143,6 +199,11 @@ enum PickKind {
     // Both definition commands preserve the original placement IDs.
     MakeUnique(super::CopiedSelection),
     Replace(super::CopiedSelection),
+    AssignLayer {
+        path: Box<[String]>,
+        geometry: super::CopiedSelection,
+    },
+    ReferenceLayer(Box<[String]>),
 }
 
 impl RegroupPick {
@@ -287,7 +348,7 @@ impl Document {
             ));
         }
         if let Err(error) = self
-            .check_component_pick(targets, &geometry)
+            .check_geometry_pick(&geometry, Some(targets), None)
             .and_then(|_| self.check_retained_guides(&guides))
             .and_then(|_| self.check_retained_annotations(&dimensions, &labels))
             .and_then(|_| self.check_replacement_source(source))
@@ -385,21 +446,36 @@ impl Document {
                 return Err(invalid());
             }
         }
-        self.check_component_pick(targets, geometry)
+        self.check_geometry_pick(geometry, Some(targets), None)
     }
 
-    // Every selected component must be a complete target. Companions
-    // remain read-only, including loose geometry sharing a visible point.
-    fn check_component_pick(
+    // A missing sibling never falls back to another occurrence or a root
+    // with the same local key.
+    fn pick_row<'a>(
+        &'a self,
+        id: &str,
+        siblings: Option<&HashMap<&str, &'a Creation>>,
+    ) -> Result<&'a Creation> {
+        match siblings {
+            Some(rows) => rows.get(id).copied(),
+            None => self.index.get(id).map(|&i| &self.objects[i]),
+        }
+        .ok_or_else(|| Failure::new("selection", "Select a current object in this editing context."))
+    }
+
+    // Resolve whole placements and original loose rows in the same revision.
+    // Definition commands additionally require an exact component target set.
+    fn check_geometry_pick(
         &self,
-        mut targets: HashSet<&String>,
         geometry: &super::CopiedSelection,
+        mut component_targets: Option<HashSet<&String>>,
+        siblings: Option<&HashMap<&str, &Creation>>,
     ) -> Result<()> {
         use formo_api::ElementKind;
         let invalid = || {
             Failure::new(
                 "selection",
-                "Select the current top-level components and visible rows again.",
+                "Select the current visible geometry again.",
             )
         };
         if geometry.whole.len() + geometry.parts.len() > formo_api::MAX_OBJECT_EDITS {
@@ -407,7 +483,7 @@ impl Document {
         }
         let mut whole = HashSet::new();
         for id in &geometry.whole {
-            let row = &self.objects[*self.index.get(id).ok_or_else(invalid)?];
+            let row = self.pick_row(id, siblings)?;
             let o = &row.object;
             if !whole.insert(id)
                 || !o.editable
@@ -421,10 +497,19 @@ impl Document {
                 return Err(invalid());
             }
             if let Some(owner) = row.source_id() {
-                if !targets.remove(id)
+                if component_targets
+                    .as_mut()
+                    .is_some_and(|targets| !targets.remove(id))
                     || row.container.is_some()
-                    || self.local_mesh(owner)?.pictures().is_some()
                 {
+                    return Err(invalid());
+                }
+                let mesh = if siblings.is_some() {
+                    &self.nested.get(owner).ok_or_else(hierarchy::missing)?.mesh
+                } else {
+                    self.local_mesh(owner)?
+                };
+                if mesh.pictures().is_some() {
                     return Err(invalid());
                 }
             } else if let Some(mesh) = row.mesh.as_ref() {
@@ -440,16 +525,18 @@ impl Document {
                 return Err(invalid());
             }
         }
-        if !targets.is_empty() {
+        if component_targets.is_some_and(|targets| !targets.is_empty()) {
             return Err(invalid());
         }
 
-        // These rows do not enter the modeling steps. Resolve them on the
-        // live loose mesh and bound the retained rows like a topology batch.
+        // Bound the retained selection like a topology batch.
         let mut left = 131_072usize;
         let mut seen = HashSet::new();
         for (id, elements) in &geometry.parts {
-            let row = &self.objects[*self.index.get(id).ok_or_else(invalid)?];
+            let row = self.pick_row(id, siblings)?;
+            if row.container.is_some() || row.source_id().is_some() {
+                return Err(invalid());
+            }
             let mesh = row
                 .mesh
                 .as_ref()
@@ -511,6 +598,369 @@ impl Document {
             }
         }
         Ok(())
+    }
+
+    /// Assign a layer to a selection containing loose edges or faces.
+    /// Whole placements keep placement semantics, even alongside loose rows.
+    pub fn assign_selection_layer(
+        &mut self,
+        base: &str,
+        geometry: super::CopiedSelection,
+        layer: &str,
+        create: bool,
+    ) -> formo_api::Reply {
+        let request = match self.selection_layer_request(base, &[], &geometry, layer, create, false) {
+            Ok(request) => request,
+            Err(error) => return self.ctx.reply().failed(error),
+        };
+        if request.steps.is_empty() {
+            return self.ctx.reply();
+        }
+        let reply = self.execute_gesture(request);
+        self.bind_pick(
+            reply,
+            PickKind::AssignLayer { path: Box::default(), geometry },
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+    }
+
+    /// Assign only direct children of one ordinary open group. Whole
+    /// components retain their definition, and partial edits require an
+    /// independent source mesh at the observed occurrence.
+    pub fn assign_member_selection_layer(
+        &mut self,
+        base: &str,
+        path: &[String],
+        geometry: super::CopiedSelection,
+        layer: &str,
+        create: bool,
+    ) -> formo_api::Reply {
+        if path.is_empty() || path.len() > hierarchy::MAX_DEPTH {
+            return self.ctx.reply().failed(Failure::new("scope", "Open an ordinary group."));
+        }
+        let request = match self.selection_layer_request(base, path, &geometry, layer, create, false) {
+            Ok(request) => request,
+            Err(error) => return self.ctx.reply().failed(error),
+        };
+        if request.steps.is_empty() {
+            return self.ctx.reply();
+        }
+        let reply = self.execute_member_layer_request(request, path, layer);
+        self.bind_pick(
+            reply,
+            PickKind::AssignLayer { path: path.into(), geometry },
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+    }
+
+    /// Assign drawing rows by their original storage indices. They may be the
+    /// whole selection or accompany loose geometry and whole placements.
+    pub fn assign_selection_layer_with_annotations(
+        &mut self,
+        base: &str,
+        geometry: super::CopiedSelection,
+        layer: &str,
+        create: bool,
+        guides: Vec<usize>,
+        dimensions: Vec<usize>,
+        labels: Vec<usize>,
+    ) -> formo_api::Reply {
+        use crate::model::{Access, GestureMode, RequestControl, batch, dimensions, leaders};
+        use formo_api::{EventEntry, EventOrigin, EventSource};
+
+        let request = match self.selection_layer_request(base, &[], &geometry, layer, create, true) {
+            Ok(request) => request,
+            Err(error) => return self.ctx.reply().failed(error),
+        };
+        if let Err(error) = self
+            .check_retained_guides(&guides)
+            .and_then(|_| self.check_retained_annotations(&dimensions, &labels))
+        {
+            return self.ctx.reply().failed(error);
+        }
+        if guides.is_empty() && dimensions.is_empty() && labels.is_empty()
+            || [&guides, &dimensions, &labels]
+                .iter()
+                .any(|rows| rows.windows(2).any(|pair| pair[0] >= pair[1]))
+        {
+            return self.ctx.reply().failed(Failure::new(
+                "selection",
+                "Select guides, dimensions or labels in storage order.",
+            ));
+        }
+
+        let reply = crate::model::dispatch_with(
+            self,
+            Access::OWNER,
+            request,
+            EventOrigin::Model,
+            &RequestControl::default(),
+            &EventSource {
+                entry: EventEntry::Workbench,
+                plugin_command: None,
+            },
+            GestureMode::DrawingLayer(layer),
+            |doc, patch, _| {
+                // Existing dimensions can store Layer 0 explicitly. Keep a
+                // same-layer row byte-for-byte, including that representation.
+                let changed = |old: &Option<String>| {
+                    old.as_deref().unwrap_or(formo_api::DEFAULT_LAYER) != layer
+                };
+                let target = batch::layer_label(layer);
+                for &i in &guides {
+                    let row = &doc.guides[i];
+                    if changed(&row.layer) {
+                        let mut next = row.clone();
+                        next.layer = target.clone();
+                        patch.guide_moves.insert(i, next);
+                    }
+                }
+                let dims: Vec<_> = dimensions
+                    .iter()
+                    .copied()
+                    .filter(|&i| changed(&doc.dimensions[i].layer))
+                    .map(|i| (i, target.clone()))
+                    .collect();
+                if !dims.is_empty() {
+                    patch.dimension_edit = Some(dimensions::Change::Layers(dims));
+                }
+                let label_layers: Vec<_> = labels
+                    .iter()
+                    .copied()
+                    .filter(|&i| changed(&doc.labels[i].layer))
+                    .map(|i| (i, target.clone()))
+                    .collect();
+                if !label_layers.is_empty() {
+                    patch.leader = Some(leaders::Change::Layers(label_layers));
+                }
+                patch.attribute_topics.layers = true;
+                Ok(false)
+            },
+        )
+        .unwrap_or_else(|error| self.ctx.reply().failed(error));
+        self.bind_pick(
+            reply,
+            PickKind::AssignLayer { path: Box::default(), geometry },
+            guides,
+            dimensions,
+            labels,
+        )
+    }
+
+    /// Loose reference images are keyed by their original material names.
+    /// Moving the placements between layers never edits the materials.
+    pub fn assign_reference_layer(
+        &mut self,
+        base: &str,
+        materials: Vec<String>,
+        layer: &str,
+        create: bool,
+    ) -> formo_api::Reply {
+        use crate::model::{Access, GestureMode, RequestControl};
+        use formo_api::{EventEntry, EventOrigin, EventSource};
+
+        let request = match self.drawing_layer_request(base, layer, create) {
+            Ok(request) => request,
+            Err(error) => return self.ctx.reply().failed(error),
+        };
+        let reply = crate::model::dispatch_with(
+            self,
+            Access::OWNER,
+            request,
+            EventOrigin::Model,
+            &RequestControl::default(),
+            &EventSource {
+                entry: EventEntry::Workbench,
+                plugin_command: None,
+            },
+            GestureMode::ReferenceLayer(layer, &materials),
+            |_, _, _| Ok(false),
+        )
+        .unwrap_or_else(|error| self.ctx.reply().failed(error));
+        if reply.events.is_empty() {
+            return reply;
+        }
+        self.bind_pick(
+            reply,
+            PickKind::ReferenceLayer(materials.into_boxed_slice()),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+    }
+
+    /// Preserve the user's selection order even when it differs from the
+    /// stacking order, including selected pictures already on this layer.
+    pub fn reference_layer_materials(
+        &self,
+        event: &formo_api::Event,
+        path: &[String],
+    ) -> Option<Vec<String>> {
+        if !path.is_empty() {
+            return None;
+        }
+        let pick = self.live_history_entry(event)?.regroup_pick.as_ref()?;
+        let PickKind::ReferenceLayer(materials) = &pick.kind else {
+            return None;
+        };
+        Some(materials.to_vec())
+    }
+
+    fn drawing_layer_request(
+        &self,
+        base: &str,
+        layer: &str,
+        create: bool,
+    ) -> Result<formo_api::Request> {
+        use formo_api::{Action, Request, Step};
+        if base != self.ctx.revision() {
+            return fail("conflict", "Select the current geometry again.");
+        }
+        if self.ctx.editing_group {
+            return fail("scope", "Assign the layer at the top level.");
+        }
+        let name = crate::model::batch::name(layer.to_owned())?;
+        match (self.layers.iter().find(|row| row.name == name), create) {
+            (Some(_), true) => return fail("layer_exists", "Choose a new layer name."),
+            (None, false) => return fail("missing_layer", "Choose an existing layer."),
+            (Some(row), false) if !row.writable() => {
+                return fail("layer", "Choose a visible, unlocked layer.");
+            }
+            _ => {}
+        }
+        let mut request = Request::new(Action::Apply);
+        request.base = Some(base.to_owned());
+        if create {
+            request.steps.push(Step::DefineLayer { name });
+        }
+        Ok(request)
+    }
+
+    fn selection_layer_request(
+        &self,
+        base: &str,
+        path: &[String],
+        geometry: &super::CopiedSelection,
+        layer: &str,
+        create: bool,
+        with_annotations: bool,
+    ) -> Result<formo_api::Request> {
+        use crate::model::{attributes, batch, topology};
+        use formo_api::{EditTargets, ObjectEdit, Step, Target, TopologyEdit};
+        let mut request = self.drawing_layer_request(base, layer, create)?;
+        if !with_annotations && geometry.parts.is_empty() && (path.is_empty() || geometry.whole.is_empty()) {
+            return fail("scope", "Select loose edges or faces in the current context.");
+        }
+        let siblings = if path.is_empty() {
+            None
+        } else {
+            let (children, family) = self.visibility_scope(path)?;
+            if family {
+                return fail("scope", "Open an ordinary group outside component editing.");
+            }
+            let mut rows = HashMap::new();
+            for child in children {
+                if rows.insert(child.object.id.as_str(), child).is_some() {
+                    return Err(hierarchy::ambiguous());
+                }
+            }
+            Some(rows)
+        };
+        let siblings = siblings.as_ref();
+        self.check_geometry_pick(geometry, None, siblings)?;
+        let target = |id: &String| match path.split_first() {
+            None => Target::Id { id: id.clone() },
+            Some((root, parent)) => Target::Member {
+                root_id: root.clone(),
+                path: parent.iter().chain([id]).cloned().collect(),
+            },
+        };
+        let label = batch::layer_label(layer);
+        let mut items = Vec::new();
+        for id in &geometry.whole {
+            let row = self.pick_row(id, siblings)?;
+            if row
+                .container
+                .as_ref()
+                .is_some_and(|c| c.text.is_some() || c.terrain.is_some())
+            {
+                return fail("placement", "Select ordinary groups or components.");
+            }
+            if row.object.layer != label {
+                items.push(target(id));
+            }
+        }
+
+        let mut topology_left = 131_072usize;
+        let mut bytes = attributes::BUDGET;
+        for (id, elements) in &geometry.parts {
+            let row = self.pick_row(id, siblings)?;
+            let mesh = row.mesh.as_ref().ok_or_else(hierarchy::missing)?;
+            let update = layer_rows(mesh, elements, &label)?;
+            if update.is_empty() {
+                continue;
+            }
+            if request.steps.len() >= formo_api::MAX_STEPS - usize::from(!items.is_empty()) {
+                return fail("limit", "Assign a layer to fewer objects together.");
+            }
+            let snapshot = topology::Snapshot::new(mesh)?;
+            topology::charge(&snapshot.graph, &mut topology_left)?;
+            attributes::charge(
+                &mut bytes,
+                attributes::cost(
+                    &update,
+                    snapshot.graph.edges.len(),
+                    snapshot.graph.faces.len(),
+                )?,
+            )?;
+            let route = siblings.map(|_| path.iter().chain([id]).cloned().collect());
+            let handle = topology::handle(&self.ctx.namespace, &row.object, route, snapshot.stamp());
+            request.steps.push(Step::EditTopology {
+                target: target(id),
+                expected: Some(handle),
+                scope: None,
+                edit: TopologyEdit::SetAttributes { attributes: update },
+            });
+        }
+        if !items.is_empty() {
+            request.steps.push(Step::EditObjects {
+                targets: EditTargets::Items(items),
+                edit: ObjectEdit::AssignLayer {
+                    layer: layer.to_owned(),
+                },
+            });
+        }
+        Ok(request)
+    }
+
+    /// Attribute changes preserve occurrence IDs and element ordinals.
+    /// This also restores rows skipped because they already had the layer.
+    pub fn selection_layer_rows(
+        &self,
+        event: &formo_api::Event,
+        path: &[String],
+    ) -> Option<super::CopiedSelection> {
+        let (geometry, guides, dimensions, labels) =
+            self.selection_layer_rows_with_annotations(event, path)?;
+        (guides.is_empty() && dimensions.is_empty() && labels.is_empty()).then_some(geometry)
+    }
+
+    /// No drawing rows are inserted or removed by a layer change. The stored
+    /// indices and geometry selection apply on both sides of the live event.
+    pub fn selection_layer_rows_with_annotations(
+        &self,
+        event: &formo_api::Event,
+        path: &[String],
+    ) -> Option<(super::CopiedSelection, Vec<usize>, Vec<usize>, Vec<usize>)> {
+        let pick = self.live_history_entry(event)?.regroup_pick.as_ref()?;
+        let PickKind::AssignLayer { path: original, geometry } = &pick.kind else {
+            return None;
+        };
+        (path == original.as_ref()).then(|| pick.rows(geometry))
     }
 
     /// Definition handoff changes ownership, never the selected occurrence

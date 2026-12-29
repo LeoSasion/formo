@@ -326,6 +326,19 @@ impl Viewport {
         }
     }
 
+    pub(crate) fn context_annotation(&self, response: &egui::Response) -> Option<LeaderAction> {
+        let pointer = response.interact_pointer_pos()?;
+        let rect = self.last_rect;
+        let frame = self.camera.frame(rect, self.geometry.bounds);
+        // Match left-click priority, including blocked dimensions and leader text over faces.
+        self.leader_action(
+            &response.ctx.layer_painter(response.layer_id),
+            ViewportTool::Select,
+            CursorProjection { frame, rect, pointer },
+            None, true, false, false,
+        )
+    }
+
     pub(super) fn leader_action(
         &self,
         painter: &egui::Painter,

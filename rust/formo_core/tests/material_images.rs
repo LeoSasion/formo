@@ -1493,26 +1493,239 @@ fn reference_removal_confirms_the_exact_lock_state_preserves_stack_and_paint() {
     assert_eq!(d.export_fm(),protected);
 }
 
+fn layered_references() -> (Document, Value) {
+    let mut d = Document::default();
+    let made = apply(&mut d,json!([{"op":"rectangle","size":[1000,500]},
+        {"op":"define_layer","name":"Plans"}]),"apply",false,true);
+    for (name,x,opacity) in [("West",0,40),("Keep",1250,100),("East",2500,60)] {
+        if name=="East" {
+            apply(&mut d,json!([{"op":"activate_layer","name":"Plans"}]),"apply",false,true);
+        }
+        apply(&mut d,json!([{"op":"place_reference_image","name":name,
+            "origin":[x,0,0],"u":[1000,0,0],"v":[0,500,0],
+            "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAAfwAA/wA="}}]),"apply",false,true);
+        if opacity != 100 {
+            apply(&mut d,json!([{"op":"set_reference_opacity","material":name,"percent":opacity}]),"apply",false,true);
+        }
+    }
+    apply(&mut d,json!([{"op":"activate_layer","name":"Layer 0"}]),"apply",false,true);
+    apply(&mut d,json!([{"op":"scale_reference_image","material":"East","anchor":[0.5,0.5],
+        "factors":[-1.,1.]}]),"apply",false,true);
+    (d, made["events"][0]["changes"]["created"][0].clone())
+}
+
+#[test]
+fn reference_layer_keeps_order_shared_paint_and_history_after_reopening() {
+    use formo_api::EventTopic;
+    let (mut d, id) = layered_references();
+    for back in [false, true] {
+        let mut op = position(&mut d, &id, back, Value::Null)[0].clone();
+        op["edit"] = json!({"kind":"paint_sample","material":"West","back":back,
+            "placements":[[0,[1.,0.,0.,0.,0.,2.,0.,0.]]]});
+        if back {
+            op["edit"]["reference_opacity"] = json!(40);
+        }
+        apply(&mut d, json!([op]), "apply", false, true);
+    }
+    let before = d.export_fm();
+    let selected = vec!["East".to_owned(), "West".to_owned()];
+    let check = |doc: &Document, e: &formo_api::Event| {
+        assert!(e.changes.reference_images_changed);
+        assert!(e.changes.topics.contains(&EventTopic::Layers));
+        assert!(e.changes.topics.contains(&EventTopic::DocumentData));
+        assert_eq!(doc.reference_layer_materials(e, &[]).unwrap(), selected);
+        assert!(doc
+            .reference_layer_materials(e, &[id.as_str().unwrap().to_owned()])
+            .is_none());
+        let foreign = serde_json::from_value(json!(e)).unwrap();
+        assert!(doc.reference_layer_materials(&foreign, &[]).is_none());
+    };
+    let result = d.assign_reference_layer(&d.status().revision, selected.clone(), "Overlay", true);
+    assert!(result.ok && result.events.len() == 1, "{result:?}");
+    let event = &result.events[0];
+    assert_eq!(event.changes.layers_added, ["Overlay"]);
+    check(&d, event);
+    let after = d.export_fm();
+    // Construct the expected layer record through the ordinary resource command.
+    // Only the two material-keyed rows may differ from that snapshot.
+    let mut layer_only = Document::from_fm(&before).unwrap();
+    apply(
+        &mut layer_only,
+        json!([{"op":"define_layer","name":"Overlay"}]),
+        "apply",
+        false,
+        true,
+    );
+    let mut expected: Value = serde_json::from_slice(&layer_only.export_fm()).unwrap();
+    let compare = |doc: &Document, expected: &Value| {
+        assert_eq!(
+            &serde_json::from_slice::<Value>(&doc.export_fm()).unwrap(),
+            expected
+        );
+    };
+    for i in [0usize, 2] {
+        expected["scene"]["reference_images"][i]["layer"] = json!("Overlay");
+    }
+    compare(&d, &expected);
+    let history = |doc: &mut Document, action: &str, resources: bool| {
+        let request = serde_json::from_value(json!({
+            "version":1,"action":action,"base":doc.status().revision,"steps":[]
+        }))
+        .unwrap();
+        doc.execute_from(
+            Access {
+                resources,
+                ..Access::OWNER
+            },
+            request,
+            &RequestControl::default(),
+            &EventSource {
+                entry: EventEntry::Workbench,
+                ..Default::default()
+            },
+        )
+    };
+    for (action, snapshot) in [("undo", &before), ("redo", &after)] {
+        let status = d.status();
+        let bytes = d.export_fm();
+        let blocked = history(&mut d, action, false);
+        assert!(
+            !blocked.ok && blocked.events.is_empty() && blocked.results.is_empty(),
+            "{blocked:?}"
+        );
+        assert_eq!(d.status(), status);
+        assert_eq!(d.export_fm(), bytes);
+        let done = history(&mut d, action, true);
+        assert!(done.ok && done.events.len() == 1, "{done:?}");
+        check(&d, &done.events[0]);
+        assert!(d.reference_layer_materials(event, &[]).is_none());
+        assert_eq!(&d.export_fm(), snapshot);
+    }
+    let mut opened = Document::from_fm(&after).unwrap();
+    assert_eq!(opened.export_fm(), after);
+    assert!(opened.reference_layer_materials(event, &[]).is_none());
+    let only = opened.assign_reference_layer(&opened.status().revision, vec!["West".into()], "Layer 0", false);
+    assert!(only.ok && only.events.len() == 1, "{only:?}");
+    let single = &only.events[0];
+    assert_eq!(opened.reference_layer_materials(single, &[]).unwrap(), ["West"]);
+    expected["scene"]["reference_images"][0]["layer"] = json!("Layer 0");
+    compare(&opened, &expected);
+    let status = opened.status();
+    let denied = history(&mut opened, "undo", false);
+    assert!(!denied.ok && denied.events.is_empty());
+    assert_eq!(opened.status(), status);
+    compare(&opened, &expected);
+    let single_bytes = opened.export_fm();
+    // West is already on Layer 0. It still belongs to this selection.
+    let assign = |doc: &mut Document| {
+        doc.assign_reference_layer(&doc.status().revision, selected.clone(), "Layer 0", false)
+    };
+    let mixed = assign(&mut opened);
+    assert!(mixed.ok && mixed.events.len() == 1, "{mixed:?}");
+    assert!(mixed.events[0].changes.layers_added.is_empty());
+    check(&opened, &mixed.events[0]);
+    expected["scene"]["reference_images"][2]["layer"] = json!("Layer 0");
+    compare(&opened, &expected);
+    let status = opened.status();
+    let skip = assign(&mut opened);
+    assert!(
+        skip.ok && skip.events.is_empty() && skip.results.is_empty(),
+        "{skip:?}"
+    );
+    assert_eq!(opened.status(), status);
+    check(&opened, &mixed.events[0]);
+    compare(&opened, &expected);
+    let undo = history(&mut opened, "undo", true);
+    check(&opened, &undo.events[0]);
+    assert_eq!(opened.export_fm(), single_bytes);
+    let redo = history(&mut opened, "redo", true);
+    check(&opened, &redo.events[0]);
+    compare(&opened, &expected);
+    let reset = opened.export_fm();
+    let mut moved = Document::from_fm(&reset).unwrap();
+    apply(
+        &mut moved,
+        json!([{"op":"move_reference_image","material":"West","delta":[250,0,0]}]),
+        "apply",
+        false,
+        true,
+    );
+
+    expected["scene"]["reference_images"][0]["origin"] = json!([0.25, 0., 0.]);
+    compare(&moved, &expected);
+    let restored = history(&mut moved, "undo", true);
+    assert!(moved
+        .reference_layer_materials(&restored.events[0], &[])
+        .is_none());
+    assert_eq!(moved.export_fm(), reset);
+}
+
+#[test]
+fn reference_layer_rejects_invalid_keys_locked_pictures_and_blocked_layers_atomically() {
+    let (mut d, id) = layered_references();
+    let stale = d.status().revision;
+    apply(
+        &mut d,
+        json!([{"op":"define_material","name":"Ink","rgb":[50,100,150]}]),
+        "apply",
+        false,
+        true,
+    );
+    let before = d.export_fm();
+    let reject = |doc: &mut Document, keys: &[&str], layer: &str, create, stale_request| {
+        let status = doc.status();
+        let bytes = doc.export_fm();
+        let base = if stale_request { &stale } else { &status.revision };
+        let result = doc.assign_reference_layer(
+            base,
+            keys.iter().map(|s| (*s).to_owned()).collect(),
+            layer,
+            create,
+        );
+        assert!(
+            !result.ok && result.results.is_empty() && result.events.is_empty(),
+            "{result:?}"
+        );
+        assert_eq!(doc.status(), status);
+        assert_eq!(doc.export_fm(), bytes);
+    };
+    let pair = &["West", "East"][..];
+    reject(&mut d, pair, "Overlay", true, true);
+    for keys in [
+        &[][..],
+        &[""][..],
+        &["East", "East"][..],
+        &["West", "missing"][..],
+        &["West", "Ink"][..],
+        &["West", id.as_str().unwrap()][..],
+    ] {
+        reject(&mut d, keys, "Overlay", true, false);
+    }
+    for (name, create) in [("Plans", true), ("Missing", false), (" ", true)] {
+        reject(&mut d, pair, name, create, false);
+    }
+    for block in [
+        json!({"op":"set_reference_lock","material":"East","locked":true}),
+        json!({"op":"set_layer_state","name":"Plans","visible":false}),
+        json!({"op":"set_layer_state","name":"Plans","locked":true}),
+        json!({"op":"group_reference_image","material":"East"}),
+    ] {
+        apply(&mut d, json!([block]), "apply", false, true);
+        reject(&mut d, pair, "Overlay", true, false);
+        reject(&mut d, pair, "Plans", false, false);
+        reject(&mut d, &["East"], "Plans", false, false);
+        if block["op"] == "set_layer_state" {
+            reject(&mut d, &["West"], "Plans", false, false);
+        }
+        apply(&mut d, json!([]), "undo", false, true);
+        assert_eq!(d.export_fm(), before);
+    }
+}
+
 #[test]
 fn reference_multi_review_preserves_order_paint_and_history_and_rejects_stale_or_locked_rows() {
     for explode in [false,true] {
-        let mut d = Document::default();
-        apply(&mut d,json!([{"op":"rectangle","size":[1000,500]},
-            {"op":"define_layer","name":"Plans"}]),"apply",false,true);
-        for (name,x,opacity) in [("West",0,40),("Keep",1250,100),("East",2500,60)] {
-            if name=="East" {
-                apply(&mut d,json!([{"op":"activate_layer","name":"Plans"}]),"apply",false,true);
-            }
-            apply(&mut d,json!([{"op":"place_reference_image","name":name,
-                "origin":[x,0,0],"u":[1000,0,0],"v":[0,500,0],
-                "image":{"pixels":[2,1],"metres":[1,0.5],"rgba":"/wAAfwAA/wA="}}]),"apply",false,true);
-            if opacity != 100 {
-                apply(&mut d,json!([{"op":"set_reference_opacity","material":name,"percent":opacity}]),"apply",false,true);
-            }
-        }
-        apply(&mut d,json!([{"op":"activate_layer","name":"Layer 0"}]),"apply",false,true);
-        apply(&mut d,json!([{"op":"scale_reference_image","material":"East","anchor":[0.5,0.5],
-            "factors":[-1.,1.]}]),"apply",false,true);
+        let (mut d, _) = layered_references();
         let before = d.export_fm();
         let old:Value = serde_json::from_slice(&before).unwrap();
         let lock = json!([{"op":"lock_reference_images","materials":["East","West"]}]);
