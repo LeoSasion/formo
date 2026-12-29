@@ -484,7 +484,7 @@ impl Patch {
                     }))
     }
 
-    pub fn changes(&self, topology: bool, nested: &std::collections::HashSet<String>) -> Changes {
+    fn changes(&self, nested: &std::collections::HashSet<String>) -> Changes {
         let mut updated: Vec<_> = self.edited.iter().map(|e| e.after.id.clone()).collect();
         if !self.forks.links.is_empty() {
             let explicit: std::collections::HashSet<_> =
@@ -662,7 +662,6 @@ impl Patch {
             changes.layers_updated.extend_from_slice(&self.brick_users);
             changes.layers_updated.sort_unstable();
         }
-        changes.topics = self.topics(&changes, topology);
         changes
     }
 }
@@ -1972,11 +1971,13 @@ fn dispatch_with<H: Host>(
             {
                 None
             } else {
-                let mut delta = patch.changes(topology, &nested);
+                let mut delta = patch.changes(&nested);
                 delta.layer_template_changed = importing_layers;
                 delta.project_brick_changed = project_size;
                 delta.layer_face_opacity_changed = face_opacity_only && !delta.layers_updated.is_empty();
                 delta.layer_pen_changed = pens_only && !delta.layers_updated.is_empty();
+                // Derive subscription topics only once the command-specific flags are set.
+                delta.topics = patch.topics(&delta, topology);
                 if multi_ungroup
                     && (delta.reference_count() > formo_api::MAX_EVENT_REFERENCES
                         || delta.definitions.len() > formo_api::MAX_EVENT_DEFINITIONS)

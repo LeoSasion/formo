@@ -119,6 +119,23 @@ fn check_no_change(d: &mut Document, input: &Value) {
 }
 
 #[test]
+fn template_without_folders_still_reaches_document_subscriptions() {
+    use formo_api::EventTopic::{DocumentData, Layers};
+    let mut d = Document::default();
+    let template = json!({"ingetrazo_layers":1,"layers":[{"name":"Stone"}]});
+    for r in [
+        run(&mut d, Action::Apply, vec![import(&template)]),
+        run(&mut d, Action::Undo, vec![]),
+        run(&mut d, Action::Redo, vec![]),
+    ] {
+        assert_eq!(r.events.len(), 1);
+        let c = &r.events[0].changes;
+        assert!(c.layer_template_changed && !c.layer_folders_changed);
+        assert!(c.topics.contains(&Layers) && c.topics.contains(&DocumentData));
+    }
+}
+
+#[test]
 fn layer_template_merge_keeps_screen_state_and_records_one_reversible_event() {
     let mut d = model();
     let input = template();

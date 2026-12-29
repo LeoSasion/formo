@@ -726,6 +726,39 @@ fn bind_panels(dst: &Document, src: &Document) -> Result<GeometryClip, formo_api
 }
 
 #[test]
+fn model_insert_checks_named_line_colors_on_bind_and_each_placement() {
+    let mut src = source();
+    let line = json!({"op":"set_layer_linetype","name":"Frame","linetype":"dashed"});
+    let color = |name: &str, rgb: [f64; 3]| {
+        json!({"op":"set_line_type_color","name":name,"rgb":rgb})
+    };
+    let red = [1., 0., 0.];
+    let blue = [0., 0., 1.];
+    apply(&mut src, json!([line, color("Frame", red)]));
+    let mut dst = target(&["Building", "Facade", "Frame"]);
+    // A missing named layer still resolves the target project's dashed pen.
+    assert_eq!(bind_panels(&dst, &src).err().unwrap().code, "layer");
+    apply(&mut dst, json!([
+        {"op":"define_layer","name":"Sample"},
+        {"op":"set_layer_linetype","name":"Sample","linetype":"dashed"},
+        color("Sample", red)
+    ]));
+    let clip = bind_panels(&dst, &src).unwrap();
+    let first = dst.paste_geometry(&dst.status().revision, &[], &clip, [0., 2., 0.]);
+    assert!(first.ok, "{first:?}");
+    let bound = bind_panels(&dst, &src).unwrap();
+    apply(&mut dst, json!([color("Sample", blue)]));
+    let before = (dst.status(), dst.export_fm());
+    assert_eq!(bind_panels(&dst, &src).err().unwrap().code, "layer");
+    for old in [&clip, &bound] {
+        let r = dst.paste_geometry(&dst.status().revision, &[], old, [0., 4., 0.]);
+        assert!(!r.ok && r.events.is_empty());
+        assert_eq!(r.error.unwrap().code, "conflict");
+        assert_eq!((dst.status(), dst.export_fm()), before);
+    }
+}
+
+#[test]
 fn layer_face_opacity_insert_keeps_shared_definition_and_full_new_layer_style() {
     let mut src = source();
     apply(

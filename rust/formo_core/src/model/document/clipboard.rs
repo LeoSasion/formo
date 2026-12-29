@@ -65,7 +65,8 @@ struct LayerPaths {
     bricks: HashMap<String, Vec<BoundBrick>>,
     // Insertion requires named source layers to match, even when nothing
     // needs importing. Ordinary clipboard copies use the receiving style.
-    matched: HashMap<String, formo_api::Layer>,
+    // Built-in line colours are project settings, separate from Layer.
+    matched: HashMap<String, (formo_api::Layer, Option<[f64; 3]>)>,
 }
 
 // Cross-project transfers retain the receiving layer's style. Compare only
@@ -156,8 +157,10 @@ impl LayerPaths {
                     return fail("layer_print", "Match layer printing in both projects.");
                 }
                 self.check_brick(doc, layer)?;
-                if self.matched.get(&layer.name).is_some_and(|bound| bound != layer) {
-                    return fail("conflict", "Insert with unchanged project layer settings.");
+                if let Some((bound, colour)) = self.matched.get(&layer.name) {
+                    if bound != layer || doc.lines.color(layer) != *colour {
+                        return fail("conflict", "Insert with unchanged project layer settings and line colours.");
+                    }
                 }
                 found += 1;
                 filed += usize::from(expected.is_some());
@@ -490,14 +493,18 @@ impl Document {
             if !layer.writable() || layer.pat.is_some() || layer.lin.is_some() {
                 return fail("layer", "Check locked layers and external pattern definitions.");
             }
+            let colour = source.lines.color(layer);
+            if self.lines.color(layer) != colour {
+                return fail("layer", "Match the line type colours in both projects.");
+            }
             if let Some(other) = existing.get(&layer.name) {
                 if *other != layer {
                     return fail("layer", "Match the layer settings in both projects.");
                 }
-                matched.insert(layer.name.clone(), layer.clone());
             } else {
                 additions.layers.push(layer.clone());
             }
+            matched.insert(layer.name.clone(), (layer.clone(), colour));
         }
         if !matched.is_empty() {
             Arc::make_mut(&mut clip.layer_paths).matched = matched;
