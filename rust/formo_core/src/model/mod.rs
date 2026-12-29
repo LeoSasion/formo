@@ -373,6 +373,8 @@ struct Patch {
     hidden_in: Option<Vec<String>>,
     #[serde(skip)]
     texture: Option<textures::Change>,
+    #[serde(skip)]
+    reference_images: Option<Vec<textures::Reference>>,
     site: Option<survey::Book>,
     removes_route: bool,
     #[serde(skip)]
@@ -411,6 +413,7 @@ impl Patch {
             || self.patterns.is_some()
             || self.lines.is_some()
             || self.texture.is_some()
+            || self.reference_images.is_some()
             || self.site.is_some()
             || self.dimension_edit.is_some()
             || self.leader.is_some()
@@ -520,6 +523,7 @@ impl Patch {
             patterns_changed: self.patterns.is_some(),
             line_types_changed: self.lines.is_some(),
             scenes_changed: self.scenes.is_some() || self.pane_style.is_some(),
+            reference_images_changed: self.reference_images.is_some(),
             site_changed:self.site.is_some(),
             labels_changed: self.leader.is_some(),
             guides_changed: !self.guide_moves.is_empty()
@@ -632,6 +636,9 @@ trait Host {
         None
     }
     fn textures(&self) -> Option<&textures::Library> {
+        None
+    }
+    fn reference_images(&self) -> Option<&[textures::Reference]> {
         None
     }
     fn site(&self) -> Option<&survey::Book> {
@@ -998,6 +1005,12 @@ fn dispatch_with<H: Host>(
 ) -> Result<Reply> {
     use Action::*;
     control.check()?;
+    if request.steps.iter().any(|s| matches!(s, Step::PlaceReferenceImage { .. } | Step::SetReferenceOpacity { .. }))
+        && (request.steps.len() != 1 || source.entry != EventEntry::Workbench
+            || source.plugin_command.is_some() || !access.resources || request.base.is_none())
+    {
+        return fail("permission", "Edit one reference image in the current workbench document.");
+    }
     let requires_write_grant = request.requires_write_grant();
     let Request {
         version,

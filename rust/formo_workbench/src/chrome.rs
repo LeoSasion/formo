@@ -136,6 +136,36 @@ pub(crate) static HAN_MEDIUM: &[u8] = include_bytes!("../../../resources/fonts/S
 #[cfg(target_arch = "wasm32")]
 pub(crate) static HAN_MEDIUM: &[u8] = include_bytes!("../assets/ui-medium.otf");
 
+// The installed Windows UI font covers scripts missing from the bundled
+// families. Never package it or change the fonts used for model outlines.
+#[cfg(windows)]
+fn windows_ui_fallback() -> Option<Arc<FontData>> {
+    use std::{io::Read, sync::OnceLock};
+    static FONT: OnceLock<Option<Arc<FontData>>> = OnceLock::new();
+    FONT.get_or_init(|| {
+        let dir = std::path::PathBuf::from(std::env::var_os("WINDIR")?).join("Fonts");
+        ["segoeui.ttf", "arial.ttf"].into_iter().find_map(|file| {
+            use ab_glyph::Font;
+            let mut bytes = Vec::new();
+            const MAX: u64 = 4 * 1024 * 1024;
+            std::fs::File::open(dir.join(file))
+                .ok()?
+                .take(MAX + 1)
+                .read_to_end(&mut bytes)
+                .ok()?;
+            if bytes.len() as u64 > MAX {
+                return None;
+            }
+            let face = ab_glyph::FontRef::try_from_slice(&bytes).ok()?;
+            if face.glyph_id('א').0 == 0 {
+                return None;
+            }
+            Some(Arc::new(FontData::from_owned(bytes)))
+        })
+    })
+    .clone()
+}
+
 pub(crate) fn setup(ctx: &Context) {
     ctx.set_theme(egui::Theme::Light);
     let mut fonts = egui::FontDefinitions::default();
@@ -186,6 +216,18 @@ pub(crate) fn setup(ctx: &Context) {
     let proportional = fonts.families.get_mut(&FontFamily::Proportional).unwrap();
     proportional.insert(0, "Inter".into());
     proportional.push("Source Han Sans".into());
+    #[cfg(windows)]
+    if let Some(data) = windows_ui_fallback() {
+        let key = "Windows UI fallback";
+        fonts.font_data.insert(key.into(), data);
+        for family in [
+            FontFamily::Proportional,
+            heading_family(),
+            document_bold_family(),
+        ] {
+            fonts.families.entry(family).or_default().push(key.into());
+        }
+    }
     ctx.set_fonts(fonts);
     let mut style = egui::Style::default();
     style.visuals = egui::Visuals::light();
@@ -970,11 +1012,19 @@ mod tests {
             );
             ctx.fonts_mut(|fonts| {
                 assert!(fonts.has_glyphs(&heading, "View properties 视图属性"));
+                let expected = vec!["Inter Medium", "Source Han Sans Medium"];
+                #[cfg(windows)]
+                let expected = if windows_ui_fallback().is_some() {
+                    assert!(fonts.has_glyphs(&heading, "אב"));
+                    assert!(fonts.has_glyphs(&egui::FontId::proportional(14.), "אב"));
+                    let mut with_fallback = expected;
+                    with_fallback.push("Windows UI fallback");
+                    with_fallback
+                } else {
+                    expected
+                };
                 let families = &fonts.definitions().families;
-                assert_eq!(
-                    families[&heading.family],
-                    ["Inter Medium", "Source Han Sans Medium"]
-                );
+                assert_eq!(families[&heading.family], expected);
                 assert_eq!(families[&document_bold_family()][0], "Inter Bold");
             });
         });

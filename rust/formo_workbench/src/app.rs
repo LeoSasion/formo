@@ -1847,6 +1847,10 @@ impl Workbench {
                 .set_scene_update(mesh, snapshot.group_splices.as_deref(), keep_frame);
             self.sync_view_geometry(keep_frame);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if native_edit && !replaced {
+            self.refresh_reference_selection();
+        }
         if refresh_appearance && (!self.is_native() || replaced) {
             self.load_view_appearance(snapshot.appearance, snapshot.pane_appearance, replaced);
         }
@@ -2509,6 +2513,8 @@ impl Workbench {
     }
 
     fn begin_selection_change(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        { self.reference_image.selected = None; }
         #[cfg(not(target_arch = "wasm32"))]
         self.end_terrain_build();
         if matches!(self.tool, Tool::Scale | Tool::Move | Tool::Rotate) {
@@ -3873,6 +3879,11 @@ impl Workbench {
                 }
                 if self.follow_me.take().is_some() {
                     self.error = None;
+                    return None;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.current_reference().is_some() {
+                    self.reference_image.selected = None;
                     return None;
                 }
                 if self.reference_image.active() {

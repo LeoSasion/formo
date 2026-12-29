@@ -13,7 +13,7 @@ impl Geometry {
         }
     }
 
-    pub(super) fn image_plane(&self, ray: Ray) -> Option<ConstructionHit<'static>> {
+    pub(super) fn image_hit(&self, ray: Ray) -> Option<(f32, &material::ReferenceImage)> {
         // Match Qt's tie break: the last image drawn wins at equal depths.
         let mut closest = ray.limit;
         let mut hit = None;
@@ -24,20 +24,41 @@ impl Geometry {
             };
             if depth <= closest {
                 closest = depth;
-                hit = Some(ConstructionHit {
-                    source: Default::default(),
-                    region: None,
-                    point: ConstructionPoint {
-                        position: (ray.origin + ray.direction * depth).to_array(),
-                        normal: (b - a).cross(d - a).normalize_or_zero().to_array(),
-                    },
-                    inference: None,
-                    object: None,
-                    edge: None,
-                });
+                hit = Some((depth, image));
             }
         }
         hit
+    }
+
+    pub(super) fn front_image(&self, ray: Ray, face: Option<f32>) -> Option<(f32, &material::ReferenceImage)> {
+        // Coplanar faces take precedence over the underlay (Qt image_in_front_of).
+        self.image_hit(ray).filter(|(depth, _)| {
+            face.is_none_or(|d| *depth < d - 1e-4_f32.max(1e-5 * d.abs()))
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn reference_under(&self, ray: Ray) -> Option<&material::ReferenceImage> {
+        self.front_image(ray, self.first_hit(ray).map(|hit| hit.0)).map(|(_, image)| image)
+    }
+
+    pub(super) fn trace_surface(&self, ray: Ray) -> Option<ConstructionHit<'_>> {
+        let face = self.surface_depth(ray);
+        let Some((depth, image)) = self.front_image(ray, face.as_ref().map(|p| p.0)) else {
+            return face.map(|(_, hit)| hit);
+        };
+        let [a, b, _, d] = image.corners.map(Vec3::from_array);
+        Some(ConstructionHit {
+            source: Default::default(),
+            region: None,
+            point: ConstructionPoint {
+                position: (ray.origin + ray.direction * depth).to_array(),
+                normal: (b - a).cross(d - a).normalize_or_zero().to_array(),
+            },
+            inference: None,
+            object: None,
+            edge: None,
+        })
     }
 }
 
@@ -74,5 +95,5 @@ fn scan_plane_is_traceable_but_image_edges_do_not_become_edit_targets() {
     geometry.reference_images[0].snap = false;
     geometry.collect_image_borders();
     assert!(geometry.image_borders.is_empty());
-    assert!(geometry.image_plane(inside.ray()).is_some());
+    assert!(geometry.trace_surface(inside.ray()).is_some());
 }

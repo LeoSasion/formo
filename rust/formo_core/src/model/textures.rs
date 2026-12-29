@@ -72,6 +72,14 @@ impl Tile {
         })
     }
 
+    pub(super) fn faded(&self, percent: u8) -> Result<Self> {
+        let mut bytes = self.rgba.to_vec();
+        for alpha in bytes.iter_mut().skip(3).step_by(4) {
+            *alpha = ((u16::from(*alpha) * u16::from(percent) + 50) / 100) as u8;
+        }
+        Self::from_pixels(self.pixels, self.metres, bytes)
+    }
+
     pub fn mapping(&self, normal: [f64; 3], map: Option<&formo_api::TextureMap>) -> [f64; 8] {
         map.and_then(|m| m.uvw).unwrap_or_else(|| {
             let [[a, b, c], [d, e, f]] = self.gradients(normal);
@@ -87,8 +95,82 @@ impl Tile {
     }
 }
 
+/// A construction image is a placed raster, never editable mesh geometry.
+/// Its unique material owns the bounded pixels and follows resource renames.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reference {
+    pub material: String,
+    #[serde(default = "opaque", skip_serializing_if = "is_opaque")]
+    pub opacity: u8,
+    pub layer: String,
+    pub origin: [f64; 3],
+    pub u: [f64; 3],
+    pub v: [f64; 3],
+}
+
+fn opaque() -> u8 { 100 }
+fn is_opaque(value: &u8) -> bool { *value == opaque() }
+
+impl Reference {
+    pub(super) const MAX_COUNT: usize = 256;
+
+    pub fn corners(&self) -> [[f32; 3]; 4] {
+        use sculta_core::math::Vec3 as V;
+        let [o, u, v] = [self.origin, self.u, self.v].map(V::from_array);
+        [o, o + u, o + u + v, o + v].map(|p| p.to_array().map(|x| x as f32))
+    }
+
+    pub(super) fn valid(&self, metres: [f64; 2]) -> bool {
+        use sculta_core::math::Vec3 as V;
+        let [u, v] = [self.u, self.v].map(V::from_array);
+        if !(5..=100).contains(&self.opacity) {
+            return false;
+        }
+        let lengths = [u, v].map(|a| a.dot(a).sqrt());
+        if !lengths.into_iter().zip(metres).all(|(l, m)| {
+            (0.0001..=1e5).contains(&l) && (l - m).abs() <= 1e-6 * l
+        }) || u.dot(v).abs() > 1e-6 * lengths[0] * lengths[1] {
+            return false;
+        }
+        let corners = self.corners();
+        if !corners.iter().flatten().all(|p| p.is_finite()) {
+            return false;
+        }
+        let [a, b, c, d] = corners.map(|p| V::from_array(p.map(f64::from)));
+        // Reject placements that lose a short side at viewport precision.
+        [b - a, c - d, d - a, c - b].into_iter().zip([u, u, v, v]).all(|(stored, axis)| {
+            let error = stored - axis;
+            error.dot(error) <= 1e-8 * axis.dot(axis)
+        })
+    }
+
+    pub fn sample(&self) -> Sample {
+        use sculta_core::math::Vec3 as V;
+        let [o, u, v] = [self.origin, self.u, self.v].map(V::from_array);
+        let n = u.cross(v).normalized();
+        let det = u.dot(v.cross(n));
+        let row = |g: V| {
+            let [x, y, z] = g.to_array();
+            [x, y, z, -g.dot(o)]
+        };
+        let [a, b, c, s] = row(v.cross(n) / det);
+        let [d, e, f, t] = row(n.cross(u) / det);
+        let mut sample = Sample::new(
+            formo_api::Placement {
+                origin: [0.; 3],
+                frame: formo_api::Frame([[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]),
+            },
+            self.origin, n.to_array(), [a, b, c, s, d, e, f, t],
+        );
+        sample.reference_opacity = (self.opacity < 100).then_some(self.opacity);
+        sample
+    }
+}
+
 /// Sampled appearance survives a new target pick without keeping the source mesh alive.
 pub struct Sample {
+    pub reference_opacity: Option<u8>,
     place: formo_api::Placement,
     anchor: [f64; 3],
     normal: [f64; 3],
@@ -108,6 +190,7 @@ impl Sample {
         uv: [f64; 8],
     ) -> Self {
         Self {
+            reference_opacity: None,
             place,
             anchor,
             normal,
@@ -463,6 +546,14 @@ impl Library {
         }
         Ok(())
     }
+    pub(super) fn add_sample(&self, name: String, tile: Tile) -> Result<Change> {
+        if self.get(&name).is_some() {
+            return fail("material_exists", "Do not replace a texture while sampling.");
+        }
+        self.check(&name, &tile)?;
+        Ok(Change { name, exchange: Some(Arc::new(tile)), removing: false })
+    }
+
     pub(super) fn change(
         &self,
         name: String,

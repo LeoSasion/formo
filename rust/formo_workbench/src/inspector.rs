@@ -1729,10 +1729,11 @@ impl Workbench {
                         if let Some(icon) = self.icons.image("tree_cube", 18.0) {
                             icon.paint_at(ui, Rect::from_center_size(center, Vec2::splat(18.0)));
                         }
+                        let display_name = outliner_display_name(&name);
                         row_label(
                             ui,
                             row.rect,
-                            &name,
+                            &display_name,
                             38.0,
                             FontId::proportional(text_size),
                             if editable || (group && !hidden && !locked) {
@@ -1920,7 +1921,7 @@ impl Workbench {
                                 }
                             }
                         }
-                        chrome::context_menu(&row.on_hover_text(&name)).show(|ui| {
+                        chrome::context_menu(&row.on_hover_text(display_name.as_ref())).show(|ui| {
                             #[cfg(not(target_arch = "wasm32"))]
                             if self.is_native() && self.edit_instances.is_none()
                                 && self.outliner_groups.iter().any(|g| g.id == id && g.definition.is_some())
@@ -2605,7 +2606,11 @@ impl Workbench {
             })
         };
         let plane = self.annotations.selected_plane_info();
-        let prefer_palette = plane.is_none() && !guides
+        #[cfg(not(target_arch = "wasm32"))]
+        let has_reference = self.current_reference().is_some();
+        #[cfg(target_arch = "wasm32")]
+        let has_reference = false;
+        let prefer_palette = !has_reference && plane.is_none() && !guides
             && labels == 0
             && (compact_outliner(ui) || short_outliner(ui))
             && !self.materials.is_empty()
@@ -2620,6 +2625,21 @@ impl Workbench {
         )
         .0
         {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(image) = self.current_reference().cloned() {
+            field(ui, self.t("Reference image", "参考图片"), &image.material, None, false);
+            field(ui, self.t("Layer", "图层"), &image.layer, None, false);
+            let percent = format!("{}%", image.opacity);
+            let opacity = field(ui, self.t("Opacity", "不透明度"), &percent, None, self.can_edit_reference(&image));
+            #[cfg(feature = "qa-benchmark")]
+            if ui.clip_rect().contains(opacity.rect.center()) {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-ref-entity-opacity"), opacity.rect.center()));
+            }
+            if opacity.clicked() {
+                self.edit_reference_opacity(image);
+            }
             return;
         }
         if let Some((name,symbol,active,frame))=plane {
@@ -3245,6 +3265,29 @@ pub(super) fn collection_row(
         row_response(ui, rect, label, selected, controls, draggable),
         rect,
     )
+}
+
+// egui draws the supplied characters from left to right. Only reorder the
+// painted label and tooltip. Editing, filtering and accessibility need source text.
+fn outliner_display_name(name: &str) -> std::borrow::Cow<'_, str> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use unicode_bidi::{BidiClass, ParagraphBidiInfo, bidi_class};
+        if name.chars().any(|c| {
+            matches!(bidi_class(c), BidiClass::R | BidiClass::AL | BidiClass::RLO)
+        }) {
+            return ParagraphBidiInfo::new(name, None).reorder_line(0..name.len());
+        }
+    }
+    std::borrow::Cow::Borrowed(name)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn outliner_mixed_sign_shows_visual_order_without_renaming_letters() {
+    let name = "A \u{05d0}\u{05d1} 12 方";
+    assert_eq!(outliner_display_name(name), "A 12 \u{05d1}\u{05d0} 方");
+    assert!(matches!(outliner_display_name("Wall 墙"), std::borrow::Cow::Borrowed(_)));
 }
 
 fn row_response(

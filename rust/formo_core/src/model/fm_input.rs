@@ -138,6 +138,7 @@ pub(super) struct Loaded {
     pub sections: Vec<super::cuts::Section>,
     pub named_scenes: super::scenes::Book,
     pub textures: super::textures::Library,
+    pub reference_images: Vec<super::textures::Reference>,
     pub site: super::survey::Book,
     pub text_labels: Vec<super::leaders::Leader>,
     pub objects: Vec<Creation>,
@@ -192,6 +193,8 @@ struct Scene {
     site: super::survey::Book,
     #[serde(default)]
     material_images: super::textures::Library,
+    #[serde(default)]
+    reference_images: Vec<super::textures::Reference>,
     #[serde(default)]
     text_labels: Vec<super::leaders::Leader>,
     #[serde(default)]
@@ -1001,6 +1004,12 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         mut scene,
     } = serde_json::from_slice(&text).map_err(|_| unsupported())?;
     let igz_format = match (igz_format, scene_format, scene.kept_components.is_empty()) {
+        (super::fm::FADED_REFERENCE_FORMAT, Some(format), _) if scene.reference_images.iter().any(|r| r.opacity != 100)
+            && format < super::fm::KEPT_FORMAT => format,
+        (super::fm::REFERENCE_FORMAT, Some(format), _) if !scene.reference_images.is_empty()
+            && scene.reference_images.iter().all(|r| r.opacity == 100)
+            && format < super::fm::KEPT_FORMAT => format,
+        _ if !scene.reference_images.is_empty() => return Err(unsupported()),
         (super::fm::KEPT_FORMAT, Some(format), false) if format < super::fm::KEPT_FORMAT => format,
         (format, None, true) if format < super::fm::KEPT_FORMAT => format,
         _ => return Err(unsupported()),
@@ -1291,6 +1300,15 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
             return Err(unsupported());
         }
     }
+    let mut placed = HashSet::new();
+    if scene.reference_images.len() > super::textures::Reference::MAX_COUNT
+        || scene.reference_images.iter().any(|row| {
+            !names.contains(row.layer.as_str()) || !placed.insert(&row.material)
+                || !scene.material_images.get(&row.material).is_some_and(|t| row.valid(t.metres))
+        })
+    {
+        return Err(unsupported());
+    }
     if !scene.material_images.is_empty()
         && (igz_format < super::fm::TEXTURE_FORMAT
             || scene
@@ -1415,6 +1433,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Loaded> {
         guides: scene.guides,
         sections: scene.sections,
         named_scenes: scene.named_scenes,
+        reference_images: scene.reference_images,
         textures: scene.material_images,
         site: scene.site,
         text_labels: scene.text_labels,

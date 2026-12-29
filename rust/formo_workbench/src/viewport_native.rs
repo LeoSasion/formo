@@ -1352,6 +1352,26 @@ impl RenderScene {
             scene.scale_boxes = drawing.closed_boxes(focus.rows.clone(), focus.depth);
         }
         let show_context = focus.frame.is_none() || !prefs.hides(false);
+        if show_context {
+            for row in drawing.reference_images {
+                if !visible(Some(&row.layer)) {
+                    continue;
+                }
+                let Some(tile) = drawing.textures.get(&row.material) else { continue };
+                let corners = row.corners();
+                // Avoid picking or showing a full raster through a section.
+                if !corners.iter().all(|p| drawing.cuts.contains(*p)) {
+                    continue;
+                }
+                scene.reference_images.push(super::material::ReferenceImage {
+                    source: Some(row.clone()),
+                    texture: tile.id.clone(),
+                    corners,
+                    snap: true,
+                    opacity: f32::from(row.opacity) / 100.,
+                });
+            }
+        }
         scene.guides = drawing
             .guides
             .iter()

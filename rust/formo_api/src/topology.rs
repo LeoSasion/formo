@@ -354,6 +354,9 @@ pub enum TopologyEdit {
     /// Workbench eyedropper. One checked definition-local placement per original face.
     PaintSample {
         material: String,
+        /// A faded construction image needs a separate swatch at paint time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference_opacity: Option<u8>,
         back: bool,
         placements: Vec<(usize, [f64; 8])>,
     },

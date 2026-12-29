@@ -174,6 +174,9 @@ impl Suites {
                     | "terrain-build"
                     | "paint-sample"
                     | "texture-pins"
+                    | "reference-image"
+                    | "solid-mixed"
+                    | "reference-opacity"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"
@@ -3757,7 +3760,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 12277 {
+        while n == 0 && self.clipboard_phase < 12523 {
             let (name, end) = match self.clipboard_phase {
                 0..=1129 => ("clipboard", 1130),
                 1130..=1162 => ("scenes", 1163),
@@ -3958,7 +3961,10 @@ impl Replay {
                 11959..=12062 => ("terrain-contour", 12063),
                 12063..=12176 => ("terrain-build", 12177),
                 12177..=12215 => ("paint-sample", 12216),
-                _ => ("texture-pins", 12277),
+                12216..=12276 => ("texture-pins", 12277),
+                12277..=12337 => ("reference-image", 12338),
+                12338..=12401 => ("solid-mixed", 12402),
+                _ => ("reference-opacity", 12523),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4094,6 +4100,8 @@ impl Replay {
                     let steps = if name == "brick-honeycomb" { 71 } else { 79 };
                     self.brick_detail_cycle(ctx, raw, name, self.clipboard_phase - (end - steps))?
                 }
+                "reference-image" => self.reference_image_cycle(ctx, raw, self.clipboard_phase - 12277, "reference-image.fm")?,
+                "reference-opacity" => self.reference_opacity_cycle(ctx, raw, self.clipboard_phase - 12402)?,
                 "texture-pins" => self.texture_pins_cycle(ctx, raw, self.clipboard_phase - 12216)?,
                 "paint-sample" => self.paint_sample_cycle(ctx, raw, self.clipboard_phase - 12177)?,
                 "terrain-build" => self.terrain_build_cycle(ctx, raw, self.clipboard_phase - 12063)?,
@@ -4104,8 +4112,10 @@ impl Replay {
                         return Ok(false);
                     }
                 }
-                "solid-text" => {
-                    if !self.solid_text_cycle(ctx, raw, self.clipboard_phase - 11758)? {
+                "solid-text" | "solid-mixed" => {
+                    let mixed = name == "solid-mixed";
+                    let start = if mixed { 12338 } else { 11758 };
+                    if !self.solid_text_cycle(ctx, raw, self.clipboard_phase - start, mixed)? {
                         return Ok(false);
                     }
                 }
@@ -4436,6 +4446,9 @@ impl Replay {
                     | "terrain-build"
                     | "paint-sample"
                     | "texture-pins"
+                    | "reference-image"
+                    | "solid-mixed"
+                    | "reference-opacity"
                     | "pane-fit"
                     | "brick-honeycomb"
                     | "brick-block"

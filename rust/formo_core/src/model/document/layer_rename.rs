@@ -49,6 +49,7 @@ pub(in crate::model) struct ResourceRename {
     meshes: BTreeMap<String, [Mesh; 2]>,
     pub(in crate::model) definitions: BTreeSet<String>,
     pub(in crate::model) placements: BTreeSet<String>,
+    reference_images: bool,
     guides: bool,
     labels: bool,
 }
@@ -175,6 +176,10 @@ impl ResourceRename {
             meshes,
             definitions,
             placements,
+            reference_images: doc.reference_images.iter().any(|r| match kind {
+                ResourceKind::Layer => r.layer == old,
+                ResourceKind::Material => r.material == old,
+            }),
             guides: kind == ResourceKind::Layer
                 && doc.guides.iter().any(|g| g.layer.as_deref() == Some(old)),
             labels: kind == ResourceKind::Layer
@@ -194,6 +199,7 @@ impl ResourceRename {
             }
         }
         changes.updated.clone_from(&self.roots);
+        changes.reference_images_changed = self.reference_images;
         changes.guides_changed = self.guides;
         changes.labels_changed = self.labels;
     }
@@ -209,6 +215,15 @@ impl ResourceRename {
                 label.clone_from(new);
             }
         };
+        for row in &mut doc.reference_images {
+            let key = match self.kind {
+                ResourceKind::Layer => &mut row.layer,
+                ResourceKind::Material => &mut row.material,
+            };
+            if key == old {
+                key.clone_from(new);
+            }
+        }
         if self.kind == ResourceKind::Material {
             let (index, _, color) = doc
                 .materials

@@ -67,6 +67,8 @@ pub(super) const LIN_FORMAT: u8 = 28;
 pub(super) const LINE_COLOR_FORMAT: u8 = 29;
 pub(super) const LINE_TEXT_FORMAT: u8 = 30;
 pub(super) const KEPT_FORMAT: u8 = 31;
+pub(super) const REFERENCE_FORMAT: u8 = 32;
+pub(super) const FADED_REFERENCE_FORMAT: u8 = 33;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
@@ -155,6 +157,7 @@ pub(super) struct Presentation<'a> {
     pub line_types: &'a super::lin::Styles,
     pub named_scenes: &'a super::scenes::Book,
     pub textures: &'a super::textures::Library,
+    pub reference_images: &'a [super::textures::Reference],
     pub site: &'a super::survey::Book,
     pub guides: &'a [formo_api::ConstructionGuide],
     pub workbench: Option<&'a super::fm_input::Workbench>,
@@ -232,6 +235,8 @@ pub(super) fn snapshot<'a>(
         legacy_scenes: Option<&'a super::scenes::qt::Legacy>,
         #[serde(skip_serializing_if = "super::textures::Library::is_empty")]
         material_images: &'a super::textures::Library,
+        #[serde(skip_serializing_if = "<[super::textures::Reference]>::is_empty")]
+        reference_images: &'a [super::textures::Reference],
         #[serde(skip_serializing_if = "super::survey::Book::empty")]
         site: &'a super::survey::Book,
         #[serde(skip_serializing_if = "<[super::leaders::Leader]>::is_empty")]
@@ -527,6 +532,7 @@ pub(super) fn snapshot<'a>(
         line_types: library,
         named_scenes,
         textures,
+        reference_images,
         site,
         text_labels,
     } = presentation;
@@ -618,8 +624,12 @@ pub(super) fn snapshot<'a>(
     };
     File {
         app_version: workbench.map_or(env!("CARGO_PKG_VERSION"), |m| &m.version),
-        igz_format: if kept.is_empty() { scene_format } else { KEPT_FORMAT },
-        scene_format: (!kept.is_empty()).then_some(scene_format),
+        igz_format: if reference_images.iter().any(|r| r.opacity != 100) {
+            FADED_REFERENCE_FORMAT
+        } else if !reference_images.is_empty() {
+            REFERENCE_FORMAT
+        } else if kept.is_empty() { scene_format } else { KEPT_FORMAT },
+        scene_format: (!kept.is_empty() || !reference_images.is_empty()).then_some(scene_format),
         base_format: (include_colors
             || include_lin
             || line_types
@@ -638,6 +648,7 @@ pub(super) fn snapshot<'a>(
             named_scenes,
             legacy_scenes: workbench.and_then(|w| w.legacy_scenes.as_deref()),
             material_images: textures,
+            reference_images,
             site,
             text_labels,
             north_deg: ctx.north_deg.filter(|v| *v != 0.),

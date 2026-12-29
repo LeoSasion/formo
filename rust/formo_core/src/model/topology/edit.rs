@@ -900,7 +900,11 @@ pub(super) fn apply(
                 super::subset::Mode::Erase
             },
         ),
+        TopologyEdit::PaintSample { reference_opacity: Some(_), .. } => {
+            return fail("reference_image", "Resolve reference paint in the document.");
+        }
         TopologyEdit::PaintSample {
+            reference_opacity: None,
             material,
             back,
             placements,

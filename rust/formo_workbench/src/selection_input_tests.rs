@@ -17378,6 +17378,195 @@ fn native_texture_copy_array_group_and_erase_keep_original_stationary() {
     }
 }
 
+#[test]
+fn native_reference_image_opacity_select_cancel_sample_and_reopen() {
+    let mut t = InputTest::new();
+    t.app.test_reference_image(&Workbench::test_stripe_png(), "Survey.png");
+    t.step(vec![]);
+    t.click(1.5, 0.);
+    t.click(2.5, 0.5);
+    t.step(vec![]);
+    t.view(crate::viewport::CubeFace::Top);
+    t.click(1.75, 0.25);
+    assert!(t.app.current_reference().is_none() && t.app.part_selection.is_some());
+    t.click(2.25, 0.25);
+    assert!(t.app.current_reference().is_some() && t.app.selected.is_empty());
+    assert!(t.app.part_selection.is_none() && !t.app.enabled(Action::Delete, &t.ctx));
+    t.key(Key::Escape);
+    assert!(t.app.current_reference().is_none());
+    let placed = t.saved_scene();
+    for cancel in [true, false] {
+        t.context_item([2.25, 0.25, 0.], "Image opacity…");
+        t.step(vec![]);
+        assert!(t.app.dialog.is_some());
+        assert_eq!(t.saved_scene(), placed);
+        t.dialog_key(if cancel { Key::Escape } else { Key::Enter }, Some("40"));
+        t.step(vec![]);
+        assert!(t.app.dialog.is_none());
+        if cancel { assert_eq!(t.saved_scene(), placed); }
+    }
+    let faded = t.saved_scene();
+    assert_eq!(faded["reference_images"][0]["opacity"],40,"{:?}",t.app.error);
+    assert_eq!(t.app.current_reference().map(|p| p.opacity), Some(40));
+    t.click(0.5, 0.5);
+    assert!(t.app.current_reference().is_none() && t.app.part_selection.is_some());
+    assert_eq!(faded["protos"],placed["protos"]);
+    assert_eq!(faded["material_images"],placed["material_images"]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),placed);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(),faded);
+    t.view(crate::viewport::CubeFace::Top);
+    t.key(Key::B);
+    t.app.paint_sample_armed = true;
+    t.click(2.25,0.25);
+    t.click(0.5,0.5);
+    t.step(vec![]);
+    let paint = t.saved_scene();
+    assert_eq!(paint["material_images"].as_array().unwrap().len(),2,"{:?}", t.app.error);
+    assert_eq!(paint["material_images"][1][1]["rgba"],"/wAAZgAA/2Y=");
+    assert_eq!(paint["protos"][0]["faces"][0]["mat"],"Survey · 40%");
+    assert_eq!(paint["protos"][0]["faces"][1],placed["protos"][0]["faces"][1]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(),faded);
+    t.app.run(&t.ctx,Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(),paint);
+}
+
+#[test]
+fn native_reference_image_place_sample_paint_and_reopen() {
+    let mut t = InputTest::new();
+    assert!(t.app.enabled(Action::ImportImage, &t.ctx));
+    let before = t.saved_scene();
+    for cancel in [true, false] {
+        t.app.test_reference_image(&Workbench::test_stripe_png(), "Survey.png");
+        t.step(vec![]);
+        assert!(t.app.reference_image.active());
+        t.click(1.5, 0.);
+        assert!(t.app.reference_image.sizing(), "{:?}", t.app.error);
+        t.hover([2.5, 0.5, 0.]);
+        assert_eq!(t.saved_scene(), before);
+        if cancel {
+            t.key(Key::Escape);
+            assert!(!t.app.reference_image.active());
+            assert_eq!(t.saved_scene(), before);
+        } else {
+            t.click(2.5, 0.5);
+            t.step(vec![]);
+        }
+    }
+    let placed = t.saved_scene();
+    assert_eq!(placed["reference_images"][0]["material"], "Survey", "{:?}", t.app.error);
+    assert_eq!(placed["protos"], before["protos"]);
+    assert_eq!(placed["groups"], before["groups"]);
+    assert_eq!(placed["material_images"][0][1]["rgba"], "/wAA/wAA//8=");
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), before);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), placed);
+    t.view(crate::viewport::CubeFace::Top);
+    t.key(Key::B);
+    t.app.paint_sample_armed = true;
+    t.click(1.75, 0.25);
+    assert!(t.app.paint_default, "coplanar face wins");
+    t.app.paint_sample_armed = true;
+    t.click(2.25, 0.25);
+    assert_eq!(t.app.paint_material.as_deref(), Some("Survey"));
+    assert!(!t.app.paint_sample_armed && t.app.paint_sample.is_some());
+    assert_eq!(t.saved_scene(), placed);
+    t.click(0.5, 0.5);
+    let after = t.saved_scene();
+    let faces = &after["protos"][0]["faces"];
+    assert_eq!(faces[0]["mat"], "Survey", "{:?}", t.app.error);
+    assert_eq!(faces[1], placed["protos"][0]["faces"][1]);
+    assert!(faces[0].get("back_uv").is_none());
+    let uv = faces[0]["front_uv"].as_array().unwrap();
+    for (q, p) in uv.iter().zip([1.,0.,0.,-1.5,0.,2.,0.,0.]) {
+        assert!((q.as_f64().unwrap() - p).abs() < 1e-5, "{uv:?}");
+    }
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), placed);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), after);
+}
+
+#[test]
+fn native_reference_image_typed_size_same_name_and_shift_release() {
+    let mut t = InputTest::new();
+    for free in [false, true] {
+        t.app.test_reference_image(&Workbench::test_stripe_png(), "Survey.png");
+        t.step(vec![]);
+        t.click(0., 0.);
+        t.hover([1., 1., 0.]);
+        if free {
+            // The event was released with Shift, even though it is up at repaint.
+            t.with_modifiers(t.pointer_events([1., 1., 0.], Modifiers::SHIFT), false, Modifiers::NONE);
+            t.step(vec![]);
+        } else {
+            t.enter("750mm,325mm");
+        }
+    }
+    let scene = t.saved_scene();
+    let rows = &scene["reference_images"];
+    assert_eq!(rows[0]["material"], "Survey");
+    assert_eq!(rows[1]["material"], "Survey 2");
+    assert_eq!(rows[0]["u"][0], 0.75);
+    assert_eq!(rows[0]["v"][1], 0.325);
+    assert_eq!(rows[1]["u"][0], 1.);
+    assert_eq!(rows[1]["v"][1], 1.);
+    t.reopen();
+    assert_eq!(t.saved_scene(), scene);
+}
+
+#[test]
+fn native_reference_image_occlusion_and_hidden_layer() {
+    let mut t = InputTest::drawing(json!([
+        {"op":"rectangle","size":[1,1]},
+        {"op":"define_layer","name":"Scans"},
+        {"op":"activate_layer","name":"Scans"}
+    ]));
+    let submit = |t: &mut InputTest, step: serde_json::Value| {
+        let request = serde_json::from_value(json!({
+            "version":1,"action":"apply","unit":"m","steps":[step]
+        })).unwrap();
+        t.app.submit_native(&t.ctx, request, crate::api::Update::Edited {select_result:false, line:false});
+        t.step(vec![]);
+        assert!(t.app.error.is_none(), "{:?}", t.app.error);
+    };
+    for (height, name) in [(-0.5, "Below"), (0.5,"Above")] {
+        submit(&mut t,json!({"op":"place_reference_image","name":name,
+            "origin":[0,0,height],"u":[1,0,0],"v":[0,1,0],
+            "image":{"pixels":[1,1],"metres":[1,1],"rgba":"/wAAfw=="}}));
+        t.key(Key::Space);
+        t.click(0.5,0.5);
+        assert_eq!(t.app.current_reference().map(|r| r.material.as_str()), (height > 0.).then_some(name));
+        t.key(Key::B);
+        t.app.paint_sample_armed = true;
+        t.click(0.5, 0.5);
+        assert_eq!(t.app.paint_material.as_deref(), (height > 0.).then_some(name));
+        assert!(!t.app.paint_sample_armed);
+    }
+    submit(&mut t, json!({"op":"set_layer_state","name":"Scans","visible":false}));
+    t.key(Key::B);
+    t.app.paint_sample_armed = true;
+    t.click(0.5, 0.5);
+    assert!(t.app.paint_default && t.app.paint_material.is_none());
+    t.reopen();
+    assert_eq!(t.saved_scene()["reference_images"].as_array().unwrap().len(), 2);
+}
+
 fn texture_pin_fixture() -> InputTest {
     let mut t = InputTest::new();
     t.click(0.5, 0.5);
@@ -31023,6 +31212,33 @@ fn native_lettering_uses_release_for_both_anchor_and_support() {
         t.app.undo(&t.ctx);
         t.step(vec![]);
     }
+}
+
+#[test]
+fn native_lettering_combining_accent_cjk_and_numbers_keep_their_clusters() {
+    let mut t = InputTest::drawing(json!([{"op":"box","size":[6,3,1]}]));
+    let original = t.saved_scene();
+    let text = "E\u{301}tage 8 · 方墨";
+    t.lettering_dialog(false, Some(text));
+    assert!(t.app.solid_text_placement());
+    t.point([3., 1.5, 1.]);
+    let placed = t.saved_scene();
+    let sign = &placed["groups"][1];
+    assert_eq!(sign["text3d"]["settings"]["text"], text);
+    let children = sign["children"].as_array().unwrap();
+    assert_eq!(children.iter().map(|c| c["name"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["E","t","a","g","e","8","·","方","墨"]);
+    assert_eq!(sign["text3d"]["letters"].as_array().unwrap().len(), children.len());
+    assert_eq!(placed["groups"][0], original["groups"][0]);
+    t.app.undo(&t.ctx);
+    t.step(vec![]);
+    assert_eq!(t.saved_scene(), original);
+    t.app.run(&t.ctx, Action::Redo);
+    t.step(vec![]);
+    t.reopen();
+    assert_eq!(t.saved_scene(), placed);
+    t.app.select([sign["uid"].as_str().unwrap().to_owned()], Modifiers::NONE);
+    assert!(t.app.enabled(Action::EditSolidText, &t.ctx));
 }
 
 #[test]

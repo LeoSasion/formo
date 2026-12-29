@@ -132,6 +132,7 @@ pub(super) struct Batch<'a, H> {
     dry_run: bool,
     aliases: HashMap<String, String>,
     member_meshes: HashMap<String, Mesh>,
+    sampled_reference: Option<(String, u8, String)>,
     nested_created: usize,
     pub(super) redraw_id: Option<String>,
     pub(super) copy_groups: bool,
@@ -227,6 +228,7 @@ impl<'a, H: Host> Batch<'a, H> {
             dry_run,
             aliases: HashMap::new(),
             member_meshes: HashMap::new(),
+            sampled_reference: None,
             nested_created: 0,
             redraw_id: None,
             copy_groups: false,
@@ -1596,7 +1598,58 @@ impl<'a, H: Host> Batch<'a, H> {
         Ok(())
     }
 
-    pub fn step(&mut self, step: Step, next: Option<&Step>) -> Result<Outcome> {
+    // Resolve once for all targets. A reference's only copy of the original
+    // pixels must never change when the model receives faded paint.
+    fn reference_paint(&mut self, source: &str, percent: u8) -> Result<String> {
+        if let Some((old, opacity, name)) = &self.sampled_reference {
+            if old != source || percent != *opacity {
+                return fail("reference_image", "Use one reference sample per stroke.");
+            }
+            return Ok(name.clone());
+        }
+        let rows = self.host.reference_images().unwrap_or_default();
+        if !(5..100).contains(&percent)
+            || !rows.iter().any(|r| r.material == source && r.opacity == percent)
+        {
+            return fail("reference_image", "Sample the current reference again.");
+        }
+        let library = self.host.textures().ok_or_else(|| Failure::new("texture", "Missing library."))?;
+        let tile = library.get(source).ok_or_else(|| Failure::new("texture", "Missing pixels."))?;
+        let faded = tile.faded(percent)?;
+        let prefix: String = source.chars().take(104).collect();
+        for i in 1..=256 {
+            let mut key = format!("{prefix} · {percent}%");
+            if i > 1 {
+                key.push_str(&format!(" ({i})"));
+            }
+            if let Some(existing) = self.material(&key)? {
+                if existing.rgb != Some([255; 3])
+                    || rows.iter().any(|r| r.material == key)
+                    || !library.get(&key).is_some_and(|t| {
+                        t.pixels == faded.pixels && t.metres == faded.metres && t.rgba == faded.rgba
+                    })
+                {
+                    continue;
+                }
+            } else {
+                self.patch.texture = Some(library.add_sample(key.clone(), faded)?);
+                self.patch.materials.push(Material { name: key.clone(), rgb: Some([255; 3]) });
+            }
+            self.sampled_reference = Some((source.to_owned(), percent, key.clone()));
+            return Ok(key);
+        }
+        fail("limit", "Use another reference image name.")
+    }
+
+    pub fn step(&mut self, mut step: Step, next: Option<&Step>) -> Result<Outcome> {
+        if let Step::EditTopology {
+            edit: formo_api::TopologyEdit::PaintSample { material, reference_opacity, .. },
+            ..
+        } = &mut step {
+            if let Some(percent) = reference_opacity.take() {
+                *material = self.reference_paint(material, percent)?;
+            }
+        }
         // A newly bound ordinal is already in this batch's current topology.
         // It must never pass through an old-to-new map a second time.
         if !self.patch.dimensions.is_empty()
@@ -2635,7 +2688,62 @@ impl<'a, H: Host> Batch<'a, H> {
                 material.name = new;
                 Ok(Outcome::Material { material })
             }
+            Step::SetReferenceOpacity { material, percent } => {
+                let rows = self.host.reference_images().unwrap_or_default();
+                let Some(index) = rows.iter().position(|r| r.material == material) else {
+                    return fail("reference_image", "Pick a placed reference image.");
+                };
+                self.writable_layer(&rows[index].layer)?;
+                if !(5..=100).contains(&percent) {
+                    return fail("opacity", "Enter a percentage between 5 and 100.");
+                }
+                if rows[index].opacity == percent {
+                    return fail("unchanged", "Reference opacity is unchanged.");
+                }
+                let material = self.material(&material)?.ok_or_else(|| {
+                    Failure::new("missing_material", "Keep the reference material.")
+                })?;
+                let mut placed = rows.to_vec();
+                placed[index].opacity = percent;
+                self.patch.reference_images = Some(placed);
+                Ok(Outcome::Material { material })
+            }
+            Step::PlaceReferenceImage { name: label, image, origin, u, v } => {
+                let name = name(label)?;
+                let layer = self.active_layer().to_owned();
+                self.writable_layer(&layer)?;
+                let rows = self.host.reference_images().ok_or_else(|| {
+                    Failure::new("unsupported", "Use a native document for reference images.")
+                })?;
+                if rows.len() >= super::textures::Reference::MAX_COUNT {
+                    return fail("limit", "Too many reference images.");
+                }
+                if self.material(&name)?.is_some() {
+                    return fail("material_exists", "Choose an unused image name.");
+                }
+                let metres = |p: [f64; 3]| p.map(|v| v * scale);
+                let row = super::textures::Reference {
+                    material: name.clone(), layer, opacity: 100,
+                    origin: metres(origin), u: metres(u), v: metres(v),
+                };
+                if !row.valid(image.metres) {
+                    return fail("reference_image", "Check the image plane, dimensions and location.");
+                }
+                let library = self.host.textures().ok_or_else(|| {
+                    Failure::new("unsupported", "Use a native document for reference images.")
+                })?;
+                self.patch.texture = library.change(name.clone(), Some(image))?;
+                let material = Material { name, rgb: Some([255; 3]) };
+                self.patch.materials.push(material.clone());
+                let mut placed = rows.to_vec();
+                placed.push(row);
+                self.patch.reference_images = Some(placed);
+                Ok(Outcome::Material { material })
+            }
             Step::SetMaterialTexture { name, image } => {
+                if self.host.reference_images().is_some_and(|rows| rows.iter().any(|r| r.material == name)) {
+                    return fail("reference_image", "Keep the placed image intact. Choose another material.");
+                }
                 let material = self.material(&name)?.ok_or_else(|| {
                     Failure::new("missing_material", "Use an existing document material.")
                 })?;

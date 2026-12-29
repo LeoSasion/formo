@@ -165,6 +165,12 @@ impl NameTarget {
 }
 
 pub(super) enum Dialog {
+    #[cfg(not(target_arch = "wasm32"))]
+    ReferenceOpacity {
+        pick: super::reference_image::SelectedReference,
+        text: String,
+        focus: bool,
+    },
     Name {
         target: NameTarget,
         text: String,
@@ -787,6 +793,7 @@ impl Action {
             if matches!(
                 self,
                 ModelRecipe
+                    | ImportImage
                     | Cut
                     | Copy
                     | Paste
@@ -1078,6 +1085,7 @@ impl Workbench {
                     | NewLayer
                     | NewScene
                     | ModelRecipe
+                    | ImportImage
                     | ShowPanel(Panel::Terrain)
                     | TerrainProfile
                     | GeoPath
@@ -1146,6 +1154,10 @@ impl Workbench {
                         && p.parts()
                             .all(|owner| owner.has_geometry() || !owner.vertices.is_empty() || owner.closed())
                 });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if action == SelectNone && self.current_reference().is_some() {
+            return true;
         }
         if !self.selected_guides.is_empty() && action == SelectNone {
             return true;
@@ -2189,7 +2201,18 @@ impl Workbench {
                 });
             #[cfg(target_arch = "wasm32")]
             let part = None::<crate::viewport::BoundaryPick>;
-            if let Some(crate::viewport::BoundaryPick::Selected(part)) = part {
+            #[cfg(not(target_arch = "wasm32"))]
+            let image = response.interact_pointer_pos()
+                .filter(|_| self.tool == super::Tool::Select && self.is_native()
+                    && self.edit_path.is_empty() && !self.reference_image.active()
+                    && !matches!(&part, Some(crate::viewport::BoundaryPick::Linked(_, _))))
+                .and_then(|p| self.viewport.reference_at(p));
+            #[cfg(target_arch = "wasm32")]
+            let image = None::<()>;
+            if let Some(_image) = image {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.select_reference(&_image, Modifiers::NONE);
+            } else if let Some(crate::viewport::BoundaryPick::Selected(part)) = part {
                 // A whole row includes all its faces and edges. Only a
                 // subelement selection requires an exact membership hit.
                 let keep = match &self.part_selection {
@@ -2232,6 +2255,11 @@ impl Workbench {
                 self.menu_item(ui, ToggleSectionBox);
                 self.menu_item(ui, CameraSettings);
                 self.menu_item(ui, LockView);
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.current_reference().is_some() {
+                self.reference_menu(ui);
                 return;
             }
             if self.last_repeatable.is_some() {
@@ -2799,6 +2827,10 @@ impl Workbench {
             Dialog::ReplaceSolids(state) => finished = self.solid_confirmation_form(ui, state),
             #[cfg(not(target_arch = "wasm32"))]
             Dialog::Rail(editor) => finished = self.rail_editor(ui, editor),
+            #[cfg(not(target_arch = "wasm32"))]
+            Dialog::ReferenceOpacity { pick, text, focus } => {
+                finished = self.reference_opacity_form(ui, pick, text, focus);
+            }
             Dialog::Shortcuts => self.shortcut_editor(ui, &mut finished),
         });
         if !finished && !result.should_close() {

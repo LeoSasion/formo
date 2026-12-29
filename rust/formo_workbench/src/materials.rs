@@ -65,10 +65,10 @@ impl From<&Material> for MaterialFields {
 use formo_core::model::textures::Tile;
 
 #[cfg(not(target_arch = "wasm32"))]
-const MAX_TILE_BYTES: u32 = 16 * 1024 * 1024;
+pub(super) const MAX_TILE_BYTES: u32 = 16 * 1024 * 1024;
 
 #[cfg(not(target_arch = "wasm32"))]
-fn load_tile(bytes: &[u8]) -> Result<std::sync::Arc<Tile>, String> {
+pub(super) fn load_tile(bytes: &[u8]) -> Result<std::sync::Arc<Tile>, String> {
     if bytes.len() > MAX_TILE_BYTES as usize {
         return Err("Use a PNG or JPEG up to 16 MiB.".into());
     }
@@ -497,7 +497,7 @@ impl Workbench {
     }
 
     #[cfg(all(any(test, feature = "qa-benchmark"), not(target_arch = "wasm32")))]
-    pub(super) fn test_material_image(&mut self, ctx: &Context, name: &str, metres: [f64; 2]) {
+    pub(super) fn test_stripe_png() -> Vec<u8> {
         let mut bytes = Vec::new();
         let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
         encoder.set_color(png::ColorType::Rgba);
@@ -507,6 +507,12 @@ impl Workbench {
             .unwrap()
             .write_image_data(&[255, 0, 0, 255, 0, 0, 255, 255])
             .unwrap();
+        bytes
+    }
+
+    #[cfg(all(any(test, feature = "qa-benchmark"), not(target_arch = "wasm32")))]
+    pub(super) fn test_material_image(&mut self, ctx: &Context, name: &str, metres: [f64; 2]) {
+        let bytes = Self::test_stripe_png();
         self.open_materials(ctx);
         let d = self.material_library.dialog.as_mut().unwrap();
         d.new_solid();

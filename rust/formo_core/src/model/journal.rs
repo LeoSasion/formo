@@ -230,6 +230,7 @@ impl super::Patch {
                     || changes.line_types_changed
                     || changes.scenes_changed
                     || changes.site_changed
+                    || changes.reference_images_changed
                     || changes.labels_changed
                     || changes.north_deg.is_some()
                     || !changes.document_data.is_empty(),

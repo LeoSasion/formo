@@ -952,6 +952,25 @@ impl Workbench {
             }
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tool == Tool::Select && response.clicked && let Some((_, image)) = &response.reference_pick {
+            self.select_reference(image, ctx.input(|i| i.modifiers));
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tool == Tool::Paint && let Some((asset, image)) = response.reference_pick {
+            if self.sampling_paint(ctx) && self.materials.iter().any(|m| {
+                m.name == image.material && m.texture.as_ref() == Some(&asset)
+            }) {
+                self.paint_sample = Some((asset, image.sample()));
+                self.paint_material = Some(image.material);
+                self.paint_default = false;
+                self.paint_sample_press = false;
+                self.paint_sample_armed = false;
+                self.error = None;
+            }
+            return;
+        }
         if let Some(pick) = response.boundary_pick {
             #[cfg(not(target_arch = "wasm32"))]
             if let crate::viewport::BoundaryPick::SectionBox(id) = pick
@@ -3252,7 +3271,8 @@ impl Workbench {
                         } else {
                             row.texture.as_ref()
                         };
-                        if row.paints(None)[usize::from(back)] == Some(name)
+                        if pattern.and_then(|p| p.reference_opacity).is_none()
+                            && row.paints(None)[usize::from(back)] == Some(name)
                             && old.and_then(|m| m.uvw) == Some(uv)
                         {
                             continue;
@@ -3268,6 +3288,7 @@ impl Workbench {
                         expected: None,
                         edit: TopologyEdit::PaintSample {
                             material: name.clone(),
+                            reference_opacity: pattern.and_then(|p| p.reference_opacity),
                             back,
                             placements,
                         },
@@ -3555,6 +3576,15 @@ impl Workbench {
                 )
             }
             .into();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(image) = self.current_reference() {
+            let hint = if self.can_edit_reference(image) {
+                self.t("Right-click to change opacity. Esc deselects.", "右键调整不透明度，Esc 取消选择。")
+            } else {
+                self.t("Image on a locked layer.", "图片所在图层已锁定。")
+            };
+            return format!("{} · {}%   {hint}", image.material, image.opacity);
         }
         if self.reference_image.active() {
             return if self.reference_image.sizing() {

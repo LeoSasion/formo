@@ -809,6 +809,8 @@ pub struct ViewportResponse {
     pub context_target: Option<String>,
     pub(crate) plane_pick: Option<Result<u64, ()>>,
     pub(crate) texture_context: Option<TextureContext>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) reference_pick: Option<(String, formo_core::model::textures::Reference)>,
     pub(crate) texture_pointer: Option<TexturePointer>,
 }
 
@@ -2188,6 +2190,34 @@ impl Viewport {
             painter.circle_filled(pixel, 5.0, color);
             painter.circle_stroke(pixel, 5.0, Stroke::new(1.0_f32, Color32::WHITE));
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn reference_at(&self, pointer: Pos2) -> Option<formo_core::model::textures::Reference> {
+        let rect = self.last_rect;
+        if !rect.contains(pointer) || self.geometry.reference_images.is_empty() {
+            return None;
+        }
+        let ray = self.camera.frame(rect, self.geometry.bounds).ray(rect, pointer);
+        self.geometry.reference_under(ray)?.source.clone()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn visible_reference(&self, material: &str) -> Option<(&str, &formo_core::model::textures::Reference)> {
+        self.geometry.reference_images.iter().find_map(|image| {
+            let source = image.source.as_ref()?;
+            (source.material == material).then_some((image.texture.as_str(), source))
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn draw_selected_reference(&self, painter: &egui::Painter, material: &str) {
+        let Some(image) = self.geometry.reference_images.iter().find(|im| {
+            im.source.as_ref().is_some_and(|r| r.material == material)
+        }) else { return };
+        let rect = self.last_rect;
+        draw_path(&painter.with_clip_rect(rect), self.camera.frame(rect, self.geometry.bounds),
+            rect, image.corners.map(Vec3::from_array), true, Stroke::new(2_f32, MARKER));
     }
 
     pub(crate) fn draw_reference_image_frame(
@@ -4536,6 +4566,16 @@ impl Viewport {
             boundary_pick
         };
         #[cfg(not(target_arch = "wasm32"))]
+        let mut reference_pick = if clicked && matches!(tool, ViewportTool::Select)
+            && box_hits.is_none() && !matches!(boundary_pick, Some(BoundaryPick::Linked(_, _)))
+            && !self.geometry.reference_images.is_empty()
+        {
+            ray.and_then(|ray| self.geometry.reference_under(ray))
+                .and_then(|image| Some((image.texture.clone(), image.source.clone()?)))
+        } else {
+            None
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let boundary_pick = if matches!(tool, ViewportTool::PaintEdges) {
             let edge = projection
                 .filter(|_| display.edges)
@@ -4558,7 +4598,14 @@ impl Viewport {
             })
         } else if clicked && matches!(tool, ViewportTool::Paint) {
             ray.and_then(|ray| {
-                let (_, t) = self.geometry.first_hit(ray)?;
+                let face = self.geometry.first_hit(ray);
+                if let Some((_, image)) = self.geometry.front_image(ray, face.map(|p| p.0))
+                    && let Some(source) = &image.source
+                {
+                    reference_pick = Some((image.texture.clone(), source.clone()));
+                    return Some(BoundaryPick::Blocked);
+                }
+                let (_, t) = face?;
                 let (id, face) = (t.object.as_ref()?, usize::from(t.source_face?));
                 if !self.geometry.editable_sources.contains_key(id) {
                     return Some(BoundaryPick::Blocked);
@@ -4764,6 +4811,8 @@ impl Viewport {
             context_target,
             plane_pick,
             texture_context,
+            #[cfg(not(target_arch = "wasm32"))]
+            reference_pick,
             texture_pointer,
         }
     }
@@ -6922,7 +6971,7 @@ impl Geometry {
         };
         let ray = cursor.ray();
         let surface = if plane.is_none() && move_plane.is_none() {
-            self.surface(ray).or_else(|| self.image_plane(ray))
+            self.trace_surface(ray)
         } else {
             None
         };
@@ -8963,6 +9012,19 @@ impl ModelPipelines {
         depth_write_enabled: bool,
         with_vertices: bool,
     ) -> wgpu::RenderPipeline {
+        self.create_biased(device, vertex, topology, depth_write_enabled, with_vertices,
+            if depth_write_enabled { 1 } else { 0 })
+    }
+
+    fn create_biased(
+        &self,
+        device: &wgpu::Device,
+        vertex: &str,
+        topology: wgpu::PrimitiveTopology,
+        depth_write_enabled: bool,
+        with_vertices: bool,
+        bias: i32,
+    ) -> wgpu::RenderPipeline {
         let vertex_layout = [Vertex::layout(), shared_faces::FaceInstance::layout()];
         let buffers = if !with_vertices {
             &[][..]
@@ -8997,9 +9059,9 @@ impl ModelPipelines {
                 stencil: Default::default(),
                 // Match Qt's glPolygonOffset(1, 1) on filled faces. On a
                 // grazing plane a constant line-depth nudge is too small.
-                bias: if depth_write_enabled {
+                bias: if bias != 0 {
                     wgpu::DepthBiasState {
-                        constant: 1,
+                        constant: bias,
                         slope_scale: 1.0,
                         clamp: 0.0,
                     }
@@ -9036,6 +9098,7 @@ struct Gpu {
     copies: u32,
     bind: wgpu::BindGroup,
     face_pipeline: Option<wgpu::RenderPipeline>,
+    image_pipeline: Option<wgpu::RenderPipeline>,
     transparent_pipeline: Option<wgpu::RenderPipeline>,
     shared_face_pipeline: Option<wgpu::RenderPipeline>,
     line_pipeline: wgpu::RenderPipeline,
@@ -9171,6 +9234,7 @@ impl Gpu {
             copies: 1,
             bind,
             face_pipeline,
+            image_pipeline: None,
             transparent_pipeline: None,
             shared_face_pipeline: None,
             line_pipeline,
@@ -9415,9 +9479,16 @@ impl Gpu {
                 });
             }
         }
-        if self.surfaces.has_images()
-            || (display.draws_filled_faces() && self.surfaces.has_translucent_batches())
-        {
+        if self.surfaces.has_images() {
+            // Place the underlay just behind a coplanar opaque face, including
+            // its polygon offset. Keep nearer photos visible and never write depth.
+            self.image_pipeline.get_or_insert_with(|| {
+                self.model_pipelines.create_biased(
+                    device, "vs_face", wgpu::PrimitiveTopology::TriangleList, false, true, 3,
+                )
+            });
+        }
+        if display.draws_filled_faces() && self.surfaces.has_translucent_batches() {
             self.transparent_pipeline.get_or_insert_with(|| {
                 self.model_pipelines.create(
                     device,
@@ -9549,19 +9620,19 @@ impl Gpu {
         }
         // Reference images use the depth-tested, non-depth-writing pipeline
         // even in wireframe. They are never members of a transform preview.
-        if self.surfaces.has_images()
-            || (display.draws_filled_faces() && self.surfaces.has_translucent_batches())
-        {
+        if self.surfaces.has_images() {
+            render.set_pipeline(self.image_pipeline.as_ref().expect("prepared image pipeline"));
+            self.bind_scene(render);
+            self.surfaces.draw_images(render);
+        }
+        if display.draws_filled_faces() && self.surfaces.has_translucent_batches() {
             render.set_pipeline(
                 self.transparent_pipeline
                     .as_ref()
                     .expect("prepared translucent face pipeline"),
             );
             self.bind_scene(render);
-            self.surfaces.draw_images(render);
-            if display.draws_filled_faces() {
-                self.surfaces.draw_translucent(render, self.copies);
-            }
+            self.surfaces.draw_translucent(render, self.copies);
         }
         self.edges.draw(render, &self.bind, self.copies);
         if let Some(lines) = &self.technical_lines {

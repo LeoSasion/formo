@@ -6,6 +6,32 @@
 
 下表中的路径相对 `rust/formo_workbench/src`。输入指无窗口 egui 事件。离屏指独立 GPU 像素验证。窗口回放在 Windows 原生窗口注入 egui 事件。普通窗口键鼠、窗口回放、离屏和无窗口结果分别记录。均为本地开发版。
 
+## M299 · 单选参考图片与不透明度
+
+- D16i。旧版 views/main_window.py::_on_image_opacity 用 5% 至 100%，tools/paint.py::_sample_image 带走取样时的透明度。原生版现可点选图片露出部分，右键或从实体信息调整。Esc、未确认的输入和重复值不写模型。选图与选面独立。调淡后保留选框，图层隐藏或被截面切过时隐藏。
+- 原生工作台按文档版本与资源权限提交 set_reference_opacity。只动图片记录。低于 100% 的底图使用 FM 33，否则沿用 FM 32。原图像素及先前涂装不变。吸管涂装将原像素透明度乘取样百分比，新材质与面侧 UV 在同一笔提交。重名不覆盖，已有贴图须逐像素、尺寸和颜色吻合才复用。容量不足整批拒绝。
+- 无窗口工作台 1230 通过、52 默认忽略。内核 material_images 25 项覆盖失效版本、权限、隐藏锁定、错标格式、多目标、重复使用、透明像素和失败回滚。API 6 项和 CLI 示例 connected_room 通过。原生工作台、回放、CLI 及 WebAssembly 库编译通过，后者有既有 set_scene 未使用警告。
+- 后台增量。qa-20261226-130822 在同一面板上先涂原色，再右键调淡，复取样涂相邻面。131333 加入选中保持、实体信息与状态提示后通过 11 套，含图钉、吸管、图层、分屏、焦点、保存和连续房间。排除 replay.fm，13 份 FM 与 123555 及 130822 归一后一致。131534 再跑 121 步，验证右键取消、实体信息确认、遮挡与独立颜色的像素、历史和关闭重开，1 份 FM 一致。均为 Windows DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，未获系统焦点。普通鼠标及其他显卡待验。CLI 只读检查 37 份 FM，文件哈希未变。
+- 独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M299-20261226-131521/formo_workbench.exe`。打开同目录 reference-opacity.fm。本地 `checkpoint/formo-M299-20261226-131521`。恢复时核对期间修改，从 D16j 的 M 预选和直接拾取移动继续。旧 Qt 组件字组、朝向相机图片组及图纸仍单列。日常仅增量，大类结束再全量。未扩大 Alpha 发行范围。
+
+## M298 · 立体文字混排与逐字编辑
+
+- D13c。Qt 的 core/text3d.py 在整行上取字形和原文索引。原生版按字体分段，Windows Arial 下，拉丁字母之间的希伯来字母顺序错误，反向起笔时还会影响数字。现用 unicode-bidi 0.3.18 先解析整行的视觉顺序，再由 rustybuzz 生成轮廓。字组按原文位置保存。另复现 U+2067 被当成缺失字形，改为在排版后跳过不可见控制字形。保留可见缺字报错。预览与提交继续共用内核。没有改变文件格式或 Alpha 范围。
+- D13d。CLI 只读打开 qt-sign-20261225-005746 中的单字、整组及各自的对照，四份均拒绝，文件哈希不变。未将旧 Qt 组件强制改作普通字组。图纸比例预览见 D11ao，D11aa 的出图与打印仍需旧工作台。
+- 后台增量回放。qa-20261226-125415 的 solid-mixed 在右墙贴字，经双击选入、单字回到整组、选择 Arial、混排、撤销重做、两次保存重开，核对六个子组的原文次序和字形在墙上的位置。125425 的 9 套含字组、线型、砖块下拉、模型树、输入法、保存与连续房间。11 份 FM 对照 123555、125415 一致，排除通用 replay.fm。首张截图发现模型树缺字。chrome.rs 在界面字体末尾加入本机 Segoe UI 或 Arial，不随程序分发，原中英文优先级不变。125636 复测 5 套和 5 份 FM，方框消失。整行标题方向仍与模型不同，inspector.rs 仅调整行名与悬停文字的视觉顺序，保留原文检索和逐字顺序。
+- 无窗口工作台 1229 项通过，52 默认忽略。内核 lettering 3 项、CLI 示例 connected_room 1 项通过。CLI 只读查询 36 份 FM，哈希不变。独立版与回放编译通过，第三方声明校验通过。
+- 125859 的 solid-mixed、tree-filter、tree-keys、tree-child 与 tree-heading 通过。截图中模型树整行和墙面排列一致，5 份 FM 仍一致。以上均为 Windows DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，回放日志确认未获得系统焦点。普通鼠标、输入法候选窗、输入框光标在双向文字中的移动与其他显卡未验。
+- 本机独立调试版 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M298-20261226-125930/formo_workbench.exe`，同目录打开 solid-mixed.fm。本地检查点 `checkpoint/formo-M298-20261226-125930`。重启先核对期间修改，再从 D16i 的选图和独立不透明度继续。保留 D13d、U2h 图片组及旧服务边界。单客户端，仅增量验证受影响路径，大类完成再全量。
+
+## M297 · 独立参考图片、吸管与同平面遮挡
+
+试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M297-20261226-123744/formo_workbench.exe`。同目录 reference-image.fm 右侧为露出的参考图，左侧为按原图位置涂装的面，中间灰面遮住了部分底图。[操作和限制](rust-standalone.md#放置参考图片和取样)。
+
+- D16g。400d6bda^ 的 tools/paint.py 与 views/viewport/image_planes.py::image_in_front_of 指明共面时选面。原生命令原先无法识别。现有工作台文件入口、图像解码、工作面、贴图库、纹理投影和资源事务共用。独立参考图不是网格。写入 FM 32 时封装原场景格式，拒绝缺图、缺层和畸变。图层和材质改名联动。对放置的任一图片禁止直接换图或解除材质引用。
+- 先复现键入 325 mm 落为 324.999988 mm，现保留双精度输入。Shift 按释放事件取值。无窗口工作台 1226 通过、52 默认忽略，内核 791 通过、7 默认忽略，含 material_images 23 项。API 6 项、connected_room 通过。CLI 查询 35 份 FM 后文件哈希未变。独立版、QA 和 WebAssembly 库编译通过，后者有既有 set_scene 未使用警告。
+- 后台增量 E2E。qa-20261226-122808 模型断言通过，但截图中共面图片遮挡了面。调整参考图深度偏移后 123042 通过 61 步及新增三处像素检查。123201 通过 9 套，含纹理定位、吸管、树涂装、分屏、失焦、鼠标返回、保存与连续房间。排除 replay.fm，按 M294 方法对照 123042 与 121718，11 份 FM 一致。均为 Windows DX12 独显 NVIDIA RTX PRO 6000 Blackwell Workstation Edition，123201 初始化第 3 次成功。用测试 PNG 模拟文件返回，系统选择框、普通键鼠及其他显卡待验。
+- 本地 `checkpoint/formo-M297-20261226-123744`。材质大类全量回放 123350 在剪贴板第 1101 步超时，未计通过。123555 按原时限重跑，Windows DX12 同一独显，205 个具名场景及默认流程通过，后台未获系统焦点。退出后对照 M294 全量及新增场景 123201，286 份 FM（含 replay.fm）按原方法归一后一致。
+
 ## M296 · 纹理定位和后台回放
 
 试用 `D:/formo-validation-9e7c13bc/repeat-pull-53a04019/M296-20261226-121857/formo_workbench.exe`，打开同目录 texture-pins.fm。右键左面，选“纹理 → 纹理定位…”。拖绿钉，按住 Ctrl 松开鼠标。右键重置、撤销，再完成。检查相邻面、撤销一步及重开。
@@ -362,9 +388,11 @@
 |D1j|参考点引出的轴线与可见直边内部相交，点第一点|400d6bda^ 的 core/snap.py 中 _edge_from_point_crossing|M89。SnapLine 复核原有限直边、剖切区间及可见性。提示线保留边的拾取身份。已测 R 边界、L 加 Ctrl 分面、深度错开、中点优先和 Shift 下投影落点重新拾取。line-align 验证原边只分一次、三边共点。|
 |D1k|跨墙对齐窗户高度，不额外画辅助线|400d6bda^ 的 core/snap.py 中 _in_plane_with_point_snap|M89。将落点投影到参考点等坐标平面与目标支承面的交线上，再查原实例和可见面。L 面内轮廓与 R 保留原支承。已测平行墙、斜墙。line_dwell_perpendicular_window_sills 在垂直相接的两墙先后打通窗口，重开后窗台均为 900 毫米。见[指南](rust-standalone.md)。|
 |D1l|L 首点前在高处中点停留，用 Shift 或方向键锁住参考点的轴线，再移开并落点|400d6bda^ 的 tests/test_dwell_point_3d_snap_1095.py 中 test_a_shift_lock_before_the_first_click_anchors_on_the_dwell 和 test_an_axis_lock_before_the_first_click_anchors_on_the_dwell|M89。Qt 测试覆盖了不同配置。core/inference.py 默认关闭 _DWELL_ARROW 和 _STICKY_AXIS。方向键保留自由起点并锁下一段，Shift 沿已显示的参考轴线固定第一点。已测松开、Esc、Ctrl 分面、线段方向、历史和重开。保留默认关闭的 20 度延迟脱轴行为。|
-|D13|立体文字预览、贴面放置和再编辑|core/text3d.py、scripts/workbench_solid_text.py、tests/test_text3d_letters.py 和 solid_text.rs|“绘制”菜单与右键沿用原编辑器，原生后台读取字体，工作台和内核共用轮廓预览与提交。native_lettering、lettering 和连续建筑覆盖中英文、带孔和多笔画、平面与挤出、贴墙、逐字封组、改字确认、尺寸和材质保护、历史与 FM 8 重开。M281–282 普通窗口贴面、改字预览和取消已验，提交替换见回放。旧 Qt 格式 1 样本拒绝，复杂混排待验。详见[操作说明](rust-standalone.md)|
+|D13|立体文字预览、贴面放置和再编辑|core/text3d.py、scripts/workbench_solid_text.py、tests/test_text3d_letters.py 和 solid_text.rs|“绘制”菜单与右键沿用原编辑器，原生后台读取字体，工作台和内核共用轮廓预览与提交。native_lettering、lettering 和连续建筑覆盖中英文、带孔和多笔画、平面与挤出、贴墙、逐字封组、改字确认、尺寸和材质保护、历史与 FM 8 重开。M281–282 普通窗口贴面、改字预览和取消已验，提交替换见回放。旧 Qt 格式 1 样本拒绝。部分混排见 D13c。详见[操作说明](rust-standalone.md)|
 |D13a|在面上松手后立即移动或离开窗口|预览与提交共用原落点和支承，保留 V1a 事件顺序|M281 修复按帧末位置重新拾取。viewport.rs、viewport_rotation.rs 和 solid_text.rs。native_lettering_uses_release 与 solid-text 通过|
 |D13b|双击进字组，右键单字，选退出组并编辑立体文字|Qt test_edit_3d_text_reaches_the_container_from_a_letter_inside。仅外层确认替换，单字已改则禁止|M282 已恢复。actions.rs、app.rs、solid_text.rs。原范围、选区和版本校验通过才打开。普通窗口预览取消、52 步回放确认和文字保护测试见顶部|
+|D13c|在墙面放字，换 Arial，输入拉丁字母、希伯来字母、数字和中文，再检查重做和重开|400d6bda^ 的 core/text3d.py::_shaped_paths 整行排版，按原文索引归属字组|M298。原实现按字体切段，同字体内的希伯来字母会排反。native_text.rs 先解析整行方向，再按字体排版。mixed_direction_sign、native_lettering_combining 和 solid-mixed 分别核对字形位置、组合音标与编辑历史、窗口混排。其他文字系统和可变字体未逐项核对。|
+|D13d|只读打开旧 Qt 立体字及无文字元数据的对照样本|formats/igz.py、fm_input.rs、model/prism.rs 与 model/text3d.rs|M298。qt-sign-20261225-005746 四份样本均拒绝，哈希不变。旧记录只有整组摘要，缺少逐字身份与拓扑校验，子件按组件存储。去掉文字记录也无法证明无网格扩展的沿 Y 轴挤出字形属于原生棱柱。保留原件和保护检查，待独立的兼容导入验证。|
 |D14|地形网格、起伏、创建平台、投影边线、等高线建面、测量点建面和设置高程|tools/terrain.py、scripts/workbench_terrain.py、terrain_sculpt.rs、viewport_terrain.rs 和 tests/test_workbench_terrain.py|“地形”面板已接入内核。native_terrain、terrain_tools 与连续建筑验证两点击、格距与高差、取消、起伏、投影、平台、辅助点与相连散线高程、两种建面、显示线、层锁、材质、尺寸、历史与 FM 9 重开。对照 SketchUp 的[起伏](https://help.sketchup.com/en/sketchup/sculpting-and-fine-tuning-terrain)和[平台及投影](https://help.sketchup.com/en/sketchup/placing-models-and-objects-your-terrain)。当前平台只接受独立水平面，投影限完全落在地形内，等高线建面沿用网格格距。详细[限制](rust-standalone.md)。网格与起伏见 D14a–c，平台、单边投影和连续设高见 D14d–e|
 |D14a|点击地面或等高线后立刻移到别处或方块|V1a 松手位置和对象须一致|M283 viewport.rs 统一主键松手。native_terrain_grid_and_brush、native_terrain_height_keeps、native_terrain_click_then 和 terrain-brush 窗口回放通过。投影和平台轮廓补测同帧移开|
 |D14b|起伏点地面后上下移动，Esc 或点第二次|core/terrain_mesh.py 的 deform_preview 绘制每条受影响的边。原生此前只绘制两个圆和高差线|viewport_terrain.rs 用地形子网格的 PickSource，还原顶点高差并按剖切平面裁剪。预览和提交复用 terrain.rs 的余弦权重与存储检查。native_terrain_grid、grid_brush_history、downward_brush、continuous_room 覆盖半径中点、取消、正负方向、逐边对比、剖切、历史与重开。限可编辑地形组，最多 8192 条原始边|
@@ -382,8 +410,10 @@
 |D16d|Alt 取样定位后的图片，在共面邻面上延续图案|tools/paint.py 的 _texture_commands 和 _same_plane|已接入。brush_sample 验证共面相邻面、背面和跨对象选区。formo_core 的 sampling_uses_world_planes 验证镜像和垂直墙面。共面保留世界映射，异面重新投影宽高与角度。material_images 验证拒绝越界、重复面、后续面失效和外部写入。自由图钉和黄钉透视不属于旧版仿射工具。沿柔化边连续贴图见 D16e|
 |D16e|B 加 Alt 取图片，点击柔化转角，或先预选部分面|tools/paint.py 的 _surface_commands 和 core/texture.py 的 continuous_maps。此前每个面分别投影|modeling_tools.rs、document/display.rs 和 textures.rs 沿可见柔化边传递图案。brush_wraps、wrapped_texture 和 continuous_room 测斜切图案、默认图块、预选、正反面隔离、硬边、洞边往返、多面共边拒绝及重开。限可编辑普通网格，闭环有收口缝，保留解析曲线保护|
 |D16f|B 轻按 Alt 或点吸管，取样后涂相邻面。仅边线、Esc、失焦和提前松 Alt|400d6bda^ 的 views/viewport/interaction.py 中 _alt_tapped、views/main_window.py 的 _on_toggle_eyedropper 和 tools/paint.py 的 sample_armed|M295。app.rs、tool_cursor.rs、inspector.rs 和 modeling_tools.rs 共用取样状态。无窗口 brush_tapped、brush_alt_pressed、brush_sampler 和 brush_eyedropper 验证光标、成功后复位、失焦、误点、二次涂刷和历史。|
+|D16g|用吸管从单独放置的参考图片吸取贴图|tools/paint.py 的 _sample_image 比较图像和面遮挡，沿图片平面取纹理、实际尺寸和透明度|M297。原生“文件 → 导入参考图片”按两点或尺寸放在当前图层。reference_image.rs、viewport_image_trace.rs、viewport_native.rs、modeling_tools.rs 和内核 textures::Reference 复用平面投影与单一事务。原生 PNG/JPEG、透明像素、贴面优先、图层隐藏、共面相位、撤销与 FM 32 重开见 native_reference_image、material_images、reference-image。独立透明度调节、旧 Qt 图片组与系统文件选择框另列。|
 |D16h|偏心拖红钉、按 Ctrl 松开绿钉、提钉 Esc、切走窗口、定位中右键|tools/texture_position.py 的 _held_drag_point、on_cancel 和 context_menu|M296。viewport.rs、viewport_texture_position.rs、view_grid.rs、actions.rs、texture_position.rs。native_texture 输入测试验证同帧松键、吸附、取消、翻转、旋转与单次提交，texture-pins 后台回放验证菜单、历史和重开。普通鼠标待验。|
-|D16g|用吸管从单独放置的参考图片吸取贴图|tools/paint.py 的 _sample_image 比较图像和面遮挡，沿图片平面取纹理、实际尺寸和透明度|未迁移。actions.rs 的原生列表未开放 ImportImage，reference_image.rs 仍依赖服务上传与 place_image。需要先解决原生放置、文件保真、遮挡和坐标映射。面材质取样和水印不覆盖该场景。|
+|D16i|点选单独的参考图片，右键调整不透明度，吸管取样并涂到另一面|400d6bda^ 的 views/main_window.py::_on_image_opacity 接受 5% 至 100%，步长 5%，tools/paint.py::_sample_image 取用当前透明度|M299。viewport_image_trace.rs、reference_image.rs、actions.rs、inspector.rs 与内核 textures、batch。单选与几何分开，右键和实体信息共用对话框。调淡后用 FM 33，原图像素及已涂面不变。native_reference_image、material_images、reference-opacity 核对取消、独立透明度、原像素透明、单次历史和重开。详见[说明](rust-standalone.md)。|
+|D16j|选底图按 M 或空选 M 点图，移动后取样。另查右键尺寸、旋转、缩放和炸开|400d6bda^ 的 tools/move.py、core/history.py 的 MoveImagePlanesCommand 与 views/main_window.py 的图像右键菜单|M299 对照。原生版还不能改变已放图片的位置。接续从预选及空选移动开始，保持边向量与已涂面，复核锁定、重开与共享关系。调整图片尺寸、旋转、缩放、混选和炸开分开核对。|
 |U3|B 涂装与 Alt 取色|新 UI 现有材质栏|brush_and_eyedropper 通过，正反面分别涂色，重开后两侧和相邻面独立。brush_uses_all 验证跨网格选面整批撤销|
 |V1|拖动阈值、指针丢失、切换视口|views/viewport/interaction.py|viewport.rs 的 transform_drag、viewport_uses_owned_gestures 和 view_grid.rs 的 split_snapshots、layout_preserves 覆盖。已禁止非活动窗格悬停递交局部拾取或拖动。普通窗口最小化恢复和跨窗格拖动见 V1b，按住鼠标切窗待验|
 |V1a|预选面，M 按住拖动，窗口失焦和恢复后立即松手。另试按下时失焦，恢复后稍晚才松手|V1 取消手势的约定。一次输入可能包含失焦、恢复和松手，最后的焦点值不能判断手势是否连续|M212。旧路径会误提交一次移动，按下和失焦同帧时还可能误选面。view_grid.rs 发现失焦事件就中断这帧的窗格输入，viewport.rs 忽略旧松手。interrupted_drag、interrupted_press 先失败后通过，覆盖再次拖动、撤销、Shift 调焦和下一次单击。系统实际切窗仍待手测。|
@@ -470,7 +500,7 @@
 |U2k|点一行锁图标，选多行后点锁，再逐行解锁。检查单边混选及隐藏行|400d6bda^ views/outliner.py toggle_locked。原生内核禁止把只读项当作可写的选中对象|M247。恢复顶层对象锁图标。锁定多行合为一步，锁定后退出可编辑选区。修复与隐藏行混选时 Lock 只锁可见行。局部选区不升级为整件。锁定项逐行解锁，顶层全部解锁见 U2m。tree_lock_、tree-lock。|
 |U2j|折叠父组，搜索子项。清空查询，进入组，选中单边再折叠，M 移动 125 mm。检查全部折叠和展开|400d6bda^ 的 views/outliner.py _all_expanded、_collapse_all、_expand_all。组、图层标题都参与，文档根保留|M246。inspector.rs、outliner_order.rs 按对象编号管理展开状态。搜索暂时展开，进入组沿当前路径展开。展开箭头与选中对象分开。tree_branch_、tree-branch 覆盖折叠后局部编辑、同组组件、隐藏行、历史和 FM 重开。|
 |U2i|按名称、图层、模型顺序切换，点图层标题，搜索、Shift 连选后按 F2 编号|400d6bda^ 的 views/outliner.py _display_walk、_make_heads 和 core/outliner.py walk_by_name、walk_by_layer。按显示顺序编号|M245。outliner_order.rs 复用 layer_order.rs 的数字排序和图层次序。保持父子关系和相等键顺序。图层标题不选中几何。修复 F2 预览仍按文档次序编号的问题。tree_order_、tree-order 覆盖中英文、搜索、折叠、范围、组件、编号、历史和重开。图层目录不在原生文档中。|
-|U2h|在模型结构中按名称、图层或类型搜索，使用 * 和 ?，选择状态并反向筛选。选原有单边，Ctrl 点筛出的组件，检查移动范围|400d6bda^ 的 views/outliner.py _row_passes_state、_filter_sections 和 core/outliner.py text_matches、filter_keep。行状态继承父组，图层隐藏另计|M244。inspector.rs、outliner_filter.rs、annotations.rs 复用当前搜索框、下拉菜单和剖面行。反向筛选作用于文字和状态的交集。保留父组路径，范围选择只计算命中项。原生文档未提供独立图片行和 IFC 分类，不将贴图当作图片对象。tree_filter_、tree-filter 覆盖。|
+|U2h|在模型结构中按名称、图层或类型搜索，使用 * 和 ?，选择状态并反向筛选。选原有单边，Ctrl 点筛出的组件，检查移动范围|400d6bda^ 的 views/outliner.py _row_passes_state、_filter_sections 和 core/outliner.py text_matches、filter_keep。行状态继承父组，图层隐藏另计|M244。inspector.rs、outliner_filter.rs、annotations.rs 复用当前搜索框、下拉菜单和剖面行。反向筛选作用于文字和状态的交集。保留父组路径，范围选择只计算命中项。400d6bda^ 的 core/outliner.py::kind 仅将 billboard 组归为图片。朝向相机的图片组与 IFC 分类仍待迁移。平面参考图和贴图均不计作这类组。tree_filter_、tree-filter 覆盖。|
 |U2g|点大纲对象行后上下换行、Home 和 End 到首尾、Page Up 和 Page Down 翻页，Shift 连选和反向收缩。检查搜索结果、隐藏行、锁层及父组隔离，再 Ctrl+G|400d6bda^ 的 views/outliner.py 中 _TREE_KEYS、ExtendedSelection、_on_tree_selection 限同路径。当前独立版须主动进入父组|M243。app.rs 和 inspector.rs 只对当前编辑层可选的匹配行计算范围。按住 Shift 点另一行或按导航键可调整范围。局部混选不自动转整行。tree_navigation_、tree-range 验证层级、过滤、锁层、封组、历史和重开。上下键由大纲接管时取消界面框架的二次焦点移动。|
 |U2f|在选择工具下点大纲对象行。空格隐藏和显示，Enter 进入组或组件，Esc 退出，F2 单项或批量改名。切回视口再试|400d6bda^ 的 views/outliner.py 中 _TREE_KEYS、keyPressEvent、open_item、toggle_hidden。剖面与图层分别见 D11r、U2d|M242。app.rs、inspector.rs 将焦点和对象行绑定，使用原命令和可用条件。混选局部时隐藏选区，隐藏行混选禁止 Enter 只进可见项。按住空格不会重复修改。窗口失焦、换文档、切编辑范围或重新点选后不沿用旧行。tree_keys_ 和 tree-keys 覆盖。组合键及建模工具保持原行为。|
 |U2e|选边，点其他图层左侧的铅笔，按 M 后取消，画一个独立矩形。隐藏、锁定或撤销后检查活动层，保存重开|400d6bda^ views/layers_panel.py 的 _pencil_icon 和 set_active。高亮行和新绘制目标是两件事|M191。inspector.rs 复用实心与空心铅笔、ActivateLayer。单独设活动层或改名保留局部选择，其他影响可见性的操作继续重查。见 active_layer_switch 和 layer-active。|

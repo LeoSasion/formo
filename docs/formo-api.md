@@ -1686,6 +1686,10 @@ formo run examples/model/repeat-slab.json --open slab.fm --output floors.fm
 
 ### 内嵌材质图片
 
+原生开发版的 `set_reference_opacity` 要求当前工作台、当前版本、资源写权限和单一步骤。用 `material` 指定一张已放置的图片，`percent` 是 5 至 100 的整数。隐藏或锁定的图层拒绝修改。只有参考图的不透明度改变，原像素和既有涂装不变。调淡时文件使用 FM 33，`scene.reference_images[].opacity` 为整数百分比，默认 100 省略。重新取样时 `paint_sample` 可携带 `reference_opacity`，必须与原底图一致。涂刷和必要的独立贴图共同提交，仍受图片库容量限制。
+
+原生开发版的 `place_reference_image` 限当前工作台单步放置，需要当前版本和资源写权限。传入未用的 `name`、与 `set_material_texture` 一致的 `image` 以及按请求单位表示的 `origin`、`u` 和 `v`。两条边向量必须垂直，其长度与图片的米制宽高一致。当前图层必须可见且未锁定。返回材质结果，变更事件包含 `reference_images_changed`。材质和引用一起提交与撤销。像素只保存在图片库，FM 32 的 `scene.reference_images` 记录图层、材质和放置。先查[放置和限制](rust-standalone.md#放置参考图片和取样)。
+
 `set_material_texture` 限原生工作台材质编辑器，需要资源写权限。传入 `name` 及 `image`，图片字段为宽高像素 `pixels`、以米计的铺贴宽高 `metres` 和从左上角开始逐行排列、未经预乘的 RGBA8 标准 Base64 字符串 `rgba`。铺贴尺寸每边 0.0001 至 100000 米。解码限制见[图片材质](rust-standalone.md#为面添加图片材质)。
 
 一次编辑至多设置一张图片，允许同时定义或改色、涂装对象或写入选面属性。移除时传 `image: null`，需单独的删除授权和单一操作。颜色和面上材质引用保留。已有材质变更写入 `materials_updated`，新增材质只列入 `materials_added`。文档按名称在 `scene.material_images` 保存图像，不依赖外部路径。包含该表的非空数据时至少需要 FM 11，读取时检查重名、悬空引用、长度和尺寸。[测试](../rust/formo_core/tests/material_images.rs)覆盖撤销、重做、拒绝和重开。

@@ -33,6 +33,201 @@ fn apply(doc: &mut Document, steps: Value, action: &str, remove: bool, ok: bool)
     json!(res)
 }
 
+#[test]
+fn reference_image_keeps_pixels_plane_and_layer_in_one_entry() {
+    let mut d = Document::default();
+    let steps = json!([{"op":"place_reference_image","name":"Survey",
+        "origin":[1000,2000,3000],"u":[2000,0,0],"v":[0,0,1000],
+        "image":{"pixels":[2,1],"metres":[2,1],"rgba":"/wAA/wAA//8="}}]);
+    let before = d.export_fm();
+    apply(&mut d, steps.clone(), "preview", false, true);
+    for (k, v) in [("v",json!([1,0,0])), ("u",json!([0,0,0])), ("u",json!([3000,0,0]))] {
+        let mut bad = steps.clone();
+        bad[0][k] = v;
+        apply(&mut d, bad, "apply", false, false);
+    }
+    let response = apply(&mut d, steps.clone(), "apply", false, true);
+    assert_eq!(response["events"][0]["changes"]["reference_images_changed"], true);
+    let bytes = d.export_fm();
+    let fm: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(fm["igz_format"],32);
+    assert_eq!(fm["scene"]["reference_images"][0]["origin"],json!([1.,2.,3.]));
+    assert_eq!(fm["scene"]["material_images"][0][1]["rgba"],"/wAA/wAA//8=");
+    assert_eq!(Document::from_fm(&bytes).unwrap().export_fm(),bytes);
+    for key in ["material", "layer", "v"] {
+        let mut bad = fm.clone();
+        bad["scene"]["reference_images"][0][key] = if key == "v" {json!([2.,0.,0.])} else {json!("Missing")};
+        assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
+    }
+    let mut bad = fm.clone();
+    bad["igz_format"] = json!(11);
+    bad.as_object_mut().unwrap().remove("scene_format");
+    assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
+    apply(&mut d, steps.clone(), "apply", false, false);
+    apply(&mut d,json!([{"op":"set_material_texture","name":"Survey","image":null}]),"apply",true,false);
+    apply(&mut d,json!([{"op":"rename_material","name":"Survey","new_name":"Sheet"}]),"apply",false,true);
+    let renamed: Value = serde_json::from_slice(&d.export_fm()).unwrap();
+    assert_eq!(renamed["scene"]["reference_images"][0]["material"],"Sheet");
+    apply(&mut d,json!([]),"undo",false,true);
+    assert_eq!(d.export_fm(),bytes);
+    apply(&mut d,json!([]),"undo",false,true);
+    assert_eq!(d.export_fm(),before);
+    apply(&mut d,json!([]),"redo",false,true);
+    assert_eq!(d.export_fm(),bytes);
+}
+
+#[test]
+fn reference_sample_multiplies_source_alpha_and_reuses_only_exact_paint() {
+    let mut d = Document::default();
+    let ids = apply(&mut d, json!([
+        {"op":"rectangle","size":[1000,1000]},
+        {"op":"rectangle","size":[2000,1000]},
+        {"op":"define_material","name":"Scan · 40%","rgb":[1,2,3]}
+    ]),"apply",false,true)["events"][0]["changes"]["created"].clone();
+    apply(&mut d,json!([{"op":"place_reference_image","name":"Scan",
+        "origin":[0,0,0],"u":[1000,0,0],"v":[0,1000,0],
+        "image":{"pixels":[2,1],"metres":[1,1],"rgba":"/wAAfwAA/wA="}}]),"apply",false,true);
+    let opacity = |p| json!([{"op":"set_reference_opacity","material":"Scan","percent":p}]);
+    apply(&mut d,opacity(40),"apply",false,true);
+    let before = d.export_fm();
+    let sample = |doc: &mut Document, i:usize, back:bool| {
+        let mut op = position(doc,&ids[i],back,Value::Null)[0].clone();
+        op["edit"] = json!({"kind":"paint_sample","material":"Scan","reference_opacity":40,
+            "back":back,"placements":[[0,[1.,0.,0.,0.,0.,1.,0.,0.]]]});
+        op
+    };
+    let pair = json!([sample(&mut d,0,false), sample(&mut d,1,true)]);
+    let mut invalid = pair.clone();
+    invalid[1]["edit"]["placements"][0][0] = json!(5);
+    apply(&mut d,invalid,"apply",false,false);
+    let mut stale = pair.clone();
+    stale[0]["edit"]["reference_opacity"] = json!(55);
+    apply(&mut d,stale,"apply",false,false);
+    apply(&mut d,pair.clone(),"preview",false,true);
+    let reply = apply(&mut d,pair,"apply",false,true);
+    let key = "Scan · 40% (2)";
+    assert_eq!(reply["events"][0]["changes"]["materials_added"],json!([key]));
+    assert_eq!(&*d.textures().get(key).unwrap().rgba, &[255,0,0,51,0,0,255,0]);
+    assert_eq!(&*d.textures().get("Scan").unwrap().rgba, &[255,0,0,127,0,0,255,0]);
+    let painted = d.export_fm();
+    apply(&mut d,json!([]),"undo",false,true);
+    assert_eq!(d.export_fm(),before);
+    apply(&mut d,json!([]),"redo",false,true);
+    assert_eq!(d.export_fm(),painted);
+    let mut d = Document::from_fm(&painted).unwrap();
+    let reuse = json!([sample(&mut d,0,true)]);
+    apply(&mut d,reuse,"apply",false,true);
+    assert_eq!(d.textures().iter().count(),2);
+    apply(&mut d,opacity(80),"apply",false,true);
+    let old_sample = json!([sample(&mut d,1,false)]);
+    apply(&mut d,old_sample,"apply",false,false);
+    let saved = d.export_fm();
+    let reopened = Document::from_fm(&saved).unwrap();
+    assert_eq!(reopened.export_fm(),saved);
+    assert_eq!(&*reopened.textures().get(key).unwrap().rgba, &[255,0,0,51,0,0,255,0]);
+}
+
+#[test]
+fn reference_opacity_is_independent_checked_and_reversible() {
+    let mut d = Document::default();
+    apply(&mut d,json!([{"op":"define_layer","name":"Overlay"},{"op":"activate_layer","name":"Overlay"}]),"apply",false,true);
+    let image = json!({"op":"place_reference_image","name":"Scan",
+        "origin":[0,0,0],"u":[1000,0,0],"v":[0,1000,0],
+        "image":{"pixels":[1,1],"metres":[1,1],"rgba":"/wAAfw=="}});
+    apply(&mut d,json!([image]),"apply",false,true);
+    let before = d.export_fm();
+    let edit = |p| json!({"op":"set_reference_opacity","material":"Scan","percent":p});
+    let fade = json!([edit(35)]);
+    for p in [0,4,100,101] {
+        apply(&mut d,json!([edit(p)]),"apply",false,false);
+    }
+    apply(&mut d,json!([edit(35),edit(50)]),"apply",false,false);
+    for (entry,resources,base) in [
+        (EventEntry::Cli,true,d.status().revision),
+        (EventEntry::Workbench,false,d.status().revision),
+        (EventEntry::Workbench,true,"obsolete".into()),
+    ] {
+        let request = serde_json::from_value(json!({
+            "version":1,"action":"apply","base":base,"steps":fade
+        })).unwrap();
+        let reply = d.execute_from(Access { resources, ..Access::OWNER },request,
+            &RequestControl::default(), &EventSource { entry, ..Default::default() });
+        assert!(!reply.ok && reply.events.is_empty());
+        assert_eq!(d.export_fm(),before);
+    }
+    apply(&mut d,fade.clone(),"preview",false,true);
+    let reply = apply(&mut d,fade.clone(),"apply",false,true);
+    assert_eq!(reply["events"][0]["changes"]["reference_images_changed"],true);
+    let after = d.export_fm();
+    let saved: Value = serde_json::from_slice(&after).unwrap();
+    assert_eq!(saved["igz_format"],33);
+    assert_eq!(saved["scene"]["reference_images"][0]["opacity"],35);
+    assert_eq!(saved["scene"]["material_images"][0][1]["rgba"],"/wAAfw==");
+    for p in [0,101,100] {
+        let mut bad = saved.clone();
+        bad["scene"]["reference_images"][0]["opacity"] = json!(p);
+        assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
+    }
+    let mut bad = saved;
+    bad["igz_format"] = json!(32);
+    assert!(Document::from_fm(&serde_json::to_vec(&bad).unwrap()).is_err());
+    apply(&mut d,json!([]),"undo",false,true);
+    assert_eq!(d.export_fm(),before);
+    apply(&mut d,json!([]),"redo",false,true);
+    assert_eq!(d.export_fm(),after);
+    let mut d = Document::from_fm(&after).unwrap();
+    assert_eq!(d.export_fm(),after);
+    apply(&mut d,json!([edit(100)]),"apply",false,true);
+    assert_eq!(d.export_fm(),before);
+    for state in [json!({"locked":true}),json!({"visible":false})] {
+        let mut op = json!({"op":"set_layer_state","name":"Overlay"});
+        op.as_object_mut().unwrap().extend(state.as_object().unwrap().clone());
+        apply(&mut d,json!([op]),"apply",false,true);
+        apply(&mut d,fade.clone(),"apply",false,false);
+        apply(&mut d,json!([]),"undo",false,true);
+    }
+}
+
+#[test]
+fn reference_image_access_active_layer_and_rename_follow_history() {
+    let mut d = Document::default();
+    apply(&mut d,json!([{"op":"define_layer","name":"Scan"},{"op":"activate_layer","name":"Scan"}]),"apply",false,true);
+    let steps = json!([{"op":"place_reference_image","name":"Scan",
+        "origin":[0,0,0],"u":[1000,0,0],"v":[0,1000,0],
+        "image":{"pixels":[1,1],"metres":[1,1],"rgba":"/wAAfw=="}}]);
+    let before = d.export_fm();
+    let base = d.status().revision;
+    for (entry,resources,base) in [
+        (EventEntry::Cli, true, base.clone()),
+        (EventEntry::Workbench, false, base.clone()),
+        (EventEntry::Workbench, true, "obsolete".into()),
+    ] {
+        let request = serde_json::from_value(json!({
+            "version":1,"action":"apply","base":base,"unit":"mm","steps":steps
+        })).unwrap();
+        let reply = d.execute_from(Access { resources, ..Access::OWNER },request,
+            &RequestControl::default(), &EventSource { entry, ..Default::default() });
+        assert!(!reply.ok && reply.events.is_empty());
+        assert_eq!(d.export_fm(),before);
+    }
+    apply(&mut d,json!([steps[0],{"op":"rectangle","size":[100,100]}]),"apply",false,false);
+    apply(&mut d,steps,"apply",false,true);
+    let placed = d.export_fm();
+    assert_eq!(d.reference_images()[0].layer, "Scan");
+    let event = apply(&mut d,json!([{"op":"rename_layer","name":"Scan","new_name":"Overlay"}]),"apply",false,true);
+    assert_eq!(event["events"][0]["changes"]["reference_images_changed"],true);
+    assert_eq!(d.reference_images()[0].layer,"Overlay");
+    assert_eq!(d.reference_images()[0].material,"Scan");
+    assert_eq!(Document::from_fm(&d.export_fm()).unwrap().export_fm(),d.export_fm());
+    apply(&mut d,json!([]),"undo",false,true);
+    assert_eq!(d.export_fm(),placed);
+    apply(&mut d,json!([]),"redo",false,true);
+    apply(&mut d,json!([{"op":"set_layer_state","name":"Overlay","visible":false}]),"apply",false,true);
+    let again = Document::from_fm(&d.export_fm()).unwrap();
+    assert_eq!(again.reference_images()[0].layer,"Overlay");
+    assert!(again.textures().get("Scan").unwrap().alpha);
+}
+
 fn position(doc: &mut Document, id: &Value, back: bool, uv: Value) -> Value {
     let req = serde_json::from_value(
         json!({"version":1,"action":"query","steps":[{"op":"read_meshes","targets":[{"id":id}]}]}),

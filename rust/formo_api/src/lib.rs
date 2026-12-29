@@ -1048,6 +1048,17 @@ pub enum Step {
         name: String,
         rgb: [u8; 3],
     },
+    /// Place one independent construction image on the active layer. Origin and
+    /// edge vectors use the request unit. Tile dimensions are always in metres.
+    PlaceReferenceImage {
+        name: String,
+        image: TextureImage,
+        origin: [f64; 3],
+        u: [f64; 3],
+        v: [f64; 3],
+    },
+    /// Set the display opacity of one placed reference without modifying its pixels.
+    SetReferenceOpacity { material: String, percent: u8 },
     /// Workbench image and tile dimensions, independent of the request unit.
     SetMaterialTexture {
         name: String,
@@ -1650,6 +1661,8 @@ impl Step {
                 edit: TopologyEdit::PositionTexture { .. } | TopologyEdit::PaintSample { .. },
                 ..
             } | Self::DefineMaterial { .. }
+                | Self::PlaceReferenceImage { .. }
+                | Self::SetReferenceOpacity { .. }
                 | Self::SetMaterialTexture { .. }
                 | Self::SetMaterialColor { .. }
                 | Self::RenameMaterial { .. }
@@ -2667,6 +2680,8 @@ pub struct Changes {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub site_changed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reference_images_changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub labels_changed: bool,
     /// Invalidate these records. Events never carry their contents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2754,6 +2769,7 @@ impl Changes {
             line_types_changed: self.line_types_changed,
             scenes_changed: self.scenes_changed,
             site_changed: self.site_changed,
+            reference_images_changed: self.reference_images_changed,
             labels_changed: self.labels_changed,
             north_deg: self.north_deg.as_ref().map(|c| NorthChange {
                 before: c.after,

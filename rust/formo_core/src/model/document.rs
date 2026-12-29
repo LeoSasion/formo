@@ -69,6 +69,7 @@ pub struct Document {
     lines: super::lin::Styles,
     scenes: super::scenes::Book,
     textures: super::textures::Library,
+    reference_images: Vec<super::textures::Reference>,
     site: super::survey::Book,
     labels: Vec<super::leaders::Leader>,
     dimensions: Vec<super::dimensions::Dimension>,
@@ -105,6 +106,7 @@ impl Default for Document {
             lines: Default::default(),
             scenes: Default::default(),
             textures: Default::default(),
+            reference_images: Vec::new(),
             site: Default::default(),
             labels: Vec::new(),
             dimensions: Vec::new(),
@@ -186,6 +188,9 @@ impl Document {
 
     pub fn textures(&self) -> &super::textures::Library {
         &self.textures
+    }
+    pub fn reference_images(&self) -> &[super::textures::Reference] {
+        &self.reference_images
     }
     pub fn survey_book(&self) -> &super::survey::Book {
         &self.site
@@ -471,6 +476,9 @@ impl Document {
         if let Some(c) = &mut patch.texture {
             self.textures.swap(c);
         }
+        if let Some(rows) = &mut patch.reference_images {
+            std::mem::swap(&mut self.reference_images, rows);
+        }
         if let Some(rows) = &mut patch.site {
             std::mem::swap(&mut self.site, rows);
         }
@@ -620,6 +628,9 @@ impl Document {
         if let Some(c) = &mut patch.texture {
             self.textures.swap(c);
         }
+        if let Some(rows) = &mut patch.reference_images {
+            std::mem::swap(&mut self.reference_images, rows);
+        }
         if let Some(rows) = &mut patch.site {
             std::mem::swap(&mut self.site, rows);
         }
@@ -677,6 +688,7 @@ impl Document {
             lines: scene.line_types,
             scenes: scene.named_scenes,
             textures: scene.textures,
+            reference_images: scene.reference_images,
             site: scene.site,
             labels: scene.text_labels,
             dimensions: scene.dimensions,
@@ -864,6 +876,7 @@ impl Document {
                 line_types: &self.lines,
                 named_scenes: &self.scenes,
                 textures: &self.textures,
+                reference_images: &self.reference_images,
                 site: &self.site,
                 text_labels: &self.labels,
                 workbench: self.workbench.as_ref(),
@@ -1222,6 +1235,9 @@ impl Host for Document {
 
     fn textures(&self) -> Option<&super::textures::Library> {
         Some(&self.textures)
+    }
+    fn reference_images(&self) -> Option<&[super::textures::Reference]> {
+        Some(&self.reference_images)
     }
     fn site(&self) -> Option<&super::survey::Book> {
         Some(&self.site)

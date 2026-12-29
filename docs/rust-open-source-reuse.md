@@ -58,6 +58,8 @@ M292 对照旧版 core/terrain_build.py 的 peel_long_rim。已有三角剖分�
 
 Qt 的 QTextLayout 与 QPainterPath 依赖旧运行时。现有 ab_glyph 路径面向界面字形，不能直接提供整行字形簇和系统字体匹配。原生工作台用 [fontdb 0.23.0](https://github.com/RazrFalcon/fontdb)（MIT，启用 fs，关闭内存映射）读取系统和内置字体，用 [rustybuzz 0.20.1](https://github.com/harfbuzz/rustybuzz)（MIT）排版并通过其 ttf-parser 读取轮廓。沿用已锁定的 [kurbo 0.11.3](https://github.com/linebender/kurbo)（MIT 或 Apache-2.0）以 em 的 1/640 为容差折线化。字体查询与预览在后台运行。字体回退会分段，复杂混排、连字和可变字体不能保证逐字等同 Qt。
 
+双向文字的阅读顺序先用 [unicode-bidi 0.3.18](https://github.com/servo/unicode-bidi)（MIT 或 Apache-2.0）在整行解析，再按字体切段交给 rustybuzz。仅从第一个字判断整段方向会颠倒同一字体内的希伯来文字或数字。沿用原文的字节位置绑定字形与子组，不手写方向规则。此项仅影响原生桌面文字排版。字体缺字和不同平台的轮廓差异仍需单独处理。
+
 [内核成形](../rust/formo_core/src/model/text3d.rs)复用 i_overlay 的非零填充、原始面环检查、拓扑校验值、刚性放置和文档事务。每字字腔与分离笔画共用一个网格，保留旧版侧壁相邻法线点积大于 0.85 时柔化的规则。字体依赖仅用于原生工作台。版本及许可证见[桌面锁文件](../rust/formo_workbench/Cargo.lock)与[许可清单](../rust/formo_workbench/THIRD_PARTY.txt)。
 
 ## 引线文字

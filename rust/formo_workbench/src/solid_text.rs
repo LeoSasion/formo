@@ -493,14 +493,38 @@ impl Workbench {
         #[cfg(feature = "qa-benchmark")]
         ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-sign-text"), _input.rect.center()));
         ui.label(RichText::new(self.t("Typeface", "字体")).color(chrome::MUTED));
-        chrome::combo_box("solid-text-font")
+        let _font_picker = chrome::combo_box("solid-text-font")
             .width(width)
             .selected_text(&fields.font)
             .show_ui(ui, |ui| {
                 for font in fonts {
-                    chrome::combo_option(ui, &mut fields.font, font.clone(), font);
+                    let row = chrome::combo_option(ui, &mut fields.font, font.clone(), font);
+                    #[cfg(feature = "qa-benchmark")]
+                    if font == "Arial" {
+                        let clip = ui.clip_rect();
+                        ui.data_mut(|data| {
+                            data.insert_temp(egui::Id::new("qa-sign-menu"), clip.center());
+                            data.insert_temp(egui::Id::new("qa-sign-row-Arial"), row.rect.center());
+                            let id = egui::Id::new("qa-sign-Arial");
+                            if clip.contains(row.rect.center()) {
+                                data.insert_temp(id, row.rect.center());
+                            } else {
+                                data.remove::<egui::Pos2>(id);
+                            }
+                        });
+                    }
+                    if row.clicked() {
+                        ui.close();
+                    }
                 }
             });
+        #[cfg(feature = "qa-benchmark")]
+        ui.data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new("qa-sign-font"),
+                _font_picker.response.rect.center(),
+            )
+        });
         ui.horizontal(|ui| {
             ui.checkbox(&mut fields.bold, self.t("Bold", "粗体"));
             ui.checkbox(&mut fields.italic, self.t("Italic", "斜体"));

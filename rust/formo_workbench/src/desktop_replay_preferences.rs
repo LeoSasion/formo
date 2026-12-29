@@ -24,14 +24,18 @@ pub(super) fn click(ctx: &Context, raw: &mut RawInput, step: u16, id: &str) -> R
 }
 
 fn scroll_to_hatch(ctx: &Context, raw: &mut RawInput, pattern: &str) -> Result<(), String> {
+    scroll_to_option(ctx, raw, "hatch", pattern)
+}
+
+fn scroll_to_option(ctx: &Context, raw: &mut RawInput, menu: &str, pattern: &str) -> Result<(), String> {
     // Scroll the actual row into view, even if a previous
     // project left the list at a different offset.
     let center = ctx
-        .data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-hatch-menu")))
-        .ok_or("hatch popup")?;
+        .data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(format!("qa-{menu}-menu"))))
+        .ok_or("missing popup")?;
     let row = ctx
-        .data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(format!("qa-hatch-row-{pattern}"))))
-        .ok_or("hatch row")?;
+        .data(|d| d.get_temp::<egui::Pos2>(egui::Id::new(format!("qa-{menu}-row-{pattern}"))))
+        .ok_or("missing option")?;
     let steps = ((center.y - row.y) / 7.).round() as i32;
     eprintln!("scroll {pattern} from {row:?} toward {center:?} in {steps} steps");
     for _ in 0..steps.unsigned_abs().min(384) {
@@ -7746,6 +7750,262 @@ impl Replay {
         Ok(fm["scene"].take())
     }
 
+    pub(super) fn reference_opacity_cycle(
+        &mut self, ctx: &Context, raw: &mut RawInput, n: u16,
+    ) -> Result<(), String> {
+        let file = "reference-opacity.fm";
+        if n < 60 {
+            return self.reference_image_cycle(ctx, raw, n, file);
+        }
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing opacity snapshot");
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let exposed = [2.25, 0.25, 0.];
+        for event in &raw.events {
+            let Event::Screenshot { image, user_data, .. } = event else { continue };
+            let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+            if !path.ends_with("reference-opacity.png") { continue; }
+            let pixel = |world| -> Result<_, String> {
+                let p = self.app.viewport.replay_position(world).ok_or("missing opacity probe")?
+                    * ctx.pixels_per_point();
+                let (x, y) = (p.x as usize, p.y as usize);
+                check(x < image.size[0] && y < image.size[1], "opacity probe bounds")?;
+                Ok(image[(x, y)])
+            };
+            let faded = pixel(exposed)?;
+            let painted = pixel([0.25, 0.75, 0.])?;
+            let face = pixel([1.75, 0.25, 0.])?;
+            check(faded.g() > painted.g().saturating_add(65)
+                && faded.b() > faded.r().saturating_add(20)
+                && face.r().abs_diff(face.b()) < 24 && painted.b() > painted.r().saturating_add(80),
+                &format!("independent opacity pixels {faded:?} {painted:?} {face:?}"))?;
+            ctx.data_mut(|d| d.insert_temp(saved.with("faded-pixels"), true));
+        }
+        match n {
+            60 => {
+                self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+                key(raw, Key::Space, Modifiers::NONE);
+            }
+            61..=63 => self.pointer(raw, exposed, button(n-61))?,
+            64 => {
+                check(self.app.current_reference().is_some() && self.app.selected.is_empty(),
+                    "reference selection stays separate from the mesh")?;
+                let pos = self.app.viewport.replay_position(exposed).ok_or("reference menu position")?;
+                raw.events.push(Event::PointerMoved(pos));
+                raw.events.extend([true, false].map(|pressed| Event::PointerButton {
+                    pos, pressed, button: PointerButton::Secondary, modifiers: Modifiers::NONE,
+                }));
+            }
+            66..=68 => click(ctx, raw, n - 66, "qa-ref-opacity")?,
+            79..=81 => click(ctx, raw, n - 79, "qa-ref-entity-opacity")?,
+            70..=74 | 83..=87 => {
+                number(ctx, raw, n - if n < 75 {70} else {83}, "qa-ref-percent", "40")?;
+                if n == 72 && let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                        std::path::PathBuf::from(dir).join("reference-opacity-dialog.png"),
+                    )));
+                }
+            }
+            75 | 88 => {
+                check(self.app.dialog.is_some() && self.stored_view_scene()? == recall("painted")?,
+                    "opacity draft makes no transaction")?;
+                key(raw, if n == 75 {Key::Escape} else {Key::Enter}, Modifiers::NONE);
+            }
+            76 => check(self.app.dialog.is_none() && !self.app.dirty, "cancel opacity without changing model")?,
+            90 => {
+                let scene = self.stored_view_scene()?;
+                let original = recall("painted")?;
+                check(self.app.current_reference().is_some_and(|p| p.opacity == 40)
+                    && scene["reference_images"][0]["opacity"] == 40
+                    && scene["protos"] == original["protos"]
+                    && scene["material_images"] == original["material_images"],
+                    "fade the reference alone")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("faded"), scene));
+                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                        std::path::PathBuf::from(dir).join("reference-opacity.png"),
+                    )));
+                }
+            }
+            95 => {
+                check(ctx.data(|d| d.get_temp::<bool>(saved.with("faded-pixels"))) == Some(true), "missing opacity pixel check")?;
+                key(raw, Key::Z, ctrl);
+            }
+            96 => {
+                check(self.stored_view_scene()? == recall("painted")?, "undo opacity")?;
+                key(raw, Key::Y, ctrl);
+            }
+            97 => {
+                check(self.stored_view_scene()? == recall("faded")?, "redo opacity")?;
+                key(raw, Key::B, Modifiers::NONE);
+            }
+            99..=101 => click(ctx, raw, n-99, "qa-paint-sample")?,
+            102..=104 => self.pointer(raw, exposed, button(n-102))?,
+            105..=107 => self.pointer(raw, [1.5, 0.75, 0.], button(n-105))?,
+            109 => {
+                let scene = self.stored_view_scene()?;
+                let faces = &scene["protos"][0]["faces"];
+                check(faces[0] == recall("painted")?["protos"][0]["faces"][0]
+                    && faces[1]["mat"] == "Survey · 40%" && faces[1]["front_uv"].is_array()
+                    && scene["material_images"][1][1]["rgba"] == "/wAAZgAA/2Y=",
+                    "sample faded pixels onto a second face")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("both"), scene));
+                key(raw, Key::Z, ctrl);
+            }
+            110 => {
+                check(self.stored_view_scene()? == recall("faded")?, "undo paint and derived material together")?;
+                key(raw, Key::Y, ctrl);
+            }
+            111 => {
+                check(self.stored_view_scene()? == recall("both")?, "redo faded paint")?;
+                key(raw, Key::S, ctrl);
+            }
+            114 | 120 => {
+                check(!self.app.dirty, "saved opacity project")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            117 => self.child_values_cycle(ctx, raw, 46, file)?,
+            119 => check(self.stored_view_scene()? == recall("both")?, "reopen independent reference and painted faces")?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_image_cycle(
+        &mut self,
+        ctx: &Context,
+        raw: &mut RawInput,
+        n: u16,
+        file: &str,
+    ) -> Result<(), String> {
+        let png = if file == "reference-image.fm" { "reference-image.png" } else { "reference-opacity-before.png" };
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        let saved = egui::Id::new(file);
+        let recall = |key| ctx.data(|d| d.get_temp::<serde_json::Value>(saved.with(key)))
+            .ok_or("missing reference image snapshot");
+        // Verify that the depth-tested image and the actual rendered face
+        // agree with the pick. A valid FM alone missed the old coplanar overlay.
+        if n > 46 {
+            for event in &raw.events {
+                let Event::Screenshot { image, user_data, .. } = event else { continue };
+                let Some(path) = user_data.data.as_ref().and_then(|d| d.downcast_ref::<std::path::PathBuf>()) else { continue };
+                if !path.ends_with(png) {
+                    continue;
+                }
+                let pixel = |world| -> Result<_, String> {
+                    let point = self.app.viewport.replay_position(world).ok_or("image probe outside viewport")?;
+                    let p = point * ctx.pixels_per_point();
+                    let (x, y) = (p.x as usize, p.y as usize);
+                    check(x < image.size[0] && y < image.size[1], "image probe outside frame")?;
+                    Ok(image[(x, y)])
+                };
+                let face = pixel([1.75, 0.25, 0.])?;
+                let photo = pixel([2.25, 0.25, 0.])?;
+                let paint = pixel([0.25, 0.75, 0.])?;
+                check(face.r().abs_diff(face.b()) < 24 && face.g() > 100
+                    && photo.b() > photo.r().saturating_add(80)
+                    && paint.b() > paint.r().saturating_add(80),
+                    &format!("reference depth/phase pixels {face:?} {photo:?} {paint:?}"))?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("pixels"), true));
+            }
+        }
+        let button = |i| [None, Some(true), Some(false)][usize::from(i)];
+        match n {
+            0 => self.child_values_cycle(ctx, raw, 0, file)?,
+            1 => self.app.replay_recipe(ctx, json!({"version":1,"action":"apply","unit":"m","steps":[
+                {"op":"build_mesh","mesh":{"points":[[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[2,1,0],[2.5,0,0],[2.5,1,0]],
+                 "edges":[[1,4],[6,7]],"faces":[[[0,1,4,3]],[[1,2,5,4]]]}}
+            ]}))?,
+            2 | 32 => {
+                self.app.run(ctx, Action::Standard(crate::viewport::CubeFace::Top));
+                self.app.run(ctx, Action::Parallel);
+                self.app.run(ctx, Action::FitModel);
+            }
+            3 => {
+                let model = self.stored_view_scene()?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("before"), model));
+            }
+            4 | 12 => {
+                check(self.app.enabled(Action::ImportImage, ctx), "file menu allows image import")?;
+                self.app.test_reference_image(&super::Workbench::test_stripe_png(), "Survey.png");
+            }
+            6..=8 | 14..=16 => self.pointer(raw, [1.5, 0., 0.], button(n - if n < 10 { 6 } else { 14 }))?,
+            9 => {
+                check(self.app.reference_image.sizing(), "first corner sets the plane")?;
+                self.pointer(raw, [2.5, 0.5, 0.], None)?;
+            }
+            10 => key(raw, Key::Escape, Modifiers::NONE),
+            11 => check(!self.app.reference_image.active() && self.stored_view_scene()? == recall("before")?,
+                "cancel a reference placement without editing")?,
+            17..=19 => self.pointer(raw, [2.5, 0.5, 0.], button(n - 17))?,
+            21 => {
+                let model = self.stored_view_scene()?;
+                check(model["reference_images"][0]["material"] == "Survey"
+                    && model["protos"] == recall("before")?["protos"]
+                    && model["material_images"][0][1]["rgba"] == "/wAA/wAA//8=",
+                    "reference image pixels without added geometry")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("placed"), model));
+                key(raw, Key::Z, ctrl);
+            }
+            22 => {
+                check(self.stored_view_scene()? == recall("before")?, "undo reference and pixels")?;
+                key(raw, Key::Y, ctrl);
+            }
+            23 => {
+                check(self.stored_view_scene()? == recall("placed")?, "redo reference and pixels")?;
+                key(raw, Key::S, ctrl);
+            }
+            26 | 54 | 60 => {
+                check(!self.app.dirty, "saved reference project")?;
+                self.app.run(ctx, Action::CloseProject);
+            }
+            29 | 57 => self.child_values_cycle(ctx, raw, 46, file)?,
+            30 => check(self.stored_view_scene()? == recall("placed")?, "reopen before sampling")?,
+            33 => key(raw, Key::B, Modifiers::NONE),
+            35..=37 => click(ctx, raw, n - 35, "qa-paint-sample")?,
+            38..=40 => self.pointer(raw, [2.25, 0.25, 0.], button(n - 38))?,
+            41 => check(self.app.paint_material.as_deref() == Some("Survey")
+                && self.app.paint_sample.is_some() && !self.app.paint_sample_armed
+                && self.stored_view_scene()? == recall("placed")?, "one-shot sample on exposed image")?,
+            42..=44 => self.pointer(raw, [0.5, 0.5, 0.], button(n - 42))?,
+            46 => {
+                let model = self.stored_view_scene()?;
+                let faces = &model["protos"][0]["faces"];
+                let uv = faces[0]["front_uv"].as_array().ok_or("missing reference mapping")?;
+                check(faces[0]["mat"] == "Survey" && uv.len() == 8
+                    && uv.iter().zip([1.,0.,0.,-1.5,0.,2.,0.,0.]).all(|(v,x)| v.as_f64().is_some_and(|q| (q-x).abs() < 1e-5))
+                    && faces[0].get("back_uv").is_none()
+                    && faces[1] == recall("placed")?["protos"][0]["faces"][1],
+                    "coplanar paint follows image phase and preserves the neighbor")?;
+                ctx.data_mut(|d| d.insert_temp(saved.with("painted"), model));
+                if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                    let path = std::path::PathBuf::from(dir).join(png);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(path)));
+                }
+            }
+            49 => key(raw, Key::Z, ctrl),
+            50 => {
+                check(self.stored_view_scene()? == recall("placed")?, "undo paint only")?;
+                key(raw, Key::Y, ctrl);
+            }
+            51 => {
+                check(self.stored_view_scene()? == recall("painted")?, "redo paint")?;
+                key(raw, Key::S, ctrl);
+            }
+            59 => {
+                check(ctx.data(|d| d.get_temp::<bool>(saved.with("pixels"))) == Some(true),
+                    "missing reference image pixel check")?;
+                check(self.stored_view_scene()? == recall("painted")?, "reopen reference and paint")?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(super) fn texture_pins_cycle(
         &mut self,
         ctx: &Context,
@@ -8378,8 +8638,27 @@ impl Replay {
         ctx: &Context,
         raw: &mut RawInput,
         n: u16,
+        mixed: bool,
     ) -> Result<bool, String> {
-        let file = "solid-text.fm";
+        let file = if mixed { "solid-mixed.fm" } else { "solid-text.fm" };
+        let bidi = mixed && cfg!(windows);
+        let replacement = if bidi { "A אב 12 方" } else if mixed { "A 12 方" } else { "O8墙" };
+        if mixed && (34..46).contains(&n) {
+            if bidi {
+                if ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-sign-text"))).is_none() {
+                    return Ok(false);
+                }
+                match n {
+                    34..=36 => click(ctx, raw, n - 34, "qa-sign-font")?,
+                    38 => click(ctx, raw, 0, "qa-sign-menu")?,
+                    39 => scroll_to_option(ctx, raw, "sign", "Arial")?,
+                    42..=44 => click(ctx, raw, n - 42, "qa-sign-Arial")?,
+                    _ => {}
+                }
+            }
+            return Ok(true);
+        }
+        let n = if mixed && n >= 46 { n - 12 } else { n };
         let path = self.path.with_file_name(file);
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let button = |i| [None, Some(true), Some(false)][usize::from(i)];
@@ -8429,7 +8708,7 @@ impl Replay {
                 if ctx.data(|d| d.get_temp::<egui::Pos2>(egui::Id::new("qa-sign-text"))).is_none() {
                     return Ok(false);
                 }
-                let (start, text) = if n < 10 { (5, "I") } else { (34, "O8墙") };
+                let (start, text) = if n < 10 { (5, "I") } else { (34, replacement) };
                 number(ctx, raw, n - start, "qa-sign-text", text)?;
             }
             10..=12 | 39..=41 => {
@@ -8468,6 +8747,13 @@ impl Replay {
             }
             18 | 44 => {
                 check(snapshot()? == recall(if n == 18 { original } else { updated })?, "redo the sign")?;
+                if mixed && n == 44 {
+                    if let Some(dir) = std::env::var_os("FORMO_QA_SCREENSHOTS") {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(
+                            std::path::PathBuf::from(dir).join("solid-mixed.png"),
+                        )));
+                    }
+                }
                 key(raw, Key::S, ctrl);
             }
             21 | 47 | 51 => {
@@ -8485,8 +8771,11 @@ impl Replay {
                 let old = recall(original)?;
                 check(groups[0] == old[0] && groups[1]["uid"] == old[1]["uid"]
                     && groups[1]["xform"] == old[1]["xform"]
-                    && groups[1]["text3d"]["settings"]["text"] == "O8墙"
-                    && groups[1]["children"].as_array().is_some_and(|c| c.len() == 3),
+                    && groups[1]["text3d"]["settings"]["text"] == replacement
+                    && (!bidi || groups[1]["text3d"]["settings"]["font"] == "Arial")
+                    && groups[1]["children"].as_array().is_some_and(|c| {
+                        c.len() == replacement.split_whitespace().flat_map(str::chars).count()
+                    }),
                     "keep the sign placement and wall when rebuilding the letters")?;
                 ctx.data_mut(|d| d.insert_temp(updated, groups));
                 key(raw, Key::Z, ctrl);
@@ -8495,7 +8784,29 @@ impl Replay {
                 check(snapshot()? == recall(original)? && !self.app.dirty, "undo the letter rebuild")?;
                 key(raw, Key::Y, ctrl);
             }
-            50 => check(snapshot()? == recall(updated)?, "reopen the rebuilt letters")?,
+            50 => {
+                check(snapshot()? == recall(updated)?, "reopen the rebuilt letters")?;
+                if bidi {
+                    let doc: serde_json::Value = serde_json::from_slice(&fs::read(path)
+                        .map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+                    let scene = &doc["scene"];
+                    let mut letters = Vec::new();
+                    for child in scene["groups"][1]["children"].as_array().ok_or("letter groups")? {
+                        let proto = child["proto"].as_u64().ok_or("letter proto")? as usize;
+                        let left = scene["protos"][proto]["edges"].as_array().ok_or("letter edges")?
+                            .iter().filter_map(|e| e["a"][0].as_f64()).reduce(f64::min).ok_or("glyph x")?;
+                        letters.push((left, child["name"].as_str().ok_or("letter name")?));
+                    }
+                    let order = |v: &[(f64, &str)]| v.iter().map(|(_, name)| *name).collect::<String>();
+                    check(order(&letters) == "Aאב12方", "preserve logical glyph owners")?;
+                    letters.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    check(order(&letters) == "A12בא方", "keep numbers LTR inside the RTL span")?;
+                    check(ctx.fonts_mut(|fonts| {
+                        [egui::FontId::proportional(14.), crate::chrome::medium(14.)]
+                            .iter().all(|id| replacement.chars().all(|c| fonts.has_glyph(id, c)))
+                    }), "show the sign name and letter rows without missing glyphs")?;
+                }
+            }
             _ => {}
         }
         Ok(true)

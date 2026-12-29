@@ -21,11 +21,14 @@ pub(super) struct SurfaceAsset {
 
 #[derive(Clone, serde::Deserialize)]
 pub(super) struct ReferenceImage {
-    texture: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    pub(super) source: Option<formo_core::model::textures::Reference>,
+    pub(super) texture: String,
     pub(super) corners: [[f32; 3]; 4],
     #[serde(default)]
     pub(super) snap: bool,
-    opacity: f32,
+    pub(super) opacity: f32,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -57,6 +60,8 @@ impl ReferenceImage {
 fn reference_image_fits_view_and_has_upright_uvs_without_editable_faces() {
     let geometry = Geometry::new(super::RenderScene {
         reference_images: vec![ReferenceImage {
+            #[cfg(not(target_arch = "wasm32"))]
+            source: None,
             texture: "asset".into(),
             snap: true,
             corners: [[1., 2., 3.], [5., 2., 3.], [5., 2., 5.], [1., 2., 5.]],

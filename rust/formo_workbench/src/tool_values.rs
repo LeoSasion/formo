@@ -1584,9 +1584,10 @@ impl Workbench {
             return self.submit_arc(ctx, chord, bulge, self.arc_segments);
         }
         // Only viewport construction and overlays use single precision.
+        #[cfg(not(target_arch = "wasm32"))]
         let viewport_values = || values.iter().map(|&x| x as f32).collect::<Vec<_>>();
         if self.reference_image.sizing() {
-            return self.finish_reference_image(ctx, &viewport_values());
+            return self.finish_reference_image(ctx, values);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.tracing_path() { return self.trace_length(&viewport_values()); }
