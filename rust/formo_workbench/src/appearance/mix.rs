@@ -66,7 +66,7 @@ impl Workbench {
             } else {
                 self.t("No built-in styles available.", "暂无内置样式。")
             };
-            ui.label(RichText::new(hint).color(chrome::MUTED));
+            ui.label(RichText::new(hint).color(chrome::colors(ui).muted));
             return;
         }
         let label = |i: usize| {
@@ -109,7 +109,7 @@ impl Workbench {
                     "Click a category or drag a style onto it.",
                     "点击类别，或将样式拖到类别上。",
                 ))
-                .color(chrome::MUTED),
+                .color(chrome::colors(ui).muted),
             );
             let name = selected.map_or(prompt, label);
             ui.add(egui::Label::new(RichText::new(name).strong()).truncate())
@@ -142,7 +142,7 @@ impl Workbench {
                             ui.painter().rect_stroke(
                                 target.rect,
                                 0,
-                                (2.0, chrome::MARKER),
+                                (2.0, chrome::colors(ui).marker),
                                 egui::StrokeKind::Inside,
                             );
                         }

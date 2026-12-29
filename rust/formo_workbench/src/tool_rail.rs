@@ -138,7 +138,7 @@ impl Workbench {
             }
         }
         if let Some(error) = &editor.error {
-            ui.colored_label(chrome::MARKER, error);
+            ui.colored_label(chrome::colors(ui).marker, error);
         }
         let mut finished = false;
         chrome::dialog_actions(ui, |ui| {

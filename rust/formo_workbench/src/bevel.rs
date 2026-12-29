@@ -10,7 +10,7 @@ mod native;
 use super::{Tool, Workbench, inspector::field_row};
 use crate::{
     api,
-    chrome::{self, INK, LINE, MARKER, MUTED, PANEL},
+    chrome,
     viewport::{BevelTarget, ViewportResponse, ViewportTool},
 };
 
@@ -315,22 +315,22 @@ impl Bevel {
                 self.dragging = None;
             }
             let painter = ui.painter().with_clip_rect(box_rect);
-            painter.rect_filled(box_rect, 0, chrome::PAPER);
+            painter.rect_filled(box_rect, 0, chrome::colors(ui).paper);
             painter.rect_stroke(
                 box_rect,
                 0,
-                Stroke::new(1.0_f32, LINE),
+                Stroke::new(1.0_f32, chrome::colors(ui).line),
                 egui::StrokeKind::Inside,
             );
             for i in 1..4 {
                 let k = i as f32 / 4.0;
                 painter.line_segment(
                     [screen(k, 0.0), screen(k, 1.0)],
-                    Stroke::new(0.75_f32, LINE),
+                    Stroke::new(0.75_f32, chrome::colors(ui).line),
                 );
                 painter.line_segment(
                     [screen(0.0, k), screen(1.0, k)],
-                    Stroke::new(0.75_f32, LINE),
+                    Stroke::new(0.75_f32, chrome::colors(ui).line),
                 );
             }
             // Triangles cover each piece to the interior corner, as in the section preview.
@@ -354,16 +354,16 @@ impl Bevel {
                 fill.add_triangle(index, index + 1, index + 2);
             }
             painter.add(egui::Shape::mesh(fill));
-            painter.add(egui::Shape::line(section, Stroke::new(2.0_f32, INK)));
+            painter.add(egui::Shape::line(section, Stroke::new(2.0_f32, chrome::colors(ui).ink)));
             for (i, &(x, y, smooth)) in self.points.iter().enumerate() {
                 let p = screen(x, y);
                 let color = if Some(i) == self.active_point {
-                    MARKER
+                    chrome::colors(ui).marker
                 } else {
-                    INK
+                    chrome::colors(ui).ink
                 };
                 if smooth {
-                    painter.circle(p, 4.0, PANEL, Stroke::new(1.5_f32, color));
+                    painter.circle(p, 4.0, chrome::colors(ui).panel, Stroke::new(1.5_f32, color));
                 } else {
                     painter.rect_filled(Rect::from_center_size(p, Vec2::splat(6.0)), 0, color);
                 }
@@ -574,7 +574,7 @@ impl Workbench {
                                 || selection.clone(),
                                 |name| format!("{name} · {selection}"),
                             ))
-                            .color(MUTED),
+                            .color(chrome::colors(ui).muted),
                         );
                         ui.add_space(12.0);
                         let previous_affect = b.affect;
@@ -663,7 +663,7 @@ impl Workbench {
                             option_row(ui, t("Corners", "转角"), &mut b.corners, &CORNERS, chinese);
                         }
                         if let Some(error) = &b.preview.error {
-                            ui.label(RichText::new(error).color(MARKER));
+                            ui.label(RichText::new(error).color(chrome::colors(ui).marker));
                         }
                     });
             });

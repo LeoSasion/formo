@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::Workbench;
 use crate::{
     api::{self, Material, Request},
-    chrome::{self, INK, LINE, MUTED},
+    chrome,
     viewport::decode_surface_png,
 };
 
@@ -650,7 +650,7 @@ impl Workbench {
                     }
                 });
             if let Some(error) = &dialog.error {
-                ui.label(RichText::new(error).color(chrome::MARKER));
+                ui.label(RichText::new(error).color(chrome::colors(ui).marker));
             }
             let changed = dialog
                 .choice
@@ -873,7 +873,7 @@ impl Workbench {
                 Align2::LEFT_CENTER,
                 label,
                 FontId::proportional(17.0),
-                INK,
+                chrome::colors(ui).ink,
             );
             if response.clicked() && !selected {
                 dialog.library = library;
@@ -927,7 +927,7 @@ impl Workbench {
         };
         if choices.is_empty() {
             ui.label(
-                RichText::new(self.t("No matching materials.", "没有匹配的材质。")).color(MUTED),
+                RichText::new(self.t("No matching materials.", "没有匹配的材质。")).color(chrome::colors(ui).muted),
             );
             return;
         }
@@ -972,7 +972,7 @@ impl Workbench {
                                 let caption = ui.painter().layout_no_wrap(
                                     choice.base.name.clone(),
                                     FontId::proportional(15.0),
-                                    INK,
+                                    chrome::colors(ui).ink,
                                 );
                                 let label = Rect::from_center_size(
                                     band.center(),
@@ -986,7 +986,7 @@ impl Workbench {
                                 ));
                                 ui.painter()
                                     .with_clip_rect(label.shrink2(Vec2::new(3.0, 0.0)))
-                                    .galley(label.center() - caption.size() * 0.5, caption, INK);
+                                    .galley(label.center() - caption.size() * 0.5, caption, chrome::colors(ui).ink);
                                 if response.on_hover_text(&choice.base.name).clicked()
                                     && !dialog.uploading
                                 {
@@ -1004,7 +1004,7 @@ impl Workbench {
             ui.add_space(10.0);
             ui.label(
                 RichText::new(self.t("Select a material to edit.", "选择要编辑的材质。"))
-                    .color(MUTED),
+                    .color(chrome::colors(ui).muted),
             );
             return;
         };
@@ -1135,7 +1135,7 @@ impl Workbench {
                     "Changes update all uses of this material.",
                     "修改会更新整个工程中使用此材质的对象。",
                 ))
-                .color(MUTED),
+                .color(chrome::colors(ui).muted),
             );
         }
         if replace {
@@ -1182,7 +1182,7 @@ pub(super) fn tile_handle(ctx: &Context, tile: &Tile) -> TextureHandle {
 
 fn material_divider(ui: &mut Ui, height: f32) {
     let (_, rect) = ui.allocate_space(Vec2::new(1.0, height));
-    ui.painter().rect_filled(rect, 0, LINE);
+    ui.painter().rect_filled(rect, 0, chrome::colors(ui).line);
 }
 
 pub(super) fn draw_texture_swatch(
@@ -1193,7 +1193,7 @@ pub(super) fn draw_texture_swatch(
 ) {
     let painter = ui.painter();
     let [r, g, b, a] = rgba;
-    let border = egui::Stroke::new(1.0_f32, LINE);
+    let border = egui::Stroke::new(1.0_f32, chrome::colors(ui).line);
     if a < 255 || image.is_some() {
         let cell = (rect.width().min(rect.height()) / 7.0).max(4.0);
         let cols = (rect.width() / cell).ceil() as i32;

@@ -3758,7 +3758,7 @@ impl Workbench {
                     egui::Layout::centered_and_justified(egui::Direction::TopDown),
                     |ui| {
                         ui.colored_label(
-                            chrome::MUTED,
+                            chrome::colors(ui).muted,
                             self.t("No matching commands.", "没有匹配的命令。"),
                         );
                     },
@@ -3782,7 +3782,7 @@ impl Workbench {
                             ui.painter().rect_stroke(
                                 row.rect.shrink(1.0),
                                 0,
-                                (1.0_f32, chrome::LINE),
+                                (1.0_f32, chrome::colors(ui).line),
                                 egui::StrokeKind::Inside,
                             );
                         }
@@ -3944,7 +3944,7 @@ impl Workbench {
                 let valid = !name.is_empty() && !duplicate && !unchanged && !invalid_name;
                 if !valid && !just_opened && !unchanged {
                     ui.colored_label(
-                        chrome::MARKER,
+                        chrome::colors(ui).marker,
                         if invalid_name {
                             self.t("Use up to 120 printable characters.", "名称最多可用 120 个可打印字符。")
                         } else if duplicate {

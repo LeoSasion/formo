@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::{Gesture, Panel, Tool, Workbench, drafting::committed_field, inspector::field_row};
 use crate::{
-    chrome::{self, INK, MUTED},
+    chrome,
     viewport::{BoxDrag, SectionBoxFrame, ViewportResponse, ViewportTool},
 };
 
@@ -2229,7 +2229,7 @@ impl Workbench {
                         ));
                     } else {
                         ui.colored_label(
-                            chrome::MARKER,
+                            chrome::colors(ui).marker,
                             self.t(
                                 "Use a length of at least 0.1 mm and six hex digits for the color.",
                                 "请输入至少 0.1 毫米的长度和六位十六进制颜色。",
@@ -2282,7 +2282,7 @@ impl Workbench {
                             automatic,
                             self.t("Automatically display measured value", "自动显示测量值"),
                         );
-                        ui.label(RichText::new(format!("<> = {measured}")).color(MUTED));
+                        ui.label(RichText::new(format!("<> = {measured}")).color(chrome::colors(ui).muted));
                     }
                     if !*automatic {
                         let (input, pending) = annotation_text_input(
@@ -2299,7 +2299,7 @@ impl Workbench {
                                 "Enter for a new line · Ctrl+Enter to apply",
                                 "Enter 换行 · Ctrl+Enter 应用",
                             ))
-                            .color(MUTED),
+                            .color(chrome::colors(ui).muted),
                         );
                     }
                 }
@@ -2622,7 +2622,7 @@ impl Workbench {
                     egui::Align2::LEFT_CENTER,
                     text,
                     egui::FontId::proportional(14.0),
-                    if enabled { INK } else { MUTED },
+                    if enabled { chrome::colors(ui).ink } else { chrome::colors(ui).muted },
                 );
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(
@@ -2760,7 +2760,7 @@ impl Workbench {
                 {
                     // A preview coordinate must never be committed by a
                     // property field losing focus.
-                    ui.label(RichText::new(self.units.length(g.drag.value)).color(chrome::MARKER));
+                    ui.label(RichText::new(self.units.length(g.drag.value)).color(chrome::colors(ui).marker));
                 } else if let Some(value) = committed_field(ui, (id, face), self.units.length(section.geometry.value(face)), "", "") {
                     self.box_value(ui.ctx(),id,face,value);
                 }
@@ -3187,7 +3187,7 @@ impl Workbench {
                     let width = (ui.available_width() - 128.).max(24.);
                     ui.add_sized(
                         [width, 22.],
-                        egui::Label::new(RichText::new(summary).color(INK)).truncate(),
+                        egui::Label::new(RichText::new(summary).color(chrome::colors(ui).ink)).truncate(),
                     );
                     if ui
                         .add_enabled(editable, egui::Button::new(self.t("Edit", "编辑")))
@@ -3208,7 +3208,7 @@ impl Workbench {
                     if ui
                         .add_enabled(
                             editable,
-                            egui::Button::new(RichText::new(self.t("Delete", "删除")).color(MUTED)),
+                            egui::Button::new(RichText::new(self.t("Delete", "删除")).color(chrome::colors(ui).muted)),
                         )
                         .clicked()
                     {

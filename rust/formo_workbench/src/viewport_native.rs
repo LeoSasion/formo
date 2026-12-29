@@ -2215,6 +2215,7 @@ impl RenderScene {
                 let source_face = u16::try_from(tri.face).ok().filter(|_| independent);
                 scene.triangles.push(Triangle {
                     native_face: true,
+                    default_front: material.is_none() && layer.is_none(),
                     outside,
                     pick_key: super::rotation::PickKey::new(slot, index),
                     source_face,
@@ -2559,6 +2560,7 @@ impl RenderScene {
                     caps,
                     object: selectable.then(|| owner.into()),
                     select_owner: outline_only,
+                    loose: outline_only || mesh.loose_edge(edge),
                     outside,
                     outside_fade: outside.then_some(scene.outside_fade),
                     locked_owner: (!selectable && !outside).then(|| owner.into()),
@@ -3163,6 +3165,46 @@ mod tests {
         (reply.mesh.unwrap(), move |id, face| {
             host.pull_probe(&session, &revision, id, face).unwrap()
         })
+    }
+
+    fn matching_paint_scene() -> RenderScene {
+        view(json!([
+            {"op":"define_material","name":"Match","rgb":[235,235,235]},
+            {"op":"build_mesh","mesh":{
+                "points":[[0,0,0],[1000,0,0],[1000,1000,0],[0,1000,0]],
+                "edges":[[0,1],[1,2],[2,0],[2,3],[3,0]],"faces":[[[0,1,2]],[[0,2,3]]]},
+                "attributes":{"faces":[{"face":0,"back_material":"Match"},{"face":1,"material":"Match"}]}}
+        ]))
+    }
+
+    #[test]
+    fn dark_workspace_distinguishes_default_faces_from_identical_paint() {
+        use super::super::{Geometry, Vertex};
+        let geometry = Geometry::new(matching_paint_scene());
+        assert_eq!(geometry.triangles.len(), 2);
+        for (triangle, vertices) in geometry.triangles.iter().zip(geometry.faces.chunks_exact(3)) {
+            assert_eq!(triangle.color, DEFAULT_FACE);
+            let plain = triangle.source_face.unwrap() == 0;
+            for vertex in vertices {
+                assert_eq!(vertex.face_flags & Vertex::DEFAULT_FRONT != 0, plain);
+                assert_eq!(vertex.color_and_shade[0], 57. / 64.);
+            }
+        }
+    }
+
+    #[test]
+    fn dark_workspace_distinguishes_loose_and_attached_edges_in_one_mesh() {
+        let scene = view(json!([{"op":"build_mesh","mesh":{
+            "points":[[0,0,0],[1200,0,0],[1200,1000,0],[0,1000,0],[1800,0,0]],
+            "edges":[[1,4],[0,1],[1,2],[2,3],[3,0]],"faces":[[[0,1,2,3]]]
+        }}]));
+        assert_eq!(scene.edges.len(), 5);
+        assert_eq!(scene.triangles.len(), 2);
+        for edge in &scene.edges {
+            let free = edge.points.iter().any(|p| p[0] > 1.3);
+            assert_eq!(edge.loose, free);
+        }
+        assert_eq!(scene.edges.iter().filter(|edge| edge.loose).count(), 1);
     }
 
     #[test]

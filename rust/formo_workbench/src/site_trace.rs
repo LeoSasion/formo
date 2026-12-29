@@ -1,6 +1,7 @@
 //! Local XY path drawing. Keep uncommitted nodes and node drags out of the model.
 use super::*;
 use crate::app::Tool;
+use crate::chrome::{MARKER, PAPER};
 use crate::viewport::{CubeFace, HomeCamera, View, ViewportResponse};
 use glam::Vec3;
 

@@ -8,7 +8,7 @@ use serde_json::json;
 use super::{Action, Panel, Workbench, actions::NameTarget, inspector};
 use crate::{
     api::{SavedView, SceneFolder},
-    chrome::{self, INK, LINE, MUTED, PANEL},
+    chrome::{self, INK},
 };
 
 pub(super) struct SceneBrowser {
@@ -230,7 +230,7 @@ impl Workbench {
         }
         self.panel_heading(ui, self.t("Scenes", "场景"));
         if !self.document_name.is_empty() {
-            ui.label(RichText::new(&self.document_name).color(MUTED).size(14.0));
+            ui.label(RichText::new(&self.document_name).color(chrome::colors(ui).muted).size(14.0));
         }
         if self.is_native() && !self.edit_path.is_empty() {
             ui.label(self.t(
@@ -254,7 +254,7 @@ impl Workbench {
                 let font = FontId::proportional(14.0);
                 let text_width = ui
                     .painter()
-                    .layout_no_wrap(label.into(), font.clone(), INK)
+                    .layout_no_wrap(label.into(), font.clone(), chrome::colors(ui).ink)
                     .size()
                     .x;
                 let (rect, response) =
@@ -279,7 +279,7 @@ impl Workbench {
                     Align2::LEFT_CENTER,
                     label,
                     font,
-                    INK,
+                    chrome::colors(ui).ink,
                 );
                 if response.clicked() {
                     self.scene_browser.thumbnails = shown;
@@ -307,7 +307,7 @@ impl Workbench {
             } else {
                 self.t("No matching scenes.", "没有匹配的场景。")
             };
-            ui.label(RichText::new(label).color(MUTED));
+            ui.label(RichText::new(label).color(chrome::colors(ui).muted));
         }
         for row in rows {
             match row {
@@ -416,18 +416,18 @@ impl Workbench {
         let font = FontId::proportional(14.0);
         let reserved = ui
             .painter()
-            .layout_no_wrap(count.clone(), font.clone(), MUTED)
+            .layout_no_wrap(count.clone(), font.clone(), chrome::colors(ui).muted)
             .size()
             .x
             + 8.0;
         let name_area = rect.with_max_x((rect.right() - reserved).max(rect.left()));
-        inspector::row_text(ui, name_area, label, 25.0, INK);
+        inspector::row_text(ui, name_area, label, 25.0, chrome::colors(ui).ink);
         ui.painter().text(
             rect.right_center(),
             Align2::RIGHT_CENTER,
             count,
             font,
-            MUTED,
+            chrome::colors(ui).muted,
         );
         row.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
         if self.scene_read_only(){return;}
@@ -488,7 +488,7 @@ impl Workbench {
                     ),
                 );
             }
-            inspector::row_text(ui, rect, folder, offset + 45.0, INK);
+            inspector::row_text(ui, rect, folder, offset + 45.0, chrome::colors(ui).ink);
             if self.scene_read_only() {
                 return;
             }
@@ -553,8 +553,8 @@ impl Workbench {
                     rect.left_center() + Vec2::new(offset + width * 0.5, 0.0),
                     Vec2::new(width, width * 9.0 / 16.0),
                 );
-                ui.painter().rect_filled(image_area, 0.0, PANEL);
-                ui.painter().rect_stroke(image_area, 0.0, Stroke::new(1.0_f32, LINE), egui::StrokeKind::Inside);
+                ui.painter().rect_filled(image_area, 0.0, chrome::colors(ui).panel);
+                ui.painter().rect_stroke(image_area, 0.0, Stroke::new(1.0_f32, chrome::colors(ui).line), egui::StrokeKind::Inside);
                 if view.camera.is_some() {
                     self.scene_thumbnail(ui, image_area.shrink(1.0), &view.id);
                 }
@@ -574,7 +574,7 @@ impl Workbench {
                     Vec2::splat(17.0),
                 ));
             }
-            inspector::row_text(ui, text_area, &view.name, if thumbnail { 11.0 } else { offset + 29.0 }, INK);
+            inspector::row_text(ui, text_area, &view.name, if thumbnail { 11.0 } else { offset + 29.0 }, chrome::colors(ui).ink);
             if self.scene_read_only(){return;}
             let options = self.row_icon(ui, inspector::row_control(text_area, 0), "panel_options",
                 self.t("Scene Actions", "场景操作"), !self.busy);
@@ -673,7 +673,7 @@ impl Workbench {
             ui.painter().rect_stroke(
                 rect,
                 0.0,
-                Stroke::new(2.0_f32, chrome::MARKER),
+                Stroke::new(2.0_f32, chrome::colors(ui).marker),
                 egui::StrokeKind::Inside,
             );
             if row.dnd_release_payload::<SceneDrag>().is_some() {
@@ -711,7 +711,7 @@ impl Workbench {
             ui.painter().hline(
                 rect.x_range(),
                 if below { rect.bottom() } else { rect.top() },
-                Stroke::new(2.0_f32, chrome::MARKER),
+                Stroke::new(2.0_f32, chrome::colors(ui).marker),
             );
             if row.dnd_release_payload::<SceneDrag>().is_some() {
                 self.scene_drop(ui, &drag, parent, before.as_deref());

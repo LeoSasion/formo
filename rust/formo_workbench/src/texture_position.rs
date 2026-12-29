@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::{Tool, Workbench};
 use crate::api::{self, Object};
-use crate::chrome::{self, INK, MUTED, PANEL};
+use crate::chrome;
 use crate::viewport::ViewportResponse;
 
 pub(crate) const PIN_COLORS: [Color32; 4] = [
@@ -767,7 +767,7 @@ impl Workbench {
         egui::TopBottomPanel::bottom("texture_position_footer")
             .frame(
                 egui::Frame::new()
-                    .fill(PANEL)
+                    .fill(chrome::colors(ui).panel)
                     .inner_margin(egui::Margin::symmetric(16, 10)),
             )
             .show_inside(ui, |ui| {
@@ -806,7 +806,7 @@ impl Workbench {
                             ui.spacing_mut().item_spacing.y = 8.0;
                             ui.label(RichText::new(t("Texture position", "纹理定位")).size(22.0));
                             if let Some(object) = object {
-                                ui.label(RichText::new(&object.name).color(MUTED));
+                                ui.label(RichText::new(&object.name).color(chrome::colors(ui).muted));
                             }
                             if let Some(name) = &draft.material {
                                 ui.label(RichText::new(t("Material", "材质")).size(17.0));
@@ -820,8 +820,8 @@ impl Workbench {
                                         );
                                     }
                                     let text = RichText::new(name)
-                                        .color(INK)
-                                        .background_color(chrome::ACTIVE);
+                                        .color(chrome::colors(ui).ink)
+                                        .background_color(chrome::colors(ui).active);
                                     ui.label(text);
                                 });
                             }
@@ -845,7 +845,7 @@ impl Workbench {
                                             |ui| {
                                                 ui.label(
                                                     RichText::new(t("Display only", "仅显示"))
-                                                        .color(MUTED)
+                                                        .color(chrome::colors(ui).muted)
                                                         .size(13.0),
                                                 );
                                             },
@@ -867,7 +867,7 @@ impl Workbench {
                                     "The green pin snaps every 15°. Hold Ctrl to rotate freely.",
                                     "绿钉以 15° 为步长吸附。按住 Ctrl 自由旋转。",
                                 ))
-                                .color(MUTED),
+                                .color(chrome::colors(ui).muted),
                             );
                         });
                 });

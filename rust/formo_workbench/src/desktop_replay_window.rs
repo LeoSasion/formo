@@ -129,7 +129,7 @@ impl Replay {
         let edge = [2.6, 0., 1.65];
         let enlarged = [2.9, 0., 1.65];
         if (5..=8).contains(&n) {
-            self.check_drawing_frame(raw, [0.8, 0.1, 0.])?;
+            self.check_drawing_frame(ctx, [0.8, 0.1, 0.])?;
         }
         // Keep P active after the first extrusion. Pick the top, then
         // the right side, before cutting the same wall in later phases.

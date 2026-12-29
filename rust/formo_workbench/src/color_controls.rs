@@ -204,7 +204,7 @@ pub(crate) fn color_edit(
                         } else {
                             name.to_owned()
                         };
-                        ui.label(RichText::new(label).color(MUTED));
+                        ui.label(RichText::new(label).color(colors(ui).muted));
                         egui::color_picker::show_color(
                             ui,
                             color(rgb, opacity),
@@ -214,7 +214,7 @@ pub(crate) fn color_edit(
                 });
                 if !valid {
                     ui.colored_label(
-                        MARKER,
+                        colors(ui).marker,
                         t("Enter six hexadecimal digits.", "请输入六位十六进制颜色。"),
                     );
                 }
@@ -255,7 +255,7 @@ pub(crate) fn state_button(ui: &mut Ui, label: &str, selected: bool) -> egui::Re
         Align2::CENTER_CENTER,
         label,
         FontId::proportional(16.0),
-        INK,
+        colors(ui).ink,
     );
     response.widget_info(|| {
         egui::WidgetInfo::selected(

@@ -7,7 +7,7 @@ use serde_json::json;
 use super::{Panel, Workbench};
 use crate::{
     api,
-    chrome::{self, INK, MUTED, PANEL},
+    chrome,
 };
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
@@ -338,7 +338,7 @@ impl Workbench {
             }
         }
         self.panel_heading(ui, self.t("Blender render", "Blender 渲染"));
-        ui.label(RichText::new(&self.document_name).color(MUTED).size(14.0));
+        ui.label(RichText::new(&self.document_name).color(chrome::colors(ui).muted).size(14.0));
         let mut choose = false;
         let mut visibility = None;
         let mut save = None;
@@ -463,13 +463,13 @@ impl Workbench {
             "complete" => {
                 let (row, rect) =
                     super::inspector::collection_row(ui, &self.document_name, true, 82.0, false);
-                super::inspector::row_text(ui, rect, &self.document_name, 10.0, INK);
+                super::inspector::row_text(ui, rect, &self.document_name, 10.0, chrome::colors(ui).ink);
                 ui.painter().text(
                     rect.right_center() - Vec2::new(6.0, 0.0),
                     Align2::RIGHT_CENTER,
                     t("Complete", "完成"),
                     FontId::proportional(13.0),
-                    MUTED,
+                    chrome::colors(ui).muted,
                 );
                 view = row.clicked();
                 ui.horizontal_wrapped(|ui| {
@@ -517,7 +517,7 @@ impl Workbench {
             _ => (),
         }
         if let Some(notice) = &self.blender.notice {
-            ui.label(RichText::new(notice).color(MUTED));
+            ui.label(RichText::new(notice).color(chrome::colors(ui).muted));
         }
         if choose {
             self.blender.config_pending = true;
@@ -583,7 +583,7 @@ impl Workbench {
             return false;
         };
         let (rect, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
-        ui.painter().rect_filled(rect, 0, PANEL);
+        ui.painter().rect_filled(rect, 0, chrome::colors(ui).panel);
         let source = image.size_vec2();
         let scale = (rect.width() / source.x).min(rect.height() / source.y);
         ui.painter().image(

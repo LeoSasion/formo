@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     api::{self, PickedFile, Request, Snapshot, Update, same_file},
-    chrome::{self, INK, LINE, MUTED},
+    chrome,
 };
 
 fn binding_end(switching: bool, closing: bool, replacing: bool, left_root: bool) -> Option<Phase> {
@@ -1183,7 +1183,7 @@ fn project_row(
     if current {
         chrome::accent(ui.painter(), response.rect);
     } else if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(response.rect, 0, LINE);
+        ui.painter().rect_filled(response.rect, 0, chrome::colors(ui).line);
     }
     let rect = response.rect.shrink2(Vec2::new(12.0, 0.0));
     let suffix_width = if suffix.is_empty() {
@@ -1195,7 +1195,7 @@ fn project_row(
                 Align2::RIGHT_CENTER,
                 suffix,
                 FontId::proportional(15.0),
-                if current { INK } else { MUTED },
+                if current { chrome::colors(ui).ink } else { chrome::colors(ui).muted },
             )
             .width()
             + 10.0
@@ -1206,7 +1206,7 @@ fn project_row(
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(17.0),
-        if enabled { INK } else { MUTED },
+        if enabled { chrome::colors(ui).ink } else { chrome::colors(ui).muted },
     );
     response.on_hover_text(tooltip).clicked()
 }

@@ -7,7 +7,7 @@ use serde_json::json;
 use super::{Workbench, drafting::committed_field, inspector::field_row};
 use crate::{
     api,
-    chrome::{self, MUTED},
+    chrome,
 };
 
 #[derive(Default, Deserialize)]
@@ -244,7 +244,7 @@ impl Workbench {
                 "Changing the segment count rebuilds the curve in a single undo step.",
                 "修改分段数会重建该曲线，可一步撤销。",
             ))
-            .color(MUTED),
+            .color(chrome::colors(ui).muted),
         );
     }
 
@@ -270,7 +270,7 @@ impl Workbench {
                     "Place it against a face to cut an opening.",
                     "贴靠一个面即可切出开洞。",
                 ))
-                .color(MUTED),
+                .color(chrome::colors(ui).muted),
             );
         }
     }

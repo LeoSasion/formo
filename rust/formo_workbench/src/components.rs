@@ -17,7 +17,7 @@ use serde_json::json;
 use super::{Action, Panel, Tool, Workbench, actions::{NameTarget, RowTargets}};
 use crate::{
     api,
-    chrome::{self, INK, LINE, MUTED, PAPER},
+    chrome::{self, INK},
     viewport::{RenderScene, ViewportResponse},
 };
 
@@ -1022,7 +1022,7 @@ impl Workbench {
         let Some(id) = self.parts_container() else {
             ui.label(
                 RichText::new(self.t("Select a group or component.", "请选择组或组件。"))
-                    .color(MUTED),
+                    .color(chrome::colors(ui).muted),
             );
             return;
         };
@@ -1059,7 +1059,7 @@ impl Workbench {
         let report = match self.components.parts_result.as_ref().unwrap() {
             Ok(report) => report,
             Err(error) => {
-                ui.colored_label(chrome::MARKER, error);
+                ui.colored_label(chrome::colors(ui).marker, error);
                 return;
             }
         };
@@ -1069,7 +1069,7 @@ impl Workbench {
         } else {
             format!("{} · {} parts", report.name, count)
         };
-        ui.label(RichText::new(subtitle).color(MUTED));
+        ui.label(RichText::new(subtitle).color(chrome::colors(ui).muted));
         let mut pick = None;
         let mut visibility = None;
         if report.rows.is_empty() {
@@ -1084,7 +1084,7 @@ impl Workbench {
                 let active = self.selected.contains(&part.id);
                 let (row, rect) =
                     super::inspector::collection_row(ui, &part.name, active, 66.0, false);
-                super::inspector::row_text(ui, row.rect, &part.name, 10.0, INK);
+                super::inspector::row_text(ui, row.rect, &part.name, 10.0, chrome::colors(ui).ink);
                 let state_label = if part.hidden {
                     self.t("Hidden", "隐藏")
                 } else {
@@ -1112,7 +1112,7 @@ impl Workbench {
                     Align2::CENTER_CENTER,
                     state_label,
                     FontId::proportional(14.0),
-                    MUTED,
+                    chrome::colors(ui).muted,
                 );
                 if !self.busy && state.clicked() {
                     visibility = Some((Some(part.id.clone()), part.hidden));
@@ -1150,6 +1150,7 @@ impl Workbench {
         if count > 0 {
             ui.separator();
             ui.label(RichText::new(self.t("Cut list", "下料清单")).size(17.0));
+            let colors = chrome::colors(ui);
             let mut line = |size: &str, material: &str, qty: &str, color| {
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x).max(0.);
@@ -1160,10 +1161,10 @@ impl Workbench {
                     }
                 });
             };
-            line(self.t("Size / mm", "尺寸 / mm"), self.t("Material", "材质"), self.t("Qty", "数量"), MUTED);
+            line(self.t("Size / mm", "尺寸 / mm"), self.t("Material", "材质"), self.t("Qty", "数量"), colors.muted);
             for cut in &report.cut {
                 let material = if cut.material.is_empty() { self.t("Default", "默认") } else { &cut.material };
-                line(&part_size(cut.size, self.chinese), material, &cut.qty.to_string(), INK);
+                line(&part_size(cut.size, self.chinese), material, &cut.qty.to_string(), colors.ink);
             }
             let mut all_visible = report.rows.iter().all(|part| !part.hidden);
             let all = ui.add_enabled(
@@ -2034,7 +2035,7 @@ impl Workbench {
         let placeholder = self.t("Search components…", "搜索组件…");
         egui::Frame::new()
             .fill(SEARCH_BACKGROUND)
-            .stroke(Stroke::new(1.0_f32, LINE))
+            .stroke(Stroke::new(1.0_f32, chrome::colors(ui).line))
             .corner_radius(4)
             .inner_margin(egui::Margin::symmetric(8, 3))
             .show(ui, |ui| {
@@ -2202,7 +2203,7 @@ impl Workbench {
                         } else {
                             self.t("No components match.", "没有匹配的组件。")
                         };
-                        ui.label(RichText::new(message).color(MUTED));
+                        ui.label(RichText::new(message).color(chrome::colors(ui).muted));
                     }
                     return;
                 }
@@ -2266,7 +2267,7 @@ impl Workbench {
                 image,
                 4,
                 SEARCH_BACKGROUND,
-                Stroke::new(1.0_f32, LINE),
+                Stroke::new(1.0_f32, chrome::colors(ui).line),
                 egui::StrokeKind::Inside,
             );
             if let Some(Thumbnail::Image(texture)) = self.components.thumbnails.get(&key) {
@@ -2288,7 +2289,7 @@ impl Workbench {
                     self.component_thumbnail(ui.ctx(), key.clone());
                 }
                 if let Some(icon) = self.icons.image("tree_cube", 32.0) {
-                    icon.tint(MUTED).paint_at(
+                    icon.tint(chrome::colors(ui).muted).paint_at(
                         ui,
                         Rect::from_center_size(image.center(), Vec2::splat(32.0)),
                     );
@@ -2300,13 +2301,13 @@ impl Workbench {
                     Align2::RIGHT_TOP,
                     format!("× {}", entry.instances.len()),
                     FontId::proportional(13.0),
-                    MUTED,
+                    chrome::colors(ui).muted,
                 );
             }
             if active {
                 chrome::accent(ui.painter(), caption);
             } else if response.hovered() || response.has_focus() {
-                ui.painter().rect_filled(caption, 0, LINE);
+                ui.painter().rect_filled(caption, 0, chrome::colors(ui).line);
             }
             ui.painter()
                 .with_clip_rect(caption.shrink2(Vec2::new(6.0, 0.0)))
@@ -2315,7 +2316,7 @@ impl Workbench {
                     Align2::CENTER_CENTER,
                     name,
                     FontId::proportional(15.0),
-                    INK,
+                    chrome::colors(ui).ink,
                 );
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -2419,7 +2420,7 @@ impl Workbench {
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(egui::Id::new("qa-library-detail"), entry.id.clone())
                     });
-                    ui.label(RichText::new(data.credit).color(MUTED).size(12.0));
+                    ui.label(RichText::new(data.credit).color(chrome::colors(ui).muted).size(12.0));
                     ui.add_space(6.);
                     if data.archive().is_some() {
                         let placing = self.component_placement_active();
@@ -2450,7 +2451,7 @@ impl Workbench {
             };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                ui.label(RichText::new(kind).color(MUTED));
+                ui.label(RichText::new(kind).color(chrome::colors(ui).muted));
                 let name = RichText::new(entry.name(self.chinese)).strong().size(16.0);
                 ui.add(egui::Label::new(name).truncate());
             });
@@ -2516,8 +2517,8 @@ fn component_tab(ui: &mut Ui, label: &str, selected: bool, width: f32) -> egui::
     ui.painter().rect(
         tab.rect,
         3,
-        PAPER,
-        Stroke::new(1.0_f32, LINE),
+        chrome::colors(ui).paper,
+        Stroke::new(1.0_f32, chrome::colors(ui).line),
         egui::StrokeKind::Inside,
     );
     ui.painter().add(chrome::horizontal_control_background(&tab, tab.rect, selected));
@@ -2526,7 +2527,7 @@ fn component_tab(ui: &mut Ui, label: &str, selected: bool, width: f32) -> egui::
         Align2::CENTER_CENTER,
         label,
         FontId::proportional(15.0),
-        INK,
+        chrome::colors(ui).ink,
     );
     tab
 }

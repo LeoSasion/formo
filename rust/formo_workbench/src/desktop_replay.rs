@@ -85,6 +85,8 @@ mod array_task;
 mod panel_tasks;
 #[path = "desktop_replay_roof_task.rs"]
 mod roof_task;
+#[path = "desktop_replay_appearance.rs"]
+mod appearance;
 #[path = "desktop_replay_room.rs"]
 mod room;
 #[path = "desktop_replay_rotation.rs"]
@@ -449,6 +451,7 @@ impl Suites {
                     | "array-task"
                     | "furniture-task"
                     | "roof-task"
+                    | "appearance"
                     | "release-copy"
                     | "parts-panel"
                     | "split-parts"
@@ -612,7 +615,7 @@ impl Replay {
         Ok(b)
     }
 
-    fn check_drawing_frame(&mut self, raw: &RawInput, second: [f32; 3]) -> Result<(), String> {
+    fn check_drawing_frame(&mut self, ctx: &Context, second: [f32; 3]) -> Result<(), String> {
         let pixel = |world| {
             self.app
                 .viewport
@@ -622,10 +625,7 @@ impl Replay {
         let current = [pixel([0.; 3])?, pixel(second)?];
         let previous = *self.drawing_pixels.get_or_insert(current);
         for (a, b) in previous.into_iter().zip(current) {
-            let delta = (a - b).abs()
-                * raw.viewports[&raw.viewport_id]
-                    .native_pixels_per_point
-                    .unwrap_or(1.);
+            let delta = (a - b).abs() * ctx.pixels_per_point();
             if delta.x > 0.5 || delta.y > 0.5 {
                 return Err(format!("drawing moved the camera: {a:?} -> {b:?}"));
             }
@@ -633,13 +633,13 @@ impl Replay {
         Ok(())
     }
 
-    fn path_cycle(&mut self, raw: &mut RawInput) -> Result<(), String> {
+    fn path_cycle(&mut self, ctx: &Context, raw: &mut RawInput) -> Result<(), String> {
         let plain = Modifiers::NONE;
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         let click = |step: u8| [None, Some(true), Some(false)][step as usize];
         let n = self.path_phase;
         if (4..=21).contains(&n) {
-            self.check_drawing_frame(raw, [1.2, 0., 0.])?;
+            self.check_drawing_frame(ctx, [1.2, 0., 0.])?;
         }
         eprintln!(
             "path {n} count={} tool={:?}",
@@ -4115,7 +4115,7 @@ impl Replay {
             _ => Some(false),
         };
         let n = self.stage;
-        while n == 0 && self.clipboard_phase < 21613 {
+        while n == 0 && self.clipboard_phase < 21613 + appearance::STEPS {
             let (name, end) = match self.clipboard_phase {
                 // These selectors jump only to isolated project boundaries.
                 // An unfiltered run or an explicit clipboard request always
@@ -4470,7 +4470,8 @@ impl Replay {
                 21288..=21333 => ("plate-task", 21334),
                 21334..=21434 => ("array-task", 21435),
                 21435..=21529 => ("furniture-task", 21530),
-                _ => ("roof-task", 21613),
+                21530..=21612 => ("roof-task", 21613),
+                _ => ("appearance", 21613 + appearance::STEPS),
             };
             if !self.suites.includes(name) {
                 self.clipboard_phase = end;
@@ -4680,6 +4681,7 @@ impl Replay {
                         return Ok(false);
                     }
                 }
+                "appearance" => self.appearance_cycle(ctx, raw, self.clipboard_phase - 21613)?,
                 "roof-task" => {
                     if !self.roof_task_cycle(ctx, raw, self.clipboard_phase - 21530)? {
                         return Ok(false);
@@ -5433,6 +5435,7 @@ impl Replay {
                     | "array-task"
                     | "furniture-task"
                     | "roof-task"
+                    | "appearance"
                     | "release-copy"
                     | "parts-panel"
                     | "split-parts"
@@ -5525,7 +5528,7 @@ impl Replay {
             return Ok(true);
         }
         if n == 0 && self.path_phase < 47 {
-            self.path_cycle(raw)?;
+            self.path_cycle(ctx, raw)?;
             return Ok(false);
         }
         if n == 10 && self.cut_phase < 25 {
@@ -6433,11 +6436,48 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let suites = Suites::requested()?;
     let selected = suites.0.join(",");
-    if suites.includes("group-display") {
+    // Optional layout matrix for running the same interactions at different
+    // sizes. Exercise the real preference loader in the isolated QA profile.
+    let mut window = [1500., 880.];
+    let mut navigation = crate::viewport::NavigationPreferences {
+        chinese: true,
+        ..Default::default()
+    };
+    let layout = std::env::var_os("FORMO_QA_LAYOUT");
+    if let Some(layout) = &layout {
+        let value = layout.to_string_lossy();
+        let mut parts = value.split(',');
+        window = match parts.next() {
+            Some("1280x720") => [1280., 720.],
+            Some("1680x960") => [1680., 960.],
+            Some("1920x1080") => [1920., 1080.],
+            _ => return Err(Error::other("Unknown QA window size").into()),
+        };
+        navigation.sidebar_labels = match parts.next() {
+            Some("icons") => false,
+            Some("labels") => true,
+            _ => return Err(Error::other("Expected icons or labels").into()),
+        };
+        navigation.interface_theme = match parts.next() {
+            Some("light") => crate::chrome::InterfaceTheme::Light,
+            Some("dark") => crate::chrome::InterfaceTheme::Dark,
+            _ => return Err(Error::other("Expected light or dark").into()),
+        };
+        if parts.next().is_some() {
+            return Err(Error::other("Unexpected QA layout argument").into());
+        }
+        eprintln!("Replay layout: {value}");
+    }
+    if suites.includes("group-display") || suites.includes("appearance") || layout.is_some() {
         // Simulate a previous launch only after validating an empty private profile.
+        let group_edit = if suites.includes("group-display") {
+            json!({"mode":"fade","fade_strength":43,"hide_similar":true})
+        } else {
+            json!(super::GroupPreferences::default())
+        };
         let prefs = json!({
-            "navigation":crate::viewport::NavigationPreferences{chinese:true,..Default::default()},
-            "group_edit":{"mode":"fade","fade_strength":43,"hide_similar":true}
+            "navigation": navigation,
+            "group_edit": group_edit
         });
         std::fs::File::create_new(data.join("standalone-preferences-v1.json"))?
             .write_all(&serde_json::to_vec(&prefs)?)?;
@@ -6446,7 +6486,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::File::create_new(&path)?.write_all(&Document::default().export_fm())?;
     let background = cfg!(windows) && std::env::var("FORMO_QA_BACKGROUND").as_deref() == Ok("1");
     let viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1500., 880.])
+        .with_inner_size(window)
         .with_decorations(!cfg!(windows));
     let options = eframe::NativeOptions {
         viewport: if background {
@@ -6504,6 +6544,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 cc.egui_ctx.add_plugin(passive_window::PassiveOutput);
             }
             let mut app = Workbench::standalone(cc, Some(path.clone()))?;
+            if layout.is_some() && app.imports.navigation != navigation {
+                return Err(Error::other("QA toolbar preferences were not restored").into());
+            }
             if suites.includes("group-display") {
                 let settings = app.imports.group_edit;
                 if settings.fade() != 110 || !settings.hides(true) || settings.hides(false) {

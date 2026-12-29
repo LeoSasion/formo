@@ -1,6 +1,6 @@
 use super::{Tool, Workbench, inspector::field_row};
 use crate::api::Object;
-use crate::chrome::{self, INK, LINE, MARKER, MUTED, PANEL};
+use crate::chrome;
 use crate::viewport::{ModelAxis, ScalePivotPick, ViewportResponse, ViewportTool};
 use eframe::egui::{self, Align, Context, FontId, RichText, Stroke, Ui, Vec2};
 use serde_json::json;
@@ -214,7 +214,7 @@ impl Workbench {
         egui::TopBottomPanel::bottom("precise_scale_footer")
             .frame(
                 egui::Frame::new()
-                    .fill(PANEL)
+                    .fill(chrome::colors(ui).panel)
                     .inner_margin(egui::Margin::symmetric(16, 10)),
             )
             .show_inside(ui, |ui| {
@@ -238,9 +238,9 @@ impl Workbench {
                         ui.label(
                             RichText::new(t("Precise scale", "精确缩放"))
                                 .size(22.0)
-                                .color(INK),
+                                .color(chrome::colors(ui).ink),
                         );
-                        ui.label(RichText::new(name).color(MUTED));
+                        ui.label(RichText::new(name).color(chrome::colors(ui).muted));
                         if self.geometry_and_guides() {
                             ui.label(t("Guides stay in place.", "辅助对象保留在原位。"));
                         }
@@ -281,7 +281,7 @@ impl Workbench {
                                     "Enter a positive number for each axis.",
                                     "各轴倍率须为正数。",
                                 ))
-                                .color(MARKER),
+                                .color(chrome::colors(ui).marker),
                             );
                         }
                         ui.add_space(9.0);
@@ -469,13 +469,13 @@ fn pivot_row(ui: &mut Ui, label: &str, selected: bool) {
         chrome::accent(ui.painter(), area);
     } else {
         ui.painter()
-            .hline(area.x_range(), area.bottom(), Stroke::new(1.0_f32, LINE));
+            .hline(area.x_range(), area.bottom(), Stroke::new(1.0_f32, chrome::colors(ui).line));
     }
     ui.painter().text(
         area.left_center() + Vec2::new(10.0, 0.0),
         egui::Align2::LEFT_CENTER,
         label,
         FontId::proportional(15.0),
-        INK,
+        chrome::colors(ui).ink,
     );
 }

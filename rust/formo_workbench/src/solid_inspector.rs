@@ -7,7 +7,7 @@ use serde_json::json;
 use super::{Panel, Workbench};
 use crate::{
     api,
-    chrome::{self, INK, MUTED},
+    chrome,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -242,7 +242,7 @@ impl Workbench {
     pub(super) fn solid_inspector_panel(&mut self, ui: &mut Ui) {
         self.panel_heading(ui, self.t("Solid Inspector", "实体诊断"));
         if let Some(error) = &self.solid_inspector.error {
-            ui.label(RichText::new(error).color(chrome::MARKER));
+            ui.label(RichText::new(error).color(chrome::colors(ui).marker));
         }
         if self.solid_inspector.waiting {
             ui.horizontal(|ui| {
@@ -333,7 +333,7 @@ impl Workbench {
                             "请拆开实体或手动移除一个面。",
                         ),
                     };
-                    ui.label(RichText::new(message).color(MUTED));
+                    ui.label(RichText::new(message).color(chrome::colors(ui).muted));
                 }
                 ui.horizontal_wrapped(|ui| {
                     let count = report.issues.len();
@@ -454,21 +454,21 @@ fn report_row(ui: &mut Ui, label: &str, summary: &str, selected: bool) -> egui::
     let painter = ui.painter();
     let font = FontId::proportional(14.0);
     let summary_width = painter
-        .layout_no_wrap(summary.to_owned(), font.clone(), MUTED)
+        .layout_no_wrap(summary.to_owned(), font.clone(), chrome::colors(ui).muted)
         .size()
         .x;
     let right = rect.right_center() - Vec2::new(9.0, 0.0);
-    painter.text(right, Align2::RIGHT_CENTER, summary, font.clone(), MUTED);
+    painter.text(right, Align2::RIGHT_CENTER, summary, font.clone(), chrome::colors(ui).muted);
     let left = rect.left_center() + Vec2::new(10.0, 0.0);
     let mut name = egui::text::LayoutJob::simple(
         label.to_owned(),
         font,
-        INK,
+        chrome::colors(ui).ink,
         (right.x - left.x - summary_width - 8.0).max(1.0),
     );
     name.wrap.max_rows = 1;
     let galley = painter.layout_job(name);
-    painter.galley(left - Vec2::new(0.0, galley.size().y * 0.5), galley, INK);
+    painter.galley(left - Vec2::new(0.0, galley.size().y * 0.5), galley, chrome::colors(ui).ink);
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::SelectableLabel,

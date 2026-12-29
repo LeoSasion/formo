@@ -12,7 +12,7 @@ use serde_json::json;
 use super::{DrawnProfile, Gesture, Workbench, actions::Panel};
 use crate::{
     api::{self, PickedFile, Request, Update},
-    chrome::{self, INK, LINE, MUTED, PAPER},
+    chrome,
     viewport::{ViewportResponse, ViewportTool},
 };
 
@@ -997,7 +997,7 @@ impl Workbench {
         let local = self.t("Local elevation", "本地高程");
         egui::TopBottomPanel::bottom("terrain-profile-graph")
             .exact_height((ctx.content_rect().height() * 0.25).clamp(140.0, 215.0))
-            .frame(egui::Frame::new().fill(PAPER).inner_margin(12.0))
+            .frame(egui::Frame::new().fill(chrome::context_colors(ctx).paper).inner_margin(12.0))
             .show(ctx, |ui| {
                 let Some(profile) = self.terrain.profile.as_ref() else {
                     ui.label(self.terrain.message.as_deref().unwrap_or(loading));
@@ -1019,15 +1019,15 @@ impl Workbench {
                     } else {
                         format!("{valid} valid samples")
                     };
-                    ui.label(RichText::new(count).color(MUTED)).on_hover_text(self.t(
+                    ui.label(RichText::new(count).color(chrome::colors(ui).muted)).on_hover_text(self.t(
                         "Dots show sampled elevations. The line can miss peaks or dips between samples.",
                         "圆点表示采样高程。连线可能略过采样点之间的峰谷。",
                     ));
                     if !profile.complete {
-                        ui.label(RichText::new(missing).color(MUTED));
+                        ui.label(RichText::new(missing).color(chrome::colors(ui).muted));
                     }
                     ui.label(
-                        RichText::new(if profile.survey { survey } else { local }).color(MUTED),
+                        RichText::new(if profile.survey { survey } else { local }).color(chrome::colors(ui).muted),
                     );
                 });
                 self.terrain.graph_hover = profile_plot(ui, profile, empty);
@@ -1066,7 +1066,7 @@ fn profile_plot(ui: &mut Ui, profile: &Profile, empty: &str) -> Option<usize> {
         )
     };
     let painter = ui.painter();
-    let grid = Stroke::new(1.0_f32, LINE);
+    let grid = Stroke::new(1.0_f32, chrome::colors(ui).line);
     for i in 0..=((high - low) / step).round().min(12.0) as u8 {
         let z = low + f64::from(i) * step;
         let a = pos(0.0, z);
@@ -1076,19 +1076,19 @@ fn profile_plot(ui: &mut Ui, profile: &Profile, empty: &str) -> Option<usize> {
             Align2::RIGHT_CENTER,
             format!("{z:.2} m"),
             FontId::proportional(12.0),
-            INK,
+            chrome::colors(ui).ink,
         );
     }
     for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
         let station = profile.length * fraction;
         let a = pos(station, low);
-        painter.line_segment([a, a + Vec2::new(0.0, 5.0)], Stroke::new(1.0_f32, INK));
+        painter.line_segment([a, a + Vec2::new(0.0, 5.0)], Stroke::new(1.0_f32, chrome::colors(ui).ink));
         painter.text(
             a + Vec2::new(0.0, 7.0),
             Align2::CENTER_TOP,
             format!("{station:.1} m"),
             FontId::proportional(12.0),
-            INK,
+            chrome::colors(ui).ink,
         );
     }
     for run in profile
@@ -1112,15 +1112,15 @@ fn profile_plot(ui: &mut Ui, profile: &Profile, empty: &str) -> Option<usize> {
                 Stroke::NONE,
             ));
         }
-        painter.add(Shape::line(positions, Stroke::new(1.45_f32, INK)));
+        painter.add(Shape::line(positions, Stroke::new(1.45_f32, chrome::colors(ui).ink)));
     }
     painter.line_segment(
         [chart.left_top(), chart.left_bottom()],
-        Stroke::new(1.0_f32, INK),
+        Stroke::new(1.0_f32, chrome::colors(ui).ink),
     );
     painter.line_segment(
         [chart.left_bottom(), chart.right_bottom()],
-        Stroke::new(1.0_f32, INK),
+        Stroke::new(1.0_f32, chrome::colors(ui).ink),
     );
     // A valid sample between two gaps has no line segment of its own.
     // Mark every measured station, keeping dense plots legible.
@@ -1128,7 +1128,7 @@ fn profile_plot(ui: &mut Ui, profile: &Profile, empty: &str) -> Option<usize> {
     let radius = (pitch * 0.28).clamp(0.85, 2.5);
     for sample in &profile.samples {
         if let Some(z) = sample.elevation {
-            painter.circle_filled(pos(sample.station, z), radius, chrome::MARKER);
+            painter.circle_filled(pos(sample.station, z), radius, chrome::colors(ui).marker);
         }
     }
     let cursor = response
@@ -1148,7 +1148,7 @@ fn profile_plot(ui: &mut Ui, profile: &Profile, empty: &str) -> Option<usize> {
     let sample = &profile.samples[index];
     let z = sample.elevation?;
     let marker = pos(sample.station, z);
-    painter.circle_filled(marker, 4., chrome::MARKER);
+    painter.circle_filled(marker, 4., chrome::colors(ui).marker);
     response.on_hover_text(format!("{:.3} m / {z:.3} m", sample.station));
     Some(index)
 }

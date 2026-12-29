@@ -117,6 +117,52 @@ def test_general_preferences_share_navigation_keys_and_preserve_document_units(i
     assert api(route)["units"] == opening["units"]
 
 
+def test_workbench_appearance_is_independent_of_qt_and_survives_legacy_requests(imported):
+    api, _, _, _, settings = imported
+    path = "/api/import-preferences?general=1"
+    store = settings()
+    store.setValue("General/accent", "green")
+    store.setValue("General/window_temperature_kelvin", 5000)
+    store.sync()
+    legacy = api(path)
+    for key in ("interface_theme", "accent", "window_temperature_kelvin"):
+        assert key not in legacy["navigation"]
+    draft = api(path + "&document=1")
+    draft["navigation"].update(interface_theme="dark", window_temperature_kelvin=3500)
+    for accent in ("orange", "blue", "green", "red", "purple", "yellow", "white", "light_grey", "system"):
+        draft["navigation"]["accent"] = accent
+        assert api(path + "&document=1", draft) == draft
+    draft["navigation"]["window_temperature_kelvin"] = 8500
+    assert api(path + "&document=1", draft) == draft
+    assert api(path, legacy)["navigation"] == draft["navigation"]
+    assert api("/api/navigation-preferences") == draft["navigation"]
+    store.sync()
+    assert store.value("workbench/accent") == "system"
+    assert store.value("workbench/window_temperature_kelvin", type=int) == 8500
+    assert store.value("General/accent") == "green"
+    assert store.value("General/window_temperature_kelvin", type=int) == 5000
+
+    for key, invalid in (("interface_theme", ["unknown"]), ("accent", ["grey", None, []]),
+                         ("window_temperature_kelvin", [3499, 8501, True, 6000.5, "6000", None])):
+        for value in invalid:
+            navigation = {**draft["navigation"], key: value, "sidebar_labels": True}
+            with pytest.raises(HTTPError, match="400"):
+                api(path, {**legacy, "obj_unit": "cm", "navigation": navigation})
+    assert api(path + "&document=1") == draft
+
+
+def test_workbench_appearance_reads_ini_temperature_and_ignores_invalid_values(tmp_path):
+    store = QSettings(str(tmp_path / "appearance.ini"), QSettings.Format.IniFormat)
+    store.setValue("workbench/window_temperature_kelvin", "6213")
+    store.setValue("workbench/accent", "unknown")
+    values = formo_workbench.navigation_preferences(store)
+    assert values["window_temperature_kelvin"] == 6213
+    assert "accent" not in values
+    for value in ("6000.5", "invalid", "3499", 8501, 6500.5):
+        store.setValue("workbench/window_temperature_kelvin", value)
+        assert "window_temperature_kelvin" not in formo_workbench.navigation_preferences(store)
+
+
 def test_obj_selected_nested_assets_and_history_survive_igz(imported, tmp_path):
     api, route, opening, document, settings = imported
     prefs = api("/api/import-preferences")

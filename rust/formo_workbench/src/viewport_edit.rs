@@ -40,9 +40,14 @@ pub(super) fn draw_scope(painter: &egui::Painter, viewport: Rect, area: Rect) {
     }
 }
 
-pub(super) fn draw_box(painter: &egui::Painter, area: Rect, crossing: bool) {
-    painter.rect_filled(area, 0, Color32::from_rgba_unmultiplied(213, 95, 40, 22));
-    let stroke = Stroke::new(1.0_f32, MARKER);
+pub(super) fn draw_box(painter: &egui::Painter, area: Rect, crossing: bool, marker: Color32) {
+    let fill = if marker == MARKER {
+        Color32::from_rgba_unmultiplied(213, 95, 40, 22)
+    } else {
+        Color32::from_rgba_unmultiplied(marker.r(), marker.g(), marker.b(), 22)
+    };
+    painter.rect_filled(area, 0, fill);
+    let stroke = Stroke::new(1.0_f32, marker);
     if crossing {
         painter.extend(egui::Shape::dashed_line(
             &[
@@ -456,6 +461,7 @@ pub(super) fn scale_cage(
     handles: &[ScaleGrip],
     hovered: Option<ScaleGrip>,
     preview: Option<([f32; 3], [f32; 3])>,
+    marker: Color32,
 ) {
     let transform = |p: Vec3| {
         if let Some((origin, factors)) = preview {
@@ -475,7 +481,7 @@ pub(super) fn scale_cage(
                     frame.screen(rect, vertices[j]),
                 )
             {
-                painter.line_segment([a, b], Stroke::new(1.0_f32, MARKER));
+                painter.line_segment([a, b], Stroke::new(1.0_f32, marker));
             }
         }
     }
@@ -483,7 +489,7 @@ pub(super) fn scale_cage(
         if let Some(pos) = frame.screen(rect, transform(Vec3::from_array(handle.handle))) {
             let grip = Rect::from_center_size(pos, Vec2::splat(9.0));
             let active = hovered.is_some_and(|hover| hover.handle == handle.handle);
-            painter.rect_filled(grip, 0, if active { MARKER } else { PANEL });
+            painter.rect_filled(grip, 0, if active { marker } else { PANEL });
             painter.rect_stroke(grip, 0, Stroke::new(1.0_f32, INK), StrokeKind::Inside);
         }
     }

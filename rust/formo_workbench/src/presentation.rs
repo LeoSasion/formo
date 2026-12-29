@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::{Action, Workbench};
 use crate::{
     api::{self, AnimationPlan, SavedRender, SceneAnimation, Update},
-    chrome::{self, CANVAS, INK, LINE, MUTED, PANEL},
+    chrome::{self, CANVAS, INK},
     viewport::{CaptureFrame, CaptureSource},
 };
 
@@ -621,11 +621,11 @@ impl Workbench {
             .is_some_and(|run| run.paused.is_none());
         egui::TopBottomPanel::top("presentation-scenes")
             .exact_height(chrome::VIEW_STRIP_HEIGHT)
-            .frame(chrome::strip().fill(PANEL))
+            .frame(chrome::strip(ctx).fill(chrome::context_colors(ctx).panel))
             .show(ctx, |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(20.0);
-                    ui.label(RichText::new("Esc").color(MUTED).size(17.0));
+                    ui.label(RichText::new("Esc").color(chrome::colors(ui).muted).size(17.0));
                     exit |= ui
                         .add(
                             egui::Button::new(
@@ -657,7 +657,7 @@ impl Workbench {
                                             let text = ui.painter().layout_no_wrap(
                                                 name.clone(),
                                                 font,
-                                                INK,
+                                                chrome::colors(ui).ink,
                                             );
                                             let width = (text.size().x + 40.0).clamp(88.0, 230.0);
                                             let row = scene_button(
@@ -674,7 +674,7 @@ impl Workbench {
                                                 .galley(
                                                     row.rect.center() - text.size() / 2.0,
                                                     text,
-                                                    INK,
+                                                    chrome::colors(ui).ink,
                                                 );
                                             if row.clicked() {
                                                 picked = Some(id.clone());
@@ -689,16 +689,16 @@ impl Workbench {
                 ui.painter().hline(
                     bar.x_range(),
                     bar.bottom() - 0.5,
-                    Stroke::new(1.0_f32, LINE),
+                    Stroke::new(1.0_f32, chrome::colors(ui).line),
                 );
             });
         egui::TopBottomPanel::bottom("presentation-controls")
             .exact_height(chrome::STATUS_HEIGHT)
-            .frame(chrome::strip().fill(PANEL))
+            .frame(chrome::strip(ctx).fill(chrome::context_colors(ctx).panel))
             .show(ctx, |ui| {
                 let bar = ui.max_rect();
                 ui.painter()
-                    .hline(bar.x_range(), bar.top() + 0.5, Stroke::new(1.0_f32, LINE));
+                    .hline(bar.x_range(), bar.top() + 0.5, Stroke::new(1.0_f32, chrome::colors(ui).line));
                 let strip = Rect::from_center_size(bar.center(), Vec2::new(262.0, bar.height()));
                 ui.scope_builder(
                     egui::UiBuilder::new()
@@ -731,7 +731,7 @@ impl Workbench {
                                     index.map_or(1, |index| index + 1),
                                     views.len()
                                 ))
-                                .color(MUTED)
+                                .color(chrome::colors(ui).muted)
                                 .size(18.0),
                             );
                         }
@@ -750,12 +750,12 @@ impl Workbench {
                     );
                     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
                         egui::Frame::new()
-                            .fill(PANEL)
-                            .stroke(Stroke::new(1.0_f32, LINE))
+                            .fill(chrome::colors(ui).panel)
+                            .stroke(Stroke::new(1.0_f32, chrome::colors(ui).line))
                             .inner_margin(6.0)
                             .show(ui, |ui| {
                                 ui.horizontal_wrapped(|ui| {
-                                    ui.label(RichText::new(error).color(INK));
+                                    ui.label(RichText::new(error).color(chrome::colors(ui).ink));
                                     if ui.button(self.t("Dismiss", "关闭")).clicked() {
                                         self.error = None;
                                     }
@@ -896,7 +896,7 @@ impl Workbench {
                 Align2::LEFT_CENTER,
                 &view.name,
                 FontId::proportional(16.0),
-                INK,
+                chrome::colors(ui).ink,
             );
             if row.clicked() && !self.busy {
                 self.show_scene(ui.ctx(), &view.id);
@@ -1015,7 +1015,7 @@ impl Workbench {
                     Align2::CENTER_CENTER,
                     self.t("Unavailable", "无法预览"),
                     FontId::proportional(11.),
-                    MUTED,
+                    chrome::colors(ui).muted,
                 );
             }
             _ => (),
@@ -1103,9 +1103,9 @@ fn playback_button(ui: &mut Ui, label: &str, index: usize, playing: bool, enable
     );
     button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     if button.hovered() || button.has_focus() {
-        ui.painter().rect_filled(button.rect, 0, LINE);
+        ui.painter().rect_filled(button.rect, 0, chrome::colors(ui).line);
     }
-    let ink = if enabled { INK } else { MUTED };
+    let ink = if enabled { chrome::colors(ui).ink } else { chrome::colors(ui).muted };
     let c = button.rect.center();
     let stroke = Stroke::new(1.35_f32, ink);
     let p = |x, y| c + egui::vec2(x, y);

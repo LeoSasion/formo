@@ -1444,6 +1444,16 @@ impl Definition<'_> {
         &self.wire.edges
     }
 
+    /// A loose stroke has no incident face, even on a mesh that also has
+    /// closed regions. Reuse the topology built with the drawing.
+    pub fn loose_edge(&self, edge: usize) -> bool {
+        self.wire.edges.get(edge).is_some()
+            && (self.wire.faces.is_empty()
+                || self.wire.explicit.as_ref().is_some_and(|graph| {
+                    graph.incidence.get(edge) == Some(&0)
+                }))
+    }
+
     pub fn soft(&self, edge: usize) -> bool {
         self.wire.flags(edge) & 1 != 0
     }

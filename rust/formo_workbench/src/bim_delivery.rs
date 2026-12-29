@@ -795,7 +795,7 @@ fn quality_form(
         {
             ui.push_id(index, |ui| {
                 let (_, rect) = super::inspector::collection_row(ui, label, index == 2, 0.0, false);
-                super::inspector::row_text(ui, rect, label, 11.0, chrome::INK);
+                super::inspector::row_text(ui, rect, label, 11.0, chrome::colors(ui).ink);
                 let status = if complete {
                     l("Recorded", "已填写")
                 } else {
@@ -806,7 +806,7 @@ fn quality_form(
                     egui::Align2::RIGHT_CENTER,
                     status,
                     egui::FontId::proportional(14.0),
-                    chrome::MUTED,
+                    chrome::colors(ui).muted,
                 );
             });
         }

@@ -23,6 +23,41 @@ fn capture_target() -> CaptureTarget {
 
 #[test]
 #[ignore = "requires a graphics adapter"]
+fn dark_workspace_softens_only_unpainted_sides_and_restores_pixels() {
+    let _guard = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut target = capture_target();
+    let mut v = top(super::matching_paint_scene());
+    let mut sample = |side, dark| {
+        v.camera.look_at(side);
+        target.dark_workspace = dark;
+        let (tx, rx) = std::sync::mpsc::channel();
+        target.render(&v.capture_source(), [600, 400], [600, 400], false, move |r| {
+            tx.send(r).unwrap()
+        });
+        let pixels = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap().unwrap().rgba;
+        [(0.75, 0.25), (0.25, 0.75)].map(|(x, y)| {
+            let p = at(&v, x, y).pointer;
+            let i = (p.y as usize * 600 + p.x as usize) * 4;
+            <[u8; 3]>::try_from(&pixels[i..i + 3]).unwrap()
+        })
+    };
+    let front = sample(CubeFace::Top, false);
+    let dark = sample(CubeFace::Top, true);
+    assert_eq!(front[0], front[1]);
+    assert_eq!(dark[0], [196; 3]);
+    assert_eq!(dark[1], front[1]);
+    assert_ne!(dark[0], dark[1]);
+    assert_eq!(sample(CubeFace::Top, false), front);
+    let back = sample(CubeFace::Bottom, false);
+    let dark_back = sample(CubeFace::Bottom, true);
+    assert_eq!(dark_back[0], back[0]);
+    assert_ne!(dark_back[1], back[1]);
+    assert!(dark_back[1].iter().all(|&v| (125..=138).contains(&v)));
+    assert_eq!(sample(CubeFace::Bottom, false), back);
+}
+
+#[test]
+#[ignore = "requires a graphics adapter"]
 fn group_display_fades_only_outside_faces_and_restores_original_pixels() {
     let _guard = CAPTURE.lock().unwrap_or_else(|e| e.into_inner());
     let mut target = capture_target();

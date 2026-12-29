@@ -579,7 +579,7 @@ impl Workbench {
             let marked = item.summary.marked && !open;
             let marker = row.rect.right_center() - Vec2::new(8., 0.);
             let label = if marked {
-                ui.painter().circle_filled(marker, 4., chrome::MARKER);
+                ui.painter().circle_filled(marker, 4., chrome::colors(ui).marker);
                 if *reveal {
                     *reveal = false;
                     if !ui.clip_rect().contains_rect(row.rect) {
@@ -596,7 +596,7 @@ impl Workbench {
                 &outliner_display_name(name),
                 indent + 44.,
                 chrome::medium(15.),
-                INK,
+                chrome::colors(ui).ink,
             );
             egui::Tooltip::for_enabled(&row).show(|ui| {
                 ui.label(name);
@@ -877,7 +877,7 @@ impl Workbench {
                 "包含隐藏、锁定和筛选外的图层。",
             );
             for text in [scope, self.print_flag_hint()] {
-                ui.add(egui::Label::new(RichText::new(text).color(MUTED)).wrap());
+                ui.add(egui::Label::new(RichText::new(text).color(chrome::colors(ui).muted)).wrap());
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -1047,7 +1047,7 @@ impl Workbench {
             ui.painter().rect_stroke(
                 row.rect,
                 0.,
-                Stroke::new(2_f32, chrome::MARKER),
+                Stroke::new(2_f32, chrome::colors(ui).marker),
                 egui::StrokeKind::Inside,
             );
             if row.dnd_release_payload::<FolderDrag>().is_some() {

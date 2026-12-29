@@ -50,7 +50,7 @@ impl Workbench {
         #[cfg(target_arch = "wasm32")]
         let current = Some(self.appearance.document.name.clone());
         ui.horizontal(|ui| {
-            ui.colored_label(chrome::MUTED, self.t("Current style", "当前样式"));
+            ui.colored_label(chrome::colors(ui).muted, self.t("Current style", "当前样式"));
             let name = match current.as_deref() {
                 Some(name) => Self::style_name(name, self.chinese),
                 None if self.appearance.document.style == Style::default()
@@ -79,7 +79,7 @@ impl Workbench {
                     egui::Align2::CENTER_CENTER,
                     text,
                     FontId::proportional(16.0),
-                    chrome::INK,
+                    chrome::colors(ui).ink,
                 );
                 if response.clicked() {
                     self.appearance.page = page;
@@ -161,7 +161,7 @@ impl Workbench {
         let mut save = false;
         if presets.is_empty() {
             ui.colored_label(
-                chrome::MUTED,
+                chrome::colors(ui).muted,
                 self.t("No saved styles yet.", "还没有已保存的样式。"),
             );
         } else {
@@ -364,7 +364,7 @@ pub(super) fn preset_card(
     let position = egui::Align2::CENTER_CENTER
         .anchor_size(caption.center(), galley.size())
         .min;
-    ui.painter().galley(position, galley, chrome::INK);
+    ui.painter().galley(position, galley, chrome::colors(ui).ink);
     response.on_hover_text(label)
 }
 

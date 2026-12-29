@@ -11,6 +11,7 @@ const OUTSIDE: u32 = 4;
 const START: u32 = 8;
 const END: u32 = 16;
 const PAINT: u32 = 32;
+const LOOSE: u32 = 64;
 
 // Alternating boundaries in quarter millimetres, then the period. A
 // zero-width interval cannot draw. All ten built-ins are exact at this scale.
@@ -72,6 +73,7 @@ impl ModelEdge {
             },
             object,
             flags: flag(edge.boundary, BOUNDARY)
+                | flag(edge.loose, LOOSE)
                 | flag(edge.soft, SOFT)
                 | flag(edge.outside, OUTSIDE)
                 | flag(start, START)

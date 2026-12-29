@@ -449,7 +449,7 @@ impl Workbench {
         egui::TopBottomPanel::bottom("walkthrough_footer")
             .frame(
                 egui::Frame::new()
-                    .fill(chrome::PANEL)
+                    .fill(chrome::colors(ui).panel)
                     .inner_margin(egui::Margin::symmetric(16, 10)),
             )
             .show_inside(ui, |ui| {
@@ -476,7 +476,7 @@ impl Workbench {
                             RichText::new(self.t("Viewport navigation", "视口导航")).size(22.0),
                         );
                         let (en, zh) = mode.label();
-                        ui.label(RichText::new(self.t(en, zh)).color(chrome::MUTED));
+                        ui.label(RichText::new(self.t(en, zh)).color(chrome::colors(ui).muted));
                         ui.label(RichText::new(self.t("Navigation mode", "导航模式")).size(17.0));
                         let columns = if ui.available_width() >= 292.0 { 2 } else { 1 };
                         let width =
@@ -547,7 +547,7 @@ impl Workbench {
                         );
                         if let Some(hint) = self.walkthrough_hint() {
                             ui.separator();
-                            ui.label(RichText::new(hint).color(chrome::MUTED));
+                            ui.label(RichText::new(hint).color(chrome::colors(ui).muted));
                             if mode == Mode::Walk {
                                 ui.label(self.t(
                                     "Ctrl runs · Shift strafes or rises · Alt passes walls",

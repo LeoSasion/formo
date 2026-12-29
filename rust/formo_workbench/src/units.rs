@@ -10,7 +10,7 @@ use serde_json::json;
 use super::{Gesture, Workbench};
 use crate::{
     api,
-    chrome::{self, INK, MUTED, PANEL},
+    chrome,
 };
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -977,7 +977,7 @@ impl Workbench {
             if width >= 580.0 {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 20.0;
-                    egui::Frame::new().fill(PANEL).show(ui, |ui| {
+                    egui::Frame::new().fill(chrome::colors(ui).panel).show(ui, |ui| {
                         ui.vertical(|ui| {
                             unit_tabs(ui, tab_labels, &mut dialog.new_documents, 167.0)
                         });
@@ -1198,7 +1198,7 @@ impl Workbench {
                 ui.separator();
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(self.t("Preview", "预览")).color(MUTED));
+                    ui.label(RichText::new(self.t("Preview", "预览")).color(chrome::colors(ui).muted));
                     ui.label(&dialog.preview);
                 });
             }
@@ -1287,7 +1287,7 @@ impl Workbench {
 fn unit_tabs(ui: &mut Ui, labels: [&str; 2], defaults: &mut bool, width: f32) {
     let captions = labels.map(|label| {
         ui.painter()
-            .layout_no_wrap(label.to_owned(), FontId::proportional(14.0), INK)
+            .layout_no_wrap(label.to_owned(), FontId::proportional(14.0), chrome::colors(ui).ink)
     });
     let widest = captions
         .iter()
@@ -1320,7 +1320,7 @@ fn unit_tabs(ui: &mut Ui, labels: [&str; 2], defaults: &mut bool, width: f32) {
         ui.painter().galley(
             response.rect.left_center() + Vec2::new(11.0, -text.size().y / 2.0),
             text,
-            INK,
+            chrome::colors(ui).ink,
         );
         #[cfg(feature = "qa-benchmark")]
         if is_default {

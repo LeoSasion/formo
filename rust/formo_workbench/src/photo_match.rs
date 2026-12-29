@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::{Panel, Workbench};
 use crate::{
     api,
-    chrome::{self, CANVAS, INK, PANEL},
+    chrome::{self, CANVAS, INK},
     viewport::HomeCamera,
 };
 
@@ -772,7 +772,7 @@ impl Workbench {
         egui::TopBottomPanel::bottom("photo-match-footer")
             .exact_height(58.0)
             .show_separator_line(true)
-            .frame(egui::Frame::new().fill(PANEL))
+            .frame(egui::Frame::new().fill(chrome::colors(ui).panel))
             .show_inside(ui, |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let save = ui.add_enabled(

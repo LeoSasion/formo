@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::{Tool, Workbench};
 use crate::api;
-use crate::chrome::{self, INK, MARKER, MUTED, PANEL};
+use crate::chrome;
 use crate::viewport::{ViewportResponse, ViewportTool};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -502,7 +502,7 @@ impl Workbench {
         egui::TopBottomPanel::bottom("solid_tools_footer")
             .frame(
                 egui::Frame::new()
-                    .fill(PANEL)
+                    .fill(chrome::colors(ui).panel)
                     .inner_margin(egui::Margin::symmetric(16, 10)),
             )
             .show_inside(ui, |ui| {
@@ -532,7 +532,7 @@ impl Workbench {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 7.0;
                         ui.label(RichText::new(self.t("Solid tools", "实体工具")).size(22.0));
-                        ui.label(RichText::new(selected).color(MUTED));
+                        ui.label(RichText::new(selected).color(chrome::colors(ui).muted));
                         ui.add_space(5.0);
                         ui.label(RichText::new(self.t("Operation", "运算")).size(17.0));
                         let width = (ui.available_width() - 8.0) / 2.0;
@@ -570,7 +570,7 @@ impl Workbench {
                                         Align2::LEFT_CENTER,
                                         label,
                                         FontId::proportional(14.0),
-                                        INK,
+                                        chrome::colors(ui).ink,
                                     );
                                     if enabled && response.clicked() && operation != mode {
                                         self.open_solid_tools(ui.ctx(), operation, false);
@@ -608,21 +608,21 @@ impl Workbench {
                                 Align2::LEFT_CENTER,
                                 format!("{}   {label}", index + 1),
                                 FontId::proportional(15.0),
-                                INK,
+                                chrome::colors(ui).ink,
                             );
                             ui.painter().text(
                                 area.right_center() - Vec2::X * 9.0,
                                 Align2::RIGHT_CENTER,
                                 status,
                                 FontId::proportional(13.0),
-                                MUTED,
+                                chrome::colors(ui).muted,
                             );
                         }
                         ui.add_space(10.0);
                         if let Some(error) = &self.error {
-                            ui.label(RichText::new(error).color(MARKER));
+                            ui.label(RichText::new(error).color(chrome::colors(ui).marker));
                         } else if let Some(hint) = self.solid_hint() {
-                            ui.label(RichText::new(hint).color(MUTED));
+                            ui.label(RichText::new(hint).color(chrome::colors(ui).muted));
                         }
                     });
             });

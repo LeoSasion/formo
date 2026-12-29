@@ -27704,6 +27704,11 @@ impl Replay {
         let path = self.path.with_file_name("line-continue.fm");
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         eprintln!("line-continue {n}");
+        if n == 33 {
+            check(self.app.selected.is_empty(), "unselected divider after reopening")?;
+            let file = path.with_file_name("line-continue-reopened.png");
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+        }
         match n {
             0 | 29 => {
                 if n == 0 {
@@ -28221,6 +28226,12 @@ impl Replay {
         let path = self.path.with_file_name("joined-line-values.fm");
         let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
         eprintln!("joined-line-values {n}");
+        // Keep both reference faces in view while the triangle is open,
+        // previewed, closed and reopened by the length correction.
+        if matches!(n, 11 | 14 | 17 | 20) {
+            let file = path.with_file_name(format!("joined-line-values-{n}.png"));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(file)));
+        }
         match n {
             0 | 31 => {
                 if n == 0 {

@@ -174,7 +174,7 @@ impl Workbench {
         egui::TopBottomPanel::bottom("join_segments_footer")
             .frame(
                 egui::Frame::new()
-                    .fill(chrome::PANEL)
+                    .fill(chrome::colors(ui).panel)
                     .inner_margin(egui::Margin::symmetric(16, 10)),
             )
             .show_inside(ui, |ui| {
@@ -209,7 +209,7 @@ impl Workbench {
                             } else {
                                 self.t("Selection preview", "选区预演")
                             })
-                            .color(chrome::MUTED),
+                            .color(chrome::colors(ui).muted),
                         );
                         if self.join_segments.pending {
                             ui.label(self.t("Checking collinear segments…", "正在检查共线线段…"));
@@ -255,7 +255,7 @@ impl Workbench {
                         };
                         ui.label(
                             RichText::new(self.error.as_deref().unwrap_or(hint))
-                                .color(chrome::MUTED),
+                                .color(chrome::colors(ui).muted),
                         );
                     });
             });

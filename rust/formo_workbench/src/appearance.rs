@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::{
     api::{self, Request},
-    chrome::{self, INK, MUTED},
+    chrome::{self, INK},
 };
 
 use super::Workbench;
@@ -59,6 +59,8 @@ pub(crate) struct AppearanceRender {
     pub(crate) edge_color: [f32; 3],
     pub(crate) front_color: [f32; 3],
     pub(crate) back_color: [f32; 3],
+    #[serde(default)]
+    pub(crate) back_color_auto: bool,
     pub(crate) background: [f32; 3],
     pub(crate) ground_grid: bool,
     pub(crate) axes: bool,
@@ -152,6 +154,7 @@ impl PaneAppearance {
             edge_color: style.edge_color,
             front_color: style.front_color,
             back_color: style.back_color,
+            back_color_auto: style.back_color_auto,
             background: fog.background,
             ground_grid: style.ground_grid,
             axes: style.axes,
@@ -682,7 +685,7 @@ impl Workbench {
             if shadow.enabled && self.appearance.document.shadow.vector.is_none() {
                 ui.label(
                     RichText::new(self.t("The sun is below the horizon.", "太阳位于地平线以下。"))
-                        .color(MUTED),
+                        .color(chrome::colors(ui).muted),
                 );
             }
         });

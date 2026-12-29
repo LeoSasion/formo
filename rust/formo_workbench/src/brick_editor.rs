@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A draft is bound to the layer and revision that opened it.
-use super::{Context, Layer, MUTED, RichText, Ui, Workbench, chrome, egui, field_row, json};
+use super::{Context, Layer, RichText, Ui, Workbench, chrome, egui, field_row, json};
 use formo_api::{BrickSize, HatchPattern, JointStyle, LayerHatch};
 
 struct JointPreview {
@@ -387,7 +387,7 @@ impl Workbench {
                     ctx.data_mut(|d| d.insert_temp(egui::Id::new("brick-project-enabled"), enabled));
                     project = button.clicked();
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(RichText::new(&editor.layer).color(MUTED).strong()).truncate())
+                        ui.add(egui::Label::new(RichText::new(&editor.layer).color(chrome::colors(ui).muted).strong()).truncate())
                             .on_hover_text(&editor.layer);
                     });
                 });
@@ -570,7 +570,7 @@ impl Workbench {
                         *text = value.to_string();
                     }
                     if text.trim().parse::<f64>().is_ok() {
-                        ui.label(RichText::new("mm").color(MUTED));
+                        ui.label(RichText::new("mm").color(chrome::colors(ui).muted));
                     }
                 });
             }
@@ -617,7 +617,7 @@ impl Workbench {
                         height + bed
                     ),
                 };
-                ui.label(RichText::new(detail).color(MUTED));
+                ui.label(RichText::new(detail).color(chrome::colors(ui).muted));
             } else {
                 ui.colored_label(ui.visuals().error_fg_color,self.t(
                     "Length 60–600, width 30–400 (up to length), height 20–400 and joints 0–40 mm.",

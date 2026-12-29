@@ -598,7 +598,7 @@ impl WatermarkEditor {
         let mut picked = None;
         let reveal = std::mem::take(&mut self.reveal_selection);
         egui::Frame::new()
-            .stroke(egui::Stroke::new(1.0_f32, chrome::LINE))
+            .stroke(egui::Stroke::new(1.0_f32, chrome::colors(ui).line))
             .inner_margin(3)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
@@ -630,7 +630,7 @@ impl WatermarkEditor {
                         if active {
                             chrome::accent(ui.painter(), rect);
                         } else if response.hovered() || response.has_focus() {
-                            ui.painter().rect_filled(rect, 0, chrome::LINE);
+                            ui.painter().rect_filled(rect, 0, chrome::colors(ui).line);
                         } else if mark.is_none() {
                             ui.painter().rect_filled(rect, 0, chrome::CANVAS);
                         }
@@ -647,7 +647,7 @@ impl WatermarkEditor {
                                 );
                             }
                         } else {
-                            let edge = egui::Stroke::new(1.0_f32, chrome::LINE);
+                            let edge = egui::Stroke::new(1.0_f32, chrome::colors(ui).line);
                             ui.painter().hline(rect.x_range(), rect.top(), edge);
                             ui.painter().hline(rect.x_range(), rect.bottom(), edge);
                             if let Some(icon) = &model_icon {
@@ -658,9 +658,9 @@ impl WatermarkEditor {
                             }
                         }
                         let color = if !ui.is_enabled() || mark.is_some_and(|mark| !mark.visible) {
-                            chrome::MUTED
+                            chrome::colors(ui).muted
                         } else {
-                            chrome::INK
+                            chrome::colors(ui).ink
                         };
                         let label = RichText::new(&name);
                         let label = if mark.is_none() {

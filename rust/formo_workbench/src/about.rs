@@ -266,7 +266,7 @@ impl Workbench {
                         egui::Align2::CENTER_CENTER,
                         title,
                         FontId::proportional(14.0),
-                        chrome::INK,
+                        chrome::colors(ui).ink,
                     );
                     if response.clicked() {
                         self.about.updates = show_updates;
@@ -328,7 +328,7 @@ impl Workbench {
         });
         ui.label(
             RichText::new("GPL-3.0-or-later")
-                .color(chrome::MUTED)
+                .color(chrome::colors(ui).muted)
                 .size(14.0),
         );
         let copyright = self
@@ -338,7 +338,7 @@ impl Workbench {
             .map_or(COPYRIGHT, |info| {
                 &info.copyright
             });
-        ui.label(RichText::new(copyright).color(chrome::MUTED).size(13.0));
+        ui.label(RichText::new(copyright).color(chrome::colors(ui).muted).size(13.0));
     }
 
     fn about_update_page(&mut self, ui: &mut Ui, checking: bool) {
@@ -403,14 +403,14 @@ impl Workbench {
                 }
                 "failed" => {
                     ui.colored_label(
-                        chrome::MARKER,
+                        chrome::colors(ui).marker,
                         update.error.as_deref().unwrap_or("Update check failed"),
                     );
                 }
                 _ => {}
             },
             Some(Err(error)) => {
-                ui.colored_label(chrome::MARKER, error);
+                ui.colored_label(chrome::colors(ui).marker, error);
             }
             None => {}
         }

@@ -395,6 +395,7 @@ impl SurfaceDraws {
                         v.color_and_shade = color_and_shade;
                         v.opacity = opacity;
                         v.uv = *uv;
+                        v.face_flags &= !Vertex::DEFAULT_FRONT;
                         v.side = 3.0;
                     }
                     Some((texture.as_deref(), vertices))

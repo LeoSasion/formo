@@ -14,7 +14,7 @@ use super::{
     appearance::{AppearanceSnapshot, FaceMode, PaneAppearance},
 };
 use crate::{
-    chrome::{self, LINE, MARKER, MUTED, PANEL},
+    chrome,
     viewport::{
         CaptureSource, CubeFace, HomeCamera, SelectionOutline, View, Viewport, ViewportCursor,
         ViewportResponse, ViewportTool,
@@ -782,7 +782,7 @@ impl Workbench {
                             if layout == choice {
                                 chrome::accent(ui.painter(), rect);
                             } else if response.hovered() {
-                                ui.painter().rect_filled(rect, 0.0, LINE);
+                                ui.painter().rect_filled(rect, 0.0, chrome::colors(ui).line);
                             }
                             layout_icon(ui, Pos2::new(rect.left() + 22.0, rect.center().y), choice);
                             ui.painter().text(
@@ -790,7 +790,7 @@ impl Workbench {
                                 egui::Align2::LEFT_CENTER,
                                 title,
                                 egui::FontId::proportional(14.0),
-                                chrome::INK,
+                                chrome::colors(ui).ink,
                             );
                             if response.clicked() {
                                 if layout != choice {
@@ -870,9 +870,9 @@ impl Workbench {
                     rect,
                     0.,
                     if moving || response.hovered() {
-                        MUTED
+                        chrome::colors(ui).muted
                     } else {
-                        LINE
+                        chrome::colors(ui).line
                     },
                 );
             }
@@ -1494,7 +1494,7 @@ impl Workbench {
             .layout_no_wrap(
                 name.to_owned(),
                 egui::FontId::proportional(15.),
-                chrome::INK,
+                chrome::colors(ui).ink,
             )
             .size()
             .x;
@@ -1522,13 +1522,13 @@ impl Workbench {
             enabled && self.enabled(Action::ToggleSectionBox, ui.ctx()),
             egui::Button::new(RichText::new(format!("×  {name}")).size(15.))
                 .min_size(rect.size())
-                .fill(PANEL)
+                .fill(chrome::colors(ui).panel)
                 .truncate(),
         );
         chip.painter().vline(
             stop.rect.left() + 1.,
             stop.rect.y_range(),
-            Stroke::new(2_f32, MARKER),
+            Stroke::new(2_f32, chrome::colors(ui).marker),
         );
         #[cfg(feature = "qa-benchmark")]
         ui.ctx()
@@ -1603,13 +1603,13 @@ impl Workbench {
             egui::Button::new(RichText::new(format!("{label}  ⌄")).size(16.0))
                 .min_size(Vec2::new(68.0, 34.0))
                 .wrap_mode(egui::TextWrapMode::Extend)
-                .fill(if active { chrome::ACTIVE } else { PANEL }),
+                .fill(if active { chrome::colors(ui).active } else { chrome::colors(ui).panel }),
         );
         if active {
             chip.painter().vline(
                 response.rect.left(),
                 response.rect.y_range(),
-                Stroke::new(2.0_f32, MARKER),
+                Stroke::new(2.0_f32, chrome::colors(ui).marker),
             );
         }
         if response.clicked() {
@@ -1678,7 +1678,7 @@ fn axis_id(axis: Axis) -> usize {
 
 fn layout_icon(ui: &Ui, center: Pos2, layout: ViewLayout) {
     let rect = Rect::from_center_size(center, Vec2::new(23.0, 16.0));
-    let stroke = Stroke::new(1.1_f32, chrome::INK);
+    let stroke = Stroke::new(1.1_f32, chrome::colors(ui).ink);
     ui.painter()
         .rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
     let columns = layout.columns();

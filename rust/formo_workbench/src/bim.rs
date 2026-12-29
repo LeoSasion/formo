@@ -12,7 +12,7 @@ use serde_json::json;
 
 use crate::{
     api::{self, Request, Update},
-    chrome::{self, INK, LINE, MUTED},
+    chrome::{self, INK},
 };
 
 use super::Workbench;
@@ -355,7 +355,7 @@ impl Workbench {
             for (width, value) in widths.iter_mut().zip(values) {
                 let text =
                     ui.painter()
-                        .layout_no_wrap(value.to_owned(), FontId::proportional(16.0), INK);
+                        .layout_no_wrap(value.to_owned(), FontId::proportional(16.0), chrome::colors(ui).ink);
                 *width = width.max(text.size().x + 16.0);
             }
         }
@@ -385,7 +385,7 @@ impl Workbench {
             ui.spinner();
         } else if !has_rows && fresh {
             ui.label(
-                RichText::new(self.t("No classified geometry", "没有已分类的几何")).color(MUTED),
+                RichText::new(self.t("No classified geometry", "没有已分类的几何")).color(chrome::colors(ui).muted),
             );
         }
         if let Some(row) = clicked {
@@ -420,7 +420,7 @@ impl Workbench {
             }
         });
         if let Some(notice) = &self.bim.notice {
-            ui.label(RichText::new(notice).color(MUTED));
+            ui.label(RichText::new(notice).color(chrome::colors(ui).muted));
         }
     }
 }
@@ -443,7 +443,7 @@ fn quantity_row(
     painter.hline(
         rect.x_range(),
         rect.bottom(),
-        egui::Stroke::new(1.0_f32, LINE),
+        egui::Stroke::new(1.0_f32, chrome::colors(ui).line),
     );
     let mut left = rect.left();
     for (index, (value, width)) in values.into_iter().zip(widths).enumerate() {
@@ -457,7 +457,7 @@ fn quantity_row(
             alignment,
             value,
             FontId::proportional(16.0),
-            INK,
+            chrome::colors(ui).ink,
         );
         left += width;
     }

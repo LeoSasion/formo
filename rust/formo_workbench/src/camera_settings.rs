@@ -205,7 +205,7 @@ impl Workbench {
                                 (false, t("Eye", "视点"), pose.eye()),
                                 (true, t("Target", "目标"), pose.target),
                             ] {
-                                ui.label(RichText::new(label).color(chrome::MUTED));
+                                ui.label(RichText::new(label).color(chrome::colors(ui).muted));
                                 for (axis, value) in values.into_iter().enumerate() {
                                     let field = if target {
                                         CameraLength::Target(axis)
@@ -607,14 +607,14 @@ fn length_field(
             ui.painter().hline(
                 response.rect.x_range(),
                 response.rect.bottom(),
-                egui::Stroke::new(1.5_f32, chrome::MARKER),
+                egui::Stroke::new(1.5_f32, chrome::colors(ui).marker),
             );
         }
     });
     if draft.invalid {
         let example = format.format(2.4);
         ui.colored_label(
-            chrome::MARKER,
+            chrome::colors(ui).marker,
             if chinese {
                 format!("请输入有效长度，例如 {example}。")
             } else {

@@ -50011,7 +50011,7 @@ fn layer_membership_panel_marks_the_picked_component_not_the_pencil_or_batch_row
                 _ => None,
             }).unwrap_or_else(|| panic!("missing layer {label}"));
             frame.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Circle(dot) if dot.fill == MARKER && dot.radius == 4.
+                egui::Shape::Circle(dot) if dot.fill == chrome::MARKER && dot.radius == 4.
                     && dot.center.x > center.x && (dot.center.y - center.y).abs() < 2.
                     && shape.clip_rect.contains(dot.center)))
         })
@@ -51414,7 +51414,7 @@ fn layer_membership_picture_outlines_survive_pointer_exit_and_follow_each_pane()
                     if path.closed
                         && path.points.len() == 4
                         && path.stroke.width == 2.
-                        && matches!(path.stroke.color, egui::epaint::ColorMode::Solid(c) if c == MARKER) =>
+                        && matches!(path.stroke.color, egui::epaint::ColorMode::Solid(c) if c == chrome::MARKER) =>
                 {
                     Some((shape.clip_rect, &path.points))
                 }

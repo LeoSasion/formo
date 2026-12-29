@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! A read-only snapshot of printable layer styles in document order.
 use super::{
-    Align, INK, MUTED, Rect, RichText, Ui, Vec2, Workbench, chrome, egui, layer_folders::qa,
+    Align, Rect, RichText, Ui, Vec2, Workbench, chrome, egui, layer_folders::qa,
     row_text,
 };
 use crate::api::Layer;
@@ -52,7 +52,7 @@ impl Workbench {
                             if close.clicked() {
                                 ui.close();
                             }
-                            ui.label(RichText::new(layers.len().to_string()).color(MUTED));
+                            ui.label(RichText::new(layers.len().to_string()).color(chrome::colors(ui).muted));
                         });
                     });
                     ui.add(
@@ -68,7 +68,7 @@ impl Workbench {
                                     "按文档顺序列出可见且标记为可打印的图层。",
                                 )
                             })
-                            .color(MUTED),
+                            .color(chrome::colors(ui).muted),
                         )
                         .wrap(),
                     );
@@ -140,7 +140,7 @@ impl Workbench {
                     let label = row
                         .with_min_x(sample.right() + 12.)
                         .with_max_x(row.right() - 12.);
-                    row_text(ui, label, &layer.name, 0., INK);
+                    row_text(ui, label, &layer.name, 0., chrome::colors(ui).ink);
                     let target = ui.interact(
                         label,
                         ui.id().with(("layer name", index)),

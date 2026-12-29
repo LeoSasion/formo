@@ -7,12 +7,9 @@ use super::layer_filter::{LayerFilter, LayerQuery, LayerState};
 use super::{Action, Panel, Tool, Workbench, actions::NameTarget, units::ValueTarget};
 use crate::{
     api::{Material, Update},
-    chrome::{self, INK, LINE, MUTED, PANEL},
+    chrome,
 };
 
-const FIELD_EDGE: Color32 = Color32::from_rgb(184, 181, 175);
-const SEARCH_PAPER: Color32 = Color32::from_rgb(250, 249, 247);
-const SPLITTER: Color32 = Color32::from_rgb(212, 209, 203);
 
 #[path = "inspector/layer_folders.rs"]
 mod layer_folders;
@@ -344,7 +341,7 @@ pub(super) fn settings_header(
         egui::Layout::left_to_right(Align::Center),
         |ui| {
             ui.add_space(20.0);
-            ui.label(RichText::new(title).font(chrome::medium(17.0)).color(INK));
+            ui.label(RichText::new(title).font(chrome::medium(17.0)).color(chrome::colors(ui).ink));
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(10.0);
                 if let Some(icon) = close_icon {
@@ -370,9 +367,10 @@ fn settings_style(ui: &mut Ui) {
             .text_styles
             .insert(role, FontId::proportional(16.0));
     }
+    let colors = chrome::colors(ui);
     let inactive = &mut ui.visuals_mut().widgets.inactive;
-    inactive.weak_bg_fill = PANEL;
-    inactive.bg_fill = PANEL;
+    inactive.weak_bg_fill = colors.panel;
+    inactive.bg_fill = colors.panel;
     inactive.bg_stroke = Stroke::NONE;
 }
 
@@ -400,7 +398,7 @@ pub(super) fn field_row(ui: &mut Ui, label: &str, field: impl FnOnce(&mut Ui)) {
         ui.painter().hline(
             area.x_range(),
             area.bottom(),
-            Stroke::new(1.0_f32, FIELD_EDGE),
+            Stroke::new(1.0_f32, chrome::colors(ui).field_edge),
         );
     });
 }
@@ -426,7 +424,7 @@ pub(super) fn settings_section(ui: &mut Ui, title: &str, contents: impl FnOnce(&
         Align2::LEFT_CENTER,
         title,
         chrome::medium(16.0),
-        INK,
+        chrome::colors(ui).ink,
     );
     chevron(
         ui.painter(),
@@ -576,12 +574,12 @@ impl Workbench {
             .exact_width(chrome::inspector_width(ctx.content_rect().width()))
             .resizable(false)
             .show_separator_line(false)
-            .frame(chrome::strip().fill(PANEL))
+            .frame(chrome::strip(ctx).fill(chrome::context_colors(ctx).panel))
             .show(ctx, |ui| {
                 let area = ui.max_rect();
                 let divider =
                     Rect::from_min_max(area.min, egui::pos2(area.left() + 1.0, area.bottom()));
-                ui.painter().rect_filled(divider, 0, SPLITTER);
+                ui.painter().rect_filled(divider, 0, chrome::colors(ui).splitter);
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 if self.tool == Tool::Bevel {
                     settings_style(ui);
@@ -759,7 +757,7 @@ impl Workbench {
         ui.painter().hline(
             (strip.left() + 1.0)..=strip.right(),
             strip.bottom() - 0.5,
-            Stroke::new(1.0_f32, LINE),
+            Stroke::new(1.0_f32, chrome::colors(ui).line),
         );
         let options = self.t("Panel Options", "面板选项");
         let response = chrome::sidebar_tab(
@@ -792,7 +790,7 @@ impl Workbench {
                     .find(|o| o.id == *id && o.kind == "group")
             {
                 let detail = format!("{}    {}", self.t("Layer", "图层"), group.layer);
-                ui.add(egui::Label::new(RichText::new(&detail).color(MUTED)).truncate())
+                ui.add(egui::Label::new(RichText::new(&detail).color(chrome::colors(ui).muted)).truncate())
                     .on_hover_text(detail);
                 self.opening_property(ui);
             }
@@ -845,25 +843,20 @@ impl Workbench {
     ) -> egui::Response {
         let response = ui
             .add_enabled_ui(enabled, |ui| {
-                ui.interact(
+                let response = ui.interact(
                     rect,
                     ui.id().with((icon, rect.left() as i32)),
                     Sense::click(),
-                )
+                );
+                chrome::paint_control(ui, &response, rect, false);
+                if let Some(image) = self.icons.image(icon, 18.0) {
+                    image.paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(18.0)));
+                }
+                response
             })
             .inner;
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
-        chrome::paint_control(ui, &response, rect, false);
-        if let Some(image) = self.icons.image(icon, 18.0) {
-            image
-                .tint(if enabled {
-                    Color32::WHITE
-                } else {
-                    Color32::from_white_alpha(100)
-                })
-                .paint_at(ui, Rect::from_center_size(rect.center(), Vec2::splat(18.0)));
-        }
         response.on_hover_text(label)
     }
 
@@ -1054,7 +1047,7 @@ impl Workbench {
             egui::TextEdit::singleline(&mut self.layer_search)
                 .id(egui::Id::new(("layer-search", &self.session)))
                 .hint_text(hint)
-                .background_color(SEARCH_PAPER),
+                .background_color(chrome::colors(ui).field),
         );
         layer_folders::qa(ui, "qa-layer-search", &input);
         let changed = input.changed();
@@ -1291,7 +1284,7 @@ impl Workbench {
                     });
                 }
                 let mut label_rect = if marked {
-                    ui.painter().circle_filled(marker, 4., chrome::MARKER);
+                    ui.painter().circle_filled(marker, 4., chrome::colors(ui).marker);
                     row.rect.with_max_x(row.rect.right() - 15.)
                 } else {
                     row.rect
@@ -1301,20 +1294,20 @@ impl Workbench {
                     let status = ui.painter().layout_no_wrap(
                         self.t("Unprinted", "不打印").into(),
                         FontId::proportional(13.),
-                        MUTED,
+                        chrome::colors(ui).muted,
                     );
                     if label_rect.width() - offset >= status.size().x + 56. {
                         let pos = label_rect.right_center() - Vec2::new(status.size().x + 4., status.size().y * 0.5);
-                        ui.painter().galley(pos, status, MUTED);
+                        ui.painter().galley(pos, status, chrome::colors(ui).muted);
                         label_rect = label_rect.with_max_x(pos.x - 5.);
                     }
                 }
-                row_text(ui, label_rect, &layer.name, offset, INK);
+                row_text(ui, label_rect, &layer.name, offset, chrome::colors(ui).ink);
                 if !selected {
                     ui.painter().hline(
                         (rect.left() + 28.0)..=rect.right(),
                         rect.bottom() - 0.5,
-                        Stroke::new(1.0_f32, LINE),
+                        Stroke::new(1.0_f32, chrome::colors(ui).line),
                     );
                 }
                 let visible = if layer.visible {
@@ -1525,7 +1518,7 @@ impl Workbench {
             });
         }
         if rows.is_empty() {
-            ui.label(RichText::new(self.t("No matching layers.", "没有匹配的图层。")).color(MUTED));
+            ui.label(RichText::new(self.t("No matching layers.", "没有匹配的图层。")).color(chrome::colors(ui).muted));
         }
         let target = self.layer_rows.focus.as_ref().unwrap_or(&self.active_layer);
         if !self.filtering_layers() || names.contains(&target.as_str()) {
@@ -1702,7 +1695,7 @@ impl Workbench {
             rect.left_center() + Vec2::new(9., 0.),
             !head.folded,
         );
-        row_label(ui, title, &label, 23., chrome::medium(text_size), MUTED);
+        row_label(ui, title, &label, 23., chrome::medium(text_size), chrome::colors(ui).muted);
         let eye = row_control(controls, 0);
         let lock = row_control(controls, 1);
         #[cfg(any(test, feature = "qa-benchmark"))]
@@ -1860,7 +1853,7 @@ impl Workbench {
             Align2::LEFT_CENTER,
             self.t("Outliner", "模型结构"),
             chrome::medium(if compact { 18.0 } else { 20.0 }),
-            INK,
+            chrome::colors(ui).ink,
         );
         let selected = self.inspector_selection();
         let title = if self.is_native() {
@@ -1875,7 +1868,7 @@ impl Workbench {
                 ui.painter().layout_no_wrap(
                     selected.label(self.chinese, show_objects),
                     font.clone(),
-                    MUTED,
+                    chrome::colors(ui).muted,
                 )
             };
             let mut text = layout(!compact);
@@ -1883,7 +1876,7 @@ impl Workbench {
                 text = layout(false);
             }
             let rect = Align2::RIGHT_CENTER.anchor_size(title.right_center(), text.size());
-            ui.painter().galley(rect.min, text, MUTED);
+            ui.painter().galley(rect.min, text, chrome::colors(ui).muted);
         }
 
         let hint = self.t("Search objects…", "搜索对象…");
@@ -1895,13 +1888,14 @@ impl Workbench {
                 width
             };
             let response = ui.scope(|ui| {
+                let colors = chrome::colors(ui);
                 let widgets = &mut ui.visuals_mut().widgets;
                 for style in [
                     &mut widgets.inactive,
                     &mut widgets.hovered,
                     &mut widgets.active,
                 ] {
-                    style.bg_stroke = Stroke::new(1.0_f32, FIELD_EDGE);
+                    style.bg_stroke = Stroke::new(1.0_f32, colors.field_edge);
                     style.corner_radius = 2.into();
                 }
                 ui.add_sized(
@@ -1909,9 +1903,9 @@ impl Workbench {
                     egui::TextEdit::singleline(&mut self.search)
                         .id(egui::Id::new(("outliner-search", &self.session)))
                         .min_size(egui::vec2(width, 32.0))
-                        .hint_text(RichText::new(hint).color(MUTED))
+                        .hint_text(RichText::new(hint).color(chrome::colors(ui).muted))
                         .font(FontId::proportional(15.0))
-                        .background_color(SEARCH_PAPER)
+                        .background_color(chrome::colors(ui).field)
                         .margin(egui::Margin {
                             left: 35,
                             right: 6,
@@ -1985,7 +1979,7 @@ impl Workbench {
         let center = root.rect.left_center() + Vec2::new(6.0, 1.0);
         painter.add(egui::Shape::convex_polygon(
             disclosure.map(|point| center + point).to_vec(),
-            MUTED,
+            chrome::colors(ui).muted,
             Stroke::NONE,
         ));
         if let Some(icon) = self.icons.image("tree-document", 18.0) {
@@ -1998,7 +1992,7 @@ impl Workbench {
             &self.document_name,
             46.0,
             chrome::medium(text_size),
-            INK,
+            chrome::colors(ui).ink,
         );
         root.on_hover_text(&self.document_name);
         if !expanded && !self.outliner_filter.active(self.search.trim()) {
@@ -2228,9 +2222,9 @@ impl Workbench {
                             38.0,
                             FontId::proportional(text_size),
                             if editable || (group && !hidden && !locked) {
-                                INK
+                                chrome::colors(ui).ink
                             } else {
-                                MUTED
+                                chrome::colors(ui).muted
                             },
                         );
                         let controls = rect.with_max_x(rect.right() - 7.0);
@@ -2474,7 +2468,7 @@ impl Workbench {
                 if !matched && self.outliner_filter.active(&search) {
                     ui.label(
                         RichText::new(self.t("No matching objects.", "没有匹配的对象。"))
-                            .color(MUTED),
+                            .color(chrome::colors(ui).muted),
                     );
                 }
             });
@@ -2925,7 +2919,7 @@ impl Workbench {
         ui.painter().rect_stroke(
             rect,
             0.0,
-            Stroke::new(1.0_f32, INK),
+            Stroke::new(1.0_f32, chrome::colors(ui).ink),
             egui::StrokeKind::Inside,
         );
         egui::Tooltip::for_enabled(row).at_pointer().show(|ui| {
@@ -3329,7 +3323,7 @@ impl Workbench {
                 } else {
                     self.t("Edge", "边")
                 })
-                .color(MUTED),
+                .color(chrome::colors(ui).muted),
             );
             return;
         };
@@ -3441,13 +3435,13 @@ impl Workbench {
         } else {
             ui.painter().line_segment(
                 [chip.left_bottom(), chip.right_top()],
-                Stroke::new(1_f32, MUTED),
+                Stroke::new(1_f32, chrome::colors(ui).muted),
             );
         }
         ui.painter().rect_stroke(
             chip,
             2,
-            Stroke::new(1_f32, if enabled { MUTED } else { FIELD_EDGE }),
+            Stroke::new(1_f32, if enabled { chrome::colors(ui).muted } else { chrome::colors(ui).field_edge }),
             egui::StrokeKind::Inside,
         );
         #[cfg(any(test, feature = "qa-benchmark"))]
@@ -3859,7 +3853,7 @@ impl Workbench {
             });
         }
         if self.materials.is_empty() {
-            ui.label(RichText::new(self.t("No document materials", "文档没有材质")).color(MUTED));
+            ui.label(RichText::new(self.t("No document materials", "文档没有材质")).color(chrome::colors(ui).muted));
             self.menu_item(ui, Action::MaterialLibrary);
             return;
         }
@@ -4170,7 +4164,7 @@ fn field_with_height(
                 anchor + egui::vec2(4.0, -2.0),
                 anchor + egui::vec2(0.0, 3.0),
             ],
-            INK,
+            chrome::colors(ui).ink,
             Stroke::NONE,
         ));
     }
@@ -4181,7 +4175,7 @@ fn field_with_height(
         Align2::LEFT_CENTER,
         label,
         font.clone(),
-        INK,
+        chrome::colors(ui).ink,
     );
     let icon_offset = if let Some(material) = paint {
         painter.rect_filled(
@@ -4198,11 +4192,11 @@ fn field_with_height(
     } else {
         area
     };
-    row_label(ui, text_area, value, 7.0 + icon_offset, font, INK);
+    row_label(ui, text_area, value, 7.0 + icon_offset, font, chrome::colors(ui).ink);
     painter.hline(
         start..=row.right(),
         row.bottom() - 0.5,
-        Stroke::new(1.0_f32, FIELD_EDGE),
+        Stroke::new(1.0_f32, chrome::colors(ui).field_edge),
     );
     response.on_hover_text(value)
 }
@@ -4223,7 +4217,7 @@ fn swatch(
     let font_size = if width < 80.0 { 14.0 } else { 17.0 };
     let caption =
         ui.painter()
-            .layout_no_wrap(material.name.clone(), FontId::proportional(font_size), INK);
+            .layout_no_wrap(material.name.clone(), FontId::proportional(font_size), chrome::colors(ui).ink);
     let response = ui.add_enabled(
         enabled,
         egui::Button::new("")
@@ -4262,7 +4256,7 @@ fn swatch(
         ));
         painter.line_segment(
             [tile.left_bottom(), tile.right_top()],
-            Stroke::new(1.0_f32, MUTED),
+            Stroke::new(1.0_f32, chrome::colors(ui).muted),
         );
     } else {
         painter.rect_filled(tile, 0, Color32::from_rgb(r, g, b));
@@ -4270,7 +4264,7 @@ fn swatch(
     painter.rect_stroke(
         tile,
         0,
-        Stroke::new(1.0_f32, MUTED),
+        Stroke::new(1.0_f32, chrome::colors(ui).muted),
         egui::StrokeKind::Inside,
     );
     let anchor = egui::pos2(response.rect.center().x, tile.bottom() + 22.5);
@@ -4283,7 +4277,7 @@ fn swatch(
     ));
     painter
         .with_clip_rect(label_rect)
-        .galley(anchor - caption.size() / 2.0, caption, INK);
+        .galley(anchor - caption.size() / 2.0, caption, chrome::colors(ui).ink);
     response.on_hover_text(&material.name).clicked()
 }
 
@@ -4336,7 +4330,7 @@ fn section_heading(
         Align2::LEFT_CENTER,
         title,
         chrome::medium(if compact { 18.0 } else { 20.0 }),
-        INK,
+        chrome::colors(ui).ink,
     );
     if let Some(detail) = detail {
         ui.painter().text(
@@ -4344,7 +4338,7 @@ fn section_heading(
             Align2::RIGHT_CENTER,
             detail,
             FontId::proportional(if compact { 14.0 } else { 15.0 }),
-            MUTED,
+            chrome::colors(ui).muted,
         );
     }
     (expanded, area)
@@ -4366,6 +4360,6 @@ pub(super) fn chevron(painter: &egui::Painter, center: egui::Pos2, expanded: boo
     };
     painter.add(egui::Shape::line(
         points.map(|point| center + point).to_vec(),
-        Stroke::new(1.1_f32, INK),
+        Stroke::new(1.1_f32, chrome::context_colors(painter.ctx()).ink),
     ));
 }

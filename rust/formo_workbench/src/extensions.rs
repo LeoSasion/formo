@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::Workbench;
 use crate::{
     api::{self, Request},
-    chrome::{self, INK, LINE, MUTED},
+    chrome,
 };
 
 #[derive(Clone, Deserialize)]
@@ -199,7 +199,7 @@ impl Workbench {
                 self.extension_catalog(ui, width, &mut action);
             }
             if let Some(error) = &self.extensions.error {
-                ui.label(RichText::new(error).color(chrome::MARKER));
+                ui.label(RichText::new(error).color(chrome::colors(ui).marker));
             }
             if self.extensions.waiting {
                 ui.spinner();
@@ -352,7 +352,7 @@ impl Workbench {
                             RichText::new(
                                 self.t("No extensions to display.", "没有可显示的扩展。"),
                             )
-                            .color(MUTED),
+                            .color(chrome::colors(ui).muted),
                         );
                     }
                     egui::ScrollArea::vertical()
@@ -385,7 +385,7 @@ impl Workbench {
                 },
             );
             let (_, line) = ui.allocate_space(Vec2::new(1.0, height));
-            ui.painter().rect_filled(line, 0, LINE);
+            ui.painter().rect_filled(line, 0, chrome::colors(ui).line);
             ui.allocate_ui_with_layout(
                 Vec2::new(width - left - 24.0, height),
                 Layout::top_down(Align::Min),
@@ -410,7 +410,7 @@ impl Workbench {
         });
         if let Some(snapshot) = &self.extensions.snapshot {
             for error in snapshot.errors.iter().take(2) {
-                ui.add(egui::Label::new(RichText::new(error).color(MUTED)).truncate());
+                ui.add(egui::Label::new(RichText::new(error).color(chrome::colors(ui).muted)).truncate());
             }
         }
     }
@@ -501,7 +501,7 @@ impl Workbench {
                 "FORMO Qt loads enabled extensions at startup.",
                 "FORMO Qt 启动时加载已启用的扩展。",
             ))
-            .color(MUTED),
+            .color(chrome::colors(ui).muted),
         );
     }
 
@@ -549,7 +549,7 @@ fn extension_row(ui: &mut Ui, size: Vec2, text: &str, status: &str, active: bool
     if active {
         chrome::accent(ui.painter(), rect);
     } else if response.hovered() {
-        ui.painter().rect_filled(rect, 0, LINE.gamma_multiply(0.5));
+        ui.painter().rect_filled(rect, 0, chrome::colors(ui).line.gamma_multiply(0.5));
     }
     let font = FontId::proportional(16.0);
     let inner = rect.shrink2(Vec2::new(12.0, 0.0));
@@ -558,7 +558,7 @@ fn extension_row(ui: &mut Ui, size: Vec2, text: &str, status: &str, active: bool
         Align2::RIGHT_CENTER,
         status,
         font.clone(),
-        MUTED,
+        chrome::colors(ui).muted,
     );
     let title = if status.is_empty() {
         inner
@@ -570,7 +570,7 @@ fn extension_row(ui: &mut Ui, size: Vec2, text: &str, status: &str, active: bool
         Align2::LEFT_CENTER,
         text,
         font,
-        INK,
+        chrome::colors(ui).ink,
     );
     response.clicked()
 }

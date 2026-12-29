@@ -27,6 +27,9 @@ mod walkthrough;
 #[serde(default)]
 pub(crate) struct NavigationPreferences {
     pub chinese: bool,
+    pub interface_theme: crate::chrome::InterfaceTheme,
+    pub window_temperature_kelvin: u16,
+    pub accent: crate::chrome::Accent,
     pub invert_wheel: bool,
     pub invert_orbit_y: bool,
     pub middle_drag_pans: bool,
@@ -38,6 +41,9 @@ impl Default for NavigationPreferences {
     fn default() -> Self {
         Self {
             chinese: false,
+            interface_theme: crate::chrome::InterfaceTheme::Light,
+            window_temperature_kelvin: crate::chrome::NEUTRAL_TEMPERATURE,
+            accent: crate::chrome::Accent::default(),
             invert_wheel: false,
             invert_orbit_y: false,
             middle_drag_pans: false,
@@ -52,12 +58,15 @@ use crate::{
         appearance::{AppearanceRender, FaceMode},
         units::LengthFormat,
     },
-    chrome::{CANVAS, INK, MARKER, PANEL},
+    chrome::{CANVAS, DARK_CANVAS, INK, MARKER, PANEL},
     sketch::{FreehandStroke, InferenceOptions, SketchMode},
 };
 
 #[path = "viewport_axis.rs"]
 mod axis;
+#[path = "viewport_theme.rs"]
+mod theme;
+use theme::{ModelingInk, dark_workspace};
 pub(crate) use axis::{LineInference, LineLocks, ModelAxis};
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "viewport_line.rs"]
@@ -425,6 +434,9 @@ pub struct Triangle {
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     native_face: bool,
+    /// The native face inherits no paint from its face, occurrence or layer.
+    #[serde(skip)]
+    default_front: bool,
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
     outside: bool,
@@ -523,6 +535,8 @@ pub struct Edge {
     normals: [[f32; 3]; 2],
     #[serde(default)]
     boundary: bool,
+    #[serde(default)]
+    loose: bool,
     #[serde(default)]
     soft: bool,
     #[serde(default)]
@@ -1016,8 +1030,8 @@ impl LinkedGrip {
         edit::bounds_of(visible.chain(corners))
     }
 
-    fn preview(&self, painter:&egui::Painter, frame:Frame, rect:Rect, delta:Vec3, copy:bool) {
-        let stroke = Stroke::new(1.8_f32, MARKER);
+    fn preview(&self, painter:&egui::Painter, frame:Frame, rect:Rect, delta:Vec3, copy:bool, marker: Color32) {
+        let stroke = Stroke::new(1.8_f32, marker);
         #[cfg(not(target_arch = "wasm32"))]
         if !copy && !self.connected && delta.length_squared() > 1e-8 {
             for face in &self.folds {
@@ -1101,10 +1115,10 @@ impl BoundaryGrip {
         (point - Vec3::from(self.slide_origin().position)).dot(self.outward)
     }
 
-    fn preview(self, painter:&egui::Painter, frame:Frame, rect:Rect, target:Option<ConstructionPoint>) {
+    fn preview(self, painter:&egui::Painter, frame:Frame, rect:Rect, target:Option<ConstructionPoint>, marker: Color32) {
         let distance = target.map_or(0.0, |p| self.distance(p.position.into()));
         let front = self.line.moved(distance);
-        let stroke = Stroke::new(1.8_f32, MARKER);
+        let stroke = Stroke::new(1.8_f32, marker);
         draw_path(painter,frame,rect,front,false,stroke);
         if let BoundaryKind::Opening(second) = self.kind {
             let back = second.moved(distance);
@@ -2414,9 +2428,10 @@ impl Viewport {
             im.source.as_ref().is_some_and(|r| r.material == material)
         }) else { return };
         let rect = self.last_rect;
+        let selected = self.geometry.selection_ink(crate::chrome::context_colors(painter.ctx()).marker);
         draw_path(&painter.with_clip_rect(rect), self.camera.frame(rect, self.geometry.bounds),
             rect, self.image_preview.as_ref().and_then(|images| images.get(&index)).copied().unwrap_or(image.corners)
-                .map(Vec3::from_array), true, Stroke::new(2_f32, MARKER));
+                .map(Vec3::from_array), true, Stroke::new(2_f32, selected));
     }
 
     pub(crate) fn draw_reference_image_frame(
@@ -2428,7 +2443,8 @@ impl Viewport {
         let frame = self.camera.frame(rect, self.geometry.bounds);
         let painter = painter.with_clip_rect(rect);
         let corners = [origin, origin + u, origin + u + v, origin + v];
-        draw_path(&painter, frame, rect, corners, true, Stroke::new(1.6_f32, MARKER));
+        let marker = crate::chrome::context_colors(painter.ctx()).marker;
+        draw_path(&painter, frame, rect, corners, true, Stroke::new(1.6_f32, marker));
         if let Some(mid) = frame.screen(rect, origin + (u + v) * 0.5) {
             let w = self.length_format.format(f64::from(u.length()));
             let h = self.length_format.format(f64::from(v.length()));
@@ -2459,7 +2475,8 @@ impl Viewport {
         let frame = self.camera.frame(rect, self.geometry.bounds);
         let painter = painter.with_clip_rect(rect);
         let origin = Vec3::from_array(point);
-        let outline = Stroke::new(1.0_f32, MARKER.gamma_multiply(0.65));
+        let marker = crate::chrome::context_colors(painter.ctx()).marker;
+        let outline = Stroke::new(1.0_f32, marker.gamma_multiply(0.65));
         for line in lines {
             draw_path(
                 &painter,
@@ -2497,7 +2514,8 @@ impl Viewport {
             let up = normal.cross(right).normalize_or_zero();
             Mat3::from_cols(right, -normal, up)
         });
-        let stroke = Stroke::new(1.0_f32, MARKER.gamma_multiply(0.65));
+        let marker = crate::chrome::context_colors(painter.ctx()).marker;
+        let stroke = Stroke::new(1.0_f32, marker.gamma_multiply(0.65));
         for edge in edges {
             draw_path(
                 &painter, frame, rect, edge.map(|p| rotation * Vec3::from_array(p) + origin),
@@ -3168,7 +3186,9 @@ impl Viewport {
         }
 
         let painter = ui.painter().with_clip_rect(rect);
-        ui.painter().rect_filled(canvas, 0.0, CANVAS);
+        let inks = ModelingInk::read(ui.ctx());
+        let marker = inks.marker();
+        ui.painter().rect_filled(canvas, 0.0, if inks.dark { DARK_CANVAS } else { CANVAS });
         let display = if photo.is_some() {
             DisplayOptions {
                 grid: false,
@@ -4111,10 +4131,10 @@ impl Viewport {
             if !pictures.is_empty() { self.image_preview = Some(Arc::new(pictures)); }
         }
         let mut uniform = Uniform::view(frame, display, selected_index, photo.is_some());
-        if self.geometry.modeling_aids.selected_explicit {
-            uniform.model_selection = self.geometry.modeling_aids.selected;
-            uniform.model_selection_enabled = 1.0;
+        if inks.dark {
+            uniform.apply_dark_workspace(display);
         }
+        uniform.apply_model_selection(&self.geometry.modeling_aids, inks.accent);
         if let ViewportTool::TexturePosition(draft) = tool
             && let Some(&target) = self.geometry.ids.get(draft.id)
         {
@@ -4145,9 +4165,10 @@ impl Viewport {
             visible.facing_preview(frame, self.image_preview.clone()),
             contour_groups,
         );
+        let selected_ink = self.geometry.selection_ink(marker);
         for image in &self.geometry.reference_images {
             let Some(owner) = &image.owner else { continue };
-            let stroke = Stroke::new(2_f32, MARKER);
+            let stroke = Stroke::new(2_f32, selected_ink);
             let moving = preview.as_ref().filter(|p| p.ids.contains(owner));
             if selection.contains(owner) && moving.is_none_or(|p| p.copy)
                 && let Some(points) = image.displayed(frame, image.corners)
@@ -4162,7 +4183,7 @@ impl Viewport {
             }
         }
         if let (Some(outline), Some(matrix)) = (rotation_outline, matrix) {
-            let line = |edge| draw_path(&painter, frame, rect, edge, false, Stroke::new(1.8_f32, MARKER));
+            let line = |edge| draw_path(&painter, frame, rect, edge, false, Stroke::new(1.8_f32, marker));
             if copy || part.is_none() || cfg!(target_arch = "wasm32") {
                 for edge in outline {
                     line(edge.map(|p| matrix.transform_point3(p)));
@@ -4226,7 +4247,7 @@ impl Viewport {
             edit::draw_scope(&painter, rect, area);
         }
         if let Some(area) = zoom_box {
-            edit::draw_box(&painter, area, true);
+            edit::draw_box(&painter, area, true, marker);
         }
         let guide_matrix = match (tool, point) {
             (ViewportTool::Move(Some(start)), Some(p)) => Some(Mat4::from_translation(
@@ -4242,6 +4263,8 @@ impl Viewport {
             &painter,
             frame,
             rect,
+            uniform.workspace_wire[3] > 0.,
+            marker,
             selected_guides,
             guide_matrix.map(|m| (moving_guides, m, copy)),
         );
@@ -4254,6 +4277,8 @@ impl Viewport {
                 &painter,
                 frame,
                 rect,
+                uniform.workspace_wire[3] > 0.,
+                inks.accent,
                 editing_box.map(|(section, _)| section.uid),
                 sections.selected,
                 &self.selected_dimensions,
@@ -4274,7 +4299,7 @@ impl Viewport {
             && self.geometry.section_frames.iter().any(|s| s.uid == id && s.editable)
             && let Some(pixel) = frame.screen(rect, point.display().position.into())
         {
-            painter.circle_stroke(pixel, 6.0, Stroke::new(2.0_f32, MARKER));
+            painter.circle_stroke(pixel, 6.0, Stroke::new(2.0_f32, marker));
         }
         for label in visible.text_labels.iter().filter(|l| {
             !self.selected_leaders.is_empty()
@@ -4287,7 +4312,7 @@ impl Viewport {
             {
                 label.preview_offset(&painter, frame, rect, translation.w_axis.truncate());
             }
-            let ink = visible.selection_ink(MARKER);
+            let ink = selected_ink;
             draw_path(
                 &painter,
                 frame,
@@ -4325,7 +4350,7 @@ impl Viewport {
             section.edit(&painter, frame, rect, [press, cursor, release], drag, snap)
         });
         if let Some(segment) = drag_axis {
-            draw_path(&painter, frame, rect, segment, false, Stroke::new(1.6_f32, MARKER));
+            draw_preview_path(&painter, frame, rect, segment, false, inks.preview(1.6, None));
         }
         let tool = match (tool, point) {
             (ViewportTool::Rectangle(Some(start)), Some(end)) if copy =>
@@ -4338,11 +4363,11 @@ impl Viewport {
         {
             let p = Vec3::from(center.position);
             if let Some(direction) = (Vec3::from(end.position) - p).try_normalize() {
-                draw_guide_segment(&painter, frame, rect, guide_span(p, direction, frame, bounds), guide_stroke());
+                draw_guide_segment(&painter, frame, rect, guide_span(p, direction, frame, bounds), inks.guide());
             }
         }
         if let Some(hit) = construction {
-            plane::hover(&painter, frame, rect, tool, hit, copy, &self.geometry);
+            plane::hover(&painter, frame, rect, tool, hit, copy, &self.geometry, marker);
         }
         let preview_ink = match self
             .line_locks
@@ -4373,16 +4398,16 @@ impl Viewport {
             let origin = Vec3::from(center.position);
             let normal = Vec3::from(center.normal).normalize_or_zero();
             let radius = normal.cross(Vec3::from(rim.position) - origin).length();
-            draw_guide_circle(&painter, frame, rect, origin, normal, radius, guide_stroke());
+            draw_guide_circle(&painter, frame, rect, origin, normal, radius, inks.guide());
         } else {
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(preview) = &arc_preview {
                 preview.paint(&painter, frame, rect);
             } else {
-                draw_tool_preview(&painter, frame, rect, &self.geometry, tool, point, preview_ink, self.rotated_baseline);
+                draw_tool_preview(&painter, frame, rect, &self.geometry, tool, point, inks, preview_ink, self.rotated_baseline);
             }
             #[cfg(target_arch = "wasm32")]
-            draw_tool_preview(&painter, frame, rect, &self.geometry, tool, point, preview_ink, self.rotated_baseline);
+            draw_tool_preview(&painter, frame, rect, &self.geometry, tool, point, inks, preview_ink, self.rotated_baseline);
         }
         if let ViewportTool::Offset { reference } = tool {
             offset_reference = offset_candidate.map(|(_, anchor)| anchor);
@@ -4404,12 +4429,13 @@ impl Viewport {
                     outline.as_deref(),
                     anchor,
                     offset_distance,
+                    inks,
                 );
             }
         }
         let live_scale = cage_overlay.as_ref().and_then(|(_, _, _, _, active)| active.map(|(_, f)| f));
         if let Some((cage, axes, handles, hovered, active)) = cage_overlay {
-            edit::scale_cage(&painter, frame, rect, cage, axes, &handles, hovered, active);
+            edit::scale_cage(&painter, frame, rect, cage, axes, &handles, hovered, active, marker);
         }
         let texture_pointer = if let ViewportTool::TexturePosition(draft) = tool {
             texture_placement::draw(&painter, frame, rect, draft);
@@ -4462,7 +4488,7 @@ impl Viewport {
                 let hovered = (pick == Some(ScalePivotPick::Box))
                     .then(|| projection.and_then(|cursor| edit::nearest_handle(cursor, &handles)))
                     .flatten();
-                edit::scale_cage(&painter, frame, rect, cage, axes, &handles, hovered, None);
+                edit::scale_cage(&painter, frame, rect, cage, axes, &handles, hovered, None, marker);
                 if clicked {
                     scale_fraction = hovered.map(|g| g.fractions(false).map(|f| 1. - f));
                     scale_pivot = match pick {
@@ -4589,7 +4615,7 @@ impl Viewport {
                     }
                     box_hits = Some(owners);
                 } else if primary_down {
-                    edit::draw_box(&painter, area, crossing);
+                    edit::draw_box(&painter, area, crossing, marker);
                 }
             }
             if !primary_down {
@@ -4607,6 +4633,7 @@ impl Viewport {
                 &painter,
                 frame,
                 rect,
+                marker,
                 whole_ids().filter(|id| {
                     !is_contour_group(id)
                         && (Some(*id) != selected || id.starts_with("edge-"))
@@ -4681,7 +4708,7 @@ impl Viewport {
                     rect,
                     points.iter().copied().map(Vec3::from_array),
                     closed,
-                    Stroke::new(1.1_f32, MARKER.gamma_multiply(0.65)),
+                    Stroke::new(1.1_f32, marker.gamma_multiply(0.65)),
                 );
             }
             for target in targets.iter().chain(hovered.iter()) {
@@ -4710,14 +4737,14 @@ impl Viewport {
                         rect,
                         points,
                         false,
-                        Stroke::new(1.8_f32, MARKER),
+                        Stroke::new(1.8_f32, marker),
                     );
                 }
                 for (index, point) in points.into_iter().enumerate() {
                     if target.end.is_none_or(|end| end == index)
                         && let Some(pixel) = frame.screen(rect, point)
                     {
-                        painter.circle(pixel, 3.25, PANEL, Stroke::new(1.0_f32, MARKER));
+                        painter.circle(pixel, 3.25, PANEL, Stroke::new(1.0_f32, marker));
                     }
                 }
             }
@@ -4735,18 +4762,18 @@ impl Viewport {
                     && self.geometry.visible_at(CursorProjection { frame, rect, pointer: pixel }, point, pixel)
                 {
                     painter.circle_filled(pixel, 5., Color32::WHITE);
-                    painter.circle_filled(pixel, 3.7, visible.selection_ink(MARKER));
+                    painter.circle_filled(pixel, 3.7, selected_ink);
                 }
             }
         }
         if let Some(grip) = linked.filter(|g|g.kind!="guide") {
             let origin = base.unwrap_or(grip.anchor).display().position;
             let delta = point.map_or(Vec3::ZERO, |p| Vec3::from(p.position) - Vec3::from(origin));
-            grip.preview(&painter, frame, rect, delta, copy);
+            grip.preview(&painter, frame, rect, delta, copy, marker);
         } else if let ViewportTool::MoveBoundary(grip) = tool {
-            grip.preview(&painter, frame, rect, point);
+            grip.preview(&painter, frame, rect, point, marker);
         } else if let Some(BoundaryPick::Edge(_, grip)) = &hover_boundary {
-            grip.preview(&painter, frame, rect, None);
+            grip.preview(&painter, frame, rect, None, marker);
         }
         let extrude_height = if let ViewportTool::Extrude {
             face: Some(pull),
@@ -4759,7 +4786,7 @@ impl Viewport {
             });
             if let Some(height) = height {
                 self.geometry.draw_extrude_preview(
-                    &painter, frame, rect, (pull.object, pull.region), pull.start, height as f32,
+                    &painter, frame, rect, (pull.object, pull.region), pull.start, height as f32, inks,
                 );
             }
             height
@@ -4796,7 +4823,7 @@ impl Viewport {
             }
             draw_path(
                 &painter, frame, rect, self.freehand.samples.iter().map(|(_, p)| *p), false,
-                Stroke::new(1.5_f32, MARKER),
+                Stroke::new(1.5_f32, marker),
             );
             if primary_release.is_some() {
                 freehand = self.freehand.finish();
@@ -4957,7 +4984,7 @@ impl Viewport {
                 && let [Some(a), Some(b)] =
                     edge.points.map(|p| frame.screen(rect, Vec3::from_array(p)))
             {
-                painter.line_segment([a, b], Stroke::new(3_f32, MARKER));
+                painter.line_segment([a, b], Stroke::new(3_f32, marker));
             }
             clicked.then(|| {
                 edge.and_then(|e| {
@@ -5832,17 +5859,43 @@ fn draw_path(
     closed: bool,
     stroke: Stroke,
 ) {
+    paint_path(painter, frame, viewport, points, closed, stroke, None);
+}
+
+fn draw_preview_path(
+    painter: &egui::Painter,
+    frame: Frame,
+    viewport: Rect,
+    points: impl IntoIterator<Item = Vec3>,
+    closed: bool,
+    stroke: theme::PreviewStroke,
+) {
+    paint_path(painter, frame, viewport, points, closed, stroke.line, stroke.backing);
+}
+
+fn paint_path(
+    painter: &egui::Painter,
+    frame: Frame,
+    viewport: Rect,
+    points: impl IntoIterator<Item = Vec3>,
+    closed: bool,
+    stroke: Stroke,
+    backing: Option<Stroke>,
+) {
     if let Some(points) = points
         .into_iter()
         .map(|point| frame.screen(viewport, point))
         .collect::<Option<Vec<_>>>()
     {
-        let line = if closed {
+        let line = |points, stroke: Stroke| if closed {
             egui::Shape::closed_line(points, stroke)
         } else {
             egui::Shape::line(points, stroke)
         };
-        painter.add(line);
+        if let Some(backing) = backing {
+            painter.add(line(points.clone(), backing));
+        }
+        painter.add(line(points, stroke));
     }
 }
 
@@ -5902,16 +5955,17 @@ fn draw_tool_preview(
     geometry: &Geometry,
     tool: ViewportTool<'_>,
     point: Option<ConstructionPoint>,
+    inks: ModelingInk,
     ink: Option<Color32>,
     baseline: Option<f64>,
 ) {
     if dial::paint(painter, frame, rect, tool, point, geometry.drawing_frame, baseline) { return; }
     let bounds = geometry.bounds;
-    let stroke = Stroke::new(1.5_f32, ink.unwrap_or(MARKER));
+    let stroke = inks.preview(1.5, ink);
     if let ViewportTool::Line { outline, .. } = tool && outline.len() >= 2 {
-        draw_path(
+        draw_preview_path(
             painter, frame, rect, outline.iter().map(|p| Vec3::from_array(p.position)),
-            false, Stroke::new(1.5_f32, MARKER),
+            false, inks.preview(1.5, None),
         );
     }
     if let ViewportTool::Section { axis } = tool
@@ -5924,8 +5978,8 @@ fn draw_tool_preview(
         }
         if normal.length_squared() > 0.1 {
             let radius = (bounds.radius() * 0.30).clamp(0.25, 4.0);
-            section_frame(painter, frame, rect, center, normal, radius, stroke, "");
-            draw_path(
+            section_frame(painter, frame, rect, center, normal, radius, stroke.line, "");
+            draw_preview_path(
                 painter,
                 frame,
                 rect,
@@ -5949,7 +6003,7 @@ fn draw_tool_preview(
             if let Some(placement) = preview {
                 let [start, end] = placement.line.map(|p| glam::DVec3::from_array(p).as_vec3());
                 for pair in [[Vec3::from(a), start], [Vec3::from(b), end], [start, end]] {
-                    draw_path(painter, frame, rect, pair, false, stroke);
+                    draw_preview_path(painter, frame, rect, pair, false, stroke);
                 }
             }
         }
@@ -5960,10 +6014,10 @@ fn draw_tool_preview(
                     let b = Vec3::from_array(b);
                     let offset=dimension_offset(a,b,point);
                     for pair in [[a, a + offset], [b, b + offset], [a + offset, b + offset]] {
-                        draw_path(painter, frame, rect, pair, false, stroke);
+                        draw_preview_path(painter, frame, rect, pair, false, stroke);
                     }
                 } else {
-                    draw_path(painter, frame, rect, [a, point], false, stroke);
+                    draw_preview_path(painter, frame, rect, [a, point], false, stroke);
                 }
             }
         }
@@ -5971,7 +6025,7 @@ fn draw_tool_preview(
             anchor: Some(anchor),
         } => {
             if let Some(point) = point {
-                draw_path(
+                draw_preview_path(
                     painter,
                     frame,
                     rect,
@@ -5983,7 +6037,7 @@ fn draw_tool_preview(
         }
         ViewportTool::Rectangle(Some(start)) => {
             if let Some(point) = point {
-                draw_path(
+                draw_preview_path(
                     painter,
                     frame,
                     rect,
@@ -6007,7 +6061,7 @@ fn draw_tool_preview(
                 } else {
                     24
                 };
-                draw_path(
+                draw_preview_path(
                     painter,
                     frame,
                     rect,
@@ -6015,7 +6069,7 @@ fn draw_tool_preview(
                     true,
                     stroke,
                 );
-                draw_path(painter, frame, rect, [center, point], false, stroke);
+                draw_preview_path(painter, frame, rect, [center, point], false, stroke);
             }
         }
         ViewportTool::Arc {
@@ -6027,9 +6081,9 @@ fn draw_tool_preview(
                 let start = Vec3::from_array(start.position);
                 if let Some(through) = through {
                     let sketch = arc_points(start, Vec3::from_array(through), point, segments);
-                    draw_path(painter, frame, rect, sketch, false, stroke);
+                    draw_preview_path(painter, frame, rect, sketch, false, stroke);
                 } else {
-                    draw_path(painter, frame, rect, [start, point], false, stroke);
+                    draw_preview_path(painter, frame, rect, [start, point], false, stroke);
                 }
             }
         }
@@ -6040,16 +6094,16 @@ fn draw_tool_preview(
                     let points = mode.contour(start, second, cursor, segments);
                     if mode == SketchMode::Axes {
                         for (axis, tip) in [ModelAxis::X, ModelAxis::Y, ModelAxis::Z].into_iter().zip(points) {
-                            draw_path(painter, frame, rect, [origin, tip], false,
-                                      Stroke::new(2.0_f32, axis.color()));
+                            draw_preview_path(painter, frame, rect, [origin, tip], false,
+                                      inks.preview(2.0, Some(axis.color())));
                         }
                     } else if mode == SketchMode::Pie {
-                        draw_path(painter, frame, rect, std::iter::once(origin).chain(points), true, stroke);
+                        draw_preview_path(painter, frame, rect, std::iter::once(origin).chain(points), true, stroke);
                     } else {
-                        draw_path(painter, frame, rect, points, mode == SketchMode::RotatedRectangle, stroke);
+                        draw_preview_path(painter, frame, rect, points, mode == SketchMode::RotatedRectangle, stroke);
                     }
                 } else {
-                    draw_path(painter, frame, rect, [origin, cursor], false, stroke);
+                    draw_preview_path(painter, frame, rect, [origin, cursor], false, stroke);
                 }
             }
         }
@@ -6058,7 +6112,7 @@ fn draw_tool_preview(
         }
         | ViewportTool::Move(Some(start)) => {
             if let Some(point) = point {
-                draw_path(
+                draw_preview_path(
                     painter,
                     frame,
                     rect,
@@ -6074,7 +6128,7 @@ fn draw_tool_preview(
         } => {
             if let Some(end) = end.map(Vec3::from_array).or(point) {
                 let start = Vec3::from_array(start);
-                draw_path(painter, frame, rect, [start, end], false, stroke);
+                draw_preview_path(painter, frame, rect, [start, end], false, stroke);
             }
         }
         ViewportTool::TapeGuide { source, .. } => {
@@ -6082,19 +6136,19 @@ fn draw_tool_preview(
                 let [a, b] = source.map(Vec3::from_array);
                 let direction = (b - a).normalize_or_zero();
                 let foot = a + direction * (point - a).dot(direction);
-                draw_path(painter, frame, rect, [foot, point], false, stroke);
+                draw_preview_path(painter, frame, rect, [foot, point], false, stroke);
                 draw_guide_segment(
                     painter,
                     frame,
                     rect,
                     guide_span(point, direction, frame, bounds),
-                    guide_stroke(),
+                    inks.guide(),
                 );
             }
         }
         ViewportTool::GuidePoint | ViewportTool::Paste(_) => {
             if let Some(pixel) = point.and_then(|point| frame.screen(rect, point)) {
-                draw_guide_cross(painter, pixel, guide_stroke());
+                draw_guide_cross(painter, pixel, inks.guide());
             }
         }
         _ => {}
@@ -6368,10 +6422,6 @@ pub(crate) fn arc_samples(start: DVec3, through: DVec3, end: DVec3, segments: us
     points
 }
 
-fn guide_stroke() -> Stroke {
-    Stroke::new(1.0_f32, Color32::from_rgb(70, 90, 120))
-}
-
 fn aid_color(color: [f32; 3]) -> Color32 {
     let [r, g, b] = color.map(|channel| (channel * 255.0).round() as u8);
     Color32::from_rgb(r, g, b)
@@ -6467,11 +6517,12 @@ fn draw_guide_cross(painter: &egui::Painter, pixel: Pos2, stroke: Stroke) {
 }
 
 fn draw_note(painter: &egui::Painter, point: Pos2, text: &str) -> Rect {
-    let text = painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(13.0), INK);
+    let colors = crate::chrome::context_colors(painter.ctx());
+    let text = painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(13.0), colors.ink);
     let top = point + Vec2::new(10.0, -text.size().y - 4.0);
     let rect = Rect::from_min_size(top, text.size()).expand(3.0);
-    painter.rect_filled(rect, 2, PANEL);
-    painter.galley(top, text, INK);
+    painter.rect_filled(rect, 2, colors.panel);
+    painter.galley(top, text, colors.ink);
     rect
 }
 
@@ -6622,9 +6673,10 @@ fn draw_offset_preview(
     loops: Option<&[Vec<Vec3>]>,
     reference: OffsetReference,
     distance: Option<f32>,
+    inks: ModelingInk,
 ) {
     if let Some(loops) = loops {
-        let outline = Stroke::new(1.0_f32, MARKER.gamma_multiply(0.75));
+        let outline = Stroke::new(1.0_f32, inks.marker().gamma_multiply(0.75));
         for boundary in loops {
             draw_path(
                 painter,
@@ -6641,37 +6693,37 @@ fn draw_offset_preview(
             && (reference.panel.is_none() || distance > 0.)
             && let Some(points) = convex_offset(outer, Vec3::from_array(reference.normal), distance)
         {
-            draw_path(
+            draw_preview_path(
                 painter,
                 frame,
                 rect,
                 points,
                 true,
-                Stroke::new(1.5_f32, MARKER),
+                inks.preview(1.5, None),
             );
         }
     }
-    draw_path(
+    draw_preview_path(
         painter,
         frame,
         rect,
         reference.edge.map(Vec3::from_array),
         false,
-        Stroke::new(2.0_f32, MARKER),
+        inks.preview(2.0, None),
     );
     let origin = Vec3::from_array(reference.position);
     if let Some(distance) = distance {
         let end = origin + Vec3::from_array(reference.inward) * distance;
-        draw_path(
+        draw_preview_path(
             painter,
             frame,
             rect,
             [origin, end],
             false,
-            Stroke::new(1.5_f32, MARKER),
+            inks.preview(1.5, None),
         );
     } else if let Some(pixel) = frame.screen(rect, origin) {
-        painter.circle_filled(pixel, 3.0, MARKER);
+        painter.circle_filled(pixel, 3.0, inks.marker());
     }
 }
 
@@ -6794,22 +6846,35 @@ fn draw_orientation(
     chinese: bool,
     labels: &mut cube_labels::Labels,
 ) {
+    let dark = (painter.ctx().theme() == egui::Theme::Dark)
+        .then(|| crate::chrome::context_colors(painter.ctx()));
+    let outline = dark.map_or(Color32::from_gray(66), |palette| palette.muted);
+    let ink = dark.map_or(Color32::from_gray(24), |palette| palette.ink);
     for (side, _, points) in cube_faces(frame, cube.center) {
         let points = points.map(|point| cube.center.lerp(point, cube.scale));
-        let gray = side.properties().3;
+        let fill = if dark.is_some() {
+            match side {
+                CubeFace::Top => Color32::from_gray(74),
+                CubeFace::Front | CubeFace::Back => Color32::from_gray(54),
+                CubeFace::Right | CubeFace::Left => Color32::from_gray(39),
+                CubeFace::Bottom => Color32::from_gray(32),
+            }
+        } else {
+            Color32::from_gray(side.properties().3)
+        };
         painter.add(egui::Shape::convex_polygon(
             points.to_vec(),
-            Color32::from_gray(gray),
+            fill,
             Stroke::NONE,
         ));
         for i in 0..4 {
             painter.line_segment(
                 [points[i], points[(i + 1) % 4]],
-                Stroke::new(1.0_f32, Color32::from_gray(66)),
+                Stroke::new(1.0_f32, outline),
             );
         }
     }
-    labels.paint(painter, frame, cube, chinese);
+    labels.paint(painter, frame, cube, chinese, ink);
 }
 
 #[derive(Clone, Copy, Default, Pod, Zeroable)]
@@ -6828,6 +6893,8 @@ impl Vertex {
     // Shared with viewport.wgsl. Keep the existing 13-word vertex stride.
     const TEXTURED: u32 = 1;
     const EDITABLE_PLANE: u32 = 2;
+    // Bits 2..18 are the face index. Section caps have a separate layout.
+    const DEFAULT_FRONT: u32 = 1 << 19;
 
     const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32, 3 => Float32x2, 4 => Float32, 5 => Uint32, 6 => Float32];
 
@@ -7072,7 +7139,12 @@ impl Geometry {
             // Unpickable caps have no original face and no texture. Keep
             // the upper byte for the context wash and use the flat side
             // varying for the wythe count, leaving model vertices unchanged.
-            let face_flags = face_flags | (triangle.section_joints & 0xffffff);
+            let face_flags = face_flags | (triangle.section_joints & 0xffffff)
+                | if triangle.default_front && triangle.section_fill == 0 {
+                    Vertex::DEFAULT_FRONT
+                } else {
+                    0
+                };
             for (point, uv) in triangle.points.into_iter().zip(triangle.uv) {
                 geometry.faces.push(Vertex {
                     point,
@@ -8332,7 +8404,7 @@ impl Geometry {
     }
 
     pub(super) fn draw_annotations(&self, painter: &egui::Painter, frame: Frame, rect: Rect) {
-        self.draw_annotations_with_box(painter, frame, rect, None, None, &[], &[]);
+        self.draw_annotations_with_box(painter, frame, rect, false, None, None, None, &[], &[]);
     }
 
     fn draw_dimension(
@@ -8395,12 +8467,15 @@ impl Geometry {
         painter: &egui::Painter,
         frame: Frame,
         rect: Rect,
+        dark_canvas: bool,
+        accent: Option<Color32>,
         editing: Option<u64>,
         selected_plane: Option<u64>,
         selected: &[usize],
         selected_leaders: &[usize],
     ) {
         let aids = self.modeling_aids;
+        let marker = accent.unwrap_or(MARKER);
         if aids.show_section_cuts && !self.section_cut_lines.is_empty() {
             let color = aid_color(aids.section_cut);
             for (edge, scale) in &self.section_cut_lines {
@@ -8413,7 +8488,7 @@ impl Geometry {
             .iter()
             .filter(|section| Some(section.uid) != editing)
         {
-            section.paint(painter, frame, rect);
+            section.paint(painter, frame, rect, marker);
         }
         for section in &self.section_frames {
             let normal = Vec3::from_array(section.normal).normalize_or_zero();
@@ -8421,7 +8496,7 @@ impl Geometry {
                 continue;
             }
             let stroke = if selected_plane == Some(section.uid) {
-                Stroke::new(3.0_f32, self.selection_ink(MARKER))
+                Stroke::new(3.0_f32, self.selection_ink(marker))
             } else if section.active {
                 Stroke::new(1.0_f32, aid_color(aids.section_active))
             } else {
@@ -8455,7 +8530,9 @@ impl Geometry {
                     .index()
                     .is_some_and(|i| selected.binary_search(&i).is_ok());
             let ink = if marked {
-                self.selection_ink(MARKER)
+                self.selection_ink(marker)
+            } else if dark_canvas && [r, g, b] == DimensionInk::default().color {
+                Color32::from_rgb(186, 204, 223)
             } else {
                 Color32::from_rgb(r, g, b)
             };
@@ -8467,8 +8544,8 @@ impl Geometry {
                 Stroke::new(if marked { 2_f32 } else { 1_f32 }, ink),
             );
         }
-        let normal = INK.gamma_multiply(0.88);
-        let selected_text = self.selection_ink(normal);
+        let normal = if dark_canvas { theme::WIRE } else { INK.gamma_multiply(0.88) };
+        let selected_text = self.selection_ink(accent.unwrap_or(normal));
         for label in &self.text_labels {
             let marked = !selected_leaders.is_empty()
                 && label.index().is_some_and(|i| selected_leaders.binary_search(&i).is_ok());
@@ -8486,7 +8563,7 @@ impl Geometry {
                     edge,
                     &label.text,
                     egui::FontId::proportional(14.0),
-                    Color32::WHITE,
+                    if dark_canvas { DARK_CANVAS } else { Color32::WHITE },
                 );
                 painter.text(
                     origin,
@@ -8532,16 +8609,24 @@ impl Geometry {
         painter: &egui::Painter,
         frame: Frame,
         rect: Rect,
+        dark_canvas: bool,
+        marker: Color32,
         selected: &GuideSelection,
         motion: Option<(MovingGuides<'_>, Mat4, bool)>,
     ) {
-        let stroke = Stroke::new(1.0_f32, aid_color(self.modeling_aids.guides));
+        let guide = self.modeling_aids.guides;
+        let ink = if dark_canvas && guide == ModelingAids::default().guides {
+            Color32::from_rgb(119, 157, 193)
+        } else {
+            aid_color(guide)
+        };
+        let stroke = Stroke::new(1.0_f32, ink);
         for guide in &self.guides {
             let stroke = if guide
                 .native_index
                 .is_some_and(|id| selected.contains_key(&id))
             {
-                Stroke::new(2.0_f32, self.selection_ink(MARKER))
+                Stroke::new(2.0_f32, self.selection_ink(marker))
             } else {
                 stroke
             };
@@ -8554,7 +8639,7 @@ impl Geometry {
                     frame,
                     rect,
                     self.bounds,
-                    Stroke::new(1.8_f32, MARKER),
+                    Stroke::new(1.8_f32, marker),
                 );
                 if !copy {
                     continue;
@@ -8569,10 +8654,11 @@ impl Geometry {
         painter: &egui::Painter,
         frame: Frame,
         rect: Rect,
+        marker: Color32,
         objects: impl Iterator<Item = &'a str>,
         transform: impl Fn(Vec3) -> Vec3,
     ) {
-        let color = self.selection_ink(MARKER.gamma_multiply(0.72));
+        let color = self.selection_ink(marker.gamma_multiply(0.72));
         let stroke = Stroke::new(1.4_f32, color);
         let mut wire = HashSet::new();
         for object in objects {
@@ -8634,14 +8720,15 @@ impl Geometry {
         (object, region): (&str, Option<u16>),
         start: ConstructionPoint,
         height: f32,
+        inks: ModelingInk,
     ) {
         let lift = Vec3::from_array(start.normal) * height;
-        let stroke = Stroke::new(1.5_f32, MARKER);
+        let stroke = inks.preview(1.5, None);
         if region.is_some() {
             if let Some(loops) = self.face_boundaries(object, region) {
                 for ring in loops {
                     for [a, b] in loop_segments(ring) {
-                        draw_path(painter, frame, rect, [a, a + lift, b + lift, b], false, stroke);
+                        draw_preview_path(painter, frame, rect, [a, a + lift, b + lift, b], false, stroke);
                     }
                 }
             }
@@ -8652,7 +8739,7 @@ impl Geometry {
                 && (edge.object.as_deref() == Some(object) || edge.id.as_deref() == Some(object))
         }) {
             let [a, b] = edge.points.map(Vec3::from_array);
-            draw_path(
+            draw_preview_path(
                 painter,
                 frame,
                 rect,
@@ -9359,6 +9446,7 @@ struct Uniform {
     texture_position: [f32; 4],
     model_selection: [f32; 3],
     model_selection_enabled: f32,
+    workspace_wire: [f32; 4],
 }
 
 fn rgb_with([red, green, blue]: [f32; 3], alpha: f32) -> [f32; 4] {

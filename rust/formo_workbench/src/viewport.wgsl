@@ -29,6 +29,7 @@ struct Camera {
     texture_v: vec4<f32>,
     texture_position: vec4<f32>,
     model_selection: vec4<f32>,
+    workspace_wire: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -213,7 +214,11 @@ fn face_vertex(vertex: Vertex, instance: u32) -> Fragment {
     }
     let priority = select(highlight, instance == 1u, camera.preview_state.w == 2u);
     let clip = face_clip(preview_clip(camera.transform, preview), (vertex.face_flags & 2u) != 0u, priority);
-    return Fragment(clip, vertex.color_and_shade.rgb,
+    // DEFAULT_FRONT occupies bit 19, above the face ordinal. The scale is
+    // zero for captures, light workspaces and explicit front styles.
+    let soften = (vertex.face_flags & 0x80000u) != 0u && camera.front.w > 0.0;
+    let rgb = vertex.color_and_shade.rgb * select(1.0, camera.front.w, soften);
+    return Fragment(clip, rgb,
                     preview.world, vertex.side, uv, surface, preview.shading, vec2<i32>(0));
 }
 
@@ -243,7 +248,13 @@ struct FaceInstance {
     // The line belongs to the face it outlines. Nudge its depth by a few
     // depth-buffer values so it survives the different rasterisation rules.
     clip.z -= clip.w * 0.000003;
-    let rgb = select(vertex.color_and_shade.rgb, selection_ink(vec3<f32>(0.86, 0.24, 0.05)), selected(vertex.object_id));
+    var rgb = select(vertex.color_and_shade.rgb, selection_ink(vec3<f32>(0.86, 0.24, 0.05)), selected(vertex.object_id));
+    // Only ground_grid uses negative owner IDs. Leave world axes, dimensions
+    // and layer-specific technical lines alone when changing themes.
+    if vertex.object_id < 0.0 && camera.workspace_wire.w > 0.5 {
+        let grid_value = select(0.139, 0.184, vertex.color_and_shade.r < 0.89);
+        rgb = vec3<f32>(grid_value, grid_value + 0.011, grid_value + 0.025);
+    }
     return Fragment(clip, rgb, preview.world, select(0.0, 1.0, vertex.object_id < 0.0),
                     vec2<f32>(0.0), vec4<f32>(0.0), 0.0, vec2<i32>(0));
 }

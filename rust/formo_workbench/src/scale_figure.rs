@@ -245,9 +245,9 @@ impl Gallery {
                     ui.allocate_exact_size(egui::vec2(width, 145.), egui::Sense::click());
                 let on = selected == Some(person.key);
                 let fill = if on {
-                    chrome::ACTIVE
+                    chrome::colors(ui).active
                 } else if row.hovered() {
-                    chrome::PAPER
+                    chrome::colors(ui).paper
                 } else {
                     egui::Color32::WHITE
                 };
@@ -255,7 +255,7 @@ impl Gallery {
                     rect,
                     4.,
                     fill,
-                    (1., if on { chrome::MARKER } else { chrome::LINE }),
+                    (1., if on { chrome::colors(ui).marker } else { chrome::colors(ui).line }),
                     egui::StrokeKind::Inside,
                 );
                 let center = rect.center_top() + egui::vec2(0., 51.);
@@ -284,7 +284,7 @@ impl Gallery {
                         egui::Align2::CENTER_CENTER,
                         "…",
                         chrome::medium(16.),
-                        chrome::MUTED,
+                        chrome::colors(ui).muted,
                     );
                 }
                 let title = if chinese && person.key == ENGINEER {
@@ -297,19 +297,19 @@ impl Gallery {
                     egui::Align2::CENTER_CENTER,
                     title,
                     chrome::medium(14.),
-                    chrome::INK,
+                    chrome::colors(ui).ink,
                 );
                 ui.painter().text(
                     center + egui::vec2(0., 78.),
                     egui::Align2::CENTER_CENTER,
                     format!("{:.2} m", person.height),
                     egui::FontId::proportional(13.),
-                    chrome::MUTED,
+                    chrome::colors(ui).muted,
                 );
             }
         });
         if let Some(error) = &self.error {
-            ui.colored_label(chrome::MARKER, error);
+            ui.colored_label(chrome::colors(ui).marker, error);
         }
         clicked
     }
@@ -570,7 +570,7 @@ impl Editor {
             }
         });
         if let Some(e) = &self.error {
-            ui.colored_label(chrome::MARKER, e);
+            ui.colored_label(chrome::colors(ui).marker, e);
         } else {
             ui.weak(t(
                 "Applies to new documents only. Custom images are copied locally.",

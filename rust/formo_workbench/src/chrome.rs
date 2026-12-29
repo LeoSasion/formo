@@ -2,23 +2,34 @@ use std::{collections::HashMap, sync::Arc};
 
 use eframe::egui::{self, Color32, Context, FontData, FontFamily, Stroke, TextureHandle, Vec2};
 
+mod workspace;
+pub(crate) use workspace::{InterfaceTheme, fit_workspace, layout_width};
+mod palette;
+mod tones;
+pub(crate) use tones::Accent;
+pub(crate) use palette::{apply_appearance, colors, context_colors, modeling_accent, system_swatch};
+use palette::palette;
+
+pub(crate) const NEUTRAL_TEMPERATURE: u16 = 6000;
+pub(crate) const TEMPERATURE_RANGE: std::ops::RangeInclusive<u16> = 3500..=8500;
+
 pub(crate) const PAPER: Color32 = Color32::from_rgb(245, 244, 242);
 pub(crate) const PANEL: Color32 = Color32::from_rgb(246, 245, 242);
 pub(crate) const CANVAS: Color32 = Color32::from_rgb(244, 244, 242);
+pub(crate) const DARK_CANVAS: Color32 = Color32::from_rgb(16, 18, 21);
 pub(crate) const LINE: Color32 = Color32::from_rgb(222, 221, 216);
 pub(crate) const INK: Color32 = Color32::from_rgb(38, 35, 31);
 pub(crate) const MUTED: Color32 = Color32::from_rgb(100, 95, 88);
 pub(crate) const ACTIVE: Color32 = Color32::from_rgb(252, 225, 207);
 pub(crate) const MARKER: Color32 = Color32::from_rgb(183, 46, 7);
 
-// FORMO's approved desktop homepage, in logical pixels. Horizontal resizing
-// changes the canvas before it changes the contents of any control.
+// Baseline points at 1680 × 960. The whole workbench shares one UI scale.
 pub(crate) const CAPTION_HEIGHT: f32 = 62.0;
 pub(crate) const COMMAND_HEIGHT: f32 = 64.0;
 pub(crate) const VIEW_STRIP_HEIGHT: f32 = 47.0;
 pub(crate) const STATUS_HEIGHT: f32 = 48.0;
-pub(crate) const RAIL_INSET: i8 = 18;
-pub(crate) const TOOL_TILE_SIDE: f32 = 96.0;
+const LABELED_TILE_SIDE: f32 = 96.0;
+const ICON_TILE_SIDE: f32 = 80.0;
 const TOOL_ICON_SIDE: f32 = 40.0;
 pub(crate) const SIDEBAR_TAB_ICON: f32 = 22.0;
 pub(crate) const SIDEBAR_TAB_LARGE_ICON: f32 = 26.0;
@@ -41,20 +52,39 @@ pub(crate) fn sidebar_labels(window_width: f32, preferred: bool) -> bool {
     preferred && !narrow_workspace(window_width)
 }
 
-pub(crate) fn rail_width(_chinese: bool) -> f32 {
-    TOOL_TILE_SIDE + 2.0 * f32::from(RAIL_INSET)
+#[derive(Clone, Copy)]
+pub(crate) struct RailLayout {
+    pub labels: bool,
+    pub tile: f32,
+    pub margin: egui::Margin,
 }
 
-pub(crate) fn rail_margin(window_width: f32) -> egui::Margin {
-    egui::Margin {
-        left: RAIL_INSET,
-        right: RAIL_INSET,
-        top: if narrow_workspace(window_width) {
-            9
+impl RailLayout {
+    pub fn new(window_width: f32, preferred: bool) -> Self {
+        let labels = sidebar_labels(window_width, preferred);
+        let (tile, inset, top) = if labels {
+            (LABELED_TILE_SIDE, 18, 24)
         } else {
-            24
-        },
-        bottom: 2,
+            (ICON_TILE_SIDE, 14, 16)
+        };
+        Self {
+            labels,
+            tile,
+            margin: egui::Margin {
+                left: inset,
+                right: inset,
+                top: if narrow_workspace(window_width) {
+                    9
+                } else {
+                    top
+                },
+                bottom: 2,
+            },
+        }
+    }
+
+    pub fn width(self) -> f32 {
+        self.tile + f32::from(self.margin.left + self.margin.right)
     }
 }
 
@@ -229,15 +259,19 @@ pub(crate) fn setup(ctx: &Context) {
         }
     }
     ctx.set_fonts(fonts);
-    let mut style = egui::Style::default();
-    style.visuals = egui::Visuals::light();
-    style.visuals.override_text_color = Some(INK);
-    style.visuals.panel_fill = PAPER;
-    style.visuals.window_fill = PAPER;
-    style.visuals.extreme_bg_color = Color32::from_rgb(251, 250, 248);
-    style.visuals.selection.bg_fill = ACTIVE;
-    style.visuals.selection.stroke = Stroke::new(1.0_f32, MARKER);
-    style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
+    ctx.set_style_of(egui::Theme::Light, workbench_style(egui::Visuals::light(), palette(false)));
+    ctx.set_style_of(egui::Theme::Dark, workbench_style(egui::Visuals::dark(), palette(true)));
+}
+
+fn workbench_style(visuals: egui::Visuals, colors: &palette::Palette) -> egui::Style {
+    let mut style = egui::Style { visuals, ..Default::default() };
+    style.visuals.override_text_color = Some(colors.ink);
+    style.visuals.panel_fill = colors.paper;
+    style.visuals.window_fill = colors.paper;
+    style.visuals.extreme_bg_color = colors.field;
+    style.visuals.selection.bg_fill = colors.active;
+    style.visuals.selection.stroke = Stroke::new(1.0_f32, colors.marker);
+    style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, colors.line);
     for widget in [
         &mut style.visuals.widgets.inactive,
         &mut style.visuals.widgets.hovered,
@@ -246,8 +280,25 @@ pub(crate) fn setup(ctx: &Context) {
         widget.corner_radius = 2.into();
         widget.expansion = 0.0;
     }
-    style.visuals.widgets.active.weak_bg_fill = LINE;
+    style.visuals.widgets.active.weak_bg_fill = colors.line;
     style.visuals.widgets.active.bg_stroke = Stroke::NONE;
+    if style.visuals.dark_mode {
+        style.visuals.window_stroke.color = colors.line;
+        style.visuals.weak_text_color = Some(colors.muted);
+        let widgets = &mut style.visuals.widgets;
+        for (widget, fill) in [
+            (&mut widgets.noninteractive, colors.paper),
+            (&mut widgets.inactive, colors.hover),
+            (&mut widgets.hovered, colors.line),
+            (&mut widgets.active, colors.active),
+            (&mut widgets.open, colors.panel),
+        ] {
+            widget.bg_fill = fill;
+            widget.weak_bg_fill = fill;
+        }
+        widgets.hovered.bg_stroke.color = colors.field_edge;
+        widgets.open.bg_stroke.color = colors.line;
+    }
     style.spacing.item_spacing = Vec2::new(8.0, 7.0);
     style.spacing.interact_size.y = 28.0;
     style.text_styles.insert(
@@ -257,7 +308,7 @@ pub(crate) fn setup(ctx: &Context) {
     if let Some(heading) = style.text_styles.get_mut(&egui::TextStyle::Heading) {
         heading.family = heading_family();
     }
-    ctx.set_style(style);
+    style
 }
 
 pub(crate) fn brand_family() -> FontFamily {
@@ -276,10 +327,21 @@ pub(crate) fn document_bold_family() -> FontFamily {
     FontFamily::Name("FORMO Document Bold".into())
 }
 
-pub(crate) struct Icons(HashMap<String, TextureHandle>);
+pub(crate) struct Icons {
+    textures: HashMap<String, TextureHandle>,
+    ink: Color32,
+    marker: Color32,
+}
 
 impl Icons {
+    pub(crate) fn sync_theme(&mut self, ctx: &Context) {
+        let colors = context_colors(ctx);
+        self.ink = colors.ink;
+        self.marker = colors.marker;
+    }
+
     pub fn new(ctx: &Context) -> Self {
+        let colors = context_colors(ctx);
         let catalog: serde_json::Value =
             serde_json::from_str(include_str!("../../../resources/icons/glyphs.json")).unwrap();
         let keys = [
@@ -385,10 +447,10 @@ impl Icons {
                 continue;
             };
             let paths: String = parts.iter().filter_map(serde_json::Value::as_str).collect();
-            let ink = if key == "layer_active" { MARKER } else { INK };
-            let ink = format!("#{:02x}{:02x}{:02x}", ink.r(), ink.g(), ink.b());
+            // A single alpha mask survives the entire appearance preview.
+            let ink = "#ffffff";
             let svg = format!(
-                r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g color="{ink}" stroke="#26231f" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round">{paths}</g></svg>"##
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g color="{ink}" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round">{paths}</g></svg>"##
             );
             let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).unwrap();
             let mut pixels = resvg::tiny_skia::Pixmap::new(48, 48).unwrap();
@@ -403,18 +465,19 @@ impl Icons {
                 ctx.load_texture(key, image, egui::TextureOptions::LINEAR),
             );
         }
-        Self(icons)
+        Self { textures: icons, ink: colors.ink, marker: colors.marker }
     }
 
     pub fn image(&self, key: &str, size: f32) -> Option<egui::Image<'static>> {
-        self.0
+        let tint = if key == "layer_active" { self.marker } else { self.ink };
+        self.textures
             .get(key)
-            .map(|icon| egui::Image::new((icon.id(), Vec2::splat(size))))
+            .map(|icon| egui::Image::new((icon.id(), Vec2::splat(size))).tint(tint))
     }
 }
 
-pub(crate) fn strip() -> egui::Frame {
-    egui::Frame::new().fill(PAPER)
+pub(crate) fn strip(ctx: &Context) -> egui::Frame {
+    egui::Frame::new().fill(context_colors(ctx).paper)
 }
 
 const DIALOG_INSET: i8 = 24;
@@ -473,26 +536,51 @@ pub(crate) fn tool_rail(
     id: &'static str,
     count: usize,
     chinese: bool,
+    rail: RailLayout,
     draw_rows: impl FnOnce(&mut egui::Ui),
 ) {
     let gap = ui.spacing().item_spacing.y;
-    let (height, overflow) = tool_rail_viewport(ui.available_height(), TOOL_TILE_SIDE, gap, count);
-    let previous_clip_margin = ui.visuals().clip_rect_margin;
-    ui.visuals_mut().clip_rect_margin = 0.0;
+    let pitch = rail.tile + gap;
+    let (height, overflow) = tool_rail_viewport(ui.available_height(), rail.tile, gap, count);
+    // Keep the first tool across label changes and clamp before drawing a taller viewport.
+    // Accumulate smooth wheel/drag input in rows but only display complete rows.
+    let row_id = ui.make_persistent_id((id, "first-row"));
+    let max_offset = (count as f32 * pitch - gap - height).max(0.0);
+    let row = ui
+        .data(|data| data.get_temp::<f32>(row_id).unwrap_or_default())
+        .min(max_offset / pitch);
+    let offset = if height >= rail.tile {
+        row.round() * pitch
+    } else {
+        row * pitch
+    };
+    let line = ui.ctx().options(|o| o.input_options.line_scroll_speed);
+    let parent_clip = ui.clip_rect();
     let output = egui::ScrollArea::vertical()
         .id_salt(id)
+        .vertical_scroll_offset(offset)
+        .wheel_scroll_multiplier(Vec2::splat(pitch / line.max(1.0)))
         .max_height(height)
         .min_scrolled_height(0.0)
         .auto_shrink([false, false])
         .animated(false)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .show(ui, |ui| ui.vertical_centered(draw_rows));
-    ui.visuals_mut().clip_rect_margin = previous_clip_margin;
+        .show(ui, |ui| {
+            // ScrollArea snaps its content to physical pixels. Match that origin
+            // for both painting and hit testing at fractional UI scales.
+            let top = ui.max_rect().top() + offset;
+            let mut clip = parent_clip;
+            clip.min.y = clip.min.y.max(top);
+            clip.max.y = clip.max.y.min(top + height);
+            ui.set_clip_rect(clip);
+            ui.vertical_centered(draw_rows)
+        });
+    let delta = output.state.offset.y - offset;
+    let next_row = (row + delta / pitch).clamp(0.0, max_offset / pitch);
+    ui.data_mut(|data| data.insert_temp(row_id, next_row));
     if !overflow {
         return;
     }
-    let offset = output.state.offset.y;
-    let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);
     let label_up = if chinese {
         "向上滚动工具"
     } else {
@@ -527,18 +615,18 @@ pub(crate) fn tool_rail(
                 });
                 paint_control(ui, &button, button.rect, false);
                 let ink = if button.enabled() {
-                    INK
+                    colors(ui).ink
                 } else {
-                    INK.gamma_multiply(0.4)
+                    colors(ui).ink.gamma_multiply(0.4)
                 };
                 ui.painter().add(egui::Shape::line(
                     tool_rail_arrow(button.rect.center(), down).to_vec(),
                     Stroke::new(1.5_f32, ink),
                 ));
                 if sidebar_hint(button, label, true).clicked() {
-                    let mut state = egui::scroll_area::State::default();
-                    state.offset.y = tool_rail_step(offset, max_offset, TOOL_TILE_SIDE + gap, down);
-                    state.store(ui.ctx(), output.id);
+                    let target = tool_rail_step(offset, max_offset, pitch, down);
+                    ui.data_mut(|data| data.insert_temp(row_id, target / pitch));
+                    egui::scroll_area::State::default().store(ui.ctx(), output.id);
                     ui.ctx().request_repaint();
                 }
             }
@@ -617,9 +705,10 @@ fn show_modal<T>(
     inset: i8,
     contents: impl FnOnce(&mut egui::Ui) -> T,
 ) -> egui::containers::modal::ModalResponse<T> {
+    let colors = context_colors(ctx);
     let frame = egui::Frame::new()
-        .fill(PAPER)
-        .stroke(Stroke::new(1.0_f32, LINE))
+        .fill(colors.paper)
+        .stroke(Stroke::new(1.0_f32, colors.line))
         .corner_radius(7)
         .inner_margin(inset)
         .shadow(egui::Shadow {
@@ -647,11 +736,12 @@ fn show_modal<T>(
 }
 
 pub(crate) fn paper_controls(style: &mut egui::Style) {
-    style.visuals.selection.stroke = Stroke::new(1.0_f32, INK);
+    let border = style.visuals.widgets.noninteractive.bg_stroke;
+    style.visuals.selection.stroke = Stroke::new(1.0_f32, style.visuals.text_color());
     let field = &mut style.visuals.widgets.inactive;
     field.weak_bg_fill = style.visuals.extreme_bg_color;
     field.bg_fill = style.visuals.extreme_bg_color;
-    field.bg_stroke = Stroke::new(1.0_f32, LINE);
+    field.bg_stroke = border;
 }
 
 pub(crate) fn dialog_title(ui: &mut egui::Ui, title: &str) {
@@ -709,14 +799,15 @@ pub(crate) fn menu_style(style: &mut egui::Style) {
     style.spacing.interact_size.y = MENU_ROW_HEIGHT;
     style.spacing.item_spacing = Vec2::new(10.0, MENU_ROW_GAP);
     style.spacing.button_padding = Vec2::new(10.0, 3.0);
-    style.visuals.selection.stroke = Stroke::new(1.0_f32, INK);
+    let line = style.visuals.widgets.noninteractive.bg_stroke.color;
+    style.visuals.selection.stroke = Stroke::new(1.0_f32, style.visuals.text_color());
     for widget in [
         &mut style.visuals.widgets.hovered,
         &mut style.visuals.widgets.active,
         &mut style.visuals.widgets.open,
     ] {
-        widget.weak_bg_fill = LINE;
-        widget.bg_fill = LINE;
+        widget.weak_bg_fill = line;
+        widget.bg_fill = line;
     }
 }
 
@@ -840,19 +931,20 @@ fn marked_background(
     marker_size: Vec2,
 ) -> egui::Shape {
     use egui::{Shape, StrokeKind};
+    let colors = context_colors(&response.ctx);
     let pressed = response.is_pointer_button_down_on() && response.contains_pointer();
     let fill = if response.enabled() && pressed {
-        LINE
+        colors.line
     } else if selected {
-        ACTIVE
+        colors.active
     } else if response.enabled() && response.hovered() {
-        Color32::from_rgb(236, 233, 228)
+        colors.hover
     } else {
         return if response.has_focus() {
             Shape::rect_stroke(
                 rect.shrink(1.0),
                 0,
-                Stroke::new(1.0_f32, INK),
+                Stroke::new(1.0_f32, colors.ink),
                 StrokeKind::Inside,
             )
         } else {
@@ -864,14 +956,14 @@ fn marked_background(
         shapes.push(Shape::rect_filled(
             egui::Rect::from_min_size(rect.min, marker_size),
             0,
-            MARKER,
+            colors.marker,
         ));
     }
     if response.has_focus() {
         shapes.push(Shape::rect_stroke(
             rect.shrink(1.0),
             0,
-            Stroke::new(1.0_f32, INK),
+            Stroke::new(1.0_f32, colors.ink),
             StrokeKind::Inside,
         ));
     }
@@ -917,7 +1009,7 @@ fn tool_caption(
 ) -> Arc<egui::Galley> {
     let layout = |font| ui.painter().layout_no_wrap(label.to_owned(), font, color);
     let caption = layout(font.clone());
-    let available = TOOL_TILE_SIDE - 2.0 * 8.0;
+    let available = LABELED_TILE_SIDE - 2.0 * 8.0;
     if caption.size().x <= available {
         return caption;
     }
@@ -954,7 +1046,7 @@ pub(crate) fn paint_sidebar_tool(
         );
     }
     if let Some((label, font)) = label {
-        let color = if response.enabled() { INK } else { MUTED };
+        let color = if response.enabled() { colors(ui).ink } else { colors(ui).muted };
         let caption = tool_caption(ui, label, font, color);
         let anchor = center + Vec2::Y * ((texture_side + 6.0) / 2.0);
         ui.painter()
@@ -1009,17 +1101,18 @@ pub(crate) fn sidebar_tab_with_caption(
     }
     if let Some((position, align)) = text {
         ui.painter()
-            .text(position, align, label, sidebar_tab_font(selected), INK);
+            .text(position, align, label, sidebar_tab_font(selected), colors(ui).ink);
     }
     sidebar_hint(response, label, caption == SidebarTabCaption::Hidden)
 }
 
 pub(crate) fn accent(painter: &egui::Painter, area: egui::Rect) {
-    painter.rect_filled(area, 0, ACTIVE);
+    let colors = context_colors(painter.ctx());
+    painter.rect_filled(area, 0, colors.active);
     painter.rect_filled(
         egui::Rect::from_min_size(area.min, Vec2::new(3.0, area.height())),
         0,
-        MARKER,
+        colors.marker,
     );
 }
 
@@ -1070,7 +1163,7 @@ mod tests {
                         assert_eq!(caption.text(), name);
                         assert_eq!(caption.rows.len(), 1);
                         assert!(
-                            (TOOL_TILE_SIDE - caption.size().x) * 0.5 >= 8.0,
+                            (LABELED_TILE_SIDE - caption.size().x) * 0.5 >= 8.0,
                             "{name} at {scale}"
                         );
                         let size = caption.job.sections[0].format.font_id.size;
@@ -1088,16 +1181,20 @@ mod tests {
     #[test]
     fn short_tool_rails_fit_only_complete_tiles() {
         assert_eq!(
-            tool_rail_viewport(418.0, TOOL_TILE_SIDE, 3.0, 8),
+            tool_rail_viewport(418.0, LABELED_TILE_SIDE, 3.0, 8),
             (294.0, true)
         );
         assert_eq!(
-            tool_rail_viewport(366.0, TOOL_TILE_SIDE, 7.0, 6),
+            tool_rail_viewport(366.0, LABELED_TILE_SIDE, 7.0, 6),
             (302.0, true)
         );
         assert_eq!(
-            tool_rail_viewport(792.0, TOOL_TILE_SIDE, 3.0, 8),
+            tool_rail_viewport(792.0, LABELED_TILE_SIDE, 3.0, 8),
             (789.0, false)
+        );
+        assert_eq!(
+            tool_rail_viewport(418.0, ICON_TILE_SIDE, 3.0, 8),
+            (329.0, true)
         );
 
         let ctx = Context::default();
@@ -1115,25 +1212,26 @@ mod tests {
             egui::TopBottomPanel::bottom("test-rail-status")
                 .exact_height(48.0)
                 .show(ctx, |_| {});
+            let rail = RailLayout::new(560.0, true);
             egui::SidePanel::left("test-rail")
-                .exact_width(rail_width(false))
-                .frame(strip().inner_margin(rail_margin(560.0)))
+                .exact_width(rail.width())
+                .frame(strip(ctx).inner_margin(rail.margin))
                 .show(ctx, |ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    tool_rail(ui, "test-tools", 8, false, |ui| {
+                    tool_rail(ui, "test-tools", 8, false, rail, |ui| {
                         let clip = ui.clip_rect();
-                        assert_eq!(clip.height(), 393.0);
+                        assert_eq!(clip.height(), 412.0);
                         for index in 0..8 {
                             let row = ui
                                 .add(
                                     egui::Button::new("")
                                         .frame(false)
-                                        .min_size(Vec2::splat(TOOL_TILE_SIDE)),
+                                        .min_size(Vec2::splat(rail.tile)),
                                 )
                                 .rect;
-                            assert_eq!(row.size(), Vec2::splat(TOOL_TILE_SIDE));
+                            assert_eq!(row.size(), Vec2::splat(80.0));
                             assert_eq!(row.center().x, clip.center().x);
-                            if index < 4 {
+                            if index < 5 {
                                 assert!(clip.contains_rect(row));
                             } else {
                                 assert!(row.top() > clip.bottom());
@@ -1168,31 +1266,105 @@ mod tests {
     }
 
     #[test]
+    fn tool_rail_keeps_whole_hit_targets_when_labels_change_after_scrolling() {
+        for scale in [0.875, 1.0, 1.125] {
+            check_rail_scroll(scale);
+        }
+    }
+
+    fn check_rail_scroll(scale: f32) {
+        let ctx = Context::default();
+        let frame = |labels, lines: f32| {
+            let rail = RailLayout::new(900.0, labels);
+            let mut visible = Vec::new();
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(900.0, 480.0),
+                )),
+                events: vec![egui::Event::PointerMoved(egui::pos2(54.0, 120.0))],
+                ..Default::default()
+            };
+            input
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(scale);
+            let _ = ctx.run(input, |ctx| {
+                visible.clear();
+                let line = ctx.options(|o| o.input_options.line_scroll_speed);
+                ctx.input_mut(|input| input.smooth_scroll_delta.y = -lines * line);
+                egui::SidePanel::left("scroll-test")
+                    .exact_width(rail.width())
+                    .resizable(false)
+                    .frame(strip(ctx).inner_margin(rail.margin))
+                    .show(ctx, |ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        tool_rail(ui, "tools", 8, false, rail, |ui| {
+                            for index in 0..8 {
+                                let response = ui.add(
+                                    egui::Button::new("")
+                                        .frame(false)
+                                        .min_size(Vec2::splat(rail.tile)),
+                                );
+                                if response.interact_rect.is_positive() {
+                                    visible.push(index);
+                                    assert_eq!(response.interact_rect, response.rect);
+                                    assert_eq!(response.rect.size(), Vec2::splat(rail.tile));
+                                    let egui::Shape::Vec(shapes) =
+                                        control_background(&response, response.rect, true)
+                                    else {
+                                        panic!("missing selected tool background");
+                                    };
+                                    assert_eq!(shapes[0].visual_bounding_rect(), response.rect);
+                                }
+                            }
+                        });
+                    });
+            });
+            visible
+        };
+        assert_eq!(frame(true, 0.0), [0, 1, 2, 3]);
+        frame(true, 1.25);
+        assert_eq!(frame(true, 0.0), [1, 2, 3, 4]);
+        assert_eq!(frame(false, 0.0), [1, 2, 3, 4, 5]);
+        frame(false, 1.0);
+        assert_eq!(frame(true, 0.0), [2, 3, 4, 5]);
+        frame(true, 3.0);
+        assert_eq!(frame(true, 0.0), [4, 5, 6, 7]);
+        assert_eq!(frame(false, 0.0), [3, 4, 5, 6, 7]);
+    }
+
+    #[test]
     fn narrow_workspace_temporarily_hides_sidebar_labels() {
         assert!(narrow_workspace(819.0));
-        assert!(!sidebar_labels(819.0, true));
+        assert!(!RailLayout::new(819.0, true).labels);
         assert!(!narrow_workspace(820.0));
-        assert!(sidebar_labels(820.0, true));
-        assert!(!sidebar_labels(1500.0, false));
+        assert!(RailLayout::new(820.0, true).labels);
+        assert!(!RailLayout::new(1500.0, false).labels);
     }
 
     #[test]
     fn both_workspaces_share_the_same_canvas_origin_and_full_rows() {
-        for (width, height, rows, right) in [
-            (1680.0, 960.0, 8, 402.0),
-            (1080.0, 760.0, 6, 302.0),
-            (760.0, 640.0, 5, 302.0),
+        for (width, height, preferred, tile, inset, top, rows, right) in [
+            (1680.0, 960.0, true, 96.0, 18, 24, 8, 402.0),
+            (1680.0, 960.0, false, 80.0, 14, 16, 8, 402.0),
+            (1080.0, 760.0, true, 96.0, 18, 24, 6, 302.0),
+            (1080.0, 760.0, false, 80.0, 14, 16, 7, 302.0),
+            (760.0, 640.0, true, 80.0, 14, 9, 5, 302.0),
         ] {
-            assert_eq!(rail_width(true), 132.0);
-            assert_eq!(rail_width(false), 132.0);
+            let rail = RailLayout::new(width, preferred);
+            assert_eq!(rail.tile, tile);
+            assert_eq!(rail.width(), if rail.labels { 132.0 } else { 108.0 });
             assert_eq!(CAPTION_HEIGHT + COMMAND_HEIGHT + VIEW_STRIP_HEIGHT, 173.0);
             assert_eq!(inspector_width(width), right);
             assert_eq!(inspector_labels(width, true), right == 402.0);
-            let margin = rail_margin(width);
+            let margin = rail.margin;
+            assert_eq!((margin.left, margin.right, margin.top), (inset, inset, top));
             let available =
                 height - CAPTION_HEIGHT - STATUS_HEIGHT - f32::from(margin.top + margin.bottom);
-            let (visible, overflow) = tool_rail_viewport(available, TOOL_TILE_SIDE, 3.0, 8);
-            assert_eq!(visible, rows as f32 * 99.0 - 3.0);
+            let (visible, overflow) = tool_rail_viewport(available, rail.tile, 3.0, 8);
+            assert_eq!(visible, rows as f32 * (tile + 3.0) - 3.0);
             assert_eq!(overflow, rows < 8);
         }
     }

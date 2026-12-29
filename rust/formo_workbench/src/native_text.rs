@@ -360,7 +360,7 @@ impl Preview {
         for &edge in &self.edges {
             painter.line_segment(
                 edge.map(|p| area.center() + (project(p) - bounds.center()) * scale),
-                egui::Stroke::new(1_f32, chrome::INK),
+                egui::Stroke::new(1_f32, chrome::colors(ui).ink),
             );
         }
     }

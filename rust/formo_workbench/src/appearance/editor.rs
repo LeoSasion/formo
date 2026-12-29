@@ -373,14 +373,14 @@ impl Workbench {
                 .add(
                     egui::Button::new("")
                         .fill(swatch)
-                        .stroke(Stroke::new(1.0_f32, chrome::LINE))
+                        .stroke(Stroke::new(1.0_f32, chrome::colors(ui).line))
                         .min_size(vec2(52.0, CONTROL_HEIGHT)),
                 )
                 .labelled_by(label_id)
                 .on_hover_text(label);
             button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
             if automatic == Some(true) {
-                ui.label(RichText::new(self.t("Automatic", "自动")).color(chrome::MUTED));
+                ui.label(RichText::new(self.t("Automatic", "自动")).color(chrome::colors(ui).muted));
             }
             let popup =
                 chrome::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
@@ -458,7 +458,7 @@ pub(super) fn style_field<R>(
         .layout_no_wrap(
             title.to_owned(),
             egui::TextStyle::Body.resolve(ui.style()),
-            chrome::INK,
+            chrome::colors(ui).ink,
         )
         .size()
         .x

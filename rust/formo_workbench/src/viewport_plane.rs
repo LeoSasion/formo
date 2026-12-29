@@ -139,6 +139,7 @@ pub(super) fn square(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn hover(
     painter: &egui::Painter,
     frame: Frame,
@@ -147,6 +148,7 @@ pub(super) fn hover(
     hit: ConstructionHit<'_>,
     centered: bool,
     geometry: &Geometry,
+    marker: Color32,
 ) {
     let point = hit.point;
     let origin = Vec3::from(point.position);
@@ -168,7 +170,7 @@ pub(super) fn hover(
                 if pull {
                     outline(Stroke::new(4.5_f32, Color32::from_white_alpha(210)));
                 }
-                outline(Stroke::new(if pull { 2.3_f32 } else { 1.7 }, MARKER));
+                outline(Stroke::new(if pull { 2.3_f32 } else { 1.7 }, marker));
             }
         }
         return;

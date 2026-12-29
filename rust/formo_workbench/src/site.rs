@@ -13,7 +13,7 @@ use super::{Workbench, inspector::field_row};
 mod trace;
 use crate::{
     api,
-    chrome::{self, LINE, MARKER, MUTED, PAPER},
+    chrome,
 };
 
 #[derive(Default, Deserialize)]
@@ -649,7 +649,7 @@ impl Workbench {
                         ui.spinner();
                     }
                     if let Some(error) = &draft.error {
-                        ui.label(RichText::new(error).color(MARKER));
+                        ui.label(RichText::new(error).color(chrome::colors(ui).marker));
                     }
                 });
             chrome::dialog_actions(ui, |ui| {
@@ -793,7 +793,7 @@ impl Workbench {
         let (rect, pointer) =
             ui.allocate_exact_size(Vec2::new(width, width * 0.625), Sense::click_and_drag());
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 0.0, PAPER);
+        painter.rect_filled(rect, 0.0, chrome::colors(ui).paper);
         if let Some(map) = &draft.map {
             painter.image(
                 map.image.id(),
@@ -803,7 +803,7 @@ impl Workbench {
             );
             if let Some(position) = draft.latlon().map(|point| map.position(rect, point)) {
                 painter.circle_filled(position, 5.0, Color32::WHITE);
-                painter.circle_stroke(position, 5.0, Stroke::new(2.0_f32, MARKER));
+                painter.circle_stroke(position, 5.0, Stroke::new(2.0_f32, chrome::colors(ui).marker));
             }
             let pins: Vec<_> = draft
                 .node_pins
@@ -811,19 +811,19 @@ impl Workbench {
                 .map(|&point| map.position(rect, point))
                 .collect();
             for pair in pins.windows(2) {
-                painter.line_segment([pair[0], pair[1]], Stroke::new(2.0_f32, MARKER));
+                painter.line_segment([pair[0], pair[1]], Stroke::new(2.0_f32, chrome::colors(ui).marker));
             }
             if let Some([a, b]) = draft.bounds {
                 let area = Rect::from_two_pos(map.position(rect, a), map.position(rect, b));
                 painter.rect(
                     area,
                     0.0,
-                    MARKER.gamma_multiply(0.12),
-                    Stroke::new(1.0_f32, MARKER),
+                    chrome::colors(ui).marker.gamma_multiply(0.12),
+                    Stroke::new(1.0_f32, chrome::colors(ui).marker),
                     egui::StrokeKind::Inside,
                 );
             }
-            ui.label(RichText::new(&map.info.attribution).size(11.0).color(MUTED));
+            ui.label(RichText::new(&map.info.attribution).size(11.0).color(chrome::colors(ui).muted));
             if map.info.missing > 0 {
                 ui.label(self.t("Some map tiles are unavailable.", "部分底图瓦片暂不可用。"));
             }
@@ -865,13 +865,13 @@ impl Workbench {
                     "加载地图影像后可在图上取点",
                 ),
                 FontId::proportional(14.0),
-                MUTED,
+                chrome::colors(ui).muted,
             );
         }
         painter.rect_stroke(
             rect,
             0.0,
-            Stroke::new(1.0_f32, LINE),
+            Stroke::new(1.0_f32, chrome::colors(ui).line),
             egui::StrokeKind::Inside,
         );
         ui.horizontal_wrapped(|ui| {

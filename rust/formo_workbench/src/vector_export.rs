@@ -332,7 +332,7 @@ impl Workbench {
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
         ui.painter().rect_filled(rect, 0, egui::Color32::WHITE);
         ui.painter()
-            .rect_stroke(rect, 0, (1.0_f32, chrome::LINE), egui::StrokeKind::Inside);
+            .rect_stroke(rect, 0, (1.0_f32, chrome::colors(ui).line), egui::StrokeKind::Inside);
         if let Some((args, _, image)) = &dialog.preview
             && args == &dialog.options()
         {

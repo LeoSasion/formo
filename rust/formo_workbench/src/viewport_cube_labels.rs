@@ -58,6 +58,7 @@ struct Pose {
     right: Vec3,
     perspective: bool,
     chinese: bool,
+    ink: Color32,
 }
 
 #[derive(Default)]
@@ -72,6 +73,7 @@ impl Labels {
         frame: Frame,
         cube: OrientationCube,
         chinese: bool,
+        ink: Color32,
     ) {
         let pose = Pose {
             center: cube.center,
@@ -81,6 +83,7 @@ impl Labels {
             right: frame.right,
             perspective: frame.perspective,
             chinese,
+            ink,
         };
         if let Some((last, mesh)) = &self.last
             && *last == pose
@@ -140,20 +143,21 @@ fn paint_face(mesh: &mut Mesh, frame: Frame, pose: &Pose, side: CubeFace) {
             OutlineCurve::Cubic(p, q, r, s) => raster.draw_cubic(at(p), at(q), at(r), at(s)),
         }
     }
+    let [r, g, b, _] = pose.ink.to_array();
     raster.for_each_pixel(|i, alpha| {
         if alpha < 0.003 {
             return;
         }
-        let ink = (alpha * (1.28 - 0.28 * alpha) * 255. + 0.5) as u8;
+        let coverage = (alpha * (1.28 - 0.28 * alpha) * 255. + 0.5) as u8;
         let pixel = origin + Vec2::new((i % w) as f32, (i / w) as f32);
         let rect = Rect::from_min_size(pixel / pose.pixels, Vec2::splat(1.0 / pose.pixels));
-        mesh.add_colored_rect(rect, Color32::from_rgba_unmultiplied(24, 24, 24, ink));
+        mesh.add_colored_rect(rect, Color32::from_rgba_unmultiplied(r, g, b, coverage));
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Bounds, Camera, cube_hit};
+    use super::super::{Bounds, Camera, cube_hit, draw_orientation};
     use super::*;
 
     #[test]
@@ -185,6 +189,7 @@ mod tests {
                             right: frame.right,
                             perspective: frame.perspective,
                             chinese,
+                            ink: Color32::from_gray(24),
                         };
                         for (face, facing, _) in cube_faces(frame, cube.center) {
                             if facing < 0.30 {
@@ -224,7 +229,7 @@ mod tests {
         let mut draw = |camera: Camera, chinese| {
             let frame = camera.frame(rect, Bounds::default());
             let _ = ctx.run(Default::default(), |ctx| {
-                labels.paint(&ctx.debug_painter(), frame, cube, chinese)
+                draw_orientation(&ctx.debug_painter(), frame, cube, chinese, &mut labels)
             });
             labels.last.as_ref().unwrap().1.clone()
         };
@@ -249,5 +254,50 @@ mod tests {
             true,
         );
         assert!(!Arc::ptr_eq(&parallel, &rotated));
+    }
+
+    #[test]
+    fn cube_theme_switch_recolors_stationary_faces_edges_and_cached_ink() {
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(2.0);
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1500., 880.));
+        let cube = OrientationCube::in_rect(rect).unwrap();
+        let frame = Camera::default().frame(rect, Bounds::default());
+        let mut labels = Labels::default();
+        let mut draw = |theme: egui::Theme| {
+            ctx.set_theme(theme);
+            let output = ctx.run(Default::default(), |ctx| {
+                draw_orientation(&ctx.debug_painter(), frame, cube, true, &mut labels);
+            });
+            let mut faces = Vec::new();
+            let mut edges = Vec::new();
+            for shape in output.shapes {
+                match shape.shape {
+                    egui::Shape::Path(path) => faces.push(path.fill),
+                    egui::Shape::LineSegment { stroke, .. } => edges.push(stroke.color),
+                    _ => {}
+                }
+            }
+            assert_eq!(faces.len(), 3);
+            assert_eq!(edges.len(), 12);
+            let mesh = labels.last.as_ref().unwrap().1.clone();
+            let palette = crate::chrome::context_colors(&ctx);
+            let (edge, ink) = if theme == egui::Theme::Dark {
+                assert!(faces.iter().all(|c| c.r() < 100));
+                assert!(faces[0].r() < faces[1].r() && faces[1].r() < faces[2].r());
+                (palette.muted, palette.ink)
+            } else {
+                assert_eq!(faces, [222, 238, 249].map(Color32::from_gray));
+                (Color32::from_gray(66), Color32::from_gray(24))
+            };
+            assert!(edges.iter().all(|c| *c == edge));
+            assert!(mesh.vertices.iter().any(|v| v.color == ink));
+            mesh
+        };
+        let light = draw(egui::Theme::Light);
+        let dark = draw(egui::Theme::Dark);
+        assert!(!Arc::ptr_eq(&light, &dark));
+        assert!(Arc::ptr_eq(&dark, &draw(egui::Theme::Dark)));
+        assert_eq!(light.vertices, draw(egui::Theme::Light).vertices);
     }
 }

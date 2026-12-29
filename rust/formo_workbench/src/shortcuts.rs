@@ -621,7 +621,7 @@ impl Workbench {
                 if rows.is_empty() {
                     ui.label(
                         RichText::new(t("No matching actions.", "没有匹配的命令。"))
-                            .color(chrome::MUTED),
+                            .color(chrome::colors(ui).muted),
                     );
                 }
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -683,7 +683,7 @@ impl Workbench {
             } else {
                 format!("This shortcut is assigned to {label}.")
             };
-            ui.label(RichText::new(message).color(chrome::MARKER));
+            ui.label(RichText::new(message).color(chrome::colors(ui).marker));
             ui.horizontal(|ui| {
                 if ui.button(t("Replace assignment", "替换分配")).clicked()
                     && let Some(conflict) = self.shortcuts.conflict.take()
@@ -699,9 +699,9 @@ impl Workbench {
             });
         } else if let Some((message, error)) = &self.shortcuts.message {
             let color = if *error {
-                chrome::MARKER
+                chrome::colors(ui).marker
             } else {
-                chrome::MUTED
+                chrome::colors(ui).muted
             };
             ui.label(RichText::new(message).color(color));
         }
@@ -795,13 +795,13 @@ fn shortcut_row(ui: &mut Ui, labels: [&str; 3], action: Option<Action>, selected
     painter.hline(
         rect.x_range(),
         rect.bottom(),
-        egui::Stroke::new(1.0_f32, chrome::LINE),
+        egui::Stroke::new(1.0_f32, chrome::colors(ui).line),
     );
     let columns = [0.0, 0.46, 0.75, 1.0].map(|fraction| rect.left() + fraction * rect.width());
     let (color, size) = if header {
-        (chrome::MUTED, 14.0)
+        (chrome::colors(ui).muted, 14.0)
     } else {
-        (chrome::INK, 16.0)
+        (chrome::colors(ui).ink, 16.0)
     };
     for (index, label) in labels.into_iter().enumerate() {
         let cell = egui::Rect::from_x_y_ranges(columns[index]..=columns[index + 1], rect.y_range());

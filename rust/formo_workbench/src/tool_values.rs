@@ -6,7 +6,7 @@ use super::{DrawnProfile, Gesture, TapeMode, Tool, Workbench};
 #[cfg(not(target_arch = "wasm32"))]
 use super::ScaleTarget;
 use crate::app::units::ValueTarget;
-use crate::{chrome::MUTED, viewport::ConstructionPoint};
+use crate::viewport::ConstructionPoint;
 
 type ValueField = (&'static str, String);
 
@@ -741,11 +741,11 @@ impl Workbench {
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let name = label;
             let label =
-                ui.add(egui::Label::new(RichText::new(label).size(16.0).color(MUTED)).truncate());
+                ui.add(egui::Label::new(RichText::new(label).size(16.0).color(crate::chrome::colors(ui).muted)).truncate());
             let response = ui
                 .add_enabled_ui(!self.busy, |ui| {
                     let hint = if self.confirmed_value.is_some() {
-                        RichText::new(placeholder).color(crate::chrome::INK)
+                        RichText::new(placeholder).color(crate::chrome::colors(ui).ink)
                     } else {
                         RichText::new(placeholder)
                     };

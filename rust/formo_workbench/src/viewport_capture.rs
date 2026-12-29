@@ -268,6 +268,8 @@ pub(crate) struct CaptureTarget {
     #[cfg(test)]
     pub(super) selected_owner: f32,
     #[cfg(test)]
+    pub(super) dark_workspace: bool,
+    #[cfg(test)]
     pub(super) selected_part: Option<Arc<PartSelection>>,
     #[cfg(test)]
     pub(super) equal_test: Option<(wgpu::TextureFormat, f32, Option<bool>)>,
@@ -289,6 +291,8 @@ impl CaptureTarget {
             preview: None,
             #[cfg(test)]
             selected_owner: 0.0,
+            #[cfg(test)]
+            dark_workspace: false,
             #[cfg(test)]
             selected_part: None,
             #[cfg(test)]
@@ -405,6 +409,14 @@ impl CaptureTarget {
                 rect.height() * height as f32 / canvas.height(),
                 scale,
             );
+        #[cfg(test)]
+        let uniform = {
+            let mut view = uniform;
+            if self.dark_workspace {
+                view.apply_dark_workspace(display);
+            }
+            view
+        };
         let allow_equal_strokes = self.allow_equal_strokes;
         #[cfg(test)]
         let allow_equal_strokes = self.equal_test.is_some() || allow_equal_strokes;

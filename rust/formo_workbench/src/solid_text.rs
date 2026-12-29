@@ -312,8 +312,8 @@ impl Workbench {
                 ui.painter().rect(
                     preview_frame,
                     0,
-                    chrome::PANEL,
-                    egui::Stroke::new(1.0_f32, chrome::LINE),
+                    chrome::colors(ui).panel,
+                    egui::Stroke::new(1.0_f32, chrome::colors(ui).line),
                     egui::StrokeKind::Inside,
                 );
                 if let Some((_, preview)) = current {
@@ -349,7 +349,7 @@ impl Workbench {
                     }
                 }
                 if let Some(error) = &editor.error {
-                    ui.colored_label(chrome::MARKER, error);
+                    ui.colored_label(chrome::colors(ui).marker, error);
                 }
                 let ready = editor
                     .prepared
@@ -486,13 +486,13 @@ impl Workbench {
     }
 
     fn text_form(&self, ui: &mut Ui, fields: &mut Fields, fonts: &[String], width: f32) {
-        ui.label(RichText::new(self.t("Text", "文字")).color(chrome::MUTED));
+        ui.label(RichText::new(self.t("Text", "文字")).color(chrome::colors(ui).muted));
         let _input = ui.add(chrome::dialog_input(
             egui::TextEdit::singleline(&mut fields.text).char_limit(120),
         ));
         #[cfg(feature = "qa-benchmark")]
         ui.data_mut(|d| d.insert_temp(egui::Id::new("qa-sign-text"), _input.rect.center()));
-        ui.label(RichText::new(self.t("Typeface", "字体")).color(chrome::MUTED));
+        ui.label(RichText::new(self.t("Typeface", "字体")).color(chrome::colors(ui).muted));
         let _font_picker = chrome::combo_box("solid-text-font")
             .width(width)
             .selected_text(&fields.font)
@@ -538,7 +538,7 @@ impl Workbench {
                 ])
                 .zip([&mut fields.height, &mut fields.depth])
             {
-                ui.label(RichText::new(label).color(chrome::MUTED));
+                ui.label(RichText::new(label).color(chrome::colors(ui).muted));
                 ui.add(chrome::dialog_input(
                     egui::TextEdit::singleline(text).char_limit(80),
                 ));

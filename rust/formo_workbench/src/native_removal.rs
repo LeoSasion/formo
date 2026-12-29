@@ -176,7 +176,7 @@ impl Workbench {
     fn show_scope_warning(&self, ui: &mut Ui) {
         if let Some(n) = self.edit_instances {
             ui.colored_label(
-                chrome::MARKER,
+                chrome::colors(ui).marker,
                 if self.chinese {
                     format!("将同时修改此组件的全部 {n} 个实例。")
                 } else {
@@ -1289,7 +1289,7 @@ impl Workbench {
                     "已选中全部内容。确认后将移除当前组并退出编辑。",
                 )
             };
-            ui.colored_label(chrome::MARKER, message);
+            ui.colored_label(chrome::colors(ui).marker, message);
             if let Some(id) = state.path.last() {
                 ui.label(format!(
                     "{} · {}",

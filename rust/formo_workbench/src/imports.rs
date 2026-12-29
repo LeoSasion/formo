@@ -453,12 +453,20 @@ impl Workbench {
     }
 
     pub(super) fn open_import_preferences(&mut self, ctx: &Context) {
+        chrome::system_swatch(ctx, true);
+        if self.imports.navigation.accent == chrome::Accent::System {
+            chrome::apply_appearance(ctx, self.imports.navigation);
+        }
         if self.is_native() {
             #[cfg(not(target_arch = "wasm32"))]
             if let Some(host) = &self.native {
                 self.imports.figure = super::scale_figure::Editor::new(host.figure());
             }
-            self.imports.page = PreferencePage::GroupEdit;
+            self.imports.page = if self.edit_path.is_empty() {
+                PreferencePage::General
+            } else {
+                PreferencePage::GroupEdit
+            };
             self.imports.preferences = Some(Preferences {
                 navigation: self.imports.navigation,
                 save: self.imports.save,
@@ -491,6 +499,7 @@ impl Workbench {
         navigation: crate::viewport::NavigationPreferences,
     ) {
         self.imports.navigation = navigation;
+        chrome::apply_appearance(ctx, navigation);
         ctx.data_mut(|state| {
             state.insert_temp(egui::Id::new("navigation-preferences"), navigation)
         });
@@ -619,7 +628,7 @@ impl Workbench {
                 paint.rect_stroke(
                     area,
                     2.0,
-                    egui::Stroke::new(1.0_f32, if invalid { chrome::MARKER } else { chrome::INK }),
+                    egui::Stroke::new(1.0_f32, if invalid { chrome::context_colors(ctx).marker } else { chrome::context_colors(ctx).ink }),
                     egui::StrokeKind::Inside,
                 );
                 paint.text(
@@ -627,7 +636,7 @@ impl Workbench {
                     egui::Align2::CENTER_CENTER,
                     label,
                     egui::FontId::new(22.0, chrome::heading_family()),
-                    chrome::INK,
+                    chrome::context_colors(ctx).ink,
                 );
                 if !names.is_empty() {
                     paint.with_clip_rect(area.shrink(10.0)).text(
@@ -635,7 +644,7 @@ impl Workbench {
                         egui::Align2::CENTER_CENTER,
                         names.join(", "),
                         egui::FontId::proportional(16.0),
-                        chrome::MUTED,
+                        chrome::context_colors(ctx).muted,
                     );
                 }
             }
@@ -933,9 +942,13 @@ impl Workbench {
         let mut save = false;
         let mut navigate = None;
         let mut page = self.imports.page;
+        let appearance = |p: crate::viewport::NavigationPreferences| {
+            (p.interface_theme, p.window_temperature_kelvin, p.accent)
+        };
+        let before = appearance(draft.navigation);
         let modal = chrome::modal_inset(ctx, "import_preferences", 25, |ui| {
-            let width = (ctx.content_rect().width() - 112.0).clamp(1.0, 700.0);
-            let height = (ctx.content_rect().height() - 215.0).clamp(80.0, 299.0);
+            let width = (ctx.content_rect().width() - 112.0).clamp(1.0, 780.0);
+            let height = (ctx.content_rect().height() - 215.0).clamp(80.0, 468.0);
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.horizontal(|ui| {
@@ -1024,7 +1037,7 @@ impl Workbench {
                 categories.set_width(list);
                 let rule = categories.right() + gap;
                 ui.painter()
-                    .vline(rule, body.y_range(), (1.0, chrome::LINE));
+                    .vline(rule, body.y_range(), (1.0, chrome::colors(ui).line));
                 body.min.x = rule + padding;
                 let mut column = ui.new_child(egui::UiBuilder::new().max_rect(categories));
                 egui::ScrollArea::vertical()
@@ -1088,7 +1101,7 @@ impl Workbench {
                                     "You can adjust these options for each file.",
                                     "导入时可以按文件调整这些选项。",
                                 ))
-                                .color(chrome::MUTED),
+                                .color(chrome::colors(ui).muted),
                             );
                         }
                     }
@@ -1097,13 +1110,20 @@ impl Workbench {
             ui.painter().hline(
                 ui.max_rect().x_range(),
                 ui.next_widget_position().y,
-                (1.0, chrome::LINE),
+                (1.0, chrome::colors(ui).line),
             );
             ui.add_space(6.0);
             chrome::dialog_actions(ui, |ui| {
+                let colors = chrome::colors(ui);
                 let button = ui.add_enabled(
                     !self.busy,
-                    chrome::dialog_primary(self.t("Save", "保存")).min_size(Vec2::new(100.0, 40.0)),
+                    egui::Button::new(
+                        RichText::new(self.t("Save", "保存"))
+                            .font(chrome::medium(16.0))
+                            .color(colors.paper),
+                    )
+                    .fill(colors.ink)
+                    .min_size(Vec2::new(100.0, 40.0)),
                 );
                 #[cfg(feature = "qa-benchmark")]
                 ctx.data_mut(|d| {
@@ -1120,6 +1140,9 @@ impl Workbench {
             });
         });
         self.imports.page = page;
+        if appearance(draft.navigation) != before {
+            chrome::apply_appearance(ctx, draft.navigation);
+        }
         if save {
             #[cfg(not(target_arch = "wasm32"))]
             if self.is_native() {
@@ -1143,6 +1166,11 @@ impl Workbench {
             self.run(ctx, action);
         } else if self.busy || (!close && !modal.should_close()) {
             self.imports.preferences = Some(draft);
+        }
+        if self.imports.preferences.is_none()
+            && appearance(draft.navigation) != appearance(self.imports.navigation)
+        {
+            chrome::apply_appearance(ctx, self.imports.navigation);
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.imports.preferences.is_none() {
@@ -1180,7 +1208,7 @@ impl Workbench {
                 self.import_file_list(ui, files.iter().map(|file| file.name.as_str()));
                 if !ready {
                     ui.colored_label(
-                        chrome::MARKER,
+                        chrome::colors(ui).marker,
                         self.t(
                             "Select one model file and its related assets.",
                             "请选择一个模型文件及关联素材。",
@@ -1260,7 +1288,7 @@ impl Workbench {
                             ),
                         }
                         };
-                        ui.label(RichText::new(hint).color(chrome::MUTED));
+                        ui.label(RichText::new(hint).color(chrome::colors(ui).muted));
                         if matches!(format, Format::Dxf) {
                             ui.checkbox(
                                 &mut draft.make_faces,

@@ -118,7 +118,7 @@ fn hatch_offsets(
                     Vec2::new(width, 32.),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
-                        ui.label(RichText::new(["X", "Y"][axis]).color(MUTED));
+                        ui.label(RichText::new(["X", "Y"][axis]).color(chrome::colors(ui).muted));
                         if let Some(text) =
                             committed_field(ui, field, pair[axis].to_string(), "0", "")
                         {
@@ -567,7 +567,7 @@ impl Workbench {
             let title = RichText::new(self.t("Layer drafting", "图层表达")).size(19.0).strong();
             if !native {
                 ui.label(title.clone());
-                ui.label(RichText::new(&layer.name).color(MUTED));
+                ui.label(RichText::new(&layer.name).color(chrome::colors(ui).muted));
             }
             #[cfg(not(target_arch = "wasm32"))]
             if native {
@@ -873,7 +873,7 @@ impl Workbench {
                         format!("已导入 {count} 个 {kind} 图案。")
                     } else {
                         format!("Imported {count} {kind} patterns.")
-                    }).color(MUTED));
+                    }).color(chrome::colors(ui).muted));
                     if !summary.skipped.is_empty() {
                         ui.label(format!("{} {}", self.t("Skipped", "已跳过"), summary.skipped.join(", ")));
                     }
@@ -1328,7 +1328,7 @@ impl Workbench {
                     "Positive dash · negative gap · zero dot",
                     "正数绘线 · 负数留白 · 零绘点",
                 ))
-                .color(MUTED),
+                .color(chrome::colors(ui).muted),
             );
             let pattern = dash_pieces(&editor.pieces);
             if let Some(pattern) = &pattern {
@@ -1520,7 +1520,7 @@ fn committed_input(
     }
     let suffix_width = ui
         .painter()
-        .layout_no_wrap(suffix.into(), egui::FontId::proportional(13.0), MUTED)
+        .layout_no_wrap(suffix.into(), egui::FontId::proportional(13.0), chrome::colors(ui).muted)
         .size()
         .x;
     let input = ui.add_sized(
@@ -1541,7 +1541,7 @@ fn committed_input(
                 .data_mut(|d| d.insert_temp(egui::Id::new(field), input.rect.center()));
         }
     }
-    ui.label(RichText::new(suffix).color(MUTED));
+    ui.label(RichText::new(suffix).color(chrome::colors(ui).muted));
     if input.has_focus() {
         ui.data_mut(|memory| {
             memory.insert_temp(egui::Id::new("formo-draft-field"), id);
